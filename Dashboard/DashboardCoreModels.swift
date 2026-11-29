@@ -2065,15 +2065,6 @@ struct DashboardModuleModel: Identifiable, Codable, Equatable {
     }
 }
 
-extension DashboardModuleModel {
-    mutating func updateLiveTranscriptionSource(at index: Int, transInputID: UUID) {
-        guard case .liveTranscription(var model) = kind,
-              model.sources.indices.contains(index) else { return }
-        model.sources[index].transInputID = transInputID
-        kind = .liveTranscription(model)
-    }
-}
-
 // MARK: - Dashboard Tile Kind
 
 enum DashboardTileKind: Codable, Equatable {

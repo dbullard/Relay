@@ -1274,18 +1274,20 @@ final class LiveTranscriptionController: ObservableObject {
     }
 
     private func resolveTranscriptionInput(for source: LiveTranscriptionSourceConfig) -> TranscriptionInputConfig? {
-        guard let transInputID = source.transInputID else { return nil }
-        return TranscriptionInputsConfigStore.shared.input(for: transInputID)
+        TranscriptionInputsConfigStore.shared.effectiveInput(for: source)
     }
 
     /// Text filters are read from the input store on demand rather than cached at pipeline
     /// start. A cache is emptied on every restart, and entries recomputed in that window
     /// silently lost their profanity filtering.
     private func textFilter(forSourceID id: UUID) -> TranscriptTextFilter {
-        guard let input = settings.sources.first(where: { $0.id == id }).flatMap(resolveTranscriptionInput(for:)) else {
-            return .passthrough
+        guard let source = settings.sources.first(where: { $0.id == id }) else { return .passthrough }
+        if let input = resolveTranscriptionInput(for: source) {
+            return TranscriptTextFilter(wordFilters: input.wordFilters, profanitySettings: input.profanitySettings)
         }
-        return TranscriptTextFilter(wordFilters: input.wordFilters, profanitySettings: input.profanitySettings)
+        // No input to go by: the tile's own profanity setting, from before settings moved to
+        // inputs, still applies rather than letting everything through unfiltered.
+        return TranscriptTextFilter(wordFilters: [], profanitySettings: settings.profanity)
     }
 
     private func setupPipelines(with sources: [LiveTranscriptionSourceConfig]) throws {
