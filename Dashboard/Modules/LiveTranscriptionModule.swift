@@ -1273,19 +1273,33 @@ final class LiveTranscriptionController: ObservableObject {
         }
     }
 
+    /// The transcription input whose settings (profanity, word filters, gain, engine) apply to
+    /// `source`.
+    ///
+    /// Sources link to an input by `transInputID`, but the link is written only by a one-time
+    /// migration per computer. A dashboard saved before inputs existed, or opened on a computer
+    /// that had already migrated, keeps unlinked sources that still transcribe from their own
+    /// device and channel. Those match the input on the same device and channel, the same rule
+    /// the migration uses, so the settings shown for that input actually apply.
     private func resolveTranscriptionInput(for source: LiveTranscriptionSourceConfig) -> TranscriptionInputConfig? {
-        guard let transInputID = source.transInputID else { return nil }
-        return TranscriptionInputsConfigStore.shared.input(for: transInputID)
+        let store = TranscriptionInputsConfigStore.shared
+        if let transInputID = source.transInputID, let linked = store.input(for: transInputID) {
+            return linked
+        }
+        return store.inputs.first { $0.deviceUID == source.deviceUID && $0.channelIndex == source.channelIndex }
     }
 
     /// Text filters are read from the input store on demand rather than cached at pipeline
     /// start. A cache is emptied on every restart, and entries recomputed in that window
     /// silently lost their profanity filtering.
     private func textFilter(forSourceID id: UUID) -> TranscriptTextFilter {
-        guard let input = settings.sources.first(where: { $0.id == id }).flatMap(resolveTranscriptionInput(for:)) else {
-            return .passthrough
+        guard let source = settings.sources.first(where: { $0.id == id }) else { return .passthrough }
+        if let input = resolveTranscriptionInput(for: source) {
+            return TranscriptTextFilter(wordFilters: input.wordFilters, profanitySettings: input.profanitySettings)
         }
-        return TranscriptTextFilter(wordFilters: input.wordFilters, profanitySettings: input.profanitySettings)
+        // No input to go by: the tile's own profanity setting, from before settings moved to
+        // inputs, still applies rather than letting everything through unfiltered.
+        return TranscriptTextFilter(wordFilters: [], profanitySettings: settings.profanity)
     }
 
     private func setupPipelines(with sources: [LiveTranscriptionSourceConfig]) throws {
