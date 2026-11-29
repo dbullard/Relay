@@ -139,16 +139,9 @@ struct DbReaderTileView: View {
                                 .foregroundStyle(splTextColor(model: model, spl: displaySpl))
                                 .monospacedDigit()
 
-                            Text("C-A \(timeLabel)")
-                                .font(.system(size: baseFontSize * 0.65, weight: primaryFontWeight))
-                                .foregroundStyle(secondaryTextColor)
+                            weightingLine("C-A \(timeLabel)", model: model, spl: displaySpl)
 
-                            limitBadge(model: model, spl: displaySpl)
-
-                            if model.averagingEnabled && (isLiveDisplay || displayAveragingProgress > 0) {
-                                AveragingProgressBar(progress: displayAveragingProgress)
-                                    .frame(width: 90, height: 6)
-                            }
+                            averagingProgressSlot(model: model, isLiveDisplay: isLiveDisplay, progress: displayAveragingProgress)
                         }
                     } else {
                         VStack(alignment: resolvedVStackAlignment, spacing: 0) {
@@ -157,16 +150,9 @@ struct DbReaderTileView: View {
                                 .foregroundStyle(splTextColor(model: model, spl: displaySpl))
                                 .monospacedDigit()
 
-                            Text(applyCapitalization(weightingLabel(model: model)))
-                                .font(.system(size: baseFontSize * 0.65, weight: primaryFontWeight))
-                                .foregroundStyle(secondaryTextColor)
+                            weightingLine(applyCapitalization(weightingLabel(model: model)), model: model, spl: displaySpl)
 
-                            limitBadge(model: model, spl: displaySpl)
-
-                            if model.averagingEnabled && (isLiveDisplay || displayAveragingProgress > 0) {
-                                AveragingProgressBar(progress: displayAveragingProgress)
-                                    .frame(width: 90, height: 6)
-                            }
+                            averagingProgressSlot(model: model, isLiveDisplay: isLiveDisplay, progress: displayAveragingProgress)
                         }
                     }
                 }
@@ -456,15 +442,59 @@ struct DbReaderTileView: View {
         }
     }
 
-    /// Words and a symbol alongside the limit colour, so the state doesn't rely on colour.
+    /// The averaging bar keeps its space whenever averaging is on and is only hidden while
+    /// there's nothing to show, so pausing or starting Live Mode can't change the tile's
+    /// height and push the fixed-height graph out of the tile.
     @ViewBuilder
-    private func limitBadge(model: DbReaderModuleModel, spl: Double) -> some View {
+    private func averagingProgressSlot(model: DbReaderModuleModel, isLiveDisplay: Bool, progress: Double) -> some View {
+        if model.averagingEnabled {
+            let isVisible = isLiveDisplay || progress > 0
+            AveragingProgressBar(progress: progress)
+                .frame(width: 90, height: 6)
+                .opacity(isVisible ? 1 : 0)
+                .accessibilityHidden(!isVisible)
+        }
+    }
+
+    /// The weighting label with the limit badge on the same line. The badge used to be its
+    /// own row, so going out of range made the stack taller and pushed the fixed-height graph
+    /// out of the tile. On one line the tile's layout stays the same whatever the level.
+    private func weightingLine(_ label: String, model: DbReaderModuleModel, spl: Double) -> some View {
+        let weightingText = Text(label)
+            .font(.system(size: baseFontSize * 0.65, weight: primaryFontWeight))
+            .foregroundStyle(secondaryTextColor)
+            .lineLimit(1)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                weightingText
+                limitBadge(model: model, spl: spl, showsTitle: true)
+            }
+            HStack(spacing: 4) {
+                weightingText
+                limitBadge(model: model, spl: spl, showsTitle: false)
+            }
+        }
+    }
+
+    /// Words and a symbol alongside the limit colour, so the state doesn't rely on colour.
+    /// Symbol only when the tile is too narrow for the words.
+    @ViewBuilder
+    private func limitBadge(model: DbReaderModuleModel, spl: Double, showsTitle: Bool) -> some View {
         if let level = DbReaderLimitLevel.level(for: spl, model: model), level != .normal {
             let title = level.title(isCA: model.weighting == .ca)
-            Label(applyCapitalization(title), systemImage: level.systemImage)
-                .font(.system(size: max(11, baseFontSize * 0.5), weight: .bold))
-                .foregroundStyle(splTextColor(model: model, spl: spl))
-                .accessibilityLabel(title)
+            Group {
+                if showsTitle {
+                    Label(applyCapitalization(title), systemImage: level.systemImage)
+                } else {
+                    Image(systemName: level.systemImage)
+                }
+            }
+            .font(.system(size: max(11, baseFontSize * 0.5), weight: .bold))
+            .foregroundStyle(splTextColor(model: model, spl: spl))
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
         }
     }
 
