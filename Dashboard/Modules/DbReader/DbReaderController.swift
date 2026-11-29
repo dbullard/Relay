@@ -114,6 +114,11 @@ final class DbReaderController: ObservableObject {
 
     var lastPublishTime: TimeInterval = 0
     private var peakHold: Double = -Double.greatestFiniteMagnitude  // "—" until the first reading; 0 hid negative (uncalibrated) levels
+    /// Loudest Fast/Slow level (not averaged) in the current averaging window. Starts over
+    /// with each window; "—" while averaging is off or no window has a reading yet.
+    private var windowPeak: Double = -Double.greatestFiniteMagnitude
+    /// windowPeak as of the last publish, shown while the meter is paused.
+    private(set) var frozenWindowPeak: Double = -Double.greatestFiniteMagnitude
     var aSlowMaxHold: Double = 0
     private var rawPeakDbfsMaxHold: Double = -Double.greatestFiniteMagnitude
     var lastSampleRate: Double = 0
@@ -273,6 +278,8 @@ final class DbReaderController: ObservableObject {
         headroomDb = 0
         noiseFloorDbFS = 0
         peakHold = -Double.greatestFiniteMagnitude
+        windowPeak = -Double.greatestFiniteMagnitude
+        frozenWindowPeak = -Double.greatestFiniteMagnitude
         aSlowMaxHold = 0
         rawPeakDbfsMaxHold = -Double.greatestFiniteMagnitude
         leqWindow = nil
@@ -466,8 +473,14 @@ final class DbReaderController: ObservableObject {
         let averaging = settings.averagingEnabled && isLiveMode
         if averaging, leqWindow == nil {
             leqWindow = LeqWindow(payload: payload)
+            windowPeak = -Double.greatestFiniteMagnitude
         } else if !averaging {
             leqWindow = nil
+            windowPeak = -Double.greatestFiniteMagnitude
+        }
+        // Every payload, not just publish ticks, so a short peak between ticks still counts.
+        if averaging, calibrated.isFinite {
+            windowPeak = max(windowPeak, calibrated)
         }
 
         // Throttle publish to publishHz
@@ -504,6 +517,7 @@ final class DbReaderController: ObservableObject {
                 // The next window starts exactly where this one ended, so no audio falls
                 // between windows.
                 leqWindow = LeqWindow(payload: payload)
+                windowPeak = calibrated.isFinite ? calibrated : -Double.greatestFiniteMagnitude
             }
         } else {
             displaySpl = calibrated
@@ -631,6 +645,7 @@ final class DbReaderController: ObservableObject {
             frozenHistory = historyWindowed
             frozenGraphHistory = graphHistoryWindowed
             frozenAveragingProgress = averagingProgress
+            frozenWindowPeak = windowPeak
         } else if isPreviewActive {
             previewHistory.append(sample)
             trimPreviewHistory(now: timestamp)
@@ -708,6 +723,13 @@ final class DbReaderController: ObservableObject {
     func formattedPeakHold() -> String {
         if peakHold <= -200 { return "—" }
         return String(format: "%.1f", peakHold)
+    }
+
+    /// The current averaging window's loudest level; when paused, the value at the last publish.
+    func formattedWindowPeak(isLive: Bool) -> String {
+        let value = isLive ? windowPeak : frozenWindowPeak
+        if value <= -200 { return "—" }
+        return String(format: "%.1f", value)
     }
 
     nonisolated static func computeAveragedValues(samples: [DbSample], windowSeconds: Double) -> [Double] {

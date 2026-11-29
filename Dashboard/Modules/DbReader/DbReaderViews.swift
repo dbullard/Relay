@@ -102,6 +102,7 @@ struct DbReaderTileView: View {
             let displayHold = isLiveDisplay
                 ? controller.formattedPeakHold()
                 : formattedHold(from: displayHistory)
+            let displayWindowHold = controller.formattedWindowPeak(isLive: isLiveDisplay)
             let displayAveragingProgress = isLiveDisplay ? controller.averagingProgress : controller.frozenAveragingProgress
             dbReaderBody(
                 model: model,
@@ -109,6 +110,7 @@ struct DbReaderTileView: View {
                 displaySpl: displaySpl,
                 displaySlowSpl: displaySlowSpl,
                 displayHold: displayHold,
+                displayWindowHold: displayWindowHold,
                 displayHistory: displayHistory,
                 displayGraphHistory: graphHistory,
                 displayAveragingProgress: displayAveragingProgress
@@ -122,6 +124,7 @@ struct DbReaderTileView: View {
         displaySpl: Double,
         displaySlowSpl: Double,
         displayHold: String,
+        displayWindowHold: String,
         displayHistory: [DbSample],
         displayGraphHistory: [DbSample],
         displayAveragingProgress: Double
@@ -160,16 +163,7 @@ struct DbReaderTileView: View {
 
                 if model.showMainValue {
                     VStack(alignment: resolvedVStackAlignment, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text(applyCapitalization("Max") + ":")
-                                .font(.system(size: baseFontSize * 0.62, weight: primaryFontWeight))
-                                .foregroundStyle(secondaryTextColor)
-                            Text(displayHold)
-                                .font(.system(size: baseFontSize * 0.62, weight: primaryFontWeight))
-                                .foregroundStyle(secondaryTextColor)
-                                .monospacedDigit()
-                                .frame(width: baseFontSize * 2.2, alignment: .trailing)
-                        }
+                        maxLine(model: model, overall: displayHold, window: displayWindowHold)
                     }
                     .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
                 }
@@ -503,6 +497,71 @@ struct DbReaderTileView: View {
         controller.resetDisplay(keepHistoryAll: keepHistoryAll)
     }
 
+    /// Overall Max, plus the current averaging window's loudest level when averaging is on:
+    /// "Max  All 92.4 · This 5m 88.1". One "Max" label over two spans reads as one idea, and
+    /// "This 5m" says it's the current window, not a rolling five minutes. All on one line so
+    /// the tile's height doesn't change; a tile too narrow for both shows only the overall Max.
+    @ViewBuilder
+    private func maxLine(model: DbReaderModuleModel, overall: String, window: String) -> some View {
+        let overallOnly = HStack(spacing: 4) {
+            maxText(applyCapitalization("Max") + ":")
+            maxValue(overall, width: baseFontSize * 2.2)
+        }
+        .accessibilityElement(children: .combine)
+
+        if model.averagingEnabled {
+            let windowLabel = "This \(averagingWindowLabel(model: model))"
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    maxText(applyCapitalization("Max"))
+                    HStack(spacing: 4) {
+                        maxText(applyCapitalization("All"), secondary: true)
+                        maxValue(overall, width: baseFontSize * 1.75)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Max overall \(overall)")
+                    maxText("·", secondary: true)
+                    HStack(spacing: 4) {
+                        maxText(applyCapitalization(windowLabel), secondary: true)
+                        maxValue(window, width: baseFontSize * 1.75)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Max \(windowLabel) \(window)")
+                }
+                overallOnly
+            }
+        } else {
+            overallOnly
+        }
+    }
+
+    private func maxText(_ text: String, secondary: Bool = false) -> some View {
+        Text(text)
+            .font(.system(size: baseFontSize * 0.62, weight: primaryFontWeight))
+            .foregroundStyle(secondary ? secondaryTextColor.opacity(0.65) : secondaryTextColor)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    /// Fixed width so the line doesn't shift as the digits change.
+    private func maxValue(_ value: String, width: CGFloat) -> some View {
+        Text(value)
+            .font(.system(size: baseFontSize * 0.62, weight: primaryFontWeight))
+            .foregroundStyle(secondaryTextColor)
+            .monospacedDigit()
+            .lineLimit(1)
+            .frame(width: width, alignment: .trailing)
+    }
+
+    /// "1m" or "30s": the averaging window, as shown in the weighting label and the window Max.
+    private func averagingWindowLabel(model: DbReaderModuleModel) -> String {
+        let seconds = max(1, model.averagingWindowSeconds)
+        if seconds >= 60 {
+            return "\(Int(round(seconds / 60.0)))m"
+        }
+        return "\(Int(round(seconds)))s"
+    }
+
     private func formattedHold(from history: [DbSample]) -> String {
         guard let maxValue = history.map(\.spl).max() else { return "--.-" }
         return String(format: "%.1f", maxValue)
@@ -563,14 +622,7 @@ struct DbReaderTileView: View {
 
         var label = "\(weightingSuffix(model.weighting)) \(timeLabel)"
         if model.averagingEnabled {
-            let seconds = max(1, model.averagingWindowSeconds)
-            if seconds >= 60 {
-                let minutes = Int(round(seconds / 60.0))
-                label += " • Avg \(minutes)m"
-            } else {
-                let rounded = Int(round(seconds))
-                label += " • Avg \(rounded)s"
-            }
+            label += " • Avg \(averagingWindowLabel(model: model))"
         }
         return label
     }

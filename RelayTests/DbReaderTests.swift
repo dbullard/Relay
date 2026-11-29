@@ -76,4 +76,49 @@ final class DbReaderTests: XCTestCase {
         let decoded = try JSONDecoder().decode(DbReaderModuleModel.self, from: data)
         XCTAssertEqual(decoded.showsLimitText, false)
     }
+
+    private func payload(aFast: Double, at time: Date) -> SPLPayload {
+        SPLPayload(
+            aFast: aFast, aSlow: aFast, cFast: aFast, cSlow: aFast,
+            zFast: aFast, zSlow: aFast, caFast: 0, caSlow: 0,
+            rawDbFS: -30, rawPeakDbFS: -30,
+            aInstantPower: 0, cInstantPower: 0, zInstantPower: 0,
+            clippingWarning: false, headroomDb: 10, noiseFloorDbFS: -90,
+            sampleRate: 48000, timestamp: time, isStale: false
+        )
+    }
+
+    func testWindowMaxTracksLoudestLevelAndRestartsEachWindow() {
+        var settings = DbReaderModuleModel()
+        settings.averagingEnabled = true
+        settings.averagingWindowSeconds = 2
+        // Not armed, so the controller never opens the microphone.
+        let controller = DbReaderController(moduleId: UUID(), tileId: UUID(), settings: settings)
+        controller.setLiveMode(true)
+        XCTAssertEqual(controller.formattedWindowPeak(isLive: true), "—")
+
+        let start = Date(timeIntervalSinceReferenceDate: 1000)
+        // Clearing lastPublishTime lets every payload count as a publish tick.
+        for (offset, level) in [(0.0, 70.0), (0.5, 85.0), (1.0, 75.0)] {
+            controller.lastPublishTime = 0
+            controller.handleSPLPayload(payload(aFast: level, at: start.addingTimeInterval(offset)))
+        }
+        XCTAssertEqual(controller.formattedWindowPeak(isLive: true), "85.0")
+
+        // Past the 2 s window: the next window starts from this reading.
+        controller.lastPublishTime = 0
+        controller.handleSPLPayload(payload(aFast: 72, at: start.addingTimeInterval(2.1)))
+        XCTAssertEqual(controller.formattedWindowPeak(isLive: true), "72.0")
+
+        controller.lastPublishTime = 0
+        controller.handleSPLPayload(payload(aFast: 74, at: start.addingTimeInterval(2.5)))
+        XCTAssertEqual(controller.formattedWindowPeak(isLive: true), "74.0")
+
+        // Averaging off: no window, so no window Max.
+        settings.averagingEnabled = false
+        controller.updateSettings(settings)
+        controller.lastPublishTime = 0
+        controller.handleSPLPayload(payload(aFast: 90, at: start.addingTimeInterval(3)))
+        XCTAssertEqual(controller.formattedWindowPeak(isLive: true), "—")
+    }
 }
