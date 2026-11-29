@@ -159,6 +159,96 @@ final class TranscriptionInputMigrationTests: XCTestCase {
         resetTranscriptionMigrationState()
     }
 
+    private func tab(sources: [LiveTranscriptionSourceConfig], profanity: LiveTranscriptionProfanitySettings = LiveTranscriptionProfanitySettings()) -> DashboardTab {
+        let model = LiveTranscriptionModuleModel(sources: sources, profanity: profanity)
+        let module = DashboardModuleModel(kind: .liveTranscription(model), order: 0)
+        let tile = DashboardTileModel(kind: .empty, modules: [module], offset: .zero)
+        return DashboardTab(name: "Main", tiles: [tile])
+    }
+
+    private func sources(in tabs: [DashboardTab]) -> [LiveTranscriptionSourceConfig] {
+        guard case .liveTranscription(let model) = tabs[0].tiles[0].modules?[0].kind else { return [] }
+        return model.sources
+    }
+
+    private func danteSource(channel: Int, transInputID: UUID? = nil) -> LiveTranscriptionSourceConfig {
+        LiveTranscriptionSourceConfig(
+            kind: .microphone,
+            displayName: "Dante Virtual Soundcard",
+            channelName: channel == 0 ? "MD" : "COMMS",
+            deviceUID: "AUDINATE-DVS-UID",
+            channelIndex: channel,
+            color: CodableColor(red: 0, green: 1, blue: 1),
+            transInputID: transInputID
+        )
+    }
+
+    /// A dashboard opened after the one-time migration (the FOH dashboard): its unlinked
+    /// sources link to the inputs already set up for their device and channel.
+    func testLaterLoadLinksUnlinkedSourcesToMatchingInputs() {
+        resetTranscriptionMigrationState()
+        UserDefaults.standard.set(true, forKey: "relay_transcription_inputs_migrated_v2")
+        let md = TranscriptionInputConfig(name: "MD", deviceUID: "AUDINATE-DVS-UID", channelIndex: 0)
+        TranscriptionInputsConfigStore.shared.inputs = [md]
+
+        let linked = sources(in: DashboardRootView.migrateTranscriptionInputs(
+            tabs: [tab(sources: [danteSource(channel: 0), danteSource(channel: 1)])]
+        ))
+
+        XCTAssertEqual(linked[0].transInputID, md.id)
+        XCTAssertNil(linked[1].transInputID, "No input covers channel 2, and a later load doesn't create one")
+        XCTAssertEqual(TranscriptionInputsConfigStore.shared.inputs.count, 1)
+        resetTranscriptionMigrationState()
+    }
+
+    /// In a synced tab the link can point at another computer's input; relinking it here would
+    /// break it there.
+    func testLaterLoadKeepsLinksThatDontResolveHere() {
+        resetTranscriptionMigrationState()
+        UserDefaults.standard.set(true, forKey: "relay_transcription_inputs_migrated_v2")
+        TranscriptionInputsConfigStore.shared.inputs = [
+            TranscriptionInputConfig(name: "MD", deviceUID: "AUDINATE-DVS-UID", channelIndex: 0)
+        ]
+        let otherComputersInput = UUID()
+
+        let linked = sources(in: DashboardRootView.migrateTranscriptionInputs(
+            tabs: [tab(sources: [danteSource(channel: 0, transInputID: otherComputersInput)])]
+        ))
+
+        XCTAssertEqual(linked[0].transInputID, otherComputersInput)
+        resetTranscriptionMigrationState()
+    }
+
+    /// Profanity used to be set per tile; migrated inputs keep it instead of starting off.
+    func testMigrationCarriesTileProfanitySettingIntoNewInput() {
+        resetTranscriptionMigrationState()
+        let profanity = LiveTranscriptionProfanitySettings(mode: .mask, customBlockedWords: ["heck"])
+
+        let linked = sources(in: DashboardRootView.migrateTranscriptionInputs(
+            tabs: [tab(sources: [danteSource(channel: 0)], profanity: profanity)]
+        ))
+
+        let inputs = TranscriptionInputsConfigStore.shared.inputs
+        XCTAssertEqual(inputs.count, 1)
+        XCTAssertEqual(inputs.first?.profanitySettings, profanity)
+        XCTAssertEqual(linked[0].transInputID, inputs.first?.id)
+        resetTranscriptionMigrationState()
+    }
+
+    func testMigrationReusesExistingInputForSameDeviceAndChannel() {
+        resetTranscriptionMigrationState()
+        let existing = TranscriptionInputConfig(name: "MD", deviceUID: "AUDINATE-DVS-UID", channelIndex: 0)
+        TranscriptionInputsConfigStore.shared.inputs = [existing]
+
+        let linked = sources(in: DashboardRootView.migrateTranscriptionInputs(
+            tabs: [tab(sources: [danteSource(channel: 0)])]
+        ))
+
+        XCTAssertEqual(TranscriptionInputsConfigStore.shared.inputs.count, 1)
+        XCTAssertEqual(linked[0].transInputID, existing.id)
+        resetTranscriptionMigrationState()
+    }
+
     func testApplyWordFiltersEmptyFiltersReturnsOriginal() {
         let filters: [WordReplacementFilter] = []
         let input = "Hello world"

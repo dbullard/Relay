@@ -1616,8 +1616,11 @@ extension DashboardTileEditView {
         ctx: LiveTranscriptionSourceContext
     ) -> some View {
         let source = ctx.currentModel.sources[idx]
-        let globalInputs = TranscriptionInputsConfigStore.shared.inputs
-        let resolvedInput = source.transInputID.flatMap { id in globalInputs.first { $0.id == id } }
+        let inputStore = TranscriptionInputsConfigStore.shared
+        let linkedInput = source.transInputID.flatMap(inputStore.input(for:))
+        // The input whose settings the transcript actually uses, which for an unlinked source
+        // is the one on the same device and channel.
+        let resolvedInput = inputStore.effectiveInput(for: source)
         let sourceCanBeEnabled = source.isEnabled || ctx.enabledSourcesOnDashboard < ctx.dashboardTranscriptionInputLimit
 
         VStack(alignment: .leading, spacing: 6) {
@@ -1698,7 +1701,84 @@ extension DashboardTileEditView {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            if linkedInput == nil {
+                liveTranscription_unlinkedSourceStatus(idx: idx, matchedInput: resolvedInput, ctx: ctx)
+            }
         }
+    }
+
+    /// Shown for a source with no linked transcription input. Such a source still transcribes
+    /// from its own device and channel, but only an input's profanity and word filters apply,
+    /// and the row otherwise looks like a linked one.
+    @ViewBuilder private func liveTranscription_unlinkedSourceStatus(
+        idx: Int,
+        matchedInput: TranscriptionInputConfig?,
+        ctx: LiveTranscriptionSourceContext
+    ) -> some View {
+        let inputStore = TranscriptionInputsConfigStore.shared
+        if let matched = matchedInput {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Not linked. Using \(matched.name), the input on the same device and channel.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Link") { liveTranscription_link(idx: idx, to: matched.id, ctx: ctx) }
+                    .controlSize(.small)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Label {
+                    Text(ctx.currentModel.profanity.mode == .off
+                         ? "Not linked to a transcription input, so no profanity or word filters apply."
+                         : "Not linked to a transcription input. Only this tile's older profanity setting applies; word filters don't.")
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .font(.caption)
+                .foregroundStyle(.orange)
+
+                HStack(spacing: 8) {
+                    if !inputStore.inputs.isEmpty {
+                        Menu("Link to Input") {
+                            ForEach(inputStore.inputs) { input in
+                                Button(input.name) { liveTranscription_link(idx: idx, to: input.id, ctx: ctx) }
+                            }
+                        }
+                        .fixedSize()
+                    }
+                    Button("Create Input from Source") {
+                        liveTranscription_createInput(fromSourceAt: idx, ctx: ctx)
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func liveTranscription_link(idx: Int, to inputID: UUID, ctx: LiveTranscriptionSourceContext) {
+        var updated = ctx.currentModel
+        guard updated.sources.indices.contains(idx) else { return }
+        updated.sources[idx].transInputID = inputID
+        ctx.updateModel(updated)
+    }
+
+    /// A new input for the source's device and channel, carrying the tile's own profanity
+    /// setting so linking doesn't switch filtering off.
+    private func liveTranscription_createInput(fromSourceAt idx: Int, ctx: LiveTranscriptionSourceContext) {
+        guard ctx.currentModel.sources.indices.contains(idx) else { return }
+        let source = ctx.currentModel.sources[idx]
+        let input = TranscriptionInputConfig(
+            name: source.transcriptDisplayName,
+            deviceUID: source.deviceUID,
+            channelIndex: source.channelIndex,
+            color: source.color,
+            profanitySettings: ctx.currentModel.profanity
+        )
+        TranscriptionInputsConfigStore.shared.inputs.append(input)
+        liveTranscription_link(idx: idx, to: input.id, ctx: ctx)
     }
 
     @ViewBuilder private func liveTranscription_sourcesSection(ctx: LiveTranscriptionSourceContext) -> some View {

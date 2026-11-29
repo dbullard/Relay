@@ -31,6 +31,50 @@ final class TranscriptionInputsConfigStore {
         inputs.first { $0.id == id }
     }
 
+    /// The input on the same device and channel as `source`, the rule the one-time link
+    /// migration uses.
+    func inputMatchingDevice(of source: LiveTranscriptionSourceConfig) -> TranscriptionInputConfig? {
+        inputs.first { $0.deviceUID == source.deviceUID && $0.channelIndex == source.channelIndex }
+    }
+
+    /// The input whose settings (profanity, word filters, gain, engine) apply to `source`: the
+    /// linked one, or for an unlinked source (or one whose input was deleted) the input on the
+    /// same device and channel. Unlinked sources still transcribe from their own device and
+    /// channel, so this is the input the user sees configured for that audio.
+    func effectiveInput(for source: LiveTranscriptionSourceConfig) -> TranscriptionInputConfig? {
+        if let id = source.transInputID, let linked = input(for: id) {
+            return linked
+        }
+        return inputMatchingDevice(of: source)
+    }
+
+    /// Links each source with no `transInputID` to the input on the same device and channel.
+    /// Sources with a link are left alone even when it doesn't resolve here: in a synced tab the
+    /// link may belong to another computer's inputs, and overwriting it would break that one.
+    func linkingUnlinkedSources(in tabs: [DashboardTab]) -> [DashboardTab] {
+        guard !inputs.isEmpty else { return tabs }
+        var updated = tabs
+        for ti in updated.indices {
+            for li in updated[ti].tiles.indices {
+                guard let modules = updated[ti].tiles[li].modules else { continue }
+                for mi in modules.indices {
+                    guard case .liveTranscription(var model) = modules[mi].kind else { continue }
+                    var changed = false
+                    for si in model.sources.indices where model.sources[si].transInputID == nil {
+                        if let match = inputMatchingDevice(of: model.sources[si]) {
+                            model.sources[si].transInputID = match.id
+                            changed = true
+                        }
+                    }
+                    if changed {
+                        updated[ti].tiles[li].modules?[mi].kind = .liveTranscription(model)
+                    }
+                }
+            }
+        }
+        return updated
+    }
+
     func forcePersist() {
         persist()
     }

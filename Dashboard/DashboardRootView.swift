@@ -586,61 +586,50 @@ struct DashboardRootView: View {
 
     private static let transcriptionMigrationFlagKey = "relay_transcription_inputs_migrated_v2"
 
+    /// Links Live Transcription sources to transcription inputs, where their profanity and
+    /// word filters live.
+    ///
+    /// The first time on a computer, it also creates one input per device and channel the
+    /// dashboard's sources use. After that it only links: every dashboard loaded later (opened
+    /// from a file, or carried over from another computer) gets its unlinked sources linked to
+    /// the input on the same device and channel. Before, the whole step ran once, so those
+    /// sources stayed unlinked and their transcript went unfiltered.
     static func migrateTranscriptionInputs(tabs: [DashboardTab]) -> [DashboardTab] {
-        guard !UserDefaults.standard.bool(forKey: transcriptionMigrationFlagKey) else {
-            return tabs
+        let store = TranscriptionInputsConfigStore.shared
+        if !UserDefaults.standard.bool(forKey: transcriptionMigrationFlagKey) {
+            UserDefaults.standard.set(true, forKey: transcriptionMigrationFlagKey)
+            createTranscriptionInputs(forSourcesIn: tabs, in: store)
         }
-        UserDefaults.standard.set(true, forKey: transcriptionMigrationFlagKey)
+        return store.linkingUnlinkedSources(in: tabs)
+    }
 
-        // Collect all LiveTranscriptionSourceConfig instances across all tiles
-        var allSources: [(tabIndex: Int, tileIndex: Int, moduleIndex: Int, sourceIndex: Int, source: LiveTranscriptionSourceConfig)] = []
-        for (ti, tab) in tabs.enumerated() {
-            for (li, tile) in tab.tiles.enumerated() {
-                guard let modules = tile.modules else { continue }
-                for (mi, module) in modules.enumerated() {
+    /// One input per device and channel used by an unlinked source that no input covers yet.
+    /// Each new input keeps the profanity setting of the first tile that uses it: profanity used
+    /// to be set per tile, and dropping it here left migrated transcripts unfiltered.
+    private static func createTranscriptionInputs(forSourcesIn tabs: [DashboardTab], in store: TranscriptionInputsConfigStore) {
+        var created: [TranscriptionInputConfig] = []
+        for tab in tabs {
+            for tile in tab.tiles {
+                for module in tile.modules ?? [] {
                     guard case .liveTranscription(let model) = module.kind else { continue }
-                    for (si, source) in model.sources.enumerated() {
-                        allSources.append((ti, li, mi, si, source))
+                    for source in model.sources where source.transInputID == nil {
+                        let covered = store.inputMatchingDevice(of: source) != nil
+                            || created.contains { $0.deviceUID == source.deviceUID && $0.channelIndex == source.channelIndex }
+                        guard !covered else { continue }
+                        created.append(TranscriptionInputConfig(
+                            name: source.displayName.isEmpty ? "Input \(store.inputs.count + created.count + 1)" : source.displayName,
+                            deviceUID: source.deviceUID,
+                            channelIndex: source.channelIndex,
+                            color: source.color,
+                            profanitySettings: model.profanity
+                        ))
                     }
                 }
             }
         }
-
-        // Build deduplicated map: (deviceUID, channelIndex) -> TranscriptionInputConfig
-        var configByKey: [String: TranscriptionInputConfig] = [:]
-        for entry in allSources {
-            let source = entry.source
-            let key = "\(source.deviceUID ?? "default"):\(source.channelIndex)"
-            if configByKey[key] == nil {
-                let config = TranscriptionInputConfig(
-                    name: source.displayName.isEmpty ? "Input \(configByKey.count + 1)" : source.displayName,
-                    deviceUID: source.deviceUID,
-                    channelIndex: source.channelIndex,
-                    color: source.color
-                )
-                configByKey[key] = config
-            }
-        }
-
-        // Register configs in the global store
-        let store = TranscriptionInputsConfigStore.shared
-        for config in configByKey.values {
-            if store.input(for: config.id) == nil {
-                store.inputs.append(config)
-            }
-        }
+        guard !created.isEmpty else { return }
+        store.inputs.append(contentsOf: created)
         store.forcePersist()
-
-        // Write transInputID back into each source
-        var updatedTabs = tabs
-        for entry in allSources {
-            let source = entry.source
-            let key = "\(source.deviceUID ?? "default"):\(source.channelIndex)"
-            guard let config = configByKey[key] else { continue }
-            updatedTabs[entry.tabIndex].tiles[entry.tileIndex].modules?[entry.moduleIndex]
-                .updateLiveTranscriptionSource(at: entry.sourceIndex, transInputID: config.id)
-        }
-        return updatedTabs
     }
 
 

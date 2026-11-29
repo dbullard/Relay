@@ -1273,20 +1273,8 @@ final class LiveTranscriptionController: ObservableObject {
         }
     }
 
-    /// The transcription input whose settings (profanity, word filters, gain, engine) apply to
-    /// `source`.
-    ///
-    /// Sources link to an input by `transInputID`, but the link is written only by a one-time
-    /// migration per computer. A dashboard saved before inputs existed, or opened on a computer
-    /// that had already migrated, keeps unlinked sources that still transcribe from their own
-    /// device and channel. Those match the input on the same device and channel, the same rule
-    /// the migration uses, so the settings shown for that input actually apply.
     private func resolveTranscriptionInput(for source: LiveTranscriptionSourceConfig) -> TranscriptionInputConfig? {
-        let store = TranscriptionInputsConfigStore.shared
-        if let transInputID = source.transInputID, let linked = store.input(for: transInputID) {
-            return linked
-        }
-        return store.inputs.first { $0.deviceUID == source.deviceUID && $0.channelIndex == source.channelIndex }
+        TranscriptionInputsConfigStore.shared.effectiveInput(for: source)
     }
 
     /// Text filters are read from the input store on demand rather than cached at pipeline
