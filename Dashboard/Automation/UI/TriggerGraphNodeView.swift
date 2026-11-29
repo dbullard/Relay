@@ -2166,7 +2166,7 @@ struct TriggerGraphNodeView: View {
                 .frame(width: 60)
             }
 
-            Text("Leave Filter empty to fire on any change for the selected event, or enter an exact value (slide label, presentation name, message name, or timer name) to only fire for that specific one.")
+            Text("Leave Filter empty to fire on any change for the selected event, or enter an exact value (slide group name such as \"Chorus\", presentation name, message name, or timer name) to only fire for that specific one.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

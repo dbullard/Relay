@@ -462,6 +462,9 @@ final class ProPresenterService: ObservableObject {
         var color: CodableColor?
         var slideTexts: [String]
         var slideUUIDs: [String]
+        /// One flag per slide in the group, in order (not compacted like `slideTexts`).
+        /// Empty when the payload carries no `enabled` keys; then every slide counts as enabled.
+        var slideEnabled: [Bool] = []
     }
     struct TimerItem: Equatable, Identifiable {
         var id: String { uuid ?? name ?? "timer" }
@@ -519,6 +522,10 @@ final class ProPresenterService: ObservableObject {
         // Timers (structured)
         var lastTimers: [TimerItem] = []
         var lastAudienceMessages: [AudienceMessageOption] = []
+        /// The LIVE slide's 0-based index and group, for automation triggers. Differs from
+        /// `status.slideIndex`/`status.groupName` on a Next Slide tile, which shows the next slide.
+        var triggerSlideIndex: Int? = nil
+        var triggerGroupName: String? = nil
     }
 
     /// The subset of State relevant to detecting a change worth firing an automation
@@ -554,8 +561,10 @@ final class ProPresenterService: ObservableObject {
         }
         return ChangeSnapshot(
             slideUUID: state.status.slideUUID,
-            slideIndex: state.status.slideIndex,
-            slideLabel: state.status.slideLabel,
+            slideIndex: state.triggerSlideIndex,
+            // The trigger filter matches this against the group name (e.g. "Chorus").
+            // `status.slideLabel` is only the tile's own "Current"/"Next" label.
+            slideLabel: state.triggerGroupName,
             presentationName: state.status.presentationName,
             arrangementName: state.status.arrangementName,
             activeMessageName: activeMessage?.name,
@@ -825,6 +834,8 @@ final class ProPresenterService: ObservableObject {
         state.lastThumbnailNextData = nil
         state.lastTimers = []
         state.lastAudienceMessages = []
+        state.triggerSlideIndex = nil
+        state.triggerGroupName = nil
     }
 
     private func isTransportDisconnectError(_ error: Error) -> Bool {
@@ -1223,7 +1234,11 @@ final class ProPresenterService: ObservableObject {
                     let colorValue = parseGroupColor(from: obj["color"] ?? obj["groupColor"] ?? obj["colorInfo"])
                     let slideTexts = slides.compactMap { slideText(from: $0) }
                     let slideUUIDs = slides.compactMap { slideUUID(from: $0) }
-                    ranges.append(.init(start: rangeStart, end: rangeEnd, name: name, color: colorValue, slideTexts: slideTexts, slideUUIDs: slideUUIDs))
+                    let slideEnabled = slides.map { slide -> Bool in
+                        if case .bool(false)? = slide["enabled"] { return false }
+                        return true
+                    }
+                    ranges.append(.init(start: rangeStart, end: rangeEnd, name: name, color: colorValue, slideTexts: slideTexts, slideUUIDs: slideUUIDs, slideEnabled: slideEnabled))
                     if let slideIndex, slideIndex >= rangeStart && slideIndex <= rangeEnd, matchedName == nil {
                         matchedName = name
                         matchedColor = colorValue
@@ -1410,6 +1425,28 @@ final class ProPresenterService: ObservableObject {
             if !hasRanges { return true }
             if timeRefreshDue { return true }
             return lastMatchedRawIndex != currentRawIndex
+        }
+
+        /// The range holding a 0-based slide index (ranges use 1-based `start`/`end`).
+        static func range(containingRawIndex rawIndex: Int, in ranges: [ProPresenterGroupRange]) -> ProPresenterGroupRange? {
+            let displayIndex = rawIndex + 1
+            return ranges.first(where: { displayIndex >= $0.start && displayIndex <= $0.end })
+        }
+
+        /// The 0-based index of the slide ProPresenter advances to after `rawIndex`: the next one
+        /// that isn't disabled. Nil when there is none in this presentation (the last slide), so
+        /// callers never show "22/21". `total` is only used when there are no group ranges.
+        static func nextEnabledRawIndex(after rawIndex: Int, ranges: [ProPresenterGroupRange], total: Int?) -> Int? {
+            let slideCount = ranges.map(\.end).max() ?? total
+            var candidate = rawIndex + 1
+            while true {
+                if let slideCount, candidate >= slideCount { return nil }
+                guard let range = range(containingRawIndex: candidate, in: ranges) else { return candidate }
+                let offset = candidate + 1 - range.start
+                let isEnabled = offset < range.slideEnabled.count ? range.slideEnabled[offset] : true
+                if isEnabled { return candidate }
+                candidate += 1
+            }
         }
 
         static func resolvedCurrentSlideIndex(
@@ -1774,7 +1811,9 @@ final class ProPresenterService: ObservableObject {
             var presentationTotal: Int? = nil
             var presentationGroupName: String? = nil
             var presentationGroupColor: CodableColor? = nil
-            let shouldUseGroupInfo = config.showGroupName || config.showGroupColor || config.showSlideNumbers
+            // Always resolve groups in slide modes, not only when the tile shows them: automation
+            // triggers filter on the group name and shared values publish it.
+            let shouldUseGroupInfo = config.dataMode.isSlideMode
             if config.dataMode.isSlideMode {
                 let (name, usedPath, preview, err, resolvedTotal) = await fetchActivePresentationName(
                     host: host,
@@ -1852,11 +1891,11 @@ final class ProPresenterService: ObservableObject {
                             sPres.lastSlideTotal = total
                             sPres.lastSlideTotalUpdated = now
                         }
-                        if let groupName {
+                        // A fetch that found the presentation is authoritative, including "no group
+                        // for this slide": keeping the previous name left a stale label up.
+                        if total != nil || !groupRanges.isEmpty {
                             presentationGroupName = groupName
                             sPres.lastGroupName = groupName
-                        }
-                        if let groupColor {
                             presentationGroupColor = groupColor
                             sPres.lastGroupColor = groupColor
                         }
@@ -1909,16 +1948,25 @@ final class ProPresenterService: ObservableObject {
 
             let latestStateForGroup = (stateByModuleID[moduleID] ?? State())
             let groupRangesForMatch = latestStateForGroup.lastGroupRanges
+            let isNextOnly = config.dataMode == .slideNextOnly
             var matchedGroupSlideIndex: Int? = nil
+            // The LIVE slide's 0-based index, for automation triggers. On a Next Slide tile the
+            // text/UUID fallbacks below identify the next slide, so they don't count as live.
+            var liveSlideIndex: Int? = currentSlideIndex ?? (isNextOnly ? nil : normalized.slideIndex)
             // ProPresenter's slide_index is authoritative, so no text/UUID guessing is needed when
             // we have it. The inference below is only a fallback for servers without that endpoint.
             let preferredDisplayIndex = latestStateForGroup.lastGroupSlideIndex.map { $0 + 1 }
             if let currentSlideIndex {
-                normalized.slideIndex = currentSlideIndex
-                if shouldUseGroupInfo,
-                   let match = groupRangesForMatch.first(where: { currentSlideIndex + 1 >= $0.start && currentSlideIndex + 1 <= $0.end }) {
-                    normalized.groupName = match.name
-                    normalized.groupColor = match.color
+                // A Next Slide tile shows the next slide's text, so its number and group must be
+                // the next slide's too: the next ENABLED one, or none after the last slide.
+                normalized.slideIndex = isNextOnly
+                    ? ProPresenterSlideIdentity.nextEnabledRawIndex(
+                        after: currentSlideIndex,
+                        ranges: groupRangesForMatch,
+                        total: normalized.slideTotal
+                    )
+                    : currentSlideIndex
+                if ProPresenterSlideIdentity.range(containingRawIndex: currentSlideIndex, in: groupRangesForMatch) != nil {
                     matchedGroupSlideIndex = currentSlideIndex
                 }
             }
@@ -1938,13 +1986,10 @@ final class ProPresenterService: ObservableObject {
                 let uuidRawIndex = uuidDisplayIndex - 1
                 normalized.slideIndex = uuidRawIndex
                 matchedGroupSlideIndex = uuidRawIndex
-                if shouldUseGroupInfo {
-                    normalized.groupName = match.name
-                    normalized.groupColor = match.color
-                }
+                if !isNextOnly { liveSlideIndex = uuidRawIndex }
             }
 
-            let shouldInferSlideIndex = config.dataMode.isSlideMode && (config.showSlideNumbers || config.showGroupName || config.showGroupColor)
+            let shouldInferSlideIndex = config.dataMode.isSlideMode
 
             if shouldInferSlideIndex,
                currentSlideIndex == nil,
@@ -1956,14 +2001,9 @@ final class ProPresenterService: ObservableObject {
                 ranges: groupRangesForMatch
                ) {
                 normalized.slideIndex = resolvedIndex
-                let displayIndex = resolvedIndex + 1
-                if config.showGroupName || config.showGroupColor,
-                   let match = groupRangesForMatch.first(where: { displayIndex >= $0.start && displayIndex <= $0.end }) {
+                if !isNextOnly { liveSlideIndex = resolvedIndex }
+                if ProPresenterSlideIdentity.range(containingRawIndex: resolvedIndex, in: groupRangesForMatch) != nil {
                     matchedGroupSlideIndex = resolvedIndex
-                    if normalized.groupName != match.name || normalized.groupColor != match.color {
-                        normalized.groupName = match.name
-                        normalized.groupColor = match.color
-                    }
                 }
             }
 
@@ -1982,15 +2022,27 @@ final class ProPresenterService: ObservableObject {
                 ranges: groupRangesForMatch
                ) {
                 normalized.slideIndex = resolvedBlankIndex
-                let displayIndex = resolvedBlankIndex + 1
-                if let currentMatch = groupRangesForMatch.first(where: { displayIndex >= $0.start && displayIndex <= $0.end }) {
+                if !isNextOnly { liveSlideIndex = resolvedBlankIndex }
+                if ProPresenterSlideIdentity.range(containingRawIndex: resolvedBlankIndex, in: groupRangesForMatch) != nil {
                     matchedGroupSlideIndex = resolvedBlankIndex
-                    if config.showGroupName || config.showGroupColor {
-                        normalized.groupName = currentMatch.name
-                        normalized.groupColor = currentMatch.color
-                    }
                 }
             }
+
+            // With group ranges, the group comes from the resolved index alone, and is cleared when
+            // nothing matches. Leaving the earlier value in place showed the previous group's name.
+            if shouldUseGroupInfo, !groupRangesForMatch.isEmpty {
+                let match = normalized.slideIndex.flatMap {
+                    ProPresenterSlideIdentity.range(containingRawIndex: $0, in: groupRangesForMatch)
+                }
+                normalized.groupName = match?.name
+                normalized.groupColor = match?.color
+            }
+            let triggerGroupName: String? = {
+                if groupRangesForMatch.isEmpty { return isNextOnly ? nil : normalized.groupName }
+                return liveSlideIndex
+                    .flatMap { ProPresenterSlideIdentity.range(containingRawIndex: $0, in: groupRangesForMatch) }?
+                    .name
+            }()
 
             let shouldFetchThumbnails = config.slideContentMode == .thumbnail && config.dataMode.isSlideMode
             let thumbnailQuality = 400
@@ -2018,11 +2070,12 @@ final class ProPresenterService: ObservableObject {
                     }
 
                     if config.dataMode.supportsNextPreview {
-                        let nextIndex = currentIndex + 1
-                        if let total = normalized.slideTotal, nextIndex >= total {
-                            s.lastThumbnailNextIndex = nil
-                            s.lastThumbnailNextData = nil
-                        } else {
+                        // Skips disabled slides, as ProPresenter does; nil after the last slide.
+                        if let nextIndex = ProPresenterSlideIdentity.nextEnabledRawIndex(
+                            after: currentIndex,
+                            ranges: groupRangesForMatch,
+                            total: normalized.slideTotal
+                        ) {
                             let needsNext = s.lastThumbnailPlaylistItemIndex != playlistItemIndex
                                 || s.lastThumbnailNextIndex != nextIndex
                                 || s.lastThumbnailQuality != thumbnailQuality
@@ -2039,6 +2092,9 @@ final class ProPresenterService: ObservableObject {
                                 s.lastThumbnailPlaylistItemIndex = playlistItemIndex
                                 s.lastThumbnailQuality = thumbnailQuality
                             }
+                        } else {
+                            s.lastThumbnailNextIndex = nil
+                            s.lastThumbnailNextData = nil
                         }
                     }
                 }
@@ -2054,6 +2110,8 @@ final class ProPresenterService: ObservableObject {
             }
             #endif
             s.status = normalized
+            s.triggerSlideIndex = liveSlideIndex
+            s.triggerGroupName = triggerGroupName
             s.lastError = nil
             s.lastUpdated = Date()
             s.lastSuccessAt = s.lastUpdated
@@ -2139,6 +2197,8 @@ final class ProPresenterService: ObservableObject {
                     nextSlideNotes: nil,
                     nextSlideUUID: nil
                 )
+                s.triggerSlideIndex = nil
+                s.triggerGroupName = nil
                 s.lastError = nil
                 s.lastUpdated = Date()
                 s.lastSuccessAt = s.lastUpdated
@@ -3249,46 +3309,53 @@ struct ProPresenterModuleView: View {
 		let currentCardHeight = currentTextHeight + headerHeight + cardPadding
 		let nextTextHeight = (baseFontSize * 0.85) * CGFloat(reservedLines)
 		let nextCardHeight = nextTextHeight + headerHeight + cardPadding
-		let nextGroupMatch: ProPresenterService.ProPresenterGroupRange? = {
-                guard !state.lastGroupRanges.isEmpty else { return nil }
-                if let nextText = state.status.nextSlideText,
-                   !nextText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let normalizedNext = normalizeSlideTextForMatch(nextText)
-                    if !normalizedNext.isEmpty {
-                        return state.lastGroupRanges.first(where: { range in
-                            range.slideTexts.contains { normalizeSlideTextForMatch($0) == normalizedNext }
-                        })
-                    }
+        // The slide ProPresenter goes to next: skips disabled slides, nil after the last one
+        // (the next slide then belongs to another presentation, so we show no number or group).
+        let nextRawIndex: Int? = state.status.slideIndex.flatMap {
+            ProPresenterService.ProPresenterSlideIdentity.nextEnabledRawIndex(
+                after: $0,
+                ranges: state.lastGroupRanges,
+                total: state.status.slideTotal
+            )
+        }
+        let nextGroupMatch: ProPresenterService.ProPresenterGroupRange? = {
+            guard !state.lastGroupRanges.isEmpty else { return nil }
+            // With ProPresenter's own slide_index the position is exact. Matching by text instead
+            // picks the first group with the same lyrics, which is wrong for repeated choruses.
+            if state.lastAPISlideIndex != nil {
+                return nextRawIndex.flatMap {
+                    ProPresenterService.ProPresenterSlideIdentity.range(containingRawIndex: $0, in: state.lastGroupRanges)
                 }
-                guard let displayIndex = displayIndex(for: state.status, state: state) else { return nil }
-			let nextDisplayIndex = displayIndex + 1
-			return state.lastGroupRanges.first(where: { nextDisplayIndex >= $0.start && nextDisplayIndex <= $0.end })
-		}()
-        let nextHeaderGroupText: String = {
-            let trimmedMatch = nextGroupMatch?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !trimmedMatch.isEmpty {
-                return trimmedMatch
             }
-            let trimmedFallback = fallbackGroupText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmedFallback
+            if let nextText = state.status.nextSlideText,
+               !nextText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let normalizedNext = normalizeSlideTextForMatch(nextText)
+                if !normalizedNext.isEmpty {
+                    return state.lastGroupRanges.first(where: { range in
+                        range.slideTexts.contains { normalizeSlideTextForMatch($0) == normalizedNext }
+                    })
+                }
+            }
+            return nextRawIndex.flatMap {
+                ProPresenterService.ProPresenterSlideIdentity.range(containingRawIndex: $0, in: state.lastGroupRanges)
+            }
         }()
-        let nextHeaderGroupTextForLayout: String = {
-            return showGroupName ? nextHeaderGroupText : nextHeaderGroupText
-        }()
+        // No fallback to the current slide's group: when the next group is unknown, a label
+        // here would be the wrong one.
+        let nextHeaderGroupText: String = nextGroupMatch?.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let nextHeaderGroupTextForLayout = nextHeaderGroupText
         let nextHeaderGroupColorForLayout: Color = showGroupName ? headerTextColorForLayout : .clear
         let nextHeaderBarColor: Color? = {
             guard showGroupColor else { return headerBarColor }
             return nextGroupMatch?.color?.swiftUIColor ?? headerBarColor
         }()
-		let nextHeaderInfo: String = {
-            guard config.showSlideNumbers else { return "" }
-            guard let displayIndex = displayIndex(for: state.status, state: state) else { return "" }
-            let total = state.status.slideTotal
-            let nextIndex = displayIndex + 1
-            if let total, total > 0 {
-                return "\(nextIndex)/\(total)"
+        let nextHeaderInfo: String = {
+            guard config.showSlideNumbers, let nextRawIndex else { return "" }
+            let nextDisplayIndex = nextRawIndex + 1
+            if let total = state.status.slideTotal, total > 0 {
+                return "\(nextDisplayIndex)/\(total)"
             }
-            return "\(nextIndex)"
+            return "\(nextDisplayIndex)"
         }()
 		let primaryTitle = showHeaderBar ? headerTitle : defaultTitle
         let shouldShowPrimaryCard = true
