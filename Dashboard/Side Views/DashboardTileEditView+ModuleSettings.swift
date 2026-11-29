@@ -902,6 +902,14 @@ extension DashboardTileEditView {
         ))
 
         if currentModel.limitColorEnabled {
+            Toggle("Show Warning Text", isOn: Binding(
+                get: { currentModel.showsLimitText },
+                set: { v in var u = currentModel; u.showsLimitText = v; updateModel(u) }
+            ))
+            .help(currentModel.weighting == .ca
+                  ? "Off shows only the symbol, without “Out of Range” or “At Limit”."
+                  : "Off shows only the symbol, without “Over Limit” or “Near Limit”.")
+
             if currentModel.weighting == .ca {
                 HStack {
                     Text("Upper Limit"); Spacer()

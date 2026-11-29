@@ -66,5 +66,14 @@ final class DbReaderTests: XCTestCase {
         XCTAssertEqual(model.showBarMeter, false)
         XCTAssertEqual(model.caUpperLimit, 12.0)
         XCTAssertEqual(model.caLowerLimit, 8.0)
+        XCTAssertEqual(model.showsLimitText, true)
+    }
+
+    func testShowsLimitTextRoundTrips() throws {
+        var model = DbReaderModuleModel()
+        model.showsLimitText = false
+        let data = try JSONEncoder().encode(model)
+        let decoded = try JSONDecoder().decode(DbReaderModuleModel.self, from: data)
+        XCTAssertEqual(decoded.showsLimitText, false)
     }
 }

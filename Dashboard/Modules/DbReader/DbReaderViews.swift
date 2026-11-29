@@ -467,7 +467,7 @@ struct DbReaderTileView: View {
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {
                 weightingText
-                limitBadge(model: model, spl: spl, showsTitle: true)
+                limitBadge(model: model, spl: spl, showsTitle: model.showsLimitText)
             }
             HStack(spacing: 4) {
                 weightingText
@@ -477,7 +477,8 @@ struct DbReaderTileView: View {
     }
 
     /// Words and a symbol alongside the limit colour, so the state doesn't rely on colour.
-    /// Symbol only when the tile is too narrow for the words.
+    /// Symbol only when the tile is too narrow for the words, or when Show Warning Text is off.
+    /// VoiceOver still reads the words either way.
     @ViewBuilder
     private func limitBadge(model: DbReaderModuleModel, spl: Double, showsTitle: Bool) -> some View {
         if let level = DbReaderLimitLevel.level(for: spl, model: model), level != .normal {

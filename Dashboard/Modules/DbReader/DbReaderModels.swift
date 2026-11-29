@@ -89,6 +89,8 @@ struct DbReaderModuleModel: Codable, Equatable {
     var limitColorNormal: CodableColor
     var limitColorWarning: CodableColor
     var limitColorAlert: CodableColor
+    /// Words ("Out of Range", "Over Limit") next to the limit symbol. Off shows the symbol alone.
+    var showsLimitText: Bool
 
     var showBarMeter: Bool
     var caUpperLimit: Double
@@ -118,6 +120,7 @@ struct DbReaderModuleModel: Codable, Equatable {
         limitColorNormal: CodableColor = CodableColor(.white),
         limitColorWarning: CodableColor = CodableColor(.yellow),
         limitColorAlert: CodableColor = CodableColor(.red),
+        showsLimitText: Bool = true,
         showBarMeter: Bool = false,
         caUpperLimit: Double = 12.0,
         caLowerLimit: Double = 8.0
@@ -145,6 +148,7 @@ struct DbReaderModuleModel: Codable, Equatable {
         self.limitColorNormal = limitColorNormal
         self.limitColorWarning = limitColorWarning
         self.limitColorAlert = limitColorAlert
+        self.showsLimitText = showsLimitText
         self.showBarMeter = showBarMeter
         self.caUpperLimit = caUpperLimit
         self.caLowerLimit = caLowerLimit
@@ -180,6 +184,7 @@ struct DbReaderModuleModel: Codable, Equatable {
         case limitColorNormal
         case limitColorWarning
         case limitColorAlert
+        case showsLimitText
         case showBarMeter
         case caUpperLimit
         case caLowerLimit
@@ -239,6 +244,7 @@ struct DbReaderModuleModel: Codable, Equatable {
         limitColorNormal = try container.decodeIfPresent(CodableColor.self, forKey: .limitColorNormal) ?? CodableColor(.white)
         limitColorWarning = try container.decodeIfPresent(CodableColor.self, forKey: .limitColorWarning) ?? CodableColor(.yellow)
         limitColorAlert = try container.decodeIfPresent(CodableColor.self, forKey: .limitColorAlert) ?? CodableColor(.red)
+        showsLimitText = try container.decodeIfPresent(Bool.self, forKey: .showsLimitText) ?? true
         showBarMeter = try container.decodeIfPresent(Bool.self, forKey: .showBarMeter) ?? false
         caUpperLimit = try container.decodeIfPresent(Double.self, forKey: .caUpperLimit) ?? 12.0
         caLowerLimit = try container.decodeIfPresent(Double.self, forKey: .caLowerLimit) ?? 8.0
@@ -270,6 +276,7 @@ struct DbReaderModuleModel: Codable, Equatable {
         try container.encode(limitColorNormal, forKey: .limitColorNormal)
         try container.encode(limitColorWarning, forKey: .limitColorWarning)
         try container.encode(limitColorAlert, forKey: .limitColorAlert)
+        try container.encode(showsLimitText, forKey: .showsLimitText)
         try container.encode(showBarMeter, forKey: .showBarMeter)
         try container.encode(caUpperLimit, forKey: .caUpperLimit)
         try container.encode(caLowerLimit, forKey: .caLowerLimit)
