@@ -67,6 +67,7 @@ private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
     case ccli
     case sequence
     case notes
+    case myNotes
 
     var defaultWidth: Double {
         switch self {
@@ -80,6 +81,7 @@ private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
         case .ccli: return 72
         case .sequence: return 120
         case .notes: return 180
+        case .myNotes: return 200
         }
     }
 
@@ -95,6 +97,7 @@ private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
         case .ccli: return 56
         case .sequence: return 80
         case .notes: return 100
+        case .myNotes: return 100
         }
     }
 
@@ -110,6 +113,7 @@ private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
         case .ccli: return 160
         case .sequence: return 280
         case .notes: return 420
+        case .myNotes: return 420
         }
     }
 
@@ -125,6 +129,7 @@ private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
         case .ccli: return 42
         case .sequence: return 56
         case .notes: return 84
+        case .myNotes: return 84
         }
     }
 }
@@ -243,6 +248,11 @@ struct PCOModuleConfig: Codable, Equatable {
     var rundownCCLIColumnWidth: Double
     var rundownSequenceColumnWidth: Double
     var rundownNotesColumnWidth: Double
+    /// Operator-only notes column (notes are stored on the tab, see `PCOItemNotesStore`).
+    var showRundownMyNotesColumn: Bool = false
+    var rundownMyNotesColumnWidth: Double = PCORundownColumnWidthKey.myNotes.defaultWidth
+    /// Leading SF Symbol on each item title showing its Planning Center item type.
+    var showRundownItemTypeIcons: Bool = true
     var showSummaryLine: Bool
     var summaryLineOrder: [PCOSummaryField]
     var summaryLineHidden: [PCOSummaryField]
@@ -356,6 +366,9 @@ struct PCOModuleConfig: Codable, Equatable {
         case rundownCCLIColumnWidth
         case rundownSequenceColumnWidth
         case rundownNotesColumnWidth
+        case showRundownMyNotesColumn
+        case rundownMyNotesColumnWidth
+        case showRundownItemTypeIcons
         case showSummaryLine
         case summaryLineOrder
         case summaryLineHidden
@@ -396,6 +409,9 @@ struct PCOModuleConfig: Codable, Equatable {
         rundownCCLIColumnWidth: Double,
         rundownSequenceColumnWidth: Double,
         rundownNotesColumnWidth: Double,
+        showRundownMyNotesColumn: Bool = false,
+        rundownMyNotesColumnWidth: Double = PCORundownColumnWidthKey.myNotes.defaultWidth,
+        showRundownItemTypeIcons: Bool = true,
         showSummaryLine: Bool,
         summaryLineOrder: [PCOSummaryField] = PCOSummaryField.defaultOrder,
         summaryLineHidden: [PCOSummaryField] = [],
@@ -434,6 +450,9 @@ struct PCOModuleConfig: Codable, Equatable {
         self.rundownCCLIColumnWidth = rundownCCLIColumnWidth
         self.rundownSequenceColumnWidth = rundownSequenceColumnWidth
         self.rundownNotesColumnWidth = rundownNotesColumnWidth
+        self.showRundownMyNotesColumn = showRundownMyNotesColumn
+        self.rundownMyNotesColumnWidth = rundownMyNotesColumnWidth
+        self.showRundownItemTypeIcons = showRundownItemTypeIcons
         self.showSummaryLine = showSummaryLine
         self.summaryLineOrder = summaryLineOrder
         self.summaryLineHidden = summaryLineHidden
@@ -479,6 +498,9 @@ struct PCOModuleConfig: Codable, Equatable {
         self.rundownCCLIColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownCCLIColumnWidth) ?? PCORundownColumnWidthKey.ccli.defaultWidth
         self.rundownSequenceColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownSequenceColumnWidth) ?? PCORundownColumnWidthKey.sequence.defaultWidth
         self.rundownNotesColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownNotesColumnWidth) ?? PCORundownColumnWidthKey.notes.defaultWidth
+        self.showRundownMyNotesColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownMyNotesColumn) ?? false
+        self.rundownMyNotesColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownMyNotesColumnWidth) ?? PCORundownColumnWidthKey.myNotes.defaultWidth
+        self.showRundownItemTypeIcons = try container.decodeIfPresent(Bool.self, forKey: .showRundownItemTypeIcons) ?? true
         self.showSummaryLine = try container.decodeIfPresent(Bool.self, forKey: .showSummaryLine) ?? true
         self.summaryLineOrder = try container.decodeIfPresent([PCOSummaryField].self, forKey: .summaryLineOrder) ?? PCOSummaryField.defaultOrder
         self.summaryLineHidden = try container.decodeIfPresent([PCOSummaryField].self, forKey: .summaryLineHidden) ?? []
@@ -520,6 +542,9 @@ struct PCOModuleConfig: Codable, Equatable {
         try container.encode(rundownCCLIColumnWidth, forKey: .rundownCCLIColumnWidth)
         try container.encode(rundownSequenceColumnWidth, forKey: .rundownSequenceColumnWidth)
         try container.encode(rundownNotesColumnWidth, forKey: .rundownNotesColumnWidth)
+        try container.encode(showRundownMyNotesColumn, forKey: .showRundownMyNotesColumn)
+        try container.encode(rundownMyNotesColumnWidth, forKey: .rundownMyNotesColumnWidth)
+        try container.encode(showRundownItemTypeIcons, forKey: .showRundownItemTypeIcons)
         try container.encode(showSummaryLine, forKey: .showSummaryLine)
         try container.encode(summaryLineOrder, forKey: .summaryLineOrder)
         try container.encode(summaryLineHidden, forKey: .summaryLineHidden)
@@ -994,6 +1019,7 @@ struct PCOModuleSettingsInspector: View {
                                 config.rundownCCLIColumnWidth = PCORundownColumnWidthKey.ccli.defaultWidth
                                 config.rundownSequenceColumnWidth = PCORundownColumnWidthKey.sequence.defaultWidth
                                 config.rundownNotesColumnWidth = PCORundownColumnWidthKey.notes.defaultWidth
+                                config.rundownMyNotesColumnWidth = PCORundownColumnWidthKey.myNotes.defaultWidth
                                 onPersist()
                             }
                             .buttonStyle(.borderless)
@@ -1005,6 +1031,9 @@ struct PCOModuleSettingsInspector: View {
                             .foregroundStyle(.secondary)
 
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], alignment: .leading, spacing: 8) {
+                            optionChip("Icons", isSelected: config.showRundownItemTypeIcons) {
+                                toggleRundownColumn(\.showRundownItemTypeIcons)
+                            }
                             optionChip("Service times", isSelected: config.showRundownServiceTimeColumn) {
                                 toggleRundownColumn(\.showRundownServiceTimeColumn)
                             }
@@ -1031,6 +1060,9 @@ struct PCOModuleSettingsInspector: View {
                             }
                             optionChip("Notes", isSelected: config.showRundownNotesColumn) {
                                 toggleRundownColumn(\.showRundownNotesColumn)
+                            }
+                            optionChip("My Notes", isSelected: config.showRundownMyNotesColumn) {
+                                toggleRundownColumn(\.showRundownMyNotesColumn)
                             }
                         }
 
@@ -1923,6 +1955,14 @@ struct PCOTileView: View {
         effectiveConfig.showRundownNotesColumn
     }
 
+    private var showRundownMyNotesColumn: Bool {
+        effectiveConfig.showRundownMyNotesColumn
+    }
+
+    private var showRundownItemTypeIcons: Bool {
+        effectiveConfig.showRundownItemTypeIcons
+    }
+
     private var timeColumnWidth: CGFloat {
         CGFloat(effectiveConfig.rundownTimeColumnWidth)
     }
@@ -1963,6 +2003,10 @@ struct PCOTileView: View {
         CGFloat(effectiveConfig.rundownNotesColumnWidth)
     }
 
+    private var myNotesColumnWidth: CGFloat {
+        CGFloat(effectiveConfig.rundownMyNotesColumnWidth)
+    }
+
     private var visibleRundownTrailingColumns: [PCORundownColumnWidthKey] {
         var columns: [PCORundownColumnWidthKey] = []
         if showRundownKeyColumn { columns.append(.key) }
@@ -1973,6 +2017,7 @@ struct PCOTileView: View {
         if showRundownCCLIColumn { columns.append(.ccli) }
         if showRundownSequenceColumn { columns.append(.sequence) }
         if showRundownNotesColumn { columns.append(.notes) }
+        if showRundownMyNotesColumn { columns.append(.myNotes) }
         return columns
     }
 
@@ -2088,6 +2133,7 @@ struct PCOTileView: View {
     private var displayedCCLIColumnWidth: CGFloat { resolvedRundownWidths[.ccli] ?? ccliColumnWidth }
     private var displayedSequenceColumnWidth: CGFloat { resolvedRundownWidths[.sequence] ?? sequenceColumnWidth }
     private var displayedNotesColumnWidth: CGFloat { resolvedRundownWidths[.notes] ?? notesColumnWidth }
+    private var displayedMyNotesColumnWidth: CGFloat { resolvedRundownWidths[.myNotes] ?? myNotesColumnWidth }
 
     private func mutateModuleConfig(_ update: (inout PCOModuleConfig) -> Void) {
         guard let moduleConfigBinding else { return }
@@ -2108,6 +2154,7 @@ struct PCOTileView: View {
         case .ccli: return ccliColumnWidth
         case .sequence: return sequenceColumnWidth
         case .notes: return notesColumnWidth
+        case .myNotes: return myNotesColumnWidth
         }
     }
 
@@ -2125,6 +2172,7 @@ struct PCOTileView: View {
             case .ccli: config.rundownCCLIColumnWidth = Double(clamped)
             case .sequence: config.rundownSequenceColumnWidth = Double(clamped)
             case .notes: config.rundownNotesColumnWidth = Double(clamped)
+            case .myNotes: config.rundownMyNotesColumnWidth = Double(clamped)
             }
         }
     }
@@ -2141,6 +2189,7 @@ struct PCOTileView: View {
             config.rundownCCLIColumnWidth = PCORundownColumnWidthKey.ccli.defaultWidth
             config.rundownSequenceColumnWidth = PCORundownColumnWidthKey.sequence.defaultWidth
             config.rundownNotesColumnWidth = PCORundownColumnWidthKey.notes.defaultWidth
+            config.rundownMyNotesColumnWidth = PCORundownColumnWidthKey.myNotes.defaultWidth
         }
     }
 

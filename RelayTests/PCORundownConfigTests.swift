@@ -1,0 +1,40 @@
+import XCTest
+@testable import Relay
+
+/// Rundown module settings added for My Notes and item-type icons.
+@MainActor
+final class PCORundownConfigTests: XCTestCase {
+    private let newKeys = ["showRundownMyNotesColumn", "rundownMyNotesColumnWidth", "showRundownItemTypeIcons"]
+
+    func testLegacyConfigDefaults() throws {
+        let original = PCOModuleConfig.rundownDefault()
+        let data = try JSONEncoder().encode(original)
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for key in newKeys { object.removeValue(forKey: key) }
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(PCOModuleConfig.self, from: legacy)
+
+        XCTAssertFalse(decoded.showRundownMyNotesColumn)
+        XCTAssertEqual(decoded.rundownMyNotesColumnWidth, 200)
+        XCTAssertTrue(decoded.showRundownItemTypeIcons)
+        XCTAssertEqual(decoded, original)
+    }
+
+    func testConfigRoundTripsNewFields() throws {
+        var config = PCOModuleConfig.rundownDefault()
+        config.showRundownMyNotesColumn = true
+        config.rundownMyNotesColumnWidth = 260
+        config.showRundownItemTypeIcons = false
+
+        let decoded = try JSONDecoder().decode(PCOModuleConfig.self, from: JSONEncoder().encode(config))
+
+        XCTAssertEqual(decoded, config)
+    }
+
+    func testRundownDefaultValues() {
+        let config = PCOModuleConfig.rundownDefault()
+        XCTAssertFalse(config.showRundownMyNotesColumn)
+        XCTAssertTrue(config.showRundownItemTypeIcons)
+    }
+}
