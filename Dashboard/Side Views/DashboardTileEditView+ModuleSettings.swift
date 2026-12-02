@@ -811,7 +811,7 @@ extension DashboardTileEditView {
                 HStack {
                     Text("Average Window")
                     Spacer()
-                    TextField("", value: Binding(
+                    DeferredNumberField(value: Binding(
                         get: { currentModel.averagingWindowSeconds },
                         set: { v in var u = currentModel; u.averagingWindowSeconds = v; updateModel(u) }
                     ), formatter: historySecondsFormatter)
@@ -873,7 +873,7 @@ extension DashboardTileEditView {
                         get: { currentModel.historyWindowSeconds },
                         set: { v in var u = currentModel; u.historyWindowSeconds = Double(Int(round(v))); updateModel(u) }
                     ), in: 5...30)
-                    TextField("", value: Binding(
+                    DeferredNumberField(value: Binding(
                         get: { currentModel.historyWindowSeconds },
                         set: { v in var u = currentModel; u.historyWindowSeconds = v; updateModel(u) }
                     ), formatter: historySecondsFormatter)
@@ -913,7 +913,7 @@ extension DashboardTileEditView {
             if currentModel.weighting == .ca {
                 HStack {
                     Text("Upper Limit"); Spacer()
-                    TextField("12", value: Binding(
+                    DeferredNumberField("12", value: Binding(
                         get: { currentModel.caUpperLimit },
                         set: { v in var u = currentModel; u.caUpperLimit = max(u.caLowerLimit + 0.5, v); updateModel(u) }
                     ), format: .number)
@@ -922,7 +922,7 @@ extension DashboardTileEditView {
                 }
                 HStack {
                     Text("Lower Limit"); Spacer()
-                    TextField("8", value: Binding(
+                    DeferredNumberField("8", value: Binding(
                         get: { currentModel.caLowerLimit },
                         set: { v in var u = currentModel; u.caLowerLimit = min(u.caUpperLimit - 0.5, max(0, v)); updateModel(u) }
                     ), format: .number)
@@ -1006,7 +1006,7 @@ extension DashboardTileEditView {
             HStack {
                 Text("Upper limit").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                TextField("12", value: Binding(
+                DeferredNumberField("12", value: Binding(
                     get: { currentModel.caUpperLimit },
                     set: { v in var u = currentModel; u.caUpperLimit = max(u.caLowerLimit + 0.5, v); updateModel(u) }
                 ), format: .number)
@@ -1016,7 +1016,7 @@ extension DashboardTileEditView {
             HStack {
                 Text("Lower limit").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                TextField("8", value: Binding(
+                DeferredNumberField("8", value: Binding(
                     get: { currentModel.caLowerLimit },
                     set: { v in var u = currentModel; u.caLowerLimit = min(u.caUpperLimit - 0.5, max(0, v)); updateModel(u) }
                 ), format: .number)
