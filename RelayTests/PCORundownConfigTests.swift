@@ -32,6 +32,15 @@ final class PCORundownConfigTests: XCTestCase {
         XCTAssertEqual(decoded, config)
     }
 
+    func testItemTypeSymbols() {
+        XCTAssertEqual(PCOTileView.rundownItemSymbol(itemType: "song", isHeader: false), "music.note")
+        XCTAssertEqual(PCOTileView.rundownItemSymbol(itemType: "Song", isHeader: false), "music.note")
+        XCTAssertEqual(PCOTileView.rundownItemSymbol(itemType: "media", isHeader: false), "play.rectangle")
+        XCTAssertEqual(PCOTileView.rundownItemSymbol(itemType: "item", isHeader: false), "text.alignleft")
+        XCTAssertEqual(PCOTileView.rundownItemSymbol(itemType: "", isHeader: false), "text.alignleft")
+        XCTAssertNil(PCOTileView.rundownItemSymbol(itemType: "header", isHeader: true))
+    }
+
     func testRundownDefaultValues() {
         let config = PCOModuleConfig.rundownDefault()
         XCTAssertFalse(config.showRundownMyNotesColumn)

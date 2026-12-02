@@ -1834,7 +1834,7 @@ struct PCOTileView: View {
 
     /// Font for monospaced numeric details (order numbers, lengths).
     private var numericFont: Font {
-        .system(size: baseFontSize * 0.6, weight: primaryFontWeight, design: .monospaced)
+        .system(size: baseFontSize * 0.6, weight: primaryFontWeight).monospacedDigit()
     }
 
     private func applyCapitalization(_ string: String) -> String {
@@ -2316,6 +2316,51 @@ struct PCOTileView: View {
         } else {
             Color.clear.frame(width: rundownColumnGapWidth)
         }
+    }
+
+    // MARK: - Rundown styling
+
+    /// SF Symbol for a Planning Center item type. Headers get none.
+    static func rundownItemSymbol(itemType: String, isHeader: Bool) -> String? {
+        guard !isHeader else { return nil }
+        switch itemType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "song": return "music.note"
+        case "media": return "play.rectangle"
+        default: return "text.alignleft"
+        }
+    }
+
+    /// Item rows followed by another item row get a divider; a row before a header
+    /// (which has its own rule) or the last row doesn't.
+    private var rundownRowIDsWithDivider: Set<String> {
+        let rows = displayedRundownRows
+        var ids: Set<String> = []
+        for (index, row) in rows.enumerated() where !row.isHeader {
+            let nextIndex = rows.index(after: index)
+            guard nextIndex < rows.endIndex, !rows[nextIndex].isHeader else { continue }
+            ids.insert(row.id)
+        }
+        return ids
+    }
+
+    /// Section header in the Team Assignments badge style: small rounded uppercase
+    /// label followed by a hairline to the trailing edge.
+    private func rundownSectionHeader(_ title: String) -> some View {
+        HStack(spacing: 6) {
+            Text(applyCapitalization(title))
+                .font(.system(size: max(9.5, baseFontSize * 0.4), weight: .bold, design: .rounded))
+                .textCase(.uppercase)
+                .foregroundStyle(resolvedPrimaryColor.opacity(0.9))
+                .lineLimit(1)
+                .layoutPriority(1)
+            Rectangle()
+                .fill(resolvedPrimaryColor.opacity(0.12))
+                .frame(height: 1)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
+        .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: - My Notes
@@ -2936,9 +2981,7 @@ struct PCOTileView: View {
                     ProgressView("Loading rundown…")
                         .font(captionFont)
                 } else if let err = displayedRundownError {
-                    Text(applyCapitalization("Rundown error: \(err)"))
-                        .font(captionFont)
-                        .foregroundStyle(.red)
+                    pcoFetchErrorView(err, showsSignInAction: true)
                 } else if displayedRundownRows.isEmpty {
                     if let fetchError = pcoFetchStatus.error {
                         pcoFetchErrorView(fetchError, showsSignInAction: true)
@@ -3035,18 +3078,11 @@ struct PCOTileView: View {
                         .padding(.bottom, 2)
                         .coordinateSpace(.named("pcoRundownResizeSpace"))
 
+                        let dividerRowIDs = rundownRowIDsWithDivider
                         ForEach(displayedRundownRows) { row in
                             if row.isHeader {
                                 // Section header similar to PCO headers.
-                                Text(applyCapitalization(row.title))
-                                    .font(contentFont)
-                                    .foregroundStyle(resolvedPrimaryColor)
-                                    .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
-                                    .padding(.vertical, 2)
-                                    .padding(.horizontal, 6)
-                                    .background(resolvedPrimaryColor.opacity(0.18))
-                                    .clipShape(.rect(cornerRadius: 6))
-                                    .padding(.top, 4)
+                                rundownSectionHeader(row.title)
                                     .pcoRundownRowBottom(id: row.id)
                             } else {
                                 HStack(spacing: 0) {
@@ -3068,11 +3104,20 @@ struct PCOTileView: View {
                                     }
 
                                     // Title (fills remaining space)
-                                    Text(applyCapitalization(row.title))
-                                        .font(contentFont)
-                                        .foregroundStyle(resolvedPrimaryColor)
-                                        .lineLimit(1)
-                                        .frame(width: displayedItemColumnWidth, alignment: resolvedHorizontalAlignment)
+                                    HStack(spacing: 4) {
+                                        if showRundownItemTypeIcons,
+                                           let symbol = Self.rundownItemSymbol(itemType: row.type, isHeader: row.isHeader) {
+                                            Image(systemName: symbol)
+                                                .imageScale(.small)
+                                                .foregroundStyle(resolvedSecondaryColor)
+                                                .accessibilityHidden(true)
+                                        }
+                                        Text(applyCapitalization(row.title))
+                                            .foregroundStyle(resolvedPrimaryColor)
+                                            .lineLimit(1)
+                                    }
+                                    .font(contentFont)
+                                    .frame(width: displayedItemColumnWidth, alignment: resolvedHorizontalAlignment)
                                     if hasVisibleRundownTrailingColumns {
                                         rundownColumnGap()
                                     }
@@ -3166,6 +3211,16 @@ struct PCOTileView: View {
                                     onCommit: { finishNoteEditing(commit: true) },
                                     onCancel: { finishNoteEditing(commit: false) }
                                 ))
+                                .overlay(alignment: .bottom) {
+                                    // Hairline in the gap below the row; adds no height.
+                                    if dividerRowIDs.contains(row.id) {
+                                        Rectangle()
+                                            .fill(resolvedPrimaryColor.opacity(0.12))
+                                            .frame(height: 1)
+                                            .offset(y: 1.5)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
                                 .pcoRundownRowBottom(id: row.id)
                             }
                         }
