@@ -249,6 +249,8 @@ struct DashboardTab: Identifiable, Codable, Equatable {
     /// Cached tab-scoped team assignments for the selected service/plan/time combination.
     /// This stores all teams for the tab selection; individual modules can filter locally.
     var pcoCachedTeamAssignments: [PCOTeamAssignmentRow] = []
+    /// Operator-only rundown notes, keyed plan ID → plan item ID. Never written by PCO refreshes.
+    var pcoItemNotes: PCOItemNotesStore = PCOItemNotesStore()
     /// When enabled, checks PCO at the configured weekly checkpoint and advances
     /// this tab to the next upcoming plan when the selected plan is behind it.
     var pcoAutoAdvanceEnabled: Bool = false
@@ -333,6 +335,7 @@ struct DashboardTab: Identifiable, Codable, Equatable {
         case pcoSnapshotKey
         case pcoCachedRundownRows
         case pcoCachedTeamAssignments
+        case pcoItemNotes
         case pcoAutoAdvanceEnabled
         case pcoAutoAdvanceCheckWeekday
         case pcoAutoAdvanceCheckTimeMinutes
@@ -392,6 +395,7 @@ struct DashboardTab: Identifiable, Codable, Equatable {
         pcoSnapshotKey: String? = nil,
         pcoCachedRundownRows: [PCORundownRow] = [],
         pcoCachedTeamAssignments: [PCOTeamAssignmentRow] = [],
+        pcoItemNotes: PCOItemNotesStore = PCOItemNotesStore(),
         pcoAutoAdvanceEnabled: Bool = false,
         pcoAutoAdvanceCheckWeekday: Int = 2,
         pcoAutoAdvanceCheckTimeMinutes: Int = 15 * 60,
@@ -442,6 +446,7 @@ struct DashboardTab: Identifiable, Codable, Equatable {
         self.pcoSnapshotKey = pcoSnapshotKey
         self.pcoCachedRundownRows = pcoCachedRundownRows
         self.pcoCachedTeamAssignments = pcoCachedTeamAssignments
+        self.pcoItemNotes = pcoItemNotes
         self.pcoAutoAdvanceEnabled = pcoAutoAdvanceEnabled
         self.pcoAutoAdvanceCheckWeekday = Self.clampedPCOAutoAdvanceWeekday(pcoAutoAdvanceCheckWeekday)
         self.pcoAutoAdvanceCheckTimeMinutes = Self.clampedPCOAutoAdvanceTimeMinutes(pcoAutoAdvanceCheckTimeMinutes)
@@ -503,6 +508,7 @@ struct DashboardTab: Identifiable, Codable, Equatable {
         self.pcoSnapshotKey = try c.decodeIfPresent(String.self, forKey: .pcoSnapshotKey)
         self.pcoCachedRundownRows = try c.decodeIfPresent([PCORundownRow].self, forKey: .pcoCachedRundownRows) ?? []
         self.pcoCachedTeamAssignments = try c.decodeIfPresent([PCOTeamAssignmentRow].self, forKey: .pcoCachedTeamAssignments) ?? []
+        self.pcoItemNotes = try c.decodeIfPresent(PCOItemNotesStore.self, forKey: .pcoItemNotes) ?? PCOItemNotesStore()
         self.pcoAutoAdvanceEnabled = try c.decodeIfPresent(Bool.self, forKey: .pcoAutoAdvanceEnabled) ?? false
         let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
         let legacyRefreshWeekday = try legacy.decodeIfPresent(Int.self, forKey: .pcoAutoAdvanceRefreshWeekday)
