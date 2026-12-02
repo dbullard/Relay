@@ -1488,6 +1488,34 @@ enum PCOTeamAssignmentsOverflow {
     }
 }
 
+/// Live-mode row interaction for My Notes: the whole row opens the editor popover.
+/// When disabled the row is left untouched, so edit-mode clicks still select the tile.
+private struct RundownNoteInteraction: ViewModifier {
+    let isEnabled: Bool
+    let isEditing: Binding<Bool>
+    let draft: Binding<String>
+    let onBegin: () -> Void
+    let onHoverChange: (Bool) -> Void
+    let onCommit: () -> Void
+    let onCancel: () -> Void
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onBegin)
+                .onHover(perform: onHoverChange)
+                .popover(isPresented: isEditing, arrowEdge: .trailing) {
+                    PCORundownNoteEditor(text: draft, onCommit: onCommit, onCancel: onCancel)
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Edit note")
+        } else {
+            content
+        }
+    }
+}
+
 private struct RundownViewportWidthPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
 
@@ -1638,6 +1666,10 @@ struct PCOTileView: View {
     @State private var activeRundownResizeStartWidth: CGFloat = 0
     @State private var activeRundownResizeStartX: CGFloat = 0
     @State private var rundownViewportWidth: CGFloat = 0
+    /// Plan item whose My Notes popover is open, and its unsaved text.
+    @State private var editingNoteItemID: String?
+    @State private var noteDraft: String = ""
+    @State private var hoveredNoteItemID: String?
     @State private var isLoadingTeams = false
     @State private var teamError: String?
     @State private var activeTeamTabName: String?
@@ -2282,6 +2314,77 @@ struct PCOTileView: View {
         }
     }
 
+    // MARK: - My Notes
+
+    /// Notes are edited only in Live mode, on a live (not LAN snapshot) tile with a plan.
+    private var canEditRundownNotes: Bool {
+        isLiveMode && showRundownMyNotesColumn && !isLANSnapshotRendering && currentNotesPlanID != nil
+    }
+
+    private var currentNotesPlanID: String? {
+        let planID = (tab.planID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return planID.isEmpty ? nil : planID
+    }
+
+    @ViewBuilder
+    private func myNotesCell(for row: PCORundownRow) -> some View {
+        if let planID = currentNotesPlanID,
+           let note = tab.pcoItemNotes.note(planID: planID, itemID: row.id) {
+            HStack(spacing: 4) {
+                Image(systemName: "pencil")
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+                Text(PCOItemNotesStore.singleLine(note))
+                    .lineLimit(1)
+            }
+            .font(captionFont)
+            .foregroundStyle(resolvedPrimaryColor)
+        } else if canEditRundownNotes, hoveredNoteItemID == row.id {
+            Text("Add note")
+                .font(captionFont)
+                .foregroundStyle(resolvedSecondaryColor.opacity(0.5))
+                .lineLimit(1)
+        } else {
+            Color.clear.frame(height: 1)
+        }
+    }
+
+    private func noteEditorBinding(for row: PCORundownRow) -> Binding<Bool> {
+        Binding(
+            get: { editingNoteItemID == row.id },
+            set: { isPresented in
+                // Clicking outside the popover dismisses it: that saves.
+                if !isPresented, editingNoteItemID == row.id {
+                    finishNoteEditing(commit: true)
+                }
+            }
+        )
+    }
+
+    private func setNoteHover(_ hovering: Bool, for row: PCORundownRow) {
+        if hovering {
+            hoveredNoteItemID = row.id
+        } else if hoveredNoteItemID == row.id {
+            hoveredNoteItemID = nil
+        }
+    }
+
+    private func beginNoteEditing(_ row: PCORundownRow) {
+        guard canEditRundownNotes, let planID = currentNotesPlanID else { return }
+        noteDraft = tab.pcoItemNotes.note(planID: planID, itemID: row.id) ?? ""
+        editingNoteItemID = row.id
+    }
+
+    private func finishNoteEditing(commit: Bool) {
+        guard let itemID = editingNoteItemID else { return }
+        editingNoteItemID = nil
+        guard commit, let planID = currentNotesPlanID else { return }
+        let existing = tab.pcoItemNotes.note(planID: planID, itemID: itemID) ?? ""
+        // Skip the tab write (and dashboard save) when nothing changed.
+        guard existing != noteDraft.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        tab.pcoItemNotes.setNote(noteDraft, planID: planID, itemID: itemID)
+    }
+
     private func rundownColumnGap() -> some View {
         Color.clear.frame(width: rundownColumnGapWidth)
     }
@@ -2868,14 +2971,7 @@ struct PCOTileView: View {
                                 .foregroundStyle(resolvedSecondaryColor)
                                 .lineLimit(1)
                                 .frame(width: displayedItemColumnWidth, alignment: resolvedHorizontalAlignment)
-                            if showRundownKeyColumn
-                                || showRundownTypeColumn
-                                || showRundownLengthColumn
-                                || showRundownArrangementColumn
-                                || showRundownBPMColumn
-                                || showRundownCCLIColumn
-                                || showRundownSequenceColumn
-                                || showRundownNotesColumn {
+                            if hasVisibleRundownTrailingColumns {
                                 rundownHeaderDivider(for: .item, title: "Item")
                             }
 
@@ -2921,6 +3017,11 @@ struct PCOTileView: View {
                                 resizableRundownHeaderCell("Notes", width: displayedNotesColumnWidth, alignment: .leading, column: .notes)
                                 rundownHeaderDivider(for: .notes, title: "Notes")
                             }
+
+                            if showRundownMyNotesColumn {
+                                resizableRundownHeaderCell("My Notes", width: displayedMyNotesColumnWidth, alignment: .leading, column: .myNotes)
+                                rundownHeaderDivider(for: .myNotes, title: "My Notes")
+                            }
                         }
                         .padding(.bottom, 2)
                         .coordinateSpace(.named("pcoRundownResizeSpace"))
@@ -2962,14 +3063,7 @@ struct PCOTileView: View {
                                         .foregroundStyle(resolvedPrimaryColor)
                                         .lineLimit(1)
                                         .frame(width: displayedItemColumnWidth, alignment: resolvedHorizontalAlignment)
-                                    if showRundownKeyColumn
-                                        || showRundownTypeColumn
-                                        || showRundownLengthColumn
-                                        || showRundownArrangementColumn
-                                        || showRundownBPMColumn
-                                        || showRundownCCLIColumn
-                                        || showRundownSequenceColumn
-                                        || showRundownNotesColumn {
+                                    if hasVisibleRundownTrailingColumns {
                                         rundownColumnGap()
                                     }
 
@@ -3046,7 +3140,22 @@ struct PCOTileView: View {
                                             .lineLimit(1)
                                         rundownColumnGap()
                                     }
+
+                                    if showRundownMyNotesColumn {
+                                        myNotesCell(for: row)
+                                            .frame(width: displayedMyNotesColumnWidth, alignment: .leading)
+                                        rundownColumnGap()
+                                    }
                                 }
+                                .modifier(RundownNoteInteraction(
+                                    isEnabled: canEditRundownNotes,
+                                    isEditing: noteEditorBinding(for: row),
+                                    draft: $noteDraft,
+                                    onBegin: { beginNoteEditing(row) },
+                                    onHoverChange: { hovering in setNoteHover(hovering, for: row) },
+                                    onCommit: { finishNoteEditing(commit: true) },
+                                    onCancel: { finishNoteEditing(commit: false) }
+                                ))
                             }
                         }
                     }

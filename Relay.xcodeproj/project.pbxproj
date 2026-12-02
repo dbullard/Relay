@@ -367,6 +367,7 @@
 				Modules/LiveTranscriptionModule.swift,
 				Modules/ModuleStores.swift,
 				Modules/NDIModule.swift,
+				Modules/PCORundownNoteEditor.swift,
 				Modules/PCOTeamAssignmentsModule.swift,
 				Modules/PCOTileView.swift,
 				Modules/PersonTileView.swift,

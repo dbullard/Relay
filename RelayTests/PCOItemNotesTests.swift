@@ -79,6 +79,22 @@ final class PCOItemNotesTests: XCTestCase {
         XCTAssertEqual(decoded.pcoItemNotes, PCOItemNotesStore())
     }
 
+    func testSetNoteLeavesOtherTabFieldsAlone() {
+        let row = PCORundownRow(
+            id: "i", order: 1, title: "Way Maker", keyText: "G", type: "song", lengthText: "5:12",
+            arrangementText: "", bpmText: "", ccliText: "", sequenceText: "", notesText: "",
+            noteTextsByCategory: [:], timeTextsByLabel: [:], isHeader: false
+        )
+        var tab = DashboardTab(id: UUID(), name: "Sunday", tiles: [])
+        tab.pcoCachedRundownRows = [row]
+        tab.pcoSnapshotKey = "k"
+
+        tab.pcoItemNotes.setNote("x", planID: "p", itemID: "i")
+
+        XCTAssertEqual(tab.pcoCachedRundownRows, [row])
+        XCTAssertEqual(tab.pcoSnapshotKey, "k")
+    }
+
     func testTabRoundTripsNotes() throws {
         var tab = DashboardTab(id: UUID(), name: "Sunday", tiles: [])
         tab.pcoItemNotes.setNote("Sarah solo", planID: "p1", itemID: "i1")
