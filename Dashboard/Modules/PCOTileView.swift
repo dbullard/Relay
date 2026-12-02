@@ -1668,6 +1668,8 @@ struct PCOTileView: View {
     @State private var rundownViewportWidth: CGFloat = 0
     /// Plan item whose My Notes popover is open, and its unsaved text.
     @State private var editingNoteItemID: String?
+    /// Plan the open note belongs to, so a plan change mid-edit can't misfile it.
+    @State private var editingNotePlanID: String?
     @State private var noteDraft: String = ""
     @State private var hoveredNoteItemID: String?
     /// Current shrink-to-fit scale of the rundown table (1 = full size).
@@ -2421,13 +2423,16 @@ struct PCOTileView: View {
     private func beginNoteEditing(_ row: PCORundownRow) {
         guard canEditRundownNotes, let planID = currentNotesPlanID else { return }
         noteDraft = tab.pcoItemNotes.note(planID: planID, itemID: row.id) ?? ""
+        editingNotePlanID = planID
         editingNoteItemID = row.id
     }
 
     private func finishNoteEditing(commit: Bool) {
         guard let itemID = editingNoteItemID else { return }
+        let planID = editingNotePlanID
         editingNoteItemID = nil
-        guard commit, let planID = currentNotesPlanID else { return }
+        editingNotePlanID = nil
+        guard commit, let planID else { return }
         let existing = tab.pcoItemNotes.note(planID: planID, itemID: itemID) ?? ""
         // Skip the tab write (and dashboard save) when nothing changed.
         guard existing != noteDraft.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
@@ -3355,6 +3360,11 @@ struct PCOTileView: View {
         }
         .onChange(of: effectiveServiceTimeNamesRaw) { _, _ in
             refreshServiceTimeCaches()
+        }
+        // Leaving Live mode (or hiding My Notes) with the editor open saves the draft
+        // and closes it, instead of dropping it and reopening it next time.
+        .onChange(of: canEditRundownNotes) { _, canEdit in
+            if !canEdit { finishNoteEditing(commit: true) }
         }
         .onChange(of: effectiveConfig.teamAssignmentSortMode) { _, _ in
             refreshSortedTeamAssignments()
