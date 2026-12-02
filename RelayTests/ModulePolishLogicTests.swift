@@ -216,6 +216,26 @@ final class PCOTeamAssignmentsOverflowTests: XCTestCase {
         XCTAssertEqual(hidden, 0)
     }
 
+    func testRundownFloorIsLowerThanTeamAssignments() {
+        XCTAssertEqual(PCOTeamAssignmentsOverflow.scale(availableHeight: 100, contentHeight: 400,
+            minimumScale: PCOTeamAssignmentsOverflow.rundownMinimumScale), 0.55)
+        XCTAssertEqual(PCOTeamAssignmentsOverflow.scale(availableHeight: 240, contentHeight: 400,
+            minimumScale: 0.55), 0.6, accuracy: 0.0001)
+        XCTAssertFalse(PCOTeamAssignmentsOverflow.overflows(availableHeight: 230, contentHeight: 400, minimumScale: 0.55))
+        XCTAssertTrue(PCOTeamAssignmentsOverflow.overflows(availableHeight: 200, contentHeight: 400, minimumScale: 0.55))
+    }
+
+    func testHeightChangesUnderOnePointAreIgnored() {
+        XCTAssertFalse(PCOTeamAssignmentsOverflow.isMeaningfulChange(from: 300, to: 300.6))
+        XCTAssertTrue(PCOTeamAssignmentsOverflow.isMeaningfulChange(from: 300, to: 301.5))
+        XCTAssertTrue(PCOTeamAssignmentsOverflow.isMeaningfulChange(from: 0, to: 300))
+    }
+
+    func testResizeDeltaIsUnscaled() {
+        XCTAssertEqual(PCOTeamAssignmentsOverflow.unscaledDelta(11, scale: 0.55), 20, accuracy: 0.0001)
+        XCTAssertEqual(PCOTeamAssignmentsOverflow.unscaledDelta(10, scale: 1), 10)
+    }
+
     func testClearAllCountsRoleRulesAndPeopleWithAssignments() {
         let extras = PCOTeamAssignmentsExtras(
             byKey: [

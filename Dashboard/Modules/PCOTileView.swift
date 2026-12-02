@@ -1412,15 +1412,35 @@ private struct TeamAssignmentRowBottomsPreferenceKey: PreferenceKey {
 enum PCOTeamAssignmentsOverflow {
     /// 14pt text shrinks to no less than ~10.5pt.
     static let minimumScale: CGFloat = 0.75
+    /// Rundown rows are single lines, so the rundown may shrink further before overflowing.
+    static let rundownMinimumScale: CGFloat = 0.55
 
-    static func scale(availableHeight: CGFloat, contentHeight: CGFloat) -> CGFloat {
+    static func scale(
+        availableHeight: CGFloat,
+        contentHeight: CGFloat,
+        minimumScale: CGFloat = minimumScale
+    ) -> CGFloat {
         guard availableHeight > 0, contentHeight > 0 else { return 1 }
         return min(1, max(minimumScale, availableHeight / contentHeight))
     }
 
-    static func overflows(availableHeight: CGFloat, contentHeight: CGFloat) -> Bool {
+    static func overflows(
+        availableHeight: CGFloat,
+        contentHeight: CGFloat,
+        minimumScale: CGFloat = minimumScale
+    ) -> Bool {
         guard availableHeight > 0, contentHeight > 0 else { return false }
         return contentHeight * minimumScale > availableHeight + 0.5
+    }
+
+    /// Ignores sub-point measurement jitter so a refresh doesn't make the tile re-scale.
+    static func isMeaningfulChange(from old: CGFloat, to new: CGFloat, threshold: CGFloat = 1) -> Bool {
+        abs(new - old) > threshold
+    }
+
+    /// Converts an on-screen drag distance into unscaled content points.
+    static func unscaledDelta(_ delta: CGFloat, scale: CGFloat) -> CGFloat {
+        delta / max(scale, 0.001)
     }
 
     /// Rows whose bottom (scaled) falls below the space left above the footer.
