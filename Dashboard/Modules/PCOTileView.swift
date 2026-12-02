@@ -1670,6 +1670,8 @@ struct PCOTileView: View {
     @State private var editingNoteItemID: String?
     @State private var noteDraft: String = ""
     @State private var hoveredNoteItemID: String?
+    /// Current shrink-to-fit scale of the rundown table (1 = full size).
+    @State private var rundownScale: CGFloat = 1
     @State private var isLoadingTeams = false
     @State private var teamError: String?
     @State private var activeTeamTabName: String?
@@ -2255,7 +2257,9 @@ struct PCOTileView: View {
         if activeRundownResizeColumn != column {
             beginRundownResize(for: column)
         }
-        setWidth(activeRundownResizeStartWidth + deltaX, for: column)
+        // The AppKit handle reports window points; the table is drawn scaled.
+        let contentDelta = PCOTeamAssignmentsOverflow.unscaledDelta(deltaX, scale: rundownScale)
+        setWidth(activeRundownResizeStartWidth + contentDelta, for: column)
     }
 
     private func endRundownResize() {
@@ -2944,6 +2948,11 @@ struct PCOTileView: View {
                             .foregroundStyle(resolvedSecondaryColor)
                     }
                 } else {
+                    PCOScaledRundownContent(
+                        minimumScale: PCOTeamAssignmentsOverflow.rundownMinimumScale,
+                        captionFont: captionFont,
+                        onScaleChange: { rundownScale = $0 }
+                    ) {
                     VStack(alignment: .leading, spacing: 2) {
                         // Column header row
                         HStack(spacing: 0) {
@@ -3038,6 +3047,7 @@ struct PCOTileView: View {
                                     .background(resolvedPrimaryColor.opacity(0.18))
                                     .clipShape(.rect(cornerRadius: 6))
                                     .padding(.top, 4)
+                                    .pcoRundownRowBottom(id: row.id)
                             } else {
                                 HStack(spacing: 0) {
                                     // Removed order column
@@ -3156,6 +3166,7 @@ struct PCOTileView: View {
                                     onCommit: { finishNoteEditing(commit: true) },
                                     onCancel: { finishNoteEditing(commit: false) }
                                 ))
+                                .pcoRundownRowBottom(id: row.id)
                             }
                         }
                     }
@@ -3168,6 +3179,7 @@ struct PCOTileView: View {
                         }
                     )
                     .onPreferenceChange(RundownViewportWidthPreferenceKey.self) { rundownViewportWidth = $0 }
+                    }
                 }
             }
 
