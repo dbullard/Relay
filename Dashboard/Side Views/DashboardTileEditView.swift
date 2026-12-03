@@ -1590,7 +1590,7 @@ struct DbReaderAdvancedSheet: View {
             HStack {
                 Text("Publish Rate")
                 Spacer()
-                TextField("", value: $draft.publishHz, formatter: publishRateFormatter)
+                DeferredNumberField("", value: $draft.publishHz, formatter: publishRateFormatter)
                     .frame(width: 60)
                     .multilineTextAlignment(.trailing)
                 Text("Hz")
@@ -1606,7 +1606,7 @@ struct DbReaderAdvancedSheet: View {
                     .foregroundStyle(.secondary)
                 HStack {
                     Slider(value: $draft.historyMaxSeconds, in: 60...1800, step: 10)
-                    TextField("", value: $draft.historyMaxSeconds, formatter: historySecondsFormatter)
+                    DeferredNumberField("", value: $draft.historyMaxSeconds, formatter: historySecondsFormatter)
                         .frame(width: 60)
                         .multilineTextAlignment(.trailing)
                 }
@@ -2651,8 +2651,7 @@ extension DashboardTileEditView {
                     )
 
                     HStack(spacing: 2) {
-                        TextField(
-                            "",
+                        DeferredNumberField(
                             value: opacityPercentBinding,
                             formatter: percentNumberFormatter
                         )
@@ -2687,8 +2686,7 @@ extension DashboardTileEditView {
                     Text("Corner Radius")
                     Slider(value: $cornerRadius, in: 0...40, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
-                        TextField(
-                            "",
+                        DeferredNumberField(
                             value: $cornerRadius,
                             formatter: dimensionNumberFormatter
                         )
@@ -2871,8 +2869,7 @@ extension DashboardTileEditView {
                     Text("Module Padding")
                     Slider(value: $tileContentPadding, in: 0...50, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
-                        TextField(
-                            "",
+                        DeferredNumberField(
                             value: $tileContentPadding,
                             formatter: paddingNumberFormatter
                         )
@@ -2935,8 +2932,7 @@ extension DashboardTileEditView {
                     Text("Font Size")
                     Slider(value: $textFontSize, in: 12...120, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
-                        TextField(
-                            "",
+                        DeferredNumberField(
                             value: $textFontSize,
                             formatter: dimensionNumberFormatter
                         )
@@ -3209,8 +3205,7 @@ extension DashboardTileEditView {
                     )
 
                     HStack(spacing: 2) {
-                        TextField(
-                            "",
+                        DeferredNumberField(
                             value: heightBinding,
                             formatter: moduleHeightNumberFormatter
                         )
@@ -3292,8 +3287,7 @@ extension DashboardTileEditView {
                     )
 
                     HStack(spacing: 2) {
-                        TextField(
-                            "",
+                        DeferredNumberField(
                             value: topBinding,
                             formatter: paddingNumberFormatter
                         )
@@ -3328,8 +3322,7 @@ extension DashboardTileEditView {
                     )
 
                     HStack(spacing: 2) {
-                        TextField(
-                            "",
+                        DeferredNumberField(
                             value: bottomBinding,
                             formatter: paddingNumberFormatter
                         )

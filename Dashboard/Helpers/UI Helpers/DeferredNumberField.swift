@@ -9,14 +9,18 @@ import SwiftUI
 /// (typing "20" flashes 2, then 20). This view stages edits locally so the bound value only
 /// changes once, with the final parsed number.
 ///
+/// The bound value may clamp what it is given (a minimum height, say); because nothing is
+/// written until editing ends, typing past a too-small partial number ("5" on the way to
+/// "50") is never clamped mid-entry.
+///
 /// Input the formatter rejects reverts to the last value, with a brief hint below the
 /// field (also announced to VoiceOver) so the revert isn't silent.
-struct DeferredNumberField<Value: Numeric>: View {
+struct DeferredNumberField<Value: Equatable>: View {
     @Binding private var value: Value
-    private let formatter: Formatter
     private let title: String
-    private let valueFromNumber: (NSNumber) -> Value
-    private let numberFromValue: (Value) -> NSNumber
+    private let parse: (String) -> Value?
+    private let format: (Value) -> String
+    private let invalidInputMessage: String
 
     @State private var text: String = ""
     @State private var invalidInputHint: String?
@@ -26,15 +30,39 @@ struct DeferredNumberField<Value: Numeric>: View {
     fileprivate init(
         title: String,
         value: Binding<Value>,
-        formatter: Formatter,
-        valueFromNumber: @escaping (NSNumber) -> Value,
-        numberFromValue: @escaping (Value) -> NSNumber
+        invalidInputMessage: String,
+        parse: @escaping (String) -> Value?,
+        format: @escaping (Value) -> String
     ) {
         self.title = title
         self._value = value
-        self.formatter = formatter
-        self.valueFromNumber = valueFromNumber
-        self.numberFromValue = numberFromValue
+        self.invalidInputMessage = invalidInputMessage
+        self.parse = parse
+        self.format = format
+    }
+
+    /// Formatter-backed field: `toValue`/`toNumber` convert between the bound value and the
+    /// `NSNumber` the formatter reads and writes.
+    fileprivate init(
+        title: String,
+        value: Binding<Value>,
+        formatter: Formatter,
+        toValue: @escaping (NSNumber) -> Value,
+        toNumber: @escaping (Value) -> NSNumber
+    ) {
+        self.init(
+            title: title,
+            value: value,
+            invalidInputMessage: Self.invalidInputMessage(for: formatter),
+            parse: { text in
+                var obj: AnyObject?
+                guard formatter.getObjectValue(&obj, for: text, errorDescription: nil),
+                      let number = obj as? NSNumber
+                else { return nil }
+                return toValue(number)
+            },
+            format: { formatter.string(for: toNumber($0)) ?? "" }
+        )
     }
 
     var body: some View {
@@ -72,7 +100,7 @@ struct DeferredNumberField<Value: Numeric>: View {
     }
 
     /// "Enter a number", or the allowed range when the formatter has one.
-    private var invalidInputMessage: String {
+    private static func invalidInputMessage(for formatter: Formatter) -> String {
         guard let numberFormatter = formatter as? NumberFormatter else { return "Enter a number" }
         switch (numberFormatter.minimum, numberFormatter.maximum) {
         case let (min?, max?):
@@ -99,14 +127,12 @@ struct DeferredNumberField<Value: Numeric>: View {
     }
 
     private func formattedText(for value: Value) -> String {
-        formatter.string(for: numberFromValue(value)) ?? ""
+        format(value)
     }
 
     private func commit(showsHintOnRevert: Bool = true) {
-        var obj: AnyObject?
-        guard formatter.getObjectValue(&obj, for: text, errorDescription: nil),
-              let number = obj as? NSNumber
-        else {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = parse(trimmed) else {
             let reverted = formattedText(for: value)
             if showsHintOnRevert, text != reverted {
                 showInvalidInputHint()
@@ -115,7 +141,11 @@ struct DeferredNumberField<Value: Numeric>: View {
             return
         }
         invalidInputHint = nil
-        value = valueFromNumber(number)
+        // Only write when the number changed, so leaving an untouched field adds no undo step.
+        if parsed != value {
+            value = parsed
+        }
+        // Show what the binding kept, which may be clamped to its allowed range.
         text = formattedText(for: value)
     }
 }
@@ -126,8 +156,8 @@ extension DeferredNumberField where Value == Double {
             title: title,
             value: value,
             formatter: formatter,
-            valueFromNumber: { $0.doubleValue },
-            numberFromValue: { NSNumber(value: $0) }
+            toValue: { $0.doubleValue },
+            toNumber: { NSNumber(value: $0) }
         )
     }
 }
@@ -138,8 +168,25 @@ extension DeferredNumberField where Value == Int {
             title: title,
             value: value,
             formatter: formatter,
-            valueFromNumber: { $0.intValue },
-            numberFromValue: { NSNumber(value: $0) }
+            toValue: { $0.intValue },
+            toNumber: { NSNumber(value: $0) }
+        )
+    }
+}
+
+extension DeferredNumberField {
+    /// Format-style field, the deferred counterpart of `TextField(_:value:format:)`.
+    init<F: ParseableFormatStyle>(
+        _ title: String = "",
+        value: Binding<Value>,
+        format: F
+    ) where F.FormatInput == Value, F.FormatOutput == String {
+        self.init(
+            title: title,
+            value: value,
+            invalidInputMessage: "Enter a number",
+            parse: { try? format.parseStrategy.parse($0) },
+            format: { format.format($0) }
         )
     }
 }

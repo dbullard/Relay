@@ -61,7 +61,13 @@ struct GraphTextField<Field: View>: View {
     private let placeholder: Text
     private let isMultiline: Bool
     private let currentText: () -> String
-    private let makeField: () -> Field
+    /// Builds the editing field. Value fields edit the `draft` binding it is given; text
+    /// fields bind their own string and ignore it.
+    private let makeField: (Binding<String>) -> Field
+    /// Set for value fields: parses the draft and writes it to the bound value. Value fields
+    /// buffer keystrokes in `draft` and commit on Return or when editing ends, so a binding
+    /// that clamps (a minimum, a quantised level) never rewrites a half-typed number.
+    private let commitDraft: ((String) -> Void)?
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
@@ -69,26 +75,42 @@ struct GraphTextField<Field: View>: View {
     @Environment(\.multilineTextAlignment) private var textAlignment
     @State private var isEditing = false
     @State private var editingStartedAt = Date.distantPast
+    @State private var draft = ""
     @FocusState private var isFocused: Bool
 
     fileprivate init(
         placeholder: Text,
         isMultiline: Bool,
         currentText: @escaping () -> String,
-        makeField: @escaping () -> Field
+        commitDraft: ((String) -> Void)? = nil,
+        makeField: @escaping (Binding<String>) -> Field
     ) {
         self.placeholder = placeholder
         self.isMultiline = isMultiline
         self.currentText = currentText
+        self.commitDraft = commitDraft
         self.makeField = makeField
+    }
+
+    /// Writes the draft to the bound value if it was edited, then shows what the binding
+    /// kept (it may have clamped it). Input that doesn't parse leaves the value as it was.
+    private func commitDraftIfEdited() {
+        guard let commitDraft else { return }
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != currentText() {
+            commitDraft(trimmed)
+        }
+        draft = currentText()
     }
 
     var body: some View {
         if isEditing {
-            makeField()
+            makeField($draft)
                 .focused($isFocused)
+                .onSubmit { commitDraftIfEdited() }
                 .onAppear {
                     editingStartedAt = Date()
+                    draft = currentText()
                     // Focus once the field is in the window.
                     DispatchQueue.main.async { isFocused = true }
                 }
@@ -99,9 +121,13 @@ struct GraphTextField<Field: View>: View {
                     if Date().timeIntervalSince(editingStartedAt) < 0.4 {
                         DispatchQueue.main.async { isFocused = true }
                     } else {
+                        commitDraftIfEdited()
                         isEditing = false
                     }
                 }
+                // Covers the field going away without losing focus first (node deleted,
+                // canvas closed).
+                .onDisappear { commitDraftIfEdited() }
         } else {
             display
         }
@@ -162,33 +188,33 @@ struct GraphTextField<Field: View>: View {
 
 extension GraphTextField where Field == TextField<Text> {
     init(_ titleKey: LocalizedStringKey, text: Binding<String>) {
-        self.init(placeholder: Text(titleKey), isMultiline: false, currentText: { text.wrappedValue }) {
+        self.init(placeholder: Text(titleKey), isMultiline: false, currentText: { text.wrappedValue }) { _ in
             TextField(titleKey, text: text)
         }
     }
 
     @_disfavoredOverload
     init<S: StringProtocol>(_ title: S, text: Binding<String>) {
-        self.init(placeholder: Text(title), isMultiline: false, currentText: { text.wrappedValue }) {
+        self.init(placeholder: Text(title), isMultiline: false, currentText: { text.wrappedValue }) { _ in
             TextField(title, text: text)
         }
     }
 
     init(_ titleKey: LocalizedStringKey, text: Binding<String>, axis: Axis) {
-        self.init(placeholder: Text(titleKey), isMultiline: axis == .vertical, currentText: { text.wrappedValue }) {
+        self.init(placeholder: Text(titleKey), isMultiline: axis == .vertical, currentText: { text.wrappedValue }) { _ in
             TextField(titleKey, text: text, axis: axis)
         }
     }
 
     @_disfavoredOverload
     init<S: StringProtocol>(_ title: S, text: Binding<String>, axis: Axis) {
-        self.init(placeholder: Text(title), isMultiline: axis == .vertical, currentText: { text.wrappedValue }) {
+        self.init(placeholder: Text(title), isMultiline: axis == .vertical, currentText: { text.wrappedValue }) { _ in
             TextField(title, text: text, axis: axis)
         }
     }
 
     init(_ titleKey: LocalizedStringKey, text: Binding<String>, onEditingChanged: @escaping (Bool) -> Void) {
-        self.init(placeholder: Text(titleKey), isMultiline: false, currentText: { text.wrappedValue }) {
+        self.init(placeholder: Text(titleKey), isMultiline: false, currentText: { text.wrappedValue }) { _ in
             TextField(titleKey, text: text, onEditingChanged: onEditingChanged)
         }
     }
@@ -198,8 +224,15 @@ extension GraphTextField where Field == TextField<Text> {
         value: Binding<F.FormatInput>,
         format: F
     ) where F.FormatOutput == String {
-        self.init(placeholder: Text(titleKey), isMultiline: false, currentText: { format.format(value.wrappedValue) }) {
-            TextField(titleKey, value: value, format: format)
+        self.init(
+            placeholder: Text(titleKey),
+            isMultiline: false,
+            currentText: { format.format(value.wrappedValue) },
+            commitDraft: { text in
+                if let parsed = try? format.parseStrategy.parse(text) { value.wrappedValue = parsed }
+            }
+        ) { draft in
+            TextField(titleKey, text: draft)
         }
     }
 
@@ -209,8 +242,15 @@ extension GraphTextField where Field == TextField<Text> {
         value: Binding<F.FormatInput>,
         format: F
     ) where F.FormatOutput == String {
-        self.init(placeholder: Text(title), isMultiline: false, currentText: { format.format(value.wrappedValue) }) {
-            TextField(title, value: value, format: format)
+        self.init(
+            placeholder: Text(title),
+            isMultiline: false,
+            currentText: { format.format(value.wrappedValue) },
+            commitDraft: { text in
+                if let parsed = try? format.parseStrategy.parse(text) { value.wrappedValue = parsed }
+            }
+        ) { draft in
+            TextField(title, text: draft)
         }
     }
 
@@ -218,9 +258,12 @@ extension GraphTextField where Field == TextField<Text> {
         self.init(
             placeholder: Text(titleKey),
             isMultiline: false,
-            currentText: { formatter.string(for: value.wrappedValue) ?? "" }
-        ) {
-            TextField(titleKey, value: value, formatter: formatter)
+            currentText: { formatter.string(for: value.wrappedValue) ?? "" },
+            commitDraft: { text in
+                if let parsed: V = graphFieldParse(text, formatter: formatter) { value.wrappedValue = parsed }
+            }
+        ) { draft in
+            TextField(titleKey, text: draft)
         }
     }
 
@@ -229,11 +272,31 @@ extension GraphTextField where Field == TextField<Text> {
         self.init(
             placeholder: Text(title),
             isMultiline: false,
-            currentText: { formatter.string(for: value.wrappedValue) ?? "" }
-        ) {
-            TextField(title, value: value, formatter: formatter)
+            currentText: { formatter.string(for: value.wrappedValue) ?? "" },
+            commitDraft: { text in
+                if let parsed: V = graphFieldParse(text, formatter: formatter) { value.wrappedValue = parsed }
+            }
+        ) { draft in
+            TextField(title, text: draft)
         }
     }
+}
+
+/// Parses `text` with `formatter` into `V`, converting the `NSNumber` a `NumberFormatter`
+/// returns to the bound numeric type.
+private func graphFieldParse<V>(_ text: String, formatter: Formatter) -> V? {
+    var obj: AnyObject?
+    guard formatter.getObjectValue(&obj, for: text, errorDescription: nil) else { return nil }
+    if let number = obj as? NSNumber {
+        switch V.self {
+        case is Int.Type: return number.intValue as? V
+        case is Double.Type: return number.doubleValue as? V
+        case is Float.Type: return number.floatValue as? V
+        case is CGFloat.Type: return CGFloat(number.doubleValue) as? V
+        default: break
+        }
+    }
+    return obj as? V
 }
 
 // MARK: - Picker
