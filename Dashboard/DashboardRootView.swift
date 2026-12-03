@@ -5542,9 +5542,11 @@ private func recomputeLANMirrorScale() {
                     let tab = filtered[tabIndex]
 
                     let renderScale: CGFloat = snapshot.live ? 0.5 : 1.0
-                    let data = await MainActor.run {
-                        renderTabImageData(tab: tab, canvasSize: snapshot.size, scale: renderScale)
+                    // Render on the main thread (SwiftUI needs it); encode the JPEG off it.
+                    let image = await MainActor.run {
+                        renderTabCGImage(tab: tab, canvasSize: snapshot.size, scale: renderScale)
                     }
+                    let data = await Self.encodeLANRender(image)
                     await MainActor.run {
                         lanService.setSharedTabRender(shareId: tab.id.uuidString, data: data)
                     }
@@ -5564,28 +5566,13 @@ private func recomputeLANMirrorScale() {
         }
     }
 
-    @MainActor
-    private func updateLANSharedTabRenders() {
-        let tabsToShare = tabs
-        guard !tabsToShare.isEmpty else {
-            lanService.setSharedTabRenders([:])
-            return
-        }
-
-        let size = canvasSize
-        var renders: [String: Data] = [:]
-        for tab in tabsToShare {
-            let shareId = tab.id.uuidString
-            if let data = renderTabImageData(tab: tab, canvasSize: size, scale: 1.0) {
-                renders[shareId] = data
-            }
-        }
-        lanService.setSharedTabRenders(renders)
-    }
-
-    private func renderTabImageData(tab: DashboardTab, canvasSize: CGSize, scale: CGFloat = 1.0) -> Data? {
-        guard let image = renderTabCGImage(tab: tab, canvasSize: canvasSize, scale: scale) else { return nil }
-        return Self.jpegData(from: image, compressionQuality: 0.7)
+    /// JPEG-encodes a browser-view render off the main thread. The render loop's task
+    /// runs on the main actor, so encoding inline would block the UI for every frame.
+    nonisolated static func encodeLANRender(_ image: CGImage?) async -> Data? {
+        guard let image else { return nil }
+        return await Task.detached(priority: .utility) {
+            jpegData(from: image, compressionQuality: 0.7)
+        }.value
     }
 
     private func renderTabCGImage(tab: DashboardTab, canvasSize: CGSize, scale: CGFloat = 1.0) -> CGImage? {

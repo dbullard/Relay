@@ -8268,7 +8268,9 @@ struct ShureWirelessModuleView: View {
     @Environment(\.dashboardIsTextInputActive) private var isTextInputActive
 
 #if DEBUG
-    private let demoTick = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
+    /// One timer shared by every tile. A per-view `let` made a new timer each time a
+    /// tile was re-created by its parent's redraw.
+    private static let demoTick = Timer.publish(every: 0.2, on: .main, in: .common).autoconnect()
     @State private var demoPhase: Double = 0
 #endif
 
@@ -8425,7 +8427,7 @@ struct ShureWirelessModuleView: View {
             service.removeConsumer(visibilityConsumerID)
         }
 #if DEBUG
-        .onReceive(demoTick) { _ in
+        .onReceive(Self.demoTick) { _ in
             guard isDemoModeActive else { return }
             demoPhase += 0.18
         }
