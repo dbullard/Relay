@@ -708,6 +708,9 @@ struct GeneralDashboardSettingsPane: View {
 
     @AppStorage("dashboard_colorSchemePreference") private var colorSchemePreferenceRaw: String = ColorSchemePreference.system.rawValue
 
+    @AppStorage(ButtonModuleBackgroundStyle.reduceGlassKey)
+    private var reduceButtonGlass: Bool = ButtonModuleBackgroundStyle.reducesGlassByDefault
+
     private var colorSchemePreference: Binding<ColorSchemePreference> {
         Binding(
             get: { ColorSchemePreference(rawValue: colorSchemePreferenceRaw) ?? .system },
@@ -755,6 +758,19 @@ struct GeneralDashboardSettingsPane: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+
+                        Divider()
+                            .padding(.vertical, 4)
+
+                        Toggle(isOn: $reduceButtonGlass) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Reduce glass effects on buttons")
+                                Text("Draws Button modules with a flat fill instead of Liquid Glass, which is faster on older Macs. On by default on Intel Macs. Turning on Reduce Transparency in your accessibility settings also turns glass off.")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                 }
 

@@ -15,6 +15,8 @@
 "Light" = "Claro";
 "Dark" = "Oscuro";
 "System" = "Sistema";
+"Reduce glass effects on buttons" = "Reducir efectos de cristal en los botones";
+"Draws Button modules with a flat fill instead of Liquid Glass, which is faster on older Macs. On by default on Intel Macs. Turning on Reduce Transparency in your accessibility settings also turns glass off." = "Dibuja los módulos de botón con un relleno plano en lugar de Liquid Glass, lo que es más rápido en Mac antiguos. Activado de forma predeterminada en Mac con Intel. Activar Reducir transparencia en los ajustes de accesibilidad también desactiva el cristal.";
 "Layout & Grid" = "Diseño y cuadrícula";
 "Grid" = "Cuadrícula";
 "Controls snap-to-grid and background visibility." = "Controla el ajuste a la cuadrícula y la visibilidad del fondo.";
