@@ -300,8 +300,10 @@ struct DashboardTileOverviewSidebar: View {
                         for id in targetIDs {
                             // Look up THIS tile’s current size so we can preserve its own dimension
                             // when that axis was left blank.
-                            let currentSize = tab.tiles.first(where: { $0.id == id })?.size
-                                ?? CGSize(width: 260, height: 200)
+                            // The size the tile is drawn at, which includes module growth.
+                            let currentSize = tab.tiles.first(where: { $0.id == id }).map {
+                                DashboardTileMetrics.effectiveSize(for: $0, defaultTileSize: CGSize(width: 260, height: 200))
+                            } ?? CGSize(width: 260, height: 200)
 
                             let rawWidth = widthInput ?? Double(currentSize.width)
                             let rawHeight = heightInput ?? Double(currentSize.height)
@@ -324,15 +326,10 @@ struct DashboardTileOverviewSidebar: View {
     }
 
     private func displayTitle(for tile: DashboardTileModel) -> String {
-        let trimmed = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty,
-           let idx = tab.tiles.firstIndex(where: { $0.id == tile.id }) {
-            return "Tile \(idx + 1)"
-        } else if trimmed.isEmpty {
-            return "Tile"
-        } else {
-            return trimmed
-        }
+        TileEditorCopy.displayName(
+            tileName: tile.name,
+            index: tab.tiles.firstIndex(where: { $0.id == tile.id })
+        )
     }
 
     private var filteredTilesWithIndex: [(index: Int, tile: DashboardTileModel)] {
@@ -419,9 +416,28 @@ struct DashboardTileOverviewSidebar: View {
     }
 
     private func beginRenamingTile(_ tile: DashboardTileModel) {
+        // A rename still open on another row is saved first.
+        if let openID = editingTileID, openID != tile.id,
+           let openTile = tab.tiles.first(where: { $0.id == openID }) {
+            finishRenamingTile(openTile, save: true)
+        }
         editingTileID = tile.id
-        editingTitle = displayTitle(for: tile)
+        editingTitle = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)
         focusedTileID = tile.id
+    }
+
+    /// Ends a rename. Return or clicking away saves (an empty name returns the tile to
+    /// "Tile 3"); Escape cancels. Nothing is saved when the name didn't change, so
+    /// starting a rename and backing out never writes a name.
+    private func finishRenamingTile(_ tile: DashboardTileModel, save: Bool) {
+        guard editingTileID == tile.id else { return }
+        editingTileID = nil
+        if focusedTileID == tile.id { focusedTileID = nil }
+        guard save else { return }
+        let newName = editingTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let oldName = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard newName != oldName else { return }
+        onRenameTile(tile.id, newName)
     }
 
     private func beginEditingSize(for tile: DashboardTileModel) {
@@ -429,7 +445,7 @@ struct DashboardTileOverviewSidebar: View {
         let selectedSizes: [CGSize] = tab.tiles
             .filter { selectedIDs.contains($0.id) }
             .map { tile in
-                DashboardTileSnappingHelper.effectiveSize(
+                DashboardTileMetrics.effectiveSize(
                     for: tile,
                     defaultTileSize: CGSize(width: 260, height: 200)
                 )
@@ -527,17 +543,21 @@ struct DashboardTileOverviewSidebar: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 if editingTileID == tile.id {
-                    TextField("Tile name", text: $editingTitle, onCommit: {
-                        let newName = editingTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !newName.isEmpty {
-                            onRenameTile(tile.id, newName)
+                    // The field holds the tile's real name; an unnamed tile shows its
+                    // "Tile 3" as the placeholder, so leaving it untouched keeps it unnamed.
+                    TextField("Tile name", text: $editingTitle, prompt: Text(displayTitle(for: tile)))
+                        .font(.subheadline)
+                        .textFieldStyle(.plain)
+                        .focused($focusedTileID, equals: tile.id)
+                        .onSubmit { finishRenamingTile(tile, save: true) }
+                        #if os(macOS)
+                        .onExitCommand { finishRenamingTile(tile, save: false) }
+                        #endif
+                        // Clicking elsewhere saves, as in Finder.
+                        .onChange(of: focusedTileID, initial: false) { oldFocus, newFocus in
+                            guard oldFocus == tile.id, newFocus != tile.id else { return }
+                            finishRenamingTile(tile, save: true)
                         }
-                        editingTileID = nil
-                        focusedTileID = nil
-                    })
-                    .font(.subheadline)
-                    .textFieldStyle(.plain)
-                    .focused($focusedTileID, equals: tile.id)
                 } else {
                     Text(displayTitle(for: tile))
                         .font(.subheadline)

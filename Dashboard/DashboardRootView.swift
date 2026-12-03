@@ -7035,33 +7035,11 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
         
         /// Computes the effective size for a tile, matching DashboardTileContainer.
+        /// The tile container draws with `DashboardTileMetrics`; a separate copy here
+        /// drifted (it left out per-module height floors), so hit-testing, selection
+        /// and the size badge disagreed with the drawn tile.
         private func effectiveSize(for tile: DashboardTileModel) -> CGSize {
-            let minWidth: CGFloat = 44
-            let minHeight: CGFloat = 44
-            
-            // Width: either user-defined or default.
-            let baseWidth = tile.size?.width ?? defaultTileSize.width
-            let width = max(minWidth, baseWidth)
-            
-            // Height: auto-grow based on module count unless the user has
-            // explicitly resized the tile.
-            let explicitHeight = tile.size?.height
-            let moduleCount = tile.modules?.count ?? 0
-            
-            let height: CGFloat
-            if let explicitHeight {
-                height = explicitHeight
-            } else if moduleCount > 0 {
-                let extraPerModule: CGFloat = 80
-                height = defaultTileSize.height + CGFloat(moduleCount - 1) * extraPerModule
-            } else {
-                height = defaultTileSize.height
-            }
-            
-            return CGSize(
-                width: width,
-                height: max(minHeight, height)
-            )
+            DashboardTileMetrics.effectiveSize(for: tile, defaultTileSize: defaultTileSize)
         }
         
         /// Returns a short human-readable summary of what a tile contains, used by

@@ -102,7 +102,13 @@ struct DashboardInspectorPanelView: View {
             tileID: tileValue.id,
             tileHeightPoints: tileHeightPoints,
             isMultiTileEdit: isMultiTileEdit,
-            tileName: tileValue.name,
+            // "Tile 3" for an unnamed tile, matching the Overview.
+            tileName: TileEditorCopy.displayName(
+                tileName: tileValue.name,
+                index: tabs.indices.contains(selectedTabIndex)
+                    ? tabs[selectedTabIndex].tiles.firstIndex(where: { $0.id == tileValue.id })
+                    : nil
+            ),
             selectedTileCount: selectedTileIDs.count,
             initialPerson: initialPerson,
             hasPCORundown: hasPCORundown,
@@ -480,7 +486,7 @@ struct DashboardInspectorPanelView: View {
             initialTileSizeWidthText: initialTileSizeWidthSnapshot,
             initialTileSizeHeightText: initialTileSizeHeightSnapshot,
             defaultTileSize: defaultTileSize,
-            currentTileSize: DashboardTileSnappingHelper.effectiveSize(
+            currentTileSize: DashboardTileMetrics.effectiveSize(
                 for: tileValue,
                 defaultTileSize: defaultTileSize
             ),
@@ -492,7 +498,7 @@ struct DashboardInspectorPanelView: View {
                 let selectedIDs = selectedTileIDs.contains(tileValue.id) ? selectedTileIDs : [tileValue.id]
                 for id in selectedIDs {
                     guard let idx = tabs[selectedTabIndex].tiles.firstIndex(where: { $0.id == id }) else { continue }
-                    let currentSize = DashboardTileSnappingHelper.effectiveSize(
+                    let currentSize = DashboardTileMetrics.effectiveSize(
                         for: tabs[selectedTabIndex].tiles[idx],
                         defaultTileSize: defaultTileSize
                     )
@@ -704,7 +710,7 @@ struct DashboardInspectorPanelView: View {
         let sizes = tabs[selectedTabIndex].tiles
             .filter { selectedIDs.contains($0.id) }
             .map { tile in
-                DashboardTileSnappingHelper.effectiveSize(
+                DashboardTileMetrics.effectiveSize(
                     for: tile,
                     defaultTileSize: defaultTileSize
                 )
