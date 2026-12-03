@@ -8907,14 +8907,18 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
         fitCanvasToViewport()
 
-        let importedSettings = payload.settings
+        // Never overwrite this Mac's devices or connection settings just because a
+        // file was opened: when the file's config differs, ask Replace/Merge/Skip.
         clearPendingImportedConfiguration()
-        if let snapshot = payload.externalDevices {
-            ExternalDevicesStore.shared.applySnapshot(snapshot)
-            ExternalDevicesStore.shared.savePersistentState()
-        }
-        if let importedSettings {
-            applySettingsSnapshot(importedSettings)
+        if let pending = PendingImportedConfiguration.forOpenedDocument(
+            externalDevices: payload.externalDevices,
+            settings: payload.settings,
+            devicesDiffer: externalDevicesSnapshotHasChanges,
+            settingsDiffer: settingsSnapshotHasChanges
+        ) {
+            pendingImportedExternalDevicesSnapshot = pending.externalDevices
+            pendingImportedSettingsSnapshot = pending.settings
+            showingExternalDevicesImportDialog = true
         }
 
         lastSavedURL = url

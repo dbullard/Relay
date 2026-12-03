@@ -200,6 +200,7 @@
 				"Helpers/File Helpers/DashboardFocusedValues.swift",
 				"Helpers/File Helpers/UserDefaults+ChangeOnly.swift",
 				"Helpers/File Helpers/DashboardUndoManager.swift",
+				"Helpers/File Helpers/PendingImportedConfiguration.swift",
 				"Helpers/File Helpers/DebugFactoryReset.swift",
 				"Helpers/File Helpers/RelayCommands.swift",
 				"Helpers/File Helpers/RelayDiagnosticsStore.swift",
