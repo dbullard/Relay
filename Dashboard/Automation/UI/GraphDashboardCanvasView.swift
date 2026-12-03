@@ -642,7 +642,8 @@ struct GraphDashboardCanvasView<Content: View, Popover: View>: View {
     let isWorkEnabled: Bool
     @Binding var showAddNodePopover: Bool
     let interaction: GraphInteractionStore
-    let onBackgroundDoubleTap: () -> Void
+    /// Gets the double-click point in "GraphSceneSpace" (view space), where the new node goes.
+    let onBackgroundDoubleTap: (CGPoint) -> Void
     /// Built once by the caller (not a closure re-invoked from this body) so viewport
     /// updates never rebuild the graph content.
     let content: Content
@@ -653,7 +654,7 @@ struct GraphDashboardCanvasView<Content: View, Popover: View>: View {
         isWorkEnabled: Bool,
         showAddNodePopover: Binding<Bool>,
         interaction: GraphInteractionStore,
-        onBackgroundDoubleTap: @escaping () -> Void,
+        onBackgroundDoubleTap: @escaping (CGPoint) -> Void,
         @ViewBuilder content: () -> Content,
         @ViewBuilder popover: @escaping () -> Popover
     ) {
@@ -670,9 +671,9 @@ struct GraphDashboardCanvasView<Content: View, Popover: View>: View {
         ZStack {
             Color.black.opacity(0.92)
                 .ignoresSafeArea()
-                .onTapGesture(count: 2) {
+                .onTapGesture(count: 2, coordinateSpace: .named("GraphSceneSpace")) { location in
                     guard isWorkEnabled, !showAddNodePopover else { return }
-                    onBackgroundDoubleTap()
+                    onBackgroundDoubleTap(location)
                 }
 
             GraphViewportGrid(store: interaction)

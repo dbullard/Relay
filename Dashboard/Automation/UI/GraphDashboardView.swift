@@ -109,6 +109,17 @@ private var linkingCurrentPoint: CGPoint? {
 @State private var currentSmartLightOutputKind: String = "success"
 @State private var currentWordTriggerRuleId: UUID = UUID()
 @State private var currentButtonOutputConfigId: UUID? = nil
+/// Where the open Add Node overlay puts its node (the double-click spot, or the end of a
+/// wire dropped on empty canvas) and, for a dropped wire, the output to link it from.
+/// Nil: the middle of the view.
+@State private var pendingAddNodeAnchor: PendingAddNodeAnchor? = nil
+/// True while `commitAddNode` links the node it just added, so the link is part of the
+/// "Add Node" undo step instead of a step of its own.
+@State private var isLinkingAddedNode: Bool = false
+/// Row the arrow keys have moved to in the Add Node list; Return adds it.
+@State private var addNodeHighlightedIndex: Int = 0
+/// Nodes added most recently, newest first, comma-separated group keys.
+@AppStorage("relay.graph.recentAddNodeKeys") private var recentAddNodeKeysStorage: String = ""
 
 // MARK: - Marquee selection (Graph)
 
@@ -167,6 +178,25 @@ private var marqueeCurrent: CGPoint? {
 private struct AddNodeHelpContent: Equatable {
     let title: String
     let message: String
+}
+
+/// Where a node added from the Add Node overlay goes, and the output to link it from.
+private struct PendingAddNodeAnchor {
+    /// Graph-space point: the double-click spot, or the end of the dropped wire.
+    var graphPoint: CGPoint
+    var link: PendingAddNodeLink?
+}
+
+/// The output a wire was dropped from, copied before the drag handler resets it.
+private struct PendingAddNodeLink {
+    let fromNodeId: UUID
+    let repeaterOutputIndex: Int
+    let conditionBranch: GraphAutomationTraversal.UtilityBranch
+    let toggleIsOn: Bool
+    let sequenceStep: Int
+    let smartLightKind: String
+    let wordTriggerRuleId: UUID
+    let buttonConfigId: UUID?
 }
 
 #if os(macOS)
@@ -845,16 +875,90 @@ private func postGraphSelectionCount() {
     /// search field can still hold focus when a row is picked, and the add must stay its
     /// own step. The graph is created first (if missing) so Undo restores an empty graph
     /// rather than `nil`, which the shared-graph binding would ignore.
-    private func commitAddNode(_ mutation: () -> Void) {
+    ///
+    /// The new node goes where the overlay was opened (`pendingAddNodeAnchor`): the
+    /// double-click spot, the end of a dropped wire (and it's linked to that wire's output),
+    /// or the middle of the view.
+    private func commitAddNode(canvasSize: CGSize, _ mutation: () -> Void) {
         finalizePendingGraphEditUndo()
         if tab.graph == nil { tab.graph = DashboardGraph() }
         let beforeGraph = tab.graph
+        let beforeIds = Set(beforeGraph?.moduleGroupNodeInstances.map(\.id) ?? [])
         mutation()
         guard tab.graph != beforeGraph else { return }
+        var linkRefusal: String?
+        if let addedId = tab.graph?.moduleGroupNodeInstances.map(\.id).first(where: { !beforeIds.contains($0) }) {
+            placeAddedNode(addedId, canvasSize: canvasSize)
+            if let link = pendingAddNodeAnchor?.link {
+                linkRefusal = linkAddedNode(addedId, from: link)
+            }
+            revealNodeIfNeeded(nodeId: addedId, viewSize: canvasSize)
+        }
         registerGraphUndo(actionName: "Add Node", before: encodeGraphForUndo(beforeGraph))
         Task { @MainActor in
             automationRuntime.setActiveTabSnapshot(tab)
         }
+        if let linkRefusal {
+            showLinkRejection(linkRefusal)
+        }
+    }
+
+    private func placeAddedNode(_ nodeId: UUID, canvasSize: CGSize) {
+        let proposed: CGPoint
+        if let anchor = pendingAddNodeAnchor {
+            if anchor.link != nil {
+                // Input nub (left edge, vertical middle; see `receiverHitTestRect`) at the wire's end.
+                proposed = CGPoint(
+                    x: anchor.graphPoint.x + nodeHitTestSize(for: nodeId).width / 2 + 5,
+                    y: anchor.graphPoint.y
+                )
+            } else {
+                proposed = anchor.graphPoint
+            }
+        } else {
+            let visible = visibleGraphRect(viewSize: canvasSize)
+            proposed = CGPoint(x: visible.midX, y: visible.midY)
+        }
+        tab.graph?.tileLayouts[nodeId] = TileGraphLayout(
+            position: resolveInitialPlacement(for: nodeId, proposed: proposed)
+        )
+    }
+
+    /// Links a node just added from a dropped wire to that wire's output, from inside
+    /// `commitAddNode`. Returns why it couldn't, if it couldn't.
+    private func linkAddedNode(_ nodeId: UUID, from link: PendingAddNodeLink) -> String? {
+        let sourceExists = consoleNodeIds.contains(link.fromNodeId)
+            || allVisibleGraphNodeIds.contains(link.fromNodeId)
+        guard sourceExists else { return nil }
+        let validation = linkValidation(fromNodeId: link.fromNodeId, toReceiverNodeId: nodeId)
+        guard validation.isAllowed else {
+            return validation.failureReason?.message(
+                sourceName: graphNodeDisplayName(link.fromNodeId),
+                receiverName: graphNodeDisplayName(nodeId)
+            )
+        }
+        currentRepeaterOutputIndex = link.repeaterOutputIndex
+        currentConditionOutputBranch = link.conditionBranch
+        currentToggleOutputIsOn = link.toggleIsOn
+        currentSequenceOutputStep = link.sequenceStep
+        currentSmartLightOutputKind = link.smartLightKind
+        currentWordTriggerRuleId = link.wordTriggerRuleId
+        currentButtonOutputConfigId = link.buttonConfigId
+        isLinkingAddedNode = true
+        defer {
+            isLinkingAddedNode = false
+            currentRepeaterOutputIndex = 0
+            currentConditionOutputBranch = .`true`
+            currentToggleOutputIsOn = true
+            currentSequenceOutputStep = 0
+            currentSmartLightOutputKind = "success"
+            currentWordTriggerRuleId = UUID()
+            currentButtonOutputConfigId = nil
+        }
+        if addOrReplaceLink(fromNodeId: link.fromNodeId, toReceiverNodeId: nodeId) {
+            return nil
+        }
+        return "every output of \(graphNodeDisplayName(link.fromNodeId)) is already linked. Remove a link or add an output first."
     }
 
     private func performGraphEdit(actionName: String, mutation: @escaping () -> Void) {
@@ -2272,7 +2376,7 @@ private func isMultiButtonNodeId(_ nodeId: UUID) -> Bool {
     buttonsForButtonNode(nodeId).count > 1
 }
 
-private func enableModuleGroupNode(_ key: String, canvasSize: CGSize) {
+private func enableModuleGroupNode(_ key: String) {
     guard key != "utility.condition" || isGraphConditionalsFeatureEnabled else { return }
     guard key != "utility.variable" || isGraphVariablesFeatureEnabled else { return }
     if tab.graph == nil { tab.graph = DashboardGraph() }
@@ -2284,12 +2388,9 @@ private func enableModuleGroupNode(_ key: String, canvasSize: CGSize) {
     ensureLayoutForModuleGroupNode(inst.id, groupKey: key)
 
     refreshGraphCaches()
-
-    // If the new node landed outside the current viewport, zoom/pan to reveal it.
-    revealNodeIfNeeded(nodeId: inst.id, viewSize: canvasSize)
 }
 
-private func enableConsoleDestinationNode(device: ExternalDeviceConfig, canvasSize: CGSize) {
+private func enableConsoleDestinationNode(device: ExternalDeviceConfig) {
     if tab.graph == nil { tab.graph = DashboardGraph() }
     guard tab.graph != nil else { return }
 
@@ -2301,11 +2402,9 @@ private func enableConsoleDestinationNode(device: ExternalDeviceConfig, canvasSi
     ensureLayoutForConsoleNode(inst.id, device: device)
 
     refreshGraphCaches()
-
-    revealNodeIfNeeded(nodeId: inst.id, viewSize: canvasSize)
 }
 
-private func enableVistaDestinationNode(device: ExternalDeviceConfig, canvasSize: CGSize) {
+private func enableVistaDestinationNode(device: ExternalDeviceConfig) {
     if tab.graph == nil { tab.graph = DashboardGraph() }
     guard tab.graph != nil else { return }
 
@@ -2337,10 +2436,9 @@ private func enableVistaDestinationNode(device: ExternalDeviceConfig, canvasSize
 
     ensureLayoutForModuleGroupNode(nodeId, groupKey: "destination.vista")
     refreshGraphCaches()
-    revealNodeIfNeeded(nodeId: nodeId, viewSize: canvasSize)
 }
 
-private func enableWirelessDestinationNode(groupKey: String, deviceId: UUID, canvasSize: CGSize) {
+private func enableWirelessDestinationNode(groupKey: String, deviceId: UUID) {
     if tab.graph == nil { tab.graph = DashboardGraph() }
     guard tab.graph != nil else { return }
 
@@ -2358,9 +2456,6 @@ private func enableWirelessDestinationNode(groupKey: String, deviceId: UUID, can
     ensureLayoutForModuleGroupNode(inst.id, groupKey: groupKey)
 
     refreshGraphCaches()
-
-    // If the new node landed outside the current viewport, zoom/pan to reveal it.
-    revealNodeIfNeeded(nodeId: inst.id, viewSize: canvasSize)
 }
 
 private func handleDestinationSelection(groupKey: String, deviceId: UUID, canvasSize: CGSize) {
@@ -2373,7 +2468,7 @@ private func handleDestinationSelection(groupKey: String, deviceId: UUID, canvas
             )
             return
         }
-        commitAddNode { enableConsoleDestinationNode(device: device, canvasSize: canvasSize) }
+        commitAddNode(canvasSize: canvasSize) { enableConsoleDestinationNode(device: device) }
     } else if groupKey == "destination.vista" {
         guard let device = availableVistaDestinationDevices.first(where: { $0.id == deviceId }) else {
             addNodeHelpMessage = addNodeHelp(
@@ -2382,14 +2477,24 @@ private func handleDestinationSelection(groupKey: String, deviceId: UUID, canvas
             )
             return
         }
-        commitAddNode { enableVistaDestinationNode(device: device, canvasSize: canvasSize) }
+        commitAddNode(canvasSize: canvasSize) { enableVistaDestinationNode(device: device) }
     } else if groupKey == "moduleGroup.shure" || groupKey == "moduleGroup.sennheiser" {
-        commitAddNode { enableWirelessDestinationNode(groupKey: groupKey, deviceId: deviceId, canvasSize: canvasSize) }
+        commitAddNode(canvasSize: canvasSize) { enableWirelessDestinationNode(groupKey: groupKey, deviceId: deviceId) }
     }
+    rememberRecentAddNodeKey(groupKey)
 
     addNodeSearchText = ""
     showAddNodePopover = false
     destinationPickerState = nil
+}
+
+private var recentAddNodeKeys: [String] {
+    recentAddNodeKeysStorage.split(separator: ",").map(String.init)
+}
+
+private func rememberRecentAddNodeKey(_ key: String) {
+    let keys = [key] + recentAddNodeKeys.filter { $0 != key }
+    recentAddNodeKeysStorage = keys.prefix(8).joined(separator: ",")
 }
 
 private func handleAddNodeSelection(_ group: AddableGroup, canvasSize: CGSize) {
@@ -2443,25 +2548,40 @@ private func handleAddNodeSelection(_ group: AddableGroup, canvasSize: CGSize) {
     }
 
     addNodeHelpMessage = nil
-    commitAddNode { enableModuleGroupNode(group.id, canvasSize: canvasSize) }
+    commitAddNode(canvasSize: canvasSize) { enableModuleGroupNode(group.id) }
+    rememberRecentAddNodeKey(group.id)
     refreshGraphCaches()
     addNodeSearchText = ""
     showAddNodePopover = false
 }
 
-@ViewBuilder
-private func addNodeRow(_ group: AddableGroup, canvasSize: CGSize) -> some View {
-    Button {
-        handleAddNodeSelection(group, canvasSize: canvasSize)
-    } label: {
-        addNodeRowLabel(group)
-    }
-    .buttonStyle(.plain)
-    .disabled(false)
+private func addNodeRowScrollId(_ index: Int) -> String {
+    "addNodeRow-\(index)"
 }
 
 @ViewBuilder
-private func addNodeRowLabel(_ group: AddableGroup) -> some View {
+private func addNodeListHeading(_ title: String) -> some View {
+    Text(title)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.top, 10)
+        .accessibilityAddTraits(.isHeader)
+}
+
+@ViewBuilder
+private func addNodeRow(_ group: AddableGroup, canvasSize: CGSize, isHighlighted: Bool = false) -> some View {
+    Button {
+        handleAddNodeSelection(group, canvasSize: canvasSize)
+    } label: {
+        addNodeRowLabel(group, isHighlighted: isHighlighted)
+    }
+    .buttonStyle(.plain)
+    .disabled(false)
+    .accessibilityAddTraits(isHighlighted ? .isSelected : [])
+}
+
+@ViewBuilder
+private func addNodeRowLabel(_ group: AddableGroup, isHighlighted: Bool = false) -> some View {
     let tint = addNodeCategoryColor(group.category)
     HStack(spacing: 12) {
         RoundedRectangle(cornerRadius: 2)
@@ -2509,6 +2629,12 @@ private func addNodeRowLabel(_ group: AddableGroup) -> some View {
                 RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
                     .fill(tint.opacity(GraphNodeStyleTokens.elevatedFillOpacity))
             )
+    )
+    .overlay(
+        // The row Return adds.
+        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            .strokeBorder(Color.accentColor, lineWidth: 1.5)
+            .opacity(isHighlighted ? 1 : 0)
     )
 }
 
@@ -2588,33 +2714,45 @@ private func addNodeCategoryColor(_ category: String) -> Color {
 }
 
 @ViewBuilder
-private func addNodeCandidatesList(candidates: [AddableGroup], query: String, canvasSize: CGSize) -> some View {
+private func addNodeCandidatesList(
+    candidates: [AddableGroup],
+    recents: [AddableGroup],
+    highlightedIndex: Int,
+    query: String,
+    canvasSize: CGSize
+) -> some View {
     VStack(spacing: 0) {
-        HStack {
-            Text(addNodeSelectedCategory == "All" ? "Available" : addNodeSelectedCategory)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
-                if candidates.isEmpty {
-                    Text(query.isEmpty ? "No nodes available" : "No matches")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(16)
-                } else {
-                    ForEach(candidates) { g in
-                        addNodeRow(g, canvasSize: canvasSize)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if !recents.isEmpty {
+                        addNodeListHeading("Recent")
+                        ForEach(Array(recents.enumerated()), id: \.element.id) { index, g in
+                            addNodeRow(g, canvasSize: canvasSize, isHighlighted: index == highlightedIndex)
+                                .id(addNodeRowScrollId(index))
+                        }
+                    }
+                    addNodeListHeading(addNodeSelectedCategory == "All" ? "Available" : addNodeSelectedCategory)
+                    if candidates.isEmpty {
+                        Text(query.isEmpty ? "No nodes available" : "No matches")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(16)
+                    } else {
+                        ForEach(Array(candidates.enumerated()), id: \.element.id) { offset, g in
+                            let index = recents.count + offset
+                            addNodeRow(g, canvasSize: canvasSize, isHighlighted: index == highlightedIndex)
+                                .id(addNodeRowScrollId(index))
+                        }
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 14)
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 14)
+            .onChange(of: highlightedIndex) { _, index in
+                // Keep the arrow-key row in view; no animation, it repeats while a key is held.
+                proxy.scrollTo(addNodeRowScrollId(index))
+            }
         }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3150,8 +3288,8 @@ private func graphSceneView(
         isWorkEnabled: isWorkEnabled,
         showAddNodePopover: $showAddNodePopover,
         interaction: interaction,
-        onBackgroundDoubleTap: {
-            openAddNodeOverlay()
+        onBackgroundDoubleTap: { location in
+            openAddNodeOverlay(atViewPoint: location)
         }
     ) {
         // Keep the viewport region stable and only transform the graph content inside it.
@@ -3232,7 +3370,7 @@ private func graphSceneView(
                 let onNode = allVisibleGraphNodeIds.contains { id in
                     nodeRect(center: nodePosition(for: id), size: nodeHitTestSize(for: id)).contains(tapGraphPoint)
                 }
-                if !onNode { openAddNodeOverlay() }
+                if !onNode { openAddNodeOverlay(atViewPoint: value.location) }
             }
     )
     .simultaneousGesture(
@@ -3367,8 +3505,10 @@ private func applyGraphLifecycle<Content: View>(
     }
     .onChange(of: notificationHub.addNodeRequestedTick, initial: false) { _, _ in
         guard isWorkEnabled else { return }
+        pendingAddNodeAnchor = nil
         addNodeSearchText = ""
         addNodeSelectedCategory = "All"
+        addNodeHighlightedIndex = 0
         showAddNodePopover = true
     }
     .onChange(of: notificationHub.dismissPopoversTick, initial: false) { _, _ in
@@ -3384,6 +3524,7 @@ private func applyGraphLifecycle<Content: View>(
     }
     .onChange(of: showAddNodePopover, initial: false) { _, isShowing in
         guard !isShowing else { return }
+        pendingAddNodeAnchor = nil
         // The click that closed the overlay (a row, the backdrop) also reaches the scene's
         // tap gesture; don't let it select a wire underneath.
         suppressNextBackgroundTap = true
@@ -5881,11 +6022,17 @@ private func repeaterGraphOnlyNodeView(nodeId: UUID) -> some View {
     }
 }
 
-private func openAddNodeOverlay() {
+/// Opens Add Node. With a view point, the node goes there (a double-click, or the end of a
+/// wire dropped on empty canvas, which then links to it); without one, mid-view.
+private func openAddNodeOverlay(atViewPoint viewPoint: CGPoint? = nil, linkingFrom link: PendingAddNodeLink? = nil) {
     guard isWorkEnabled, !showAddNodePopover else { return }
+    pendingAddNodeAnchor = viewPoint.map {
+        PendingAddNodeAnchor(graphPoint: graphPoint(fromViewPoint: $0), link: link)
+    }
     graphIsFocused = true
     addNodeSearchText = ""
     addNodeSelectedCategory = "All"
+    addNodeHighlightedIndex = 0
     showAddNodePopover = true
 }
 
@@ -5926,10 +6073,17 @@ private func showLinkRejection(_ message: String) {
 }
 
 /// Adds the link if the drop target accepts it; otherwise says why it was refused.
+/// A wire dropped on empty canvas (`droppedAt`, view space) opens Add Node there, showing
+/// the nodes it can link to; the one picked is added at the drop point and linked.
 /// Returns whether the link exists afterwards.
 @discardableResult
-private func commitLinkDrop(fromNodeId: UUID, hit: LinkReceiverHit?) -> Bool {
-    guard let hit else { return false }
+private func commitLinkDrop(fromNodeId: UUID, hit: LinkReceiverHit?, droppedAt dropPoint: CGPoint? = nil) -> Bool {
+    guard let hit else {
+        if let dropPoint, isWireDropFarEnoughFromOutput(dropPoint) {
+            openAddNodeOverlay(atViewPoint: dropPoint, linkingFrom: pendingLinkFromCurrentOutput(of: fromNodeId))
+        }
+        return false
+    }
     if hit.validation.isAllowed {
         if addOrReplaceLink(fromNodeId: fromNodeId, toReceiverNodeId: hit.nodeId) {
             return true
@@ -5942,6 +6096,27 @@ private func commitLinkDrop(fromNodeId: UUID, hit: LinkReceiverHit?) -> Bool {
         ))
     }
     return false
+}
+
+/// A wire let go right next to its own output was a slip, not a request for a new node.
+private func isWireDropFarEnoughFromOutput(_ dropViewPoint: CGPoint) -> Bool {
+    guard let from = linkingFromPoint else { return false }
+    let drop = graphPoint(fromViewPoint: dropViewPoint)
+    return hypot(drop.x - from.x, drop.y - from.y) * max(zoom, 0.0001) >= 40
+}
+
+/// The output being dragged, read before the drag handler resets it.
+private func pendingLinkFromCurrentOutput(of nodeId: UUID) -> PendingAddNodeLink {
+    PendingAddNodeLink(
+        fromNodeId: nodeId,
+        repeaterOutputIndex: currentRepeaterOutputIndex,
+        conditionBranch: currentConditionOutputBranch,
+        toggleIsOn: currentToggleOutputIsOn,
+        sequenceStep: currentSequenceOutputStep,
+        smartLightKind: currentSmartLightOutputKind,
+        wordTriggerRuleId: currentWordTriggerRuleId,
+        buttonConfigId: currentButtonOutputConfigId
+    )
 }
 
 /// Name for a node in menus and messages ("OSC Send", a console's name, a trigger's name).
@@ -6178,8 +6353,17 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
         return ["All"] + cats
     }()
 
+    // After a wire is dropped on empty canvas, offer only nodes that wire can link to.
+    let linkSource = pendingAddNodeAnchor?.link
+    let linkableRoles: Set<GraphLinkNodeRole>? = linkSource.map {
+        GraphLinkPolicy.allowedReceiverRoles(for: linkNodeRole(for: $0.fromNodeId), features: graphLinkFeatureFlags)
+    }
+
         let candidates: [AddableGroup] = {
             var base = addableGroups.filter { $0.isEnabled }
+        if let linkableRoles {
+            base = base.filter { linkableRoles.contains(linkNodeRole(forAddableGroupKey: $0.id)) }
+        }
         if addNodeSelectedCategory != "All" {
             base = base.filter { $0.category == addNodeSelectedCategory }
         }
@@ -6197,6 +6381,14 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
         }
         return base
     }()
+
+    // The nodes added most recently, above the full list until you search or pick a category.
+    let recents: [AddableGroup] = (query.isEmpty && addNodeSelectedCategory == "All")
+        ? Array(recentAddNodeKeys.compactMap { key in candidates.first { $0.id == key } }.prefix(4))
+        : []
+    // What the arrow keys move through, top to bottom: recents, then the list.
+    let keyboardRows = recents + candidates
+    let highlightedIndex = min(addNodeHighlightedIndex, max(0, keyboardRows.count - 1))
 
     ZStack {
         // Dimmed backdrop (tap to dismiss)
@@ -6216,8 +6408,15 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
                     .imageScale(.medium)
                     .opacity(0.85)
 
-                Text("Add Node")
-                    .font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Add Node")
+                        .font(.headline)
+                    if let linkSource {
+                        Text("Links from \(graphNodeDisplayName(linkSource.fromNodeId))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
 
                 Spacer()
 
@@ -6246,10 +6445,20 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
                     .textFieldStyle(.plain)
                     .focused($addNodeSearchIsFocused)
                     .onSubmit {
-                        // Return adds the top result.
-                        if let first = candidates.first {
-                            handleAddNodeSelection(first, canvasSize: canvasSize)
+                        // Return adds the highlighted row (the top one until you press an arrow key).
+                        if keyboardRows.indices.contains(highlightedIndex) {
+                            handleAddNodeSelection(keyboardRows[highlightedIndex], canvasSize: canvasSize)
                         }
+                    }
+                    .onKeyPress(.downArrow) {
+                        guard !keyboardRows.isEmpty else { return .ignored }
+                        addNodeHighlightedIndex = min(highlightedIndex + 1, keyboardRows.count - 1)
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {
+                        guard !keyboardRows.isEmpty else { return .ignored }
+                        addNodeHighlightedIndex = max(highlightedIndex - 1, 0)
+                        return .handled
                     }
                     .onKeyPress(.escape) {
                         showAddNodePopover = false
@@ -6283,7 +6492,13 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
                 Divider().opacity(0.20)
 
                 // Right list
-                addNodeCandidatesList(candidates: candidates, query: query, canvasSize: canvasSize)
+                addNodeCandidatesList(
+                    candidates: candidates,
+                    recents: recents,
+                    highlightedIndex: highlightedIndex,
+                    query: query,
+                    canvasSize: canvasSize
+                )
             }
             .frame(height: 420)
         }
@@ -6406,6 +6621,8 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
             .frame(width: 360)
         }
     }
+    .onChange(of: addNodeSearchText) { _, _ in addNodeHighlightedIndex = 0 }
+    .onChange(of: addNodeSelectedCategory) { _, _ in addNodeHighlightedIndex = 0 }
     .onAppear {
         if !categories.contains(addNodeSelectedCategory) {
             addNodeSelectedCategory = "All"
@@ -8557,6 +8774,9 @@ private func triggerGroupKeyDisplayName(_ key: String) -> String {
     case "moduleGroup.manualTrigger":    return "Manual Trigger"
     case "moduleGroup.keystrokeTrigger": return "Keystroke"
     case "moduleGroup.wordTrigger":      return "Word Trigger"
+    case "moduleGroup.appState":         return "App State"
+    case "moduleGroup.pcoItemChanged":   return "PCO Plan Updated"
+    case "source.currentTime":           return "Current Time"
     default:
         if key == DashboardGraph.buttonTriggerGroupKey { return "Button" }
         return "Trigger"
@@ -8681,6 +8901,32 @@ private func linkNodeRole(for nodeId: UUID) -> GraphLinkNodeRole {
         return (inst.groupKey.hasPrefix("moduleGroup.") || inst.groupKey.hasPrefix("source."))
             ? .source : .unknown
     }
+    return .unknown
+}
+
+/// The link role a node added from this Add Node row will have. Mirrors `linkNodeRole(for:)`
+/// for graph-only nodes, which can't be asked before the node exists.
+private func linkNodeRole(forAddableGroupKey key: String) -> GraphLinkNodeRole {
+    switch key {
+    case "destination.console": return .consoleDestination
+    case "destination.vista": return isVistaIntegrationEnabled ? .vistaDestination : .unknown
+    default: break
+    }
+    if isTriggerGroupKey(key) { return .trigger }
+    switch key {
+    case "utility.repeater", "utility.toggle", "utility.counter", "utility.sequence", "utility.latch":
+        return .repeater
+    case "utility.delay": return .delay
+    case "utility.condition": return isGraphConditionalsFeatureEnabled ? .condition : .unknown
+    case "utility.variable": return isGraphVariablesFeatureEnabled ? .variable : .unknown
+    case "utility.merge": return .merge
+    case "action.smartLightControl": return .actionWithResults
+    default: break
+    }
+    if key.hasPrefix("action.") {
+        return isDestinationActionGroupKey(key) ? .destinationAction : .action
+    }
+    if key.hasPrefix("moduleGroup.") || key.hasPrefix("source.") { return .source }
     return .unknown
 }
 
@@ -8900,7 +9146,7 @@ private func linkDragGestureFromSenderNub(nodeId: UUID) -> some Gesture {
             guard let fromNode = linkingFromNodeId else { return }
             let hit = receiverNodeHitTest(at: value.location, fromNodeId: fromNode)
 
-            commitLinkDrop(fromNodeId: fromNode, hit: hit)
+            commitLinkDrop(fromNodeId: fromNode, hit: hit, droppedAt: value.location)
         }
 }
 
@@ -8939,7 +9185,7 @@ private func handleRepeaterOutputDragEnded(nodeId: UUID, index: Int, total: Int,
     guard let fromNode = linkingFromNodeId else { return }
     let hit = receiverNodeHitTest(at: value.location, fromNodeId: fromNode)
 
-    commitLinkDrop(fromNodeId: fromNode, hit: hit)
+    commitLinkDrop(fromNodeId: fromNode, hit: hit, droppedAt: value.location)
 }
 
 private func handleDelayOutputDragChanged(nodeId: UUID, value: DragGesture.Value) {
@@ -8963,7 +9209,7 @@ private func handleDelayOutputDragEnded(nodeId: UUID, value: DragGesture.Value) 
     guard let fromNode = linkingFromNodeId else { return }
     let hit = receiverNodeHitTest(at: value.location, fromNodeId: fromNode)
 
-    commitLinkDrop(fromNodeId: fromNode, hit: hit)
+    commitLinkDrop(fromNodeId: fromNode, hit: hit, droppedAt: value.location)
 }
 
 private func handleConditionOutputDragChanged(nodeId: UUID, branch: GraphAutomationTraversal.UtilityBranch, value: DragGesture.Value) {
@@ -8990,7 +9236,7 @@ private func handleConditionOutputDragEnded(nodeId: UUID, branch: GraphAutomatio
     currentConditionOutputBranch = branch
     guard let fromNode = linkingFromNodeId else { return }
     let hit = receiverNodeHitTest(at: value.location, fromNodeId: fromNode)
-    commitLinkDrop(fromNodeId: fromNode, hit: hit)
+    commitLinkDrop(fromNodeId: fromNode, hit: hit, droppedAt: value.location)
 }
 
 private func handleToggleOutputDragChanged(nodeId: UUID, isOn: Bool, value: DragGesture.Value) {
@@ -9015,7 +9261,7 @@ private func handleToggleOutputDragEnded(nodeId: UUID, isOn: Bool, value: DragGe
     currentToggleOutputIsOn = isOn
     guard let fromNode = linkingFromNodeId else { return }
     let hit = receiverNodeHitTest(at: value.location, fromNodeId: fromNode)
-    commitLinkDrop(fromNodeId: fromNode, hit: hit)
+    commitLinkDrop(fromNodeId: fromNode, hit: hit, droppedAt: value.location)
 }
 
 private func handleSequenceOutputDragChanged(nodeId: UUID, step: Int, total: Int, value: DragGesture.Value) {
@@ -9043,7 +9289,7 @@ private func handleSequenceOutputDragEnded(nodeId: UUID, step: Int, total: Int, 
     }
     guard let fromNode = linkingFromNodeId else { return }
     let hit = receiverNodeHitTest(at: value.location, fromNodeId: fromNode)
-    commitLinkDrop(fromNodeId: fromNode, hit: hit)
+    commitLinkDrop(fromNodeId: fromNode, hit: hit, droppedAt: value.location)
 }
 
 private func handleButtonOutputDragChanged(nodeId: UUID, buttonIndex: Int, buttons: [ButtonConfig], value: DragGesture.Value) {
@@ -9072,7 +9318,7 @@ private func handleButtonOutputDragEnded(nodeId: UUID, buttonIndex: Int, buttons
     }
     guard linkingFromNodeId != nil else { return }
     let hit = receiverNodeHitTest(at: value.location, fromNodeId: nodeId)
-    commitLinkDrop(fromNodeId: nodeId, hit: hit)
+    commitLinkDrop(fromNodeId: nodeId, hit: hit, droppedAt: value.location)
 }
 
 private func handleSmartLightOutputDragChanged(nodeId: UUID, kind: String, value: DragGesture.Value) {
@@ -9107,7 +9353,7 @@ private func handleSmartLightOutputDragEnded(nodeId: UUID, kind: String, value: 
     currentSmartLightOutputKind = kind
     guard let fromNode = linkingFromNodeId else { return }
     let hit = receiverNodeHitTest(at: value.location, fromNodeId: fromNode)
-    commitLinkDrop(fromNodeId: fromNode, hit: hit)
+    commitLinkDrop(fromNodeId: fromNode, hit: hit, droppedAt: value.location)
 }
 
 private func handleWordTriggerOutputDragChanged(nodeId: UUID, ruleId: UUID, ruleIndex: Int, total: Int, value: DragGesture.Value) {
@@ -9135,7 +9381,7 @@ private func handleWordTriggerOutputDragEnded(nodeId: UUID, ruleId: UUID, value:
     }
     guard let fromNode = linkingFromNodeId else { return }
     let hit = receiverNodeHitTest(at: value.location, fromNodeId: fromNode)
-    commitLinkDrop(fromNodeId: fromNode, hit: hit)
+    commitLinkDrop(fromNodeId: fromNode, hit: hit, droppedAt: value.location)
 }
 
 private func repeaterOutputLimit(for nodeId: UUID) -> Int {
@@ -9304,7 +9550,9 @@ private func addOrReplaceLink(fromNodeId: UUID, toReceiverNodeId: UUID) -> Bool 
         isEnabled: true,
         label: nil
     )
-    registerGraphUndo(actionName: "Link Nodes", before: snapshotGraphForUndo())
+    if !isLinkingAddedNode {
+        registerGraphUndo(actionName: "Link Nodes", before: snapshotGraphForUndo())
+    }
     tab.graph?.links.append(link)
     syncAutomationRuntimeActiveTab()
     return true
