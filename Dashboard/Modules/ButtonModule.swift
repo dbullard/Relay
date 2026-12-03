@@ -1018,10 +1018,42 @@ struct MIDIButtonAction: Equatable, Codable {
 
 // MARK: - Tile Rendering
 
+/// Decides whether Button modules draw interactive Liquid Glass or a flat fill.
+///
+/// Each glass button is a live blur layer, and a dashboard can hold dozens of them,
+/// which older Intel GPUs struggle with. The flat fill is the look Relay already
+/// uses before macOS 26 and in LAN snapshots.
+enum ButtonModuleBackgroundStyle {
+    /// UserDefaults key for the "Reduce glass effects on buttons" setting.
+    static let reduceGlassKey = "dashboard_reduceButtonGlass"
+
+    /// Intel Macs start with the flat fill; everything else starts with glass.
+    static var reducesGlassByDefault: Bool {
+        #if os(macOS) && arch(x86_64)
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// Glass only when transparency is allowed, the setting is off and the
+    /// button isn't being rendered into a LAN snapshot.
+    static func usesGlass(
+        reduceTransparency: Bool,
+        reduceGlassSetting: Bool,
+        isLANSnapshotRendering: Bool
+    ) -> Bool {
+        !reduceTransparency && !reduceGlassSetting && !isLANSnapshotRendering
+    }
+}
+
 struct ButtonItemView: View {
     @Environment(\.tileTextFormatting) private var tileTextFormatting
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
+    @AppStorage(ButtonModuleBackgroundStyle.reduceGlassKey)
+    private var reduceGlassSetting: Bool = ButtonModuleBackgroundStyle.reducesGlassByDefault
     let config: ButtonConfig
     let sharedStyle: ButtonGroupSharedStyle
     let moduleNodeId: UUID
@@ -1460,7 +1492,12 @@ struct ButtonItemView: View {
             if isStateActive { return config.color.borderColor.swiftUIColor.opacity(0.95) }
             return config.color.borderColor.swiftUIColor
         }()
-        if !isLANSnapshotRendering, #available(macOS 26.0, iOS 19.0, tvOS 19.0, watchOS 12.0, *) {
+        let usesGlass = ButtonModuleBackgroundStyle.usesGlass(
+            reduceTransparency: reduceTransparency,
+            reduceGlassSetting: reduceGlassSetting,
+            isLANSnapshotRendering: isLANSnapshotRendering
+        )
+        if usesGlass, #available(macOS 26.0, iOS 19.0, tvOS 19.0, watchOS 12.0, *) {
             Color.clear
                 .glassEffect(
                     Glass.regular.tint(fillColor).interactive(),
