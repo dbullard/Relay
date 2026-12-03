@@ -29,12 +29,8 @@ struct RichTextEditor_iOS: UIViewRepresentable {
         // here — .label is adaptive and resolves to black in certain trait
         // collection contexts (e.g. inside a UIHostingController), which would
         // make the text invisible against a dark tile.
-        textView.textColor = .white
-
-        // Seed typingAttributes so newly typed text inherits white.
-        var defaultAttrs = textView.typingAttributes
-        defaultAttrs[.foregroundColor] = UIColor.white
-        textView.typingAttributes = defaultAttrs
+        textView.textColor = TextModuleEditorText.defaultColor
+        Self.seedTypingAttributes(of: textView)
 
         // Build the toolbar hosted in a UIHostingController and attach it as inputAccessoryView
         let toolbar = RichTextToolbar_iOS(
@@ -61,8 +57,9 @@ struct RichTextEditor_iOS: UIViewRepresentable {
 
         context.coordinator.inputAccessoryHostingController = hostingController
 
-        // Set initial content
-        textView.attributedText = NSAttributedString(attributedText)
+        // Set initial content. Setting attributedText replaces textColor and the typing
+        // attributes, so the content carries the defaults itself.
+        Self.setContent(attributedText, of: textView)
 
         // Seed the toolbar immediately from the stored content so it shows the correct
         // font/size/alignment on first open — no user tap required.  typingAttributes
@@ -87,10 +84,30 @@ struct RichTextEditor_iOS: UIViewRepresentable {
 
         // Only update content from outside if the coordinator is not currently editing
         guard !context.coordinator.isEditing else { return }
-        let incoming = NSAttributedString(attributedText)
+        let incoming = TextModuleEditorText.attributedString(for: attributedText)
         if textView.attributedText != incoming {
             textView.attributedText = incoming
+            Self.seedTypingAttributesIfEmpty(of: textView)
         }
+    }
+
+    private static func setContent(_ content: AttributedString, of textView: UITextView) {
+        textView.attributedText = TextModuleEditorText.attributedString(for: content)
+        seedTypingAttributesIfEmpty(of: textView)
+    }
+
+    /// With text present, typing takes the attributes of the text beside the cursor, which
+    /// `TextModuleEditorText` has filled in. An empty editor has none, so give it the defaults.
+    private static func seedTypingAttributesIfEmpty(of textView: UITextView) {
+        guard textView.attributedText.length == 0 else { return }
+        seedTypingAttributes(of: textView)
+    }
+
+    private static func seedTypingAttributes(of textView: UITextView) {
+        var attributes = textView.typingAttributes
+        attributes[.foregroundColor] = TextModuleEditorText.defaultColor
+        attributes[.font] = TextModuleEditorText.defaultFont
+        textView.typingAttributes = attributes
     }
 
     func makeCoordinator() -> Coordinator {
@@ -143,6 +160,42 @@ struct RichTextEditor_iOS: UIViewRepresentable {
             }
             parent.onPersist()
         }
+    }
+}
+
+/// Converts a Text module's content for the iPad editor, the counterpart of the Mac
+/// editor's `applyingDefaultTypingAttributesIfMissing`.
+///
+/// `NSAttributedString(AttributedString)` keeps only Foundation/UIKit attributes, so the
+/// default text's SwiftUI white was lost and `UITextView` drew it black. Typing then
+/// inherited no colour, and the edit was saved without one, which the tile drew black
+/// on black. This keeps a SwiftUI colour as a UIKit one and otherwise fills any missing
+/// colour or font with the defaults, so what is saved carries them.
+enum TextModuleEditorText {
+    static let defaultFontSize: CGFloat = 16
+    static let defaultColor = UIColor.white
+    static var defaultFont: UIFont { .systemFont(ofSize: defaultFontSize) }
+
+    static func attributedString(for content: AttributedString) -> NSAttributedString {
+        var adjusted = content
+        for run in content.runs where run.uiKit.foregroundColor == nil {
+            if let swiftUIColor = run.swiftUI.foregroundColor {
+                adjusted[run.range].uiKit.foregroundColor = UIColor(swiftUIColor)
+            }
+        }
+
+        let converted = NSMutableAttributedString(adjusted)
+        let fullRange = NSRange(location: 0, length: converted.length)
+        guard fullRange.length > 0 else { return converted }
+        converted.enumerateAttributes(in: fullRange, options: []) { attrs, range, _ in
+            if attrs[.foregroundColor] == nil {
+                converted.addAttribute(.foregroundColor, value: defaultColor, range: range)
+            }
+            if attrs[.font] == nil {
+                converted.addAttribute(.font, value: defaultFont, range: range)
+            }
+        }
+        return converted
     }
 }
 #endif

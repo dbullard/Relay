@@ -217,7 +217,7 @@ struct TextModuleView: View {
 
             #if os(macOS)
             if isLANSnapshotRendering {
-                Text(displayedContent)
+                Text(TextModuleTextColor.fillingMissingColors(in: displayedContent))
                     .multilineTextAlignment(resolvedTextAlignment)
                     .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
             } else {
@@ -225,7 +225,7 @@ struct TextModuleView: View {
                     .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
             }
             #else
-            Text(displayedContent)
+            Text(TextModuleTextColor.fillingMissingColors(in: displayedContent))
                 .multilineTextAlignment(resolvedTextAlignment)
                 .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
             #endif
@@ -253,6 +253,34 @@ struct TextModuleView: View {
                 .font(.caption)
                 .fontWeight(.semibold)
         }
+    }
+}
+
+/// Colour fallback for Text module content drawn with SwiftUI `Text` (every iPad tile,
+/// and Mac browser-view renders).
+///
+/// Content can reach a tile with no colour at all: saving drops SwiftUI attributes, and
+/// iPad edits made before the editor filled in a default were stored without one. `Text`
+/// draws such runs in the environment's primary colour, which is black in a light
+/// appearance: invisible on a dark tile. Runs keep a colour they already have (SwiftUI or
+/// the platform's own); the rest get white, as the Mac tile does in `TextModuleDisplayText`.
+enum TextModuleTextColor {
+    static let defaultColor = Color.white
+
+    static func fillingMissingColors(in content: AttributedString) -> AttributedString {
+        var adjusted = content
+        for run in content.runs where run.swiftUI.foregroundColor == nil && !hasPlatformColor(run) {
+            adjusted[run.range].swiftUI.foregroundColor = defaultColor
+        }
+        return adjusted
+    }
+
+    private static func hasPlatformColor(_ run: AttributedString.Runs.Run) -> Bool {
+        #if os(macOS)
+        run.appKit.foregroundColor != nil
+        #else
+        run.uiKit.foregroundColor != nil
+        #endif
     }
 }
 
@@ -627,8 +655,14 @@ struct TextModuleSettingsView: View {
                 onPersist: onPersist
             )
             .frame(minHeight: 200)
+            // The text is styled for a dark tile (white by default), so the editor gets a
+            // dark well whatever the inspector's appearance.
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.black.opacity(0.85))
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
             )
             .onChange(of: formattingState.alignment) { _, newAlignment in
