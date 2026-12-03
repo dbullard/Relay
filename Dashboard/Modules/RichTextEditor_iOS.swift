@@ -76,6 +76,9 @@ struct RichTextEditor_iOS: UIViewRepresentable {
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
+        // Commits go through the newest binding, not the one from when the editor was made.
+        context.coordinator.parent = self
+
         // Keep the toolbar's token sections fresh (e.g. variables change)
         context.coordinator.inputAccessoryHostingController?.rootView = RichTextToolbar_iOS(
             formattingState: formattingState,
@@ -83,7 +86,8 @@ struct RichTextEditor_iOS: UIViewRepresentable {
         )
 
         // Only update content from outside if the coordinator is not currently editing
-        guard !context.coordinator.isEditing else { return }
+        guard !context.coordinator.isEditing,
+              !context.coordinator.typingBuffer.hasPendingChanges else { return }
         let incoming = TextModuleEditorText.attributedString(for: attributedText)
         if textView.attributedText != incoming {
             textView.attributedText = incoming
@@ -114,8 +118,16 @@ struct RichTextEditor_iOS: UIViewRepresentable {
         Coordinator(parent: self)
     }
 
+    static func dismantleUIView(_ uiView: UITextView, coordinator: Coordinator) {
+        // Closing the inspector or switching tiles mid-pause: write the typing once this
+        // update finishes. The binding finds its tile by ID, so it still lands correctly.
+        guard coordinator.typingBuffer.hasPendingChanges else { return }
+        DispatchQueue.main.async { coordinator.typingBuffer.flush() }
+    }
+
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: RichTextEditor_iOS
+        let typingBuffer = TextModuleTypingBuffer()
         var isEditing = false
         var inputAccessoryHostingController: UIHostingController<RichTextToolbar_iOS>?
 
@@ -134,11 +146,15 @@ struct RichTextEditor_iOS: UIViewRepresentable {
 
         func textViewDidEndEditing(_ textView: UITextView) {
             isEditing = false
+            typingBuffer.cancel()
             syncToBinding(textView)
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            syncToBinding(textView)
+            // Holds `textView` strongly so a commit queued as the editor closes still reads it.
+            typingBuffer.noteChange { [weak self] in
+                self?.syncToBinding(textView)
+            }
         }
 
         /// Called once from makeUIView to close the loop for programmatic attributedText
@@ -146,6 +162,8 @@ struct RichTextEditor_iOS: UIViewRepresentable {
         func wireFormattingChanged() {
             parent.formattingState.onFormattingChanged = { [weak self] in
                 guard let self, let tv = self.parent.formattingState.textView else { return }
+                // Formatting writes the full text now, typing included.
+                self.typingBuffer.cancel()
                 self.syncToBinding(tv)
             }
         }

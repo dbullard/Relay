@@ -194,6 +194,7 @@
 				"Helpers/Audio Helpers/TranscriptionThrottler.swift",
 				"Helpers/Audio Helpers/TranscriptSegmenter.swift",
 				"Helpers/Audio Helpers/TranscriptTypes.swift",
+				"Helpers/File Helpers/CoalescedMainActorWork.swift",
 				"Helpers/File Helpers/DashboardCanvasBoundsStore.swift",
 				"Helpers/File Helpers/DashboardDocument.swift",
 				"Helpers/File Helpers/DashboardDocumentController.swift",

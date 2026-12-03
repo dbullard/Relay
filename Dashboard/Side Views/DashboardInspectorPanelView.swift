@@ -90,25 +90,13 @@ struct DashboardInspectorPanelView: View {
 
         let isMultiTileEdit = selectedTileIDs.count > 1
 
-        let allPersonNamesRaw: [String] = tabs.flatMap { tab in
-            tab.tiles.flatMap { tile in
-                let tilePersonName: String? = {
-                    guard case .person(let model) = tile.kind else { return nil }
-                    let name = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return name.isEmpty ? nil : name
-                }()
-                let moduleNames = (tile.modules ?? []).compactMap { module -> String? in
-                    if case .person(let model) = module.kind {
-                        let name = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return name.isEmpty ? nil : name
-                    }
-                    return nil
-                }
-                return [tilePersonName].compactMap { $0 } + moduleNames
-            }
+        // Only the Shure Overview settings list people; skip walking every tile in every
+        // tab on each inspector redraw otherwise.
+        let hasShureOverview = modules.contains { m in
+            if case .shureOverview = m.kind { return true }
+            return false
         }
-        var seen = Set<String>()
-        let allPersonNames = allPersonNamesRaw.filter { seen.insert($0).inserted }
+        let allPersonNames = hasShureOverview ? Self.personNames(in: tabs) : []
 
         DashboardTileEditView(
             tileID: tileValue.id,
@@ -637,6 +625,26 @@ struct DashboardInspectorPanelView: View {
     /// Applies `change` to the edited tile (or every selected tile), registering an
     /// undo step only when something actually changes and the change doesn't fold
     /// into the current one (see `InspectorUndoCoalescer`).
+    /// Every person name on any tile in `tabs`, from Person tiles and Person modules,
+    /// trimmed, without blanks or repeats, in document order.
+    static func personNames(in tabs: [DashboardTab]) -> [String] {
+        var seen = Set<String>()
+        var names: [String] = []
+        func add(_ raw: String) {
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, seen.insert(name).inserted { names.append(name) }
+        }
+        for tab in tabs {
+            for tile in tab.tiles {
+                if case .person(let model) = tile.kind { add(model.name) }
+                for module in tile.modules ?? [] {
+                    if case .person(let model) = module.kind { add(model.name) }
+                }
+            }
+        }
+        return names
+    }
+
     private func commitTileEdit(
         _ actionName: String,
         coalescingKey: String? = nil,

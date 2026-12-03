@@ -19,6 +19,10 @@ struct DashboardTileContainer: View {
     }
 
     let tile: DashboardTileModel
+    /// This tile's tab. Its `tiles` are left EMPTY unless the tile is selected, being
+    /// edited, or holds a module that reads other tiles (see `readsOtherTiles`): an
+    /// edit to one tile then doesn't change this input for every other tile, so they
+    /// skip re-rendering. Read other tiles through `liveTab`, never `tab.tiles`.
     let tab: DashboardTab
     /// Plain `let`, not `@ObservedObject`/`@Bindable` -- `DashboardTileInteractionSession`
     /// is `@Observable`, so reads made in `body` (and in computed properties body
@@ -44,11 +48,17 @@ struct DashboardTileContainer: View {
     let isSelected: Bool
     let isLiveMode: Bool
     let liveModeReloadToken: UUID
+    /// The canvas zoom for a selected/edited tile or one showing remote editors (its
+    /// chrome is sized by it); 1 otherwise, so zooming doesn't re-render every tile.
+    /// Gesture handlers use `liveViewportZoom`.
     let viewportZoom: CGFloat
     let selectionOutlineColor: Color?
     let allowTileOverlap: Bool
     let draggingDisabled: Bool
-    let selectedTileIDs: Set<UUID>
+    /// Size of the canvas selection when this tile is part of it, else 0. A count,
+    /// not the set, so changing the selection only re-renders the selected tiles.
+    /// Handlers that need the members use `liveSelectedTileIDs`.
+    let selectionCount: Int
     let isPCORefreshing: Bool
     let isEditing: Bool
     var remoteEditors: [(name: String, color: Color)] = []
@@ -74,6 +84,38 @@ struct DashboardTileContainer: View {
     /// dropping fresh Planning Center data and undoing newer edits.
     private var tabBinding: Binding<DashboardTab> {
         actions.liveTabBinding(fallback: tab)
+    }
+
+    /// The root's current tab, with every tile. Falls back to `tab` (possibly
+    /// without its tiles) only where the root can't resolve it, e.g. off-screen
+    /// LAN snapshot renders, which don't take gestures.
+    private var liveTab: DashboardTab {
+        actions.currentTab(id: tab.id) ?? tab
+    }
+
+    /// The canvas selection right now (not as of this view's last render).
+    private var liveSelectedTileIDs: Set<UUID> {
+        actions.currentSelectedTileIDs() ?? (isSelected ? [tile.id] : [])
+    }
+
+    private var liveViewportZoom: CGFloat {
+        actions.currentViewportZoom() ?? viewportZoom
+    }
+
+    private var isInMultiSelection: Bool {
+        selectionCount > 1
+    }
+
+    /// Modules whose content depends on other tiles in the tab (Live Transcription
+    /// shares recognizer slots across tiles; a Spectrograph can follow the tab's RTA).
+    /// Their tiles get the whole tab so they re-render when other tiles change.
+    static func readsOtherTiles(_ tile: DashboardTileModel) -> Bool {
+        (tile.modules ?? []).contains { module in
+            switch module.kind {
+            case .liveTranscription, .spectrograph: return true
+            default: return false
+            }
+        }
     }
 
     @GestureState private var dragOffset: CGSize = .zero
@@ -245,8 +287,8 @@ struct DashboardTileContainer: View {
         guard !allowTileOverlap, isSelected, !isLiveMode else { return false }
         // Other members of a multi-selection move with this tile, so their current
         // positions aren't obstacles while it's being dragged.
-        let movesWithThisTile: Set<UUID> = (dragOffset != .zero && selectedTileIDs.count > 1 && selectedTileIDs.contains(tile.id))
-            ? selectedTileIDs
+        let movesWithThisTile: Set<UUID> = (dragOffset != .zero && isInMultiSelection)
+            ? liveSelectedTileIDs
             : []
 
         let currentRect = CGRect(
@@ -256,7 +298,7 @@ struct DashboardTileContainer: View {
             height: effectiveSize.height
         )
 
-        for other in tab.tiles where other.id != tile.id && !other.isHidden && !movesWithThisTile.contains(other.id) {
+        for other in liveTab.tiles where other.id != tile.id && !other.isHidden && !movesWithThisTile.contains(other.id) {
             let otherSize = DashboardTileSnappingHelper.effectiveSize(
                 for: other,
                 defaultTileSize: defaultTileSize
@@ -298,7 +340,7 @@ struct DashboardTileContainer: View {
         lastGroupResizeSize = effectiveSize
         lastGroupResizeOffsetY = tile.offset.height
         if shouldGroupResizeTogether() {
-            interactionSession.groupResizeFollowerIDs = selectedTileIDs.subtracting([tile.id])
+            interactionSession.groupResizeFollowerIDs = liveSelectedTileIDs.subtracting([tile.id])
         }
     }
 
@@ -316,7 +358,7 @@ struct DashboardTileContainer: View {
         let offsetYDelta = interactionSession.groupResizeOffsetYDelta
         let followerIDs = interactionSession.groupResizeFollowerIDs
 
-        var updatedTab = tab
+        var updatedTab = liveTab
         for idx in updatedTab.tiles.indices where followerIDs.contains(updatedTab.tiles[idx].id) {
             var other = updatedTab.tiles[idx]
 
@@ -354,12 +396,12 @@ struct DashboardTileContainer: View {
     }
 
     private func shouldGroupResizeTogether() -> Bool {
-        selectedTileIDs.count > 1 && selectedTileIDs.contains(tile.id)
+        isInMultiSelection
     }
 
     @ViewBuilder
     private func resizeHandlesLayer(size: CGSize, interactionSession: DashboardTileInteractionSession) -> some View {
-        let otherTileRects: [CGRect] = tab.tiles.filter { $0.id != tile.id }.map { other in
+        let otherTileRects: [CGRect] = liveTab.tiles.filter { $0.id != tile.id }.map { other in
             let otherSize = DashboardTileSnappingHelper.effectiveSize(for: other, defaultTileSize: defaultTileSize)
             return CGRect(x: other.offset.width, y: other.offset.height, width: otherSize.width, height: otherSize.height)
         }
@@ -370,7 +412,7 @@ struct DashboardTileContainer: View {
             defaultSize: defaultTileSize,
             isLiveMode: isLiveMode,
             isSelected: isSelected,
-            isGroupResizeMode: selectedTileIDs.count > 1 && selectedTileIDs.contains(tile.id),
+            isGroupResizeMode: isInMultiSelection,
             draggingDisabled: draggingDisabled,
             tileOffset: tile.offset,
             guides: guides,
@@ -546,7 +588,7 @@ struct DashboardTileContainer: View {
         let snapResult = DashboardTileSnappingHelper.snapOffsetToNearbyTiles(
             proposedOffset: proposedOffset,
             currentTileID: tile.id,
-            in: tab,
+            in: liveTab,
             canvasSize: canvasSize,
             defaultTileSize: defaultTileSize
         )
@@ -906,8 +948,9 @@ struct DashboardTileContainer: View {
                         didBeginDrag = true
                         actions.dragBegan(tileID: tile.id)
                         actions.draggingTilesChanged(true)
-                        if selectedTileIDs.count > 1, selectedTileIDs.contains(tile.id) {
-                            interactionSession.groupDragFollowerIDs = selectedTileIDs.subtracting([tile.id])
+                        let selection = liveSelectedTileIDs
+                        if selection.count > 1, selection.contains(tile.id) {
+                            interactionSession.groupDragFollowerIDs = selection.subtracting([tile.id])
                         }
                     }
 
@@ -942,16 +985,17 @@ struct DashboardTileContainer: View {
                         // Fixed 32pt apparent on-screen threshold, normalized for zoom --
                         // same approach `SelectionActionToolbarView.chromeScale` uses to
                         // keep its own chrome a constant screen size regardless of zoom.
-                        let edgeThreshold: CGFloat = 32 / max(0.0001, viewportZoom)
+                        let edgeThreshold: CGFloat = 32 / max(0.0001, liveViewportZoom)
 
                         if let region = CanvasFractionRegion.proximityRegion(
                             at: cursorInCanvas,
                             canvasSize: canvasSize,
                             edgeThreshold: edgeThreshold
                         ) {
-                            if TileDistribution.isMultiTileSelection(anchorID: tile.id, selectedTileIDs: selectedTileIDs) {
-                                let distributable = tab.tiles
-                                    .filter { selectedTileIDs.contains($0.id) }
+                            let selection = liveSelectedTileIDs
+                            if TileDistribution.isMultiTileSelection(anchorID: tile.id, selectedTileIDs: selection) {
+                                let distributable = liveTab.tiles
+                                    .filter { selection.contains($0.id) }
                                     .map { DistributableTile(id: $0.id, offset: $0.offset) }
                                 if let frames = TileDistribution.distribute(tiles: distributable, into: region.rect(in: canvasSize)) {
                                     updateActiveSnapRegionIfNeeded(region, tileFrames: frames)
@@ -1046,7 +1090,7 @@ struct DashboardTileContainer: View {
                         )
 
                         var overlapsAnotherTile = false
-                        for other in tab.tiles where other.id != tile.id && !groupFollowerIDs.contains(other.id) {
+                        for other in liveTab.tiles where other.id != tile.id && !groupFollowerIDs.contains(other.id) {
                             let otherSize = DashboardTileSnappingHelper.effectiveSize(for: other, defaultTileSize: defaultTileSize)
                             let otherRect = CGRect(
                                 x: other.offset.width,
@@ -1121,7 +1165,7 @@ struct DashboardTileContainer: View {
                         isLiveMode: isLiveMode,
                         snapToGrid: snapToGrid,
                         gridSize: gridSize,
-                        selectedTileIDs: selectedTileIDs,
+                        selectedTileIDs: liveSelectedTileIDs,
                         onEditRequested: { selectFirstModule in
                             actions.editRequested(tileID: tile.id, selectFirstModule: selectFirstModule)
                         },
@@ -1149,7 +1193,7 @@ struct DashboardTileContainer: View {
                     isLiveMode: isLiveMode,
                     onSelect: { actions.primarySelect(tileID: tile.id) },
                     onEdit: {
-                        if !(selectedTileIDs.count > 1 && selectedTileIDs.contains(tile.id)) {
+                        if !isInMultiSelection {
                             actions.primarySelect(tileID: tile.id)
                         }
                         actions.editRequested(tileID: tile.id, selectFirstModule: false)
@@ -1178,7 +1222,7 @@ struct DashboardTileContainer: View {
         }
         pendingSelectionCollapse?.cancel()
         pendingSelectionCollapse = nil
-        if !(selectedTileIDs.count > 1 && selectedTileIDs.contains(tile.id)) {
+        if !isInMultiSelection {
             actions.primarySelect(tileID: tile.id)
         }
         actions.editRequested(tileID: tile.id, selectFirstModule: true)
@@ -1190,7 +1234,6 @@ struct DashboardTileContainer: View {
         #else
         let extendsSelection = false
         #endif
-        let isInMultiSelection = selectedTileIDs.count > 1 && selectedTileIDs.contains(tile.id)
         guard isInMultiSelection, !extendsSelection else {
             actions.primarySelect(tileID: tile.id)
             return
@@ -1220,8 +1263,9 @@ struct DashboardTileContainer: View {
 
         let step = DashboardTileAccessibilityAdjustment.step(snapToGrid: snapToGrid, gridSize: gridSize)
         let translation = DashboardTileAccessibilityAdjustment.translation(for: move, step: step)
-        let movingIDs: Set<UUID> = (selectedTileIDs.count > 1 && selectedTileIDs.contains(tile.id))
-            ? selectedTileIDs
+        let selection = liveSelectedTileIDs
+        let movingIDs: Set<UUID> = (selection.count > 1 && selection.contains(tile.id))
+            ? selection
             : [tile.id]
 
         if !allowTileOverlap {
@@ -1336,7 +1380,7 @@ struct DashboardTileContainer: View {
             }
         }
 
-        for other in tab.tiles where other.id != tile.id && !other.isHidden {
+        for other in liveTab.tiles where other.id != tile.id && !other.isHidden {
             let otherSize = DashboardTileSnappingHelper.effectiveSize(
                 for: other,
                 defaultTileSize: defaultTileSize
@@ -2446,25 +2490,27 @@ struct DashboardTileContainer: View {
     /// grid intersection, using the current grid size. Has no effect if the grid size is
     /// zero or negative.
     private func alignSelectedTilesToGrid() {
+        let currentTab = liveTab
         guard let tiles = DashboardTileArrangeOperations.alignedToGrid(
-            tab.tiles, selectedIDs: selectedTileIDs, gridSize: gridSize
+            currentTab.tiles, selectedIDs: liveSelectedTileIDs, gridSize: gridSize
         ) else { return }
 
-        if tiles != tab.tiles {
+        if tiles != currentTab.tiles {
             actions.undoSnapshot("Align to Grid")
         }
 
-        var updatedTab = tab
+        var updatedTab = currentTab
         updatedTab.tiles = tiles
         actions.setTab(updatedTab)
 
         actions.persist(reconcileGraphNodes: false)
     }
     private func distributeSpacingHorizontally() {
-        let selectedIDs = selectedTileIDs
+        let selectedIDs = liveSelectedTileIDs
         guard selectedIDs.count >= 2 else { return }
 
-        var updatedTab = tab
+        let currentTab = liveTab
+        var updatedTab = currentTab
         let indices = updatedTab.tiles.indices.filter { selectedIDs.contains(updatedTab.tiles[$0].id) }
         guard indices.count >= 2 else { return }
 
@@ -2486,7 +2532,7 @@ struct DashboardTileContainer: View {
             let size = DashboardTileSnappingHelper.effectiveSize(for: t, defaultTileSize: defaultTileSize)
             currentX += size.width + gap
         }
-        if updatedTab.tiles != tab.tiles {
+        if updatedTab.tiles != currentTab.tiles {
             actions.undoSnapshot("Tidy Up Tiles")
         }
         actions.setTab(updatedTab)
@@ -2495,10 +2541,11 @@ struct DashboardTileContainer: View {
     }
 
     private func distributeSpacingVertically() {
-        let selectedIDs = selectedTileIDs
+        let selectedIDs = liveSelectedTileIDs
         guard selectedIDs.count >= 2 else { return }
 
-        var updatedTab = tab
+        let currentTab = liveTab
+        var updatedTab = currentTab
         let indices = updatedTab.tiles.indices.filter { selectedIDs.contains(updatedTab.tiles[$0].id) }
         guard indices.count >= 2 else { return }
 
@@ -2520,7 +2567,7 @@ struct DashboardTileContainer: View {
             let size = DashboardTileSnappingHelper.effectiveSize(for: t, defaultTileSize: defaultTileSize)
             currentY += size.height + gap
         }
-        if updatedTab.tiles != tab.tiles {
+        if updatedTab.tiles != currentTab.tiles {
             actions.undoSnapshot("Tidy Up Tiles")
         }
         actions.setTab(updatedTab)
@@ -2532,9 +2579,10 @@ struct DashboardTileContainer: View {
     /// If there is a selection, only selected (visible) tiles are moved. Otherwise,
     /// all visible tiles are considered. Hidden tiles are ignored.
     private func resolveTileOverlapsToGrid() {
+        let currentTab = liveTab
         guard let resolved = DashboardTileArrangeOperations.overlapsResolved(
-            tab.tiles,
-            selectedIDs: selectedTileIDs,
+            currentTab.tiles,
+            selectedIDs: liveSelectedTileIDs,
             gridSize: gridSize,
             canvasSize: canvasSize,
             defaultTileSize: defaultTileSize
@@ -2544,7 +2592,7 @@ struct DashboardTileContainer: View {
             actions.undoSnapshot("Resolve Tile Overlaps")
         }
 
-        var updatedTab = tab
+        var updatedTab = currentTab
         updatedTab.tiles = resolved.tiles
         actions.setTab(updatedTab)
 

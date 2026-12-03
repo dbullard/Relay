@@ -221,6 +221,22 @@ struct DashboardRootView: View {
     /// Debounced work item for saving tabs to persistent storage.
     @State private var pendingTabsSaveWorkItem: DispatchWorkItem?
     @State private var autosaveEditGeneration: Int = 0
+    /// Set when a save was scheduled for a tile/module composition change; the Button
+    /// trigger-node reconcile then runs once, right before the save, not on every edit.
+    @State private var pendingButtonTriggerReconcile: Bool = false
+    /// Everything derived from `tabs` (sync revisions and snapshots, LAN, linked variables,
+    /// diagnostics, device presence) runs here once per editing pause, not on every edit.
+    @State private var tabsDerivedStateWork = CoalescedMainActorWork(delay: 0.15, maximumDelay: 0.5)
+    /// The tabs the last derived-state pass saw: lets a pass skip when nothing changed
+    /// and tells it which SPL meter modules were removed.
+    @State private var lastDerivedStateTabs: [DashboardTab] = []
+    /// Last tab whose sync hash was taken, per group: an unchanged tab isn't re-hashed.
+    @State private var lastHashedSyncTabByGroupID: [String: DashboardTab] = [:]
+    /// Document thumbnails render at most this often from autosave; explicit saves,
+    /// switching documents, opening Home and leaving the app render any that are pending.
+    private static let autosaveThumbnailInterval: TimeInterval = 120
+    @State private var lastThumbnailRenderedAt: Date = .distantPast
+    @State private var pendingThumbnailURL: URL?
     private enum DashboardLayoutMode: String {
         case canvas
         case graph
@@ -1034,11 +1050,6 @@ var body: some View {
                 updateShureModulePresence()
                 refreshOSCListeningConfiguration()
             }
-            .onChange(of: tabs, initial: false) { oldTabs, newTabs in
-                updateShureModulePresence()
-                refreshOSCListeningConfiguration()
-                evictRemovedDbReaderControllers(oldTabs: oldTabs, newTabs: newTabs)
-            }
             .onReceive(NotificationCenter.default.publisher(for: ActionNodeNotifications.notify)) { note in
                 let ui = note.userInfo ?? [:]
                 let title = (ui[ActionNodeUserInfoKeys.title] as? String) ?? "Automation"
@@ -1150,25 +1161,8 @@ var body: some View {
                 updateLANPollingState()
             }
             .onChange(of: tabs, initial: false) { _, _ in
-                reconcileJoinedSyncGroupIDs()
-                processSyncedTabRevisions()
-                updateSyncedTabs()
-
                 saveState.hasUnsavedChanges = true
-
-                RelayDiagnosticsStore.shared.update(tabs: tabs)
-                updateLANBrowserViewSelection()
-
-                // 🚫 Do NOT push LAN updates while user is interacting with tabs (rename, drag, etc.)
-                guard !isDraggingTilesOnCanvas else { return }
-                guard !isTabInteractionActive else { return }
-
-                scheduleLANShareUpdateDebounced()
-                scheduleSyncedTabPushDebounced()
-            }
-            .onChange(of: tabs.map(\.id), initial: false) {
-                print("⚠️ tabs array replaced")
-                updateLANBrowserViewSelection()
+                scheduleTabsDerivedStateUpdate()
             }
             .onChange(of: selectedTabIndex, initial: false) { _, _ in
                 updateLANBrowserViewSelection()
@@ -1477,24 +1471,9 @@ var body: some View {
                     tabs = syncedTabs
                 }
             }
-            .onChange(of: tabs, initial: true) { _, newValue in
-                lanService.setLinkedVariableSourceTabs(newValue)
-                SharedValueSourceCoordinator.shared.updateTabs(
-                    newValue,
-                    disconnectedGroupIDs: lanService.orphanedSyncGroupIDs.union(lanService.hostStoppedGroupIDs)
-                )
-                LinkedComputerPersonVariableStore.shared.update(
-                    tabs: newValue,
-                    disconnectedGroupIDs: lanService.orphanedSyncGroupIDs.union(lanService.hostStoppedGroupIDs),
-                    computerNamesByDeviceID: linkedComputerNamesByDeviceID
-                )
-                let syncedTabs = Self.syncLegacyRosterFields(tabs: newValue, rosters: sharedRosters)
-                if syncedTabs != newValue {
-                    tabs = syncedTabs
-                    configurePCOAutoAdvanceCoordinator()
-                } else {
-                    configurePCOAutoAdvanceCoordinator()
-                }
+            .onAppear {
+                // The other tab-change handlers only run on change: do the first pass now.
+                runTabsDerivedStateUpdate(force: true)
             }
             .onChange(of: showingPCOConfigForTab, initial: false) { _, isPresented in
                 configurePCOAutoAdvanceCoordinator()
@@ -3768,7 +3747,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     private func withDashboardPersistenceHandlers<Content: View>(_ content: Content) -> some View {
         // Break the long modifier chain into chunks to avoid type-check timeouts.
         let a = content
-            .onChange(of: tabs, initial: false) { _, dragging in
+            .onChange(of: tabs, initial: false) { _, _ in
                 // Defer mutations to avoid "Publishing changes from within view updates" and UI snap-back.
                 DispatchQueue.main.async {
                     let shouldMarkUnsavedChanges =
@@ -3787,6 +3766,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                         saveState.hasUnsavedChanges = true
                     }
 
+                    // Cheap, and automation triggers read these right away: keep them per edit.
                     syncGraphAutomationRuntimeSnapshots()
 
                     // Keep automation runtime provider up-to-date (avoid stale tab copies).
@@ -3795,13 +3775,6 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                         guard tabs.indices.contains(selectedTabIndex) else { return nil }
                         return tabs[selectedTabIndex]
                     }
-
-                    // Don't spam LAN manifests while dragging or editing tab UI.
-                    guard !isDraggingTilesOnCanvas else { return }
-                    guard !isTabInteractionActive else { return }
-
-                    // Debounced LAN update.
-                    scheduleLANShareUpdateDebounced()
                 }
             }
             .onChange(of: isInspectorVisible, initial: false) { _, visible in
@@ -3815,6 +3788,23 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             .onReceive(NotificationCenter.default.publisher(for: .saveDashboardRequested)) { _ in
                 documentController.saveCurrentDocumentAs()
             }
+            // Thumbnails an autosave skipped: Home shows them, and leaving the app may be
+            // the last chance before quitting.
+            .onReceive(NotificationCenter.default.publisher(for: .showHomeRequested)) { _ in
+                flushPendingThumbnail()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardAppTerminateRequested)) { _ in
+                flushPendingThumbnail()
+            }
+            #if os(macOS)
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+                flushPendingThumbnail()
+            }
+            #else
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                flushPendingThumbnail()
+            }
+            #endif
             .onReceive(NotificationCenter.default.publisher(for: .lanImportRequested)) { note in
                 guard let shareId = note.userInfo?["shareId"] as? String else { return }
                 guard let manifest = lanService.remoteTabs.first(where: { $0.shareId == shareId }) else { return }
@@ -5554,9 +5544,11 @@ private func recomputeLANMirrorScale() {
                     let tab = filtered[tabIndex]
 
                     let renderScale: CGFloat = snapshot.live ? 0.5 : 1.0
-                    let data = await MainActor.run {
-                        renderTabImageData(tab: tab, canvasSize: snapshot.size, scale: renderScale)
+                    // Render on the main thread (SwiftUI needs it); encode the JPEG off it.
+                    let image = await MainActor.run {
+                        renderTabCGImage(tab: tab, canvasSize: snapshot.size, scale: renderScale)
                     }
+                    let data = await Self.encodeLANRender(image)
                     await MainActor.run {
                         lanService.setSharedTabRender(shareId: tab.id.uuidString, data: data)
                     }
@@ -5576,26 +5568,16 @@ private func recomputeLANMirrorScale() {
         }
     }
 
-    @MainActor
-    private func updateLANSharedTabRenders() {
-        let tabsToShare = tabs
-        guard !tabsToShare.isEmpty else {
-            lanService.setSharedTabRenders([:])
-            return
-        }
-
-        let size = canvasSize
-        var renders: [String: Data] = [:]
-        for tab in tabsToShare {
-            let shareId = tab.id.uuidString
-            if let data = renderTabImageData(tab: tab, canvasSize: size, scale: 1.0) {
-                renders[shareId] = data
-            }
-        }
-        lanService.setSharedTabRenders(renders)
+    /// JPEG-encodes a browser-view render off the main thread. The render loop's task
+    /// runs on the main actor, so encoding inline would block the UI for every frame.
+    nonisolated static func encodeLANRender(_ image: CGImage?) async -> Data? {
+        guard let image else { return nil }
+        return await Task.detached(priority: .utility) {
+            jpegData(from: image, compressionQuality: 0.7)
+        }.value
     }
 
-    private func renderTabImageData(tab: DashboardTab, canvasSize: CGSize, scale: CGFloat = 1.0) -> Data? {
+    private func renderTabCGImage(tab: DashboardTab, canvasSize: CGSize, scale: CGFloat = 1.0) -> CGImage? {
         let clampedScale = max(0.25, min(1.0, scale))
         let view = ZStack(alignment: .topLeading) {
             Color.black
@@ -5637,18 +5619,24 @@ private func recomputeLANMirrorScale() {
 
         let renderer = ImageRenderer(content: view)
         renderer.scale = clampedScale
+        return renderer.cgImage
+    }
 
-        #if os(iOS)
-        if let image = renderer.uiImage {
-            return image.jpegData(compressionQuality: 0.7)
-        }
-        #else
-        if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
-            return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7])
-        }
-        #endif
-
-        return nil
+    /// JPEG straight from the rendered bitmap. The old macOS path went through
+    /// `tiffRepresentation`, an extra uncompressed copy of the whole image. Safe to call
+    /// off the main thread.
+    nonisolated static func jpegData(from image: CGImage, compressionQuality: CGFloat) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data as CFMutableData,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else { return nil }
+        let options = [kCGImageDestinationLossyCompressionQuality: compressionQuality] as CFDictionary
+        CGImageDestinationAddImage(destination, image, options)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
     }
 
     private func decodeLANRenderImage(from data: Data) -> CGImage? {
@@ -5935,9 +5923,75 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         }
     }
 
+    // MARK: - Derived state (coalesced per editing pause)
+
+    /// Queues the work that follows a change to `tabs`. It used to run on every edit
+    /// (every slider frame, every keystroke), encoding and hashing synced tabs each time.
+    private func scheduleTabsDerivedStateUpdate() {
+        tabsDerivedStateWork.schedule { runTabsDerivedStateUpdate() }
+    }
+
+    /// Runs any queued derived-state work now, so sync revisions are current before a
+    /// save or a document switch.
+    private func flushTabsDerivedStateUpdate() {
+        // Text module typing waits for a pause before reaching `tabs`; write it first.
+        // `onChange(of: tabs)` won't run until the next update, so queue its pass here.
+        if TextModuleTypingBuffer.flushAll() {
+            scheduleTabsDerivedStateUpdate()
+        }
+        tabsDerivedStateWork.flush()
+    }
+
+    private func runTabsDerivedStateUpdate(force: Bool = false) {
+        applyPendingButtonTriggerReconcile()
+        // A pass's own writes to `tabs` queue another pass; skip it when nothing else changed.
+        // (Arrays that share storage compare equal without walking their elements.)
+        guard force || tabs != lastDerivedStateTabs else { return }
+        let previousTabs = lastDerivedStateTabs
+
+        // Steps that write back to `tabs` go first, so the rest see the final value.
+        // Rosters before revisions, so a roster-driven change still bumps the sync revision.
+        reconcileJoinedSyncGroupIDs()
+        let rosterSyncedTabs = Self.syncLegacyRosterFields(tabs: tabs, rosters: sharedRosters)
+        if rosterSyncedTabs != tabs {
+            tabs = rosterSyncedTabs
+        }
+        processSyncedTabRevisions()
+
+        let currentTabs = tabs
+        lastDerivedStateTabs = currentTabs
+
+        updateShureModulePresence()
+        refreshOSCListeningConfiguration()
+        evictRemovedDbReaderControllers(oldTabs: previousTabs, newTabs: currentTabs)
+
+        updateSyncedTabs()
+        RelayDiagnosticsStore.shared.update(tabs: currentTabs)
+        updateLANBrowserViewSelection()
+
+        lanService.setLinkedVariableSourceTabs(currentTabs)
+        let disconnectedGroupIDs = lanService.orphanedSyncGroupIDs.union(lanService.hostStoppedGroupIDs)
+        SharedValueSourceCoordinator.shared.updateTabs(currentTabs, disconnectedGroupIDs: disconnectedGroupIDs)
+        LinkedComputerPersonVariableStore.shared.update(
+            tabs: currentTabs,
+            disconnectedGroupIDs: disconnectedGroupIDs,
+            computerNamesByDeviceID: linkedComputerNamesByDeviceID
+        )
+        configurePCOAutoAdvanceCoordinator()
+
+        // The first pass (on appear) isn't an edit: the LAN `.task` publishes the initial state.
+        guard !force else { return }
+        // 🚫 Do NOT push LAN updates while user is interacting with tabs (rename, drag, etc.)
+        guard !isDraggingTilesOnCanvas else { return }
+        guard !isTabInteractionActive else { return }
+
+        scheduleLANShareUpdateDebounced()
+        scheduleSyncedTabPushDebounced()
+    }
+
     /// Detects local content changes to synced tabs and bumps their LWW version.
-    /// Called as the first step of `.onChange(of: tabs)` so every local edit is captured,
-    /// including programmatic ones (undo/redo, tile drag, module config, etc.).
+    /// Runs first in each derived-state pass (and before every save) so every local edit
+    /// is captured, including programmatic ones (undo/redo, tile drag, module config, etc.).
     @MainActor
     private func processSyncedTabRevisions() {
         guard tabs.contains(where: { $0.syncGroupID != nil }) else { return }
@@ -5947,7 +6001,13 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
 
         for i in updated.indices {
             guard let groupID = updated[i].syncGroupID else { continue }
+            // An unchanged tab hashes the same: skip the encode + SHA256.
+            if lastSyncedContentHashByGroupID[groupID] != nil,
+               lastHashedSyncTabByGroupID[groupID] == updated[i] {
+                continue
+            }
             let hash = updated[i].syncContentHash()
+            defer { lastHashedSyncTabByGroupID[groupID] = updated[i] }
 
             if let previousHash = lastSyncedContentHashByGroupID[groupID] {
                 if previousHash == hash { continue }
@@ -5973,6 +6033,9 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
     /// Debounced (~600ms) push of every synced tab's current snapshot to LAN peers,
     /// mirroring `scheduleLANShareUpdateDebounced`.
     private func scheduleSyncedTabPushDebounced() {
+        // A push snapshots `tabs` now: bump any pending sync revisions first, or peers
+        // would see this edit at the old revision. (Called per event, not per edit.)
+        flushTabsDerivedStateUpdate()
         syncedTabPushTask?.cancel()
 
         guard tabs.contains(where: { $0.syncGroupID != nil }) else { return }
@@ -8252,7 +8315,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     // MARK: - Persistence Helpers
 
     private func currentDashboardPayload() -> DashboardDocument.Payload {
-        DashboardDocument.Payload(
+        applyPendingButtonTriggerReconcile()
+        flushTabsDerivedStateUpdate()
+        return DashboardDocument.Payload(
             version: 5,
             tabs: tabs,
             rosters: sharedRosters,
@@ -8343,6 +8408,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     }
 
     private func beginReplacingDocumentState() {
+        // Finish work for the outgoing document while it's still on the canvas.
+        flushTabsDerivedStateUpdate()
+        flushPendingThumbnail()
         cancelPendingDashboardPersistence()
         isReplacingDocumentState = true
         suppressUnsavedChangesUntil = Date().addingTimeInterval(0.5)
@@ -8419,18 +8487,52 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         saveState.hasUnsavedChanges = false
         saveState.lastSavedAt = Date()
         saveState.isSaving = false
+        saveThumbnailIfDue(for: url)
+    }
+
+    /// Autosave runs half a second after most edits, and rendering the whole canvas on the
+    /// main thread each time made every pause in editing hitch. Render at most every
+    /// `autosaveThumbnailInterval`; the rest wait for `flushPendingThumbnail()`.
+    private func saveThumbnailIfDue(for url: URL, now: Date = Date()) {
+        guard now.timeIntervalSince(lastThumbnailRenderedAt) >= Self.autosaveThumbnailInterval else {
+            pendingThumbnailURL = url
+            return
+        }
         saveThumbnail(for: url)
     }
 
-    private func saveThumbnail(for url: URL) {
+    /// Renders a thumbnail an autosave skipped. Call before the canvas changes documents,
+    /// when Home opens (it shows thumbnails) and when the app goes to the background.
+    private func flushPendingThumbnail() {
+        guard let url = pendingThumbnailURL else { return }
+        // Only while this document is still the one on the canvas.
+        guard url == lastSavedURL else {
+            pendingThumbnailURL = nil
+            return
+        }
+        saveThumbnail(for: url, waitForWrite: true)
+    }
+
+    /// `waitForWrite` writes the file before returning, for callers that are about to
+    /// show it (Home) or lose the canvas; otherwise the JPEG encode and write run off
+    /// the main thread.
+    private func saveThumbnail(for url: URL, waitForWrite: Bool = false) {
+        pendingThumbnailURL = nil
         guard tabs.indices.contains(selectedTabIndex) else { return }
         let tab = tabs[selectedTabIndex]
         let size = canvasSize
         guard let thumbURL = Self.thumbnailCacheURL(for: url) else { return }
-        if let data = renderTabImageData(tab: tab, canvasSize: size, scale: 0.2) {
-            DispatchQueue.global(qos: .utility).async {
+        lastThumbnailRenderedAt = Date()
+        guard let image = renderTabCGImage(tab: tab, canvasSize: size, scale: 0.2) else { return }
+        let write = {
+            if let data = Self.jpegData(from: image, compressionQuality: 0.7) {
                 try? data.write(to: thumbURL)
             }
+        }
+        if waitForWrite {
+            write()
+        } else {
+            DispatchQueue.global(qos: .utility).async(execute: write)
         }
     }
 
@@ -8940,6 +9042,22 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Adds or removes the Automation graph's mirrored Button trigger nodes to match the
+    /// Button modules, if an edit since the last save changed the tile/module composition.
+    private func applyPendingButtonTriggerReconcile() {
+        guard pendingButtonTriggerReconcile else { return }
+        pendingButtonTriggerReconcile = false
+        // Reconcile on a copy and assign only if something changed: writing through
+        // `tabs[i]` invalidates every view reading `tabs` (including the whole Automation
+        // graph via its tab binding) even when nothing changed.
+        var reconciled = tabs
+        var changed = false
+        for i in reconciled.indices {
+            if reconciled[i].reconcileButtonTriggerNodes() { changed = true }
+        }
+        if changed { tabs = reconciled }
+    }
+
     private func saveTabs() {
         let payload = currentDashboardPayload()
         let expectedEditGeneration = autosaveEditGeneration
@@ -8987,6 +9105,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             guard let index = DashboardTabIdentityMutation.index(of: tabID, in: tabs) else { return nil }
             return tabs[index]
         }
+        canvasActions.onGetSelectedTileIDs = { selectedTileIDs }
+        canvasActions.onGetViewportZoom = { canvasViewportZoom }
         canvasActions.onSetTile = { tabID, tileID, newValue in
             // Passing `&tabs` writes the @State back even when nothing changed, which
             // re-rendered every view reading `tabs` (the whole Automation graph included)
@@ -9126,18 +9246,12 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     private func scheduleTabsSaveDebounced(reconcileGraphNodes: Bool = true) {
         autosaveEditGeneration &+= 1
 
-        // Reconcile auto-mirrored Button trigger nodes when tile/module composition changes.
-        // Position-only edits like drag/resize should skip this synchronous work.
+        // Reconcile auto-mirrored Button trigger nodes when tile/module composition changes,
+        // once per editing pause (the derived-state pass, and again before any save) rather
+        // than on every edit. Position-only edits like drag/resize don't ask for it, but
+        // they mustn't cancel a reconcile an earlier edit in the same window asked for.
         if reconcileGraphNodes {
-            // Reconcile on a copy and assign only if something changed: writing through
-            // `tabs[i]` invalidates every view reading `tabs` (including the whole Automation
-            // graph via its tab binding) even when nothing changed, on every edit.
-            var reconciled = tabs
-            var changed = false
-            for i in reconciled.indices {
-                if reconciled[i].reconcileButtonTriggerNodes() { changed = true }
-            }
-            if changed { tabs = reconciled }
+            pendingButtonTriggerReconcile = true
         }
 
         // Cancel any pending save so we only persist the latest state.

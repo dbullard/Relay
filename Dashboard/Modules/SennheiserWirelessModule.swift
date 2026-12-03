@@ -1405,7 +1405,9 @@ struct SennheiserWirelessTileView: View {
     @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
     @Environment(\.tileCornerRadius) private var tileCornerRadius
 #if DEBUG || BETA
-    private let demoTick = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
+    /// One timer shared by every tile. A per-view `let` made a new timer each time a
+    /// tile was re-created by its parent's redraw.
+    private static let demoTick = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
     @State private var demoPhase: Double = 0
 #endif
 
@@ -1563,7 +1565,7 @@ struct SennheiserWirelessTileView: View {
             service.setLiveModeEnabled(newValue || isLiveMode)
         }
 #if DEBUG || BETA
-        .onReceive(demoTick) { _ in
+        .onReceive(Self.demoTick) { _ in
             guard isDemoModeActive else { return }
             demoPhase += 0.15
         }

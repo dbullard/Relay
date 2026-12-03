@@ -87,6 +87,12 @@ struct DashboardTileCanvas: View {
         }
     }
 
+    static func withoutTiles(_ tab: DashboardTab) -> DashboardTab {
+        var stripped = tab
+        stripped.tiles = []
+        return stripped
+    }
+
     private func recordCanvasTileMount(_ tile: DashboardTileModel) {
         RelayDiagnosticsStore.shared.incrementCounter("ui.canvas.tileMount")
         RelayDiagnosticsStore.shared.incrementCounter("ui.canvas.tileMount.kind.\(tileKindDiagnosticsKey(tile.kind))")
@@ -112,6 +118,9 @@ struct DashboardTileCanvas: View {
                 }
 
                 let tileRows = prepareTileRowsForCanvas()
+                // Most tiles get the tab without its tiles, so editing one tile doesn't
+                // change an input of every other tile (see `DashboardTileContainer.tab`).
+                let tabWithoutTiles = Self.withoutTiles(tab)
 
                 // Feature-flagged (`DashboardFeatureFlags.canvasViewportCulling`,
                 // default off) viewport culling: skip mounting tiles that are
@@ -128,6 +137,12 @@ struct DashboardTileCanvas: View {
                 SwiftUI.ForEach(tileRows, id: \.id) { (row: TileRow) in
                     let tileID = row.id
                     let isEditingVisual = (editingTileID == tileID)
+                    let isSelectedTile = selectedTileIDs.contains(tileID)
+                    let remoteEditors = tileRemoteEditors[tileID] ?? []
+                    let tileTab = (isSelectedTile || isEditingVisual || DashboardTileContainer.readsOtherTiles(row.snapshot))
+                        ? tab
+                        : tabWithoutTiles
+                    let tileZoom = (isSelectedTile || isEditingVisual || !remoteEditors.isEmpty) ? viewportZoom : 1
 
                     // The mount decision itself lives in
                     // `DashboardCanvasCullingPolicy.shouldRender` (extracted
@@ -157,7 +172,7 @@ struct DashboardTileCanvas: View {
                         DashboardTileLiveTransformHost(session: interactionSession, tileID: tileID) {
                             DashboardTileContainer(
                                 tile: row.snapshot,
-                                tab: tab,
+                                tab: tileTab,
                                 interactionSession: interactionSession,
                                 actions: actions,
                                 sharedRosters: sharedRosters,
@@ -166,17 +181,17 @@ struct DashboardTileCanvas: View {
                                 guides: canvasGuides,
                                 showGuidesEnabled: showGuidesEnabled,
                                 gridSize: CGFloat(gridSizeSetting),
-                                isSelected: selectedTileIDs.contains(tileID),
+                                isSelected: isSelectedTile,
                                 isLiveMode: isLiveMode,
                                 liveModeReloadToken: liveModeReloadToken,
-                                viewportZoom: viewportZoom,
+                                viewportZoom: tileZoom,
                                 selectionOutlineColor: (selectionSource == .overviewGroup) ? groupSelectionColor : nil,
                                 allowTileOverlap: allowTileOverlap,
                                 draggingDisabled: disableDragging,
-                                selectedTileIDs: selectedTileIDs,
+                                selectionCount: isSelectedTile ? selectedTileIDs.count : 0,
                                 isPCORefreshing: isPCORefreshing,
                                 isEditing: isEditingVisual,
-                                remoteEditors: tileRemoteEditors[tileID] ?? []
+                                remoteEditors: remoteEditors
                             )
                         }
                         // The inner `.zIndex` in `DashboardTileContainer` only orders
