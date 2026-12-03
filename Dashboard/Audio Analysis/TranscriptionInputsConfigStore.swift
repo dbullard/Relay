@@ -19,8 +19,29 @@ final class TranscriptionInputsConfigStore {
 
     init() { load() }
 
-    func add() {
-        inputs.append(TranscriptionInputConfig(name: "Input \(inputs.count + 1)"))
+    /// Adds a new input and announces it, so the dashboard can put it on its Live
+    /// Transcription module.
+    @discardableResult
+    func add() -> TranscriptionInputConfig {
+        let input = TranscriptionInputConfig(name: "Input \(inputs.count + 1)")
+        inputs.append(input)
+        NotificationCenter.default.post(
+            name: .transcriptionInputAdded,
+            object: nil,
+            userInfo: [Self.addedInputIDKey: input.id]
+        )
+        return input
+    }
+
+    static let addedInputIDKey = "inputID"
+
+    /// Most Live Transcription sources a dashboard tab can have enabled at once.
+    static var dashboardEnabledSourceLimit: Int {
+        #if os(macOS)
+        4
+        #else
+        1
+        #endif
     }
 
     func remove(at offsets: IndexSet) {
@@ -46,6 +67,95 @@ final class TranscriptionInputsConfigStore {
             return linked
         }
         return inputMatchingDevice(of: source)
+    }
+
+    /// The device and channel `source` captures from. A source linked to an input here follows
+    /// that input, so changing the input's device moves the transcript with it. Otherwise
+    /// (unlinked, or linked to another computer's input in a synced tab) it keeps its own.
+    func captureDevice(for source: LiveTranscriptionSourceConfig) -> (deviceUID: String?, channelIndex: Int) {
+        if let id = source.transInputID, let linked = input(for: id) {
+            return (linked.deviceUID, linked.channelIndex)
+        }
+        return (source.deviceUID, source.channelIndex)
+    }
+
+    /// The name `source`'s transcript lines carry: its display-name override if set, else the
+    /// name of the input it is linked to here (so renaming the input renames the transcript),
+    /// else its own stored name.
+    func transcriptDisplayName(for source: LiveTranscriptionSourceConfig) -> String {
+        let override = source.channelName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if override.isEmpty, let id = source.transInputID, let linked = input(for: id) {
+            let name = linked.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
+        }
+        return source.transcriptDisplayName
+    }
+
+    /// What a transcription pipeline takes from the inputs for each source. Name, color and
+    /// text filters are left out: nothing in a running pipeline depends on them.
+    func pipelineBindings(for sources: [LiveTranscriptionSourceConfig]) -> [TranscriptionSourceInputBinding] {
+        sources.map { source in
+            let input = effectiveInput(for: source)
+            let capture = captureDevice(for: source)
+            return TranscriptionSourceInputBinding(
+                sourceID: source.id,
+                inputID: input?.id,
+                deviceUID: capture.deviceUID,
+                channelIndex: capture.channelIndex,
+                autoGainEnabled: input?.autoGainEnabled,
+                sensitivity: input?.sensitivity,
+                enginePreference: input?.enginePreference
+            )
+        }
+    }
+
+    /// `tab` with `input` put on its first Live Transcription module: an unlinked source on
+    /// the same device and channel is linked to it, otherwise a new linked source is added.
+    /// Nil when the tab has no such module, the module already uses the input, or adding it
+    /// would take the tab past `enabledSourceLimit` enabled sources.
+    static func tab(
+        _ tab: DashboardTab,
+        addingInput input: TranscriptionInputConfig,
+        enabledSourceLimit: Int
+    ) -> DashboardTab? {
+        for ti in tab.tiles.indices {
+            guard let modules = tab.tiles[ti].modules,
+                  let mi = modules.firstIndex(where: {
+                      if case .liveTranscription = $0.kind { return true }
+                      return false
+                  }),
+                  case .liveTranscription(var model) = modules[mi].kind else { continue }
+
+            guard !model.sources.contains(where: { $0.transInputID == input.id }) else { return nil }
+
+            if let si = model.sources.firstIndex(where: {
+                $0.transInputID == nil && $0.deviceUID == input.deviceUID && $0.channelIndex == input.channelIndex
+            }) {
+                model.sources[si].transInputID = input.id
+            } else {
+                let enabledOnTab = tab.tiles.reduce(0) { count, tile in
+                    count + (tile.modules ?? []).reduce(0) { moduleCount, module in
+                        guard case .liveTranscription(let m) = module.kind else { return moduleCount }
+                        return moduleCount + m.sources.filter(\.isEnabled).count
+                    }
+                }
+                guard enabledOnTab < enabledSourceLimit else { return nil }
+                model.sources.append(LiveTranscriptionSourceConfig(
+                    kind: .microphone,
+                    displayName: input.name,
+                    deviceUID: input.deviceUID,
+                    channelIndex: input.channelIndex,
+                    color: input.color,
+                    isEnabled: true,
+                    transInputID: input.id
+                ))
+            }
+
+            var updated = tab
+            updated.tiles[ti].modules?[mi].kind = .liveTranscription(model)
+            return updated
+        }
+        return nil
     }
 
     /// Links each source with no `transInputID` to the input on the same device and channel.
@@ -102,7 +212,18 @@ final class TranscriptionInputsConfigStore {
     }
 }
 
+nonisolated struct TranscriptionSourceInputBinding: Equatable {
+    let sourceID: UUID
+    let inputID: UUID?
+    let deviceUID: String?
+    let channelIndex: Int
+    let autoGainEnabled: Bool?
+    let sensitivity: Double?
+    let enginePreference: TranscriptionEnginePreference?
+}
+
 extension Notification.Name {
+    static let transcriptionInputAdded = Notification.Name("Relay.TranscriptionInputAdded")
     static let showTranscriptionInputsConfigRequested = Notification.Name("Relay.ShowTranscriptionInputsConfig")
     static let transcriptionInputsConfigChanged = Notification.Name("Relay.TranscriptionInputsConfigChanged")
 }

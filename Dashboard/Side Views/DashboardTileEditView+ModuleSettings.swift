@@ -1812,6 +1812,8 @@ extension DashboardTileEditView {
                             var newSource = ctx.makeSource(updated.sources.count)
                             newSource.transInputID = globalInput.id
                             newSource.displayName = globalInput.name
+                            // No override, so the transcript follows the input's name.
+                            newSource.channelName = nil
                             newSource.deviceUID = globalInput.deviceUID
                             newSource.channelIndex = globalInput.channelIndex
                             newSource.color = globalInput.color
@@ -1867,11 +1869,10 @@ extension DashboardTileEditView {
 
     @ViewBuilder func moduleSettings_liveTranscription(module: DashboardModuleModel) -> some View {
         let moduleID = module.id
+        let dashboardTranscriptionInputLimit = TranscriptionInputsConfigStore.dashboardEnabledSourceLimit
         #if os(macOS)
-        let dashboardTranscriptionInputLimit = 4
         let configuredSourceLimit: Int? = nil
         #else
-        let dashboardTranscriptionInputLimit = 1
         let configuredSourceLimit: Int? = 1
         #endif
         let currentModel: LiveTranscriptionModuleModel = {

@@ -438,8 +438,11 @@ private final class TranscriptionChannelPipeline: NSObject {
         log("stop requested emittedChunks=\(emittedChunkCount)")
         #if os(macOS)
         _ = nextCaptureGeneration()
-        captureQueue.async { [weak self] in
-            guard let self else { return }
+        // Strong capture: the controller drops this pipeline right after calling stop(). With
+        // a weak reference the block could find it gone, skip the teardown, and free the HAL
+        // capture while its audio unit was still calling into it (EXC_BAD_ACCESS on the IO
+        // thread). Holding the pipeline until the capture is stopped rules that out.
+        captureQueue.async { [self] in
             self.captureSession?.stopRunning()
             self.captureSession = nil
             self.captureHAL?.stop()
@@ -962,6 +965,10 @@ final class LiveTranscriptionController: ObservableObject {
     private var retryWorkItem: DispatchWorkItem?
     private let logQueue = DispatchQueue(label: "LiveTranscription.Log", qos: .userInitiated)
     private var transcriptionInputsObserver: NSObjectProtocol?
+    /// The input settings the running pipelines were built from. An input edit restarts the
+    /// pipelines only when it changes one of these: renaming an input or editing its filters
+    /// (read on demand) used to restart every pipeline on each keystroke.
+    private var inputPipelineBindings: [TranscriptionSourceInputBinding] = []
     private var clearRequestObserver: NSObjectProtocol?
     /// This tile's sources and where they were assigned when the pipelines started.
     private var activeSlotPlan: [UUID: TranscriptionSlotAssignment] = [:]
@@ -1000,12 +1007,9 @@ final class LiveTranscriptionController: ObservableObject {
         self.settings = settings
         self.tabSnapshot = tabSnapshot
         self.transcriptionLocaleIdentifier = transcriptionLocaleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
-        LiveTranscriptionSourceRegistry.shared.update(
-            tabId: tabId,
-            tileId: tileId,
-            sources: settings.sources.map { LiveTranscriptionSourceDescriptor(id: $0.id, displayName: $0.transcriptDisplayName, color: $0.color) }
-        )
+        publishSourceRegistry()
         restoreFromStore()
+        inputPipelineBindings = TranscriptionInputsConfigStore.shared.pipelineBindings(for: settings.sources)
         transcriptionInputsObserver = NotificationCenter.default.addObserver(
             forName: .transcriptionInputsConfigChanged,
             object: nil,
@@ -1013,7 +1017,11 @@ final class LiveTranscriptionController: ObservableObject {
         ) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor [self] in
+                self.publishSourceRegistry()
                 self.recomputeDisplayTexts()
+                let bindings = TranscriptionInputsConfigStore.shared.pipelineBindings(for: self.settings.sources)
+                guard bindings != self.inputPipelineBindings else { return }
+                self.inputPipelineBindings = bindings
                 self.evaluateRunState(restartIfRunning: true)
             }
         }
@@ -1058,14 +1066,23 @@ final class LiveTranscriptionController: ObservableObject {
         }
     }
 
-    func updateSettings(_ settings: LiveTranscriptionModuleModel) {
-        let previousSettings = self.settings
-        self.settings = settings
+    /// Source names for automation pickers; a linked source is named after its input.
+    private func publishSourceRegistry() {
+        let store = TranscriptionInputsConfigStore.shared
         LiveTranscriptionSourceRegistry.shared.update(
             tabId: tabId,
             tileId: tileId,
-            sources: settings.sources.map { LiveTranscriptionSourceDescriptor(id: $0.id, displayName: $0.transcriptDisplayName, color: $0.color) }
+            sources: settings.sources.map {
+                LiveTranscriptionSourceDescriptor(id: $0.id, displayName: store.transcriptDisplayName(for: $0), color: $0.color)
+            }
         )
+    }
+
+    func updateSettings(_ settings: LiveTranscriptionModuleModel) {
+        let previousSettings = self.settings
+        self.settings = settings
+        inputPipelineBindings = TranscriptionInputsConfigStore.shared.pipelineBindings(for: settings.sources)
+        publishSourceRegistry()
         restoreFromStore()
         recomputeDisplayTexts()
         trimLogIfNeeded()
@@ -1334,12 +1351,13 @@ final class LiveTranscriptionController: ObservableObject {
 
         var firstStartupError: Error?
         for source in activeSources {
+            let capture = TranscriptionInputsConfigStore.shared.captureDevice(for: source)
             let channel = TranscriptChannel(
                 id: source.id,
-                displayName: source.transcriptDisplayName,
+                displayName: TranscriptionInputsConfigStore.shared.transcriptDisplayName(for: source),
                 color: source.color,
-                deviceUID: source.deviceUID,
-                channelIndex: source.channelIndex
+                deviceUID: capture.deviceUID,
+                channelIndex: capture.channelIndex
             )
             let resolvedInput = resolveTranscriptionInput(for: source)
             let autoGainEnabled = resolvedInput?.autoGainEnabled ?? true
@@ -1454,8 +1472,10 @@ final class LiveTranscriptionController: ObservableObject {
     #if os(macOS)
     private static func slotPlan(for selection: DashboardTranscriptionSourceSelection) -> [UUID: TranscriptionSlotAssignment] {
         TranscriptionSlotPlanner.plan(orderedSourceIDs: selection.allAllowedSourceIDs) { id in
-            let source = selection.allAllowedSources.first { $0.id == id }
-            return isAudioDeviceAvailable(uid: source?.deviceUID)
+            guard let source = selection.allAllowedSources.first(where: { $0.id == id }) else {
+                return isAudioDeviceAvailable(uid: nil)
+            }
+            return isAudioDeviceAvailable(uid: TranscriptionInputsConfigStore.shared.captureDevice(for: source).deviceUID)
         }
     }
 
@@ -1770,10 +1790,17 @@ final class LiveTranscriptionController: ObservableObject {
     }
     #endif
 
+    /// The source's name as it is now. A running pipeline's channel keeps the name it started
+    /// with, and renaming an input no longer restarts the pipeline.
+    private func currentDisplayName(for channel: TranscriptChannel) -> String {
+        settings.sources.first { $0.id == channel.id }
+            .map(TranscriptionInputsConfigStore.shared.transcriptDisplayName(for:)) ?? channel.displayName
+    }
+
     private func applySegmenterUpdate(_ update: TranscriptSegmenterUpdate, channelId: UUID, overrideChannel: TranscriptChannel? = nil) {
         let channel = overrideChannel ?? TranscriptChannel(
             id: channelId,
-            displayName: settings.sources.first(where: { $0.id == channelId })?.transcriptDisplayName ?? "Source",
+            displayName: settings.sources.first(where: { $0.id == channelId }).map(TranscriptionInputsConfigStore.shared.transcriptDisplayName(for:)) ?? "Source",
             color: settings.sources.first(where: { $0.id == channelId })?.color ?? CodableColor(.white),
             deviceUID: settings.sources.first(where: { $0.id == channelId })?.deviceUID,
             channelIndex: settings.sources.first(where: { $0.id == channelId })?.channelIndex ?? 0
@@ -1979,7 +2006,7 @@ final class LiveTranscriptionController: ObservableObject {
                 id: existing.id,
                 timestamp: existingTimestamp,
                 sourceId: source.id,
-                sourceDisplayName: source.displayName,
+                sourceDisplayName: currentDisplayName(for: source),
                 rawText: raw,
                 displayText: displayText,
                 isFinal: isFinal,
@@ -1991,7 +2018,7 @@ final class LiveTranscriptionController: ObservableObject {
                 id: UUID(),
                 timestamp: timestamp,
                 sourceId: source.id,
-                sourceDisplayName: source.displayName,
+                sourceDisplayName: currentDisplayName(for: source),
                 rawText: raw,
                 displayText: displayText,
                 isFinal: isFinal,
@@ -2124,7 +2151,7 @@ final class LiveTranscriptionController: ObservableObject {
                 id: entry.id,
                 timestamp: entry.timestamp,
                 sourceId: entry.sourceId,
-                sourceDisplayName: source?.transcriptDisplayName ?? entry.sourceDisplayName,
+                sourceDisplayName: source.map(TranscriptionInputsConfigStore.shared.transcriptDisplayName(for:)) ?? entry.sourceDisplayName,
                 rawText: entry.rawText,
                 displayText: filter.apply(to: entry.rawText),
                 isFinal: entry.isFinal,

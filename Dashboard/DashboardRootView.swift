@@ -3853,6 +3853,9 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 settingsInitialSelection = .audio(.transcription)
                 showingSettings = true
             }
+            .onReceive(NotificationCenter.default.publisher(for: .transcriptionInputAdded)) { note in
+                addTranscriptionInputToCurrentTab(note.userInfo?[TranscriptionInputsConfigStore.addedInputIDKey] as? UUID)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .prodLinkExportLogsRequested)) { _ in
                 print("[Logs] Export requested")
                 exportLogs()
@@ -7555,6 +7558,22 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             DispatchQueue.global(qos: .utility).async {
                 UserDefaults.standard.setIfChanged(hasHidden, forKey: "dashboard_has_hidden_tiles")
             }
+        }
+
+        /// A newly created transcription input goes straight onto the current tab's Live
+        /// Transcription module, while the tab is under its enabled-source limit.
+        private func addTranscriptionInputToCurrentTab(_ inputID: UUID?) {
+            guard tabs.indices.contains(selectedTabIndex),
+                  let inputID,
+                  let input = TranscriptionInputsConfigStore.shared.input(for: inputID),
+                  let updated = TranscriptionInputsConfigStore.tab(
+                      tabs[selectedTabIndex],
+                      addingInput: input,
+                      enabledSourceLimit: TranscriptionInputsConfigStore.dashboardEnabledSourceLimit
+                  ) else { return }
+            tabs[selectedTabIndex] = updated
+            saveState.hasUnsavedChanges = true
+            scheduleTabsSaveDebounced()
         }
 
         private func unhideAllTilesOnCurrentTab() {

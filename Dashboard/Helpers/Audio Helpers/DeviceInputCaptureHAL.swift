@@ -115,6 +115,12 @@ nonisolated final class DeviceInputCaptureHAL: @unchecked Sendable {
         self.deviceId = deviceId
     }
 
+    /// The render callback and property listener hold this object unretained, so a running
+    /// unit must never outlive it. Owners should call `stop()` themselves; this is the backstop.
+    deinit {
+        stop()
+    }
+
     private func deviceStreamFormat() -> AudioStreamBasicDescription? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamFormat,
