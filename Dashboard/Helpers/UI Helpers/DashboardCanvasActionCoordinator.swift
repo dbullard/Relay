@@ -50,6 +50,11 @@ final class DashboardCanvasActionCoordinator {
     /// that binding then copies the stale tab, changes one field and replaces
     /// the whole tab, which undoes earlier writes and any change made since.
     var onGetTab: ((UUID) -> DashboardTab?)?
+    /// The root's current canvas selection and zoom. Tiles get only a selection
+    /// count and (when unselected) a placeholder zoom, so they don't all re-render
+    /// when either changes; gesture handlers read the real values through these.
+    var onGetSelectedTileIDs: (() -> Set<UUID>)?
+    var onGetViewportZoom: (() -> CGFloat)?
 
     init() {}
 
@@ -76,6 +81,8 @@ final class DashboardCanvasActionCoordinator {
     func setTile(tabID: UUID, tileID: UUID, to newValue: DashboardTileModel) { onSetTile?(tabID, tileID, newValue) }
     func setTab(_ newValue: DashboardTab) { onSetTab?(newValue) }
     func currentTab(id: UUID) -> DashboardTab? { onGetTab?(id) }
+    func currentSelectedTileIDs() -> Set<UUID>? { onGetSelectedTileIDs?() }
+    func currentViewportZoom() -> CGFloat? { onGetViewportZoom?() }
 
     /// A `Binding` for module views that reads the live tab from the root on
     /// every access (falling back to `fallback` when the root can't resolve

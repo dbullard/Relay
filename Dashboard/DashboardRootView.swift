@@ -9111,6 +9111,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             guard let index = DashboardTabIdentityMutation.index(of: tabID, in: tabs) else { return nil }
             return tabs[index]
         }
+        canvasActions.onGetSelectedTileIDs = { selectedTileIDs }
+        canvasActions.onGetViewportZoom = { canvasViewportZoom }
         canvasActions.onSetTile = { tabID, tileID, newValue in
             // Passing `&tabs` writes the @State back even when nothing changed, which
             // re-rendered every view reading `tabs` (the whole Automation graph included)
