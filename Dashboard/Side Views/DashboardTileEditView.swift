@@ -2201,7 +2201,7 @@ extension DashboardTileEditView {
             ) { item in
                 addModuleFromPalette(identifier: item.id)
             }
-            .presentationMatchesInheritedColorScheme()
+            .inspectorPresentationStaysDark()
             #endif
         }
         .alert("Live Transcription Limit", isPresented: $showsTranscriptionLimitAlert) {
@@ -3124,13 +3124,13 @@ extension DashboardTileEditView {
             helpButton
                 .popover(isPresented: isShowingHelp, arrowEdge: .top) {
                     helpContent.frame(width: 320)
-                        .presentationMatchesInheritedColorScheme()
+                        .inspectorPresentationStaysDark()
                 }
         } else {
             helpButton
                 .sheet(isPresented: isShowingHelp) {
                     helpContent
-                        .presentationMatchesInheritedColorScheme()
+                        .inspectorPresentationStaysDark()
                 }
         }
     }

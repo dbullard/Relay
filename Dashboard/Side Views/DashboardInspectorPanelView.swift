@@ -740,26 +740,22 @@ private final class InspectorUndoCoalescingBox {
 
 extension View {
     /// Use on the content of a sheet or popover that opens from the inspector. On iPad the
-    /// inspector sets its own dark colour scheme, and a presentation's content inherits it,
-    /// but the presentation's background follows the window (the Appearance setting): white
-    /// text on a light sheet. This makes the presentation use the scheme its content
-    /// inherited. On the Mac it changes nothing.
+    /// inspector is always dark, but a presentation's background follows the window (the
+    /// Appearance setting), and for its first frame its content doesn't have the
+    /// inspector's colours yet either: a light sheet that turns dark as it opens. This
+    /// makes the presentation and its content dark from the first frame. It also gives
+    /// the presentation a plain dark background: the system's default glass came out
+    /// green-tinted over the inspector. On the Mac it changes nothing.
     @ViewBuilder
-    func presentationMatchesInheritedColorScheme() -> some View {
+    func inspectorPresentationStaysDark() -> some View {
 #if os(iOS)
-        modifier(PresentationMatchesInheritedColorScheme())
+        self
+            .environment(\.colorScheme, .dark)
+            .preferredColorScheme(.dark)
+            // iOS's dark secondarySystemBackground, fixed so it can't follow the window.
+            .presentationBackground(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255))
 #else
         self
 #endif
     }
 }
-
-#if os(iOS)
-private struct PresentationMatchesInheritedColorScheme: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content.preferredColorScheme(colorScheme)
-    }
-}
-#endif

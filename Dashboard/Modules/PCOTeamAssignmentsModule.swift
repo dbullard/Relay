@@ -1739,7 +1739,7 @@ struct PCOTeamAssignmentsSettingsInspector: View {
                     isAssignmentsEditorPresented = false
                 }
             )
-            .presentationMatchesInheritedColorScheme()
+            .inspectorPresentationStaysDark()
         }
     }
 
