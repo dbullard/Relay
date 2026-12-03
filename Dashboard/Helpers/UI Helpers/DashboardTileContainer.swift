@@ -364,18 +364,11 @@ struct DashboardTileContainer: View {
 
             if abs(heightDelta) > 0.1 {
                 // Must match the size this follower is actually RENDERED at
-                // (DashboardTileMetrics.effectiveSize, same helper `effectiveSize`
-                // uses above and every DashboardTileContainer uses for its own
-                // body) rather than DashboardTileSnappingHelper.effectiveSize.
-                // The two disagree whenever `other.size` is nil: the snapping
-                // helper falls back to the plain default tile size, while the
-                // metrics helper derives a taller natural height from the
-                // follower's own modules (e.g. a PCO Rundown tile renders at
-                // 260pt even with no explicit size). Basing the post-resize
-                // height on the wrong (shorter) baseline made an
-                // auto-sized follower's committed height jump — usually
-                // shrinking — right when the drag ended, even though its
-                // live preview during the drag looked correct.
+                // (DashboardTileMetrics.effectiveSize). An auto-sized tile
+                // takes its height from its modules (a PCO Rundown tile renders
+                // at 260pt with no explicit size); basing the post-resize height
+                // on the plain default tile size made the follower's committed
+                // height jump, usually shrinking, when the drag ended.
                 let currentSize = DashboardTileMetrics.effectiveSize(
                     for: other,
                     defaultTileSize: defaultTileSize

@@ -383,3 +383,46 @@ final class DashboardTileArrangementTests: XCTestCase {
         XCTAssertTrue(result)
     }
 }
+
+/// Snapping uses the size a tile is drawn at, so a dragged tile lines up with the
+/// edges the user can see.
+final class DashboardTileSnappingSizeTests: XCTestCase {
+    private let defaultTileSize = CGSize(width: 260, height: 200)
+    private let canvasSize = CGSize(width: 1920, height: 1080)
+
+    private func snap(_ moving: DashboardTileModel, to anchor: DashboardTileModel, proposed: CGSize) -> CGSize {
+        let tab = DashboardTab(name: "Test", tiles: [anchor, moving])
+        return DashboardTileSnappingHelper.snapOffsetToNearbyTiles(
+            proposedOffset: proposed,
+            currentTileID: moving.id,
+            in: tab,
+            canvasSize: canvasSize,
+            defaultTileSize: defaultTileSize
+        ).offset
+    }
+
+    func testSnapsBelowATileGrownByItsModules() {
+        // No saved size: Text, Time and Button draw it 380pt tall, so its bottom edge is at y 480.
+        var anchor = DashboardTileModel(kind: .empty, offset: CGSize(width: 100, height: 100))
+        anchor.modules = [
+            DashboardModuleModel(kind: .text(TextModuleModel(header: nil, content: AttributedString("A"))), order: 0),
+            DashboardModuleModel(kind: .time, order: 1),
+            DashboardModuleModel(kind: .button(ButtonModuleModel()), order: 2),
+        ]
+        XCTAssertEqual(DashboardTileMetrics.effectiveSize(for: anchor, defaultTileSize: defaultTileSize).height, 380)
+
+        let moving = DashboardTileModel(kind: .empty, offset: .zero)
+        let offset = snap(moving, to: anchor, proposed: CGSize(width: 100, height: 486))
+        XCTAssertEqual(offset, CGSize(width: 100, height: 480))
+    }
+
+    func testSnapsBelowATileSmallerThanTheOldMinimum() {
+        // Resized to 100×60, so its bottom edge is at y 160 (the old copy treated it as 160×120).
+        var anchor = DashboardTileModel(kind: .empty, offset: CGSize(width: 100, height: 100))
+        anchor.size = CGSize(width: 100, height: 60)
+
+        let moving = DashboardTileModel(kind: .empty, offset: .zero)
+        let offset = snap(moving, to: anchor, proposed: CGSize(width: 100, height: 166))
+        XCTAssertEqual(offset, CGSize(width: 100, height: 160))
+    }
+}

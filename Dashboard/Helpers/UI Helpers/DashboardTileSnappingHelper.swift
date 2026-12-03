@@ -10,19 +10,12 @@ import SwiftUI
 
 enum DashboardTileSnappingHelper {
 
-    /// Computes an effective size for a tile used for snapping math.
-    /// Mirrors the tile container's “simple” sizing rules (min size + explicit size or default).
+    /// The size snapping and arranging treat a tile as: the size it's drawn at.
+    /// This used to be its own copy that ignored modules and floored tiles at
+    /// 160×120, so a tile grown taller by its modules (or resized below 160pt)
+    /// snapped and aligned to edges it doesn't have.
     static func effectiveSize(for tile: DashboardTileModel, defaultTileSize: CGSize) -> CGSize {
-        let minWidth: CGFloat = 160
-        let minHeight: CGFloat = 120
-
-        let baseWidth = tile.size?.width ?? defaultTileSize.width
-        let width = max(minWidth, baseWidth)
-
-        let baseHeight = tile.size?.height ?? defaultTileSize.height
-        let height = max(minHeight, baseHeight)
-
-        return CGSize(width: width, height: height)
+        DashboardTileMetrics.effectiveSize(for: tile, defaultTileSize: defaultTileSize)
     }
 
     /// Given a proposed offset for the current tile, returns a new offset that is
