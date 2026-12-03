@@ -2142,9 +2142,10 @@ var body: some View {
         .disabled(isMirrorTab)
     }
 
-    /// True when `viewportPoint` lands inside the 28×28 resize-handle halo of any
-    /// currently-selected tile. Mirrors the hit frame used by `ResizeHandle` so the
-    /// marquee gesture defers to resizes wherever the resize cursor is shown.
+    /// True when `viewportPoint` lands inside a resize handle's hit area on any
+    /// currently-selected tile. Uses the same layout, zoom-scaled radius and
+    /// group-mode filter as `DashboardResizeInteractionSurface`, so the marquee
+    /// gesture defers to resizes exactly where the resize cursor is shown.
     private func isPointInResizeHaloOfSelectedTile(viewportPoint: CGPoint) -> Bool {
         guard !isLiveMode, !selectedTileIDs.isEmpty,
               let selectedTab = selectedTabSafe else { return false }
@@ -2154,34 +2155,23 @@ var body: some View {
             x: (viewportPoint.x - canvasViewportPan.width) / zoom,
             y: (viewportPoint.y - canvasViewportPan.height) / zoom
         )
-
-        // Half of ResizeHandle's 28pt hit frame.
-        let halo: CGFloat = 14
+        // A multi-selection resizes as a group with only the top/bottom handles.
+        let allowedOrientations: Set<ResizeHandleOrientation>? =
+            selectedTileIDs.count > 1 ? [.vertical, .verticalTop] : nil
 
         for tile in selectedTab.tiles where selectedTileIDs.contains(tile.id) {
             let size = effectiveSize(for: tile)
-            let ox = tile.offset.width
-            let oy = tile.offset.height
-
-            // Mirrors ResizeHandleLayout in DashboardTileContainer. Includes all 8
-            // handle positions; over-blocking near a non-visible handle (e.g. corners
-            // hidden during group resize) is harmless — the user can still marquee
-            // by clicking away from the tile edges.
-            let centers: [CGPoint] = [
-                CGPoint(x: ox + max(1, size.width - 5),  y: oy + max(1, size.height - 5)),
-                CGPoint(x: ox + max(1, size.width - 5),  y: oy + 5),
-                CGPoint(x: ox + 5,                       y: oy + 5),
-                CGPoint(x: ox + 1,                       y: oy + size.height / 2),
-                CGPoint(x: ox + 5,                       y: oy + max(1, size.height - 5)),
-                CGPoint(x: ox + max(1, size.width - 1),  y: oy + size.height / 2),
-                CGPoint(x: ox + size.width / 2,          y: oy + max(1, size.height - 1)),
-                CGPoint(x: ox + size.width / 2,          y: oy + 1),
-            ]
-
-            for c in centers {
-                if abs(canvasPoint.x - c.x) <= halo && abs(canvasPoint.y - c.y) <= halo {
-                    return true
-                }
+            let localPoint = CGPoint(
+                x: canvasPoint.x - tile.offset.width,
+                y: canvasPoint.y - tile.offset.height
+            )
+            let hitRadius = DashboardTileResizeHitTarget.hitRadius(viewportZoom: zoom, tileSize: size)
+            if DashboardTileResizeHandleLayout(size: size).closestHandle(
+                to: localPoint,
+                within: hitRadius,
+                allowedOrientations: allowedOrientations
+            ) != nil {
+                return true
             }
         }
         return false
