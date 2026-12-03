@@ -30,29 +30,27 @@ struct RelayLaunchScreenView: View {
     @State private var sortNewest = true
 
     var body: some View {
-        #if os(macOS)
         HStack(spacing: 0) {
             sidebar
             Divider()
             mainArea
         }
+        #if os(macOS)
         .frame(width: 860, height: 540)
+        #else
+        // A card like the Mac's, not a sheet that fills the iPad. Narrower than the
+        // Mac's 860 so it still fits an 11-inch iPad held upright; where the system
+        // can't fit it and shows a full-size sheet instead, it fills that sheet.
+        .frame(minWidth: 640, idealWidth: 720, maxWidth: .infinity,
+               minHeight: 480, idealHeight: 540, maxHeight: .infinity)
+        .presentationSizing(.fitted)
+        #endif
         .sheet(isPresented: $showingNewDashboardSheet) { newDashboardSheetContent }
         .overlay(alignment: .topTrailing) {
             if saveState.hasRealDocument, let onClose {
                 closeButton(action: onClose)
             }
         }
-        #else
-        NavigationSplitView {
-            sidebar
-                .navigationTitle("")
-                .navigationBarHidden(true)
-        } detail: {
-            mainArea
-        }
-        .sheet(isPresented: $showingNewDashboardSheet) { newDashboardSheetContent }
-        #endif
     }
 
     private var newDashboardSheetContent: some View {
@@ -62,7 +60,6 @@ struct RelayLaunchScreenView: View {
         }
     }
 
-    #if os(macOS)
     /// Horizontal footprint (button width + its outer padding) that other trailing-edge
     /// content — like the Recent filter field — must yield so the close button below
     /// doesn't overlap it.
@@ -86,7 +83,6 @@ struct RelayLaunchScreenView: View {
         .help("Close Home")
         .accessibilityLabel("Close Home")
     }
-    #endif
 
 
     // MARK: - Sidebar
@@ -251,11 +247,9 @@ struct RelayLaunchScreenView: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 14)
-        #if os(macOS)
         // Leave room on the trailing edge for the close button overlaid on top of
         // this row when it's showing -- otherwise it collides with the filter field.
         .padding(.trailing, saveState.hasRealDocument ? Self.closeButtonReservedWidth : 0)
-        #endif
     }
 
     private var recentGrid: some View {

@@ -559,12 +559,13 @@ struct DashboardCanvasSizePromptView: View {
     }
 
     private var presetGridColumns: [GridItem] {
-        [
-            GridItem(.flexible(minimum: 120), spacing: 12),
-            GridItem(.flexible(minimum: 120), spacing: 12),
-            GridItem(.flexible(minimum: 120), spacing: 12),
-            GridItem(.flexible(minimum: 120), spacing: 12)
-        ]
+        // Three across on iPad, whose card is narrower than the Mac sheet (see body).
+        #if os(macOS)
+        let columnCount = 4
+        #else
+        let columnCount = 3
+        #endif
+        return Array(repeating: GridItem(.flexible(minimum: 120), spacing: 12), count: columnCount)
     }
 
     private func displaySize(for preset: DashboardCanvasBoundsStore.BuiltinPreset) -> CGSize? {
@@ -653,7 +654,16 @@ struct DashboardCanvasSizePromptView: View {
             }
         }
         .padding(16)
+        #if os(macOS)
         .frame(minWidth: 880, minHeight: 520)
+        #else
+        // A card like the Mac's sheet. The Mac's 880-point minimum was wider than an
+        // iPad held upright, so the full-size sheet cut off the left edge. Where the
+        // system can't fit the card and shows a full-size sheet instead, it fills it.
+        .frame(minWidth: 640, idealWidth: 720, maxWidth: .infinity,
+               minHeight: 480, idealHeight: 520, maxHeight: .infinity)
+        .presentationSizing(.fitted)
+        #endif
         .onAppear {
             SharedSecondTicker.shared.setPaused(true)
             if selectedOption?.isCustom == true {
@@ -829,6 +839,9 @@ struct DashboardCanvasSizePromptView: View {
                 Button("Cancel", role: .cancel) {
                     isPresented = false
                 }
+                #if os(iOS)
+                .buttonStyle(.bordered)
+                #endif
 
                 Spacer()
 
@@ -846,6 +859,11 @@ struct DashboardCanvasSizePromptView: View {
                     onApply(size)
                 }
                 .keyboardShortcut(.defaultAction)
+                #if os(iOS)
+                // The Mac draws the default button filled; plain blue text on iPad
+                // didn't read as the main action.
+                .buttonStyle(.borderedProminent)
+                #endif
             }
         }
         .padding(12)
