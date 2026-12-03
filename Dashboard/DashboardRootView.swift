@@ -269,6 +269,7 @@ struct DashboardRootView: View {
     @State private var layoutMode: DashboardLayoutMode = .canvas
     @State private var canvasViewportPan: CGSize = .zero
     @State private var canvasViewportZoom: CGFloat = 1.0
+    @State private var canvasPointer = CanvasPointerTracker()
     @State private var isViewportGestureActive: Bool = false
     @State private var canvasViewportPanBeforeLive: CGSize = .zero
     @State private var canvasViewportZoomBeforeLive: CGFloat = 1.0
@@ -804,7 +805,8 @@ var body: some View {
                 didPushUndoForCurrentTileNudge = false
             }
         },
-        isTextInputActive: isTextInputActive
+        isTextInputActive: isTextInputActive,
+        clipboard: keyCatcherClipboard
     )
     .frame(width: 0, height: 0)
 )
@@ -2026,8 +2028,8 @@ var body: some View {
                 .ignoresSafeArea()
                 .contentShape(Rectangle()) // ensure the whole canvas is clickable
 
-                // Double-tap: clear selection/inspector and add a tile.
-                .onTapGesture(count: 2) {
+                // Double-tap: clear selection/inspector and add a tile where you tapped.
+                .onTapGesture(count: 2) { location in
                     let isMirrorTabSelected = tabs.indices.contains(selectedTabIndex) && (tabs[selectedTabIndex].lanMirrorShareId != nil)
                     guard !isMirrorTabSelected else { return }
                     lastCanvasDoubleTapAt = Date()
@@ -2035,8 +2037,23 @@ var body: some View {
                     editingTileID = nil
                     isInspectorVisible = false
 
-                    addEmptyTile(openModuleCatalog: true)
+                    addEmptyTile(atViewportPoint: location, openModuleCatalog: true)
                 }
+                #if os(macOS)
+                // Remembered for the right-click menu's Add Tile (and Paste), which SwiftUI
+                // doesn't hand a location.
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                        canvasPointer.viewportLocation = location
+                        canvasPointer.isOverEmptyCanvas = true
+                    case .ended:
+                        // Keep the spot: a right-click menu ends the hover before its
+                        // Add Tile runs.
+                        canvasPointer.isOverEmptyCanvas = false
+                    }
+                }
+                #endif
                 // Single click: clear selection and close the inspector immediately. A
                 // simultaneous gesture fires on the first tap instead of waiting for the
                 // double-tap above to fail (which lagged every deselect).
@@ -2105,11 +2122,11 @@ var body: some View {
             || (tabs.indices.contains(selectedTabIndex) && tabs[selectedTabIndex].lanMirrorShareId != nil)
 
         Button {
-            // Same as double-clicking the canvas.
+            // Same as double-clicking the canvas, at the spot that was right-clicked.
             selectedTileIDs.removeAll()
             editingTileID = nil
             isInspectorVisible = false
-            addEmptyTile(openModuleCatalog: true)
+            addEmptyTile(atViewportPoint: canvasPointer.viewportLocation, openModuleCatalog: true)
         } label: {
             Label("Add Tile", systemImage: "plus")
         }
@@ -4260,6 +4277,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         let isLocalTabShowing = selectedLANShareId == nil && tab != nil
         return DashboardMenuSnapshot(
             selectedTileCount: selectedTileIDs.count,
+            selectedGraphNodeCount: selectedGraphNodeCount,
             isInspectorVisible: isInspectorVisible,
             isTileOverviewVisible: isTileOverviewVisible,
             hasTilesInTab: !(tab?.tiles.isEmpty ?? true),
@@ -4304,8 +4322,12 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
 
         let b = a
             .onReceive(NotificationCenter.default.publisher(for: .dashboardDistributeSelectedTilesRequested)) { note in
-                guard canApplyCanvasMenuEdit, let axis = note.object as? DistributeAxis else { return }
-                distributeSelectedTiles(axis: axis)
+                guard let axis = note.object as? DistributeAxis else { return }
+                if layoutMode == .graph {
+                    forwardGraphArrangeCommand(.distribute(axis))
+                } else if canApplyCanvasMenuEdit {
+                    distributeSelectedTiles(axis: axis)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAlignSelectedTilesToGridRequested)) { _ in
                 guard canApplyCanvasMenuEdit else { return }
@@ -4322,7 +4344,184 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             }
             .background(zoomInAlternateShortcut)
 
-        return b
+        let c = b
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardAlignSelectionRequested)) { note in
+                guard let alignment = note.object as? ArrangeAlignment else { return }
+                if layoutMode == .graph {
+                    forwardGraphArrangeCommand(.align(alignment))
+                } else if canApplyCanvasMenuEdit {
+                    alignSelectedTiles(to: alignment)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardMatchTileSizeRequested)) { note in
+                guard canApplyCanvasMenuEdit, let dimension = note.object as? ArrangeMatchDimension else { return }
+                matchSelectedTileSize(dimension)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardTidyUpNodesRequested)) { _ in
+                guard layoutMode == .graph else { return }
+                forwardGraphArrangeCommand(.tidyUp)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardAddItemRequested)) { _ in
+                guard !isLiveMode, selectedLANShareId == nil,
+                      tabs.indices.contains(selectedTabIndex),
+                      tabs[selectedTabIndex].lanMirrorShareId == nil else { return }
+                if layoutMode == .graph {
+                    NotificationCenter.default.post(name: Notification.Name("Relay.GraphAddNodeRequested"), object: nil)
+                } else {
+                    addEmptyTile(
+                        atViewportPoint: canvasPointer.isOverEmptyCanvas ? canvasPointer.viewportLocation : nil,
+                        openModuleCatalog: true
+                    )
+                }
+            }
+
+        return c
+    }
+
+    /// Hands an Edit ▸ Arrange command to the showing graph (a local tab, outside Live Mode).
+    private func forwardGraphArrangeCommand(_ command: GraphArrangeCommand) {
+        guard !isLiveMode, selectedLANShareId == nil,
+              tabs.indices.contains(selectedTabIndex),
+              tabs[selectedTabIndex].lanMirrorShareId == nil else { return }
+        NotificationCenter.default.post(name: .dashboardGraphArrangeRequested, object: command)
+    }
+
+    // MARK: - Copy and paste (tiles here; nodes in the graph view)
+
+    #if os(macOS)
+    /// Edit ▸ Copy / Cut / Paste for the canvas key catcher. In Automation View they go to
+    /// the graph, which also takes ⌘C / ⌘X / ⌘V straight from its key monitor.
+    private var keyCatcherClipboard: DeleteKeyCatcher.Clipboard {
+        DeleteKeyCatcher.Clipboard(
+            canCopy: {
+                layoutMode == .graph ? selectedGraphNodeCount > 0 : layoutMode == .canvas && !selectedTileIDs.isEmpty
+            },
+            canCut: {
+                layoutMode == .graph
+                    ? selectedGraphNodeCount > 0 && !isLiveMode
+                    : canApplyCanvasMenuEdit && !selectedTileIDs.isEmpty
+            },
+            canPaste: {
+                layoutMode == .graph
+                    ? !isLiveMode && DashboardClipboard.hasGraphNodes
+                    : canApplyCanvasMenuEdit && DashboardClipboard.hasTiles
+            },
+            copy: { clipboardCommand(.copy) },
+            cut: { clipboardCommand(.cut) },
+            paste: { clipboardCommand(.paste) }
+        )
+    }
+    #endif
+
+    private func clipboardCommand(_ command: DashboardClipboardCommand) {
+        if layoutMode == .graph {
+            NotificationCenter.default.post(name: .dashboardGraphClipboardRequested, object: command)
+            return
+        }
+        switch command {
+        case .copy:
+            copySelectedTiles()
+        case .cut:
+            guard canApplyCanvasMenuEdit, !shouldBlockDelete else { return }
+            copySelectedTiles()
+            deleteSelectedTiles()
+        case .paste:
+            pasteTiles()
+        }
+    }
+
+    private func copySelectedTiles() {
+        guard tabs.indices.contains(selectedTabIndex), !selectedTileIDs.isEmpty else { return }
+        DashboardClipboard.copyTiles(tabs[selectedTabIndex].tiles.filter { selectedTileIDs.contains($0.id) })
+    }
+
+    /// Pastes copied tiles (from any tab or dashboard) as new tiles: centred on the pointer
+    /// when it's over the empty canvas, otherwise where they were copied from, stepping
+    /// down and right while that spot is taken. Selects them; one undo step.
+    private func pasteTiles() {
+        guard canApplyCanvasMenuEdit, let copied = DashboardClipboard.pastedTiles() else { return }
+        let existing = tabs[selectedTabIndex].tiles
+        let rects = copied.map { tile -> CGRect in
+            let size = DashboardTileMetrics.effectiveSize(for: tile, defaultTileSize: defaultTileSize)
+            return CGRect(x: tile.offset.width, y: tile.offset.height, width: size.width, height: size.height)
+        }
+        let anchor: CGPoint? = canvasPointer.isOverEmptyCanvas
+            ? canvasPointer.viewportLocation.map {
+                DashboardTilePlacement.canvasPoint(fromViewport: $0, pan: canvasViewportPan, zoom: canvasViewportZoom)
+            }
+            : nil
+        var delta = DashboardClipboard.pasteDelta(
+            for: rects,
+            existingOrigins: Set(existing.map { DashboardClipboard.CGPointKey(CGPoint(x: $0.offset.width, y: $0.offset.height)) }),
+            anchor: anchor,
+            step: 30
+        )
+
+        // Keep the pasted group inside the canvas.
+        if let first = rects.first, canvasSize.width > 0, canvasSize.height > 0 {
+            var bounds = rects.dropFirst().reduce(first) { $0.union($1) }
+                .offsetBy(dx: delta.width, dy: delta.height)
+            if bounds.maxX > canvasSize.width {
+                let overflow = bounds.maxX - canvasSize.width
+                delta.width -= overflow
+                bounds.origin.x -= overflow
+            }
+            if bounds.minX < 0 { delta.width -= bounds.minX }
+            if bounds.maxY > canvasSize.height {
+                let overflow = bounds.maxY - canvasSize.height
+                delta.height -= overflow
+                bounds.origin.y -= overflow
+            }
+            if bounds.minY < 0 { delta.height -= bounds.minY }
+        }
+
+        let pasted = copied.map { tile -> DashboardTileModel in
+            var copy = duplicatedTile(
+                from: tile,
+                offset: CGSize(width: tile.offset.width + delta.width, height: tile.offset.height + delta.height)
+            )
+            copy.isHidden = false
+            return copy
+        }
+
+        pushUndoSnapshot(pasted.count == 1 ? "Paste Tile" : "Paste Tiles")
+        tabs[selectedTabIndex].tiles.append(contentsOf: pasted)
+        selectedTileIDs = Set(pasted.map(\.id))
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced()
+    }
+
+    /// Edit ▸ Arrange ▸ Align, with undo.
+    private func alignSelectedTiles(to alignment: ArrangeAlignment) {
+        guard tabs.indices.contains(selectedTabIndex),
+              let aligned = DashboardTileArrangeOperations.aligned(
+                tabs[selectedTabIndex].tiles,
+                selectedIDs: selectedTileIDs,
+                to: alignment,
+                defaultTileSize: defaultTileSize
+              ) else { return }
+
+        pushUndoSnapshot("Align Tiles")
+        tabs[selectedTabIndex].tiles = aligned
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced(reconcileGraphNodes: false)
+    }
+
+    /// Edit ▸ Arrange ▸ Match Size, with undo.
+    private func matchSelectedTileSize(_ dimension: ArrangeMatchDimension) {
+        guard tabs.indices.contains(selectedTabIndex),
+              let matched = DashboardTileArrangeOperations.matchedSize(
+                tabs[selectedTabIndex].tiles,
+                selectedIDs: selectedTileIDs,
+                dimension: dimension,
+                defaultTileSize: defaultTileSize,
+                canvasSize: canvasSize
+              ) else { return }
+
+        pushUndoSnapshot("Match Tile Size")
+        tabs[selectedTabIndex].tiles = matched
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced(reconcileGraphNodes: false)
     }
 
     /// ⌘= for Zoom In alongside the menu item's ⌘+ (a menu item takes only one shortcut),
@@ -7748,83 +7947,37 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             scheduleTabsSaveDebounced()
         }
 
-        private func addEmptyTile(openModuleCatalog: Bool = false) {
+        /// Adds an empty tile centred on `viewportPoint` (a double-click or right-click on the
+        /// canvas), or mid-view without one, moved to the nearest free spot if that's taken.
+        private func addEmptyTile(atViewportPoint viewportPoint: CGPoint? = nil, openModuleCatalog: Bool = false) {
             guard tabs.indices.contains(selectedTabIndex) else { return }
-            
+
             // Capture state before adding a new tile
             pushUndoSnapshot("Add Tile")
-            
-            // Match the default tile size used in DashboardTileContainer.
-            let spacing: CGFloat = 20
-            
-            // Determine the canvas width/height we can lay tiles into.
-            let canvasWidth = canvasSize.width > 0 ? canvasSize.width : 1200
-            let canvasHeight = canvasSize.height > 0 ? canvasSize.height : 800
-            
-            // Helper that returns a rect for a given offset.
-            func rectFor(offset: CGSize, size: CGSize) -> CGRect {
-                CGRect(x: offset.width,
-                       y: offset.height,
-                       width: size.width,
-                       height: size.height)
-            }
-            
-            // Collect existing tile rects for collision checking.
+
+            let canvas = CGSize(
+                width: canvasSize.width > 0 ? canvasSize.width : 1200,
+                height: canvasSize.height > 0 ? canvasSize.height : 800
+            )
             let existingRects: [CGRect] = tabs[selectedTabIndex].tiles.map { tile in
-                let size = effectiveSize(for: tile)
-                return rectFor(offset: tile.offset, size: size)
+                CGRect(origin: CGPoint(x: tile.offset.width, y: tile.offset.height), size: effectiveSize(for: tile))
             }
-            
-            // Start from the center of the *current viewport* in canvas coordinates,
-            // then walk outward in a simple grid until we find a free position.
-            let zoom = max(0.0001, canvasViewportZoom)
             let viewportSize = canvasViewportSize
-            let hasViewport = viewportSize.width > 0 && viewportSize.height > 0
-            let viewportCenter = CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
-            let canvasCenterX = hasViewport
-                ? (viewportCenter.x - canvasViewportPan.width) / zoom
-                : canvasWidth * 0.5
-            let canvasCenterY = hasViewport
-                ? (viewportCenter.y - canvasViewportPan.height) / zoom
-                : canvasHeight * 0.5
+            let anchor: CGPoint? = viewportPoint ?? (
+                viewportSize.width > 0 && viewportSize.height > 0
+                    ? CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
+                    : nil
+            )
+            let center = anchor.map {
+                DashboardTilePlacement.canvasPoint(fromViewport: $0, pan: canvasViewportPan, zoom: canvasViewportZoom)
+            } ?? CGPoint(x: canvas.width * 0.5, y: canvas.height * 0.5)
+            let foundOffset = DashboardTilePlacement.freeOffset(
+                centeredOn: center,
+                tileSize: defaultTileSize,
+                existingRects: existingRects,
+                canvasSize: canvas
+            )
 
-            let startX = min(max(canvasCenterX - defaultTileSize.width * 0.5, 0), max(0, canvasWidth - defaultTileSize.width))
-            let startY = min(max(canvasCenterY - defaultTileSize.height * 0.5, 0), max(0, canvasHeight - defaultTileSize.height))
-            
-            var foundOffset = CGSize(width: startX, height: startY)
-            
-            // Try a bounded number of positions to avoid any accidental infinite loops.
-            let stepX = defaultTileSize.width + spacing
-            let stepY = defaultTileSize.height + spacing
-            let maxRows = Int(ceil(canvasHeight / stepY))
-            let maxCols = Int(ceil(canvasWidth / stepX))
-            let maxRing = max(maxRows, maxCols)
-
-            outerLoop: for ring in 0...maxRing {
-                for dy in -ring...ring {
-                    for dx in -ring...ring {
-                        if abs(dx) != ring && abs(dy) != ring { continue }
-                        let candidateOffset = CGSize(
-                            width: startX + CGFloat(dx) * stepX,
-                            height: startY + CGFloat(dy) * stepY
-                        )
-
-                        // Clamp within the canvas.
-                        let clampedX = min(max(candidateOffset.width, 0), max(0, canvasWidth - defaultTileSize.width))
-                        let clampedY = min(max(candidateOffset.height, 0), max(0, canvasHeight - defaultTileSize.height))
-                        let finalOffset = CGSize(width: clampedX, height: clampedY)
-                        let candidateRect = rectFor(offset: finalOffset, size: defaultTileSize)
-
-                        // Does this candidate intersect any existing tile?
-                        let intersectsExisting = existingRects.contains { $0.intersects(candidateRect) }
-                        if !intersectsExisting {
-                            foundOffset = finalOffset
-                            break outerLoop
-                        }
-                    }
-                }
-            }
-            
             let new = DashboardTileModel(
                 kind: .empty,
                 modules: nil,

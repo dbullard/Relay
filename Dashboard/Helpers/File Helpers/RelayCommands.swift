@@ -70,6 +70,16 @@ struct RelayCommands: Commands {
     private var canEditSelectedTab: Bool {
         !liveModeEnabled && menu.isEditableTabSelected
     }
+    /// Node edits (Arrange in Automation View) need a local tab's graph, outside Live Mode.
+    private var canEditGraphNodes: Bool {
+        isAutomationView && !liveModeEnabled && menu.isEditableTabSelected
+    }
+    /// Align and Distribute act on two or more selected tiles, or nodes in Automation View.
+    private var canArrangeSelection: Bool {
+        isAutomationView
+            ? canEditGraphNodes && menu.selectedGraphNodeCount >= 2
+            : canEditCanvasTiles && menu.selectedTileCount >= 2
+    }
 
     /// Native checkmark items for Canvas / Automation: choosing the other mode switches,
     /// choosing the current one does nothing.
@@ -185,6 +195,13 @@ struct RelayCommands: Commands {
 
         // Edit menu: selection commands, then canvas layout.
         CommandGroup(after: .textEditing) {
+            // At the pointer when it's over the empty canvas, otherwise mid-view.
+            Button(isAutomationView ? "Add Node…" : "Add Tile…") {
+                post(.dashboardAddItemRequested)
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+            .disabled(liveModeEnabled || !menu.isEditableTabSelected)
+
             Button(isAutomationView ? "Duplicate Node" : "Duplicate Tile") {
                 post(isAutomationView ? .duplicateGraphNodesRequested : .duplicateTileRequested)
             }
@@ -227,28 +244,61 @@ struct RelayCommands: Commands {
             Divider()
 
             Menu("Arrange") {
+                Menu("Align") {
+                    ForEach(ArrangeAlignment.allCases, id: \.self) { alignment in
+                        Button(alignment.title) {
+                            post(.dashboardAlignSelectionRequested, alignment)
+                        }
+                        if alignment == .right {
+                            Divider()
+                        }
+                    }
+                }
+                .disabled(!canArrangeSelection)
+
+                if !isAutomationView {
+                    Menu("Match Size") {
+                        ForEach(ArrangeMatchDimension.allCases, id: \.self) { dimension in
+                            Button(dimension.title) {
+                                post(.dashboardMatchTileSizeRequested, dimension)
+                            }
+                        }
+                    }
+                    .disabled(!canArrangeSelection)
+                }
+
+                Divider()
+
                 Button("Distribute Horizontally") {
                     post(.dashboardDistributeSelectedTilesRequested, DistributeAxis.horizontal)
                 }
-                .disabled(!canEditCanvasTiles || menu.selectedTileCount < 2)
+                .disabled(!canArrangeSelection)
 
                 Button("Distribute Vertically") {
                     post(.dashboardDistributeSelectedTilesRequested, DistributeAxis.vertical)
                 }
-                .disabled(!canEditCanvasTiles || menu.selectedTileCount < 2)
+                .disabled(!canArrangeSelection)
 
                 Divider()
 
-                Button("Align to Grid") {
-                    post(.dashboardAlignSelectedTilesToGridRequested)
-                }
-                .disabled(!canEditCanvasTiles || menu.selectedTileCount == 0 || gridSizeSetting <= 0)
+                if isAutomationView {
+                    // Acts on the selection, or on every visible node when fewer than two are selected.
+                    Button("Tidy Up") {
+                        post(.dashboardTidyUpNodesRequested)
+                    }
+                    .disabled(!canEditGraphNodes)
+                } else {
+                    Button("Align to Grid") {
+                        post(.dashboardAlignSelectedTilesToGridRequested)
+                    }
+                    .disabled(!canEditCanvasTiles || menu.selectedTileCount == 0 || gridSizeSetting <= 0)
 
-                // Acts on the selection, or on every visible tile when nothing is selected.
-                Button("Resolve Overlaps") {
-                    post(.dashboardResolveTileOverlapsRequested)
+                    // Acts on the selection, or on every visible tile when nothing is selected.
+                    Button("Resolve Overlaps") {
+                        post(.dashboardResolveTileOverlapsRequested)
+                    }
+                    .disabled(!canEditCanvasTiles || !menu.hasTilesInTab || gridSizeSetting <= 0)
                 }
-                .disabled(!canEditCanvasTiles || !menu.hasTilesInTab || gridSizeSetting <= 0)
             }
 
             Button("Canvas Size…") {
@@ -539,6 +589,17 @@ extension Notification.Name {
     static let dashboardDistributeSelectedTilesRequested = Notification.Name("Relay.DistributeSelectedTilesRequested")
     static let dashboardAlignSelectedTilesToGridRequested = Notification.Name("Relay.AlignSelectedTilesToGridRequested")
     static let dashboardResolveTileOverlapsRequested = Notification.Name("Relay.ResolveTileOverlapsRequested")
+    /// object: `ArrangeAlignment`. Tiles on the canvas, nodes in Automation View.
+    static let dashboardAlignSelectionRequested = Notification.Name("Relay.AlignSelectionRequested")
+    /// object: `ArrangeMatchDimension`.
+    static let dashboardMatchTileSizeRequested = Notification.Name("Relay.MatchTileSizeRequested")
+    static let dashboardTidyUpNodesRequested = Notification.Name("Relay.TidyUpNodesRequested")
+    /// The root view's forward of the Arrange commands to the showing graph. object: `GraphArrangeCommand`.
+    static let dashboardGraphArrangeRequested = Notification.Name("Relay.GraphArrangeRequested")
+    /// Edit ▸ Copy / Cut / Paste for the showing graph. object: `DashboardClipboardCommand`.
+    static let dashboardGraphClipboardRequested = Notification.Name("Relay.GraphClipboardRequested")
+    /// Edit ▸ Add Tile… / Add Node…
+    static let dashboardAddItemRequested = Notification.Name("Relay.AddItemRequested")
     /// object: `Set<UUID>` of tiles to hide (the tile context menu's Hide).
     static let dashboardHideTilesRequested = Notification.Name("Relay.HideTilesRequested")
     /// Tabs menu commands that act on the selected tab. Rename and Delete are handled by
