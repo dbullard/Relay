@@ -626,8 +626,11 @@ struct DashboardInspectorPanelView: View {
         .frame(width: inspectorPanelWidth)
         .padding(.trailing, 12)
 #if os(iOS)
-        // iPad should stay dark in our app.
-        .preferredColorScheme(.dark)
+        // iPad should stay dark in our app. This sets the panel's own appearance:
+        // `.preferredColorScheme` only asks the window, and the app root's Appearance
+        // setting overrides that ask (at System it cancels it), so the panel went
+        // light on a light-mode iPad.
+        .environment(\.colorScheme, .dark)
 #endif
     }
 
@@ -726,3 +729,29 @@ struct DashboardInspectorPanelView: View {
 private final class InspectorUndoCoalescingBox {
     var coalescer = InspectorUndoCoalescer()
 }
+
+extension View {
+    /// Use on the content of a sheet or popover that opens from the inspector. On iPad the
+    /// inspector sets its own dark colour scheme, and a presentation's content inherits it,
+    /// but the presentation's background follows the window (the Appearance setting): white
+    /// text on a light sheet. This makes the presentation use the scheme its content
+    /// inherited. On the Mac it changes nothing.
+    @ViewBuilder
+    func presentationMatchesInheritedColorScheme() -> some View {
+#if os(iOS)
+        modifier(PresentationMatchesInheritedColorScheme())
+#else
+        self
+#endif
+    }
+}
+
+#if os(iOS)
+private struct PresentationMatchesInheritedColorScheme: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.preferredColorScheme(colorScheme)
+    }
+}
+#endif

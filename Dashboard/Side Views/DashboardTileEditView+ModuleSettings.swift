@@ -1117,9 +1117,11 @@ extension DashboardTileEditView {
                     }
                 }
             )
+            .presentationMatchesInheritedColorScheme()
         }
         .sheet(isPresented: $showsDbReaderAdvanced) {
             DbReaderAdvancedSheet(model: currentModel, onApply: { updateModel($0) })
+                .presentationMatchesInheritedColorScheme()
         }
     }
 

@@ -94,7 +94,13 @@ struct FloatingAddMenuView: View {
             // labels must stay dark-adapted regardless of the system appearance,
             // or Light Mode turns .regularMaterial light and the white text/icons
             // disappear into it.
+            #if os(iOS)
+            // Set the cluster's own appearance: `.preferredColorScheme` only asks the
+            // window, and the app root's Appearance setting overrides that ask.
+            .environment(\.colorScheme, .dark)
+            #else
             .preferredColorScheme(.dark)
+            #endif
         }
     }
 

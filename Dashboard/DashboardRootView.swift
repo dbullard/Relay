@@ -994,7 +994,9 @@ var body: some View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .transition(.move(edge: .trailing))
                     #if os(iOS)
-                    .preferredColorScheme(.dark)
+                    // The inspector's own appearance, not a request to the window (see
+                    // DashboardInspectorPanelView).
+                    .environment(\.colorScheme, .dark)
                     #endif
                 }
             }

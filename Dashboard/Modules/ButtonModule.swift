@@ -2698,6 +2698,7 @@ private struct SymbolPickerTrigger: View {
                 onSelect(name)
                 showsPicker = false
             }
+            .presentationMatchesInheritedColorScheme()
         }
     }
 }
