@@ -1486,6 +1486,18 @@ enum PCOTeamAssignmentsOverflow {
         let visibleLimit = availableHeight - footerHeight
         return rowBottoms.filter { $0 * scale > visibleLimit }.count
     }
+
+    /// Scaled height down to the bottom of the last row that fits above the footer,
+    /// so rows counted in "+N more" aren't also drawn half-visible behind it.
+    static func visibleContentHeight(
+        rowBottoms: [CGFloat],
+        scale: CGFloat,
+        availableHeight: CGFloat,
+        footerHeight: CGFloat
+    ) -> CGFloat {
+        let visibleLimit = availableHeight - footerHeight
+        return rowBottoms.map { $0 * scale }.filter { $0 <= visibleLimit }.max() ?? 0
+    }
 }
 
 /// Live-mode row interaction for My Notes: the whole row opens the editor popover.
@@ -3087,8 +3099,8 @@ struct PCOTileView: View {
                         ForEach(displayedRundownRows) { row in
                             if row.isHeader {
                                 // Section header similar to PCO headers.
+                                // Not measured: "+N more" counts items, not headers.
                                 rundownSectionHeader(row.title)
-                                    .pcoRundownRowBottom(id: row.id)
                             } else {
                                 HStack(spacing: 0) {
                                     // Removed order column

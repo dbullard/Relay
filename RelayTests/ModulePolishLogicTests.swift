@@ -209,6 +209,21 @@ final class PCOTeamAssignmentsOverflowTests: XCTestCase {
         XCTAssertEqual(hidden, 3)
     }
 
+    func testVisibleContentHeightStopsAtTheLastRowThatFits() {
+        // Same layout as above: rows ending at 37.5, 75, 112.5 fit above the 126pt limit.
+        let height = PCOTeamAssignmentsOverflow.visibleContentHeight(
+            rowBottoms: [300, 50, 150, 100, 250, 200], scale: 0.75, availableHeight: 150, footerHeight: 24
+        )
+        XCTAssertEqual(height, 112.5, accuracy: 0.0001)
+    }
+
+    func testVisibleContentHeightIsZeroWhenNoRowFits() {
+        let height = PCOTeamAssignmentsOverflow.visibleContentHeight(
+            rowBottoms: [200, 400], scale: 0.55, availableHeight: 40, footerHeight: 24
+        )
+        XCTAssertEqual(height, 0)
+    }
+
     func testNoFooterWhenEverythingFits() {
         let hidden = PCOTeamAssignmentsOverflow.hiddenRowCount(
             rowBottoms: [50, 100], scale: 1, availableHeight: 120, footerHeight: 24

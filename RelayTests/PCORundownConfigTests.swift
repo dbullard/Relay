@@ -41,6 +41,20 @@ final class PCORundownConfigTests: XCTestCase {
         XCTAssertNil(PCOTileView.rundownItemSymbol(itemType: "header", isHeader: true))
     }
 
+    func testMyNotesColumnLetsLiveModeClicksReachTheRundown() {
+        var module = DashboardModuleModel(kind: .pcoRundown, order: 0)
+        var config = PCOModuleConfig.rundownDefault()
+        config.showLiveView = false
+        config.showTeamAssignments = false
+        config.showRundownMyNotesColumn = false
+        module.pcoConfig = config
+        XCTAssertFalse(module.allowsInteractionLiveMode)
+
+        config.showRundownMyNotesColumn = true
+        module.pcoConfig = config
+        XCTAssertTrue(module.allowsInteractionLiveMode)
+    }
+
     func testRundownDefaultValues() {
         let config = PCOModuleConfig.rundownDefault()
         XCTAssertFalse(config.showRundownMyNotesColumn)

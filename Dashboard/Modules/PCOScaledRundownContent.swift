@@ -88,6 +88,20 @@ struct PCOScaledRundownContent<Content: View>: View {
                 .transaction { $0.animation = nil }
         }
         .clipped()
+        .mask(alignment: .top) {
+            // While overflowing, stop drawing at the last row that fits so the rows
+            // counted in "+N more" (and any header after them) aren't half-shown.
+            if hiddenRowCount > 0 {
+                Rectangle().frame(height: PCOTeamAssignmentsOverflow.visibleContentHeight(
+                    rowBottoms: Array(rowBottoms.values),
+                    scale: scale,
+                    availableHeight: availableHeight,
+                    footerHeight: Self.overflowFooterHeight
+                ))
+            } else {
+                Rectangle()
+            }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
             guard PCOTeamAssignmentsOverflow.isMeaningfulChange(from: availableHeight, to: newHeight) else { return }
             availableHeight = newHeight
