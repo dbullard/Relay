@@ -425,4 +425,38 @@ final class DashboardTileSnappingSizeTests: XCTestCase {
         let offset = snap(moving, to: anchor, proposed: CGSize(width: 100, height: 166))
         XCTAssertEqual(offset, CGSize(width: 100, height: 160))
     }
+
+    /// Shift-resizing snaps to neighbours' edges; the tile container builds those
+    /// rects with `DashboardTileSnappingHelper.effectiveSize`.
+    @MainActor
+    func testShiftResizeSnapsToATileGrownByItsModules() {
+        // Time + Button with no saved size draw 300pt tall: bottom edge at y 400.
+        var anchor = DashboardTileModel(kind: .empty, offset: CGSize(width: 300, height: 100))
+        anchor.modules = [
+            DashboardModuleModel(kind: .time, order: 0),
+            DashboardModuleModel(kind: .button(ButtonModuleModel()), order: 1),
+        ]
+        let anchorSize = DashboardTileSnappingHelper.effectiveSize(for: anchor, defaultTileSize: defaultTileSize)
+        XCTAssertEqual(anchorSize.height, 300)
+        let anchorRect = CGRect(origin: CGPoint(x: 300, y: 100), size: anchorSize)
+
+        // A 260×200 tile beside it, bottom handle dragged to y 404.
+        let result = DashboardResizeSnappingHelper.computeResize(
+            baseSize: defaultTileSize,
+            startLocation: .zero,
+            currentLocation: CGPoint(x: 0, y: 104),
+            orientation: .vertical,
+            tileOffset: CGSize(width: 0, height: 100),
+            guides: [],
+            canvasSize: canvasSize,
+            showGuidesEnabled: true,
+            snapToGrid: false,
+            gridSize: 0,
+            isShiftDown: true,
+            dragStartBottom: 300,
+            dragStartRight: 260,
+            otherTileRects: [anchorRect]
+        )
+        XCTAssertEqual(result.size.height, 300)
+    }
 }
