@@ -9208,19 +9208,11 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
     }
 
-    /// Computes an effective size for a tile so we can reason about its
-    /// position when ensuring it stays visible next to the inspector.
+    /// The size a tile is drawn at, for nudging, keeping tiles inside the canvas
+    /// and rescaling them with it. A copy here left out module heights, so a tall
+    /// tile could be left hanging off the bottom of the canvas.
     private func effectiveTileSize(for tile: DashboardTileModel) -> CGSize {
-        let minWidth: CGFloat = 44
-        let minHeight: CGFloat = 44
-
-        let baseWidth = tile.size?.width ?? defaultTileSize.width
-        let width = max(minWidth, baseWidth)
-
-        let baseHeight = tile.size?.height ?? defaultTileSize.height
-        let height = max(minHeight, baseHeight)
-
-        return CGSize(width: width, height: height)
+        DashboardTileMetrics.effectiveSize(for: tile, defaultTileSize: defaultTileSize)
     }
     /// Legacy inspector focus behavior (used to shift tiles into view).
     /// With pan/zoom available, we no longer auto-shift tiles.
