@@ -311,6 +311,18 @@ struct RelayDashboardApp: App {
                 group.cancelAll()
             }
 
+            // The blank dashboard takes input while this check runs, which can take the
+            // full few seconds offline. If someone has opened a sheet on it meanwhile
+            // (Add Module, Settings), leave them to it: a sheet asked for now waits behind
+            // theirs and pops up when they close it. What's New and the import offer stay
+            // unseen, so they come up next launch. (Not hasUnsavedChanges: the untouched
+            // blank dashboard already reports unsaved changes by now.)
+            if Self.isAnotherSheetPresented() {
+                launchScreenDismissed = true
+                hasResolvedWhatsNewGate = true
+                return
+            }
+
             if whatsNewStore.shouldPresentAutoPopup() {
                 showingWhatsNewSheet = true
             } else if PreviousRelayImporter.shouldOfferOnLaunch() {
@@ -318,6 +330,20 @@ struct RelayDashboardApp: App {
             }
             hasResolvedWhatsNewGate = true
         }
+    }
+
+    /// Whether a sheet or other presentation is already up in one of the app's windows.
+    private static func isAnotherSheetPresented() -> Bool {
+        #if os(iOS)
+        return UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .contains { $0.rootViewController?.presentedViewController != nil }
+        #elseif os(macOS)
+        return NSApp.windows.contains { $0.attachedSheet != nil }
+        #else
+        return false
+        #endif
     }
 
     var body: some Scene {
