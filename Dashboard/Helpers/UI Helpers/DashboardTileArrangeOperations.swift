@@ -128,4 +128,64 @@ enum DashboardTileArrangeOperations {
 
         return (result, didChange)
     }
+
+    /// Edit ▸ Arrange ▸ Align: lines the selected visible tiles up on one edge or centre line
+    /// of their bounding box. Returns `nil` when fewer than two tiles are selected or none move.
+    static func aligned(
+        _ tiles: [DashboardTileModel],
+        selectedIDs: Set<UUID>,
+        to alignment: ArrangeAlignment,
+        defaultTileSize: CGSize
+    ) -> [DashboardTileModel]? {
+        let rects = selectedRects(tiles, selectedIDs: selectedIDs, defaultTileSize: defaultTileSize)
+        let moved = RectArrangement.aligned(rects, to: alignment)
+        guard !moved.isEmpty else { return nil }
+
+        var result = tiles
+        for idx in result.indices {
+            if let rect = moved[result[idx].id] {
+                result[idx].offset = CGSize(width: rect.minX, height: rect.minY)
+            }
+        }
+        return result
+    }
+
+    /// Edit ▸ Arrange ▸ Match Size: gives the selected visible tiles the largest width and/or
+    /// height among them. A tile that would then run off the canvas moves back inside it.
+    /// Returns `nil` when fewer than two tiles are selected or none change.
+    static func matchedSize(
+        _ tiles: [DashboardTileModel],
+        selectedIDs: Set<UUID>,
+        dimension: ArrangeMatchDimension,
+        defaultTileSize: CGSize,
+        canvasSize: CGSize
+    ) -> [DashboardTileModel]? {
+        let rects = selectedRects(tiles, selectedIDs: selectedIDs, defaultTileSize: defaultTileSize)
+        let resized = RectArrangement.matchedSize(rects, dimension: dimension)
+        guard !resized.isEmpty else { return nil }
+
+        var result = tiles
+        for idx in result.indices {
+            guard let rect = resized[result[idx].id] else { continue }
+            var origin = rect.origin
+            if canvasSize.width > 0 { origin.x = max(0, min(origin.x, canvasSize.width - rect.width)) }
+            if canvasSize.height > 0 { origin.y = max(0, min(origin.y, canvasSize.height - rect.height)) }
+            result[idx].offset = CGSize(width: origin.x, height: origin.y)
+            result[idx].size = rect.size
+        }
+        return result
+    }
+
+    private static func selectedRects(
+        _ tiles: [DashboardTileModel],
+        selectedIDs: Set<UUID>,
+        defaultTileSize: CGSize
+    ) -> [UUID: CGRect] {
+        var rects: [UUID: CGRect] = [:]
+        for tile in tiles where selectedIDs.contains(tile.id) && !tile.isHidden {
+            let size = DashboardTileMetrics.effectiveSize(for: tile, defaultTileSize: defaultTileSize)
+            rects[tile.id] = CGRect(x: tile.offset.width, y: tile.offset.height, width: size.width, height: size.height)
+        }
+        return rects
+    }
 }

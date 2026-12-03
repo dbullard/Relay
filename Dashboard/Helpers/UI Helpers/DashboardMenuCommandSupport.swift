@@ -13,6 +13,8 @@ import Combine
 /// `DashboardRootView` publishes it; `RelayCommands` reads it.
 struct DashboardMenuSnapshot: Equatable {
     var selectedTileCount: Int = 0
+    /// Selected automation nodes, for Edit ▸ Arrange in Automation View.
+    var selectedGraphNodeCount: Int = 0
     var isInspectorVisible: Bool = false
     var isTileOverviewVisible: Bool = false
     var hasTilesInTab: Bool = false

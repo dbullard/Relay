@@ -200,6 +200,18 @@ struct DeleteKeyCatcher: NSViewRepresentable {
     let onArrowKey: (ArrowKey, NSEvent.ModifierFlags) -> Void
     /// When true, we should NOT steal first responder (text fields are editing).
     let isTextInputActive: Bool
+    /// Edit ▸ Copy / Cut / Paste while the canvas has focus. Text fields still get their
+    /// own when they're first responder, because these only reach this view otherwise.
+    var clipboard = Clipboard()
+
+    struct Clipboard {
+        var canCopy: () -> Bool = { false }
+        var canCut: () -> Bool = { false }
+        var canPaste: () -> Bool = { false }
+        var copy: () -> Void = {}
+        var cut: () -> Void = {}
+        var paste: () -> Void = {}
+    }
 
     func makeNSView(context: Context) -> NSView {
         let view = KeyCatcherView()
@@ -227,9 +239,25 @@ struct DeleteKeyCatcher: NSViewRepresentable {
         view.onSelectAll = onSelectAll
         view.onArrowKey = onArrowKey
         view.isTextInputActive = isTextInputActive
+        view.clipboard = clipboard
     }
 
-    private final class KeyCatcherView: NSView {
+    private final class KeyCatcherView: NSView, NSMenuItemValidation {
+        var clipboard = Clipboard()
+
+        @objc func copy(_ sender: Any?) { if clipboard.canCopy() { clipboard.copy() } }
+        @objc func cut(_ sender: Any?) { if clipboard.canCut() { clipboard.cut() } }
+        @objc func paste(_ sender: Any?) { if clipboard.canPaste() { clipboard.paste() } }
+
+        func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+            switch menuItem.action {
+            case #selector(copy(_:)): return clipboard.canCopy()
+            case #selector(cut(_:)): return clipboard.canCut()
+            case #selector(paste(_:)): return clipboard.canPaste()
+            default: return true
+            }
+        }
+
         var isTutorialPresented: Bool = false
         var onTutorialArrow: ((ArrowKey) -> Void)?
         var onTutorialEscape: (() -> Void)?

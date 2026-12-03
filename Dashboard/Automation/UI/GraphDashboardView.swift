@@ -142,6 +142,13 @@ private var marqueeCurrent: CGPoint? {
 @FocusState private var graphIsFocused: Bool
 
 @State private var measuredNodeSizes: [UUID: CGSize] = [:]
+/// Nodes just added (Add Node, paste) that haven't been measured yet. They were placed
+/// with a guessed size, so their first measurement re-checks them for overlaps.
+@State private var unmeasuredAddedNodeIds: Set<UUID> = []
+/// The node being dragged when it has no links, so dropping it on a wire can insert it there.
+@State private var wireInsertDragNodeId: UUID?
+/// Last pointer position over the graph (view points), for pasting at the pointer.
+@State private var graphPointer = CanvasPointerTracker()
 @State private var proPresenterTriggerErrors: [UUID: String] = [:]
 @State private var appControlErrors: [UUID: String] = [:]
 @State private var appControlRunningNodeIds: Set<UUID> = []
@@ -211,6 +218,8 @@ private struct GraphDeleteKeyMonitor: NSViewRepresentable {
     var onSelectAll: () -> Void = {}
     /// Direction (-1/0/1 per axis) and whether Shift is held.
     var onNudge: (_ dx: CGFloat, _ dy: CGFloat, _ shift: Bool) -> Void = { _, _, _ in }
+    /// ⌘C / ⌘X / ⌘V. Returns whether it acted, so an unhandled key still reaches the menu.
+    var onClipboard: (DashboardClipboardCommand) -> Bool = { _ in false }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(isEnabled: isEnabled, onDelete: onDelete)
@@ -229,6 +238,7 @@ private struct GraphDeleteKeyMonitor: NSViewRepresentable {
         context.coordinator.isNavigationEnabled = isNavigationEnabled
         context.coordinator.onSelectAll = onSelectAll
         context.coordinator.onNudge = onNudge
+        context.coordinator.onClipboard = onClipboard
         context.coordinator.hostView = nsView
         context.coordinator.installMonitor()
     }
@@ -243,6 +253,7 @@ private struct GraphDeleteKeyMonitor: NSViewRepresentable {
         var isNavigationEnabled: () -> Bool = { false }
         var onSelectAll: () -> Void = {}
         var onNudge: (CGFloat, CGFloat, Bool) -> Void = { _, _, _ in }
+        var onClipboard: (DashboardClipboardCommand) -> Bool = { _ in false }
         weak var hostView: NSView?
         private var localMonitor: Any?
 
@@ -273,6 +284,14 @@ private struct GraphDeleteKeyMonitor: NSViewRepresentable {
             if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
                 onSelectAll()
                 return true
+            }
+            if modifiers == .command {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "c": return onClipboard(.copy)
+                case "x": return onClipboard(.cut)
+                case "v": return onClipboard(.paste)
+                default: break
+                }
             }
             guard modifiers.isSubset(of: [.shift]) else { return false }
             let shift = modifiers.contains(.shift)
@@ -398,6 +417,9 @@ private func applyReportedNodeSizes(_ newSizes: [UUID: CGSize]) {
         guard !graphCGSizeApproximatelyEqual(prev, sz) else { continue }
         changed.append(id)
         if graphNodeSizeGrowthRequiresCollisionResolution(previous: prev, current: sz) {
+            collisionCandidates.append(id)
+        } else if prev == nil, unmeasuredAddedNodeIds.remove(id) != nil {
+            // Placed with a guessed size (tall nodes like HTTP Request beat the guess).
             collisionCandidates.append(id)
         }
         measuredNodeSizes[id] = sz
@@ -752,6 +774,135 @@ private func duplicateSelectedGraphNodes() {
     cachedModuleGroups = buildModuleGroups()
 }
 
+// MARK: - Copy and paste nodes
+
+/// Selected nodes that can be copied or duplicated: not canvas-backed (those follow their
+/// tiles) and not button triggers.
+private func copyableSelectedGraphNodeIds() -> [UUID] {
+    let instances = tab.graph?.moduleGroupNodeInstances ?? []
+    let copyable = Set(instances
+        .filter { $0.groupKey != DashboardGraph.buttonTriggerGroupKey }
+        .map(\.id))
+    return selectedGraphNodeIds.filter { copyable.contains($0) && !hiddenGraphNodeIds.contains($0) }
+        .sorted { lhs, rhs in
+            let left = nodePosition(for: lhs)
+            let right = nodePosition(for: rhs)
+            if left.y == right.y { return left.x < right.x }
+            return left.y < right.y
+        }
+}
+
+/// ⌘C / ⌘X / ⌘V on the graph. Returns whether it acted.
+@discardableResult
+private func performGraphClipboardCommand(_ command: DashboardClipboardCommand, viewSize: CGSize) -> Bool {
+    switch command {
+    case .copy:
+        return copySelectedGraphNodes()
+    case .cut:
+        guard !isLiveMode, copySelectedGraphNodes() else { return false }
+        deleteGraphSelection()
+        return true
+    case .paste:
+        guard !isLiveMode, DashboardClipboard.hasGraphNodes else { return false }
+        pasteGraphNodes(viewSize: viewSize)
+        return true
+    }
+}
+
+private func copySelectedGraphNodes() -> Bool {
+    let ids = copyableSelectedGraphNodeIds()
+    guard !ids.isEmpty, let graph = tab.graph,
+          let data = GraphDashboardPersistenceAdapter.encodeGraph(graph) else { return false }
+    var positions: [UUID: CGPoint] = [:]
+    for id in ids { positions[id] = nodePosition(for: id) }
+    DashboardClipboard.copyGraphNodes(.init(graph: data, nodeIds: ids, positions: positions))
+    return true
+}
+
+/// Pastes copied nodes (from any tab or dashboard) with their settings and the links
+/// between them: centred on the pointer when it's over the graph, otherwise where they
+/// were copied from, stepping down and right while that spot is taken (or mid-view when
+/// that's off screen). Selects them; one undo step.
+private func pasteGraphNodes(viewSize: CGSize) {
+    guard let payload = DashboardClipboard.pastedGraphNodes(),
+          let source = GraphDashboardPersistenceAdapter.decodeGraph(payload.graph) else { return }
+    let sourceInstances = Dictionary(
+        source.moduleGroupNodeInstances.map { ($0.id, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
+    let sourceIds = payload.nodeIds.filter { id in
+        guard let instance = sourceInstances[id] else { return false }
+        return instance.groupKey != DashboardGraph.buttonTriggerGroupKey
+            && (isVistaIntegrationEnabled || instance.groupKey != "destination.vista")
+    }
+    guard !sourceIds.isEmpty else { return }
+
+    finalizePendingGraphEditUndo()
+    interaction.setSelectedLinkId(nil)
+    if tab.graph == nil { tab.graph = DashboardGraph() }
+    let before = snapshotGraphForUndo()
+
+    // Where they go.
+    let sourceRects = sourceIds.map { id -> CGRect in
+        let center = payload.positions[id] ?? source.tileLayouts[id]?.position.cgPoint ?? .zero
+        return CGRect(x: center.x, y: center.y, width: 0, height: 0)
+    }
+    let anchor = graphPointer.isOverEmptyCanvas ? graphPointer.viewportLocation.map { graphPoint(fromViewPoint: $0) } : nil
+    let existingCenters = Set(allVisibleGraphNodeIds.map { DashboardClipboard.CGPointKey(nodePosition(for: $0)) })
+    var delta = DashboardClipboard.pasteDelta(for: sourceRects, existingOrigins: existingCenters, anchor: anchor, step: 36)
+    if anchor == nil, let first = sourceRects.first {
+        let bounds = sourceRects.dropFirst().reduce(first) { $0.union($1) }.offsetBy(dx: delta.width, dy: delta.height)
+        let visible = visibleGraphRect(viewSize: viewSize)
+        if !visible.contains(CGPoint(x: bounds.midX, y: bounds.midY)) {
+            delta = CGSize(width: visible.midX - bounds.midX + delta.width, height: visible.midY - bounds.midY + delta.height)
+        }
+    }
+
+    var idMap: [UUID: UUID] = [:]
+    for sourceId in sourceIds {
+        guard let instance = sourceInstances[sourceId] else { continue }
+        let destinationId = UUID()
+        idMap[sourceId] = destinationId
+        tab.graph?.moduleGroupNodeInstances.append(.init(id: destinationId, groupKey: instance.groupKey))
+        let center = payload.positions[sourceId] ?? source.tileLayouts[sourceId]?.position.cgPoint ?? .zero
+        tab.graph?.tileLayouts[destinationId] = TileGraphLayout(
+            position: CGPoint(x: center.x + delta.width, y: center.y + delta.height)
+        )
+        tab.graph?.nodeIdByPortId["node:\(destinationId.uuidString)"] = destinationId
+        cloneGraphNodeConfiguration(from: sourceId, to: destinationId, groupKey: instance.groupKey, sourceGraph: source)
+    }
+
+    let pastedLinks = source.links.compactMap { link -> GraphLink? in
+        let fromId = source.nodeIdByPortId[link.fromPortId] ?? link.fromTileId
+        let toId = source.nodeIdByPortId[link.toPortId] ?? link.toTileId
+        guard let newFrom = idMap[fromId], let newTo = idMap[toId] else { return nil }
+        return GraphLink(
+            fromTileId: newFrom,
+            fromPortId: remapGraphPortId(link.fromPortId, using: idMap),
+            toTileId: newTo,
+            toPortId: remapGraphPortId(link.toPortId, using: idMap),
+            kind: link.kind,
+            isEnabled: link.isEnabled,
+            label: link.label
+        )
+    }
+    tab.graph?.links.append(contentsOf: pastedLinks)
+
+    // A single node gets the usual first-placement nudge off its neighbours.
+    if idMap.count == 1, let only = idMap.values.first {
+        tab.graph?.tileLayouts[only] = TileGraphLayout(
+            position: resolveInitialPlacement(for: only, proposed: persistedNodePosition(for: only))
+        )
+    }
+    unmeasuredAddedNodeIds.formUnion(idMap.values)
+    selectedGraphNodeIds = Set(idMap.values)
+    cachedModuleGroups = buildModuleGroups()
+    registerGraphUndo(actionName: idMap.count == 1 ? "Paste Node" : "Paste Nodes", before: before)
+    Task { @MainActor in
+        automationRuntime.setActiveTabSnapshot(tab)
+    }
+}
+
 private func postGraphSelectionCount() {
     NotificationCenter.default.post(
         name: .prodLinkGraphSelectionCountChanged,
@@ -889,6 +1040,9 @@ private func postGraphSelectionCount() {
         var linkRefusal: String?
         if let addedId = tab.graph?.moduleGroupNodeInstances.map(\.id).first(where: { !beforeIds.contains($0) }) {
             placeAddedNode(addedId, canvasSize: canvasSize)
+            if measuredNodeSizes[addedId] == nil {
+                unmeasuredAddedNodeIds.insert(addedId)
+            }
             if let link = pendingAddNodeAnchor?.link {
                 linkRefusal = linkAddedNode(addedId, from: link)
             }
@@ -1073,78 +1227,86 @@ private func uniqueDuplicatedVariableName(
     return candidate
 }
 
-private func cloneGraphNodeConfiguration(from sourceId: UUID, to destinationId: UUID, groupKey: String) {
+/// Copies a node's settings to a new node in this graph. `sourceGraph` is where the source
+/// node lives when it isn't this graph (pasting from another tab or dashboard).
+private func cloneGraphNodeConfiguration(
+    from sourceId: UUID,
+    to destinationId: UUID,
+    groupKey: String,
+    sourceGraph: DashboardGraph? = nil
+) {
+    let source = sourceGraph ?? tab.graph
     let sourceKey = sourceId.uuidString
     let destinationKey = destinationId.uuidString
 
     switch groupKey {
     case "action.appControl":
-        if var config = tab.graph?.appControlActionConfigByNodeId[sourceKey] {
+        if var config = source?.appControlActionConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.appControlActionConfigByNodeId[destinationKey] = config
         }
     case "action.notify":
-        if var config = tab.graph?.notifyActionConfigByNodeId[sourceKey] {
+        if var config = source?.notifyActionConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.notifyActionConfigByNodeId[destinationKey] = config
         }
     case "action.lanNotify":
-        if var config = tab.graph?.lanNotifyActionConfigByNodeId[sourceKey] {
+        if var config = source?.lanNotifyActionConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.lanNotifyActionConfigByNodeId[destinationKey] = config
         }
     case "action.oscSend":
-        if var config = tab.graph?.oscSendActionConfigByNodeId[sourceKey] {
+        if var config = source?.oscSendActionConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.oscSendActionConfigByNodeId[destinationKey] = config
         }
     case "action.sendAllConsoles":
-        if var config = tab.graph?.sendAllConsolesActionConfigByNodeId[sourceKey] {
+        if var config = source?.sendAllConsolesActionConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.sendAllConsolesActionConfigByNodeId[destinationKey] = config
         }
     case "action.smartLightControl":
-        if var config = tab.graph?.smartLightActionConfigByNodeId[sourceKey] {
+        if var config = source?.smartLightActionConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.smartLightActionConfigByNodeId[destinationKey] = config
         }
     case "trigger.oscReceive":
-        if var config = tab.graph?.oscReceiveConfigByNodeId[sourceKey] {
+        if var config = source?.oscReceiveConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.oscReceiveConfigByNodeId[destinationKey] = config
         }
     case "trigger.midiReceive":
-        if var config = tab.graph?.midiReceiveConfigByNodeId[sourceKey] {
+        if var config = source?.midiReceiveConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.midiReceiveConfigByNodeId[destinationKey] = config
         }
     case "trigger.wordTrigger":
-        if var config = tab.graph?.wordTriggerConfigByNodeId[sourceKey] {
+        if var config = source?.wordTriggerConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.wordTriggerConfigByNodeId[destinationKey] = config
         }
     case "trigger.dbThreshold":
-        if var config = tab.graph?.dbThresholdConfigByNodeId[sourceKey] {
+        if var config = source?.dbThresholdConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.dbThresholdConfigByNodeId[destinationKey] = config
         }
     case "utility.repeater":
-        if var config = tab.graph?.repeaterActionConfigByNodeId[sourceKey] {
+        if var config = source?.repeaterActionConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.repeaterActionConfigByNodeId[destinationKey] = config
         }
     case "utility.delay":
-        if var config = tab.graph?.delayActionConfigByNodeId[sourceKey] {
+        if var config = source?.delayActionConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.delayActionConfigByNodeId[destinationKey] = config
         }
     case "utility.condition":
-        if var config = tab.graph?.conditionNodeConfigByNodeId[sourceKey] {
+        if var config = source?.conditionNodeConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.conditionNodeConfigByNodeId[destinationKey] = config
         }
     case "utility.variable":
-        if var config = tab.graph?.variableNodeConfigByNodeId[sourceKey] {
+        if var config = source?.variableNodeConfigByNodeId[sourceKey] {
             config.id = destinationId
             config.name = uniqueDuplicatedVariableName(from: config.name, destinationId: destinationId)
             config.currentTextValue = nil
@@ -1155,46 +1317,46 @@ private func cloneGraphNodeConfiguration(from sourceId: UUID, to destinationId: 
             tab.graph?.variableNodeConfigByNodeId[destinationKey] = config
         }
     case "moduleGroup.keystrokeTrigger":
-        if var config = tab.graph?.keystrokeTriggerConfigByNodeId[sourceKey] {
+        if var config = source?.keystrokeTriggerConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.keystrokeTriggerConfigByNodeId[destinationKey] = config
         }
     case "destination.console":
-        if let actions = tab.graph?.quConsoleActionsByNodeId[sourceKey] {
+        if let actions = source?.quConsoleActionsByNodeId[sourceKey] {
             tab.graph?.quConsoleActionsByNodeId[destinationKey] = actions
         }
-        if let digicoActions = tab.graph?.digicoConsoleActionsByNodeId[sourceKey] {
+        if let digicoActions = source?.digicoConsoleActionsByNodeId[sourceKey] {
             tab.graph?.digicoConsoleActionsByNodeId[destinationKey] = digicoActions
         }
-        if let standardActions = tab.graph?.standardConsoleActionsByNodeId[sourceKey] {
+        if let standardActions = source?.standardConsoleActionsByNodeId[sourceKey] {
             tab.graph?.standardConsoleActionsByNodeId[destinationKey] = standardActions
         }
-        if let deviceId = tab.graph?.consoleDeviceIdByNodeId[sourceKey] {
+        if let deviceId = source?.consoleDeviceIdByNodeId[sourceKey] {
             tab.graph?.consoleDeviceIdByNodeId[destinationKey] = deviceId
         }
     case "destination.vista":
-        if var config = tab.graph?.vistaNodeConfigByNodeId[sourceKey] {
+        if var config = source?.vistaNodeConfigByNodeId[sourceKey] {
             config.id = destinationId
             config.externalDeviceConfig.id = UUID()
             tab.graph?.vistaNodeConfigByNodeId[destinationKey] = config
         }
     case "source.roster":
-        if var config = tab.graph?.rosterSourceConfigByNodeId[sourceKey] {
+        if var config = source?.rosterSourceConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.rosterSourceConfigByNodeId[destinationKey] = config
         }
     case "source.consoleImport":
-        if var config = tab.graph?.consoleLabelSourceConfigByNodeId[sourceKey] {
+        if var config = source?.consoleLabelSourceConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.consoleLabelSourceConfigByNodeId[destinationKey] = config
         }
     case "source.wirelessImport":
-        if var config = tab.graph?.wirelessLabelSourceConfigByNodeId[sourceKey] {
+        if var config = source?.wirelessLabelSourceConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.wirelessLabelSourceConfigByNodeId[destinationKey] = config
         }
     case "source.staticLabel":
-        if var config = tab.graph?.staticLabelSourceConfigByNodeId[sourceKey] {
+        if var config = source?.staticLabelSourceConfigByNodeId[sourceKey] {
             config.id = destinationId
             tab.graph?.staticLabelSourceConfigByNodeId[destinationKey] = config
         }
@@ -1202,13 +1364,13 @@ private func cloneGraphNodeConfiguration(from sourceId: UUID, to destinationId: 
         break
     }
 
-    if let mode = tab.graph?.peopleSourceByNodeId[sourceKey] {
+    if let mode = source?.peopleSourceByNodeId[sourceKey] {
         tab.graph?.peopleSourceByNodeId[destinationKey] = mode
     }
-    if let filters = tab.graph?.peopleTeamFiltersByNodeId[sourceKey] {
+    if let filters = source?.peopleTeamFiltersByNodeId[sourceKey] {
         tab.graph?.peopleTeamFiltersByNodeId[destinationKey] = filters
     }
-    if let entries = tab.graph?.customPeopleByNodeId[sourceKey] {
+    if let entries = source?.customPeopleByNodeId[sourceKey] {
         tab.graph?.customPeopleByNodeId[destinationKey] = entries.map {
             DashboardGraph.CustomPeopleEntry(position: $0.position, name: $0.name, teamName: $0.teamName)
         }
@@ -1267,6 +1429,77 @@ private func nudgeSelectedGraphNodes(dx: CGFloat, dy: CGFloat) {
 
 /// Graph step for one arrow-key press; Shift moves a full grid cell.
 private static func graphNudgeStep(shift: Bool) -> CGFloat { shift ? 40 : 10 }
+
+// MARK: - Arrange (Edit ▸ Arrange in Automation View)
+
+/// A node's drawn size: measured once it has been on screen, the collision guess before that.
+private func graphNodeArrangeSize(for id: UUID) -> CGSize {
+    if let measured = measuredNodeSizes[id], measured.width > 1, measured.height > 1 { return measured }
+    return nodeCollisionSize(for: id)
+}
+
+private func graphArrangeRects(for ids: [UUID]) -> [UUID: CGRect] {
+    var rects: [UUID: CGRect] = [:]
+    for id in ids {
+        rects[id] = nodeRect(center: persistedNodePosition(for: id), size: graphNodeArrangeSize(for: id))
+    }
+    return rects
+}
+
+/// Align, Distribute and Tidy Up, each as one undo step.
+private func applyGraphArrangeCommand(_ command: GraphArrangeCommand) {
+    let visible = allVisibleGraphNodeIds
+    let selected = visible.filter { selectedGraphNodeIds.contains($0) }
+    interaction.setSelectedLinkId(nil)
+
+    let moved: [UUID: CGRect]
+    let actionName: String
+    switch command {
+    case .align(let alignment):
+        guard selected.count >= 2 else { return }
+        moved = RectArrangement.aligned(graphArrangeRects(for: selected), to: alignment)
+        actionName = "Align Nodes"
+    case .distribute(let axis):
+        guard selected.count >= 2 else { return }
+        moved = RectArrangement.evenlySpaced(graphArrangeRects(for: selected), axis: axis, minimumGap: 40)
+        actionName = "Distribute Nodes"
+    case .tidyUp:
+        // The selection when there is one to speak of, otherwise every visible node.
+        let targets = selected.count >= 2 ? selected : visible
+        guard targets.count >= 2 else { return }
+        let rects = graphArrangeRects(for: targets)
+        let bounds = rects.values.dropFirst().reduce(rects.values.first ?? .zero) { $0.union($1) }
+        let links = (tab.graph?.links ?? []).map { link in
+            (from: nodeIdFromPortId(link.fromPortId) ?? link.fromTileId,
+             to: nodeIdFromPortId(link.toPortId) ?? link.toTileId)
+        }
+        let centers = GraphTidyLayout.layout(
+            sizes: rects.mapValues(\.size),
+            currentCenters: rects.mapValues { CGPoint(x: $0.midX, y: $0.midY) },
+            links: links,
+            origin: bounds.origin
+        )
+        var tidied: [UUID: CGRect] = [:]
+        for (id, center) in centers {
+            guard let rect = rects[id] else { continue }
+            tidied[id] = CGRect(x: center.x - rect.width / 2, y: center.y - rect.height / 2, width: rect.width, height: rect.height)
+        }
+        moved = tidied
+        actionName = "Tidy Up"
+    }
+
+    var positions: [UUID: CGPoint] = [:]
+    for (id, rect) in moved {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        if !graphCGPointApproximatelyEqual(center, persistedNodePosition(for: id)) {
+            positions[id] = center
+        }
+    }
+    guard !positions.isEmpty else { return }
+    commitGraphEdit(actionName: actionName) {
+        setNodePositions(positions)
+    }
+}
 
 /// The link within a few points of `viewPoint`, if any.
 private func graphLinkHit(atViewPoint viewPoint: CGPoint) -> UUID? {
@@ -3304,6 +3537,17 @@ private func graphSceneView(
     }
     .coordinateSpace(.named("GraphSceneSpace"))
     .contentShape(Rectangle())
+    #if os(macOS)
+    .onContinuousHover { phase in
+        switch phase {
+        case .active(let location):
+            graphPointer.viewportLocation = location
+            graphPointer.isOverEmptyCanvas = true
+        case .ended:
+            graphPointer.isOverEmptyCanvas = false
+        }
+    }
+    #endif
     .simultaneousGesture(
             DragGesture(minimumDistance: 2)
                 .onChanged { value in
@@ -6185,6 +6429,9 @@ var body: some View {
                     onNudge: { dx, dy, shift in
                         let step = Self.graphNudgeStep(shift: shift)
                         nudgeSelectedGraphNodes(dx: dx * step, dy: dy * step)
+                    },
+                    onClipboard: { command in
+                        performGraphClipboardCommand(command, viewSize: geo.size)
                     }
                 )
             )
@@ -6215,6 +6462,17 @@ var body: some View {
             #endif
             .onReceive(NotificationCenter.default.publisher(for: .duplicateGraphNodesRequested)) { _ in
                 duplicateSelectedGraphNodes()
+            }
+            // Edit ▸ Copy / Cut / Paste from the menu bar while the graph is showing.
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardGraphClipboardRequested)) { note in
+                guard isWorkEnabled, let command = note.object as? DashboardClipboardCommand else { return }
+                _ = performGraphClipboardCommand(command, viewSize: geo.size)
+            }
+            // Edit ▸ Arrange (Align, Distribute, Tidy Up) while the graph is showing.
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardGraphArrangeRequested)) { note in
+                guard isWorkEnabled, !isLiveMode,
+                      let command = note.object as? GraphArrangeCommand else { return }
+                applyGraphArrangeCommand(command)
             }
             // View ▸ Zoom In / Zoom Out / Actual Size while the graph is showing.
             .onReceive(NotificationCenter.default.publisher(for: .dashboardGraphZoomRequested)) { note in
@@ -10644,6 +10902,7 @@ private func nodeDragGesture(tileId: UUID) -> some Gesture {
                 } else {
                     dragCompanionStartsByTileId = [:]
                 }
+                wireInsertDragNodeId = dragCompanionStartsByTileId.isEmpty && !graphNodeHasLinks(tileId) ? tileId : nil
             }
 
             let safeZoom = max(0.0001, zoom)
@@ -10673,8 +10932,13 @@ private func nodeDragGesture(tileId: UUID) -> some Gesture {
                 updates[id] = CGPoint(x: companionStart.x + dx, y: companionStart.y + dy)
             }
             interaction.setDragPositions(updates)
+
+            // Light up the wire the node would be inserted into on release.
+            if wireInsertDragNodeId == tileId {
+                interaction.setHoveredLinkId(wireInsertCandidate(nodeId: tileId, dropViewPoint: value.location))
+            }
         }
-        .onEnded { _ in
+        .onEnded { value in
             if isNodeDragging {
                 isNodeDragging = false
             }
@@ -10686,12 +10950,22 @@ private func nodeDragGesture(tileId: UUID) -> some Gesture {
             let moved = finalPositions.contains { id, position in
                 !graphCGPointApproximatelyEqual(persistedNodePosition(for: id), position)
             }
+            let insertLinkId = wireInsertDragNodeId == tileId
+                ? wireInsertCandidate(nodeId: tileId, dropViewPoint: value.location)
+                : nil
+            if wireInsertDragNodeId == tileId {
+                interaction.setHoveredLinkId(nil)
+            }
             if moved {
-                // One undo step per drag.
+                // One undo step per drag, the insert included.
                 finalizePendingGraphEditUndo()
                 let before = snapshotGraphForUndo()
                 setNodePositions(finalPositions)
-                registerGraphUndo(actionName: movedIds.count == 1 ? "Move Node" : "Move Nodes", before: before)
+                if let insertLinkId, insertNode(tileId, intoLink: insertLinkId) {
+                    registerGraphUndo(actionName: "Insert Node", before: before)
+                } else {
+                    registerGraphUndo(actionName: movedIds.count == 1 ? "Move Node" : "Move Nodes", before: before)
+                }
             } else {
                 interaction.clearDragPositions(movedIds)
             }
@@ -10699,7 +10973,64 @@ private func nodeDragGesture(tileId: UUID) -> some Gesture {
             dragStartByTileId[tileId] = nil
             dragGrabOffsetByTileId[tileId] = nil
             dragCompanionStartsByTileId = [:]
+            wireInsertDragNodeId = nil
         }
+}
+
+// MARK: - Insert a node into a wire
+
+private func graphNodeHasLinks(_ nodeId: UUID) -> Bool {
+    (tab.graph?.links ?? []).contains { link in
+        (nodeIdFromPortId(link.fromPortId) ?? link.fromTileId) == nodeId
+            || (nodeIdFromPortId(link.toPortId) ?? link.toTileId) == nodeId
+    }
+}
+
+/// The wire under the pointer (else under the dragged node's centre) that `nodeId` could
+/// sit in: a link from A to B where A may feed the node and the node may feed B.
+private func wireInsertCandidate(nodeId: UUID, dropViewPoint: CGPoint) -> UUID? {
+    let center = nodePosition(for: nodeId)
+    let centerInView = CGPoint(x: center.x * zoom + pan.width, y: center.y * zoom + pan.height)
+    guard let linkId = graphLinkHit(atViewPoint: dropViewPoint) ?? graphLinkHit(atViewPoint: centerInView),
+          let link = tab.graph?.links.first(where: { $0.id == linkId }) else { return nil }
+    let fromId = nodeIdFromPortId(link.fromPortId) ?? link.fromTileId
+    let toId = nodeIdFromPortId(link.toPortId) ?? link.toTileId
+    guard fromId != nodeId, toId != nodeId,
+          linkValidation(fromNodeId: fromId, toReceiverNodeId: nodeId).isAllowed else { return nil }
+    return linkId
+}
+
+/// Replaces link A→B with A→node (keeping A's output, e.g. a condition's branch) and
+/// node→B. Leaves the graph as it was and returns false if node→B isn't allowed. The
+/// caller records the undo step.
+private func insertNode(_ nodeId: UUID, intoLink linkId: UUID) -> Bool {
+    guard let graphBefore = tab.graph,
+          let index = graphBefore.links.firstIndex(where: { $0.id == linkId }) else { return false }
+    let link = graphBefore.links[index]
+    let toId = nodeIdFromPortId(link.toPortId) ?? link.toTileId
+
+    let nodePort = GraphAutomationTraversal.defaultPortId(for: nodeId)
+    tab.graph?.links[index] = GraphLink(
+        fromTileId: link.fromTileId,
+        fromPortId: link.fromPortId,
+        toTileId: nodeId,
+        toPortId: nodePort,
+        kind: link.kind,
+        isEnabled: link.isEnabled,
+        label: link.label
+    )
+    tab.graph?.nodeIdByPortId[nodePort] = nodeId
+
+    // The node's default output (the `current*` port choices are at their defaults here).
+    isLinkingAddedNode = true
+    let linked = addOrReplaceLink(fromNodeId: nodeId, toReceiverNodeId: toId)
+    isLinkingAddedNode = false
+    guard linked else {
+        tab.graph = graphBefore
+        return false
+    }
+    syncAutomationRuntimeActiveTab()
+    return true
 }
 
 // MARK: - Viewport transforms

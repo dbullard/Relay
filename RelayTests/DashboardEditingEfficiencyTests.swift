@@ -1,0 +1,227 @@
+import XCTest
+import CoreGraphics
+@testable import Relay
+
+/// New-tile placement, Edit ▸ Arrange ▸ Align / Match Size, and node spacing.
+final class DashboardEditingEfficiencyTests: XCTestCase {
+
+    private let defaultSize = CGSize(width: 200, height: 100)
+
+    private func tile(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> DashboardTileModel {
+        DashboardTileModel(id: UUID(), kind: .empty, offset: CGSize(width: x, height: y), size: CGSize(width: w, height: h))
+    }
+
+    // MARK: - Placement
+
+    func testNewTileCentersOnTheClickWhenThatSpotIsFree() {
+        let offset = DashboardTilePlacement.freeOffset(
+            centeredOn: CGPoint(x: 500, y: 400),
+            tileSize: defaultSize,
+            existingRects: [],
+            canvasSize: CGSize(width: 2000, height: 1000)
+        )
+        XCTAssertEqual(offset, CGSize(width: 400, height: 350))
+    }
+
+    func testNewTileStaysInsideTheCanvasNearAnEdge() {
+        let offset = DashboardTilePlacement.freeOffset(
+            centeredOn: CGPoint(x: 10, y: 990),
+            tileSize: defaultSize,
+            existingRects: [],
+            canvasSize: CGSize(width: 2000, height: 1000)
+        )
+        XCTAssertEqual(offset, CGSize(width: 0, height: 900))
+    }
+
+    func testNewTileMovesNextToATileAlreadyUnderTheClick() {
+        let occupied = CGRect(x: 400, y: 350, width: 200, height: 100)
+        let offset = DashboardTilePlacement.freeOffset(
+            centeredOn: CGPoint(x: 500, y: 400),
+            tileSize: defaultSize,
+            existingRects: [occupied],
+            canvasSize: CGSize(width: 2000, height: 1000)
+        )
+        let placed = CGRect(origin: CGPoint(x: offset.width, y: offset.height), size: defaultSize)
+        XCTAssertFalse(placed.intersects(occupied))
+        // Right beside it (above, the closest spot in the first ring), not diagonal or far away.
+        XCTAssertEqual(placed.midX, 500)
+        XCTAssertEqual(placed.midY, 400 - defaultSize.height - 20)
+    }
+
+    func testViewportPointConvertsThroughPanAndZoom() {
+        let point = DashboardTilePlacement.canvasPoint(
+            fromViewport: CGPoint(x: 300, y: 200),
+            pan: CGSize(width: 100, height: -50),
+            zoom: 2
+        )
+        XCTAssertEqual(point, CGPoint(x: 100, y: 125))
+    }
+
+    // MARK: - Align
+
+    func testAlignLeftLinesUpOnTheLeftmostEdge() throws {
+        let a = tile(100, 0, 200, 100), b = tile(300, 200, 100, 100)
+        let result = try XCTUnwrap(DashboardTileArrangeOperations.aligned(
+            [a, b], selectedIDs: [a.id, b.id], to: .left, defaultTileSize: defaultSize
+        ))
+        XCTAssertEqual(result.map(\.offset.width), [100, 100])
+        XCTAssertEqual(result.map(\.offset.height), [0, 200], "Align Left doesn't move tiles vertically")
+    }
+
+    func testAlignRightAndBottomUseEachTilesOwnSize() throws {
+        let a = tile(100, 0, 200, 100), b = tile(300, 200, 100, 50)
+        let right = try XCTUnwrap(DashboardTileArrangeOperations.aligned(
+            [a, b], selectedIDs: [a.id, b.id], to: .right, defaultTileSize: defaultSize
+        ))
+        // Bounding box right edge is 400.
+        XCTAssertEqual(right.map(\.offset.width), [200, 300])
+
+        let bottom = try XCTUnwrap(DashboardTileArrangeOperations.aligned(
+            [a, b], selectedIDs: [a.id, b.id], to: .bottom, defaultTileSize: defaultSize
+        ))
+        // Bounding box bottom edge is 250.
+        XCTAssertEqual(bottom.map(\.offset.height), [150, 200])
+    }
+
+    func testAlignCentersUseTheSelectionBounds() throws {
+        let a = tile(0, 0, 200, 100), b = tile(400, 300, 100, 100)
+        let result = try XCTUnwrap(DashboardTileArrangeOperations.aligned(
+            [a, b], selectedIDs: [a.id, b.id], to: .centerHorizontally, defaultTileSize: defaultSize
+        ))
+        // Bounds span 0...500, so the centre line is x = 250.
+        XCTAssertEqual(result.map(\.offset.width), [150, 200])
+    }
+
+    func testAlignLeavesUnselectedAndHiddenTilesAlone() throws {
+        let a = tile(100, 0, 100, 100), b = tile(300, 0, 100, 100), c = tile(50, 0, 100, 100)
+        var hidden = tile(0, 0, 100, 100)
+        hidden.isHidden = true
+        let result = try XCTUnwrap(DashboardTileArrangeOperations.aligned(
+            [a, b, c, hidden], selectedIDs: [a.id, b.id, hidden.id], to: .left, defaultTileSize: defaultSize
+        ))
+        XCTAssertEqual(result.map(\.offset.width), [100, 100, 50, 0])
+    }
+
+    func testAlignNeedsTwoTilesAndReportsNoChange() {
+        let a = tile(100, 0, 100, 100), b = tile(100, 200, 100, 100)
+        XCTAssertNil(DashboardTileArrangeOperations.aligned([a, b], selectedIDs: [a.id], to: .left, defaultTileSize: defaultSize))
+        XCTAssertNil(DashboardTileArrangeOperations.aligned([a, b], selectedIDs: [a.id, b.id], to: .left, defaultTileSize: defaultSize))
+    }
+
+    // MARK: - Match Size
+
+    func testMatchWidthUsesTheWidestAndKeepsHeights() throws {
+        let a = tile(0, 0, 300, 100), b = tile(0, 200, 100, 150)
+        let result = try XCTUnwrap(DashboardTileArrangeOperations.matchedSize(
+            [a, b], selectedIDs: [a.id, b.id], dimension: .width,
+            defaultTileSize: defaultSize, canvasSize: CGSize(width: 2000, height: 1000)
+        ))
+        XCTAssertEqual(result.map(\.size), [CGSize(width: 300, height: 100), CGSize(width: 300, height: 150)])
+    }
+
+    func testMatchBothUsesTheLargestOfEach() throws {
+        let a = tile(0, 0, 300, 100), b = tile(0, 200, 100, 150)
+        let result = try XCTUnwrap(DashboardTileArrangeOperations.matchedSize(
+            [a, b], selectedIDs: [a.id, b.id], dimension: .both,
+            defaultTileSize: defaultSize, canvasSize: CGSize(width: 2000, height: 1000)
+        ))
+        XCTAssertEqual(result.map(\.size), [CGSize(width: 300, height: 150), CGSize(width: 300, height: 150)])
+    }
+
+    func testMatchSizeMovesATileBackInsideTheCanvas() throws {
+        let a = tile(0, 0, 400, 100), b = tile(1800, 0, 100, 100)
+        let result = try XCTUnwrap(DashboardTileArrangeOperations.matchedSize(
+            [a, b], selectedIDs: [a.id, b.id], dimension: .width,
+            defaultTileSize: defaultSize, canvasSize: CGSize(width: 2000, height: 1000)
+        ))
+        XCTAssertEqual(result[1].offset.width, 1600)
+        XCTAssertEqual(result[1].size?.width, 400)
+    }
+
+    // MARK: - Even spacing (nodes)
+
+    func testEvenSpacingKeepsTheEndsAndEqualisesGaps() {
+        let rects: [String: CGRect] = [
+            "a": CGRect(x: 0, y: 0, width: 100, height: 50),
+            "b": CGRect(x: 120, y: 0, width: 100, height: 50),
+            "c": CGRect(x: 500, y: 0, width: 100, height: 50)
+        ]
+        let moved = RectArrangement.evenlySpaced(rects, axis: .horizontal)
+        // Span 0...600 holding 300 of width leaves two 150 gaps.
+        XCTAssertEqual(moved.keys.sorted(), ["b"])
+        XCTAssertEqual(moved["b"]?.minX, 250)
+    }
+
+    func testEvenSpacingGrowsWhenTheGapWouldBeTooSmall() {
+        let rects: [String: CGRect] = [
+            "a": CGRect(x: 0, y: 0, width: 100, height: 50),
+            "b": CGRect(x: 0, y: 40, width: 100, height: 50)
+        ]
+        let moved = RectArrangement.evenlySpaced(rects, axis: .vertical, minimumGap: 40)
+        XCTAssertEqual(moved["b"]?.minY, 90)
+        XCTAssertNil(moved["a"])
+    }
+
+    // MARK: - Tidy Up
+
+    func testTidyUpPutsLinkedNodesInColumnsByDepth() {
+        let size = CGSize(width: 100, height: 50)
+        let sizes: [String: CGSize] = ["trigger": size, "condition": size, "action": size]
+        let centers = GraphTidyLayout.layout(
+            sizes: sizes,
+            currentCenters: ["trigger": CGPoint(x: 900, y: 0), "condition": CGPoint(x: 0, y: 500), "action": CGPoint(x: 300, y: 200)],
+            links: [(from: "trigger", to: "condition"), (from: "condition", to: "action")],
+            origin: .zero
+        )
+        XCTAssertEqual(centers["trigger"], CGPoint(x: 50, y: 25))
+        XCTAssertEqual(centers["condition"], CGPoint(x: 250, y: 25))
+        XCTAssertEqual(centers["action"], CGPoint(x: 450, y: 25))
+    }
+
+    func testTidyUpUsesTheLongestPathAndKeepsOrderInAColumn() {
+        let size = CGSize(width: 100, height: 50)
+        let sizes: [String: CGSize] = ["a": size, "b": size, "c": size, "d": size]
+        // a feeds b and d; b feeds d, so d is two columns right of a. c (below b) also hangs off a.
+        let centers = GraphTidyLayout.layout(
+            sizes: sizes,
+            currentCenters: ["a": .zero, "b": CGPoint(x: 0, y: 100), "c": CGPoint(x: 0, y: 300), "d": .zero],
+            links: [(from: "a", to: "b"), (from: "a", to: "c"), (from: "b", to: "d"), (from: "a", to: "d")],
+            origin: .zero
+        )
+        XCTAssertEqual(centers["d"]?.x, 450)
+        XCTAssertEqual(centers["b"]?.y, 25, "b was above c, so it stays above")
+        XCTAssertEqual(centers["c"]?.y, 115)
+    }
+
+    func testTidyUpSurvivesALoopAndGridsUnlinkedNodesBelow() {
+        let size = CGSize(width: 100, height: 50)
+        let sizes: [String: CGSize] = ["a": size, "b": size, "loose": size]
+        let centers = GraphTidyLayout.layout(
+            sizes: sizes,
+            currentCenters: [:],
+            links: [(from: "a", to: "b"), (from: "b", to: "a")],
+            origin: CGPoint(x: 10, y: 10)
+        )
+        XCTAssertEqual(centers.count, 3)
+        XCTAssertNotNil(centers["a"])
+        XCTAssertNotNil(centers["b"])
+        // Below the linked block (which ends at y = 10 + 50 + 40 + 50 at most).
+        XCTAssertGreaterThan(centers["loose"]!.y, 60)
+        XCTAssertEqual(centers["loose"]?.x, 60)
+    }
+
+    // MARK: - Paste placement
+
+    func testPasteSteppsOffTheOriginalsWhileTheSpotIsTaken() {
+        let rects = [CGRect(x: 100, y: 100, width: 50, height: 50)]
+        let taken: Set<DashboardClipboard.CGPointKey> = [.init(CGPoint(x: 100, y: 100)), .init(CGPoint(x: 130, y: 130))]
+        let delta = DashboardClipboard.pasteDelta(for: rects, existingOrigins: taken, anchor: nil, step: 30)
+        XCTAssertEqual(delta, CGSize(width: 60, height: 60))
+    }
+
+    func testPasteCentresTheGroupOnThePointer() {
+        let rects = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 200, y: 0, width: 100, height: 100)]
+        let delta = DashboardClipboard.pasteDelta(for: rects, existingOrigins: [], anchor: CGPoint(x: 500, y: 500), step: 30)
+        XCTAssertEqual(delta, CGSize(width: 350, height: 450))
+    }
+}

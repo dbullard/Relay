@@ -46,6 +46,9 @@ struct DashboardKeyboardShortcutsView: View {
         SectionModel(
             title: "Editing",
             items: [
+                ("Cmd + Shift + N", "Add Tile or Node", "At the pointer when it's over the canvas"),
+                ("Cmd + C", "Copy Selected Tiles or Nodes", "Mac only"),
+                ("Cmd + V", "Paste Tiles or Nodes", "Mac only; works across tabs and dashboards"),
                 ("Cmd + D", "Duplicate Selected Tile or Node", nil),
                 ("Cmd + G", "Group Selected Tiles", nil),
                 ("Delete", "Delete Selected Tiles or Nodes", "Edit Mode only"),
