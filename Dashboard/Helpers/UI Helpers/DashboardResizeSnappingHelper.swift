@@ -81,6 +81,11 @@ enum DashboardResizeSnappingHelper {
 
             let left = tileOffset.width
             let top = tileOffset.height
+            // Left/top handles move the tile's offset live during the drag, so the
+            // current offset has already absorbed part of `dx`/`dy`. Measure their
+            // proposed edge from where it was when the drag started.
+            let startLeft = (dragStartRight ?? (left + baseSize.width)) - baseSize.width
+            let startTop = (dragStartBottom ?? (top + baseSize.height)) - baseSize.height
 
             // Right-edge snapping for handles that move the right edge.
             if orientation == .horizontal || orientation == .diagonal || orientation == .diagonalTopRight {
@@ -136,7 +141,7 @@ enum DashboardResizeSnappingHelper {
 
             // Left-edge snapping for handles that move the left edge.
             if orientation == .horizontalLeft || orientation == .diagonalTopLeft || orientation == .diagonalBottomLeft {
-                let proposedLeft = left + dx
+                let proposedLeft = startLeft + dx
                 var bestLeft = proposedLeft
                 var bestDX = snapThreshold
 
@@ -240,7 +245,7 @@ enum DashboardResizeSnappingHelper {
             }
             // Top-edge snapping
             else if orientation == .verticalTop || orientation == .diagonalTopRight || orientation == .diagonalTopLeft {
-                let proposedTop = top + dy
+                let proposedTop = startTop + dy
                 var bestTop = proposedTop
                 var bestDY = snapThreshold
 
@@ -310,6 +315,20 @@ enum DashboardResizeSnappingHelper {
             }
         }
 
+        // Right/bottom handles stop at the canvas edge, like left/top do below.
+        // Never cap below the starting size, so grabbing a tile that already
+        // overhangs the canvas doesn't snap it smaller.
+        if canvasSize.width > 0,
+           orientation == .horizontal || orientation == .diagonal || orientation == .diagonalTopRight {
+            let maxWidth = max(canvasSize.width - tileOffset.width, baseSize.width, minWidth)
+            newWidth = min(newWidth, maxWidth)
+        }
+        if canvasSize.height > 0,
+           orientation == .vertical || orientation == .diagonal || orientation == .diagonalBottomLeft {
+            let maxHeight = max(canvasSize.height - tileOffset.height, baseSize.height, minHeight)
+            newHeight = min(newHeight, maxHeight)
+        }
+
         var result = ResizeResult(size: CGSize(width: newWidth, height: newHeight), newOffsetX: nil, newOffsetY: nil, activeGuides: activeGuides)
 
         // Offset adjustments for top-edge resizing (keep bottom anchored).
@@ -318,8 +337,14 @@ enum DashboardResizeSnappingHelper {
             let unclampedTop = bottom - newHeight
 
             if canvasSize.height > 0 {
+                // Stopping at the canvas top must also stop the growth, or the
+                // bottom edge (which this handle anchors) would move instead.
+                if unclampedTop < 0 {
+                    newHeight = max(minHeight, bottom)
+                    result.size.height = newHeight
+                }
                 let maxTop = max(0, canvasSize.height - newHeight)
-                let clampedTop = min(max(unclampedTop, 0), maxTop)
+                let clampedTop = min(max(bottom - newHeight, 0), maxTop)
                 result.newOffsetY = clampedTop
             } else {
                 result.newOffsetY = unclampedTop
@@ -332,8 +357,14 @@ enum DashboardResizeSnappingHelper {
             let unclampedLeft = right - newWidth
 
             if canvasSize.width > 0 {
+                // Stopping at the canvas left must also stop the growth, or the
+                // right edge (which this handle anchors) would move instead.
+                if unclampedLeft < 0 {
+                    newWidth = max(minWidth, right)
+                    result.size.width = newWidth
+                }
                 let maxLeft = max(0, canvasSize.width - newWidth)
-                let clampedLeft = min(max(unclampedLeft, 0), maxLeft)
+                let clampedLeft = min(max(right - newWidth, 0), maxLeft)
                 result.newOffsetX = clampedLeft
             } else {
                 result.newOffsetX = unclampedLeft

@@ -31,6 +31,13 @@ struct DashboardTileResizeHandlesLayer: View {
         isSelected && !isLiveMode
     }
 
+    /// Handles only take clicks where they're drawn: on the selected tile. An
+    /// unselected tile's edges otherwise showed a resize cursor and resized it
+    /// with no handles visible, and swallowed the click that would select it.
+    private var canResize: Bool {
+        showsIndicator && !draggingDisabled
+    }
+
     @State private var dragState = ResizeHandleDragState()
 
     var body: some View {
@@ -60,7 +67,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
-                isEnabled: !draggingDisabled,
+                isEnabled: canResize,
                 dragState: dragState,
                 hitTestTileSize: size
             )
@@ -82,7 +89,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
-                isEnabled: !draggingDisabled,
+                isEnabled: canResize,
                 dragState: dragState,
                 hitTestTileSize: size
             )
@@ -104,7 +111,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
-                isEnabled: !draggingDisabled,
+                isEnabled: canResize,
                 dragState: dragState,
                 hitTestTileSize: size
             )
@@ -126,7 +133,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
-                isEnabled: !draggingDisabled,
+                isEnabled: canResize,
                 dragState: dragState,
                 hitTestTileSize: size
             )
@@ -148,7 +155,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
-                isEnabled: !draggingDisabled,
+                isEnabled: canResize,
                 dragState: dragState,
                 hitTestTileSize: size
             )
@@ -170,7 +177,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
-                isEnabled: !draggingDisabled,
+                isEnabled: canResize,
                 dragState: dragState,
                 hitTestTileSize: size
             )
@@ -192,7 +199,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
-                isEnabled: !draggingDisabled,
+                isEnabled: canResize,
                 dragState: dragState,
                 hitTestTileSize: size
             )
@@ -214,7 +221,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
-                isEnabled: !draggingDisabled,
+                isEnabled: canResize,
                 dragState: dragState,
                 hitTestTileSize: size
             )
@@ -244,7 +251,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 DashboardResizeInteractionSurface(
                     size: size,
                     halo: halo,
-                    isEnabled: !draggingDisabled,
+                    isEnabled: canResize,
                     allowedOrientations: isGroupResizeMode ? [.vertical, .verticalTop] : nil,
                     controllers: [
                         .diagonal: bottomRightHandle.controller,
@@ -257,7 +264,7 @@ struct DashboardTileResizeHandlesLayer: View {
                         .verticalTop: topEdgeHandle.controller
                     ]
                 )
-                .allowsHitTesting(!draggingDisabled)
+                .allowsHitTesting(canResize)
                 #endif
             }
             .frame(width: size.width + halo * 2, height: size.height + halo * 2)
