@@ -56,6 +56,41 @@ final class DashboardResizeEdgeAnchorTests: XCTestCase {
         XCTAssertEqual(result.size.height, 130, accuracy: 0.001)
     }
 
+    func testRightHandleStopsAtCanvasEdge() {
+        // Tile spans x 700...900 on a 1000-wide canvas.
+        let result = resize(.horizontal, startOffset: CGSize(width: 700, height: 300), drag: CGPoint(x: 250, y: 0))
+        XCTAssertNil(result.newOffsetX)
+        XCTAssertEqual(result.size.width, 300, accuracy: 0.001)
+    }
+
+    func testBottomHandleStopsAtCanvasEdge() {
+        // Tile spans y 650...750 on an 800-tall canvas.
+        let result = resize(.vertical, startOffset: CGSize(width: 300, height: 650), drag: CGPoint(x: 0, y: 200))
+        XCTAssertNil(result.newOffsetY)
+        XCTAssertEqual(result.size.height, 150, accuracy: 0.001)
+    }
+
+    func testBottomRightCornerStopsAtBothCanvasEdges() {
+        let result = resize(.diagonal, startOffset: CGSize(width: 700, height: 650), drag: CGPoint(x: 400, y: 400))
+        XCTAssertEqual(result.size.width, 300, accuracy: 0.001)
+        XCTAssertEqual(result.size.height, 150, accuracy: 0.001)
+    }
+
+    func testTopRightAndBottomLeftCornersStopAtTheirCanvasEdges() {
+        let topRight = resize(.diagonalTopRight, startOffset: CGSize(width: 700, height: 300), drag: CGPoint(x: 400, y: 0))
+        XCTAssertEqual(topRight.size.width, 300, accuracy: 0.001)
+
+        let bottomLeft = resize(.diagonalBottomLeft, startOffset: CGSize(width: 300, height: 650), drag: CGPoint(x: 0, y: 400))
+        XCTAssertEqual(bottomLeft.size.height, 150, accuracy: 0.001)
+    }
+
+    func testTileAlreadyPastCanvasEdgeIsNotShrunkByGrabbingHandle() {
+        // Tile spans x 900...1100, already overhanging a 1000-wide canvas. Grabbing the
+        // right handle without moving must not snap it back to the canvas edge.
+        let result = resize(.horizontal, startOffset: CGSize(width: 900, height: 300), drag: .zero)
+        XCTAssertEqual(result.size.width, 200, accuracy: 0.001)
+    }
+
     func testLeftHandleShiftSnapMeasuresFromStartingEdge() {
         // Left edge starts at 400, so a -50 drag proposes 350, right by the guide.
         // The tile has already moved live to 360 during the drag; that must not

@@ -315,6 +315,20 @@ enum DashboardResizeSnappingHelper {
             }
         }
 
+        // Right/bottom handles stop at the canvas edge, like left/top do below.
+        // Never cap below the starting size, so grabbing a tile that already
+        // overhangs the canvas doesn't snap it smaller.
+        if canvasSize.width > 0,
+           orientation == .horizontal || orientation == .diagonal || orientation == .diagonalTopRight {
+            let maxWidth = max(canvasSize.width - tileOffset.width, baseSize.width, minWidth)
+            newWidth = min(newWidth, maxWidth)
+        }
+        if canvasSize.height > 0,
+           orientation == .vertical || orientation == .diagonal || orientation == .diagonalBottomLeft {
+            let maxHeight = max(canvasSize.height - tileOffset.height, baseSize.height, minHeight)
+            newHeight = min(newHeight, maxHeight)
+        }
+
         var result = ResizeResult(size: CGSize(width: newWidth, height: newHeight), newOffsetX: nil, newOffsetY: nil, activeGuides: activeGuides)
 
         // Offset adjustments for top-edge resizing (keep bottom anchored).
