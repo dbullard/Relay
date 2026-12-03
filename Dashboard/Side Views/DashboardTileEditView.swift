@@ -101,7 +101,7 @@ struct DashboardTileEditView: View {
     /// When present, we can warn if a module's fixed Height exceeds the tile height.
     let tileHeightPoints: CGFloat?
     let isMultiTileEdit: Bool
-    /// The edited tile's name, shown in the header.
+    /// The edited tile's display name (`TileEditorCopy.displayName`), shown in the header.
     let tileName: String
     /// How many tiles the inspector is editing; more than one shows "3 Tiles" in the header.
     let selectedTileCount: Int
@@ -244,6 +244,9 @@ struct DashboardTileEditView: View {
     @FocusState private var tileSizeFieldFocus: TileSizeField?
     
     @State private var selectedInspectorTab: InspectorTab = .modules
+    /// Width of the Formatting tab's label column: the widest row label, so every
+    /// slider, menu and swatch starts at the same x (see `formattingRowLabel`).
+    @State private var formattingLabelWidth: CGFloat = 0
 
     @State private var showsTitle: Bool = true
     @State var shureChannelDescriptors: [ShureChannelDescriptor] = []
@@ -1743,6 +1746,10 @@ extension DashboardTileEditView {
 
             // Scrollable content below; footer is pinned on iOS.
         }
+        .onPreferenceChange(FormattingLabelWidthKey.self) { width in
+            // Only grow: the Modules tab has no row labels and reports 0.
+            if width > formattingLabelWidth { formattingLabelWidth = width }
+        }
     }
 
     var observedEditorContent: some View {
@@ -2591,7 +2598,7 @@ extension DashboardTileEditView {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        Text("Background Color")
+                        formattingRowLabel("Background Color")
                         ColorPicker("Background color", selection: $backgroundColor, supportsOpacity: false)
                             .labelsHidden()
                             .disabled(useGradientBackground)
@@ -2610,14 +2617,18 @@ extension DashboardTileEditView {
                 .help(useGradientBackground ? Self.backgroundColorDisabledReason : "Set the tile background color.")
 #endif
 
-                Toggle("Use gradient background", isOn: $useGradientBackground)
+                HStack {
+                    formattingRowLabel("Gradient")
+                    Toggle("Gradient background", isOn: $useGradientBackground)
+                        .labelsHidden()
+                }
 #if os(macOS)
                     .help("Replace the flat background with a top-to-bottom gradient.")
 #endif
 
                 if useGradientBackground {
                     HStack {
-                        Text("Gradient Top")
+                        formattingRowLabel("Gradient Top")
                         ColorPicker("Gradient top color", selection: $gradientStartColor, supportsOpacity: true)
                             .labelsHidden()
                     }
@@ -2626,7 +2637,7 @@ extension DashboardTileEditView {
 #endif
 
                     HStack {
-                        Text("Gradient Bottom")
+                        formattingRowLabel("Gradient Bottom")
                         ColorPicker("Gradient bottom color", selection: $gradientEndColor, supportsOpacity: true)
                             .labelsHidden()
                     }
@@ -2636,7 +2647,7 @@ extension DashboardTileEditView {
                 }
 
                 HStack {
-                    Text("Opacity")
+                    formattingRowLabel("Opacity")
 
                     Slider(value: $backgroundOpacity, in: 0.2...1.0, onEditingChanged: handleContinuousEditChanged)
 
@@ -2684,7 +2695,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    Text("Corner Radius")
+                    formattingRowLabel("Corner Radius")
                     Slider(value: $cornerRadius, in: 0...40, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
                         DeferredNumberField(
@@ -2721,7 +2732,11 @@ extension DashboardTileEditView {
                 .help("Adjust how rounded the tile corners are.")
 #endif
 
-                Toggle("Show tile name", isOn: $showsTitle)
+                HStack {
+                    formattingRowLabel("Show Tile Name")
+                    Toggle("Show tile name", isOn: $showsTitle)
+                        .labelsHidden()
+                }
                     .onChange(of: showsTitle, initial: false) { _, _ in
                         hasEditedShowsTitle = true
                         onSaveShowsTitle(showsTitle)
@@ -2867,7 +2882,7 @@ extension DashboardTileEditView {
         )) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Module Padding")
+                    formattingRowLabel("Module Padding")
                     Slider(value: $tileContentPadding, in: 0...50, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
                         DeferredNumberField(
@@ -2900,13 +2915,15 @@ extension DashboardTileEditView {
                 .help("Adjust the margin between the tile border and its modules.")
 #endif
 
-                VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    formattingRowLabel("Module Layout")
                     Picker("Module Layout", selection: $moduleLayout) {
                         ForEach(TileModuleLayout.allCases) { layout in
                             Text(layout.label).tag(layout)
                         }
                     }
                     .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
 #if os(macOS)
                 .help("Choose how modules stack inside the tile.")
@@ -2930,7 +2947,7 @@ extension DashboardTileEditView {
     private var textFormattingControls: some View {
         VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Font Size")
+                    formattingRowLabel("Font Size")
                     Slider(value: $textFontSize, in: 12...120, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
                         DeferredNumberField(
@@ -2968,7 +2985,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    Text("Font Weight")
+                    formattingRowLabel("Font Weight")
                     Picker("Font weight", selection: $textFontWeight) {
                         ForEach(PersonFontWeight.allCases) { weight in
                             Text(weight.label).tag(weight)
@@ -2982,7 +2999,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    Text("Text Color")
+                    formattingRowLabel("Text Color")
                     ColorPicker("Text color", selection: $textColor, supportsOpacity: true)
                         .labelsHidden()
                 }
@@ -2991,7 +3008,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    Text("Capitalization")
+                    formattingRowLabel("Capitalization")
                     Picker("Capitalization", selection: $textCapitalization) {
                         ForEach(TextCapitalizationStyle.allCases) { style in
                             Text(style.label).tag(style)
@@ -3005,7 +3022,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    Text("Alignment")
+                    formattingRowLabel("Alignment")
                     Picker("Alignment", selection: $textJustification) {
                         ForEach(TextJustificationStyle.allCases) { style in
                             DashboardSymbolImage(style.systemImageName)
@@ -3021,7 +3038,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    Text("Vertical Align")
+                    formattingRowLabel("Vertical Align")
                     Picker("Vertical alignment", selection: $textVerticalAlignment) {
                         ForEach(TextVerticalAlignmentStyle.allCases) { style in
                             DashboardSymbolImage(style.inspectorSymbolName)
@@ -3074,6 +3091,21 @@ extension DashboardTileEditView {
             hasEditedTextFormatting = true
             pushTextFormattingLive()
         }
+    }
+
+    /// A Formatting row's label, in a column as wide as the widest label so the
+    /// controls after it line up. Labels report their natural width up to
+    /// `editorContent`, which stores the largest in `formattingLabelWidth`.
+    private func formattingRowLabel(_ text: String) -> some View {
+        Text(text)
+            .lineLimit(1)
+            .fixedSize()
+            .background(
+                GeometryReader { geometry in
+                    Color.clear.preference(key: FormattingLabelWidthKey.self, value: geometry.size.width)
+                }
+            )
+            .frame(width: formattingLabelWidth > 0 ? formattingLabelWidth : nil, alignment: .leading)
     }
 
     private func sectionHeader(
@@ -3735,6 +3767,15 @@ extension TextVerticalAlignmentStyle {
 }
 
 // MARK: - Inspector Tabs
+
+/// The widest Formatting row label (see `formattingRowLabel`).
+private struct FormattingLabelWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
 
 private enum InspectorTab: String, CaseIterable, Identifiable {
     case modules

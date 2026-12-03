@@ -2181,7 +2181,7 @@ private struct RichTextToolbar: View {
                     .menuStyle(.borderlessButton)
                     .buttonStyle(.plain)
                     .contentShape(Rectangle())
-                    .frame(width: 150)
+                    .frame(minWidth: 96, maxWidth: 150)
                 )
             }
 
@@ -2214,6 +2214,9 @@ private struct RichTextToolbar: View {
                     .padding(.leading, 8)
             }
 
+            // These rows shrink to fit (minWidth, not a fixed width): two fixed 150pt
+            // steppers were wider than the inspector's content area and pushed the
+            // whole panel sideways whenever a Text module was selected.
             sectionLabel("Spacing")
 
             HStack(spacing: 6) {
@@ -2227,7 +2230,7 @@ private struct RichTextToolbar: View {
                                 }
                             }
                     }
-                    .frame(width: 150)
+                    .frame(minWidth: 96, maxWidth: 150)
                 )
 
                 controlIcon("textformat.size.larger")
@@ -2240,7 +2243,7 @@ private struct RichTextToolbar: View {
                                 }
                             }
                     }
-                    .frame(width: 150)
+                    .frame(minWidth: 96, maxWidth: 150)
                 )
             }
         }

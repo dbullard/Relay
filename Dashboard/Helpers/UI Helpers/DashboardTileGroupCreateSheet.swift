@@ -24,8 +24,7 @@ struct TileGroupCreateSheet: View {
     }
 
     private func tileDisplayName(for tile: DashboardTileModel, index: Int) -> String {
-        let trimmed = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Tile \(index + 1)" : trimmed
+        TileEditorCopy.displayName(tileName: tile.name, index: index)
     }
 
     private func toggleTileSelection(_ id: UUID) {
