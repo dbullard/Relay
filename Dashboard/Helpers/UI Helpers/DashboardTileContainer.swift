@@ -348,6 +348,20 @@ struct DashboardTileContainer: View {
         isGroupResizeActive = false
     }
 
+    /// Drops a move drag the tile can't make right now. During a resize the same
+    /// mouse drag reaches the move gesture too (macOS sends it to both), and the
+    /// resize owns the session: its group followers and height delta live there
+    /// until `commitGroupResizeIfNeeded` applies them on mouse-up. Resetting it
+    /// here wiped them a few events in, so the other selected tiles never resized.
+    private func cancelMoveDrag() {
+        didBeginDrag = false
+        lastDragTranslation = .zero
+        if !isTileResizeActive && !isGroupResizeActive {
+            interactionSession.reset()
+        }
+        actions.draggingTilesChanged(false)
+    }
+
     /// Applies the session's accumulated group-resize deltas to every
     /// follower tile's stored model exactly once, then resets the session.
     /// Called from `onResizeEnded`.
@@ -912,10 +926,7 @@ struct DashboardTileContainer: View {
             }
                 .onChanged { value in
                     guard !isLiveMode, !draggingDisabled, !isPCORundownColumnResizeActive, !isTileResizeActive else {
-                        didBeginDrag = false
-                        lastDragTranslation = .zero
-                        interactionSession.reset()
-                        actions.draggingTilesChanged(false)
+                        cancelMoveDrag()
                         return
                     }
                     guard !isInResizeHandleHitArea(value.startLocation, size: size) else { return }
@@ -1008,10 +1019,7 @@ struct DashboardTileContainer: View {
                 }
                 .onEnded { value in
                     guard !isLiveMode, !draggingDisabled, !isPCORundownColumnResizeActive, !isTileResizeActive else {
-                        didBeginDrag = false
-                        lastDragTranslation = .zero
-                        interactionSession.reset()
-                        actions.draggingTilesChanged(false)
+                        cancelMoveDrag()
                         return
                     }
                     guard !isInResizeHandleHitArea(value.startLocation, size: size) else {
