@@ -153,6 +153,62 @@ struct TextModuleModel: Identifiable, Equatable, Codable {
     }
 }
 
+// MARK: - Typing buffer
+
+/// Holds a Text module editor's typing until a pause, then writes it to the document once.
+///
+/// Writing the whole attributed text into the document on every keystroke re-ran the
+/// dashboard view, the canvas and the edited tile each time. The editor keeps the text
+/// while typing; the document gets it `delay` after typing pauses, and at least every
+/// `maximumDelay` during steady typing. Pending text is written early when editing ends,
+/// when the editor closes, and (through `flushAll()`) before a save, a sync push or a
+/// document switch.
+@MainActor
+final class TextModuleTypingBuffer {
+    static let defaultDelay: TimeInterval = 0.3
+    static let defaultMaximumDelay: TimeInterval = 1.0
+
+    private static let live = NSHashTable<TextModuleTypingBuffer>.weakObjects()
+
+    private let work: CoalescedMainActorWork
+
+    init(delay: TimeInterval = defaultDelay, maximumDelay: TimeInterval = defaultMaximumDelay) {
+        work = CoalescedMainActorWork(delay: delay, maximumDelay: maximumDelay)
+        Self.live.add(self)
+    }
+
+    /// Typing that hasn't reached the document yet. While true, the editor must not
+    /// replace its text with the document's (older) copy.
+    var hasPendingChanges: Bool { work.hasPendingWork }
+
+    /// Records an edit. `commit` writes the editor's current text to the document; only
+    /// the latest one runs.
+    func noteChange(commit: @escaping () -> Void) {
+        work.schedule(commit)
+    }
+
+    /// Writes pending typing now.
+    func flush() {
+        work.flush()
+    }
+
+    /// Drops pending typing, for callers about to write the full text themselves.
+    func cancel() {
+        work.cancel()
+    }
+
+    /// Writes every open editor's pending typing. Returns true if any was written.
+    @discardableResult
+    static func flushAll() -> Bool {
+        var didFlush = false
+        for buffer in live.allObjects where buffer.hasPendingChanges {
+            buffer.flush()
+            didFlush = true
+        }
+        return didFlush
+    }
+}
+
 // MARK: - Tile Rendering
 
 /// A reusable view that renders a `TextModuleModel`.
@@ -1662,7 +1718,11 @@ private struct RichTextEditor: NSViewRepresentable {
                 controller?.interpolationCandidateProvider?(query) ?? []
             }
         }
-        if context.coordinator.isEditing || context.coordinator.isSynchronizingFromSwiftUI { return }
+        // Commits go through the newest binding, not the one from when the editor was made.
+        context.coordinator.attributedText = $attributedText
+        if context.coordinator.isEditing
+            || context.coordinator.isSynchronizingFromSwiftUI
+            || context.coordinator.typingBuffer.hasPendingChanges { return }
         let incoming = applyingDefaultTypingAttributesIfMissing(to: NSAttributedString(attributedText))
         if tv.attributedString() != incoming {
             context.coordinator.isSynchronizingFromSwiftUI = true
@@ -1676,16 +1736,24 @@ private struct RichTextEditor: NSViewRepresentable {
         }
     }
 
+    static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        // Closing the inspector or switching tiles mid-pause: write the typing once this
+        // update finishes. The binding finds its tile by ID, so it still lands correctly.
+        guard coordinator.typingBuffer.hasPendingChanges else { return }
+        DispatchQueue.main.async { coordinator.typingBuffer.flush() }
+    }
+
     final class Coordinator: NSObject, NSTextViewDelegate {
-        @Binding var attributedText: AttributedString
+        var attributedText: Binding<AttributedString>
         let controller: RichTextEditorController
+        let typingBuffer = TextModuleTypingBuffer()
         var isEditing = false
         var isSynchronizingFromSwiftUI = false
         var shouldTriggerVariableCompletionAfterChange = false
         var shouldSuppressNextVariableCompletionRefresh = false
 
         init(attributedText: Binding<AttributedString>, controller: RichTextEditorController) {
-            self._attributedText = attributedText
+            self.attributedText = attributedText
             self.controller = controller
         }
 
@@ -1693,7 +1761,10 @@ private struct RichTextEditor: NSViewRepresentable {
             guard let tv = notification.object as? NSTextView else { return }
             guard !isSynchronizingFromSwiftUI else { return }
             isEditing = true
-            attributedText = AttributedString(tv.attributedString())
+            // Holds `tv` strongly so a commit queued as the editor closes still reads it.
+            typingBuffer.noteChange { [weak self] in
+                self?.attributedText.wrappedValue = AttributedString(tv.attributedString())
+            }
             controller.refreshSelectionState(allowVariableCompletion: false)
             controller.syncVariableCompletionContext()
             if shouldSuppressNextVariableCompletionRefresh {
@@ -1708,6 +1779,10 @@ private struct RichTextEditor: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in
                 self?.isEditing = false
             }
+        }
+
+        func textDidEndEditing(_ notification: Notification) {
+            typingBuffer.flush()
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {

@@ -5945,6 +5945,11 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
     /// Runs any queued derived-state work now, so sync revisions are current before a
     /// save or a document switch.
     private func flushTabsDerivedStateUpdate() {
+        // Text module typing waits for a pause before reaching `tabs`; write it first.
+        // `onChange(of: tabs)` won't run until the next update, so queue its pass here.
+        if TextModuleTypingBuffer.flushAll() {
+            scheduleTabsDerivedStateUpdate()
+        }
         tabsDerivedStateWork.flush()
     }
 
