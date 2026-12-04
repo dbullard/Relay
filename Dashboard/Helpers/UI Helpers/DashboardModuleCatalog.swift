@@ -46,7 +46,7 @@ struct DashboardModuleCatalogItem: Identifiable {
     let systemImage: String
     let category: DashboardModuleCategory
     let kind: DashboardModuleKind
-    let isBeta: Bool
+    let isPreview: Bool
     var capacityMessage: String?   // non-nil → item is at capacity
 
     var isAtCapacity: Bool { capacityMessage != nil }
@@ -58,7 +58,7 @@ struct DashboardModuleCatalogItem: Identifiable {
             systemImage: String,
             category: DashboardModuleCategory,
             kind: DashboardModuleKind,
-            isBeta: Bool = false
+            isPreview: Bool = false
         ) {
             self.id = id
             self.title = title
@@ -66,7 +66,7 @@ struct DashboardModuleCatalogItem: Identifiable {
             self.systemImage = systemImage
             self.category = category
             self.kind = kind
-            self.isBeta = isBeta
+            self.isPreview = isPreview
             self.capacityMessage = nil
         }
 }
@@ -105,35 +105,35 @@ enum DashboardModuleCatalog {
         defaultText.font = .system(size: 16)
 
         var items: [DashboardModuleCatalogItem] = [
-            .init(id: "pcoRundown", title: "PCO Rundown", subtitle: "Service rundown, summary, and Live view", systemImage: "list.bullet.rectangle.portrait", category: .peoplePlanning, kind: .pcoRundown, isBeta: false),
-            .init(id: "pcoTeamAssignments", title: "PCO Team Assignments", subtitle: "Assigned positions with avatars and wireless picks", systemImage: "person.2.crop.square.stack", category: .peoplePlanning, kind: .pcoTeamAssignments, isBeta: false),
-            .init(id: "rosterTeamAssignments", title: "Roster Team Assignments", subtitle: "People-roster positions with avatars and equipment picks", systemImage: "person.2.crop.square.stack.fill", category: .peoplePlanning, kind: .rosterTeamAssignments, isBeta: false),
-            .init(id: "person", title: "Person", subtitle: "Team member tile with role and badge", systemImage: "person.crop.square", category: .peoplePlanning, kind: .person(basePerson), isBeta: false),
+            .init(id: "pcoRundown", title: "PCO Rundown", subtitle: "Service rundown, summary, and Live view", systemImage: "list.bullet.rectangle.portrait", category: .peoplePlanning, kind: .pcoRundown, isPreview: false),
+            .init(id: "pcoTeamAssignments", title: "PCO Team Assignments", subtitle: "Assigned positions with avatars and wireless picks", systemImage: "person.2.crop.square.stack", category: .peoplePlanning, kind: .pcoTeamAssignments, isPreview: false),
+            .init(id: "rosterTeamAssignments", title: "Roster Team Assignments", subtitle: "People-roster positions with avatars and equipment picks", systemImage: "person.2.crop.square.stack.fill", category: .peoplePlanning, kind: .rosterTeamAssignments, isPreview: false),
+            .init(id: "person", title: "Person", subtitle: "Team member tile with role and badge", systemImage: "person.crop.square", category: .peoplePlanning, kind: .person(basePerson), isPreview: false),
 
-            .init(id: "shure", title: "Shure", subtitle: "Wireless mics + IEMs", systemImage: "dot.radiowaves.left.and.right", category: .wireless, kind: .shureWireless, isBeta: false),
-            .init(id: "sennheiser", title: "Sennheiser", subtitle: "Wireless mics + IEMs", systemImage: "dot.radiowaves.left.and.right", category: .wireless, kind: .sennheiserWireless, isBeta: true),
+            .init(id: "shure", title: "Shure", subtitle: "Wireless mics + IEMs", systemImage: "dot.radiowaves.left.and.right", category: .wireless, kind: .shureWireless, isPreview: false),
+            .init(id: "sennheiser", title: "Sennheiser", subtitle: "Wireless mics + IEMs", systemImage: "dot.radiowaves.left.and.right", category: .wireless, kind: .sennheiserWireless, isPreview: true),
 
-            .init(id: "propresenter", title: "ProPresenter", subtitle: "Current slide + presentation status", systemImage: "play.rectangle.on.rectangle", category: .videoPlayback, kind: .proPresenter, isBeta: false),
+            .init(id: "propresenter", title: "ProPresenter", subtitle: "Current slide + presentation status", systemImage: "play.rectangle.on.rectangle", category: .videoPlayback, kind: .proPresenter, isPreview: false),
 
-            .init(id: "text", title: "Text", subtitle: "Custom note or label", systemImage: "text.alignleft", category: .utility, kind: .text(TextModuleModel(header: nil, content: defaultText)), isBeta: false),
-            .init(id: "image", title: "Image", subtitle: "Custom logo or image, imported and downsized", systemImage: "photo", category: .utility, kind: .image(ImageModuleModel()), isBeta: false),
-            .init(id: "rosterPicker", title: "Picker", subtitle: "Choose a value based on Roster list, setup in tab settings.", systemImage: "list.bullet.below.rectangle", category: .utility, kind: .rosterPicker(RosterPickerModuleModel()), isBeta: false),
-            .init(id: "document", title: "Document", subtitle: "PDF or Word document", systemImage: "doc.richtext", category: .utility, kind: .document(DocumentModuleModel()), isBeta: false),
-            .init(id: "webpage", title: "Webpage", subtitle: "Single webpage view with optional auto-refresh", systemImage: "globe", category: .utility, kind: .webpage(WebpageModuleModel()), isBeta: false),
-            .init(id: "time", title: "Time", subtitle: "Clock/date, timers", systemImage: "clock", category: .utility, kind: .time, isBeta: false),
-            .init(id: "separator", title: "Separator", subtitle: "Visual divider between modules", systemImage: "line.horizontal.3", category: .utility, kind: .separator(SeparatorModuleModel()), isBeta: false),
-            .init(id: "button", title: "Button", subtitle: "Trigger OSC, MIDI, or internal commands", systemImage: "button.programmable", category: .utility, kind: .button(ButtonModuleModel()), isBeta: false),
-            .init(id: "dbReader", title: "SPL Meter", subtitle: "SPL-style meter with A/C/Z weighting", systemImage: "speaker.wave.2.fill", category: .audio, kind: .dbReader(DbReaderModuleModel()), isBeta: false),
-            .init(id: "rta", title: "RTA", subtitle: "Real-time octave-band frequency analyzer (1-oct to 1/48-oct)", systemImage: "waveform.badge.magnifyingglass", category: .audio, kind: .rta(RTAModuleModel()), isBeta: false),
-            .init(id: "spectrograph", title: "Spectrograph", subtitle: "Scrolling waterfall frequency display", systemImage: "waveform", category: .audio, kind: .spectrograph(SpectrogramModuleModel()), isBeta: false),
-            .init(id: "dawTransport", title: "DAW Transport", subtitle: "Pro Tools HUI and generic HUI transport control", systemImage: "playpause", category: .audio, kind: .dawTransport, isBeta: false),
-            .init(id: "timecode", title: "Timecode", subtitle: "MIDI timecode display", systemImage: "timer", category: .utility, kind: .timecode, isBeta: false),
-            .init(id: "transcription", title: "Live Transcription", subtitle: "Single-input speech-to-text with triggers", systemImage: "text.bubble.fill", category: .audio, kind: .liveTranscription(LiveTranscriptionModuleModel()), isBeta: false)
+            .init(id: "text", title: "Text", subtitle: "Custom note or label", systemImage: "text.alignleft", category: .utility, kind: .text(TextModuleModel(header: nil, content: defaultText)), isPreview: false),
+            .init(id: "image", title: "Image", subtitle: "Custom logo or image, imported and downsized", systemImage: "photo", category: .utility, kind: .image(ImageModuleModel()), isPreview: false),
+            .init(id: "rosterPicker", title: "Picker", subtitle: "Choose a value based on Roster list, setup in tab settings.", systemImage: "list.bullet.below.rectangle", category: .utility, kind: .rosterPicker(RosterPickerModuleModel()), isPreview: false),
+            .init(id: "document", title: "Document", subtitle: "PDF or Word document", systemImage: "doc.richtext", category: .utility, kind: .document(DocumentModuleModel()), isPreview: false),
+            .init(id: "webpage", title: "Webpage", subtitle: "Single webpage view with optional auto-refresh", systemImage: "globe", category: .utility, kind: .webpage(WebpageModuleModel()), isPreview: false),
+            .init(id: "time", title: "Time", subtitle: "Clock/date, timers", systemImage: "clock", category: .utility, kind: .time, isPreview: false),
+            .init(id: "separator", title: "Separator", subtitle: "Visual divider between modules", systemImage: "line.horizontal.3", category: .utility, kind: .separator(SeparatorModuleModel()), isPreview: false),
+            .init(id: "button", title: "Button", subtitle: "Trigger OSC, MIDI, or internal commands", systemImage: "button.programmable", category: .utility, kind: .button(ButtonModuleModel()), isPreview: false),
+            .init(id: "dbReader", title: "SPL Meter", subtitle: "SPL-style meter with A/C/Z weighting", systemImage: "speaker.wave.2.fill", category: .audio, kind: .dbReader(DbReaderModuleModel()), isPreview: false),
+            .init(id: "rta", title: "RTA", subtitle: "Real-time octave-band frequency analyzer (1-oct to 1/48-oct)", systemImage: "waveform.badge.magnifyingglass", category: .audio, kind: .rta(RTAModuleModel()), isPreview: false),
+            .init(id: "spectrograph", title: "Spectrograph", subtitle: "Scrolling waterfall frequency display", systemImage: "waveform", category: .audio, kind: .spectrograph(SpectrogramModuleModel()), isPreview: false),
+            .init(id: "dawTransport", title: "DAW Transport", subtitle: "Pro Tools HUI and generic HUI transport control", systemImage: "playpause", category: .audio, kind: .dawTransport, isPreview: false),
+            .init(id: "timecode", title: "Timecode", subtitle: "MIDI timecode display", systemImage: "timer", category: .utility, kind: .timecode, isPreview: false),
+            .init(id: "transcription", title: "Live Transcription", subtitle: "Single-input speech-to-text with triggers", systemImage: "text.bubble.fill", category: .audio, kind: .liveTranscription(LiveTranscriptionModuleModel()), isPreview: false)
 
         ]
         if RelayBuildConfig.isPreviewEnabled {
         items.append(
-            .init(id: "shureOverview", title: "Shure Overview", subtitle: "Multi-device wireless status overview for mics and IEMs", systemImage: "list.bullet.rectangle", category: .wireless, kind: .shureOverview, isBeta: true)
+            .init(id: "shureOverview", title: "Shure Overview", subtitle: "Multi-device wireless status overview for mics and IEMs", systemImage: "list.bullet.rectangle", category: .wireless, kind: .shureOverview, isPreview: true)
         )
         }
         if LiveStreamFeatureFlags.isEnabled {
@@ -145,7 +145,7 @@ enum DashboardModuleCatalog {
                     systemImage: "play.rectangle.fill",
                     category: .videoPlayback,
                     kind: .youtubeStreamMonitor(YouTubeStreamMonitorModuleModel()),
-                    isBeta: true
+                    isPreview: true
                 )
             )
         }
@@ -158,7 +158,7 @@ enum DashboardModuleCatalog {
             systemImage: "play.tv",
             category: .videoPlayback,
             kind: .ndi(NDIModuleModel()),
-            isBeta: true
+            isPreview: true
         )
         if ndiModuleCount >= 2 {
             ndiItem.capacityMessage = "Add more NDI modules on a different tab, or remove an existing one."
@@ -296,7 +296,7 @@ struct DashboardModuleCatalogModalView: View {
             title: entry.title,
             subtitle: subtitle,
             systemImage: entry.systemImage,
-            isBeta: entry.isBeta,
+            isPreview: entry.isPreview,
             isDisabled: isDisabled
         ) {
             if isDisabled { return }
@@ -402,7 +402,7 @@ struct DashboardModuleCatalogModalView: View {
         let title: String
         let subtitle: String
         let systemImage: String
-        let isBeta: Bool
+        let isPreview: Bool
         let isDisabled: Bool
         let action: () -> Void
 
@@ -421,7 +421,7 @@ struct DashboardModuleCatalogModalView: View {
                             .lineLimit(2)
                     }
                     Spacer(minLength: 0)
-                    if isBeta {
+                    if isPreview {
                         PreviewBadgeView()
                     }
                     Image(systemName: "plus")

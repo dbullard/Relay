@@ -1626,7 +1626,7 @@ struct ExternalDevicesSettingsView: View {
                 }
             } else {
                 HStack(spacing: 6) {
-                    if device.kind == .sennheiserWireless || device.audioConsoleModel?.isBeta == true {
+                    if device.kind == .sennheiserWireless || device.audioConsoleModel?.isPreview == true {
                         PreviewBadgeView(fontSize: 9)
                     }
                     Text(device.kind.displayName)
@@ -1636,7 +1636,7 @@ struct ExternalDevicesSettingsView: View {
             }
 #else
             HStack(spacing: 6) {
-                if device.kind == .sennheiserWireless || device.audioConsoleModel?.isBeta == true {
+                if device.kind == .sennheiserWireless || device.audioConsoleModel?.isPreview == true {
                     PreviewBadgeView(fontSize: 9)
                 }
                 Text(device.kind.displayName)
@@ -3128,7 +3128,7 @@ private struct ExternalDeviceDetailEditor: View {
                             HStack(spacing: 8) {
                                 Text("Brand")
                                     .font(.subheadline)
-                                if device.audioConsoleModel?.isBeta == true {
+                                if device.audioConsoleModel?.isPreview == true {
                                     PreviewBadgeView(fontSize: 9)
                                 }
                                 Spacer()
@@ -3138,7 +3138,7 @@ private struct ExternalDeviceDetailEditor: View {
                                 ForEach(AudioConsoleModel.selectionCases) { model in
                                     HStack(spacing: 6) {
                                         Text(model.displayName)
-                                        if model.isBeta {
+                                        if model.isPreview {
                                             PreviewBadgeView(fontSize: 9)
                                         }
                                     }

@@ -2,9 +2,9 @@ import Foundation
 
 /// Flags for dashboard behavior that is implemented and tested but not yet
 /// trusted enough to run for every user by default. Unlike
-/// `SmartLightFeatureFlags` (gated on build type -- beta/debug), these are
-/// gated on an explicit `UserDefaults` toggle so a flag can ship disabled in
-/// a full release build and be turned on selectively (e.g. for a specific
+/// `SmartLightFeatureFlags` (gated on the Preview switch), these are
+/// gated on their own `UserDefaults` toggle so a flag can ship disabled
+/// even with Preview on and be turned on selectively (e.g. for a specific
 /// show or a support investigation) without a new build.
 enum DashboardFeatureFlags {
     /// Cull off-screen, resource-free tiles from the canvas (Task 4 of the

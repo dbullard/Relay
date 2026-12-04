@@ -3,7 +3,7 @@ import XCTest
 
 final class DashboardModuleCatalogTests: XCTestCase {
 
-    func test_ndiModule_isAvailableInCatalogAndMarkedBeta() {
+    func test_ndiModule_isAvailableInCatalogAndMarkedPreview() {
         let items = DashboardModuleCatalog.all(
             initialPerson: nil,
             tileID: UUID(),
@@ -14,6 +14,6 @@ final class DashboardModuleCatalogTests: XCTestCase {
 
         XCTAssertNotNil(ndiItem)
         XCTAssertEqual(ndiItem?.title, "NDI® Feed")
-        XCTAssertTrue(ndiItem?.isBeta == true)
+        XCTAssertTrue(ndiItem?.isPreview == true)
     }
 }
