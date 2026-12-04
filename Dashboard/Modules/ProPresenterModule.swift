@@ -4298,7 +4298,7 @@ struct ProPresenterModuleEditView: View {
                         previewLinesRow("Preview lines")
                     }
 				}
-                    #if DEBUG || BETA
+                    #if DEBUG
 					toggleRow("Show debug info", isOn: $config.showDebugInfo)
                     #endif
             }

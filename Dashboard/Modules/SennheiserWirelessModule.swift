@@ -1404,7 +1404,7 @@ struct SennheiserWirelessTileView: View {
     @Environment(\.tileTextFormatting) private var tileTextFormatting
     @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
     @Environment(\.tileCornerRadius) private var tileCornerRadius
-#if DEBUG || BETA
+#if DEBUG
     /// One timer shared by every tile. A per-view `let` made a new timer each time a
     /// tile was re-created by its parent's redraw.
     private static let demoTick = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
@@ -1500,7 +1500,7 @@ struct SennheiserWirelessTileView: View {
     }
 
     private var isDemoModeActive: Bool {
-#if DEBUG || BETA
+#if DEBUG
         return config.demoEnabled
 #else
         return false
@@ -1508,7 +1508,7 @@ struct SennheiserWirelessTileView: View {
     }
 
     private var device: ExternalDeviceConfig? {
-#if DEBUG || BETA
+#if DEBUG
         if isDemoModeActive {
             return demoDevice
         }
@@ -1518,7 +1518,7 @@ struct SennheiserWirelessTileView: View {
     }
 
     private var connectionState: SennheiserConnectionState {
-#if DEBUG || BETA
+#if DEBUG
         if isDemoModeActive {
             return .connected
         }
@@ -1528,7 +1528,7 @@ struct SennheiserWirelessTileView: View {
     }
 
     private var snapshot: SennheiserChannelSnapshot? {
-#if DEBUG || BETA
+#if DEBUG
         if isDemoModeActive {
             return demoSnapshot
         }
@@ -1564,7 +1564,7 @@ struct SennheiserWirelessTileView: View {
             guard !isLANSnapshotRendering, !isDemoModeActive else { return }
             service.setLiveModeEnabled(newValue || isLiveMode)
         }
-#if DEBUG || BETA
+#if DEBUG
         .onReceive(Self.demoTick) { _ in
             guard isDemoModeActive else { return }
             demoPhase += 0.15
@@ -1938,7 +1938,7 @@ struct SennheiserWirelessTileView: View {
         }
     }
 
-#if DEBUG || BETA
+#if DEBUG
     private var demoDevice: ExternalDeviceConfig {
         ExternalDeviceConfig(
             id: UUID(uuidString: "9D7845A2-44CF-4C61-9C36-0E4B6D8A0D7A") ?? UUID(),
@@ -2221,7 +2221,7 @@ struct SennheiserWirelessModuleInspector: View {
                 .background(Color.white.opacity(0.04))
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-#if DEBUG || BETA
+#if DEBUG
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Demo Mode (Debug)")
                         .font(.subheadline.weight(.semibold))
