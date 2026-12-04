@@ -32,7 +32,23 @@ actor FileSharedValueStorage: SharedValueStorage {
         self.defaults = defaults
     }
 
-    static func defaultFileURL() -> URL? {
+    /// Where unit test runs keep their values instead: one file per test process.
+    static let testRunFolder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("RelayTestSharedValues", isDirectory: true)
+
+    /// Whether this process is the copy of Relay that Xcode launches to host unit tests.
+    /// Xcode sets these in that copy's environment, including each parallel clone's.
+    static func isTestHost(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"]
+            .contains { environment[$0] != nil }
+    }
+
+    static func defaultFileURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
+        // Unit tests run inside a copy of Relay, which would otherwise load and rewrite the
+        // real values file every dashboard on this Mac shares. Each test process gets its own.
+        if isTestHost(environment: environment) {
+            return testRunFolder.appendingPathComponent("SharedValues-\(getpid()).json")
+        }
         guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
         }

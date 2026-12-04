@@ -211,6 +211,23 @@ final class FileSharedValueStorageTests: XCTestCase {
 
     private var fileURL: URL { directory.appendingPathComponent("SharedValues.json") }
 
+    func testThisTestRunDoesNotUseTheRealValuesFile() throws {
+        // Runs in the copy of Relay hosting these tests: the shared store's default file.
+        let url = try XCTUnwrap(FileSharedValueStorage.defaultFileURL())
+        XCTAssertTrue(url.path.hasPrefix(FileSharedValueStorage.testRunFolder.path), url.path)
+        XCTAssertFalse(url.path.contains("Application Support"), url.path)
+    }
+
+    func testOutsideATestRunTheValuesFileIsInApplicationSupport() throws {
+        let url = try XCTUnwrap(FileSharedValueStorage.defaultFileURL(environment: [:]))
+        XCTAssertTrue(url.path.hasSuffix("Application Support/Relay/SharedValues.json"), url.path)
+    }
+
+    func testTestHostIsRecognizedFromXcodesEnvironment() {
+        XCTAssertFalse(FileSharedValueStorage.isTestHost(environment: ["HOME": "/Users/someone"]))
+        XCTAssertTrue(FileSharedValueStorage.isTestHost(environment: ["XCTestConfigurationFilePath": "/tmp/x.xctestconfiguration"]))
+    }
+
     func testSaveThenLoadRoundTrips() async {
         let storage = FileSharedValueStorage(fileURL: fileURL, defaults: defaults)
         await storage.save(Data("one".utf8))

@@ -1222,6 +1222,10 @@ private var pushedPresenceExpiryTasks: [String: Task<Void, Never>] = [:]
 @Published public private(set) var liveSubscribersByGroupID: [String: Set<String>] = [:]
 private var liveSubscriberExpiryTasks: [String: Task<Void, Never>] = [:]
 
+/// How long a live subscriber stays listed after its last poll. Peers poll more often than
+/// this; tests shorten or lengthen it so they don't race the real 4 s.
+var liveSubscriberLifetime: Duration = .seconds(4)
+
 public func liveSubscriberDeviceIDs(for groupID: String) -> Set<String> {
     liveSubscribersByGroupID[groupID] ?? []
 }
@@ -1234,8 +1238,9 @@ private func recordLiveSubscriber(deviceId: String, groupID: String) {
     let key = "\(groupID)|\(deviceId)"
     liveSubscriberExpiryTasks[key]?.cancel()
     liveSubscribersByGroupID[groupID, default: []].insert(deviceId)
+    let lifetime = liveSubscriberLifetime
     liveSubscriberExpiryTasks[key] = Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        try? await Task.sleep(for: lifetime)
         guard !Task.isCancelled else { return }
         guard let self else { return }
         self.liveSubscribersByGroupID[groupID]?.remove(deviceId)
