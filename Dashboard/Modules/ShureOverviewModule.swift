@@ -34,6 +34,14 @@ struct ShureOverviewModuleConfig: Codable, Equatable {
         var id: String { rawValue }
     }
 
+    /// Where the pre-service battery check gets the service's end time.
+    enum ServiceCheckSource: String, Codable, CaseIterable, Identifiable {
+        case planningCenter
+        case fixedTime
+        case off
+        var id: String { rawValue }
+    }
+
     var deviceScope: DeviceScope = .allShureDevices
     var selectedDeviceIDs: Set<UUID> = []
     var defaultTab: DefaultTab = .auto
@@ -55,6 +63,21 @@ struct ShureOverviewModuleConfig: Codable, Equatable {
     var channelPersonAssignments: [String: String] = [:]
     var customChannelNames: [String: String] = [:]
 
+    // Alerts: a notification (and an in-app message) when a channel needs attention.
+    var alertsEnabled: Bool = false
+    var alertSoundEnabled: Bool = true
+    var alertOnBattery: Bool = true
+    var alertOnRF: Bool = true
+    var alertOnConnectionLost: Bool = true
+    var alertOnServiceShortfall: Bool = true
+
+    // Pre-service battery check.
+    var serviceCheckSource: ServiceCheckSource = .planningCenter
+    /// The fixed end time, in minutes after midnight (default 12:00 PM).
+    var serviceEndMinutesAfterMidnight: Int = 12 * 60
+    /// Extra time a battery should have beyond the end of the service.
+    var batteryReserveMinutes: Int = 15
+
     init() {}
 
     private enum CodingKeys: String, CodingKey {
@@ -63,6 +86,8 @@ struct ShureOverviewModuleConfig: Codable, Equatable {
         case showFrequency, showDeviceName, audioActivityMode, showSummaryStatusChips
         case showChannelStatusPill, sortOrder, cardSize, displayStyle, channelPersonAssignments, customChannelNames
         case showLastUpdatedTimestamp
+        case alertsEnabled, alertSoundEnabled, alertOnBattery, alertOnRF, alertOnConnectionLost, alertOnServiceShortfall
+        case serviceCheckSource, serviceEndMinutesAfterMidnight, batteryReserveMinutes
     }
 
     /// Kept separate from `CodingKeys` so the automatically synthesized `encode(to:)`
@@ -104,6 +129,15 @@ struct ShureOverviewModuleConfig: Codable, Equatable {
         displayStyle = try container.decodeIfPresent(DisplayStyle.self, forKey: .displayStyle) ?? .list
         channelPersonAssignments = try container.decodeIfPresent([String: String].self, forKey: .channelPersonAssignments) ?? [:]
         customChannelNames = try container.decodeIfPresent([String: String].self, forKey: .customChannelNames) ?? [:]
+        alertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .alertsEnabled) ?? false
+        alertSoundEnabled = try container.decodeIfPresent(Bool.self, forKey: .alertSoundEnabled) ?? true
+        alertOnBattery = try container.decodeIfPresent(Bool.self, forKey: .alertOnBattery) ?? true
+        alertOnRF = try container.decodeIfPresent(Bool.self, forKey: .alertOnRF) ?? true
+        alertOnConnectionLost = try container.decodeIfPresent(Bool.self, forKey: .alertOnConnectionLost) ?? true
+        alertOnServiceShortfall = try container.decodeIfPresent(Bool.self, forKey: .alertOnServiceShortfall) ?? true
+        serviceCheckSource = (try? container.decodeIfPresent(ServiceCheckSource.self, forKey: .serviceCheckSource)) ?? .planningCenter
+        serviceEndMinutesAfterMidnight = try container.decodeIfPresent(Int.self, forKey: .serviceEndMinutesAfterMidnight) ?? 12 * 60
+        batteryReserveMinutes = try container.decodeIfPresent(Int.self, forKey: .batteryReserveMinutes) ?? 15
     }
 
     static func `default`() -> ShureOverviewModuleConfig {
@@ -153,6 +187,8 @@ struct ShureOverviewChannelSnapshot: Identifiable, Equatable {
     let kind: ShureOverviewChannelKind
     let frequency: String?
     let batteryPercent: Int?
+    /// Battery time left in minutes, when the receiver reports a runtime.
+    var batteryMinutesRemaining: Int? = nil
     let rfBars: Int?
     let audioBucket: Int
     let audioOverload: Bool
@@ -195,9 +231,16 @@ final class ShureOverviewViewModel: ObservableObject {
     @Published private(set) var criticalCount: Int = 0
     @Published private(set) var staleCount: Int = 0
     @Published private(set) var lastUpdated: Date?
+    /// The pre-service battery check, when there's a service to check against.
+    @Published private(set) var readiness: ShureServiceReadinessReport?
 
     private let hub: ShureOverviewHub
     private var token: AnyCancellable?
+    private let alertCenter: WirelessAlertCenter
+    /// This tile's identity in the alert center.
+    private let alertSourceID = UUID()
+    private var serviceWindows: [PCOServiceWindow] = []
+    private var isLive = false
     /// RF alerts wait out the transmitter-presence hold: when a mic is switched off its RF
     /// drops at once while presence still reads "on" for up to this long, which used to flag
     /// "RF critical" on every power-off.
@@ -206,8 +249,9 @@ final class ShureOverviewViewModel: ObservableObject {
     private var rfLowCondition = ShureOverviewSustainedCondition()
     private var config: ShureOverviewModuleConfig = .default()
 
-    init(hub: ShureOverviewHub? = nil) {
+    init(hub: ShureOverviewHub? = nil, alertCenter: WirelessAlertCenter? = nil) {
         self.hub = hub ?? .shared
+        self.alertCenter = alertCenter ?? .shared
         token = self.hub.$rawChannels.sink { [weak self] rawChannels in
             self?.recompute(rawChannels: rawChannels)
         }
@@ -217,6 +261,25 @@ final class ShureOverviewViewModel: ObservableObject {
         guard config != newConfig else { return }
         config = newConfig
         recompute(rawChannels: hub.rawChannels)
+    }
+
+    /// The tab's Planning Center service times, for the battery check.
+    func updateServiceWindows(_ windows: [PCOServiceWindow]) {
+        guard serviceWindows != windows else { return }
+        serviceWindows = windows
+        recompute(rawChannels: hub.rawChannels)
+    }
+
+    /// Alerts only run while the tile is live: otherwise there's no telemetry to trust.
+    func setLive(_ live: Bool) {
+        guard isLive != live else { return }
+        isLive = live
+        recompute(rawChannels: hub.rawChannels)
+    }
+
+    /// The tile went away: withdraw its alerts.
+    func stopAlerts() {
+        alertCenter.removeSource(alertSourceID)
     }
 
     private func recompute(rawChannels: [ShureOverviewRawChannel]) {
@@ -235,6 +298,9 @@ final class ShureOverviewViewModel: ObservableObject {
         let selectedDeviceIDs = Set(selectedDevices.map(\.id))
 
         var built: [ShureOverviewChannelSnapshot] = []
+        // Every channel, including offline ones the tile hides: alerts and the battery check
+        // still need to know about a receiver that dropped.
+        var everyChannel: [ShureOverviewChannelSnapshot] = []
         for raw in rawChannels where selectedDeviceIDs.contains(raw.deviceID) {
             let transmitterOff = raw.isTransmitterOff
             let lastTelemetry = raw.lastTelemetry
@@ -306,8 +372,6 @@ final class ShureOverviewViewModel: ObservableObject {
                 severity = .warning
             }
 
-            if config.hideOfflineChannels && offline { continue }
-
             let assignmentKey = shureOverviewAssignmentKey(deviceName: raw.deviceName, channelIndex: raw.channelIndex)
             let assignment = config.channelPersonAssignments[assignmentKey]
                 ?? config.channelPersonAssignments[raw.id]
@@ -323,38 +387,41 @@ final class ShureOverviewViewModel: ObservableObject {
             let resolvedNormalizedSortName = resolvedDisplayName
                 .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-            built.append(
-                ShureOverviewChannelSnapshot(
-                    stableID: raw.id,
-                    deviceID: raw.deviceID,
-                    deviceSortIndex: deviceSortIndices[raw.deviceID] ?? Int.max,
-                    deviceName: raw.deviceName,
-                    channelIndex: raw.channelIndex,
-                    userAssignedName: raw.userAssignedName,
-                    discoveredName: raw.discoveredName,
-                    fallbackName: raw.fallbackName,
-                    displayName: resolvedDisplayName,
-                    normalizedSortName: resolvedNormalizedSortName,
-                    kind: raw.kind,
-                    frequency: raw.frequency,
-                    batteryPercent: battery,
-                    rfBars: rf,
-                    audioBucket: raw.audioBucket,
-                    audioOverload: raw.audioOverload,
-                    transmitterState: raw.transmitterState,
-                    transmitterPresent: raw.transmitterPresent,
-                    isConnected: raw.isConnected,
-                    isReconnecting: raw.isReconnecting,
-                    lastTelemetry: lastTelemetry,
-                    isSyncing: warmupActive && !offline && !transmitterOff,
-                    isStale: stale,
-                    isOffline: offline,
-                    isConnectionLost: connectionLost,
-                    warningReasons: reasons,
-                    severity: severity,
-                    assignedPersonName: assignedPersonName
-                )
+            let snapshot = ShureOverviewChannelSnapshot(
+                stableID: raw.id,
+                deviceID: raw.deviceID,
+                deviceSortIndex: deviceSortIndices[raw.deviceID] ?? Int.max,
+                deviceName: raw.deviceName,
+                channelIndex: raw.channelIndex,
+                userAssignedName: raw.userAssignedName,
+                discoveredName: raw.discoveredName,
+                fallbackName: raw.fallbackName,
+                displayName: resolvedDisplayName,
+                normalizedSortName: resolvedNormalizedSortName,
+                kind: raw.kind,
+                frequency: raw.frequency,
+                batteryPercent: battery,
+                batteryMinutesRemaining: transmitterOff ? nil : raw.batteryMinutesRemaining,
+                rfBars: rf,
+                audioBucket: raw.audioBucket,
+                audioOverload: raw.audioOverload,
+                transmitterState: raw.transmitterState,
+                transmitterPresent: raw.transmitterPresent,
+                isConnected: raw.isConnected,
+                isReconnecting: raw.isReconnecting,
+                lastTelemetry: lastTelemetry,
+                isSyncing: warmupActive && !offline && !transmitterOff,
+                isStale: stale,
+                isOffline: offline,
+                isConnectionLost: connectionLost,
+                warningReasons: reasons,
+                severity: severity,
+                assignedPersonName: assignedPersonName
             )
+            everyChannel.append(snapshot)
+            if !(config.hideOfflineChannels && offline) {
+                built.append(snapshot)
+            }
         }
 
         let listedIDs = Set(rawChannels.map(\.id))
@@ -373,6 +440,32 @@ final class ShureOverviewViewModel: ObservableObject {
         criticalCount = sorted.filter { $0.severity == .critical }.count
         staleCount = sorted.filter { ($0.isConnectionLost || $0.isStale) && $0.transmitterState != .off }.count
         lastUpdated = hub.lastUpdated
+        updateReadinessAndAlerts(channels: everyChannel, now: now)
+    }
+
+    private func updateReadinessAndAlerts(channels: [ShureOverviewChannelSnapshot], now: Date) {
+        let target = ShureServiceTargetResolver.target(for: config, windows: serviceWindows, now: now)
+        let report = target.map {
+            ShureServiceReadiness.evaluate(
+                channels: channels,
+                target: $0,
+                now: now,
+                reserveMinutes: config.batteryReserveMinutes,
+                lowBatteryPercent: config.lowBatteryWarningPercent
+            )
+        }
+        if readiness != report { readiness = report }
+
+        guard isLive, config.alertsEnabled else {
+            alertCenter.removeSource(alertSourceID, now: now)
+            return
+        }
+        alertCenter.report(
+            sourceID: alertSourceID,
+            alerts: WirelessAlertEvaluator.activeAlerts(channels: channels, readiness: report, config: config),
+            playSound: config.alertSoundEnabled,
+            now: now
+        )
     }
 
     private func naturalNameAscending(_ lhs: String, _ rhs: String) -> Bool {
@@ -483,7 +576,10 @@ struct ShureOverviewModuleView: View {
 
     @Binding var config: ShureOverviewModuleConfig
     var isLiveMode: Bool = false
+    /// The tab's Planning Center service times, for the pre-service battery check.
+    var serviceWindows: [PCOServiceWindow] = []
     @StateObject private var viewModel = ShureOverviewViewModel()
+    @State private var showServiceCheck = false
     // Deliberately NOT an @ObservedObject: observing the hub here re-rendered
     // the entire module body (six filters + every card) on every hub change,
     // including the 1Hz blink toggle. The view model drives data updates; the
@@ -562,11 +658,18 @@ struct ShureOverviewModuleView: View {
             selectedTab = resolveDefaultTab()
             hub.registerInstance(instanceID, deviceScope: hubDeviceScope(for: config))
             viewModel.updateConfig(config)
+            viewModel.updateServiceWindows(serviceWindows)
+            viewModel.setLive(effectiveLiveMode)
             hub.setInstanceLiveMode(instanceID, enabled: effectiveLiveMode)
             hub.setInstanceAudioMode(instanceID, mode: config.audioActivityMode)
+            if config.alertsEnabled { WirelessAlertNotifier.shared.prepare() }
         }
         .onDisappear {
             hub.unregisterInstance(instanceID)
+            viewModel.stopAlerts()
+        }
+        .onChange(of: serviceWindows) { _, newValue in
+            viewModel.updateServiceWindows(newValue)
         }
         .onChange(of: config, initial: false) { _, newValue in
             viewModel.updateConfig(newValue)
@@ -575,9 +678,11 @@ struct ShureOverviewModuleView: View {
         }
         .onChange(of: isLiveMode, initial: true) { _, newValue in
             hub.setInstanceLiveMode(instanceID, enabled: newValue || liveModeEnabled)
+            viewModel.setLive(newValue || liveModeEnabled)
         }
         .onChange(of: liveModeEnabled, initial: false) { _, newValue in
             hub.setInstanceLiveMode(instanceID, enabled: newValue || isLiveMode)
+            viewModel.setLive(newValue || isLiveMode)
         }
     }
 
@@ -637,6 +742,8 @@ struct ShureOverviewModuleView: View {
                             statusChip(label: "Stale", count: staleCount, tint: .orange)
                         }
                     }
+                    serviceCheckChip
+                    alertsIndicator
                     Spacer(minLength: 0)
                     if config.showLastUpdatedTimestamp, let last = viewModel.lastUpdated {
                         HStack(spacing: 4) {
@@ -657,6 +764,8 @@ struct ShureOverviewModuleView: View {
                             statusChip(label: "Stale", count: staleCount, tint: .orange)
                         }
                     }
+                    serviceCheckChip
+                    alertsIndicator
                     Spacer()
                     if config.showLastUpdatedTimestamp, let last = viewModel.lastUpdated {
                         HStack(spacing: 4) {
@@ -884,6 +993,47 @@ struct ShureOverviewModuleView: View {
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .buttonStyle(.plain)
+    }
+
+    // MARK: Pre-service battery check and alerts
+
+    @ViewBuilder
+    private var serviceCheckChip: some View {
+        if let report = viewModel.readiness {
+            let summary = ShureServiceCheckSummary(report: report)
+            Button {
+                showServiceCheck = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: summary.systemImage)
+                    Text(summary.chipText)
+                        .monospacedDigit()
+                }
+                .font(detailFont.weight(.semibold))
+                .foregroundStyle(summary.tint)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(summary.tint.opacity(0.12), in: Capsule())
+                .overlay(Capsule().strokeBorder(summary.tint.opacity(0.3), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help("Battery check: will every mic last until the service ends?")
+            .accessibilityLabel("Battery check, \(summary.chipText)")
+            .popover(isPresented: $showServiceCheck, arrowEdge: .bottom) {
+                ShureServiceCheckView(viewModel: viewModel)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var alertsIndicator: some View {
+        if config.alertsEnabled {
+            Image(systemName: config.alertSoundEnabled ? "bell.fill" : "bell.slash.fill")
+                .font(detailFont)
+                .foregroundStyle(secondaryTextColor)
+                .help(config.alertSoundEnabled ? "Alerts are on" : "Alerts are on, without sound")
+                .accessibilityLabel(config.alertSoundEnabled ? "Alerts on" : "Alerts on, sound off")
+        }
     }
 
     private func statusChip(label: String, count: Int, tint: Color) -> some View {
@@ -1408,8 +1558,75 @@ struct ShureOverviewModuleSettingsInspector: View {
                 Stepper("Low RF warning: \(config.lowRFWarningThreshold)", value: $config.lowRFWarningThreshold, in: 0...5)
                 Stepper("Critical RF: \(config.criticalRFThreshold)", value: $config.criticalRFThreshold, in: 0...5)
                 Stepper("Stale timeout: \(Int(config.staleTelemetryTimeoutSeconds))s", value: $config.staleTelemetryTimeoutSeconds, in: 2...90, step: 1)
+
+                Divider()
+                alertsSection
+
+                Divider()
+                serviceCheckSection
             }
             .onChange(of: config, initial: false) { _, _ in onPersist() }
+            .onChange(of: config.alertsEnabled) { _, enabled in
+                if enabled { WirelessAlertNotifier.shared.prepare() }
+            }
         }
+    }
+
+    private var alertsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Alerts")
+                .font(.headline)
+            Toggle("Alert me when a channel needs attention", isOn: $config.alertsEnabled)
+            if config.alertsEnabled {
+                Toggle("Play a sound", isOn: $config.alertSoundEnabled)
+                Toggle("Battery low or critical", isOn: $config.alertOnBattery)
+                Toggle("RF signal critical", isOn: $config.alertOnRF)
+                Toggle("Receiver loses connection", isOn: $config.alertOnConnectionLost)
+                Toggle("Battery won't last the service", isOn: $config.alertOnServiceShortfall)
+                    .disabled(config.serviceCheckSource == .off)
+            }
+            Text("Alerts use the warning levels above and run while this tile is live. Each problem alerts once, and again if it gets worse.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var serviceCheckSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Battery check")
+                .font(.headline)
+            Picker("Service ends", selection: $config.serviceCheckSource) {
+                Text("From Planning Center").tag(ShureOverviewModuleConfig.ServiceCheckSource.planningCenter)
+                Text("At a set time").tag(ShureOverviewModuleConfig.ServiceCheckSource.fixedTime)
+                Text("Off").tag(ShureOverviewModuleConfig.ServiceCheckSource.off)
+            }
+            if config.serviceCheckSource == .fixedTime {
+                DatePicker("End time", selection: serviceEndTime, displayedComponents: .hourAndMinute)
+            }
+            if config.serviceCheckSource != .off {
+                Stepper("Spare time: \(config.batteryReserveMinutes) min", value: $config.batteryReserveMinutes, in: 0...120, step: 5)
+                Text(config.serviceCheckSource == .planningCenter
+                     ? "Uses the service times of this tab's Planning Center plan. Receivers that only report a battery percentage can't be checked."
+                     : "Receivers that only report a battery percentage can't be checked.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// The fixed end time as a date today, for the time picker.
+    private var serviceEndTime: Binding<Date> {
+        Binding(
+            get: {
+                let minutes = config.serviceEndMinutesAfterMidnight
+                return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+            },
+            set: { date in
+                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+                config.serviceEndMinutesAfterMidnight = (parts.hour ?? 12) * 60 + (parts.minute ?? 0)
+            }
+        )
     }
 }

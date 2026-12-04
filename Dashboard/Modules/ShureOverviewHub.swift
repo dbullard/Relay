@@ -234,6 +234,8 @@ struct ShureOverviewRawChannel: Identifiable, Equatable {
     let normalizedSortName: String
     let frequency: String?
     let batteryPercent: Int?
+    /// Battery time left in minutes, when the receiver reports a runtime.
+    var batteryMinutesRemaining: Int? = nil
     let rfBars: Int?
     let audioBucket: Int
     let audioOverload: Bool
@@ -676,6 +678,7 @@ final class ShureOverviewHub: ObservableObject {
                         normalizedSortName: normalizedSortName,
                         frequency: channelSnapshot?.frequencyLabel,
                         batteryPercent: channelSnapshot?.batteryPercent,
+                        batteryMinutesRemaining: ShureBatteryRuntime.minutes(fromLabel: channelSnapshot?.batteryLabel),
                         rfBars: channelSnapshot?.rfBars,
                         audioBucket: audioBucket,
                         audioOverload: audioOverload,
