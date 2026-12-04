@@ -656,6 +656,11 @@ private struct TrackpadPanZoomEventMonitor: NSViewRepresentable {
         private var magnifyMonitor: Any?
         private var diagnosticsMonitor: Any?
         private var interactionEndWorkItem: DispatchWorkItem?
+        /// Whether the trackpad scroll in progress started on this viewport. One that began
+        /// over something else (the command palette, a node's list) keeps its later events
+        /// and momentum there, so they don't pan the view once that thing closes or the
+        /// pointer drifts off it.
+        private var ownsCurrentScrollGesture = true
 
         init(
             pan: Binding<CGSize>,
@@ -905,6 +910,27 @@ private struct TrackpadPanZoomEventMonitor: NSViewRepresentable {
         }
 
         private func handleScroll(_ event: NSEvent) -> Bool {
+            // Trackpads report phases; plain mouse wheels report none and are judged per event.
+            let startsGesture = !event.phase.intersection([.began, .mayBegin]).isEmpty
+            let continuesGesture = !startsGesture && (!event.phase.isEmpty || !event.momentumPhase.isEmpty)
+            if continuesGesture && !ownsCurrentScrollGesture {
+                TouchInputDiagnostics.log(event, outcome: "dropped:gesture-elsewhere")
+                return false
+            }
+            let handled = applyScroll(event)
+            if startsGesture { ownsCurrentScrollGesture = handled }
+            return handled
+        }
+
+        /// Pans or zooms for one scroll event; false when the event belongs to something else.
+        private func applyScroll(_ event: NSEvent) -> Bool {
+            // The command palette sits over the viewport; scrolling it (or its search field)
+            // must not move what's underneath.
+            if CommandPalettePresence.isOpen {
+                TouchInputDiagnostics.log(event, outcome: "dropped:palette")
+                return false
+            }
+
             guard isEventInsideView(event) else {
                 TouchInputDiagnostics.log(event, outcome: "dropped:outside")
                 return false
