@@ -1801,7 +1801,8 @@ struct DashboardTileContainer: View {
                             actions.setTile(tabID: tab.id, tileID: tile.id, to: updated)
                         }
                     ),
-                    isLiveMode: isLiveMode
+                    isLiveMode: isLiveMode,
+                    serviceWindows: (actions.currentTab(id: tab.id) ?? tab).pcoServiceWindows
                 )
                 .frame(
                     maxWidth: .infinity,

@@ -249,6 +249,9 @@ struct DashboardTab: Identifiable, Codable, Equatable {
     /// Cached tab-scoped team assignments for the selected service/plan/time combination.
     /// This stores all teams for the tab selection; individual modules can filter locally.
     var pcoCachedTeamAssignments: [PCOTeamAssignmentRow] = []
+    /// When each selected service time starts and ends, saved with the rundown cache.
+    /// Used by the Shure Overview's pre-service battery check.
+    var pcoServiceWindows: [PCOServiceWindow] = []
     /// Operator-only rundown notes, keyed plan ID → plan item ID. Never written by PCO refreshes.
     var pcoItemNotes: PCOItemNotesStore = PCOItemNotesStore()
     /// When enabled, checks PCO at the configured weekly checkpoint and advances
@@ -335,6 +338,7 @@ struct DashboardTab: Identifiable, Codable, Equatable {
         case pcoSnapshotKey
         case pcoCachedRundownRows
         case pcoCachedTeamAssignments
+        case pcoServiceWindows
         case pcoItemNotes
         case pcoAutoAdvanceEnabled
         case pcoAutoAdvanceCheckWeekday
@@ -508,6 +512,7 @@ struct DashboardTab: Identifiable, Codable, Equatable {
         self.pcoSnapshotKey = try c.decodeIfPresent(String.self, forKey: .pcoSnapshotKey)
         self.pcoCachedRundownRows = try c.decodeIfPresent([PCORundownRow].self, forKey: .pcoCachedRundownRows) ?? []
         self.pcoCachedTeamAssignments = try c.decodeIfPresent([PCOTeamAssignmentRow].self, forKey: .pcoCachedTeamAssignments) ?? []
+        self.pcoServiceWindows = (try? c.decodeIfPresent([PCOServiceWindow].self, forKey: .pcoServiceWindows)) ?? []
         self.pcoItemNotes = try c.decodeIfPresent(PCOItemNotesStore.self, forKey: .pcoItemNotes) ?? PCOItemNotesStore()
         self.pcoAutoAdvanceEnabled = try c.decodeIfPresent(Bool.self, forKey: .pcoAutoAdvanceEnabled) ?? false
         let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)

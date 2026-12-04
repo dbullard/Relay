@@ -14,6 +14,7 @@ struct PCOAutoAdvanceUpdate: Equatable {
     let snapshotKey: String
     let cachedRundownRows: [PCORundownRow]
     let cachedTeamAssignments: [PCOTeamAssignmentRow]
+    var serviceWindows: [PCOServiceWindow] = []
 }
 
 @MainActor
@@ -211,7 +212,11 @@ final class PCOAutoAdvanceCoordinator: ObservableObject {
                 serviceTimeName: tab.serviceTimeName
             ),
             cachedRundownRows: rundownRows,
-            cachedTeamAssignments: teamRows
+            cachedTeamAssignments: teamRows,
+            serviceWindows: PCOTileView.makeTabServiceWindows(
+                itemsAndTimes: itemsAndTimes,
+                rawSelectedLabels: tab.serviceTimeName
+            )
         )
     }
 

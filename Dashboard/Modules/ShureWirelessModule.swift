@@ -874,6 +874,25 @@ final class ShureMeterClock {
 /// Clearing on every unknown made battery blank out or never appear. The last good reading
 /// is kept until the transmitter goes away (`clear()`, called when the channel resolves
 /// off) or a different battery type is reported (`applyBatteryType`).
+/// Battery time left, read back from the label `reduceBattery` writes for runtime keys
+/// ("1:20" for an hour or more, "45m" under an hour). Percentage, bars and health labels
+/// ("85%", "60% approx", "90% (health)") have no time and return nil.
+enum ShureBatteryRuntime {
+    nonisolated static func minutes(fromLabel label: String?) -> Int? {
+        guard let label = label?.trimmingCharacters(in: .whitespaces), !label.isEmpty else { return nil }
+        if label.hasSuffix("m"), let minutes = Int(label.dropLast()), minutes >= 0 {
+            return minutes
+        }
+        let parts = label.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 2, parts[1].count == 2,
+           let hours = Int(parts[0]), let minutes = Int(parts[1]),
+           hours >= 0, (0..<60).contains(minutes) {
+            return hours * 60 + minutes
+        }
+        return nil
+    }
+}
+
 struct ShureBatteryState: Equatable, Sendable {
     enum Update: Equatable, Sendable {
         /// The receiver reported the battery as unknown. Keeps the last good reading.

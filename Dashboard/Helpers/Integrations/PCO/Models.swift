@@ -109,4 +109,7 @@ public struct PlanTimeAttr: Decodable, Hashable {
     public let name: String?
     public let starts_at: String?
     public let live_starts_at: String?
+    public let ends_at: String?
+    /// "service", "rehearsal" or "other".
+    public let time_type: String?
 }

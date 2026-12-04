@@ -1765,6 +1765,7 @@ var body: some View {
         tabs[tabIndex].pcoSnapshotKey = update.snapshotKey
         tabs[tabIndex].pcoCachedRundownRows = update.cachedRundownRows
         tabs[tabIndex].pcoCachedTeamAssignments = update.cachedTeamAssignments
+        tabs[tabIndex].pcoServiceWindows = update.serviceWindows
 
         saveTabs()
 

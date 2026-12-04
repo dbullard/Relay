@@ -4273,6 +4273,7 @@ struct PCOTileView: View {
                     tab.pcoRundownSnapshotTitles = []
                     tab.pcoSnapshotKey = nil
                     tab.pcoCachedRundownRows = []
+                    tab.pcoServiceWindows = []
                     tab.pcoCachedTeamAssignments = []
                     tab.pcoTeamPositionsByTeamName = nil
                 }
@@ -4370,6 +4371,10 @@ struct PCOTileView: View {
                 itemsAndTimes: context.itemsAndTimes,
                 rawSelectedLabels: selectedTimeLabel
             )
+            let serviceWindows = Self.makeTabServiceWindows(
+                itemsAndTimes: context.itemsAndTimes,
+                rawSelectedLabels: selectedTimeLabel
+            )
             let cachedTeamAssignments = Self.buildTeamAssignmentRows(
                 members: timeFiltered,
                 itemsAndTimes: context.itemsAndTimes,
@@ -4401,6 +4406,7 @@ struct PCOTileView: View {
                     tab.pcoSnapshotKey = fetchedSnapshotKey
                     tab.pcoCachedRundownRows = cachedRundownRows
                     tab.pcoCachedTeamAssignments = cachedTeamAssignments
+                    tab.pcoServiceWindows = serviceWindows
                     tab.pcoTeamPositionsByTeamName = positionsByTeamName.isEmpty ? nil : positionsByTeamName
                 }
                 PCOFetchStatusStore.shared.record(tabID: tab.id, error: nil)
@@ -4873,6 +4879,64 @@ struct PCOTileView: View {
         }
     }
 
+    /// When each selected service time starts and ends, for `DashboardTab.pcoServiceWindows`.
+    /// Labels match `snapshotPlanTimeTuples`, so the tab's stored selection picks the same times.
+    static func makeTabServiceWindows(
+        itemsAndTimes: PCOClient.ItemsAndTimes,
+        rawSelectedLabels: String?
+    ) -> [PCOServiceWindow] {
+        let labelsByID = Dictionary(
+            uniqueKeysWithValues: snapshotPlanTimeTuples(from: itemsAndTimes.planTimes).map { ($0.id, $0.label) }
+        )
+        let planTimes = itemsAndTimes.planTimes.data.map { resource in
+            let attr = resource.attributes
+            let type = (attr.time_type ?? "service").lowercased()
+            return PCOServiceWindowBuilder.PlanTime(
+                id: resource.id,
+                label: labelsByID[resource.id] ?? resource.id,
+                startsAt: attr.starts_at.flatMap { snapshotParseISOZ($0) },
+                endsAt: attr.ends_at.flatMap { snapshotParseISOZ($0) },
+                isService: type == "service"
+            )
+        }
+
+        var itemTimes: [PCOServiceWindowBuilder.ItemTime] = []
+        for included in itemsAndTimes.items.included ?? [] where included.type == "ItemTime" {
+            if case let .bool(excluded)? = included.attributes["exclude"], excluded { continue }
+            let planTimeID: String? = {
+                switch included.relationships?["plan_time"]?.data {
+                case .single(let ref)?: return ref.id
+                case .multiple(let refs)?: return refs.first?.id
+                default: return nil
+                }
+            }()
+            guard let planTimeID else { continue }
+            let length: Int? = {
+                switch included.attributes["length"] {
+                case .int(let value)?: return value
+                case .double(let value)?: return Int(value)
+                default: return nil
+                }
+            }()
+            itemTimes.append(.init(
+                planTimeID: planTimeID,
+                startsAt: snapshotSortDate(from: included.attributes),
+                lengthSeconds: length
+            ))
+        }
+
+        let totalLength = itemsAndTimes.items.data
+            .filter { ($0.attributes.item_type ?? "").lowercased() != "header" }
+            .reduce(0) { $0 + max($1.attributes.length ?? 0, 0) }
+
+        return PCOServiceWindowBuilder.windows(
+            planTimes: planTimes,
+            itemTimes: itemTimes,
+            totalItemLengthSeconds: totalLength,
+            selectedLabels: PCOServiceWindowBuilder.selectedLabels(from: rawSelectedLabels)
+        )
+    }
+
     static func makeTabSnapshotRundownRows(
         itemsAndTimes: PCOClient.ItemsAndTimes,
         rawSelectedLabels: String?
@@ -5110,6 +5174,7 @@ struct PCOTileView: View {
                 tab.pcoSnapshotKey = nil
                 tab.pcoRundownSnapshotTitles = []
                 tab.pcoCachedRundownRows = []
+                tab.pcoServiceWindows = []
             }
             return
         }
@@ -5616,6 +5681,7 @@ struct PCOTabServiceConfigView: View {
         cachedTeamMembersPlanID = nil
         tab.pcoSnapshotKey = nil
         tab.pcoCachedRundownRows = []
+        tab.pcoServiceWindows = []
         tab.pcoCachedTeamAssignments = []
         tab.pcoRundownSnapshotTitles = []
     }
@@ -6094,6 +6160,7 @@ struct PCOTabServiceConfigView: View {
                 tab.pcoRundownSnapshotTitles = []
                 tab.pcoSnapshotKey = nil
                 tab.pcoCachedRundownRows = []
+                tab.pcoServiceWindows = []
                 tab.pcoCachedTeamAssignments = []
                 tab.pcoTeamPositionsByTeamName = nil
             }
@@ -6164,6 +6231,10 @@ struct PCOTabServiceConfigView: View {
             )
 
             let cachedRundownRows = PCOTileView.makeTabSnapshotRundownRows(
+                itemsAndTimes: itemsAndTimes,
+                rawSelectedLabels: tab.serviceTimeName
+            )
+            let serviceWindows = PCOTileView.makeTabServiceWindows(
                 itemsAndTimes: itemsAndTimes,
                 rawSelectedLabels: tab.serviceTimeName
             )
@@ -6340,6 +6411,7 @@ struct PCOTabServiceConfigView: View {
                 )
                 tab.pcoCachedRundownRows = cachedRundownRows
                 tab.pcoCachedTeamAssignments = cachedTeamAssignments
+                tab.pcoServiceWindows = serviceWindows
                 tab.pcoTeamPositionsByTeamName = positionsByTeamName.isEmpty ? nil : positionsByTeamName
             }
         } catch {
@@ -6360,6 +6432,7 @@ struct PCOTabServiceConfigView: View {
                     tab.pcoRundownSnapshotTitles = []
                     tab.pcoSnapshotKey = nil
                     tab.pcoCachedRundownRows = []
+                    tab.pcoServiceWindows = []
                     tab.pcoCachedTeamAssignments = []
                 }
             }
