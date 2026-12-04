@@ -10471,13 +10471,10 @@ private struct DashboardLiveModeChromeView: View {
     let isGraphMode: Bool
     let onToggleGraphCanvas: () -> Void
 
-    private var iconScale: Image.Scale {
-        #if os(iOS)
-        .medium
-        #else
-        .small
-        #endif
-    }
+    private var iconScale: Image.Scale { .medium }
+
+    /// Buttons are finger-sized everywhere: Live Mode runs on touch monitors and iPads (U2).
+    private let buttonSize: CGFloat = 44
 
     private var barFont: Font {
         #if os(iOS)
@@ -10487,27 +10484,27 @@ private struct DashboardLiveModeChromeView: View {
         #endif
     }
 
+    private func shortcutHelp(_ title: String, _ shortcut: String) -> String {
+        #if os(macOS)
+        "\(title) (\(shortcut))"
+        #else
+        title
+        #endif
+    }
+
     var body: some View {
         HStack(spacing: 8) {
-            Button(action: interactionWrapped(onToggleLiveMode)) {
-                Image(systemName: "xmark")
-                    .imageScale(iconScale)
-                    .frame(width: 28, height: 28)
-                    .liveModeToolbarIconChrome()
-            }
-            .buttonStyle(.plain)
-            .help("Exit Live Mode")
-
             Button(action: interactionWrapped(onSelectPreviousTab)) {
                 Image(systemName: "chevron.left")
                     .imageScale(iconScale)
-                    .frame(width: 28, height: 28)
+                    .frame(width: buttonSize, height: buttonSize)
                     .liveModeToolbarIconChrome()
             }
             .buttonStyle(.plain)
             .disabled(!canSelectPreviousTab)
             .opacity(canSelectPreviousTab ? 1.0 : 0.35)
-            .help("Previous Tab")
+            .help(shortcutHelp("Previous Tab", "⌘["))
+            .accessibilityLabel("Previous Tab")
 
             Menu {
                 ForEach(tabItems) { item in
@@ -10532,13 +10529,14 @@ private struct DashboardLiveModeChromeView: View {
                         .imageScale(.small)
                         .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(minWidth: 170)
-                .background(Color.white.opacity(0.08), in: Capsule(style: .continuous))
+                .padding(.horizontal, 14)
+                .frame(minWidth: 170, minHeight: buttonSize)
+                .background(Color.primary.opacity(0.08), in: Capsule(style: .continuous))
+                .contentShape(Capsule(style: .continuous))
             }
             .menuStyle(.borderlessButton)
             .buttonStyle(.plain)
+            .accessibilityLabel("Tab, \(selectedTitle)")
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in onInteractionBegan() }
@@ -10548,55 +10546,58 @@ private struct DashboardLiveModeChromeView: View {
             Button(action: interactionWrapped(onSelectNextTab)) {
                 Image(systemName: "chevron.right")
                     .imageScale(iconScale)
-                    .frame(width: 28, height: 28)
+                    .frame(width: buttonSize, height: buttonSize)
                     .liveModeToolbarIconChrome()
             }
             .buttonStyle(.plain)
             .disabled(!canSelectNextTab)
             .opacity(canSelectNextTab ? 1.0 : 0.35)
-            .help("Next Tab")
+            .help(shortcutHelp("Next Tab", "⌘]"))
+            .accessibilityLabel("Next Tab")
 
-            Button(action: interactionWrapped(onToggleGraphCanvas)) {
-                ZStack(alignment: .topTrailing) {
-                    DashboardSymbolImage(isGraphMode ? "square.grid.2x2" : "point.3.connected.trianglepath.dotted")
-                        .imageScale(iconScale)
-                        .foregroundStyle(isGraphMode ? Color.accentColor : Color.primary)
-                        .frame(width: 28, height: 28)
-                        .liveModeToolbarIconChrome()
-
-                }
-            }
-            .buttonStyle(.plain)
-            .help(isGraphMode ? "Switch to Canvas View" : "Switch to Graph View")
-
+            // Same items, names and icons as the edit toolbar's ⋯ menu, plus the view switch
+            // (rare during a live service, so it lives here rather than in the bar).
             Menu {
+                Button(action: interactionWrapped(onToggleGraphCanvas)) {
+                    Label(
+                        isGraphMode ? "Switch to Canvas View" : "Switch to Automation View",
+                        systemImage: isGraphMode ? "square.grid.2x2" : "point.3.connected.trianglepath.dotted"
+                    )
+                }
+                Divider()
                 Button(action: interactionWrapped(onShowTabSettings)) {
-                    Label("Tab Settings", systemImage: "slider.horizontal.below.rectangle")
+                    Label("Tab Settings…", systemImage: "slider.horizontal.below.rectangle")
                 }
                 Button(action: interactionWrapped(onShowRosters)) {
-                    Label("Rosters", systemImage: "person.3")
+                    Label("Rosters…", systemImage: DashboardSystemImage.name("list.dash.badge.ellipsis"))
                 }
                 Button(action: interactionWrapped(onShowSettings)) {
-                    Label("Settings", systemImage: "gearshape")
+                    Label("Settings…", systemImage: "gearshape")
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
                     .imageScale(iconScale)
-                    .frame(width: 28, height: 28)
+                    .frame(width: buttonSize, height: buttonSize)
                     .liveModeToolbarIconChrome()
             }
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .buttonStyle(.plain)
+            .accessibilityLabel("More")
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in onInteractionBegan() }
                     .onEnded { _ in onInteractionEnded() }
             )
+
+            // The same Live pill that entered Live Mode, now lit: it shows you're on air
+            // and pressing it exits.
+            LiveModePill(isLive: true, height: buttonSize, font: barFont, action: interactionWrapped(onToggleLiveMode))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .liveModePillSurface()
-        .frame(maxWidth: 460)
+        .frame(maxWidth: 520)
     }
 
     private func interactionWrapped(_ action: @escaping () -> Void) -> () -> Void {
