@@ -88,6 +88,6 @@ struct ProductionTileView: View {
         .multilineTextAlignment(resolvedTextAlignment)
         .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
         .fixedSize(horizontal: false, vertical: true)
-        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius))
+        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
     }
 }

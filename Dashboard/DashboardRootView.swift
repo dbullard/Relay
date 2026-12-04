@@ -270,6 +270,10 @@ struct DashboardRootView: View {
     @State private var canvasViewportPan: CGSize = .zero
     @State private var canvasViewportZoom: CGFloat = 1.0
     @State private var canvasPointer = CanvasPointerTracker()
+    #if os(iOS)
+    /// iPad with a hardware keyboard: the canvas holds focus so ⌘A / ⌘C / ⌘X / ⌘V reach it.
+    @FocusState private var canvasKeyboardFocused: Bool
+    #endif
     @State private var isViewportGestureActive: Bool = false
     @State private var canvasViewportPanBeforeLive: CGSize = .zero
     @State private var canvasViewportZoomBeforeLive: CGFloat = 1.0
@@ -346,6 +350,10 @@ struct DashboardRootView: View {
     @State private var showingSettings = false
     @State private var showingRosters = false
     @State private var showingKeyboardShortcuts = false
+    @State private var showingCommandPalette = false
+    @State private var commandPaletteRecentIDs: [String] = []
+    /// The Automation View's nodes and Add Node entries, collected as the palette opens.
+    @State private var commandPaletteGraphItems: [CommandPaletteItem] = []
     @State private var showingPCOConfigForTab = false
     @State private var settingsInitialSelection: DashboardSettingsInitialSelection = .general
     @State private var renamingTabIndex: Int? = nil
@@ -805,7 +813,7 @@ var body: some View {
                 didPushUndoForCurrentTileNudge = false
             }
         },
-        isTextInputActive: isTextInputActive,
+        isTextInputActive: isTextInputActive || showingCommandPalette,
         editActions: keyCatcherEditActions
     )
     .frame(width: 0, height: 0)
@@ -2065,6 +2073,9 @@ var body: some View {
                         selectedTileIDs.removeAll()
                     }
                 )
+                #if os(iOS)
+                .modifier(canvasHardwareKeyboardCommands)
+                #endif
                 .simultaneousGesture(
                     DragGesture()
                         .onChanged { value in
@@ -2131,6 +2142,11 @@ var body: some View {
             Label("Add Tile", systemImage: "plus")
         }
         .disabled(isMirrorTab)
+
+        // At the spot that was right-clicked (pointer), or a free spot (touch).
+        DashboardPasteMenuItem(isAvailable: { !isMirrorTab && DashboardClipboard.hasTiles }) {
+            pasteTiles()
+        }
 
         Button {
             selectAllTiles()
@@ -2994,15 +3010,22 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     private func selectNavigableDashboardTab(_ item: NavigableDashboardTabItem, animated: Bool = true) {
         switch item.target {
         case .local(let index):
+            selectLocalTab(at: index, animated: animated)
+        case .lan(let manifest):
+            selectLANManifestFromUnifiedNavigation(manifest)
+        }
+    }
+
+    /// Shows one of this dashboard's own tabs, leaving a LAN mirror if one is showing.
+    private func selectLocalTab(at index: Int, animated: Bool) {
+        if selectedLANShareId != nil {
             selectedLANShareId = nil
             selectedLANDeviceName = nil
             selectedLANPeerEndpointKey = nil
             lanMirrorReferenceCanvasSize = nil
             recomputeLANMirrorScale()
-            selectTab(at: index, animated: animated)
-        case .lan(let manifest):
-            selectLANManifestFromUnifiedNavigation(manifest)
         }
+        selectTab(at: index, animated: animated)
     }
 
     private func selectNavigableDashboardTab(at index: Int, animated: Bool = true) {
@@ -3897,8 +3920,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                     toggleVisibilityForSelectedTiles()
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .duplicateTileRequested)) { _ in
-                duplicateSelectedTiles()
+            .onReceive(NotificationCenter.default.publisher(for: .duplicateTileRequested)) { note in
+                // A tile's context menu names the tiles it acts on; the menu bar and toolbar
+                // duplicate the selection.
+                duplicateSelectedTiles(ids: note.object as? Set<UUID>)
             }
             .onReceive(NotificationCenter.default.publisher(for: .createTileGroupRequested)) { _ in
                 guard !isLiveMode else { return }
@@ -4329,13 +4354,14 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                     distributeSelectedTiles(axis: axis)
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .dashboardAlignSelectedTilesToGridRequested)) { _ in
+            // A tile's context menu names the tiles it acts on; the menu bar uses the selection.
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardAlignSelectedTilesToGridRequested)) { note in
                 guard canApplyCanvasMenuEdit else { return }
-                alignSelectedTilesToGridFromMenu()
+                alignTilesToGrid(ids: (note.object as? Set<UUID>) ?? selectedTileIDs)
             }
-            .onReceive(NotificationCenter.default.publisher(for: .dashboardResolveTileOverlapsRequested)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardResolveTileOverlapsRequested)) { note in
                 guard canApplyCanvasMenuEdit else { return }
-                resolveTileOverlapsFromMenu()
+                resolveTileOverlaps(ids: (note.object as? Set<UUID>) ?? selectedTileIDs)
             }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardHideTilesRequested)) { note in
                 guard !isLiveMode, layoutMode == .canvas,
@@ -4361,6 +4387,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 guard layoutMode == .graph else { return }
                 forwardGraphArrangeCommand(.tidyUp)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardTileClipboardRequested)) { note in
+                guard let request = note.object as? DashboardTileClipboardRequest else { return }
+                handleTileClipboardRequest(request)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAddItemRequested)) { _ in
                 guard !isLiveMode, selectedLANShareId == nil,
                       tabs.indices.contains(selectedTabIndex),
@@ -4375,7 +4405,32 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 }
             }
 
-        return c
+        let d = c
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardShowCommandPaletteRequested)) { _ in
+                if showingCommandPalette {
+                    showingCommandPalette = false
+                } else if !hasBlockingModalPresented {
+                    commandPaletteRecentIDs = CommandPaletteRecents.load()
+                    commandPaletteGraphItems = []
+                    if layoutMode == .graph {
+                        post(.dashboardCommandPaletteCollectGraphItems, CommandPaletteGraphRequest { items in
+                            commandPaletteGraphItems = items
+                        })
+                    }
+                    showingCommandPalette = true
+                }
+            }
+            .onChange(of: showingCommandPalette) { _, isOpen in
+                CommandPalettePresence.isOpen = isOpen
+                if !isOpen { commandPaletteGraphItems = [] }
+            }
+            .overlay {
+                if showingCommandPalette {
+                    commandPaletteOverlay
+                }
+            }
+
+        return d
     }
 
     /// Hands an Edit ▸ Arrange command to the showing graph (a local tab, outside Live Mode).
@@ -4384,6 +4439,404 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
               tabs.indices.contains(selectedTabIndex),
               tabs[selectedTabIndex].lanMirrorShareId == nil else { return }
         NotificationCenter.default.post(name: .dashboardGraphArrangeRequested, object: command)
+    }
+
+    // MARK: - Command palette (View ▸ Command Palette, ⌘K)
+
+    private var commandPaletteOverlay: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.2)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { showingCommandPalette = false }
+                .accessibilityHidden(true)
+            CommandPaletteView(
+                items: commandPaletteItems(),
+                recentIDs: commandPaletteRecentIDs,
+                onRun: { item in
+                    CommandPaletteRecents.record(item.id)
+                    showingCommandPalette = false
+                    // After the panel goes, so a sheet the command opens can present and
+                    // keyboard focus is back where the command expects it.
+                    DispatchQueue.main.async { item.perform() }
+                },
+                onDismiss: { showingCommandPalette = false }
+            )
+            .padding(.top, 72)
+            .padding(.horizontal, 20)
+        }
+    }
+
+    private func post(_ name: Notification.Name, _ object: Any? = nil) {
+        NotificationCenter.default.post(name: name, object: object)
+    }
+
+    /// What the palette can do right now: the menu commands that are enabled (with their
+    /// shortcuts), modules to add (nodes in Automation View), then every tab, tile and
+    /// module to jump to, and the Automation View's nodes.
+    private func commandPaletteItems() -> [CommandPaletteItem] {
+        let graphAdds = commandPaletteGraphItems.filter { $0.section == .add }
+        let graphNodes = commandPaletteGraphItems.filter { $0.section != .add }
+        return commandPaletteEditItems()
+            + commandPaletteArrangeItems()
+            + commandPaletteViewItems()
+            + commandPaletteDocumentItems()
+            + commandPaletteAddModuleItems()
+            + graphAdds
+            + commandPaletteNavigationItems()
+            + graphNodes
+    }
+
+    private var commandPaletteEditableTab: Bool {
+        selectedLANShareId == nil && tabs.indices.contains(selectedTabIndex)
+            && tabs[selectedTabIndex].lanMirrorShareId == nil
+    }
+
+    private func commandPaletteEditItems() -> [CommandPaletteItem] {
+        let isGraph = layoutMode == .graph
+        let canEdit = !isLiveMode && commandPaletteEditableTab
+        let selectionCount = isGraph ? selectedGraphNodeCount : selectedTileIDs.count
+        var items: [CommandPaletteItem] = []
+
+        if canEdit {
+            items.append(.init(id: "edit.add", title: isGraph ? "Add Node…" : "Add Tile…", section: .commands,
+                               systemImage: "plus", shortcut: "⇧⌘N", keywords: ["new", "insert", "module"]) {
+                post(.dashboardAddItemRequested)
+            })
+        }
+        if canEdit && selectionCount > 0 {
+            items.append(.init(id: "edit.cut", title: "Cut", section: .commands, systemImage: "scissors", shortcut: "⌘X") {
+                clipboardCommand(.cut)
+            })
+        }
+        if selectionCount > 0 {
+            items.append(.init(id: "edit.copy", title: "Copy", section: .commands, systemImage: "doc.on.doc", shortcut: "⌘C") {
+                clipboardCommand(.copy)
+            })
+        }
+        if canEdit && (isGraph ? DashboardClipboard.hasGraphNodes : DashboardClipboard.hasTiles) {
+            items.append(.init(id: "edit.paste", title: "Paste", section: .commands, systemImage: "doc.on.clipboard", shortcut: "⌘V") {
+                clipboardCommand(.paste)
+            })
+        }
+        if canEdit && selectionCount > 0 {
+            items.append(.init(id: "edit.duplicate", title: isGraph ? "Duplicate Node" : "Duplicate Tile", section: .commands,
+                               systemImage: "square.on.square", shortcut: "⌘D", keywords: ["copy"]) {
+                post(isGraph ? .duplicateGraphNodesRequested : .duplicateTileRequested)
+            })
+            items.append(.init(id: "edit.delete", title: DashboardMenuTitles.deleteSelection(isAutomation: isGraph), section: .commands,
+                               systemImage: "trash", shortcut: "⌫", keywords: ["remove"]) {
+                post(.prodLinkDeleteSelectionRequested)
+            })
+        }
+        if commandPaletteEditableTab && (isGraph || !(selectedTabSafe?.tiles.isEmpty ?? true)) {
+            items.append(.init(id: "edit.selectAll", title: "Select All", section: .commands,
+                               systemImage: "checkmark.circle", shortcut: "⌘A") {
+                if layoutMode == .graph {
+                    post(.dashboardGraphSelectAllRequested)
+                } else {
+                    selectAllTiles()
+                }
+            })
+        }
+        if canEdit && !isGraph && selectionCount > 0 {
+            items.append(.init(id: "edit.editTile", title: DashboardMenuTitles.editTiles(count: selectionCount), section: .commands,
+                               systemImage: "slider.horizontal.3", keywords: ["inspector", "settings"]) {
+                post(.dashboardEditSelectedTilesRequested)
+            })
+            items.append(.init(id: "edit.group", title: "Group Selected Tiles…", section: .commands,
+                               systemImage: "square.grid.2x2", shortcut: "⌘G") {
+                post(.createTileGroupRequested)
+            })
+        }
+        let hasHiddenItems = isGraph ? UserDefaults.standard.bool(forKey: "dashboard_has_hidden_nodes") : currentTabHasHiddenTiles()
+        if canEdit && (selectionCount > 0 || hasHiddenItems) {
+            items.append(.init(id: "edit.hideShow", title: isGraph ? "Hide/Show Selected Nodes" : "Hide/Show Selected Tiles",
+                               section: .commands, systemImage: "eye.slash", shortcut: "⇧⌘H", keywords: ["hidden", "unhide"]) {
+                post(.prodLinkToggleVisibilityRequested)
+            })
+        }
+        return items
+    }
+
+    private func commandPaletteArrangeItems() -> [CommandPaletteItem] {
+        let isGraph = layoutMode == .graph
+        guard !isLiveMode, commandPaletteEditableTab else { return [] }
+        let canArrange = (isGraph ? selectedGraphNodeCount : selectedTileIDs.count) >= 2
+        var items: [CommandPaletteItem] = []
+
+        if canArrange {
+            for alignment in ArrangeAlignment.allCases {
+                items.append(.init(id: "arrange.align.\(alignment.rawValue)", title: "Align \(alignment.title)", section: .commands,
+                                   systemImage: "align.horizontal.left", keywords: ["arrange", "line up"]) {
+                    post(.dashboardAlignSelectionRequested, alignment)
+                })
+            }
+            if !isGraph {
+                for dimension in ArrangeMatchDimension.allCases {
+                    items.append(.init(id: "arrange.match.\(dimension.rawValue)", title: "Match \(dimension.title)", section: .commands,
+                                       systemImage: "rectangle.expand.vertical", keywords: ["arrange", "same size"]) {
+                        post(.dashboardMatchTileSizeRequested, dimension)
+                    })
+                }
+            }
+            items.append(.init(id: "arrange.distribute.h", title: "Distribute Horizontally", section: .commands,
+                               systemImage: "distribute.horizontal.center", keywords: ["arrange", "space evenly"]) {
+                post(.dashboardDistributeSelectedTilesRequested, DistributeAxis.horizontal)
+            })
+            items.append(.init(id: "arrange.distribute.v", title: "Distribute Vertically", section: .commands,
+                               systemImage: "distribute.vertical.center", keywords: ["arrange", "space evenly"]) {
+                post(.dashboardDistributeSelectedTilesRequested, DistributeAxis.vertical)
+            })
+        }
+        if isGraph {
+            items.append(.init(id: "arrange.tidyUp", title: "Tidy Up", section: .commands,
+                               systemImage: "wand.and.stars", keywords: ["arrange", "layout", "clean"]) {
+                post(.dashboardTidyUpNodesRequested)
+            })
+        } else if gridSizeSetting > 0 {
+            if !selectedTileIDs.isEmpty {
+                items.append(.init(id: "arrange.alignToGrid", title: "Align to Grid", section: .commands,
+                                   systemImage: "square.grid.3x3", keywords: ["arrange", "snap"]) {
+                    post(.dashboardAlignSelectedTilesToGridRequested)
+                })
+            }
+            if !(selectedTabSafe?.tiles.isEmpty ?? true) {
+                items.append(.init(id: "arrange.resolveOverlaps", title: "Resolve Overlaps", section: .commands,
+                                   systemImage: "rectangle.on.rectangle.slash", keywords: ["arrange", "overlapping"]) {
+                    post(.dashboardResolveTileOverlapsRequested)
+                })
+            }
+        }
+        if !isGraph {
+            items.append(.init(id: "canvas.size", title: "Canvas Size…", section: .commands, systemImage: "aspectratio") {
+                post(.changeDashboardSizeRequested)
+            })
+            items.append(.init(id: "canvas.bringIn", title: "Bring All Tiles Into Canvas", section: .commands,
+                               systemImage: "arrow.down.right.and.arrow.up.left") {
+                post(.bringAllTilesIntoCanvasRequested)
+            })
+        }
+        return items
+    }
+
+    private func commandPaletteViewItems() -> [CommandPaletteItem] {
+        let isGraph = layoutMode == .graph
+        var items: [CommandPaletteItem] = []
+
+        if isGraph {
+            items.append(.init(id: "view.canvas", title: "Canvas View", section: .commands,
+                               systemImage: "square.grid.2x2", shortcut: "⌘1", keywords: ["switch", "tiles"]) {
+                post(.dashboardCanvasViewRequested)
+            })
+        } else {
+            items.append(.init(id: "view.automation", title: "Automation View", section: .commands,
+                               systemImage: "point.3.connected.trianglepath.dotted", shortcut: "⌘2", keywords: ["switch", "graph", "nodes"]) {
+                post(.dashboardAutomationViewRequested)
+            })
+        }
+        if !isGraph && !isLiveMode {
+            if !(selectedTabSafe?.tiles.isEmpty ?? true) || isTileOverviewVisible {
+                items.append(.init(id: "view.tileOverview", title: DashboardMenuTitles.tileOverviewToggle(isVisible: isTileOverviewVisible),
+                                   section: .commands, systemImage: "sidebar.left", shortcut: "⌃⌘S", keywords: ["sidebar", "list"]) {
+                    post(.dashboardToggleTileOverviewRequested)
+                })
+            }
+            if isInspectorVisible || (commandPaletteEditableTab && !selectedTileIDs.isEmpty) {
+                items.append(.init(id: "view.inspector", title: DashboardMenuTitles.inspectorToggle(isVisible: isInspectorVisible),
+                                   section: .commands, systemImage: "sidebar.right", shortcut: "⌥⌘I") {
+                    post(.dashboardToggleInspectorRequested)
+                })
+            }
+        }
+        if !isLiveMode {
+            items.append(.init(id: "view.zoomIn", title: "Zoom In", section: .commands, systemImage: "plus.magnifyingglass", shortcut: "⌘+") {
+                post(.dashboardViewportZoomRequested, ViewportZoomCommand.zoomIn)
+            })
+            items.append(.init(id: "view.zoomOut", title: "Zoom Out", section: .commands, systemImage: "minus.magnifyingglass", shortcut: "⌘−") {
+                post(.dashboardViewportZoomRequested, ViewportZoomCommand.zoomOut)
+            })
+            items.append(.init(id: "view.actualSize", title: "Actual Size", section: .commands, systemImage: "1.magnifyingglass", shortcut: "⌘0", keywords: ["zoom", "100%"]) {
+                post(.dashboardViewportZoomRequested, ViewportZoomCommand.actualSize)
+            })
+            items.append(.init(id: "view.grid", title: showGridEnabled ? "Hide Grid" : "Show Grid", section: .commands, systemImage: "grid") {
+                showGridEnabled.toggle()
+            })
+            items.append(.init(id: "view.snap", title: snapToGridEnabled ? "Turn Off Snap to Grid" : "Turn On Snap to Grid",
+                               section: .commands, systemImage: "dot.square", shortcut: "⌥⌘G") {
+                snapToGridEnabled.toggle()
+            })
+            items.append(.init(id: "view.guides", title: showGuidesEnabled ? "Hide Guides" : "Show Guides",
+                               section: .commands, systemImage: "ruler", shortcut: "⌘'") {
+                showGuidesEnabled.toggle()
+            })
+        }
+        items.append(.init(id: "view.liveMode", title: isLiveMode ? "Exit Live Mode" : "Enter Live Mode", section: .commands,
+                           systemImage: "play.rectangle", shortcut: "⌘L", keywords: ["present", "show"]) {
+            isLiveMode.toggle()
+        })
+        items.append(.init(id: "view.systemStatus", title: showSystemUsage ? "Hide System Status" : "Show System Status",
+                           section: .commands, systemImage: "gauge.with.dots.needle.33percent", keywords: ["cpu", "memory"]) {
+            showSystemUsage.toggle()
+        })
+        #if os(macOS)
+        items.append(.init(id: "window.variables", title: "Variables", section: .commands, systemImage: "x.squareroot", shortcut: "⌥⌘V", keywords: ["shared values"]) {
+            post(.relayShowSharedValues)
+        })
+        items.append(.init(id: "window.rosters", title: "Rosters", section: .commands, systemImage: "person.3", shortcut: "⌥⌘R", keywords: ["people", "team"]) {
+            post(.dashboardShowRostersRequested)
+        })
+        #endif
+        return items
+    }
+
+    private func commandPaletteDocumentItems() -> [CommandPaletteItem] {
+        var items: [CommandPaletteItem] = [
+            .init(id: "tab.new", title: "New Tab", section: .commands, systemImage: "plus.rectangle.on.rectangle", shortcut: "⌘T") {
+                post(.dashboardAddTabRequested)
+            },
+        ]
+        if !isLiveMode && commandPaletteEditableTab {
+            items.append(.init(id: "tab.duplicate", title: "Duplicate Tab", section: .commands, systemImage: "rectangle.on.rectangle") {
+                post(.dashboardDuplicateSelectedTabRequested)
+            })
+        }
+        items.append(.init(id: "tab.settings", title: "Tab Settings…", section: .commands, systemImage: "gearshape", keywords: ["planning center", "pco"]) {
+            post(.dashboardShowTabSettingsRequested)
+        })
+        if tabs.count > 1 {
+            items.append(.init(id: "tab.previous", title: "Select Previous Tab", section: .commands, systemImage: "chevron.left", shortcut: "⌘[") {
+                post(.dashboardSelectPreviousTabRequested)
+            })
+            items.append(.init(id: "tab.next", title: "Select Next Tab", section: .commands, systemImage: "chevron.right", shortcut: "⌘]") {
+                post(.dashboardSelectNextTabRequested)
+            })
+            if !isLiveMode && commandPaletteEditableTab {
+                items.append(.init(id: "tab.delete", title: "Delete Tab…", section: .commands, systemImage: "trash", keywords: ["remove", "close"]) {
+                    post(.dashboardDeleteSelectedTabRequested)
+                })
+            }
+        }
+        items.append(.init(id: "file.new", title: "New Dashboard", section: .commands, systemImage: "doc.badge.plus", shortcut: "⌘N") {
+            DashboardDocumentController.shared.newDocument()
+        })
+        items.append(.init(id: "file.open", title: "Open…", section: .commands, systemImage: "folder", shortcut: "⌘O") {
+            DashboardDocumentController.shared.openDocument()
+        })
+        if saveState.canSaveCurrentDocument {
+            items.append(.init(id: "file.save", title: "Save", section: .commands, systemImage: "square.and.arrow.down", shortcut: "⌘S") {
+                DashboardDocumentController.shared.saveCurrentDocument()
+            })
+        }
+        items.append(.init(id: "file.home", title: "Home", section: .commands, systemImage: "house", shortcut: "⇧⌘0", keywords: ["recent", "dashboards"]) {
+            post(.showHomeRequested)
+        })
+        items.append(.init(id: "app.settings", title: "Settings…", section: .commands, systemImage: "gearshape.2", shortcut: "⌘,", keywords: ["preferences"]) {
+            post(.prodLinkShowSettings)
+        })
+        items.append(.init(id: "help.shortcuts", title: "Keyboard Shortcuts…", section: .commands, systemImage: "keyboard") {
+            post(.prodLinkShowKeyboardShortcuts)
+        })
+        items.append(.init(id: "help.tutorial", title: "Start Tutorial…", section: .commands, systemImage: "graduationcap", keywords: ["help", "learn"]) {
+            post(.prodlinkStartTutorial)
+        })
+        return items
+    }
+
+    /// The other tabs, then every visible tile on every tab (found by its name, its modules
+    /// or its tab's name).
+    private func commandPaletteNavigationItems() -> [CommandPaletteItem] {
+        var items: [CommandPaletteItem] = []
+        for (index, tab) in tabs.enumerated() where !(selectedLANShareId == nil && index == selectedTabIndex) {
+            items.append(.init(id: "goto.tab.\(tab.id.uuidString)", title: commandPaletteTabName(tab, index: index),
+                               section: .tabs, systemImage: "rectangle.stack", keywords: ["tab", "go to"]) {
+                selectLocalTab(at: index, animated: true)
+            })
+        }
+        for (index, tab) in tabs.enumerated() {
+            items += commandPaletteTileItems(in: tab, tabIndex: index)
+        }
+        return items
+    }
+
+    private func commandPaletteTabName(_ tab: DashboardTab, index: Int) -> String {
+        let name = tab.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Tab \(index + 1)" : name
+    }
+
+    private func commandPaletteTileItems(in tab: DashboardTab, tabIndex: Int) -> [CommandPaletteItem] {
+        let tabName = commandPaletteTabName(tab, index: tabIndex)
+        return tab.tiles.filter { !$0.isHidden }.map { tile in
+            let tileID = tile.id
+            let summary = tileSummary(for: tile, in: tab)
+            let name = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return CommandPaletteItem(
+                id: "goto.tile.\(tileID.uuidString)",
+                title: name.isEmpty ? summary : name,
+                section: .tiles,
+                systemImage: "square.dashed",
+                keywords: ["tile", "module", "go to", summary],
+                subtitle: name.isEmpty ? tabName : "\(summary) · \(tabName)"
+            ) {
+                goToTile(id: tileID, tabIndex: tabIndex)
+            }
+        }
+    }
+
+    /// Opens the tile's tab on the canvas (leaving Automation View or a LAN mirror if need
+    /// be), then selects it and centres it.
+    private func goToTile(id: UUID, tabIndex: Int) {
+        if layoutMode != .canvas {
+            post(.dashboardCanvasViewRequested)
+        }
+        selectLocalTab(at: tabIndex, animated: false)
+        // After the tab's canvas is showing, so the pan uses its viewport.
+        DispatchQueue.main.async { revealTile(id: id) }
+    }
+
+    /// Edit mode on the canvas: a new tile holding each module the module catalog offers.
+    private func commandPaletteAddModuleItems() -> [CommandPaletteItem] {
+        guard layoutMode == .canvas, !isLiveMode, commandPaletteEditableTab, let tab = selectedTabSafe else { return [] }
+        let ndiCount = NDIStreamRegistry.shared.ndiModuleCount(forTab: tab.id)
+        #if os(iOS)
+        // One Live Transcription per tab on iPad.
+        let tabHasTranscription = tab.tiles.contains { tile in
+            (tile.modules ?? []).contains { if case .liveTranscription = $0.kind { return true } else { return false } }
+        }
+        #else
+        let tabHasTranscription = false
+        #endif
+        return DashboardModuleCatalog.all(initialPerson: nil, tileID: UUID(), ndiModuleCount: ndiCount)
+            .filter { entry in
+                guard !entry.isAtCapacity, entry.kind.isAvailableInCurrentBuild else { return false }
+                if case .liveTranscription = entry.kind { return !tabHasTranscription }
+                return true
+            }
+            .map { entry in
+                CommandPaletteItem(
+                    id: "add.module.\(entry.id)",
+                    title: "Add \(entry.title)",
+                    section: .add,
+                    systemImage: entry.systemImage,
+                    keywords: ["module", "tile", "new", "insert", entry.category.rawValue],
+                    subtitle: "New tile"
+                ) {
+                    addEmptyTile(module: entry.kind, actionName: "Add \(entry.title)")
+                }
+            }
+    }
+
+    /// Selects a tile and centres the canvas on it at the current zoom.
+    private func revealTile(id: UUID) {
+        guard let tile = selectedTabSafe?.tiles.first(where: { $0.id == id }) else { return }
+        if !isLiveMode { selectedTileIDs = [id] }
+        let size = effectiveTileSize(for: tile)
+        let center = CGPoint(x: tile.offset.width + size.width / 2, y: tile.offset.height + size.height / 2)
+        let zoom = max(0.0001, canvasViewportZoom)
+        canvasViewportPan = CGSize(
+            width: canvasViewportSize.width / 2 - center.x * zoom,
+            height: canvasViewportSize.height / 2 - center.y * zoom
+        )
     }
 
     // MARK: - Copy and paste (tiles here; nodes in the graph view)
@@ -4426,6 +4879,38 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     }
     #endif
 
+    #if os(iOS)
+    /// iPad with a hardware keyboard: ⌘A / ⌘C / ⌘X / ⌘V on the canvas, the same as the
+    /// Mac's Edit menu. Text fields take focus (and these keys) while they're being edited.
+    private var canvasHardwareKeyboardCommands: CanvasHardwareKeyboardCommands {
+        CanvasHardwareKeyboardCommands(
+            isFocused: $canvasKeyboardFocused,
+            isEnabled: layoutMode == .canvas && !isLiveMode && !isTextInputActive && !showingCommandPalette,
+            selectionCount: selectedTileIDs.count,
+            onCommand: { key in
+                switch key {
+                case "a":
+                    guard selectedLANShareId == nil else { return false }
+                    selectAllTiles()
+                    return true
+                case "c":
+                    guard !selectedTileIDs.isEmpty else { return false }
+                    clipboardCommand(.copy)
+                    return true
+                case "x":
+                    guard canApplyCanvasMenuEdit, !selectedTileIDs.isEmpty else { return false }
+                    clipboardCommand(.cut)
+                    return true
+                default:
+                    guard canApplyCanvasMenuEdit, DashboardClipboard.hasTiles else { return false }
+                    clipboardCommand(.paste)
+                    return true
+                }
+            }
+        )
+    }
+    #endif
+
     private func clipboardCommand(_ command: DashboardClipboardCommand) {
         if layoutMode == .graph {
             NotificationCenter.default.post(name: .dashboardGraphClipboardRequested, object: command)
@@ -4443,9 +4928,28 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         }
     }
 
+    /// Cut / Copy from a tile's context menu, for the tiles it acts on.
+    private func handleTileClipboardRequest(_ request: DashboardTileClipboardRequest) {
+        guard layoutMode == .canvas else { return }
+        switch request.command {
+        case .copy:
+            copyTiles(ids: request.tileIDs)
+        case .cut:
+            guard canApplyCanvasMenuEdit, !shouldBlockDelete else { return }
+            copyTiles(ids: request.tileIDs)
+            deleteTiles(with: request.tileIDs)
+        case .paste:
+            pasteTiles()
+        }
+    }
+
     private func copySelectedTiles() {
-        guard tabs.indices.contains(selectedTabIndex), !selectedTileIDs.isEmpty else { return }
-        DashboardClipboard.copyTiles(tabs[selectedTabIndex].tiles.filter { selectedTileIDs.contains($0.id) })
+        copyTiles(ids: selectedTileIDs)
+    }
+
+    private func copyTiles(ids: Set<UUID>) {
+        guard tabs.indices.contains(selectedTabIndex), !ids.isEmpty else { return }
+        DashboardClipboard.copyTiles(tabs[selectedTabIndex].tiles.filter { ids.contains($0.id) })
     }
 
     /// Pastes copied tiles (from any tab or dashboard) as new tiles: centred on the pointer
@@ -4577,12 +5081,12 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         canvasViewportPan = target.pan
     }
 
-    /// Edit ▸ Arrange ▸ Align to Grid: the tile context menu's Align, with undo.
-    private func alignSelectedTilesToGridFromMenu() {
-        guard tabs.indices.contains(selectedTabIndex), !selectedTileIDs.isEmpty else { return }
+    /// Arrange ▸ Align to Grid (Edit menu and tile context menu), with undo.
+    private func alignTilesToGrid(ids: Set<UUID>) {
+        guard tabs.indices.contains(selectedTabIndex), !ids.isEmpty else { return }
         let current = tabs[selectedTabIndex].tiles
         guard let aligned = DashboardTileArrangeOperations.alignedToGrid(
-            current, selectedIDs: selectedTileIDs, gridSize: CGFloat(gridSizeSetting)
+            current, selectedIDs: ids, gridSize: CGFloat(gridSizeSetting)
         ), aligned != current else { return }
 
         pushUndoSnapshot("Align to Grid")
@@ -4591,12 +5095,13 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         scheduleTabsSaveDebounced(reconcileGraphNodes: false)
     }
 
-    /// Edit ▸ Arrange ▸ Resolve Overlaps: the tile context menu's Resolve Overlaps.
-    private func resolveTileOverlapsFromMenu() {
+    /// Arrange ▸ Resolve Overlaps (Edit menu and tile context menu), with undo. Acts on
+    /// `ids`, or on every visible tile when that is empty.
+    private func resolveTileOverlaps(ids: Set<UUID>) {
         guard tabs.indices.contains(selectedTabIndex) else { return }
         guard let resolved = DashboardTileArrangeOperations.overlapsResolved(
             tabs[selectedTabIndex].tiles,
-            selectedIDs: selectedTileIDs,
+            selectedIDs: ids,
             gridSize: CGFloat(gridSizeSetting),
             canvasSize: canvasSize,
             defaultTileSize: defaultTileSize
@@ -7614,15 +8119,15 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             )
         }
 
-        private func duplicateSelectedTiles() {
+        private func duplicateSelectedTiles(ids: Set<UUID>? = nil) {
             guard tabs.indices.contains(selectedTabIndex) else { return }
-            guard !selectedTileIDs.isEmpty else { return }
+            let originalIDs = ids ?? selectedTileIDs
+            guard !originalIDs.isEmpty else { return }
             
             // Capture state before duplicating tiles
-            pushUndoSnapshot("Duplicate Tiles")
+            pushUndoSnapshot(originalIDs.count == 1 ? "Duplicate Tile" : "Duplicate Tiles")
             
             var tiles = tabs[selectedTabIndex].tiles
-            let originalIDs = selectedTileIDs
             
             // We'll collect the IDs of the new copies to select them afterward.
             var newSelection: Set<UUID> = []
@@ -7983,11 +8488,16 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
         /// Adds an empty tile centred on `viewportPoint` (a double-click or right-click on the
         /// canvas), or mid-view without one, moved to the nearest free spot if that's taken.
-        private func addEmptyTile(atViewportPoint viewportPoint: CGPoint? = nil, openModuleCatalog: Bool = false) {
+        private func addEmptyTile(
+            atViewportPoint viewportPoint: CGPoint? = nil,
+            openModuleCatalog: Bool = false,
+            module: DashboardModuleKind? = nil,
+            actionName: String = "Add Tile"
+        ) {
             guard tabs.indices.contains(selectedTabIndex) else { return }
 
             // Capture state before adding a new tile
-            pushUndoSnapshot("Add Tile")
+            pushUndoSnapshot(actionName)
 
             let canvas = CGSize(
                 width: canvasSize.width > 0 ? canvasSize.width : 1200,
@@ -8014,7 +8524,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
             let new = DashboardTileModel(
                 kind: .empty,
-                modules: nil,
+                modules: module.map { [DashboardModuleModel.newModule(kind: $0, order: 0)] },
                 offset: foundOffset,
                 showsTitle: false
             )
@@ -10860,3 +11370,31 @@ private struct SyncOrphanBanner: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 }
+
+#if os(iOS)
+/// Keeps the iPad canvas focused for a hardware keyboard (taking it back when editing in a
+/// text field ends or the selection changes) and hands it ⌘A / ⌘C / ⌘X / ⌘V.
+private struct CanvasHardwareKeyboardCommands: ViewModifier {
+    let isFocused: FocusState<Bool>.Binding
+    let isEnabled: Bool
+    let selectionCount: Int
+    /// "a", "c", "x" or "v"; returns whether it acted.
+    let onCommand: (String) -> Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focusable(isEnabled)
+            .focused(isFocused)
+            .onKeyPress(characters: CharacterSet(charactersIn: "aAcCxXvV"), phases: .down) { press in
+                guard isEnabled, press.modifiers.contains(.command) else { return .ignored }
+                return onCommand(press.characters.lowercased()) ? .handled : .ignored
+            }
+            .onChange(of: isEnabled, initial: true) { _, enabled in
+                if enabled { isFocused.wrappedValue = true }
+            }
+            .onChange(of: selectionCount) { _, _ in
+                if isEnabled { isFocused.wrappedValue = true }
+            }
+    }
+}
+#endif

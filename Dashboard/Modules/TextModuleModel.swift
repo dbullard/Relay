@@ -301,7 +301,7 @@ struct TextModuleView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Color.black.opacity(0.35))
                 )
         } else {
@@ -695,7 +695,7 @@ struct TextModuleSettingsView: View {
             .frame(maxWidth: .infinity)
             .frame(minHeight: 220)
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
             )
 

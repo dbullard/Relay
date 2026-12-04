@@ -8544,7 +8544,7 @@ struct ShureWirelessModuleView: View {
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.green.opacity(0.35))
             )
 
@@ -8577,7 +8577,7 @@ struct ShureWirelessModuleView: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(resolvedSecondaryColor.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -8645,7 +8645,7 @@ struct ShureWirelessModuleView: View {
                                         guard idx < demoRfBars else { return Color.secondary.opacity(0.2) }
                                         return isOLSegment ? Color.red.opacity(0.8) : Color.accentColor
                                     }()
-                                    RoundedRectangle(cornerRadius: 2)
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                                         .fill(fillColor)
                                         .frame(width: 10, height: 6)
                                 }
@@ -8672,7 +8672,7 @@ struct ShureWirelessModuleView: View {
                                         guard isLit else { return Color.secondary.opacity(0.2) }
                                         return isOverageSegment ? Color.red.opacity(0.8) : Color.accentColor
                                     }()
-                                    RoundedRectangle(cornerRadius: 2)
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                                         .fill(fillColor)
                                         .frame(width: 10, height: 6)
                                 }
@@ -8683,7 +8683,7 @@ struct ShureWirelessModuleView: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(resolvedSecondaryColor.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -8748,7 +8748,7 @@ struct ShureWirelessModuleView: View {
                         // Make the pill background stretch to full section width
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 6)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(channelStatusColor(for: descriptor))
                         )
                     }
@@ -8794,7 +8794,7 @@ struct ShureWirelessModuleView: View {
                         .padding(6)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(resolvedSecondaryColor.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
 
                 }
@@ -8844,7 +8844,7 @@ struct ShureWirelessModuleView: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(resolvedSecondaryColor.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
 
             if let descriptor = selectedChannelDescriptor {
@@ -8916,7 +8916,7 @@ struct ShureWirelessModuleView: View {
                                 }
                                 Spacer()
                                 Text(frequencyMHz ?? "—")
-                                    .font(captionFont)
+                                    .font(captionFont.monospacedDigit())
                                     .foregroundStyle(resolvedPrimaryColor)
                             }
                         }
@@ -8977,7 +8977,7 @@ struct ShureWirelessModuleView: View {
                             .padding(6)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(resolvedSecondaryColor.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                         } else if !isPsmTransmitter {
                             // For mic receivers: RF and audio are controlled by separate toggles.
@@ -9014,7 +9014,7 @@ struct ShureWirelessModuleView: View {
                                                             return isOLSegment ? Color.red.opacity(0.8) : Color.accentColor
                                                         }()
 
-                                                        RoundedRectangle(cornerRadius: 2)
+                                                        RoundedRectangle(cornerRadius: 2, style: .continuous)
                                                             .fill(fillColor)
                                                             .frame(width: 10, height: 6)
                                                     }
@@ -9051,7 +9051,7 @@ struct ShureWirelessModuleView: View {
                                 .padding(6)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(resolvedSecondaryColor.opacity(0.08))
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
                         }
                     }
@@ -9874,7 +9874,7 @@ struct ShureTileMicMeter: View {
                 // "fully pegged" by our own level math.
                 let isOverageSegment = index == segmentCount - 1
                 let isLit = isOverageSegment ? isOverloaded : (index < litSegments)
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(isLit ? (isOverageSegment ? Color.red.opacity(0.8) : Color.accentColor) : Color.secondary.opacity(0.2))
                     .frame(width: 8, height: 6)
             }
@@ -9915,7 +9915,7 @@ struct ShureTileStereoMeter: View {
         let litSegments = isActive ? Self.segments(for: level) : 0
         HStack(spacing: 2) {
             ForEach(0..<8, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(index < litSegments ? Color.accentColor : Color.secondary.opacity(0.2))
                     .frame(width: 10, height: 6)
             }

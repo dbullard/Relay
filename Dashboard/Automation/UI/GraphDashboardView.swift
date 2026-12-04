@@ -319,7 +319,7 @@ private struct GraphDeleteKeyMonitor: NSViewRepresentable {
 }
 
 private func isGraphTextInputActive() -> Bool {
-    if addNodeSearchIsFocused {
+    if addNodeSearchIsFocused || CommandPalettePresence.isOpen {
         return true
     }
 
@@ -1604,6 +1604,102 @@ private func connectNodes(from sourceNodeId: UUID, to targetNodeId: UUID) {
 
 /// "Connect to…" and "Delete Link" for a node's context menu. The menus build their
 /// items only when opened.
+/// Cut and Copy in a node's context menu: the selection when this node is part of it,
+/// otherwise just this node (which becomes the selection, as Duplicate does).
+@ViewBuilder
+private func graphNodeClipboardMenuItems(nodeId: UUID) -> some View {
+    let isCopyable = tab.graph?.moduleGroupNodeInstances.contains {
+        $0.id == nodeId && $0.groupKey != DashboardGraph.buttonTriggerGroupKey
+    } ?? false
+
+    Button("Cut") {
+        selectForGraphNodeMenu(nodeId)
+        performGraphClipboardCommand(.cut, viewSize: .zero)
+    }
+    .disabled(!isCopyable || isLiveMode)
+
+    Button("Copy") {
+        selectForGraphNodeMenu(nodeId)
+        performGraphClipboardCommand(.copy, viewSize: .zero)
+    }
+    .disabled(!isCopyable)
+}
+
+private func selectForGraphNodeMenu(_ nodeId: UUID) {
+    if !selectedGraphNodeIds.contains(nodeId) {
+        selectedGraphNodeIds = [nodeId]
+    }
+    // Cut deletes the selected wire instead of the nodes while one is selected.
+    interaction.setSelectedLinkId(nil)
+}
+
+/// Right-click (long-press on iPad) on the empty graph. Nodes and wires keep their own menus.
+@ViewBuilder
+private func graphBackgroundContextMenu(viewSize: CGSize) -> some View {
+    if isWorkEnabled && !isLiveMode {
+        Button("Add Node\u{2026}") {
+            openAddNodeOverlay(atViewPoint: graphPointer.isOverEmptyCanvas ? graphPointer.viewportLocation : nil)
+        }
+
+        // At the spot that was right-clicked (pointer), or where they were copied from (touch).
+        DashboardPasteMenuItem(isAvailable: { DashboardClipboard.hasGraphNodes }) {
+            performGraphClipboardCommand(.paste, viewSize: viewSize)
+        }
+
+        Button("Select All") {
+            selectAllVisibleGraphNodes()
+        }
+        .disabled(allVisibleGraphNodeIds.isEmpty)
+
+        Divider()
+
+        Button("Tidy Up") {
+            applyGraphArrangeCommand(.tidyUp)
+        }
+        .disabled(allVisibleGraphNodeIds.count < 2)
+    }
+}
+
+/// Edit ▸ Arrange in a node's context menu. Align and Distribute act on the selection when
+/// this node is one of two or more selected; Tidy Up works like the Edit menu's (the
+/// selection, or every visible node when fewer than two are selected).
+@ViewBuilder
+private func graphNodeArrangeMenu(nodeId: UUID) -> some View {
+    let canArrangeGroup = selectedGraphNodeIds.contains(nodeId) && selectedGraphNodeIds.count >= 2
+
+    Menu("Arrange") {
+        Menu("Align") {
+            ForEach(ArrangeAlignment.allCases, id: \.self) { alignment in
+                Button(alignment.title) {
+                    applyGraphArrangeCommand(.align(alignment))
+                }
+                if alignment == .right {
+                    Divider()
+                }
+            }
+        }
+        .disabled(!canArrangeGroup)
+
+        Divider()
+
+        Button("Distribute Horizontally") {
+            applyGraphArrangeCommand(.distribute(.horizontal))
+        }
+        .disabled(!canArrangeGroup)
+
+        Button("Distribute Vertically") {
+            applyGraphArrangeCommand(.distribute(.vertical))
+        }
+        .disabled(!canArrangeGroup)
+
+        Divider()
+
+        Button("Tidy Up") {
+            applyGraphArrangeCommand(.tidyUp)
+        }
+    }
+}
+
 @ViewBuilder
 private func graphNodeLinkMenuItems(nodeId: UUID) -> some View {
     Menu("Connect to\u{2026}") {
@@ -3537,6 +3633,9 @@ private func graphSceneView(
     }
     .coordinateSpace(.named("GraphSceneSpace"))
     .contentShape(Rectangle())
+    .contextMenu {
+        graphBackgroundContextMenu(viewSize: geoSize)
+    }
     #if os(macOS)
     .onContinuousHover { phase in
         switch phase {
@@ -5646,6 +5745,7 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
         .gesture(nodeDragGesture(tileId: nodeId))
         .modifier(nodeConnectAccessibility(nodeId))
         .contextMenu {
+            graphNodeClipboardMenuItems(nodeId: nodeId)
             Button("Duplicate Node") {
                 if !selectedGraphNodeIds.contains(nodeId) {
                     selectedGraphNodeIds = [nodeId]
@@ -5653,6 +5753,8 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
                 duplicateSelectedGraphNodes()
             }
 
+            Divider()
+            graphNodeArrangeMenu(nodeId: nodeId)
             Divider()
             graphNodeLinkMenuItems(nodeId: nodeId)
             Button("Clear Links") {
@@ -5807,6 +5909,7 @@ private func delayGraphOnlyNodeView(nodeId: UUID) -> some View {
         .gesture(nodeDragGesture(tileId: nodeId))
         .modifier(nodeConnectAccessibility(nodeId))
         .contextMenu {
+            graphNodeClipboardMenuItems(nodeId: nodeId)
             Button("Duplicate Node") {
                 if !selectedGraphNodeIds.contains(nodeId) {
                     selectedGraphNodeIds = [nodeId]
@@ -5814,6 +5917,8 @@ private func delayGraphOnlyNodeView(nodeId: UUID) -> some View {
                 duplicateSelectedGraphNodes()
             }
 
+            Divider()
+            graphNodeArrangeMenu(nodeId: nodeId)
             Divider()
             graphNodeLinkMenuItems(nodeId: nodeId)
             Button("Clear Links") {
@@ -6034,6 +6139,7 @@ private func conditionGraphOnlyNodeView(nodeId: UUID) -> some View {
         .gesture(nodeDragGesture(tileId: nodeId))
         .modifier(nodeConnectAccessibility(nodeId))
         .contextMenu {
+            graphNodeClipboardMenuItems(nodeId: nodeId)
             Button("Duplicate Node") {
                 if !selectedGraphNodeIds.contains(nodeId) {
                     selectedGraphNodeIds = [nodeId]
@@ -6041,6 +6147,8 @@ private func conditionGraphOnlyNodeView(nodeId: UUID) -> some View {
                 duplicateSelectedGraphNodes()
             }
 
+            Divider()
+            graphNodeArrangeMenu(nodeId: nodeId)
             Divider()
             graphNodeLinkMenuItems(nodeId: nodeId)
             Button("Clear Links") {
@@ -6184,6 +6292,7 @@ private func repeaterGraphOnlyNodeView(nodeId: UUID) -> some View {
         .gesture(nodeDragGesture(tileId: nodeId))
         .modifier(nodeConnectAccessibility(nodeId))
         .contextMenu {
+            graphNodeClipboardMenuItems(nodeId: nodeId)
             Button("Duplicate Node") {
                 if !selectedGraphNodeIds.contains(nodeId) {
                     selectedGraphNodeIds = [nodeId]
@@ -6191,6 +6300,8 @@ private func repeaterGraphOnlyNodeView(nodeId: UUID) -> some View {
                 duplicateSelectedGraphNodes()
             }
 
+            Divider()
+            graphNodeArrangeMenu(nodeId: nodeId)
             Divider()
             graphNodeLinkMenuItems(nodeId: nodeId)
             Button("Clear Links") {
@@ -6364,6 +6475,67 @@ private func pendingLinkFromCurrentOutput(of nodeId: UUID) -> PendingAddNodeLink
 }
 
 /// Name for a node in menus and messages ("OSC Send", a console's name, a trigger's name).
+// MARK: - Command palette (⌘K)
+
+/// What this view adds to the command palette: Add Node entries (outside Live Mode) and its
+/// nodes to jump to.
+private func commandPaletteGraphItems(viewSize: CGSize) -> [CommandPaletteItem] {
+    var items: [CommandPaletteItem] = []
+    if !isLiveMode && isWorkEnabled {
+        for group in addableGroups where group.isEnabled {
+            items.append(CommandPaletteItem(
+                id: "add.node.\(group.id)",
+                title: "Add \(group.title)",
+                section: .add,
+                systemImage: group.systemImage,
+                keywords: ["node", "new", "insert", "automation", group.category],
+                subtitle: "\(group.category) node"
+            ) {
+                // Mid-view, not where an earlier Add Node was anchored.
+                pendingAddNodeAnchor = nil
+                handleAddNodeSelection(group, canvasSize: viewSize)
+            })
+        }
+    }
+    var seen = Set<UUID>()
+    let groups = computedModuleGroups()
+    for nodeId in allVisibleGraphNodeIds where seen.insert(nodeId).inserted {
+        // A canvas-backed node's card shows its module group's title ("Timecode"), which
+        // `graphNodeDisplayName` gives as the trigger type ("Time") unless the tile is named.
+        let displayName = graphNodeDisplayName(nodeId)
+        let group = groups.first { groupNodeId(for: $0.key) == nodeId }
+        let title: String = {
+            guard let group, group.isCanvasBacked,
+                  canvasTriggerTileName(forGroupKey: group.key) == nil else { return displayName }
+            return group.title
+        }()
+        items.append(CommandPaletteItem(
+            id: "goto.node.\(nodeId.uuidString)",
+            title: title,
+            section: .automation,
+            systemImage: "point.3.connected.trianglepath.dotted",
+            keywords: ["node", "automation", "go to", displayName] + (group.map { [$0.title] } ?? []),
+            subtitle: isTriggerNodeId(nodeId) ? "Trigger node" : "Node"
+        ) {
+            revealGraphNode(nodeId, viewSize: viewSize)
+        })
+    }
+    return items
+}
+
+/// Selects a node and centres the view on it at the current zoom.
+private func revealGraphNode(_ nodeId: UUID, viewSize: CGSize) {
+    graphIsFocused = true
+    interaction.setSelectedLinkId(nil)
+    selectedGraphNodeIds = [nodeId]
+    let position = persistedNodePosition(for: nodeId)
+    let safeZoom = max(0.0001, zoom)
+    pan = CGSize(
+        width: viewSize.width / 2 - position.x * safeZoom,
+        height: viewSize.height / 2 - position.y * safeZoom
+    )
+}
+
 private func graphNodeDisplayName(_ nodeId: UUID) -> String {
     if let device = consoleDevice(forNodeId: nodeId) {
         return device.name.isEmpty ? "Audio Console" : device.name
@@ -6436,7 +6608,7 @@ var body: some View {
                 )
             )
             #else
-            // iPad with a hardware keyboard: Delete, ⌘A and arrow-key nudge.
+            // iPad with a hardware keyboard: Delete, ⌘A, ⌘C / ⌘X / ⌘V and arrow-key nudge.
             .onKeyPress(keys: [.delete, .deleteForward]) { _ in
                 guard shouldHandleGraphKeyboardCommand(),
                       !selectedGraphNodeIds.isEmpty || interaction.untrackedSelectedLinkId != nil else { return .ignored }
@@ -6447,6 +6619,16 @@ var body: some View {
                 guard press.modifiers.contains(.command), shouldHandleGraphKeyboardCommand() else { return .ignored }
                 selectAllVisibleGraphNodes()
                 return .handled
+            }
+            .onKeyPress(characters: CharacterSet(charactersIn: "cCxXvV"), phases: .down) { press in
+                guard press.modifiers.contains(.command), shouldHandleGraphKeyboardCommand() else { return .ignored }
+                let command: DashboardClipboardCommand
+                switch press.characters.lowercased() {
+                case "c": command = .copy
+                case "x": command = .cut
+                default: command = .paste
+                }
+                return performGraphClipboardCommand(command, viewSize: geo.size) ? .handled : .ignored
             }
             .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
                 guard shouldHandleGraphKeyboardCommand(), !selectedGraphNodeIds.isEmpty else { return .ignored }
@@ -6460,6 +6642,10 @@ var body: some View {
                 return .handled
             }
             #endif
+            // ⌘K: this view's nodes and Add Node entries, added as the palette opens.
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardCommandPaletteCollectGraphItems)) { note in
+                (note.object as? CommandPaletteGraphRequest)?.deliver(commandPaletteGraphItems(viewSize: geo.size))
+            }
             .onReceive(NotificationCenter.default.publisher(for: .duplicateGraphNodesRequested)) { _ in
                 duplicateSelectedGraphNodes()
             }
@@ -7021,6 +7207,8 @@ private func canvasBackedModuleGroupNodeView(
         .gesture(nodeDragGesture(tileId: nodeId))
         .modifier(nodeConnectAccessibility(nodeId))
         .contextMenu {
+            graphNodeArrangeMenu(nodeId: nodeId)
+            Divider()
             graphNodeLinkMenuItems(nodeId: nodeId)
             Button("Clear Links") {
                 removeOutgoingLinks(fromNodeId: nodeId)
@@ -7279,6 +7467,7 @@ private func graphOnlyModuleGroupNodeView(
         .contextMenu {
             let isButtonTrigger = key == DashboardGraph.buttonTriggerGroupKey
 
+            graphNodeClipboardMenuItems(nodeId: nodeId)
             Button("Duplicate Node") {
                 if !selectedGraphNodeIds.contains(nodeId) {
                     selectedGraphNodeIds = [nodeId]
@@ -7287,6 +7476,8 @@ private func graphOnlyModuleGroupNodeView(
             }
             .disabled(isButtonTrigger)
 
+            Divider()
+            graphNodeArrangeMenu(nodeId: nodeId)
             Divider()
             graphNodeLinkMenuItems(nodeId: nodeId)
             Button("Clear Links") {
@@ -7947,6 +8138,7 @@ private func consoleNodeView(
     .gesture(nodeDragGesture(tileId: nodeId))
     .modifier(nodeConnectAccessibility(nodeId))
     .contextMenu {
+        graphNodeClipboardMenuItems(nodeId: nodeId)
         Button("Duplicate Node") {
             if !selectedGraphNodeIds.contains(nodeId) {
                 selectedGraphNodeIds = [nodeId]
@@ -7954,6 +8146,8 @@ private func consoleNodeView(
             duplicateSelectedGraphNodes()
         }
 
+        Divider()
+        graphNodeArrangeMenu(nodeId: nodeId)
         Divider()
         graphNodeLinkMenuItems(nodeId: nodeId)
         Button("Clear Links") {
@@ -8011,6 +8205,7 @@ private func missingConsoleNodeView(nodeId: UUID) -> some View {
     .gesture(nodeDragGesture(tileId: nodeId))
     .modifier(nodeConnectAccessibility(nodeId))
     .contextMenu {
+        graphNodeClipboardMenuItems(nodeId: nodeId)
         Button("Duplicate Node") {
             if !selectedGraphNodeIds.contains(nodeId) {
                 selectedGraphNodeIds = [nodeId]
@@ -8018,6 +8213,8 @@ private func missingConsoleNodeView(nodeId: UUID) -> some View {
             duplicateSelectedGraphNodes()
         }
 
+        Divider()
+        graphNodeArrangeMenu(nodeId: nodeId)
         Divider()
         graphNodeLinkMenuItems(nodeId: nodeId)
         Button("Clear Links") {
@@ -8251,6 +8448,7 @@ private func vistaNodeView(nodeId: UUID, pos: CGPoint) -> some View {
     .gesture(nodeDragGesture(tileId: nodeId))
     .modifier(nodeConnectAccessibility(nodeId))
     .contextMenu {
+        graphNodeClipboardMenuItems(nodeId: nodeId)
         Button("Duplicate Node") {
             if !selectedGraphNodeIds.contains(nodeId) {
                 selectedGraphNodeIds = [nodeId]
@@ -8258,6 +8456,8 @@ private func vistaNodeView(nodeId: UUID, pos: CGPoint) -> some View {
             duplicateSelectedGraphNodes()
         }
 
+        Divider()
+        graphNodeArrangeMenu(nodeId: nodeId)
         Divider()
         graphNodeLinkMenuItems(nodeId: nodeId)
         Button("Clear Links") {

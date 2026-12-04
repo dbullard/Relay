@@ -312,6 +312,14 @@ struct RelayCommands: Commands {
 
         // Extend the existing system View menu by placing after the Sidebar group
         CommandGroup(after: .sidebar) {
+            // Search and run any command, or jump to a tab or tile.
+            Button("Command Palette…") {
+                post(.dashboardShowCommandPaletteRequested)
+            }
+            .keyboardShortcut("k", modifiers: [.command])
+
+            Divider()
+
             Toggle("Canvas View", isOn: viewModeBinding("canvas"))
                 .keyboardShortcut("1", modifiers: [.command])
 
@@ -544,6 +552,13 @@ extension Notification.Name {
 }
 extension Notification.Name {
     static let duplicateTileRequested = Notification.Name("duplicateTileRequested")
+    /// Cut / Copy from a tile's context menu. object: `DashboardTileClipboardRequest`.
+    static let dashboardTileClipboardRequested = Notification.Name("Relay.TileClipboardRequested")
+    /// View ▸ Command Palette (⌘K): opens the palette, or closes it when it's open.
+    static let dashboardShowCommandPaletteRequested = Notification.Name("Relay.ShowCommandPaletteRequested")
+    /// Posted with a `CommandPaletteGraphRequest` as the palette opens; the showing Automation
+    /// View hands its nodes and Add Node entries to the request's `deliver`.
+    static let dashboardCommandPaletteCollectGraphItems = Notification.Name("Relay.CommandPaletteCollectGraphItems")
 }
 extension Notification.Name {
     static let duplicateGraphNodesRequested = Notification.Name("duplicateGraphNodesRequested")

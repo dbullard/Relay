@@ -23,6 +23,7 @@ struct DashboardKeyboardShortcutsView: View {
         SectionModel(
             title: "View",
             items: [
+                ("Cmd + K", "Command Palette", "Search and run any command, or jump to a tab or tile"),
                 ("Cmd + L", "Toggle Live Mode", "Live Mode ends only with this or the live menu, never with a double-tap"),
                 ("Cmd + 1", "Switch to Canvas View", nil),
                 ("Cmd + 2", "Switch to Automation View", nil),
@@ -47,8 +48,10 @@ struct DashboardKeyboardShortcutsView: View {
             title: "Editing",
             items: [
                 ("Cmd + Shift + N", "Add Tile or Node", "At the pointer when it's over the canvas"),
-                ("Cmd + C", "Copy Selected Tiles or Nodes", "Mac only"),
-                ("Cmd + V", "Paste Tiles or Nodes", "Mac only; works across tabs and dashboards"),
+                ("Cmd + C", "Copy Selected Tiles or Nodes", nil),
+                ("Cmd + X", "Cut Selected Tiles or Nodes", nil),
+                ("Cmd + V", "Paste Tiles or Nodes", "Works across tabs and dashboards"),
+                ("Cmd + A", "Select All Tiles or Nodes", nil),
                 ("Cmd + D", "Duplicate Selected Tile or Node", nil),
                 ("Cmd + G", "Group Selected Tiles", nil),
                 ("Delete", "Delete Selected Tiles or Nodes", "Edit Mode only"),

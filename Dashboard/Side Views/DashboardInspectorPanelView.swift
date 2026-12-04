@@ -155,19 +155,7 @@ struct DashboardInspectorPanelView: View {
                 var tile = tileBinding.wrappedValue
                 var modules = tile.modules ?? []
                 let nextOrder = (modules.map { $0.order }.max() ?? -1) + 1
-                let newModule: DashboardModuleModel = {
-                    switch kind {
-                    case .time:
-                        return DashboardModuleModel(kind: kind, order: nextOrder, timeConfig: TimeModuleConfig.default())
-                    case .timecode:
-                        return DashboardModuleModel(kind: kind, order: nextOrder, timecodeConfig: TimecodeModuleConfig.default())
-                    case .dawTransport:
-                        return DashboardModuleModel(kind: kind, order: nextOrder, dawTransportConfig: DAWTransportModuleConfiguration.default())
-                    default:
-                        return DashboardModuleModel(kind: kind, order: nextOrder)
-                    }
-                }()
-                modules.append(newModule)
+                modules.append(DashboardModuleModel.newModule(kind: kind, order: nextOrder))
                 tile.modules = modules
                 tileBinding.wrappedValue = tile
                 markUnsavedAndScheduleSave()

@@ -257,3 +257,53 @@ final class DashboardEditingEfficiencyTests: XCTestCase {
         ))
     }
 }
+
+/// View ▸ Command Palette: search ranking and the recent list.
+final class CommandPaletteTests: XCTestCase {
+
+    private func item(_ title: String, keywords: [String] = []) -> CommandPaletteItem {
+        CommandPaletteItem(id: title, title: title, section: .commands, systemImage: "circle", keywords: keywords) {}
+    }
+
+    func testPrefixBeatsWordPrefixBeatsLettersInOrder() {
+        let items = [item("Show Guides"), item("Group Selected Tiles…"), item("Go to Settings")]
+        let ranked = CommandPaletteSearch.ranked(items, query: "gro")
+        XCTAssertEqual(ranked.map(\.title), ["Group Selected Tiles…"])
+
+        let byWord = CommandPaletteSearch.ranked([item("Show Guides"), item("Guides Panel")], query: "gui")
+        XCTAssertEqual(byWord.map(\.title), ["Guides Panel", "Show Guides"])
+    }
+
+    func testEveryQueryWordHasToMatch() {
+        let items = [item("Align Left Edges"), item("Align Top Edges"), item("Distribute Horizontally")]
+        XCTAssertEqual(CommandPaletteSearch.ranked(items, query: "align top").map(\.title), ["Align Top Edges"])
+    }
+
+    func testKeywordsAndInitialsFindItems() {
+        let items = [item("Delete Selected Tiles", keywords: ["remove"]), item("Zoom In")]
+        XCTAssertEqual(CommandPaletteSearch.ranked(items, query: "remove").map(\.title), ["Delete Selected Tiles"])
+        XCTAssertEqual(CommandPaletteSearch.ranked(items, query: "zi").map(\.title), ["Zoom In"])
+    }
+
+    func testSubtitleIsSearchedButATitleMatchRanksFirst() {
+        let inTab = CommandPaletteItem(id: "a", title: "Stage Left", section: .tiles, systemImage: "circle",
+                                       subtitle: "RTA · Monitors") {}
+        let named = CommandPaletteItem(id: "b", title: "Monitors", section: .tabs, systemImage: "circle") {}
+        XCTAssertEqual(CommandPaletteSearch.ranked([inTab, named], query: "monitors").map(\.id), ["b", "a"])
+        XCTAssertEqual(CommandPaletteSearch.ranked([inTab, named], query: "rta").map(\.id), ["a"])
+    }
+
+    func testNoMatchIsEmptyAndEmptyQueryKeepsOrder() {
+        let items = [item("New Tab"), item("Open…")]
+        XCTAssertTrue(CommandPaletteSearch.ranked(items, query: "qqq").isEmpty)
+        XCTAssertEqual(CommandPaletteSearch.ranked(items, query: "  ").map(\.title), ["New Tab", "Open…"])
+    }
+
+    func testRecentsPutTheLatestFirstWithoutDuplicatesUpToTheLimit() {
+        var ids = ["a", "b", "c"]
+        ids = CommandPaletteRecents.updated(ids, adding: "b")
+        XCTAssertEqual(ids, ["b", "a", "c"])
+        for id in ["d", "e", "f", "g"] { ids = CommandPaletteRecents.updated(ids, adding: id) }
+        XCTAssertEqual(ids, ["g", "f", "e", "d", "b"])
+    }
+}

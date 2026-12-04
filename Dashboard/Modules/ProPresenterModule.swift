@@ -4067,9 +4067,11 @@ struct ProPresenterModuleEditView: View {
                 Image(systemName: "minus.circle")
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Fewer Lines")
+            .disabled(config.maxPreviewLines <= 1)
 
             Text("\(config.maxPreviewLines)")
-                .font(.caption)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 20, alignment: .trailing)
 
@@ -4079,6 +4081,8 @@ struct ProPresenterModuleEditView: View {
                 Image(systemName: "plus.circle")
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("More Lines")
+            .disabled(config.maxPreviewLines >= 6)
         }
         .contentShape(Rectangle())
     }

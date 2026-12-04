@@ -135,7 +135,7 @@ struct TimecodeModuleView: View {
             reason: isTimecodeLocked ? nil : "No timecode lock",
             badgeFont: captionFont
         )
-        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius))
+        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
         .onReceive(TimecodeService.shared.$timecodeString) { value in
             timecodeString = value
         }
