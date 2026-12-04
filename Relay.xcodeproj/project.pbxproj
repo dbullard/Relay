@@ -441,6 +441,7 @@
 				SharedValues/LinkedComputerPersonVariables.swift,
 				SharedValues/LinkedDeviceVariables.swift,
 				SharedValues/SharedValueCatalog.swift,
+				SharedValues/SharedValueGroups.swift,
 				SharedValues/SharedValueModels.swift,
 				SharedValues/SharedValuePickerCoordinator.swift,
 				SharedValues/SharedValueResolver.swift,

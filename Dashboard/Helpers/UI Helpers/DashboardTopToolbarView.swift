@@ -1402,6 +1402,14 @@ struct DashboardTopToolbarView: View {
     private var commandsMenuItems: some View {
         // Dashboard (former toolbar buttons)
         Button {
+            presentAfterCommandsMenuDismisses {
+                NotificationCenter.default.post(name: .dashboardShowCommandPaletteRequested, object: nil)
+            }
+        } label: {
+            Label("Command Palette…", systemImage: "magnifyingglass")
+        }
+
+        Button {
             presentAfterCommandsMenuDismisses { showingPCOConfigForTab = true }
         } label: {
             Label("Tab Settings…", systemImage: "slider.horizontal.below.rectangle")
@@ -1551,6 +1559,11 @@ struct DashboardTopToolbarView: View {
             LazyVStack(alignment: .leading, spacing: 2) {
                 // Former toolbar buttons, gathered here so the toolbar keeps only frequent actions.
                 commandsMenuSectionHeader("Dashboard", disabledColor: menuDisabledColor)
+                commandsMenuRow("Command Palette…", systemImage: "magnifyingglass", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
+                    presentAfterCommandsMenuDismisses {
+                        NotificationCenter.default.post(name: .dashboardShowCommandPaletteRequested, object: nil)
+                    }
+                }
                 commandsMenuRow("Tab Settings…", systemImage: "slider.horizontal.below.rectangle", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
                     presentAfterCommandsMenuDismisses { showingPCOConfigForTab = true }
                 }
@@ -3028,6 +3041,21 @@ struct DashboardTopToolbarView: View {
             // Leading cluster (no background)
             HStack(spacing: 8) {
                 commandsMenu()
+
+                // The command palette without a hardware keyboard (⌘K). Posted directly, not
+                // after a menu closes, so a field being typed in keeps focus and a variable
+                // picked in the palette goes into it.
+                Button {
+                    NotificationCenter.default.post(name: .dashboardShowCommandPaletteRequested, object: nil)
+                } label: {
+                    DashboardSymbolImage("magnifyingglass")
+                        .imageScale(iconScale)
+                        .foregroundStyle(toolbarForeground)
+                        .frame(width: iconW, height: iconH)
+                        .toolbarIconChrome(isActive: false)
+                }
+                .buttonStyle(ToolbarIconButtonStyle())
+                .toolbarButtonAccessibility("Command Palette", help: "Search commands, tabs, tiles and variables (⌘K)")
 
                 // Every slot stays put in both views (disabled where it doesn't apply).
                 let overviewEnabled = !isGraphMode && canToggleOverview

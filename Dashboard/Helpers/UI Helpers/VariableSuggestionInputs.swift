@@ -413,6 +413,63 @@ struct VariableSuggestingTextField: View {
     }
 }
 
+#if !os(macOS)
+private struct VariableTokenInsertionTargetKey: EnvironmentKey {
+    static let defaultValue: SharedValueTextFieldInsertionTarget? = nil
+}
+
+extension EnvironmentValues {
+    /// Set by a field with its own Variables button, so the button and the text input
+    /// share one insertion target (the button arms it; the input inserts at its cursor).
+    fileprivate var variableTokenInsertionTarget: SharedValueTextFieldInsertionTarget? {
+        get { self[VariableTokenInsertionTargetKey.self] }
+        set { self[VariableTokenInsertionTargetKey.self] = newValue }
+    }
+}
+
+/// The iPad editing input of `AutomationVariableTokenField`. It takes focus as it appears,
+/// reports focus to the field's insertion target, and keeps the cursor in `selection`,
+/// which the field owns so a pick still lands there after editing has ended.
+private struct TokenInsertingTextInput: View {
+    let title: String
+    @Binding var text: String
+    @Binding var selection: TextSelection?
+    let multiline: Bool
+    let target: SharedValueTextFieldInsertionTarget
+    let onEndEditing: () -> Void
+    @FocusState private var isFocused: Bool
+    @State private var appearedAt = Date.distantPast
+
+    var body: some View {
+        Group {
+            if multiline {
+                TextEditor(text: $text, selection: $selection)
+            } else {
+                TextField(title, text: $text, selection: $selection)
+            }
+        }
+        .focused($isFocused)
+        .onAppear {
+            appearedAt = Date()
+            // Focus once the field is in the window.
+            DispatchQueue.main.async { isFocused = true }
+        }
+        .onChange(of: isFocused) { _, focused in
+            target.isFocused = focused
+            if focused {
+                SharedValuePickerCoordinator.shared.target = target
+            } else if Date().timeIntervalSince(appearedAt) < 0.4 {
+                // Something on the node took focus during the tap that opened the field.
+                DispatchQueue.main.async { isFocused = true }
+            } else {
+                onEndEditing()
+            }
+        }
+        .onDisappear { target.isFocused = false }
+    }
+}
+#endif
+
 /// A graph text input whose Variables button inserts into this specific field.
 struct AutomationVariableTokenField: View {
     let title: String
@@ -477,11 +534,20 @@ struct AutomationVariableTokenField: View {
                     VariableSuggestingTextField(title, text: $text, activatesOnAppear: true) { endEditing() }
                 }
                 #else
-                if multiline {
-                    VariableSuggestingTextEditor(text: $text)
-                        .frame(minHeight: 64)
+                // Like GraphTextField: a graph node takes taps meant for a text field, so
+                // the value shows as text and the field appears when it's tapped.
+                if !isEditing {
+                    touchDisplay
                 } else {
-                    VariableSuggestingTextField(title, text: $text)
+                    TokenInsertingTextInput(
+                        title: title,
+                        text: $text,
+                        selection: $selection,
+                        multiline: multiline,
+                        target: insertionTarget,
+                        onEndEditing: endEditing
+                    )
+                    .frame(minHeight: multiline ? 64 : nil)
                 }
                 #endif
             }
@@ -491,7 +557,52 @@ struct AutomationVariableTokenField: View {
 
             AutomationVariableInsertButton(title: title, text: $text)
         }
+        #if !os(macOS)
+        .environment(\.variableTokenInsertionTarget, insertionTarget)
+        .onAppear(perform: connectInsertionTarget)
+        #endif
     }
+
+    #if !os(macOS)
+    @State private var insertionTarget = SharedValueTextFieldInsertionTarget()
+    /// The cursor, kept while not editing so a variable picked from the Variables sheet
+    /// (which ends editing) goes where the user left it.
+    @State private var selection: TextSelection?
+
+    /// Picks go into the text at the cursor whether or not the field is being edited;
+    /// giving focus back reopens the editor.
+    private func connectInsertionTarget() {
+        let text = $text
+        let selection = $selection
+        insertionTarget.insert = { token in
+            var value = text.wrappedValue
+            let caret = SharedValueTokenInsertion.insert(token, into: &value, selection: selection.wrappedValue)
+            text.wrappedValue = value
+            selection.wrappedValue = caret
+        }
+        insertionTarget.focus = { beginEditing() }
+    }
+
+    private var touchDisplay: some View {
+        Group {
+            if text.isEmpty {
+                Text(title).foregroundStyle(.tertiary)
+            } else {
+                Text(verbatim: text).foregroundStyle(isEnabled ? .primary : .secondary)
+            }
+        }
+        .lineLimit(multiline ? nil : 1)
+        .truncationMode(.tail)
+        .frame(maxWidth: .infinity, minHeight: multiline ? 64 : 28, alignment: multiline ? .topLeading : .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { beginEditing() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(verbatim: text))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { beginEditing() }
+    }
+    #endif
 
     #if os(macOS)
     /// Same size and frame as the editing views, so clicking in doesn't shift the layout.
@@ -571,9 +682,28 @@ struct AutomationVariableInsertButton: View {
         .help("Insert a variable")
         .accessibilityLabel("Insert variable into \(title)")
         #else
-        EmptyView()
+        Button {
+            // A field's own input shares its target, so the pick lands at its cursor.
+            // Used beside some other input, the pick is appended.
+            let target = fieldTarget ?? appendingTarget
+            if fieldTarget == nil {
+                appendingTarget.insert = { [$text] token in $text.wrappedValue += token }
+            }
+            // The Variables sheet ends editing; arming sends its pick here anyway.
+            SharedValuePickerCoordinator.shared.arm(target)
+            NotificationCenter.default.post(name: .relayShowSharedValues, object: nil)
+        } label: {
+            Image(systemName: "number.square")
+        }
+        .buttonStyle(GraphBorderlessButtonStyle())
+        .accessibilityLabel("Insert variable into \(title)")
         #endif
     }
+
+    #if !os(macOS)
+    @Environment(\.variableTokenInsertionTarget) private var fieldTarget
+    @State private var appendingTarget = SharedValueTextFieldInsertionTarget()
+    #endif
 }
 
 struct VariableSuggestingTextEditor: View {
