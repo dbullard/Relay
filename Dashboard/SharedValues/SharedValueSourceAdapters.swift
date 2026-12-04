@@ -8,6 +8,11 @@ struct SharedValueWirelessSnapshot: Equatable {
     var connected: Bool
 }
 
+private struct WirelessChannelKey: Hashable {
+    let deviceID: UUID
+    let channel: Int
+}
+
 @MainActor
 final class SharedValueWirelessAdapter {
     private let store: SharedValueStore
@@ -28,15 +33,31 @@ final class SharedValueWirelessAdapter {
         // Collect every wireless reading first and apply them in one batch: per-value store
         // writes each re-sorted and re-published the whole snapshot (many times per tick).
         var updates: [SharedValueWirelessUpdate] = []
+        // Each channel backs four values (battery, RF, audio, connected): read it once per pass
+        // instead of four service lookups and reports.
+        var shureReadings: [WirelessChannelKey: SharedValueWirelessSnapshot?] = [:]
+        var sennheiserReadings: [WirelessChannelKey: SharedValueWirelessSnapshot?] = [:]
         for value in store.snapshot.values {
             let snapshot: SharedValueWirelessSnapshot?
             let field: WirelessSharedValueField
             switch value.binding {
             case let .shure(deviceID, channel, bindingField):
-                snapshot = shureSnapshot(deviceID, channel)
+                let key = WirelessChannelKey(deviceID: deviceID, channel: channel)
+                if let cached = shureReadings[key] {
+                    snapshot = cached
+                } else {
+                    snapshot = shureSnapshot(deviceID, channel)
+                    shureReadings[key] = .some(snapshot)
+                }
                 field = bindingField
             case let .sennheiser(deviceID, channel, bindingField):
-                snapshot = sennheiserSnapshot(deviceID, channel)
+                let key = WirelessChannelKey(deviceID: deviceID, channel: channel)
+                if let cached = sennheiserReadings[key] {
+                    snapshot = cached
+                } else {
+                    snapshot = sennheiserSnapshot(deviceID, channel)
+                    sennheiserReadings[key] = .some(snapshot)
+                }
                 field = bindingField
             default:
                 continue
@@ -382,7 +403,6 @@ final class SharedValueSourceCoordinator {
             }
         }
         liveShureDeviceIDs = shureDeviceIDs
-        print("DIAGSHARED live=\(isLive) sharedLiveReceivers=\(shureDeviceIDs.count) referencedNames=\(names.count)") // TEMP-DIAG
         if SharedValueWirelessUsage.needsSennheiser(values: values, referencedNames: names) {
             SennheiserWirelessService.shared.setLiveModeEnabled(isLive)
         }

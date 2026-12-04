@@ -103,6 +103,16 @@ struct SharedValueSnapshot: Sendable, Equatable {
 actor SharedValueRegistry {
     private let storage: any SharedValueStorage
     private var valuesByID: [UUID: SharedValue] = [:]
+    /// Value ids in name order. `snapshot()` runs on every refresh tick; re-sorting 1,000+
+    /// values by name (Unicode string comparison) each time was most of the idle CPU. Names
+    /// never change after creation, so the order only goes stale when values are added or
+    /// removed, which `sortedValues()` detects (count differs, or a cached id is gone).
+    private var sortedIDsCache: [UUID]?
+    /// Bumped whenever a value is added or removed. Bindings never change after creation, so
+    /// the binding indexes below only need rebuilding when this moves.
+    private var membershipGeneration = 0
+    private var systemIDByKeyCache: (generation: Int, index: [String: UUID])?
+    private var oscIDsCache: (generation: Int, ids: [UUID])?
     private var recentOSCAddresses: [OSCAddressObservation] = []
     private var recentTriggerValues: [TriggerValueObservation] = []
 
@@ -122,6 +132,7 @@ actor SharedValueRegistry {
             }
             return (value.id, value)
         })
+        membershipGeneration += 1
     }
 
     func create(name: String, binding: SharedValueBinding) throws -> SharedValue {
@@ -129,6 +140,7 @@ actor SharedValueRegistry {
         try validateName(normalized, excluding: nil)
         let value = SharedValue(name: normalized, binding: binding)
         valuesByID[value.id] = value
+        membershipGeneration += 1
         return value
     }
 
@@ -136,10 +148,7 @@ actor SharedValueRegistry {
         var changed = false
         let keys = Set(observations.map(\.key))
         // Index system values by key once instead of scanning every value per observation.
-        var systemIDByKey: [String: UUID] = [:]
-        for (id, value) in valuesByID {
-            if case let .system(key) = value.binding { systemIDByKey[key] = id }
-        }
+        let systemIDByKey = systemValueIndex()
         for observation in observations {
             let binding = SharedValueBinding.system(key: observation.key)
             let existing = systemIDByKey[observation.key].flatMap { valuesByID[$0] }
@@ -159,8 +168,10 @@ actor SharedValueRegistry {
             if existing == nil { changed = true }
             valuesByID[updated.id] = updated
         }
-        for (id, var value) in valuesByID {
-            guard case let .system(key) = value.binding, !keys.contains(key), value.status == .live else { continue }
+        // System values with no observation this pass go stale. `systemIDByKey` already lists
+        // them, so this doesn't walk (and copy) every value a second time.
+        for (key, id) in systemIDByKey where !keys.contains(key) {
+            guard var value = valuesByID[id], value.status == .live else { continue }
             value.markStale()
             valuesByID[id] = value
             changed = true
@@ -216,6 +227,7 @@ actor SharedValueRegistry {
         }
         let value = SharedValue(name: candidate, binding: binding)
         valuesByID[value.id] = value
+        membershipGeneration += 1
         return value
     }
 
@@ -323,8 +335,8 @@ actor SharedValueRegistry {
 
     func markStaleOSCValues(now: Date, timeout: TimeInterval = 30) -> Bool {
         var changed = false
-        for (id, var value) in valuesByID {
-            guard case .osc = value.binding,
+        for id in oscIDs() {
+            guard var value = valuesByID[id],
                   value.status == .live,
                   let lastUpdatedAt = value.lastUpdatedAt,
                   now.timeIntervalSince(lastUpdatedAt) >= timeout else { continue }
@@ -342,9 +354,25 @@ actor SharedValueRegistry {
 
     func value(id: UUID) -> SharedValue? { valuesByID[id] }
 
+    /// Every value in name order.
+    private func sortedValues() -> [SharedValue] {
+        if let ids = sortedIDsCache, ids.count == valuesByID.count {
+            var result: [SharedValue] = []
+            result.reserveCapacity(ids.count)
+            for id in ids {
+                guard let value = valuesByID[id] else { break }
+                result.append(value)
+            }
+            if result.count == ids.count { return result }
+        }
+        let sorted = valuesByID.values.sorted { $0.name < $1.name }
+        sortedIDsCache = sorted.map(\.id)
+        return sorted
+    }
+
     func snapshot() -> SharedValueSnapshot {
         SharedValueSnapshot(
-            values: valuesByID.values.sorted { $0.name < $1.name },
+            values: sortedValues(),
             recentOSCAddresses: recentOSCAddresses,
             recentTriggerValues: recentTriggerValues
         )
@@ -371,15 +399,39 @@ actor SharedValueRegistry {
     }
 
     func bindings() -> [SharedValue] {
-        valuesByID.values.sorted { $0.name < $1.name }
+        sortedValues()
     }
 
     func delete(id: UUID) -> Bool {
-        valuesByID.removeValue(forKey: id) != nil
+        guard valuesByID.removeValue(forKey: id) != nil else { return false }
+        membershipGeneration += 1
+        return true
+    }
+
+    /// System values by catalog key. Built once per membership change instead of every
+    /// refresh tick (which walked, copied and re-hashed 1,000+ values twice a second).
+    private func systemValueIndex() -> [String: UUID] {
+        if let cache = systemIDByKeyCache, cache.generation == membershipGeneration { return cache.index }
+        var index: [String: UUID] = [:]
+        for (id, value) in valuesByID {
+            if case let .system(key) = value.binding { index[key] = id }
+        }
+        systemIDByKeyCache = (membershipGeneration, index)
+        return index
+    }
+
+    private func oscIDs() -> [UUID] {
+        if let cache = oscIDsCache, cache.generation == membershipGeneration { return cache.ids }
+        let ids = valuesByID.compactMap { id, value -> UUID? in
+            if case .osc = value.binding { return id }
+            return nil
+        }
+        oscIDsCache = (membershipGeneration, ids)
+        return ids
     }
 
     func persistNow() async {
-        let values = valuesByID.values.sorted { $0.name < $1.name }
+        let values = sortedValues()
         guard let data = try? JSONEncoder().encode(values) else { return }
         await storage.save(data)
     }
@@ -603,11 +655,17 @@ final class SharedValueStore {
         schedulePersistence()
     }
 
+    /// How long payload and status churn waits before the values file is rewritten. Live
+    /// values (clocks, wireless levels) change every tick, so this was a full rewrite of a file
+    /// that reaches 1 MB+ every few seconds, indefinitely. Those values load as stale anyway,
+    /// and structural changes (create, delete, manual values) still save immediately.
+    static let payloadPersistenceDelay: Duration = .seconds(60)
+
     private func schedulePersistence() {
         guard pendingPersistence == nil else { return }
         let registry = registry
         pendingPersistence = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: Self.payloadPersistenceDelay)
             await registry.persistNow()
             pendingPersistence = nil
         }

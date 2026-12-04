@@ -111,6 +111,49 @@ final class SharedValueStoreTests: XCTestCase {
         XCTAssertEqual(stale?.payload, .text("Opening"))
     }
 
+    func testSnapshotStaysNameSortedAcrossAddsAndDeletes() async throws {
+        let registry = SharedValueRegistry(storage: InMemorySharedValueStorage())
+        let charlie = try await registry.create(name: "charlie", binding: .manual)
+        _ = try await registry.create(name: "alpha", binding: .manual)
+        var names = await registry.snapshot().values.map(\.name)
+        XCTAssertEqual(names, ["alpha", "charlie"])
+
+        _ = try await registry.create(name: "bravo", binding: .manual)
+        names = await registry.snapshot().values.map(\.name)
+        XCTAssertEqual(names, ["alpha", "bravo", "charlie"])
+
+        // Same count after a delete and an add: the cached order must still be rebuilt.
+        _ = await registry.delete(id: charlie.id)
+        _ = try await registry.create(name: "aardvark", binding: .manual)
+        names = await registry.snapshot().values.map(\.name)
+        XCTAssertEqual(names, ["aardvark", "alpha", "bravo"])
+    }
+
+    func testIndexesFollowValuesAddedAfterTheFirstRefresh() async throws {
+        let registry = SharedValueRegistry(storage: InMemorySharedValueStorage())
+        // Build the OSC and system-key indexes while they're empty.
+        _ = await registry.markStaleOSCValues(now: Date(timeIntervalSince1970: 0), timeout: 30)
+        _ = await registry.syncCatalog([], at: Date(timeIntervalSince1970: 0))
+
+        let cue = try await registry.create(name: "cue", binding: .osc(address: "/cue", payloadType: .text))
+        _ = await registry.update(id: cue.id, payload: .text("Opening"), at: Date(timeIntervalSince1970: 1))
+        let oscChanged = await registry.markStaleOSCValues(now: Date(timeIntervalSince1970: 32), timeout: 30)
+        let staleCue = await registry.value(id: cue.id)
+        XCTAssertTrue(oscChanged)
+        XCTAssertEqual(staleCue?.status, .stale)
+
+        let observation = SharedValueCatalogObservation(key: "clock:time", name: "clock_time", payload: .text("10:00"))
+        _ = await registry.syncCatalog([observation], at: Date(timeIntervalSince1970: 2))
+        _ = await registry.syncCatalog([observation], at: Date(timeIntervalSince1970: 3))
+        let clocks = await registry.snapshot().values.filter { $0.binding == .system(key: "clock:time") }
+        XCTAssertEqual(clocks.count, 1, "a second pass must find the value the first pass created")
+
+        let goneChanged = await registry.syncCatalog([], at: Date(timeIntervalSince1970: 4))
+        let clock = await registry.value(id: clocks[0].id)
+        XCTAssertTrue(goneChanged)
+        XCTAssertEqual(clock?.status, .stale)
+    }
+
     func testRestoredSourceValueStartsStaleUntilNewReceipt() async throws {
         let storage = InMemorySharedValueStorage()
         let original = SharedValueRegistry(storage: storage)
