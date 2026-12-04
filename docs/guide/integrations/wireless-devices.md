@@ -22,7 +22,7 @@ Shure devices can be added manually or discovered on the network. Once configure
 - Battery
 - RF and audio information
 
-A dedicated `Shure Overview` module (Preview feature) gives a higher-level summary across multiple devices and channels. It is useful when you want one tile to surface warning states, battery concerns, stale telemetry, or offline channels without building a wall of individual Shure tiles. Relay uses a centralized polling system for Shure wireless devices featuring dynamic tiers for greater efficiency. This optimizes performance by skipping redundant polling and prioritizing the devices you are actively monitoring.
+A dedicated `Shure Overview` module (Preview feature) gives a higher-level summary across multiple devices and channels. It is useful when you want one tile to surface warning states, battery concerns, stale telemetry, or offline channels without building a wall of individual Shure tiles. It can also alert you to problems, check that every battery will last the service, show signal per antenna, interference, and encryption, adjust receiver gain and mute, keep a 12-hour history, flag frequency conflicts, and watch Shure networked chargers — see [Shure Overview](../dashboards/modules/wireless.md#shure-overview-preview). Relay uses a centralized polling system for Shure wireless devices featuring dynamic tiers for greater efficiency. This optimizes performance by skipping redundant polling and prioritizing the devices you are actively monitoring.
 
 ### Shure monitoring details
 
