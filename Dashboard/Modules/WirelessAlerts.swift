@@ -22,6 +22,8 @@ enum WirelessAlertKind: String, CaseIterable, Equatable {
     case rfCritical
     case connectionLost
     case wontLast
+    case interference
+    case encryption
 
     /// Problems of one group share an episode: battery low then critical is one problem
     /// getting worse, not two problems.
@@ -31,6 +33,8 @@ enum WirelessAlertKind: String, CaseIterable, Equatable {
         case .rfCritical: return "rf"
         case .connectionLost: return "connection"
         case .wontLast: return "wontLast"
+        case .interference: return "interference"
+        case .encryption: return "encryption"
         }
     }
 
@@ -91,6 +95,22 @@ enum WirelessAlertEvaluator {
                         body: "\(amount). \(location)"
                     ))
                 }
+            }
+            if config.alertOnRF, channel.warningReasons.contains("Encryption mismatch") {
+                alerts.append(WirelessAlert(
+                    kind: .encryption,
+                    subjectID: channel.stableID,
+                    title: "\(channel.displayName): encryption mismatch",
+                    body: "The receiver can't decode this transmitter, so there's no audio. Re-sync the transmitter. \(location)"
+                ))
+            }
+            if config.alertOnRF, channel.warningReasons.contains("Interference") {
+                alerts.append(WirelessAlert(
+                    kind: .interference,
+                    subjectID: channel.stableID,
+                    title: "\(channel.displayName): interference",
+                    body: "The receiver detects interference on \(channel.frequency ?? "this frequency"). \(location)"
+                ))
             }
             if config.alertOnRF, channel.warningReasons.contains("RF critical") {
                 let bars = channel.rfBars.map { $0 == 1 ? "1 bar" : "\($0) bars" } ?? "almost nothing"
@@ -214,6 +234,7 @@ final class WirelessAlertCenter {
         self.tracker = tracker
         self.deliver = deliver ?? { alerts, playSound in
             WirelessAlertNotifier.shared.deliver(alerts, playSound: playSound)
+            WirelessHistory.shared.recordAlerts(alerts)
         }
     }
 

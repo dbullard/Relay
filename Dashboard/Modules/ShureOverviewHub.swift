@@ -250,6 +250,8 @@ struct ShureOverviewRawChannel: Identifiable, Equatable {
     /// dropped after connecting is a real problem.
     var wasConnectedThisSession: Bool = true
     let lastTelemetry: Date?
+    /// Antenna strength, interference, encryption, transmitter model, locks and gain.
+    var status: ShureChannelStatus? = nil
 }
 
 /// Singleton source of truth for raw, per-channel Shure telemetry across
@@ -309,6 +311,11 @@ final class ShureOverviewHub: ObservableObject {
     /// Receivers each registered tile shows. A tile with no entry shows every Shure receiver.
     private var instanceDeviceScopes: [UUID: Set<UUID>] = [:]
     private var liveInstances: Set<UUID> = []
+    /// Tiles that also show Sennheiser receivers.
+    private var sennheiserInstances: Set<UUID> = []
+    private var sennheiserTokens: [AnyCancellable] = []
+    /// Whether the hub turned on Sennheiser polling (so it knows to hand it back).
+    private var didEnableSennheiserPolling = false
     private var liveModeActivatedAt: Date?
     /// Receivers seen connected since Live mode last turned on (see
     /// `ShureOverviewRawChannel.wasConnectedThisSession`).
@@ -344,6 +351,20 @@ final class ShureOverviewHub: ObservableObject {
     /// Whether at least one registered tile instance currently has Live
     /// Mode enabled. The hub connects/streams telemetry iff this is true.
     var isHubLive: Bool { isLive }
+
+    /// A receiver's channel details, for the views that show them.
+    func channelStatusStore(deviceID: UUID) -> ShureChannelStatusStore? {
+        services[deviceID]?.channelStatus
+    }
+
+    /// Sends a command string (without angle brackets) to a connected receiver. Returns
+    /// false when the hub isn't connected to it.
+    @discardableResult
+    func send(_ command: String, toDevice deviceID: UUID) -> Bool {
+        guard let service = services[deviceID], isLive else { return false }
+        service.sendRaw(command, priority: .high)
+        return true
+    }
 
     /// The live meter for a channel on a receiver the hub is connected to, or nil.
     func meter(deviceID: UUID, channelIndex: Int) -> ShureChannelMeter? {
@@ -391,6 +412,7 @@ final class ShureOverviewHub: ObservableObject {
     func unregisterInstance(_ id: UUID) {
         registeredInstances.remove(id)
         instanceDeviceScopes.removeValue(forKey: id)
+        sennheiserInstances.remove(id)
         requestedAudioModes.removeValue(forKey: id)
         let wasLive = isLive
         liveInstances.remove(id)
@@ -398,6 +420,48 @@ final class ShureOverviewHub: ObservableObject {
             setHubLive(isLive)
         }
         refreshServices()
+        updateSennheiserFeed()
+    }
+
+    /// Whether a tile also shows Sennheiser receivers.
+    func setInstanceIncludesSennheiser(_ id: UUID, _ include: Bool) {
+        guard registeredInstances.contains(id) else { return }
+        guard sennheiserInstances.contains(id) != include else { return }
+        if include {
+            sennheiserInstances.insert(id)
+        } else {
+            sennheiserInstances.remove(id)
+        }
+        updateSennheiserFeed()
+        requestRecompute()
+    }
+
+    private var includesSennheiser: Bool { !sennheiserInstances.isEmpty }
+
+    /// Follows Sennheiser updates and keeps its polling on while a live tile shows Sennheiser
+    /// receivers. Sennheiser tiles and shared values set the same switch, so when the hub
+    /// is done with it, it goes back to what the app-wide Live mode says.
+    private func updateSennheiserFeed() {
+        // Leave the Sennheiser service untouched unless a tile has asked for it.
+        guard includesSennheiser || !sennheiserTokens.isEmpty || didEnableSennheiserPolling else { return }
+        let service = SennheiserWirelessService.shared
+        if includesSennheiser, sennheiserTokens.isEmpty {
+            sennheiserTokens = [
+                service.$channelsByDevice.sink { [weak self] _ in self?.requestRecompute() },
+                service.$connectionStateByDevice.sink { [weak self] _ in self?.requestRecompute() }
+            ]
+        } else if !includesSennheiser, !sennheiserTokens.isEmpty {
+            sennheiserTokens = []
+        }
+
+        let wantPolling = isLive && includesSennheiser
+        if wantPolling, !didEnableSennheiserPolling {
+            didEnableSennheiserPolling = true
+            service.setLiveModeEnabled(true)
+        } else if !wantPolling, didEnableSennheiserPolling {
+            didEnableSennheiserPolling = false
+            service.setLiveModeEnabled(UserDefaults.standard.bool(forKey: "dashboard_live_mode_enabled"))
+        }
     }
 
     func setInstanceLiveMode(_ id: UUID, enabled: Bool) {
@@ -440,6 +504,7 @@ final class ShureOverviewHub: ObservableObject {
         }
         requestRecompute()
         updateBlinkTimer()
+        updateSennheiserFeed()
     }
 
     /// Runs a shared 1Hz clock that toggles `blinkPhase` only while the hub
@@ -689,16 +754,129 @@ final class ShureOverviewHub: ObservableObject {
                         isTransmitterOff: transmitterState == .off,
                         isWarmupActive: warmupActive,
                         wasConnectedThisSession: wasConnectedThisSession,
-                        lastTelemetry: lastTelemetry
+                        lastTelemetry: lastTelemetry,
+                        status: services[device.id]?.channelStatus.status(for: channel)
                     )
                 )
             }
         }
 
+        if includesSennheiser {
+            built += sennheiserChannels(now: now)
+        }
+
         rawChannels = built
         lastUpdated = now
+        if isLive {
+            WirelessHistory.shared.ingest(built.map(Self.historyState(_:)), now: now)
+        }
         updateBlinkTimer()
         updatePerformanceStrain(eligibleDevices: eligibleDevices)
+    }
+
+    /// Sennheiser channels in the Overview's shape.
+    private func sennheiserChannels(now: Date) -> [ShureOverviewRawChannel] {
+        let service = SennheiserWirelessService.shared
+        var result: [ShureOverviewRawChannel] = []
+        for device in store.devices(ofKind: .sennheiserWireless) {
+            let state = service.connectionStateByDevice[device.id] ?? .disconnected
+            if state == .connected { connectedThisSession.insert(device.id) }
+            let snapshots = (service.channelsByDevice[device.id] ?? []).sorted { $0.channelIndex < $1.channelIndex }
+            let kind: ShureOverviewChannelKind = Self.isSennheiserIEM(device) ? .iem : .mic
+            for snapshot in snapshots {
+                result.append(Self.sennheiserRawChannel(
+                    snapshot,
+                    deviceName: device.name,
+                    kind: kind,
+                    userAssignedName: nil,
+                    connection: state,
+                    wasConnectedThisSession: connectedThisSession.contains(device.id),
+                    now: now
+                ))
+            }
+        }
+        return result
+    }
+
+    nonisolated static func isSennheiserIEM(_ device: ExternalDeviceConfig) -> Bool {
+        device.sennheiserModelIdentifier?.uppercased().contains("IEM") ?? false
+    }
+
+    /// Maps one Sennheiser channel to the Overview. Sennheiser doesn't report the transmitter
+    /// as on or off, so a battery reading counts as on, and no battery with no RF as off.
+    nonisolated static func sennheiserRawChannel(
+        _ snapshot: SennheiserChannelSnapshot,
+        deviceName: String,
+        kind: ShureOverviewChannelKind,
+        userAssignedName: String?,
+        connection: SennheiserConnectionState,
+        wasConnectedThisSession: Bool,
+        now: Date
+    ) -> ShureOverviewRawChannel {
+        let connected = connection == .connected
+        let discoveredName = normalizedName(snapshot.channelName)
+        let fallbackName = "CH \(snapshot.channelIndex)"
+        let displayName = userAssignedName ?? discoveredName ?? fallbackName
+        let rf = snapshot.rfLevel01.map { min(max($0, 0), 1) }
+        let transmitterState: ShureTelemetryTransmitterState
+        if !connected {
+            transmitterState = .unknown
+        } else if snapshot.batteryPercent != nil {
+            transmitterState = .on
+        } else if (rf ?? 0) < 0.05 {
+            transmitterState = .off
+        } else {
+            transmitterState = .unknown
+        }
+        let isMuted = snapshot.warnings.contains(.muted)
+        // The Overview's mic meter reads Shure's 0–20 scale.
+        let audioBucket = ShureOverviewAudioBucket.bucket(
+            level: snapshot.audioLevel01.map { $0 * 20 },
+            isMuted: isMuted,
+            kind: .mic
+        )
+        return ShureOverviewRawChannel(
+            id: "sennheiser-\(snapshot.id)",
+            deviceID: snapshot.deviceID,
+            deviceName: deviceName,
+            channelIndex: snapshot.channelIndex,
+            kind: kind,
+            userAssignedName: userAssignedName,
+            discoveredName: discoveredName,
+            fallbackName: fallbackName,
+            displayName: displayName,
+            normalizedSortName: displayName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            frequency: snapshot.frequencyMHz.map { String(format: "%.3f MHz", $0) },
+            batteryPercent: snapshot.batteryPercent,
+            rfBars: rf.map { Int(($0 * 5).rounded()) },
+            audioBucket: audioBucket,
+            audioOverload: !isMuted && snapshot.warnings.contains(.audioClip),
+            transmitterState: transmitterState,
+            transmitterPresent: nil,
+            isConnected: connected,
+            isReconnecting: connection == .connecting,
+            isTransmitterOff: transmitterState == .off,
+            isWarmupActive: false,
+            wasConnectedThisSession: wasConnectedThisSession,
+            // Spectera pushes changes instead of being polled, so a quiet channel's last
+            // update can be old while the receiver is fine: while connected, it's current.
+            lastTelemetry: connected ? now : snapshot.updatedAt
+        )
+    }
+
+    nonisolated static func historyState(_ raw: ShureOverviewRawChannel) -> WirelessHistoryChannelState {
+        WirelessHistoryChannelState(
+            id: raw.id,
+            receiverID: raw.deviceID.uuidString,
+            receiverName: raw.deviceName,
+            channelIndex: raw.channelIndex,
+            name: raw.displayName,
+            receiverConnected: raw.isConnected,
+            transmitterOn: raw.transmitterState == .unknown ? nil : raw.transmitterState == .on,
+            batteryPercent: raw.batteryPercent,
+            batteryMinutes: raw.batteryMinutesRemaining,
+            rfBars: raw.rfBars
+        )
     }
 
     private func isWarmupActive(now: Date, lastTelemetry: Date?, snapshot: ShureTelemetryDeviceSnapshot) -> Bool {
@@ -737,7 +915,7 @@ final class ShureOverviewHub: ObservableObject {
         return true
     }
 
-    private static func normalizedName(_ value: String?) -> String? {
+    nonisolated private static func normalizedName(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
         }
