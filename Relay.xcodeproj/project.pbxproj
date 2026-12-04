@@ -330,6 +330,7 @@
 				"Helpers/UI Helpers/DashboardTileShell.swift",
 				"Helpers/UI Helpers/DashboardTileSnapHighlightOverlay.swift",
 				"Helpers/UI Helpers/DashboardTileSnappingHelper.swift",
+				"Helpers/UI Helpers/DashboardToolbarControls.swift",
 				"Helpers/UI Helpers/DashboardTopToolbarView.swift",
 				"Helpers/UI Helpers/DashboardTutorialOverlay.swift",
 				"Helpers/UI Helpers/DeferredNumberField.swift",
