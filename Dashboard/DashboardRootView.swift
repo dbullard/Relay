@@ -806,7 +806,7 @@ var body: some View {
             }
         },
         isTextInputActive: isTextInputActive,
-        clipboard: keyCatcherClipboard
+        editActions: keyCatcherEditActions
     )
     .frame(width: 0, height: 0)
 )
@@ -4389,10 +4389,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     // MARK: - Copy and paste (tiles here; nodes in the graph view)
 
     #if os(macOS)
-    /// Edit ▸ Copy / Cut / Paste for the canvas key catcher. In Automation View they go to
-    /// the graph, which also takes ⌘C / ⌘X / ⌘V straight from its key monitor.
-    private var keyCatcherClipboard: DeleteKeyCatcher.Clipboard {
-        DeleteKeyCatcher.Clipboard(
+    /// Edit ▸ Copy / Cut / Paste / Select All for the canvas key catcher. In Automation View
+    /// they go to the graph, which also takes ⌘C / ⌘X / ⌘V / ⌘A straight from its key monitor.
+    private var keyCatcherEditActions: DeleteKeyCatcher.EditActions {
+        DeleteKeyCatcher.EditActions(
             canCopy: {
                 layoutMode == .graph ? selectedGraphNodeCount > 0 : layoutMode == .canvas && !selectedTileIDs.isEmpty
             },
@@ -4406,9 +4406,22 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                     ? !isLiveMode && DashboardClipboard.hasGraphNodes
                     : canApplyCanvasMenuEdit && DashboardClipboard.hasTiles
             },
+            canSelectAll: {
+                if layoutMode == .graph { return true }
+                guard layoutMode == .canvas, selectedLANShareId == nil,
+                      tabs.indices.contains(selectedTabIndex) else { return false }
+                return tabs[selectedTabIndex].tiles.contains { !$0.isHidden }
+            },
             copy: { clipboardCommand(.copy) },
             cut: { clipboardCommand(.cut) },
-            paste: { clipboardCommand(.paste) }
+            paste: { clipboardCommand(.paste) },
+            selectAll: {
+                if layoutMode == .graph {
+                    NotificationCenter.default.post(name: .dashboardGraphSelectAllRequested, object: nil)
+                } else {
+                    selectAllTiles()
+                }
+            }
         )
     }
     #endif
@@ -4450,7 +4463,19 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 DashboardTilePlacement.canvasPoint(fromViewport: $0, pan: canvasViewportPan, zoom: canvasViewportZoom)
             }
             : nil
-        var delta = DashboardClipboard.pasteDelta(
+        // Without the pointer: where they were copied from when that's free (another tab),
+        // else the nearest free spot beside it, else a step down and right.
+        let freeDelta = anchor == nil
+            ? DashboardTilePlacement.freeGroupDelta(
+                for: rects,
+                existingRects: existing.filter { !$0.isHidden }.map { tile in
+                    let size = DashboardTileMetrics.effectiveSize(for: tile, defaultTileSize: defaultTileSize)
+                    return CGRect(x: tile.offset.width, y: tile.offset.height, width: size.width, height: size.height)
+                },
+                canvasSize: canvasSize
+            )
+            : nil
+        var delta = freeDelta ?? DashboardClipboard.pasteDelta(
             for: rects,
             existingOrigins: Set(existing.map { DashboardClipboard.CGPointKey(CGPoint(x: $0.offset.width, y: $0.offset.height)) }),
             anchor: anchor,
@@ -7602,8 +7627,17 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             // We'll collect the IDs of the new copies to select them afterward.
             var newSelection: Set<UUID> = []
             
-            // Offset new tiles slightly so they don't land exactly on top of originals.
-            let offsetDelta = CGSize(width: 30, height: 30)
+            // Copies go in the nearest free spot beside the originals (as a group, so their
+            // arrangement holds); a slight offset when the canvas has no room for that.
+            func rect(for tile: DashboardTileModel) -> CGRect {
+                let size = DashboardTileMetrics.effectiveSize(for: tile, defaultTileSize: defaultTileSize)
+                return CGRect(x: tile.offset.width, y: tile.offset.height, width: size.width, height: size.height)
+            }
+            let offsetDelta = DashboardTilePlacement.freeGroupDelta(
+                for: tiles.filter { originalIDs.contains($0.id) }.map(rect(for:)),
+                existingRects: tiles.filter { !$0.isHidden }.map(rect(for:)),
+                canvasSize: canvasSize
+            ) ?? CGSize(width: 30, height: 30)
             
             // Preserve original order by iterating over the existing indices.
             for tile in tiles where originalIDs.contains(tile.id) {

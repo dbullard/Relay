@@ -6463,6 +6463,11 @@ var body: some View {
             .onReceive(NotificationCenter.default.publisher(for: .duplicateGraphNodesRequested)) { _ in
                 duplicateSelectedGraphNodes()
             }
+            // Edit ▸ Select All from the menu bar while the graph is showing.
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardGraphSelectAllRequested)) { _ in
+                guard isWorkEnabled else { return }
+                selectAllVisibleGraphNodes()
+            }
             // Edit ▸ Copy / Cut / Paste from the menu bar while the graph is showing.
             .onReceive(NotificationCenter.default.publisher(for: .dashboardGraphClipboardRequested)) { note in
                 guard isWorkEnabled, let command = note.object as? DashboardClipboardCommand else { return }
