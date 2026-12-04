@@ -18,6 +18,26 @@ final class SharedValueWirelessAdapter {
     private let store: SharedValueStore
     private let shureSnapshot: (UUID, Int) -> SharedValueWirelessSnapshot?
     private let sennheiserSnapshot: (UUID, Int) -> SharedValueWirelessSnapshot?
+    /// The wireless values, as of a membership generation. Bindings never change after a
+    /// value is created, so this only needs rebuilding when values are added or removed,
+    /// instead of walking every value (often thousands) twice a second.
+    private var wirelessValuesCache: (generation: Int, values: [(id: UUID, binding: SharedValueBinding)])?
+
+    /// Whether any value is bound to a wireless channel.
+    var hasWirelessValues: Bool { !wirelessValues().isEmpty }
+
+    private func wirelessValues() -> [(id: UUID, binding: SharedValueBinding)] {
+        let generation = store.membershipGeneration
+        if let cache = wirelessValuesCache, cache.generation == generation { return cache.values }
+        let values = store.snapshot.values.compactMap { value -> (id: UUID, binding: SharedValueBinding)? in
+            switch value.binding {
+            case .shure, .sennheiser: (value.id, value.binding)
+            default: nil
+            }
+        }
+        wirelessValuesCache = (generation, values)
+        return values
+    }
 
     init(
         store: SharedValueStore = .shared,
@@ -37,7 +57,7 @@ final class SharedValueWirelessAdapter {
         // instead of four service lookups and reports.
         var shureReadings: [WirelessChannelKey: SharedValueWirelessSnapshot?] = [:]
         var sennheiserReadings: [WirelessChannelKey: SharedValueWirelessSnapshot?] = [:]
-        for value in store.snapshot.values {
+        for value in wirelessValues() {
             let snapshot: SharedValueWirelessSnapshot?
             let field: WirelessSharedValueField
             switch value.binding {
@@ -278,6 +298,55 @@ final class SharedValueSourceCoordinator {
     private var lastComputedExpressions: [String] = []
     /// Shure receivers this coordinator put into Live mode, so it can release them.
     private var liveShureDeviceIDs: Set<UUID> = []
+    /// The catalog's stable observations and the inputs they were built from. Rebuilt only
+    /// when tabs, devices or disconnected sync groups change (array comparisons are
+    /// immediate while the arrays are untouched), and handed to the store with a generation
+    /// so it can skip re-applying them.
+    private var stableCatalog: (
+        tabs: [DashboardTab],
+        devices: [ExternalDeviceConfig],
+        disconnectedGroupIDs: Set<String>,
+        generation: Int,
+        observations: [SharedValueCatalogObservation]
+    )?
+    /// Membership generation `lastComputedExpressions` was read at.
+    private var computedExpressionsGeneration: Int?
+    /// Moves whenever `referencedNames` is rebuilt.
+    private var referencedNamesVersion = 0
+    /// Which receivers shared values use, as of a membership generation and names version.
+    private var wirelessUsageCache: (generation: Int, namesVersion: Int, shureDeviceIDs: Set<UUID>, needsSennheiser: Bool)?
+    /// Shure services by device, so the 2×/s refresh doesn't resolve each device's endpoint
+    /// again for every channel. Cleared when devices change, and every few seconds in case
+    /// a service was re-keyed some other way.
+    private var shureServicesByDeviceID: [UUID: ShureWirelessService] = [:]
+    private var shureServicesCachedAt = Date.distantPast
+    private static let shureServiceCacheLifetime: TimeInterval = 5
+
+    private func shureService(for deviceID: UUID, now: Date = Date()) -> ShureWirelessService {
+        if now.timeIntervalSince(shureServicesCachedAt) > Self.shureServiceCacheLifetime {
+            shureServicesByDeviceID.removeAll(keepingCapacity: true)
+            shureServicesCachedAt = now
+        }
+        if let service = shureServicesByDeviceID[deviceID] { return service }
+        let service = ShureWirelessService.shared(for: deviceID)
+        shureServicesByDeviceID[deviceID] = service
+        return service
+    }
+
+    private func stableCatalogObservations(devices: [ExternalDeviceConfig]) -> (observations: [SharedValueCatalogObservation], generation: Int) {
+        if let cached = stableCatalog,
+           cached.tabs == tabs,
+           cached.devices == devices,
+           cached.disconnectedGroupIDs == disconnectedGroupIDs {
+            return (cached.observations, cached.generation)
+        }
+        let observations = SharedValueCatalog.stableObservations(
+            tabs: tabs, devices: devices, disconnectedGroupIDs: disconnectedGroupIDs
+        )
+        let generation = (stableCatalog?.generation ?? 0) + 1
+        stableCatalog = (tabs, devices, disconnectedGroupIDs, generation, observations)
+        return (observations, generation)
+    }
 
     func updateTabs(_ tabs: [DashboardTab], disconnectedGroupIDs: Set<String>) {
         if tabs != self.tabs { referencedNames = nil }
@@ -325,12 +394,13 @@ final class SharedValueSourceCoordinator {
         Task { await store.syncSuggestedWirelessValues(devices: ExternalDevicesStore.shared.devices) }
         deviceCancellable = ExternalDevicesStore.shared.$devices
             .receive(on: RunLoop.main)
-            .sink { devices in
+            .sink { [weak self] devices in
+                self?.shureServicesByDeviceID.removeAll()
                 Task { await store.syncSuggestedWirelessValues(devices: devices) }
             }
         let adapter = SharedValueWirelessAdapter(
-            shureSnapshot: { deviceID, channel in
-                let service = ShureWirelessService.shared(for: deviceID)
+            shureSnapshot: { [weak self] deviceID, channel in
+                let service = self?.shureService(for: deviceID) ?? ShureWirelessService.shared(for: deviceID)
                 return SharedValueWirelessSnapshot(
                     batteryPercent: service.standardReportBatteryPercentage(for: channel),
                     rf: service.standardReportRfBarCount(for: channel).map(Double.init),
@@ -354,21 +424,15 @@ final class SharedValueSourceCoordinator {
                 guard let self else { break }
                 await store.markStaleOSCValues()
                 let statuses = ProPresenterModulePlugin.sharedService.stateByModuleID.mapValues(\.status)
-                let observations = SharedValueCatalog.observations(
-                    now: Date(), clockFormats: ClockFormatPreferences.load(), tabs: tabs, devices: ExternalDevicesStore.shared.devices,
-                    proPresenterStatuses: statuses, disconnectedGroupIDs: disconnectedGroupIDs,
-                    transcriptionPayloads: transcriptionPayloads
+                let live = SharedValueCatalog.liveObservations(
+                    now: Date(), clockFormats: ClockFormatPreferences.load(),
+                    proPresenterStatuses: statuses, transcriptionPayloads: transcriptionPayloads
                 )
-                await store.syncCatalog(observations)
+                let stable = self.stableCatalogObservations(devices: ExternalDevicesStore.shared.devices)
+                await store.syncCatalog(live, stable: stable.observations, stableGeneration: stable.generation)
                 await store.recomputeComputedValues()
                 await self.pruneIfDue()
-                let hasWirelessBinding = SharedValueStore.shared.snapshot.values.contains { value in
-                    switch value.binding {
-                    case .shure, .sennheiser: true
-                    default: false
-                    }
-                }
-                if hasWirelessBinding {
+                if adapter.hasWirelessValues {
                     reconcileWirelessServices()
                     await adapter.refresh()
                     try? await Task.sleep(for: .milliseconds(500))
@@ -422,25 +486,34 @@ final class SharedValueSourceCoordinator {
         let isLive = UserDefaults.standard.bool(forKey: "dashboard_live_mode_enabled")
         let values = SharedValueStore.shared.snapshot.values
         let names = currentReferencedNames(values: values)
-        let shureDeviceIDs = isLive
-            ? SharedValueWirelessUsage.shureDeviceIDs(values: values, referencedNames: names)
-            : []
+        let generation = SharedValueStore.shared.membershipGeneration
+        let usage: (shureDeviceIDs: Set<UUID>, needsSennheiser: Bool)
+        if let cache = wirelessUsageCache, cache.generation == generation, cache.namesVersion == referencedNamesVersion {
+            usage = (cache.shureDeviceIDs, cache.needsSennheiser)
+        } else {
+            usage = (
+                SharedValueWirelessUsage.shureDeviceIDs(values: values, referencedNames: names),
+                SharedValueWirelessUsage.needsSennheiser(values: values, referencedNames: names)
+            )
+            wirelessUsageCache = (generation, referencedNamesVersion, usage.shureDeviceIDs, usage.needsSennheiser)
+        }
+        let shureDeviceIDs = isLive ? usage.shureDeviceIDs : []
         for deviceID in shureDeviceIDs {
-            let service = ShureWirelessService.shared(for: deviceID)
+            let service = shureService(for: deviceID)
             service.setLiveModeEnabled(true)
             service.setOverviewConsumerVisible(wirelessConsumerID, visible: true)
         }
         // Release receivers no longer needed (Live mode off, or their values went unused),
         // unless a tile still uses them.
         for deviceID in liveShureDeviceIDs.subtracting(shureDeviceIDs) {
-            let service = ShureWirelessService.shared(for: deviceID)
+            let service = shureService(for: deviceID)
             service.setOverviewConsumerVisible(wirelessConsumerID, visible: false)
             if !isLive || !service.hasConsumers {
                 service.setLiveModeEnabled(false)
             }
         }
         liveShureDeviceIDs = shureDeviceIDs
-        if SharedValueWirelessUsage.needsSennheiser(values: values, referencedNames: names) {
+        if usage.needsSennheiser {
             SennheiserWirelessService.shared.setLiveModeEnabled(isLive)
         }
     }
@@ -477,18 +550,25 @@ final class SharedValueSourceCoordinator {
     }
 
     private func currentReferencedNames(values: [SharedValue]) -> Set<String> {
-        let expressions = values.compactMap { value -> String? in
-            if case let .computed(expression, _) = value.binding { return expression }
-            return nil
-        }
-        if expressions != lastComputedExpressions {
-            lastComputedExpressions = expressions
-            referencedNames = nil
+        // Expressions live in bindings, which never change after creation: rescan them only
+        // when values were added or removed.
+        let generation = SharedValueStore.shared.membershipGeneration
+        if computedExpressionsGeneration != generation {
+            computedExpressionsGeneration = generation
+            let expressions = values.compactMap { value -> String? in
+                if case let .computed(expression, _) = value.binding { return expression }
+                return nil
+            }
+            if expressions != lastComputedExpressions {
+                lastComputedExpressions = expressions
+                referencedNames = nil
+            }
         }
         if let referencedNames { return referencedNames }
         let text = SharedValueWirelessUsage.referenceText(tabs: tabs, universalGraph: universalGraph, values: values)
         let names = SharedValueWirelessUsage.referencedNames(in: text)
         referencedNames = names
+        referencedNamesVersion += 1
         return names
     }
 }

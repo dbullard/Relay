@@ -154,6 +154,55 @@ final class SharedValueStoreTests: XCTestCase {
         XCTAssertEqual(clock?.status, .stale)
     }
 
+    func testUnchangedStableCatalogIsNotReappliedEachPass() async throws {
+        let registry = SharedValueRegistry(storage: InMemorySharedValueStorage())
+        let roster = SharedValueCatalogObservation(key: "roster:a", name: "roster_a", payload: .text("Sam"))
+        let clock1 = SharedValueCatalogObservation(key: "clock:time", name: "clock_time", payload: .text("10:00:01"))
+        let clock2 = SharedValueCatalogObservation(key: "clock:time", name: "clock_time", payload: .text("10:00:05"))
+
+        _ = await registry.syncCatalog([clock1], stable: [roster], stableGeneration: 1, at: Date(timeIntervalSince1970: 1))
+        // Same generation, stable list left out entirely: the roster value must neither be
+        // re-applied (its timestamp stays) nor go stale for lack of an observation.
+        _ = await registry.syncCatalog([clock2], stable: [], stableGeneration: 1, at: Date(timeIntervalSince1970: 5))
+        let values = await registry.snapshot().values
+        let rosterValue = values.first { $0.binding == .system(key: "roster:a") }
+        let clockValue = values.first { $0.binding == .system(key: "clock:time") }
+        XCTAssertEqual(rosterValue?.status, .live)
+        XCTAssertEqual(rosterValue?.lastUpdatedAt, Date(timeIntervalSince1970: 1))
+        XCTAssertEqual(clockValue?.payload, .text("10:00:05"))
+
+        // A new generation is applied: a changed roster cell shows up, a removed one goes stale.
+        let renamed = SharedValueCatalogObservation(key: "roster:b", name: "roster_b", payload: .text("Alex"))
+        _ = await registry.syncCatalog([clock2], stable: [renamed], stableGeneration: 2, at: Date(timeIntervalSince1970: 6))
+        let after = await registry.snapshot().values
+        XCTAssertEqual(after.first { $0.binding == .system(key: "roster:a") }?.status, .stale)
+        XCTAssertEqual(after.first { $0.binding == .system(key: "roster:b") }?.payload, .text("Alex"))
+    }
+
+    func testStableCatalogValueRemovedElsewhereComesBack() async throws {
+        let registry = SharedValueRegistry(storage: InMemorySharedValueStorage())
+        let roster = SharedValueCatalogObservation(key: "roster:a", name: "roster_a", payload: .text("Sam"))
+        _ = await registry.syncCatalog([], stable: [roster], stableGeneration: 1, at: Date(timeIntervalSince1970: 1))
+        let id = await registry.snapshot().values.first { $0.binding == .system(key: "roster:a") }?.id
+        _ = await registry.delete(id: try XCTUnwrap(id))
+
+        // Same generation, but the values changed underneath: the stable list is applied again.
+        _ = await registry.syncCatalog([], stable: [roster], stableGeneration: 1, at: Date(timeIntervalSince1970: 2))
+        let restored = await registry.snapshot().values.first { $0.binding == .system(key: "roster:a") }
+        XCTAssertEqual(restored?.payload, .text("Sam"))
+    }
+
+    func testValuesCreatedByLiveObservationsDontForceStableReapply() async throws {
+        let registry = SharedValueRegistry(storage: InMemorySharedValueStorage())
+        let roster = SharedValueCatalogObservation(key: "roster:a", name: "roster_a", payload: .text("Sam"))
+        _ = await registry.syncCatalog([], stable: [roster], stableGeneration: 1, at: Date(timeIntervalSince1970: 1))
+        let transcript = SharedValueCatalogObservation(key: "transcription:x:text", name: "transcription_text", payload: .text("Hi"))
+        _ = await registry.syncCatalog([transcript], stable: [roster], stableGeneration: 1, at: Date(timeIntervalSince1970: 5))
+        _ = await registry.syncCatalog([transcript], stable: [roster], stableGeneration: 1, at: Date(timeIntervalSince1970: 9))
+        let rosterValue = await registry.snapshot().values.first { $0.binding == .system(key: "roster:a") }
+        XCTAssertEqual(rosterValue?.lastUpdatedAt, Date(timeIntervalSince1970: 1))
+    }
+
     func testRestoredSourceValueStartsStaleUntilNewReceipt() async throws {
         let storage = InMemorySharedValueStorage()
         let original = SharedValueRegistry(storage: storage)
@@ -268,17 +317,59 @@ final class FileSharedValueStorageTests: XCTestCase {
 
 @MainActor
 final class SharedValueSnapshotPublishTests: XCTestCase {
-    func testTimestampOnlyDifferenceIsDetected() {
-        var a = SharedValue(name: "battery", binding: .manual)
-        a.apply(payload: .number(64), at: Date(timeIntervalSince1970: 1))
-        var b = a
-        b.lastUpdatedAt = Date(timeIntervalSince1970: 9)
-        var c = a
-        c.apply(payload: .number(65), at: Date(timeIntervalSince1970: 9))
+    func testRegistryReportsNothingWhenNothingChanged() async throws {
+        let registry = SharedValueRegistry(storage: InMemorySharedValueStorage())
+        let value = try await registry.create(name: "battery", binding: .manual)
+        _ = await registry.update(id: value.id, payload: .number(64), at: Date(timeIntervalSince1970: 100))
+        let first = await registry.takeChange(includingTimestampOnly: false)
+        XCTAssertEqual(first?.contentChanged, true)
+        let again = await registry.takeChange(includingTimestampOnly: true)
+        XCTAssertNil(again, "nothing changed since the last change was taken")
+    }
 
-        XCTAssertTrue(SharedValueStore.differOnlyInTimestamps(SharedValueSnapshot(values: [a]), SharedValueSnapshot(values: [b])))
-        XCTAssertFalse(SharedValueStore.differOnlyInTimestamps(SharedValueSnapshot(values: [a]), SharedValueSnapshot(values: [c])))
-        XCTAssertFalse(SharedValueStore.differOnlyInTimestamps(SharedValueSnapshot(values: [a]), SharedValueSnapshot(values: [a, b])))
+    func testTimestampOnlyChangeWaitsUntilAskedFor() async throws {
+        let registry = SharedValueRegistry(storage: InMemorySharedValueStorage())
+        let value = try await registry.create(name: "battery", binding: .manual)
+        _ = await registry.update(id: value.id, payload: .number(64), at: Date(timeIntervalSince1970: 100))
+        _ = await registry.takeChange(includingTimestampOnly: false)
+
+        // Same payload a few seconds later: only `lastUpdatedAt` moves.
+        _ = await registry.update(id: value.id, payload: .number(64), at: Date(timeIntervalSince1970: 103))
+        let withheld = await registry.takeChange(includingTimestampOnly: false)
+        XCTAssertNil(withheld)
+        let timestamps = await registry.takeChange(includingTimestampOnly: true)
+        XCTAssertEqual(timestamps?.contentChanged, false)
+        XCTAssertEqual(timestamps?.snapshot.values.first?.lastUpdatedAt, Date(timeIntervalSince1970: 103))
+
+        _ = await registry.update(id: value.id, payload: .number(65), at: Date(timeIntervalSince1970: 104))
+        let content = await registry.takeChange(includingTimestampOnly: false)
+        XCTAssertEqual(content?.contentChanged, true)
+        XCTAssertGreaterThan(content?.sequence ?? 0, timestamps?.sequence ?? 0)
+    }
+
+    func testStatusChangeCountsAsContent() async throws {
+        let registry = SharedValueRegistry(storage: InMemorySharedValueStorage())
+        let value = try await registry.create(name: "cue", binding: .osc(address: "/cue", payloadType: .text))
+        _ = await registry.update(id: value.id, payload: .text("Opening"), at: Date(timeIntervalSince1970: 1))
+        _ = await registry.takeChange(includingTimestampOnly: true)
+        _ = await registry.markStaleOSCValues(now: Date(timeIntervalSince1970: 32), timeout: 30)
+        let change = await registry.takeChange(includingTimestampOnly: false)
+        XCTAssertEqual(change?.contentChanged, true)
+        XCTAssertEqual(change?.snapshot.values.first?.status, .stale)
+    }
+
+    func testMembershipGenerationMovesOnlyWhenValuesAreAddedOrRemoved() async throws {
+        let store = SharedValueStore(registry: SharedValueRegistry(storage: InMemorySharedValueStorage()))
+        let start = store.membershipGeneration
+        let value = try await store.create(name: "battery", binding: .manual)
+        let afterCreate = store.membershipGeneration
+        XCTAssertNotEqual(afterCreate, start)
+
+        _ = await store.setManualValue(id: value.id, payload: .number(5))
+        XCTAssertEqual(store.membershipGeneration, afterCreate, "a new payload isn't a membership change")
+
+        await store.delete(id: value.id)
+        XCTAssertNotEqual(store.membershipGeneration, afterCreate)
     }
 
     func testRepeatedUnchangedValueIsNotRepublishedButNewValueIs() async throws {

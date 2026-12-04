@@ -48,6 +48,7 @@ struct SharedValueCatalogObservation: Equatable {
 /// Builds the app-wide, read-only variables from state Relay already holds locally.
 /// Keys contain persisted source identities; names are labels and can change safely.
 enum SharedValueCatalog {
+    /// Everything the catalog reports: `liveObservations` then `stableObservations`.
     static func observations(
         now: Date,
         timeZone: TimeZone = .current,
@@ -58,19 +59,24 @@ enum SharedValueCatalog {
         disconnectedGroupIDs: Set<String> = [],
         transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:]
     ) -> [SharedValueCatalogObservation] {
+        liveObservations(
+            now: now, timeZone: timeZone, clockFormats: clockFormats,
+            proPresenterStatuses: proPresenterStatuses, transcriptionPayloads: transcriptionPayloads
+        ) + stableObservations(tabs: tabs, devices: devices, disconnectedGroupIDs: disconnectedGroupIDs)
+    }
+
+    /// Values that change from pass to pass: clocks, ProPresenter and transcription.
+    static func liveObservations(
+        now: Date,
+        timeZone: TimeZone = .current,
+        clockFormats: [String: ClockFormatPreference] = [:],
+        proPresenterStatuses: [UUID: ProPresenterSlideStatus] = [:],
+        transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:]
+    ) -> [SharedValueCatalogObservation] {
         var result: [SharedValueCatalogObservation] = []
-        let dateFormatter = DateFormatter()
-        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
-        dateFormatter.timeZone = timeZone
-        dateFormatter.dateFormat = "yyyy-MM-dd"
-        let timeFormatter = DateFormatter()
-        timeFormatter.locale = Locale(identifier: "en_US_POSIX")
-        timeFormatter.timeZone = timeZone
-        timeFormatter.dateFormat = "HH:mm:ss"
-        let weekdayFormatter = DateFormatter()
-        weekdayFormatter.locale = Locale(identifier: "en_US_POSIX")
-        weekdayFormatter.timeZone = timeZone
-        weekdayFormatter.dateFormat = "EEEE"
+        let dateFormatter = posixFormatter("yyyy-MM-dd", timeZone: timeZone)
+        let timeFormatter = posixFormatter("HH:mm:ss", timeZone: timeZone)
+        let weekdayFormatter = posixFormatter("EEEE", timeZone: timeZone)
         let formattedDate = clockFormats["clock:date"]?.formatted(now, defaultTimeZone: timeZone) ?? dateFormatter.string(from: now)
         let formattedTime = clockFormats["clock:time"]?.formatted(now, defaultTimeZone: timeZone) ?? timeFormatter.string(from: now)
         result.append(.init(key: "clock:date", name: "clock_local_date", payload: .text(formattedDate)))
@@ -79,6 +85,63 @@ enum SharedValueCatalog {
         result.append(.init(key: "clock:unix", name: "clock_unix_timestamp", payload: .number(now.timeIntervalSince1970.rounded(.towardZero))))
         result.append(.init(key: "clock:timezone", name: "clock_timezone", payload: .text(timeZone.identifier)))
 
+        for (moduleID, status) in proPresenterStatuses {
+            let prefix = "propresenter_\(moduleID.uuidString.prefix(8))"
+            let base = "propresenter:\(moduleID):"
+            result.append(.init(key: base + "connected", name: prefix + "_connected", payload: .boolean(status.isConnected)))
+            let dataStatus: SharedValueStatus = status.isConnected ? .live : .disconnected
+            if let name = status.presentationName, !name.isEmpty {
+                result.append(.init(key: base + "presentation", name: prefix + "_presentation", payload: .text(name), status: dataStatus))
+            }
+            if let index = status.slideIndex {
+                result.append(.init(key: base + "slide_number", name: prefix + "_slide_number", payload: .number(Double(index + 1)), status: dataStatus))
+            }
+            if let total = status.slideTotal {
+                result.append(.init(key: base + "slide_total", name: prefix + "_slide_total", payload: .number(Double(total)), status: dataStatus))
+            }
+            if let text = status.slideText, !text.isEmpty {
+                result.append(.init(key: base + "slide_text", name: prefix + "_slide_text", payload: .text(text), status: dataStatus))
+            }
+            if let group = status.groupName, !group.isEmpty {
+                result.append(.init(key: base + "group", name: prefix + "_group", payload: .text(group), status: dataStatus))
+            }
+        }
+
+        for (tileID, payload) in transcriptionPayloads {
+            let prefix = "transcription_\(tileID.uuidString.prefix(8))"
+            if let entry = payload.latestEntry {
+                result.append(.init(key: "transcription:\(tileID):text", name: prefix + "_latest_text", payload: .text(entry.displayText)))
+                result.append(.init(key: "transcription:\(tileID):source", name: prefix + "_source", payload: .text(entry.sourceDisplayName)))
+                result.append(.init(key: "transcription:\(tileID):final", name: prefix + "_is_final", payload: .boolean(entry.isFinal)))
+            }
+            result.append(.init(key: "transcription:\(tileID):input_level", name: prefix + "_input_level", payload: .number(payload.inputLevel)))
+        }
+        return result
+    }
+
+    /// Creating a DateFormatter is slow, and this runs every pass: keep one per format and zone.
+    private static var posixFormatters: [String: DateFormatter] = [:]
+
+    private static func posixFormatter(_ format: String, timeZone: TimeZone) -> DateFormatter {
+        let key = format + "|" + timeZone.identifier
+        if let formatter = posixFormatters[key] { return formatter }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = format
+        posixFormatters[key] = formatter
+        return formatter
+    }
+
+    /// Values that change only when their inputs do: synced computers, rosters, Planning
+    /// Center and integrations. The coordinator rebuilds these only when tabs, devices or
+    /// disconnected sync groups change.
+    static func stableObservations(
+        tabs: [DashboardTab],
+        devices: [ExternalDeviceConfig] = [],
+        disconnectedGroupIDs: Set<String> = []
+    ) -> [SharedValueCatalogObservation] {
+        var result: [SharedValueCatalogObservation] = []
         for tab in tabs {
             if let groupID = tab.syncGroupID, !tab.syncIsOwner {
                 let label = tab.syncOwnerDeviceName.isEmpty ? tab.name : tab.syncOwnerDeviceName
@@ -112,28 +175,6 @@ enum SharedValueCatalog {
             result.append(contentsOf: planningCenterObservations(for: tab))
         }
 
-        for (moduleID, status) in proPresenterStatuses {
-            let prefix = "propresenter_\(moduleID.uuidString.prefix(8))"
-            let base = "propresenter:\(moduleID):"
-            result.append(.init(key: base + "connected", name: prefix + "_connected", payload: .boolean(status.isConnected)))
-            let dataStatus: SharedValueStatus = status.isConnected ? .live : .disconnected
-            if let name = status.presentationName, !name.isEmpty {
-                result.append(.init(key: base + "presentation", name: prefix + "_presentation", payload: .text(name), status: dataStatus))
-            }
-            if let index = status.slideIndex {
-                result.append(.init(key: base + "slide_number", name: prefix + "_slide_number", payload: .number(Double(index + 1)), status: dataStatus))
-            }
-            if let total = status.slideTotal {
-                result.append(.init(key: base + "slide_total", name: prefix + "_slide_total", payload: .number(Double(total)), status: dataStatus))
-            }
-            if let text = status.slideText, !text.isEmpty {
-                result.append(.init(key: base + "slide_text", name: prefix + "_slide_text", payload: .text(text), status: dataStatus))
-            }
-            if let group = status.groupName, !group.isEmpty {
-                result.append(.init(key: base + "group", name: prefix + "_group", payload: .text(group), status: dataStatus))
-            }
-        }
-
         for device in devices {
             result.append(.init(
                 key: "integration:\(device.id):enabled",
@@ -163,15 +204,6 @@ enum SharedValueCatalog {
             }
         }
 
-        for (tileID, payload) in transcriptionPayloads {
-            let prefix = "transcription_\(tileID.uuidString.prefix(8))"
-            if let entry = payload.latestEntry {
-                result.append(.init(key: "transcription:\(tileID):text", name: prefix + "_latest_text", payload: .text(entry.displayText)))
-                result.append(.init(key: "transcription:\(tileID):source", name: prefix + "_source", payload: .text(entry.sourceDisplayName)))
-                result.append(.init(key: "transcription:\(tileID):final", name: prefix + "_is_final", payload: .boolean(entry.isFinal)))
-            }
-            result.append(.init(key: "transcription:\(tileID):input_level", name: prefix + "_input_level", payload: .number(payload.inputLevel)))
-        }
         return result
     }
 

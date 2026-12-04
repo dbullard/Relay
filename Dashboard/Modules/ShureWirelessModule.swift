@@ -6671,11 +6671,12 @@ final class ShureWirelessService: ObservableObject {
     }
 
     func setOverviewConsumerVisible(_ consumerID: UUID, visible: Bool) {
-        if visible {
-            overviewConsumerIDs.insert(consumerID)
-        } else {
-            overviewConsumerIDs.remove(consumerID)
-        }
+        // Shared values re-assert their consumer twice a second: only an actual change
+        // should restart polling and publish a telemetry snapshot.
+        let changed = visible
+            ? overviewConsumerIDs.insert(consumerID).inserted
+            : overviewConsumerIDs.remove(consumerID) != nil
+        guard changed else { return }
         refreshSharedPollingTask()
         scheduleTelemetrySnapshotPublish()
     }
@@ -9840,28 +9841,37 @@ struct ShureTileMicMeter: View {
     var labelFont: Font = .caption
 
     var body: some View {
-        // Ticks once a second only to notice samples stopping; levels redraw through observation.
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let isMuted = isActive && meter.isMuted
-            let hasStopped = isActive && !isMuted && meter.hasStopped(at: context.date)
-            Group {
-                if isMuted {
-                    ShureMeterStateLabel(text: "MUTED", systemImage: "mic.slash.fill", tint: .orange, font: labelFont)
-                } else if hasStopped {
-                    ShureMeterStateLabel(text: "No audio data", systemImage: "waveform.slash", tint: .secondary, font: labelFont)
-                } else {
-                    segments
-                }
+        // Ticks once a second (on the whole second, with every other timer) only to notice
+        // samples stopping, and only while that can happen; levels redraw through observation.
+        if isActive && !meter.isMuted {
+            TimelineView(.wholeSeconds) { context in
+                content(now: context.date)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Audio level")
-            .accessibilityValue(
-                isMuted ? "Muted"
-                    : hasStopped ? "No audio data"
-                    : isActive ? "\(ShureOverviewAudioBucket.micSegments(level: meter.level)) of \(ShureOverviewAudioBucket.segmentCount - 1)\(meter.isOverloaded ? ", clipping" : "")"
-                    : "Inactive"
-            )
+        } else {
+            content(now: Date())
         }
+    }
+
+    private func content(now: Date) -> some View {
+        let isMuted = isActive && meter.isMuted
+        let hasStopped = isActive && !isMuted && meter.hasStopped(at: now)
+        return Group {
+            if isMuted {
+                ShureMeterStateLabel(text: "MUTED", systemImage: "mic.slash.fill", tint: .orange, font: labelFont)
+            } else if hasStopped {
+                ShureMeterStateLabel(text: "No audio data", systemImage: "waveform.slash", tint: .secondary, font: labelFont)
+            } else {
+                segments
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Audio level")
+        .accessibilityValue(
+            isMuted ? "Muted"
+                : hasStopped ? "No audio data"
+                : isActive ? "\(ShureOverviewAudioBucket.micSegments(level: meter.level)) of \(ShureOverviewAudioBucket.segmentCount - 1)\(meter.isOverloaded ? ", clipping" : "")"
+                : "Inactive"
+        )
     }
 
     private var segments: some View {
