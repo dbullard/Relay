@@ -977,6 +977,12 @@ extension VariableCompletionTextView: SharedValueInsertionTarget {
         insertText(token, replacementRange: selectedRange())
         return true
     }
+
+    var hasInsertionFocus: Bool { isEditable && window?.firstResponder === self }
+
+    func restoreInsertionFocus() {
+        window?.makeFirstResponder(self)
+    }
 }
 
 /// Controls the currently focused text view and provides convenience methods

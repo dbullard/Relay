@@ -164,6 +164,12 @@ extension PlainVariableSuggestingTextView: SharedValueInsertionTarget {
         insertText(token, replacementRange: selectedRange())
         return true
     }
+
+    var hasInsertionFocus: Bool { isEditable && window?.firstResponder === self }
+
+    func restoreInsertionFocus() {
+        window?.makeFirstResponder(self)
+    }
 }
 
 private struct VariableSuggestingPlainTextInput: NSViewRepresentable {

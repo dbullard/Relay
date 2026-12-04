@@ -1415,6 +1415,14 @@ struct DashboardTopToolbarView: View {
 
         Button {
             presentAfterCommandsMenuDismisses {
+                NotificationCenter.default.post(name: .relayShowSharedValues, object: nil)
+            }
+        } label: {
+            Label("Variables…", systemImage: "x.squareroot")
+        }
+
+        Button {
+            presentAfterCommandsMenuDismisses {
                 editingTileID = nil
                 showingSettings = true
             }
@@ -1548,6 +1556,11 @@ struct DashboardTopToolbarView: View {
                 }
                 commandsMenuRow("Rosters…", systemImage: "list.dash.badge.ellipsis", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
                     presentAfterCommandsMenuDismisses { showingRosters = true }
+                }
+                commandsMenuRow("Variables…", systemImage: "x.squareroot", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
+                    presentAfterCommandsMenuDismisses {
+                        NotificationCenter.default.post(name: .relayShowSharedValues, object: nil)
+                    }
                 }
                 commandsMenuRow("Settings…", systemImage: "gearshape", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
                     presentAfterCommandsMenuDismisses {

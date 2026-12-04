@@ -349,11 +349,19 @@ struct DashboardRootView: View {
     private static let graphModeChangedNotification = Notification.Name("Relay.GraphModeChanged")
     @State private var showingSettings = false
     @State private var showingRosters = false
+    /// The Variables window, as a sheet on iPad (a floating window on the Mac).
+    @State private var showingSharedValues = false
     @State private var showingKeyboardShortcuts = false
     @State private var showingCommandPalette = false
     @State private var commandPaletteRecentIDs: [String] = []
     /// The Automation View's nodes and Add Node entries, collected as the palette opens.
     @State private var commandPaletteGraphItems: [CommandPaletteItem] = []
+    /// The variables (name and current value) as the palette opened. Copied then rather
+    /// than read while it shows, so values updating every second don't redraw the view.
+    @State private var commandPaletteVariables: [(name: String, value: String)] = []
+    /// Whether choosing a variable inserts it (a text field had focus as the palette
+    /// opened) rather than copying it.
+    @State private var commandPaletteInsertsVariables = false
     @State private var showingPCOConfigForTab = false
     @State private var settingsInitialSelection: DashboardSettingsInitialSelection = .general
     @State private var renamingTabIndex: Int? = nil
@@ -1563,6 +1571,11 @@ var body: some View {
                         }
                 }
             }
+            #if os(iOS)
+            .sheet(isPresented: $showingSharedValues) {
+                SharedValuesWindow()
+            }
+            #endif
             .sheet(isPresented: $showingRosters) {
                 DashboardRostersManagerView(
                     rosters: $sharedRosters,
@@ -3844,11 +3857,13 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             .onReceive(NotificationCenter.default.publisher(for: .prodLinkShowKeyboardShortcuts)) { _ in
                 showingKeyboardShortcuts = true
             }
-            #if os(macOS)
             .onReceive(NotificationCenter.default.publisher(for: .relayShowSharedValues)) { _ in
+                #if os(macOS)
                 openWindow(id: "shared-values")
+                #else
+                showingSharedValues = true
+                #endif
             }
-            #endif
             .onReceive(NotificationCenter.default.publisher(for: .showAudioInputsConfigRequested)) { _ in
                 settingsInitialSelection = .audio(.measurement)
                 showingSettings = true
@@ -4386,6 +4401,12 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 } else if !hasBlockingModalPresented {
                     commandPaletteRecentIDs = CommandPaletteRecents.load()
                     commandPaletteGraphItems = []
+                    // Before the palette's search field takes focus from the editor.
+                    SharedValuePickerCoordinator.shared.capturePaletteTarget()
+                    commandPaletteInsertsVariables = SharedValuePickerCoordinator.shared.paletteTarget != nil
+                    commandPaletteVariables = SharedValueStore.shared.snapshot.values
+                        .map { (name: $0.name, value: $0.displayValue) }
+                        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
                     if layoutMode == .graph {
                         post(.dashboardCommandPaletteCollectGraphItems, CommandPaletteGraphRequest { items in
                             commandPaletteGraphItems = items
@@ -4396,7 +4417,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             }
             .onChange(of: showingCommandPalette) { _, isOpen in
                 CommandPalettePresence.isOpen = isOpen
-                if !isOpen { commandPaletteGraphItems = [] }
+                if !isOpen {
+                    commandPaletteGraphItems = []
+                    commandPaletteVariables = []
+                }
             }
             .overlay {
                 if showingCommandPalette {
@@ -4459,6 +4483,26 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             + graphAdds
             + commandPaletteNavigationItems()
             + graphNodes
+            + commandPaletteVariableItems()
+    }
+
+    /// Every variable, found by name or current value. Choosing one inserts `#{name}`
+    /// where the user was typing as the palette opened, or copies it.
+    private func commandPaletteVariableItems() -> [CommandPaletteItem] {
+        let inserts = commandPaletteInsertsVariables
+        return commandPaletteVariables.map { variable in
+            CommandPaletteItem(
+                id: "variable:\(variable.name)",
+                title: variable.name,
+                section: .variables,
+                systemImage: "number.square",
+                keywords: ["variable"],
+                subtitle: variable.value.isEmpty ? nil : String(variable.value.prefix(80)),
+                trailingNote: inserts ? "Insert" : "Copy"
+            ) {
+                _ = SharedValuePickerCoordinator.shared.insertFromPalette(name: variable.name)
+            }
+        }
     }
 
     private var commandPaletteEditableTab: Bool {
@@ -4654,9 +4698,14 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             showSystemUsage.toggle()
         })
         #if os(macOS)
-        items.append(.init(id: "window.variables", title: "Variables", section: .commands, systemImage: "x.squareroot", shortcut: "⌥⌘V", keywords: ["shared values"]) {
+        let variablesShortcut: String? = "⌥⌘V"
+        #else
+        let variablesShortcut: String? = nil
+        #endif
+        items.append(.init(id: "window.variables", title: "Variables", section: .commands, systemImage: "x.squareroot", shortcut: variablesShortcut, keywords: ["shared values"]) {
             post(.relayShowSharedValues)
         })
+        #if os(macOS)
         items.append(.init(id: "window.rosters", title: "Rosters", section: .commands, systemImage: "person.3", shortcut: "⌥⌘R", keywords: ["people", "team"]) {
             post(.dashboardShowRostersRequested)
         })
@@ -9259,7 +9308,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     /// save-changes prompt.
     private var hasBlockingModalPresented: Bool {
         showingPCOConfigForTab ||
-        showingRosters || showingSettings || showingKeyboardShortcuts ||
+        showingRosters || showingSharedValues || showingSettings || showingKeyboardShortcuts ||
         showExternalDevicesSettingsSheet || isShowingNewDashboardSizePrompt ||
         showingTileGroupSheet || showingAutosaveAnnouncement ||
         DashboardHomeScreenState.shared.isPresented ||
@@ -9269,6 +9318,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     private func dismissBlockingModalsForTermination() {
         showingPCOConfigForTab = false
         showingRosters = false
+        showingSharedValues = false
         showingSettings = false
         showingKeyboardShortcuts = false
         showExternalDevicesSettingsSheet = false
