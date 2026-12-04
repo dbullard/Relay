@@ -2518,7 +2518,7 @@ private struct ExternalDeviceDetailEditor: View {
     }
 
     private var shouldShowShureUdpTelemetryControls: Bool {
-#if DEBUG || BETA
+#if DEBUG
         return supportsShureUdpTelemetryOverride
 #else
         return false
