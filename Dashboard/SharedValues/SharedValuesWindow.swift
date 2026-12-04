@@ -13,6 +13,9 @@ struct SharedValuesWindow: View {
     /// Variable awaiting delete confirmation (tiles reference variables by name, so a
     /// delete silently blanks every tile that uses it).
     @State private var pendingDeleteValue: SharedValue?
+    /// Values the "Remove Stale Variables" action found, awaiting confirmation.
+    @State private var pendingStaleRemoval: [UUID]?
+    @State private var showsNoStaleValues = false
     @State private var showingCreateSheet = false
     @State private var editingManualValue: SharedValue?
     @State private var formattingClockValue: SharedValue?
@@ -558,6 +561,15 @@ struct SharedValuesWindow: View {
                     Button { showingCreateSheet = true } label: {
                         Label("New Variable", systemImage: "plus")
                     }
+                    Menu {
+                        removeStaleVariablesButton
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel("More")
                 }
                 .padding(14)
                 Divider()
@@ -580,6 +592,9 @@ struct SharedValuesWindow: View {
                     .searchable(text: $query, prompt: "Search variables")
                     .toolbar {
                         ToolbarItem { Button("New Variable", systemImage: "plus") { showingCreateSheet = true } }
+                        ToolbarItem {
+                            Menu("More", systemImage: "ellipsis.circle") { removeStaleVariablesButton }
+                        }
                     }
             }
             #endif
@@ -659,9 +674,47 @@ struct SharedValuesWindow: View {
         } message: { value in
             Text(deleteConfirmationMessage(for: value))
         }
+        .confirmationDialog(
+            staleRemovalTitle,
+            isPresented: Binding(
+                get: { pendingStaleRemoval != nil },
+                set: { if !$0 { pendingStaleRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) {
+                let ids = pendingStaleRemoval ?? []
+                pendingStaleRemoval = nil
+                Task { await store.delete(ids: ids) }
+            }
+            Button("Cancel", role: .cancel) { pendingStaleRemoval = nil }
+        } message: {
+            Text("These are variables Relay created that aren’t updating and that nothing in this dashboard uses. Another dashboard may still use one; each comes back when its source sends it again.")
+        }
+        .alert("No Stale Variables", isPresented: $showsNoStaleValues) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("No variable is both stale and unused.")
+        }
         #if os(macOS)
         .background(VariablesWindowActivationBehavior())
         #endif
+    }
+
+    private var removeStaleVariablesButton: some View {
+        Button("Remove Stale Variables…", systemImage: "trash") {
+            let ids = SharedValueSourceCoordinator.shared.removableStaleValueIDs(ignoringAge: true)
+            if ids.isEmpty {
+                showsNoStaleValues = true
+            } else {
+                pendingStaleRemoval = ids
+            }
+        }
+    }
+
+    private var staleRemovalTitle: String {
+        let count = pendingStaleRemoval?.count ?? 0
+        return count == 1 ? "Remove 1 stale variable?" : "Remove \(count.formatted()) stale variables?"
     }
 
     private func sourceDescription(for binding: SharedValueBinding) -> String {

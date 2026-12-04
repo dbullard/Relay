@@ -221,6 +221,42 @@ enum SharedValueWirelessUsage {
     }
 }
 
+/// Which values Relay may remove on its own. Sources such as Planning Center create a
+/// value per person and position for every plan a tab shows, so without pruning the
+/// file only grows (thousands of values, almost all stale), and every pass over the
+/// values pays for them.
+///
+/// The values file is shared by every dashboard while only the open one is known here,
+/// so nothing is removed for belonging to a tab or tile that isn't in the open
+/// dashboard: it may be in another one. Age is the test, and a removed value comes
+/// back, under the same name, the next time its source reports it.
+enum SharedValuePruning {
+    /// A value that hasn't updated in this long is removed (if nothing uses it).
+    static let maxStaleAge: TimeInterval = 14 * 24 * 60 * 60
+
+    /// Values to remove: ones Relay suggested (never ones the user made), from the system
+    /// catalog, currently stale, not mentioned by name in `referencedNames` (the open
+    /// dashboard's tiles, automations and computed values), and not updated for
+    /// `maxStaleAge`. Pass `ignoringAge` to drop the age test (the manual "Remove Stale
+    /// Variables" action).
+    static func removableIDs(
+        values: [SharedValue],
+        referencedNames: Set<String>,
+        now: Date,
+        ignoringAge: Bool = false
+    ) -> [UUID] {
+        values.compactMap { value -> UUID? in
+            guard value.isSuggested, value.status == .stale,
+                  case .system = value.binding,
+                  !referencedNames.contains(value.name) else { return nil }
+            if ignoringAge { return value.id }
+            guard let updated = value.lastUpdatedAt,
+                  now.timeIntervalSince(updated) >= maxStaleAge else { return nil }
+            return value.id
+        }
+    }
+}
+
 @MainActor
 final class SharedValueSourceCoordinator {
     static let shared = SharedValueSourceCoordinator()
@@ -325,6 +361,7 @@ final class SharedValueSourceCoordinator {
                 )
                 await store.syncCatalog(observations)
                 await store.recomputeComputedValues()
+                await self.pruneIfDue()
                 let hasWirelessBinding = SharedValueStore.shared.snapshot.values.contains { value in
                     switch value.binding {
                     case .shure, .sennheiser: true
@@ -406,6 +443,37 @@ final class SharedValueSourceCoordinator {
         if SharedValueWirelessUsage.needsSennheiser(values: values, referencedNames: names) {
             SennheiserWirelessService.shared.setLiveModeEnabled(isLive)
         }
+    }
+
+    /// When the next automatic prune may run. The first waits a few minutes so the catalog
+    /// has refreshed every value that loaded as stale but is still live.
+    private var nextPruneAt = Date().addingTimeInterval(5 * 60)
+    private static let pruneInterval: TimeInterval = 60 * 60
+
+    /// Stale values `SharedValuePruning` would remove now. Empty until tabs have loaded,
+    /// so an empty document can never make every value look unused.
+    func removableStaleValueIDs(ignoringAge: Bool = false, now: Date = Date()) -> [UUID] {
+        guard !tabs.isEmpty else { return [] }
+        let values = SharedValueStore.shared.snapshot.values
+        let text = SharedValueWirelessUsage.referenceText(tabs: tabs, universalGraph: universalGraph, values: values)
+        return SharedValuePruning.removableIDs(
+            values: values,
+            referencedNames: SharedValueWirelessUsage.referencedNames(in: text),
+            now: now,
+            ignoringAge: ignoringAge
+        )
+    }
+
+    /// Removes unused stale values. Returns how many were removed.
+    @discardableResult
+    func pruneStaleValues(ignoringAge: Bool = false) async -> Int {
+        await SharedValueStore.shared.delete(ids: removableStaleValueIDs(ignoringAge: ignoringAge))
+    }
+
+    private func pruneIfDue(now: Date = Date()) async {
+        guard now >= nextPruneAt else { return }
+        nextPruneAt = now.addingTimeInterval(Self.pruneInterval)
+        await pruneStaleValues()
     }
 
     private func currentReferencedNames(values: [SharedValue]) -> Set<String> {

@@ -7,6 +7,12 @@
 //
 
 import SwiftUI
+
+/// The tab strip's selection slide. Tab switching is frequent, so it stays short and
+/// ends on time (a spring keeps re-laying out the window until it settles).
+enum DashboardTabSelectionAnimation {
+    static let standard: Animation = .easeInOut(duration: 0.2)
+}
 import UniformTypeIdentifiers
 
 struct DashboardTopToolbarView: View {
@@ -251,8 +257,11 @@ struct DashboardTopToolbarView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Bounded and short: every frame of this slide re-lays out the window's whole hosting
+    /// view, and the old spring (response 0.34) took ~1 s to settle, costing ~30% of the
+    /// main thread for that second after each tab switch on a large canvas.
     private var selectionPillAnimation: Animation {
-        .spring(response: 0.34, dampingFraction: 0.82, blendDuration: 0.10)
+        DashboardTabSelectionAnimation.standard
     }
 
     // MARK: - Helpers
@@ -2980,7 +2989,7 @@ struct DashboardTopToolbarView: View {
 
                                             triggerSelectionPulse(from: old, to: idx)
 
-                                            withAnimation(.spring(response: 0.34, dampingFraction: 0.82, blendDuration: 0.10)) {
+                                            withAnimation(DashboardTabSelectionAnimation.standard) {
                                                 selectedTabIndex = idx
                                             }
                                         } label: {

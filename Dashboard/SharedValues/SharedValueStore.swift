@@ -408,6 +408,14 @@ actor SharedValueRegistry {
         return true
     }
 
+    /// Removes several values in one change. Returns how many were removed.
+    func delete(ids: [UUID]) -> Int {
+        var removed = 0
+        for id in ids where valuesByID.removeValue(forKey: id) != nil { removed += 1 }
+        if removed > 0 { membershipGeneration += 1 }
+        return removed
+    }
+
     /// System values by catalog key. Built once per membership change instead of every
     /// refresh tick (which walked, copied and re-hashed 1,000+ values twice a second).
     private func systemValueIndex() -> [String: UUID] {
@@ -570,6 +578,17 @@ final class SharedValueStore {
         guard await registry.delete(id: id) else { return }
         await registry.persistNow()
         publish(await registry.snapshot())
+    }
+
+    /// Removes several values with one save and one publish. Returns how many were removed.
+    @discardableResult
+    func delete(ids: [UUID]) async -> Int {
+        guard !ids.isEmpty else { return 0 }
+        let removed = await registry.delete(ids: ids)
+        guard removed > 0 else { return 0 }
+        await registry.persistNow()
+        publish(await registry.snapshot())
+        return removed
     }
 
     @discardableResult
