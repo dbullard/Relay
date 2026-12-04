@@ -293,6 +293,27 @@ final class CommandPaletteTests: XCTestCase {
         XCTAssertEqual(CommandPaletteSearch.ranked([inTab, named], query: "rta").map(\.id), ["a"])
     }
 
+    func testLettersInOrderHaveToBeCloseTogether() {
+        let items = [item("clock_local_time"), item("planning_center_christmas_week_1")]
+        XCTAssertEqual(CommandPaletteSearch.ranked(items, query: "clk").map(\.title), ["clock_local_time"])
+        // The second has a t, an i, an m and an e in order, but spread over 20 letters.
+        XCTAssertEqual(CommandPaletteSearch.ranked(items, query: "time").map(\.title), ["clock_local_time"])
+        XCTAssertEqual(CommandPaletteSearch.ranked([item("Resolve Overlaps")], query: "rsov").map(\.title), ["Resolve Overlaps"])
+    }
+
+    func testTightestRunIsFoundPastAnEarlierLooseOne() {
+        // The first t (in "center") starts a loose run; the one in "time" a tight one.
+        XCTAssertEqual(CommandPaletteSearch.tightestRun(of: "tme", in: "center_time")?.length, 4)
+        XCTAssertNil(CommandPaletteSearch.tightestRun(of: "tme", in: "t_x_x_m_x_x_e"))
+    }
+
+    func testLettersInOrderOnlyCountInTheTitle() {
+        let tile = CommandPaletteItem(id: "a", title: "T1-2", section: .tiles, systemImage: "circle",
+                                      subtitle: "Timecode · Tab 1") {}
+        XCTAssertTrue(CommandPaletteSearch.ranked([tile], query: "tmcd").isEmpty)
+        XCTAssertEqual(CommandPaletteSearch.ranked([tile], query: "timecode").map(\.id), ["a"])
+    }
+
     func testNoMatchIsEmptyAndEmptyQueryKeepsOrder() {
         let items = [item("New Tab"), item("Open…")]
         XCTAssertTrue(CommandPaletteSearch.ranked(items, query: "qqq").isEmpty)
