@@ -33,6 +33,9 @@ struct SharedValuesWindow: View {
     #if os(macOS)
     @State private var showsCategorySidebar = true
     @FocusState private var searchFocused: Bool
+    #else
+    /// On iPad the window is a sheet.
+    @Environment(\.dismiss) private var dismiss
     #endif
 
     private var matchingValues: [SharedValue] {
@@ -591,6 +594,7 @@ struct SharedValuesWindow: View {
                     .navigationTitle("Variables")
                     .searchable(text: $query, prompt: "Search variables")
                     .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                         ToolbarItem { Button("New Variable", systemImage: "plus") { showingCreateSheet = true } }
                         ToolbarItem {
                             Menu("More", systemImage: "ellipsis.circle") { removeStaleVariablesButton }

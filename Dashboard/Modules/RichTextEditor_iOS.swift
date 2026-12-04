@@ -138,6 +138,8 @@ struct RichTextEditor_iOS: UIViewRepresentable {
         func textViewDidBeginEditing(_ textView: UITextView) {
             isEditing = true
             parent.formattingState.syncFromCursor()
+            // So the command palette and Variables can insert where the user is typing.
+            SharedValuePickerCoordinator.shared.target = parent.formattingState
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -216,4 +218,19 @@ enum TextModuleEditorText {
         return converted
     }
 }
+
+extension RichTextToolbarState: SharedValueInsertionTarget {
+    func insertSharedValueToken(_ token: String) -> Bool {
+        guard textView != nil else { return false }
+        insertToken(token)
+        return true
+    }
+
+    var hasInsertionFocus: Bool { textView?.isFirstResponder == true }
+
+    func restoreInsertionFocus() {
+        textView?.becomeFirstResponder()
+    }
+}
+
 #endif
