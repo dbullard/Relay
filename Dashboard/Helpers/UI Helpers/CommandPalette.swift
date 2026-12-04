@@ -64,8 +64,9 @@ enum CommandPalettePresence {
 enum CommandPaletteSearch {
     /// Items matching `query`, best first. Every word of the query has to match the title,
     /// a keyword or the subtitle: as a prefix of the text, of a word in it, the words'
-    /// initials ("gs" for Group Selected) or, scoring lowest, its letters in order. A match
-    /// in the title counts a little more than one elsewhere.
+    /// initials ("gs" for Group Selected) or, scoring lowest and in the title only, its
+    /// letters in order and close together. A match in the title counts a little more
+    /// than one elsewhere.
     static func ranked(_ items: [CommandPaletteItem], query: String) -> [CommandPaletteItem] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return items }
@@ -74,7 +75,7 @@ enum CommandPaletteSearch {
             for word in words {
                 let titleScore = score(word, in: item.title)
                 let otherScore = (item.keywords + [item.subtitle].compactMap { $0 })
-                    .compactMap { score(word, in: $0) }.max().map { $0 - 50 }
+                    .compactMap { score(word, in: $0, lettersInOrder: false) }.max().map { $0 - 50 }
                 guard let best = [titleScore, otherScore].compactMap({ $0 }).max() else { return nil }
                 total += best
             }
@@ -86,7 +87,7 @@ enum CommandPaletteSearch {
     }
 
     /// How well `query` (one lowercased word) matches `text`, or nil when it doesn't.
-    static func score(_ query: String, in text: String) -> Int? {
+    static func score(_ query: String, in text: String, lettersInOrder: Bool = true) -> Int? {
         let text = text.lowercased()
         guard !query.isEmpty else { return 0 }
         if text == query { return 1000 }
@@ -96,15 +97,35 @@ enum CommandPaletteSearch {
         if text.contains(query) { return 700 }
         if query.count >= 2, String(words.compactMap(\.first)).hasPrefix(query) { return 650 }
 
-        // Letters in order; tighter matches score higher.
-        var gaps = 0
-        var searchStart = text.startIndex
-        for character in query {
-            guard let found = text[searchStart...].firstIndex(of: character) else { return nil }
-            gaps += text.distance(from: searchStart, to: found)
-            searchStart = text.index(after: found)
-        }
+        guard lettersInOrder, let run = tightestRun(of: query, in: text) else { return nil }
+        // Tighter and earlier matches score higher.
+        let gaps = run.start + run.length - query.count
         return max(100, 500 - gaps * 10)
+    }
+
+    /// The shortest stretch of `text` holding `query`'s letters in order, if it's at most
+    /// twice the query's length: "clk" finds clock_local_time, but "time" doesn't find
+    /// every long name with a t, an i, an m and an e somewhere in it.
+    static func tightestRun(of query: String, in text: String) -> (start: Int, length: Int)? {
+        let letters = Array(query)
+        let characters = Array(text)
+        guard let first = letters.first else { return nil }
+        let limit = letters.count * 2
+        var best: (start: Int, length: Int)?
+        for start in characters.indices where characters[start] == first {
+            var next = 1
+            var position = start + 1
+            let end = min(characters.count, start + limit)
+            while next < letters.count, position < end {
+                if characters[position] == letters[next] { next += 1 }
+                position += 1
+            }
+            guard next == letters.count else { continue }
+            let length = position - start
+            if length < (best?.length ?? .max) { best = (start, length) }
+            if length == letters.count { break }
+        }
+        return best
     }
 }
 
