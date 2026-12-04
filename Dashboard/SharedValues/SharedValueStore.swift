@@ -116,6 +116,17 @@ struct SharedValueSnapshot: Sendable, Equatable {
     static let empty = SharedValueSnapshot(values: [])
 }
 
+/// A snapshot the registry hands out because something changed since the last one.
+struct SharedValueSnapshotChange: Sendable {
+    var snapshot: SharedValueSnapshot
+    /// False when the only differences are `lastUpdatedAt` refreshes.
+    var contentChanged: Bool
+    /// Moves whenever a value is added or removed (see `SharedValueRegistry`).
+    var membershipGeneration: Int
+    /// Increases with every change handed out, so a late arrival can't replace a newer one.
+    var sequence: Int
+}
+
 actor SharedValueRegistry {
     private let storage: any SharedValueStorage
     private var valuesByID: [UUID: SharedValue] = [:]
@@ -131,9 +142,64 @@ actor SharedValueRegistry {
     private var oscIDsCache: (generation: Int, ids: [UUID])?
     private var recentOSCAddresses: [OSCAddressObservation] = []
     private var recentTriggerValues: [TriggerValueObservation] = []
+    /// What changed since the last `takeChange`. Tracked as values are written, so the
+    /// store no longer compares every value of two snapshots on the main thread each pass
+    /// to find out (twice: once for any change, again for timestamp-only ones).
+    private var contentChanged = false
+    private var timestampsChanged = false
+    private var changeSequence = 0
+    /// Computed values and every value's id by name, rebuilt when membership moves.
+    private var computedIndexCache: (generation: Int, computedIDs: [UUID], idByName: [String: UUID])?
+    /// The last full sync of the rarely changing observations: their keys and value ids.
+    private var stableCatalogCache: (generation: Int, membershipGeneration: Int, keys: Set<String>, ids: Set<UUID>)?
+    /// Catalog keys of the system values that are live: the only ones a pass can mark
+    /// stale. Usually a small part of the system values (most are stale history), so
+    /// checking these instead of every system value saves hashing thousands of keys a pass.
+    private var liveSystemKeyByID: [UUID: String] = [:]
 
     init(storage: any SharedValueStorage = FileSharedValueStorage()) {
         self.storage = storage
+    }
+
+    /// Stores `value`, noting whether that changed what readers see or only `lastUpdatedAt`.
+    private func put(_ value: SharedValue) {
+        if let old = valuesByID[value.id] {
+            guard old != value else { return }
+            var probe = old
+            probe.lastUpdatedAt = value.lastUpdatedAt
+            if probe == value { timestampsChanged = true } else { contentChanged = true }
+        } else {
+            contentChanged = true
+            membershipGeneration += 1
+        }
+        valuesByID[value.id] = value
+        noteLiveSystemStatus(value)
+    }
+
+    private func noteLiveSystemStatus(_ value: SharedValue) {
+        guard case let .system(key) = value.binding else { return }
+        if value.status == .live {
+            liveSystemKeyByID[value.id] = key
+        } else {
+            liveSystemKeyByID.removeValue(forKey: value.id)
+        }
+    }
+
+    /// The snapshot, if anything changed since the last call; nil otherwise. Changes that
+    /// only refresh `lastUpdatedAt` are handed out only when `includingTimestampOnly`, and
+    /// stay pending until then.
+    func takeChange(includingTimestampOnly: Bool) -> SharedValueSnapshotChange? {
+        guard contentChanged || (timestampsChanged && includingTimestampOnly) else { return nil }
+        changeSequence += 1
+        let change = SharedValueSnapshotChange(
+            snapshot: snapshot(),
+            contentChanged: contentChanged,
+            membershipGeneration: membershipGeneration,
+            sequence: changeSequence
+        )
+        contentChanged = false
+        timestampsChanged = false
+        return change
     }
 
     func load() async {
@@ -148,63 +214,126 @@ actor SharedValueRegistry {
             }
             return (value.id, value)
         })
+        liveSystemKeyByID = [:]
+        for value in valuesByID.values { noteLiveSystemStatus(value) }
         membershipGeneration += 1
+        contentChanged = true
     }
 
     func create(name: String, binding: SharedValueBinding) throws -> SharedValue {
         let normalized = normalizeSharedValueName(name)
         try validateName(normalized, excluding: nil)
         let value = SharedValue(name: normalized, binding: binding)
-        valuesByID[value.id] = value
-        membershipGeneration += 1
+        put(value)
         return value
     }
 
-    func syncCatalog(_ observations: [SharedValueCatalogObservation], at date: Date = Date()) -> Bool {
-        var changed = false
-        let keys = Set(observations.map(\.key))
+    /// Applies one catalog pass. Returns whether any value changed (including only its
+    /// `lastUpdatedAt`).
+    ///
+    /// `stable` observations (tabs, rosters, Planning Center, devices) rarely change while
+    /// `observations` (clocks, ProPresenter, transcription) change every pass. Pass a
+    /// `stableGeneration` that moves whenever `stable` changes: while it and the set of
+    /// values stay the same, `stable` is skipped instead of re-applied value by value.
+    /// Those values keep the `lastUpdatedAt` of their last real change.
+    @discardableResult
+    func syncCatalog(
+        _ observations: [SharedValueCatalogObservation],
+        stable: [SharedValueCatalogObservation] = [],
+        stableGeneration: Int? = nil,
+        at date: Date = Date()
+    ) -> Bool {
+        let before = (contentChanged, timestampsChanged)
+        contentChanged = false
+        timestampsChanged = false
+        defer {
+            contentChanged = contentChanged || before.0
+            timestampsChanged = timestampsChanged || before.1
+        }
+        let skipStable = stableGeneration != nil
+            && stableCatalogCache?.generation == stableGeneration
+            && stableCatalogCache?.membershipGeneration == membershipGeneration
+        let liveKeys = Set(observations.map(\.key))
+        apply(observations, at: date)
+        // System values with no observation this pass go stale. Only live ones can, and
+        // `liveSystemKeyByID` lists just those.
+        var goneStale: [UUID] = []
+        if skipStable, let cache = stableCatalogCache {
+            // Every stable value counts as observed (unchanged).
+            for (id, key) in liveSystemKeyByID where !liveKeys.contains(key) && !cache.ids.contains(id) {
+                goneStale.append(id)
+            }
+        } else {
+            let stableKeys = Set(stable.map(\.key))
+            apply(stable, at: date)
+            for (id, key) in liveSystemKeyByID where !liveKeys.contains(key) && !stableKeys.contains(key) {
+                goneStale.append(id)
+            }
+            if let stableGeneration {
+                let index = systemValueIndex()
+                let ids = Set(stableKeys.compactMap { index[$0] })
+                stableCatalogCache = (stableGeneration, membershipGeneration, stableKeys, ids)
+            }
+        }
+        for id in goneStale { markStaleIfLive(id) }
+        // A pass that created values (new live observations) moved membership: note the
+        // stable values against the new membership so the next pass can skip them again.
+        if let stableGeneration, stableCatalogCache?.generation == stableGeneration {
+            stableCatalogCache?.membershipGeneration = membershipGeneration
+        }
+        return contentChanged || timestampsChanged
+    }
+
+    private func markStaleIfLive(_ id: UUID) {
+        guard var value = valuesByID[id], value.status == .live else { return }
+        value.markStale()
+        put(value)
+    }
+
+    private func apply(_ observations: [SharedValueCatalogObservation], at date: Date) {
         // Index system values by key once instead of scanning every value per observation.
-        let systemIDByKey = systemValueIndex()
+        var systemIDByKey = systemValueIndex()
         for observation in observations {
             let binding = SharedValueBinding.system(key: observation.key)
             let existing = systemIDByKey[observation.key].flatMap { valuesByID[$0] }
             let value = existing ?? createSuggested(baseName: observation.name, binding: binding)
+            if existing == nil { systemIDByKey[observation.key] = value.id }
             var updated = value
             updated.origin = .suggested
             if observation.status == .live {
-                changed = updated.apply(payload: observation.payload, at: date) || changed
+                updated.apply(payload: observation.payload, at: date)
             } else {
                 if updated.payload != observation.payload {
                     updated.payload = observation.payload
                     updated.lastUpdatedAt = date
-                    changed = true
                 }
-                if updated.status != observation.status { updated.status = observation.status; changed = true }
+                updated.status = observation.status
             }
-            if existing == nil { changed = true }
-            valuesByID[updated.id] = updated
+            put(updated)
         }
-        // System values with no observation this pass go stale. `systemIDByKey` already lists
-        // them, so this doesn't walk (and copy) every value a second time.
-        for (key, id) in systemIDByKey where !keys.contains(key) {
-            guard var value = valuesByID[id], value.status == .live else { continue }
-            value.markStale()
-            valuesByID[id] = value
-            changed = true
-        }
-        return changed
     }
 
     /// Re-evaluates computed values. Returns whether any value changed.
     @discardableResult
     func recomputeComputedValues() -> Bool {
-        let computedIDs = valuesByID.compactMap { id, value -> UUID? in
-            if case .computed = value.binding { return id }
-            return nil
+        // Names and bindings never change after creation, so this index only goes stale
+        // when values are added or removed; it used to be rebuilt over every value each pass.
+        let index: (generation: Int, computedIDs: [UUID], idByName: [String: UUID])
+        if let cache = computedIndexCache, cache.generation == membershipGeneration {
+            index = cache
+        } else {
+            var idByName: [String: UUID] = [:]
+            var computedIDs: [UUID] = []
+            for (id, value) in valuesByID {
+                idByName[value.name] = id
+                if case .computed = value.binding { computedIDs.append(id) }
+            }
+            index = (membershipGeneration, computedIDs, idByName)
+            computedIndexCache = index
         }
+        let computedIDs = index.computedIDs
+        let idByName = index.idByName
         guard !computedIDs.isEmpty else { return false }
-        var idByName: [String: UUID] = [:]
-        for (id, value) in valuesByID { idByName[value.name] = id }
         var changed = false
         var visiting: Set<UUID> = []
         var completed: Set<UUID> = []
@@ -223,7 +352,7 @@ actor SharedValueRegistry {
             if let payload { _ = updated.apply(payload: payload, at: Date()) }
             else { updated.payload = nil; updated.status = .neverReceived }
             if updated != value { changed = true }
-            valuesByID[id] = updated
+            put(updated)
             return payload
         }
         for id in computedIDs { _ = evaluate(id) }
@@ -242,8 +371,7 @@ actor SharedValueRegistry {
             suffix += 1
         }
         let value = SharedValue(name: candidate, binding: binding)
-        valuesByID[value.id] = value
-        membershipGeneration += 1
+        put(value)
         return value
     }
 
@@ -275,12 +403,12 @@ actor SharedValueRegistry {
                     guard !valuesByID.values.contains(where: { $0.binding == binding }) else { continue }
                     let baseName = "\(device.name)_\(channelName ?? "ch_\(channel)")_\(field.variableName)"
                     let value = createSuggested(baseName: baseName, binding: binding)
-                    valuesByID[value.id] = SharedValue(
+                    put(SharedValue(
                         id: value.id,
                         name: value.name,
                         binding: value.binding,
                         origin: .suggested
-                    )
+                    ))
                     didChange = true
                 }
             }
@@ -292,7 +420,7 @@ actor SharedValueRegistry {
     func update(id: UUID, payload: SharedValuePayload, at date: Date = Date()) -> Bool {
         guard var value = valuesByID[id] else { return false }
         let changed = value.apply(payload: payload, at: date)
-        valuesByID[id] = value
+        put(value)
         return changed
     }
 
@@ -307,7 +435,7 @@ actor SharedValueRegistry {
         for (id, var value) in valuesByID where value.binding == binding {
             guard value.status != .disconnected && value.status != .neverReceived else { continue }
             value.markDisconnected()
-            valuesByID[id] = value
+            put(value)
             changed = true
         }
         return changed
@@ -325,12 +453,12 @@ actor SharedValueRegistry {
                 guard var value = valuesByID[id],
                       value.status != .disconnected && value.status != .neverReceived else { continue }
                 value.markDisconnected()
-                valuesByID[id] = value
+                put(value)
                 changed = true
             case let .stale(id):
                 guard var value = valuesByID[id], value.status == .live else { continue }
                 value.markStale()
-                valuesByID[id] = value
+                put(value)
                 changed = true
             }
         }
@@ -343,7 +471,7 @@ actor SharedValueRegistry {
         for (id, var value) in valuesByID where value.binding == binding {
             guard value.status == .live else { continue }
             value.markStale()
-            valuesByID[id] = value
+            put(value)
             changed = true
         }
         return changed
@@ -357,7 +485,7 @@ actor SharedValueRegistry {
                   let lastUpdatedAt = value.lastUpdatedAt,
                   now.timeIntervalSince(lastUpdatedAt) >= timeout else { continue }
             value.markStale()
-            valuesByID[id] = value
+            put(value)
             changed = true
         }
         return changed
@@ -398,12 +526,14 @@ actor SharedValueRegistry {
         recentOSCAddresses.removeAll { $0.address == address }
         recentOSCAddresses.insert(OSCAddressObservation(address: address, payload: payload, receivedAt: date), at: 0)
         recentOSCAddresses = Array(recentOSCAddresses.prefix(100))
+        contentChanged = true
     }
 
     func observeTrigger(triggerID: UUID, field: String, payload: SharedValuePayload, at date: Date = Date()) {
         recentTriggerValues.removeAll { $0.triggerID == triggerID && $0.field == field }
         recentTriggerValues.insert(TriggerValueObservation(triggerID: triggerID, field: field, payload: payload, receivedAt: date), at: 0)
         recentTriggerValues = Array(recentTriggerValues.prefix(100))
+        contentChanged = true
         let matchingIDs = valuesByID.compactMap { id, value -> UUID? in
             guard case let .triggerPayload(boundID, boundField, type) = value.binding,
                   boundID == triggerID, boundField == field, type == payload.valueType else { return nil }
@@ -420,15 +550,23 @@ actor SharedValueRegistry {
 
     func delete(id: UUID) -> Bool {
         guard valuesByID.removeValue(forKey: id) != nil else { return false }
+        liveSystemKeyByID.removeValue(forKey: id)
         membershipGeneration += 1
+        contentChanged = true
         return true
     }
 
     /// Removes several values in one change. Returns how many were removed.
     func delete(ids: [UUID]) -> Int {
         var removed = 0
-        for id in ids where valuesByID.removeValue(forKey: id) != nil { removed += 1 }
-        if removed > 0 { membershipGeneration += 1 }
+        for id in ids where valuesByID.removeValue(forKey: id) != nil {
+            liveSystemKeyByID.removeValue(forKey: id)
+            removed += 1
+        }
+        if removed > 0 {
+            membershipGeneration += 1
+            contentChanged = true
+        }
         return removed
     }
 
@@ -499,20 +637,28 @@ final class SharedValueStore {
     /// How often a snapshot that differs only in `lastUpdatedAt` is published.
     static let timestampOnlyPublishInterval: TimeInterval = 5
 
+    /// Moves whenever a value is added or removed, as of the published snapshot. Lets
+    /// per-pass work that depends only on which values exist (and their bindings, which
+    /// never change) skip rescanning every value.
+    @ObservationIgnored private(set) var membershipGeneration = 0
+    @ObservationIgnored private var lastPublishedSequence = 0
+
     /// The single place the snapshot is published. Unchanged live values (wireless levels,
     /// clocks) refresh `lastUpdatedAt` about every second, which made every refresh tick a new
     /// snapshot and re-rendered every view that resolves shared values 3–4 times a second.
-    /// A snapshot whose only differences are those timestamps is published at most every
+    /// A change that only refreshes those timestamps is published at most every
     /// `timestampOnlyPublishInterval`; any change to a payload, status, value list or recent
-    /// OSC/trigger activity is published immediately.
-    private func publish(_ next: SharedValueSnapshot, now: Date = Date()) {
-        guard next != snapshot else { return }
-        if Self.differOnlyInTimestamps(snapshot, next) {
-            guard now.timeIntervalSince(lastTimestampOnlyPublishAt) >= Self.timestampOnlyPublishInterval else { return }
-            lastTimestampOnlyPublishAt = now
-        }
-        snapshot = next
-        updateCells(from: next)
+    /// OSC/trigger activity is published immediately. The registry tracks which kind of
+    /// change is pending, so nothing here compares snapshots.
+    private func publishPendingChanges(now: Date = Date()) async {
+        let timestampsDue = now.timeIntervalSince(lastTimestampOnlyPublishAt) >= Self.timestampOnlyPublishInterval
+        guard let change = await registry.takeChange(includingTimestampOnly: timestampsDue),
+              change.sequence > lastPublishedSequence else { return }
+        lastPublishedSequence = change.sequence
+        if !change.contentChanged { lastTimestampOnlyPublishAt = now }
+        membershipGeneration = change.membershipGeneration
+        snapshot = change.snapshot
+        if change.contentChanged { updateCells(from: change.snapshot) }
     }
 
     // MARK: Per-name observation
@@ -551,18 +697,6 @@ final class SharedValueStore {
         }
     }
 
-    static func differOnlyInTimestamps(_ lhs: SharedValueSnapshot, _ rhs: SharedValueSnapshot) -> Bool {
-        guard lhs.values.count == rhs.values.count,
-              lhs.recentOSCAddresses == rhs.recentOSCAddresses,
-              lhs.recentTriggerValues == rhs.recentTriggerValues else { return false }
-        for (a, b) in zip(lhs.values, rhs.values) {
-            var a = a
-            a.lastUpdatedAt = b.lastUpdatedAt
-            if a != b { return false }
-        }
-        return true
-    }
-
     init(registry: SharedValueRegistry = SharedValueRegistry()) {
         self.registry = registry
     }
@@ -570,7 +704,7 @@ final class SharedValueStore {
     func load() async {
         guard !hasLoaded else { return }
         await registry.load()
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         hasLoaded = true
     }
 
@@ -578,7 +712,7 @@ final class SharedValueStore {
     func create(name: String, binding: SharedValueBinding) async throws -> SharedValue {
         let value = try await registry.create(name: name, binding: binding)
         await registry.persistNow()
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         return value
     }
 
@@ -586,14 +720,14 @@ final class SharedValueStore {
     func createSuggested(baseName: String, binding: SharedValueBinding) async -> SharedValue {
         let value = await registry.createSuggested(baseName: baseName, binding: binding)
         await registry.persistNow()
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         return value
     }
 
     func delete(id: UUID) async {
         guard await registry.delete(id: id) else { return }
         await registry.persistNow()
-        publish(await registry.snapshot())
+        await publishPendingChanges()
     }
 
     /// Removes several values with one save and one publish. Returns how many were removed.
@@ -603,7 +737,7 @@ final class SharedValueStore {
         let removed = await registry.delete(ids: ids)
         guard removed > 0 else { return 0 }
         await registry.persistNow()
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         return removed
     }
 
@@ -611,7 +745,7 @@ final class SharedValueStore {
     func update(id: UUID, payload: SharedValuePayload, at date: Date = Date()) async -> Bool {
         let changed = await registry.update(id: id, payload: payload, at: date)
         guard changed else { return false }
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         schedulePersistence()
         return true
     }
@@ -620,26 +754,26 @@ final class SharedValueStore {
     func setManualValue(id: UUID, payload: SharedValuePayload) async -> Bool {
         let changed = await registry.setManualValue(id: id, payload: payload)
         guard changed else { return false }
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         await registry.persistNow()
         return true
     }
 
     func markDisconnected(binding: SharedValueBinding) async {
         guard await registry.markDisconnected(binding: binding) else { return }
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         schedulePersistence()
     }
 
     func markStale(binding: SharedValueBinding) async {
         guard await registry.markStale(binding: binding) else { return }
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         schedulePersistence()
     }
 
     func markStaleOSCValues(now: Date = Date()) async {
         guard await registry.markStaleOSCValues(now: now) else { return }
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         schedulePersistence()
     }
 
@@ -652,41 +786,47 @@ final class SharedValueStore {
         let registry = registry
         pendingOSCSnapshotRefresh = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
-            publish(await registry.snapshot())
+            await publishPendingChanges()
             pendingOSCSnapshotRefresh = nil
         }
     }
 
     func observeTrigger(triggerID: UUID, field: String, payload: SharedValuePayload, at date: Date = Date()) async {
         await registry.observeTrigger(triggerID: triggerID, field: field, payload: payload, at: date)
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         schedulePersistence()
     }
 
     func syncSuggestedWirelessValues(devices: [ExternalDeviceConfig]) async {
         guard await registry.syncSuggestedWirelessValues(devices: devices) else { return }
         await registry.persistNow()
-        publish(await registry.snapshot())
+        await publishPendingChanges()
     }
 
-    func syncCatalog(_ observations: [SharedValueCatalogObservation], at date: Date = Date()) async {
-        guard await registry.syncCatalog(observations, at: date) else { return }
+    /// See `SharedValueRegistry.syncCatalog(_:stable:stableGeneration:at:)`.
+    func syncCatalog(
+        _ observations: [SharedValueCatalogObservation],
+        stable: [SharedValueCatalogObservation] = [],
+        stableGeneration: Int? = nil,
+        at date: Date = Date()
+    ) async {
+        guard await registry.syncCatalog(observations, stable: stable, stableGeneration: stableGeneration, at: date) else { return }
         await registry.recomputeComputedValues()
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         schedulePersistence()
     }
 
     func recomputeComputedValues() async {
         // Runs every refresh tick; only publish (and wake every observing view) on a change.
         guard await registry.recomputeComputedValues() else { return }
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         schedulePersistence()
     }
 
     /// Applies one wireless refresh pass with a single snapshot rebuild and publish.
     func applyWirelessUpdates(_ updates: [SharedValueWirelessUpdate], at date: Date = Date()) async {
         guard await registry.applyWirelessUpdates(updates, at: date) else { return }
-        publish(await registry.snapshot())
+        await publishPendingChanges()
         schedulePersistence()
     }
 

@@ -109,34 +109,43 @@ enum LiveDataStatus: Equatable {
     }
 }
 
-/// The badge: icon + word + age. Its age ticks once a second without redrawing the tile.
+/// The badge: icon + word + age. Its age ticks once a second, on the whole second,
+/// without redrawing the tile. With no age to show it doesn't tick at all.
 struct LiveDataStatusBadge: View {
     let status: LiveDataStatus
     var font: Font = .caption
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: 4) {
-                Image(systemName: status.systemImage)
-                    .foregroundStyle(status.tint)
-                Text(status.title)
-                    .fontWeight(.semibold)
-                if let lastUpdate = status.lastUpdate {
-                    Text(LiveDataStatus.ageText(since: lastUpdate, now: context.date))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
+        if status.lastUpdate != nil {
+            TimelineView(.wholeSeconds) { context in
+                content(now: context.date)
             }
-            .font(font)
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.thickMaterial, in: Capsule(style: .continuous))
-            .overlay(Capsule(style: .continuous).strokeBorder(status.tint.opacity(0.7), lineWidth: 1))
-            .help(status.spokenDescription(now: context.date))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(status.spokenDescription(now: context.date))
+        } else {
+            content(now: Date())
         }
+    }
+
+    private func content(now: Date) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: status.systemImage)
+                .foregroundStyle(status.tint)
+            Text(status.title)
+                .fontWeight(.semibold)
+            if let lastUpdate = status.lastUpdate {
+                Text(LiveDataStatus.ageText(since: lastUpdate, now: now))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(font)
+        .lineLimit(1)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.thickMaterial, in: Capsule(style: .continuous))
+        .overlay(Capsule(style: .continuous).strokeBorder(status.tint.opacity(0.7), lineWidth: 1))
+        .help(status.spokenDescription(now: now))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(status.spokenDescription(now: now))
     }
 }
 

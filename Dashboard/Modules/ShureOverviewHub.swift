@@ -457,8 +457,7 @@ final class ShureOverviewHub: ObservableObject {
 
         if hasAlert {
             guard blinkTimer == nil else { return }
-            blinkTimer = Timer.publish(every: 1.0, on: .main, in: .common)
-                .autoconnect()
+            blinkTimer = WholeSecondTimer.publisher()
                 .sink { [weak self] _ in
                     self?.blinkPhase.toggle()
                 }
