@@ -2953,7 +2953,7 @@ private func addNodeRowLabel(_ group: AddableGroup, isHighlighted: Bool = false)
                     .font(.subheadline)
                     .opacity(1.0)
                 if group.isBeta {
-                    BetaBadgeView(fontSize: 9, backgroundOpacity: 0.08, borderOpacity: 0.12)
+                    PreviewBadgeView(fontSize: 9, backgroundOpacity: 0.08, borderOpacity: 0.12)
                 }
             }
             Text(group.subtitle)

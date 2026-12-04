@@ -2223,7 +2223,7 @@ struct SennheiserWirelessModuleInspector: View {
 
 #if DEBUG || BETA
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Demo Mode (Debug/Beta)")
+                    Text("Demo Mode (Debug)")
                         .font(.subheadline.weight(.semibold))
                         .opacity(0.9)
 

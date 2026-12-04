@@ -5,7 +5,7 @@ Modules for monitoring Shure and Sennheiser wireless microphone and IEM systems.
 Monitor the health of your wireless audio systems, including RF strength, battery life, and audio levels.
 
 > [!NOTE]
-> The standalone **Shure** module is stable. **Shure Overview** (the multi-device summary) needs Preview, and **Sennheiser** carries a beta badge in the module picker — see each section below.
+> The standalone **Shure** module is stable. **Shure Overview** (the multi-device summary) needs Preview, and **Sennheiser** carries a Preview badge in the module picker — see each section below.
 
 ## Shure
 
@@ -56,4 +56,4 @@ Provides monitoring for Sennheiser wireless systems — see [Wireless Devices](.
 ### Features
 - **Status Monitoring:** Tracks battery life, RF, and AF levels for supported Sennheiser receivers.
 - **Spectera:** Live state updates for Spectera systems, with pinned certificate trust and authenticated connection tests.
-- **Beta badge:** The module is available in all builds, but is still marked as a beta in the module picker.
+- **Preview badge:** The module is available in all builds, but is still marked Preview in the module picker.

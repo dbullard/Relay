@@ -125,7 +125,7 @@ struct YouTubeStreamMonitorModuleView: View {
             placeholder(
                 systemImage: "testtube.2",
                 title: "Live Stream Is Limited",
-                message: "YouTube stream monitoring is only available in Relay beta and debug builds right now."
+                message: "YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings > Preview, then restart Relay."
             )
         } else if let message = missingConfigurationMessage {
             placeholder(
@@ -354,7 +354,7 @@ struct YouTubeStreamMonitorSettingsView: View {
                 .foregroundStyle(.secondary)
 
             if !LiveStreamFeatureFlags.isEnabled {
-                Text("YouTube stream monitoring is only available in Relay beta and debug builds right now.")
+                Text("YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings > Preview, then restart Relay.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

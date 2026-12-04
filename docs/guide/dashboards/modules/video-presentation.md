@@ -20,7 +20,7 @@ The ProPresenter module connects directly to your ProPresenter instance over the
 
 ---
 
-## NDI Feed `Beta`
+## NDI Feed `Preview`
 
 Monitor low-latency NDI® video sources on your network. See [NDI video](../../integrations/ndi.md) for setup, quality settings, and limits.
 

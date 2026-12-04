@@ -280,7 +280,7 @@
 				"Helpers/Network Helpers/SyncedFileCache.swift",
 				"Helpers/Network Helpers/SyncedTabModels.swift",
 				"Helpers/UI Helpers/AudioReadoutFormatting.swift",
-				"Helpers/UI Helpers/BetaBadgeView.swift",
+				"Helpers/UI Helpers/PreviewBadgeView.swift",
 				"Helpers/UI Helpers/CanvasGuide.swift",
 				"Helpers/UI Helpers/CornerRounding.swift",
 				"Helpers/UI Helpers/CursorAutoHideModifier.swift",

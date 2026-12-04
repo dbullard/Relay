@@ -422,7 +422,7 @@ struct DashboardModuleCatalogModalView: View {
                     }
                     Spacer(minLength: 0)
                     if isBeta {
-                        BetaBadgeView()
+                        PreviewBadgeView()
                     }
                     Image(systemName: "plus")
                         .font(.headline)

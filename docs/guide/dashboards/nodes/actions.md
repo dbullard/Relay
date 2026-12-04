@@ -59,14 +59,14 @@ Send control commands to a connected wireless receiver.
 - **Setup:** Select a configured Shure or Sennheiser device — each brand is its own action node.
 - **Features:** Mute or unmute a channel and adjust other supported per-channel settings without leaving the automation graph.
 
-## Smart Light Control `Beta`
+## Smart Light Control `Preview`
 
 Control your environment's lighting.
 
 - **Setup:** Turn on Preview features (`Relay > Settings` → **Preview**, then restart Relay), and connect to a supported smart light bridge on your network.
 - **Features:** Set colors, adjust brightness, or recall scenes on Philips Hue or Govee devices as part of any automation flow. See [Smart lights](../../integrations/lighting.md) for the full guide.
 
-## Vista `Beta`
+## Vista `Preview`
 
 Trigger your Vista lighting/show system.
 
