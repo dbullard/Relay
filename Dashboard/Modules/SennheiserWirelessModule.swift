@@ -1655,7 +1655,7 @@ struct SennheiserWirelessTileView: View {
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(channelStatusColor())
         )
     }
@@ -1719,7 +1719,7 @@ struct SennheiserWirelessTileView: View {
         .padding(6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(resolvedSecondaryColor.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     private var channelReportsSection: some View {
@@ -1746,7 +1746,7 @@ struct SennheiserWirelessTileView: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(resolvedSecondaryColor.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
 
             if device == nil {
@@ -1854,7 +1854,7 @@ struct SennheiserWirelessTileView: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(resolvedSecondaryColor.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
 
             if !snap.warnings.isEmpty {
@@ -1984,7 +1984,7 @@ struct SennheiserWirelessTileView: View {
 
             HStack(spacing: 2) {
                 ForEach(0..<total, id: \.self) { idx in
-                    RoundedRectangle(cornerRadius: 2)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(idx < bars ? Color.accentColor : Color.secondary.opacity(0.2))
                         .frame(width: 10, height: 6)
                 }

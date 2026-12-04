@@ -294,6 +294,7 @@
 				"Helpers/UI Helpers/DashboardGlassSurface.swift",
 				"Helpers/UI Helpers/DashboardKeyboardShortcutsView.swift",
 				"Helpers/UI Helpers/DashboardMenuCommandSupport.swift",
+				"Helpers/UI Helpers/CommandPalette.swift",
 				"Helpers/UI Helpers/DashboardClipboard.swift",
 				"Helpers/UI Helpers/DashboardModeBannerOverlay.swift",
 				"Helpers/UI Helpers/DashboardModuleCatalog.swift",

@@ -790,7 +790,7 @@ struct ShureOverviewModuleView: View {
                             .foregroundStyle(primaryTextColor)
                     }
                     Text(displayedBattery(for: row, preferPlaceholderWhenNil: false) ?? "—")
-                        .font(detailFont)
+                        .font(detailFont.monospacedDigit())
                         .foregroundStyle(batteryTint(for: row))
                     HStack(spacing: 4) {
                         Image(systemName: "antenna.radiowaves.left.and.right")

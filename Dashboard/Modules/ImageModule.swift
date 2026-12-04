@@ -55,15 +55,41 @@ struct ImageModuleView: View {
         }
     }
 
+    /// An image a synced dashboard is still sending, while it's on its way.
+    private var isWaitingForSyncedImage: Bool {
+        syncGroupID != nil && model.relayFileHash != nil
+    }
+
+    /// Nothing chosen, a synced image still on its way, or a chosen file that's gone.
+    private var emptyStateTitle: String {
+        if isWaitingForSyncedImage { return "Loading image…" }
+        if !(model.cachedFilePath ?? "").isEmpty || model.relayFileHash != nil { return "Image not found" }
+        return "No image selected"
+    }
+
+    private var emptyStateDetail: String? {
+        if isWaitingForSyncedImage { return nil }
+        if !(model.cachedFilePath ?? "").isEmpty || model.relayFileHash != nil {
+            return "It may have been moved. Choose it again in the module settings."
+        }
+        return "Choose an image in the module settings."
+    }
+
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "photo")
                 .font(.system(size: 28, weight: .semibold))
                 .foregroundStyle(placeholderColor)
-            Text("No image selected")
+            Text(emptyStateTitle)
                 .font(.callout)
                 .foregroundStyle(placeholderColor)
+            if let detail = emptyStateDetail {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(placeholderColor)
+            }
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(12)
     }

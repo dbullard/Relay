@@ -2480,7 +2480,7 @@ struct LiveTranscriptionTileView: View {
                 .grayscale(model.isEnabled ? 0.0 : 0.6)
                 .overlay {
                     if !model.isEnabled {
-                        RoundedRectangle(cornerRadius: 12)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(Color.black.opacity(0.35))
                             .overlay(
                                 Text("Disabled")
@@ -2625,7 +2625,7 @@ struct LiveTranscriptionTileView: View {
         .grayscale(model.isEnabled ? 0.0 : 0.6)
         .overlay {
             if !model.isEnabled {
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color.black.opacity(0.35))
                     .overlay(
                         Text("Disabled")

@@ -8,6 +8,7 @@
 
 import Foundation
 import CoreGraphics
+import SwiftUI
 #if os(macOS)
 import AppKit
 #else
@@ -19,6 +20,26 @@ enum DashboardClipboardCommand {
     case copy
     case cut
     case paste
+}
+
+/// Cut or Copy from a tile's context menu, for the tiles that menu acts on.
+struct DashboardTileClipboardRequest {
+    let command: DashboardClipboardCommand
+    let tileIDs: Set<UUID>
+}
+
+/// Paste in a context menu. Its own view so whether there's anything to paste is read when
+/// the menu opens, not when the view around it last redrew.
+struct DashboardPasteMenuItem: View {
+    let isAvailable: () -> Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label("Paste", systemImage: "doc.on.clipboard")
+        }
+        .disabled(!isAvailable())
+    }
 }
 
 enum DashboardClipboard {

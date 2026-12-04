@@ -2482,7 +2482,7 @@ struct DAWTransportTileView: View {
                             }
                             .frame(maxWidth: .infinity, minHeight: buttonMinHeight)
                             .background(
-                                RoundedRectangle(cornerRadius: 8)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(
                                         buttonBackgroundColor(for: command)
                                     )
@@ -2541,7 +2541,7 @@ struct DAWTransportTileView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: alignment)
-        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius))
+        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
         .onAppear {
             viewModel.updateConfiguration(config)
             viewModel.tileDidAppear()
@@ -2988,7 +2988,7 @@ struct DAWTransportModuleSettingsHost: View {
         .foregroundStyle(.secondary)
         .padding(8)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.secondary.opacity(0.08))
         )
     }

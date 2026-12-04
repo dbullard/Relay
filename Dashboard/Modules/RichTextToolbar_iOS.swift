@@ -393,7 +393,7 @@ struct RichTextToolbar_iOS: View {
                     .frame(height: 36)
                     .padding(.horizontal, 8)
                     .background(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(Color.primary.opacity(0.08))
                     )
                     .frame(minHeight: Self.hitTarget)
@@ -473,7 +473,7 @@ struct RichTextToolbar_iOS: View {
             .frame(height: 36)
             .padding(.horizontal, 8)
             .background(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.primary.opacity(0.08))
             )
             .frame(minHeight: Self.hitTarget)
@@ -500,7 +500,7 @@ struct RichTextToolbar_iOS: View {
                 .frame(width: 36, height: 36)
                 .background(
                     // Active = solid fill, not just a tint change.
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(isActive ? Color.accentColor : Color.clear)
                 )
                 .frame(minWidth: Self.hitTarget, minHeight: Self.hitTarget)

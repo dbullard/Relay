@@ -1,22 +1,13 @@
 import SwiftUI
 
 struct DashboardTileContextMenu: View {
-    @Binding var tile: DashboardTileModel
-    @Binding var tab: DashboardTab
+    let tile: DashboardTileModel
     let isEmptyTile: Bool
     let isLiveMode: Bool
-    let snapToGrid: Bool
     let gridSize: CGFloat
     let selectedTileIDs: Set<UUID>
     let onEditRequested: (Bool) -> Void
     let onDelete: () -> Void
-    let onPersist: (_ reconcileGraphNodes: Bool) -> Void
-    /// Registers an undo step (call before the edit it undoes).
-    let onUndoSnapshot: (_ actionName: String) -> Void
-    let onAlignSelectedTilesToGrid: () -> Void
-    let onResolveTileOverlapsToGrid: () -> Void
-    let onDistributeSpacingHorizontally: () -> Void
-    let onDistributeSpacingVertically: () -> Void
 
     /// Tiles the menu acts on: the selection when this tile is part of it, otherwise just
     /// this tile (right-clicking a tile doesn't change the selection).
@@ -41,12 +32,27 @@ struct DashboardTileContextMenu: View {
             }
 
             Button {
-                if targetCount > 1 {
-                    // Same path as Edit ▸ Duplicate (⌘D), which duplicates the selection.
-                    NotificationCenter.default.post(name: .duplicateTileRequested, object: nil)
-                } else {
-                    duplicateTile()
-                }
+                NotificationCenter.default.post(
+                    name: .dashboardTileClipboardRequested,
+                    object: DashboardTileClipboardRequest(command: .cut, tileIDs: targetTileIDs)
+                )
+            } label: {
+                Label("Cut", systemImage: "scissors")
+            }
+
+            Button {
+                NotificationCenter.default.post(
+                    name: .dashboardTileClipboardRequested,
+                    object: DashboardTileClipboardRequest(command: .copy, tileIDs: targetTileIDs)
+                )
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+
+            Button {
+                // Same path as Edit ▸ Duplicate (⌘D), so copies land in a free spot beside
+                // the originals; this menu's targets, since right-clicking keeps the selection.
+                NotificationCenter.default.post(name: .duplicateTileRequested, object: targetTileIDs)
             } label: {
                 Label(DashboardMenuTitles.duplicateTiles(count: targetCount), systemImage: "square.on.square")
             }
@@ -68,35 +74,7 @@ struct DashboardTileContextMenu: View {
             Divider()
 
             Menu {
-                Button {
-                    onDistributeSpacingHorizontally()
-                } label: {
-                    Label("Tidy Up Horizontally", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-                }
-                .disabled(selectedTileIDs.count < 2)
-
-                Button {
-                    onDistributeSpacingVertically()
-                } label: {
-                    Label("Tidy Up Vertically", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down")
-                }
-                .disabled(selectedTileIDs.count < 2)
-
-                if snapToGrid, gridSize > 0 {
-                    Button {
-                        onAlignSelectedTilesToGrid()
-                    } label: {
-                        DashboardSymbolLabel("Align to Grid", preferred: "square.grid.3x3")
-                    }
-                }
-
-                if gridSize > 0 {
-                    Button {
-                        onResolveTileOverlapsToGrid()
-                    } label: {
-                        DashboardSymbolLabel("Resolve Overlaps", preferred: "arrow.triangle.branch")
-                    }
-                }
+                arrangeItems(targetCount: targetCount)
             } label: {
                 Label("Arrange", systemImage: "rectangle.3.group")
             }
@@ -111,53 +89,55 @@ struct DashboardTileContextMenu: View {
         }
     }
 
-    private func duplicateTile() {
-        let offsetDelta: CGFloat = 24
-        let newOffset = CGSize(
-            width: tile.offset.width + offsetDelta,
-            height: tile.offset.height + offsetDelta
-        )
-        let duplicatedModules = tile.modules?.map { module in
-            DashboardModuleModel(
-                kind: module.kind.duplicatedForCanvasCopy(),
-                order: module.order,
-                id: UUID(),
-                pcoConfig: module.pcoConfig,
-                shureConfig: module.shureConfig,
-                shureOverviewConfig: module.shureOverviewConfig,
-                sennheiserConfig: module.sennheiserConfig,
-                proPresenterConfig: module.proPresenterConfig,
-                resolumeConfig: module.resolumeConfig,
-                timeConfig: module.timeConfig,
-                timecodeConfig: module.timecodeConfig,
-                dawTransportConfig: module.dawTransportConfig,
-                rosterTeamAssignmentsConfig: module.rosterTeamAssignmentsConfig,
-                paddingTop: module.paddingTop,
-                paddingBottom: module.paddingBottom,
-                moduleScale: module.moduleScale,
-                moduleHeightPoints: module.moduleHeightPoints
-            )
+    /// Edit ▸ Arrange, for the tiles this menu acts on. Align, Match Size and Distribute
+    /// need two or more, which means this tile is in the selection and they act on it.
+    @ViewBuilder
+    private func arrangeItems(targetCount: Int) -> some View {
+        let canArrangeGroup = targetCount >= 2
+
+        Menu("Align") {
+            ForEach(ArrangeAlignment.allCases, id: \.self) { alignment in
+                Button(alignment.title) {
+                    NotificationCenter.default.post(name: .dashboardAlignSelectionRequested, object: alignment)
+                }
+                if alignment == .right {
+                    Divider()
+                }
+            }
         }
+        .disabled(!canArrangeGroup)
 
-        let duplicate = DashboardTileModel(
-            name: tile.name,
-            kind: ((tile.modules?.isEmpty ?? true) ? tile.kind : .empty),
-            modules: duplicatedModules,
-            moduleLayout: tile.moduleLayout,
-            offset: newOffset,
-            size: tile.size,
-            shureShowDeviceName: tile.shureShowDeviceName,
-            shureShowChannelName: tile.shureShowChannelName,
-            shureShowIPPort: tile.shureShowIPPort,
-            shureShowFrequency: tile.shureShowFrequency,
-            shureShowBattery: tile.shureShowBattery,
-            shureShowRFStrength: tile.shureShowRFStrength,
-            showsTitle: tile.showsTitle,
-            contentPadding: tile.contentPadding
-        )
+        Menu("Match Size") {
+            ForEach(ArrangeMatchDimension.allCases, id: \.self) { dimension in
+                Button(dimension.title) {
+                    NotificationCenter.default.post(name: .dashboardMatchTileSizeRequested, object: dimension)
+                }
+            }
+        }
+        .disabled(!canArrangeGroup)
 
-        onUndoSnapshot("Duplicate Tile")
-        tab.tiles.append(duplicate)
-        onPersist(true)
+        Divider()
+
+        Button("Distribute Horizontally") {
+            NotificationCenter.default.post(name: .dashboardDistributeSelectedTilesRequested, object: DistributeAxis.horizontal)
+        }
+        .disabled(!canArrangeGroup)
+
+        Button("Distribute Vertically") {
+            NotificationCenter.default.post(name: .dashboardDistributeSelectedTilesRequested, object: DistributeAxis.vertical)
+        }
+        .disabled(!canArrangeGroup)
+
+        if gridSize > 0 {
+            Divider()
+
+            Button("Align to Grid") {
+                NotificationCenter.default.post(name: .dashboardAlignSelectedTilesToGridRequested, object: targetTileIDs)
+            }
+
+            Button("Resolve Overlaps") {
+                NotificationCenter.default.post(name: .dashboardResolveTileOverlapsRequested, object: targetTileIDs)
+            }
+        }
     }
 }

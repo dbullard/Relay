@@ -461,7 +461,7 @@ public struct ResolumeModuleView: View {
                 case .clipList:
                     activeClipsSummary
                 case .customPath:
-                    Text(applyCapitalization("Connected ✓"))
+                    Text(applyCapitalization("Connected"))
                         .font(.system(size: baseFontSize * 0.8, weight: .regular))
                         .foregroundStyle(resolvedSecondaryColor)
                     Text("Polling: \(pollPath)")
@@ -469,7 +469,7 @@ public struct ResolumeModuleView: View {
                         .foregroundStyle(resolvedSecondaryColor)
                 }
             } else {
-                Text(applyCapitalization("Connected ✓"))
+                Text(applyCapitalization("Connected"))
                     .font(.system(size: baseFontSize * 0.8, weight: .regular))
                     .foregroundStyle(resolvedSecondaryColor)
                 Text("Polling: \(pollPath)")
@@ -485,7 +485,7 @@ public struct ResolumeModuleView: View {
                     .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
                     .multilineTextAlignment(resolvedTextAlignment)
                     .padding(10)
-                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
     }
@@ -498,7 +498,7 @@ public struct ResolumeModuleView: View {
             infoRow("Timecode", fields.timecode)
         }
         .padding(10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var timecodeSummary: some View {
@@ -509,7 +509,7 @@ public struct ResolumeModuleView: View {
             .foregroundStyle(resolvedPrimaryColor)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
-            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var compositionSummary: some View {
@@ -521,7 +521,7 @@ public struct ResolumeModuleView: View {
             infoRow("Timecode", fields.timecode)
         }
         .padding(10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var layersSummary: some View {
@@ -550,7 +550,7 @@ public struct ResolumeModuleView: View {
             }
         }
         .padding(10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var activeClipsSummary: some View {
@@ -580,7 +580,7 @@ public struct ResolumeModuleView: View {
             }
         }
         .padding(10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var parameterSummary: some View {
@@ -594,7 +594,7 @@ public struct ResolumeModuleView: View {
             infoRow("Master", masterText)
         }
         .padding(10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     @ViewBuilder
@@ -713,23 +713,23 @@ public struct ResolumeModuleView: View {
                         .resizable()
                         .scaledToFill()
                 case .failure:
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Color.secondary.opacity(0.2))
                 case .empty:
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Color.secondary.opacity(0.12))
                 @unknown default:
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(Color.secondary.opacity(0.12))
                 }
                 }
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             )
         }
 
         return AnyView(
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(Color.secondary.opacity(0.08))
                 .frame(width: size, height: size)
         )

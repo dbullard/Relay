@@ -967,6 +967,7 @@ struct PCOModuleSettingsInspector: View {
                                                 .frame(width: 16, height: 16)
                                         }
                                         .buttonStyle(.plain)
+                                        .accessibilityLabel(isHidden ? "Show \(field.title)" : "Hide \(field.title)")
                                     }
                                     .padding(.vertical, 6)
                                     .padding(.horizontal, 4)
@@ -3883,7 +3884,7 @@ struct PCOTileView: View {
                             .foregroundStyle(primaryColor)
 
                         Text("\(teamCounts[teamLabel] ?? rows.count)")
-                            .font(captionFont)
+                            .font(captionFont.monospacedDigit())
                             .foregroundStyle(secondaryColor)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)

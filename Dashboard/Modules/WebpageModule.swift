@@ -324,6 +324,7 @@ struct WebpageModuleSettingsView: View {
                                     Image(systemName: "trash")
                                 }
                                 .buttonStyle(.borderless)
+                                .accessibilityLabel("Remove Favorite")
                             }
                         }
                     }

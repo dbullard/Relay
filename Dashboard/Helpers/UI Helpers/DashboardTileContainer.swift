@@ -1160,27 +1160,15 @@ struct DashboardTileContainer: View {
             .contextMenu {
                 if !isLiveMode {
                     DashboardTileContextMenu(
-                        tile: tileBinding,
-                        tab: tabBinding,
+                        tile: tile,
                         isEmptyTile: isEmptyTile,
                         isLiveMode: isLiveMode,
-                        snapToGrid: snapToGrid,
                         gridSize: gridSize,
                         selectedTileIDs: liveSelectedTileIDs,
                         onEditRequested: { selectFirstModule in
                             actions.editRequested(tileID: tile.id, selectFirstModule: selectFirstModule)
                         },
-                        onDelete: { actions.delete(tileID: tile.id) },
-                        onPersist: { reconcileGraphNodes in
-                            actions.persist(reconcileGraphNodes: reconcileGraphNodes)
-                        },
-                        onUndoSnapshot: { actionName in
-                            actions.undoSnapshot(actionName)
-                        },
-                        onAlignSelectedTilesToGrid: alignSelectedTilesToGrid,
-                        onResolveTileOverlapsToGrid: resolveTileOverlapsToGrid,
-                        onDistributeSpacingHorizontally: distributeSpacingHorizontally,
-                        onDistributeSpacingVertically: distributeSpacingVertically
+                        onDelete: { actions.delete(tileID: tile.id) }
                     )
                 }
             }
@@ -2484,120 +2472,6 @@ struct DashboardTileContainer: View {
             .allowsHitTesting(liveModeInteractionAllowed)
         }
 
-    }
-    // MARK: - Tile Commands
-
-    /// Aligns all *selected* tiles in the current tab so their origins land on the nearest
-    /// grid intersection, using the current grid size. Has no effect if the grid size is
-    /// zero or negative.
-    private func alignSelectedTilesToGrid() {
-        let currentTab = liveTab
-        guard let tiles = DashboardTileArrangeOperations.alignedToGrid(
-            currentTab.tiles, selectedIDs: liveSelectedTileIDs, gridSize: gridSize
-        ) else { return }
-
-        if tiles != currentTab.tiles {
-            actions.undoSnapshot("Align to Grid")
-        }
-
-        var updatedTab = currentTab
-        updatedTab.tiles = tiles
-        actions.setTab(updatedTab)
-
-        actions.persist(reconcileGraphNodes: false)
-    }
-    private func distributeSpacingHorizontally() {
-        let selectedIDs = liveSelectedTileIDs
-        guard selectedIDs.count >= 2 else { return }
-
-        let currentTab = liveTab
-        var updatedTab = currentTab
-        let indices = updatedTab.tiles.indices.filter { selectedIDs.contains(updatedTab.tiles[$0].id) }
-        guard indices.count >= 2 else { return }
-
-        let sortedIndices = indices.sorted { updatedTab.tiles[$0].offset.width < updatedTab.tiles[$1].offset.width }
-
-        let firstIndex = sortedIndices[0]
-        let firstTile = updatedTab.tiles[firstIndex]
-        let baseHeight = firstTile.offset.height
-
-        var currentX = firstTile.offset.width
-        let gap: CGFloat = 0
-
-        for idx in sortedIndices {
-            var t = updatedTab.tiles[idx]
-            t.offset.width = currentX
-            t.offset.height = baseHeight
-            updatedTab.tiles[idx] = t
-
-            let size = DashboardTileSnappingHelper.effectiveSize(for: t, defaultTileSize: defaultTileSize)
-            currentX += size.width + gap
-        }
-        if updatedTab.tiles != currentTab.tiles {
-            actions.undoSnapshot("Tidy Up Tiles")
-        }
-        actions.setTab(updatedTab)
-
-        actions.persist(reconcileGraphNodes: false)
-    }
-
-    private func distributeSpacingVertically() {
-        let selectedIDs = liveSelectedTileIDs
-        guard selectedIDs.count >= 2 else { return }
-
-        let currentTab = liveTab
-        var updatedTab = currentTab
-        let indices = updatedTab.tiles.indices.filter { selectedIDs.contains(updatedTab.tiles[$0].id) }
-        guard indices.count >= 2 else { return }
-
-        let sortedIndices = indices.sorted { updatedTab.tiles[$0].offset.height < updatedTab.tiles[$1].offset.height }
-
-        let firstIndex = sortedIndices[0]
-        let firstTile = updatedTab.tiles[firstIndex]
-        let baseWidth = firstTile.offset.width
-
-        var currentY = firstTile.offset.height
-        let gap: CGFloat = 0
-
-        for idx in sortedIndices {
-            var t = updatedTab.tiles[idx]
-            t.offset.height = currentY
-            t.offset.width = baseWidth
-            updatedTab.tiles[idx] = t
-
-            let size = DashboardTileSnappingHelper.effectiveSize(for: t, defaultTileSize: defaultTileSize)
-            currentY += size.height + gap
-        }
-        if updatedTab.tiles != currentTab.tiles {
-            actions.undoSnapshot("Tidy Up Tiles")
-        }
-        actions.setTab(updatedTab)
-
-        actions.persist(reconcileGraphNodes: false)
-    }
-
-    /// Resolves overlaps by snapping tiles to the nearest available grid position.
-    /// If there is a selection, only selected (visible) tiles are moved. Otherwise,
-    /// all visible tiles are considered. Hidden tiles are ignored.
-    private func resolveTileOverlapsToGrid() {
-        let currentTab = liveTab
-        guard let resolved = DashboardTileArrangeOperations.overlapsResolved(
-            currentTab.tiles,
-            selectedIDs: liveSelectedTileIDs,
-            gridSize: gridSize,
-            canvasSize: canvasSize,
-            defaultTileSize: defaultTileSize
-        ) else { return }
-
-        if resolved.didChange {
-            actions.undoSnapshot("Resolve Tile Overlaps")
-        }
-
-        var updatedTab = currentTab
-        updatedTab.tiles = resolved.tiles
-        actions.setTab(updatedTab)
-
-        actions.persist(reconcileGraphNodes: false)
     }
 }
 

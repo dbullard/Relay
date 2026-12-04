@@ -213,7 +213,7 @@ struct YouTubeStreamMonitorModuleView: View {
 
             HStack(spacing: 10) {
                 Text("Updated \(snapshot.lastUpdatedAt.formatted(date: .omitted, time: .shortened))")
-                    .font(.caption2)
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(Color.white.opacity(0.58))
 
                 Spacer(minLength: 8)

@@ -144,15 +144,25 @@ struct DocumentModuleView: View {
         return "Page \(currentPage) of \(pageCount)"
     }
 
+    private var hasChosenFile: Bool {
+        model.fileBookmarkData != nil || !(model.filePath ?? "").isEmpty || !(model.cachedFilePath ?? "").isEmpty
+    }
+
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "doc.text")
                 .font(.system(size: 28, weight: .semibold))
                 .foregroundStyle(placeholderColor)
-            Text("No document selected")
+            Text(hasChosenFile ? "Document not found" : "No document selected")
                 .font(.callout)
                 .foregroundStyle(placeholderColor)
+            Text(hasChosenFile
+                 ? "It may have been moved or renamed. Choose it again in the module settings."
+                 : "Choose a document in the module settings.")
+                .font(.caption)
+                .foregroundStyle(placeholderColor)
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(12)
     }

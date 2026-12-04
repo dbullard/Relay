@@ -70,6 +70,23 @@ struct DashboardModuleCatalogItem: Identifiable {
             self.capacityMessage = nil
         }
 }
+extension DashboardModuleModel {
+    /// A module as Add Module creates it, with the default settings the kinds that keep
+    /// them outside `kind` need.
+    static func newModule(kind: DashboardModuleKind, order: Int) -> DashboardModuleModel {
+        switch kind {
+        case .time:
+            return DashboardModuleModel(kind: kind, order: order, timeConfig: TimeModuleConfig.default())
+        case .timecode:
+            return DashboardModuleModel(kind: kind, order: order, timecodeConfig: TimecodeModuleConfig.default())
+        case .dawTransport:
+            return DashboardModuleModel(kind: kind, order: order, dawTransportConfig: DAWTransportModuleConfiguration.default())
+        default:
+            return DashboardModuleModel(kind: kind, order: order)
+        }
+    }
+}
+
 enum DashboardModuleCatalog {
     enum PresentationStyle {
         case sheet

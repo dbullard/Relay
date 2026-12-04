@@ -11,9 +11,9 @@ struct AveragingProgressBar: View {
             let width = max(0, geo.size.width)
             let clamped = min(1.0, max(0.0, progress))
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 3)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(Color.white.opacity(0.15))
-                RoundedRectangle(cornerRadius: 3)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(Color.white.opacity(0.65))
                     .frame(width: max(2, width * clamped))
             }
@@ -40,7 +40,7 @@ struct SplBarMeterView: View {
                     let segmentDb = range.lowerBound +
                         (range.upperBound - range.lowerBound) * Double(index) / Double(segmentCount)
                     let isLit = !spl.isNaN && spl > segmentDb
-                    RoundedRectangle(cornerRadius: 2)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(isLit ? segmentColor(for: segmentDb) : Color.white.opacity(0.1))
                 }
             }
@@ -133,6 +133,17 @@ struct DbReaderTileView: View {
             VStack(alignment: resolvedVStackAlignment, spacing: 10) {
                 header(model: model)
 
+                if !hasAudioInput(model) {
+                    VStack(alignment: resolvedVStackAlignment, spacing: 2) {
+                        Text(applyCapitalization("No audio input selected"))
+                            .font(.system(size: baseFontSize * 0.6, weight: primaryFontWeight))
+                            .foregroundStyle(primaryTextColor)
+                        Text("Choose an input in the module settings.")
+                            .font(.system(size: baseFontSize * 0.5))
+                            .foregroundStyle(secondaryTextColor)
+                    }
+                }
+
                 if model.showMainValue {
                     if model.weighting == .ca {
                         let timeLabel = model.timeWeighting == .fast ? "Fast" : "Slow"
@@ -199,7 +210,7 @@ struct DbReaderTileView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(.black.opacity(0.35))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             } else if controller.isSignalStale {
                 // The input stopped delivering audio (unplugged, failed to open). Say so
@@ -210,7 +221,7 @@ struct DbReaderTileView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.black.opacity(0.55))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
         .opacity(model.isEnabled ? 1.0 : 0.45)
@@ -588,6 +599,7 @@ struct DbReaderTileView: View {
                         .font(.title3)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("SPL Meter Options")
             }
         }
     }
@@ -625,6 +637,12 @@ struct DbReaderTileView: View {
             label += " • Avg \(averagingWindowLabel(model: model))"
         }
         return label
+    }
+
+    /// The module's input still exists (it can be removed in Audio Inputs settings).
+    private func hasAudioInput(_ model: DbReaderModuleModel) -> Bool {
+        guard let inputID = model.inputID else { return false }
+        return AudioInputsConfigStore.shared.inputs.contains { $0.id == inputID }
     }
 
     private func formatSpl(_ value: Double) -> String {
