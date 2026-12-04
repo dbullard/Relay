@@ -2907,8 +2907,11 @@ private func handleAddNodeSelection(_ group: AddableGroup, canvasSize: CGSize) {
     showAddNodePopover = false
 }
 
-private func addNodeRowScrollId(_ index: Int) -> String {
-    "addNodeRow-\(index)"
+/// A row's scroll id, from the node it adds (not its position): iPad's lazy stack kept
+/// drawing the old row at a position when the list was filtered and the id stayed the same.
+/// A node can be in Recent and the full list at once, so the section is part of it.
+private func addNodeRowScrollId(_ group: AddableGroup, recent: Bool) -> String {
+    "addNodeRow-\(recent ? "recent" : "all")-\(group.id)"
 }
 
 @ViewBuilder
@@ -3081,7 +3084,7 @@ private func addNodeCandidatesList(
                         addNodeListHeading("Recent")
                         ForEach(Array(recents.enumerated()), id: \.element.id) { index, g in
                             addNodeRow(g, canvasSize: canvasSize, isHighlighted: index == highlightedIndex)
-                                .id(addNodeRowScrollId(index))
+                                .id(addNodeRowScrollId(g, recent: true))
                         }
                     }
                     addNodeListHeading(addNodeSelectedCategory == "All" ? "Available" : addNodeSelectedCategory)
@@ -3094,7 +3097,7 @@ private func addNodeCandidatesList(
                         ForEach(Array(candidates.enumerated()), id: \.element.id) { offset, g in
                             let index = recents.count + offset
                             addNodeRow(g, canvasSize: canvasSize, isHighlighted: index == highlightedIndex)
-                                .id(addNodeRowScrollId(index))
+                                .id(addNodeRowScrollId(g, recent: false))
                         }
                     }
                 }
@@ -3103,7 +3106,11 @@ private func addNodeCandidatesList(
             }
             .onChange(of: highlightedIndex) { _, index in
                 // Keep the arrow-key row in view; no animation, it repeats while a key is held.
-                proxy.scrollTo(addNodeRowScrollId(index))
+                if recents.indices.contains(index) {
+                    proxy.scrollTo(addNodeRowScrollId(recents[index], recent: true))
+                } else if candidates.indices.contains(index - recents.count) {
+                    proxy.scrollTo(addNodeRowScrollId(candidates[index - recents.count], recent: false))
+                }
             }
         }
     }
@@ -4451,9 +4458,14 @@ private func shouldHandleGraphNavigationKey() -> Bool {
 }
 #else
 /// Only while the graph surface itself has focus, so keys typed into a node's text field
-/// (a focused descendant) never delete or move nodes.
+/// never delete or move nodes. `graphIsFocused` stays true while a field inside the graph
+/// is focused, so the text input is checked as well.
 private func shouldHandleGraphKeyboardCommand() -> Bool {
-    graphIsFocused && !showAddNodePopover
+    graphIsFocused && !showAddNodePopover && !isGraphTextInputActive()
+}
+
+private func isGraphTextInputActive() -> Bool {
+    addNodeSearchIsFocused || CommandPalettePresence.isOpen || UIResponder.relayFirstResponder is UITextInput
 }
 #endif
 
@@ -6813,6 +6825,12 @@ var body: some View {
             Text("Your trigger-to-console send settings have moved to the console node. Please reconfigure your trigger bindings on each console node in the Automation view.")
         }
         .graphLiveConfirmationDialog($pendingLiveConfirmation)
+        #if os(iOS)
+        // The graph is drawn for its dark canvas (white-tinted node fills on black), so it
+        // sets its own appearance: on a light-mode iPad node text was black on dark nodes.
+        // `.preferredColorScheme` isn't enough (see DashboardInspectorPanelView).
+        .environment(\.colorScheme, .dark)
+        #endif
     }
 }
 
@@ -11862,3 +11880,20 @@ private func runDelayNode(nodeId: UUID) {
     }
 }
 }
+
+#if os(iOS)
+extension UIResponder {
+    private static weak var capturedFirstResponder: UIResponder?
+
+    /// The view that has the keyboard, if any (UIKit has no public getter for it).
+    static var relayFirstResponder: UIResponder? {
+        capturedFirstResponder = nil
+        UIApplication.shared.sendAction(#selector(relayCaptureFirstResponder), to: nil, from: nil, for: nil)
+        return capturedFirstResponder
+    }
+
+    @objc private func relayCaptureFirstResponder() {
+        UIResponder.capturedFirstResponder = self
+    }
+}
+#endif
