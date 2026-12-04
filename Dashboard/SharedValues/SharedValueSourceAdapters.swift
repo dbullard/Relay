@@ -388,6 +388,16 @@ final class SharedValueSourceCoordinator {
         tabs.first(where: { $0.id == id })?.name
     }
 
+    /// Where a tile, or a module inside one, is in the open dashboard.
+    func tileLocation(for id: UUID) -> (tileName: String?, tabName: String)? {
+        for tab in tabs {
+            guard let tile = tab.tiles.first(where: { $0.id == id || $0.modules?.contains { $0.id == id } == true }) else { continue }
+            let name = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (name.isEmpty ? nil : name, tab.name)
+        }
+        return nil
+    }
+
     func start() {
         guard refreshTask == nil else { return }
         let store = SharedValueStore.shared

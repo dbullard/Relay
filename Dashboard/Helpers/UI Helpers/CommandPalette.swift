@@ -345,7 +345,7 @@ struct CommandPaletteView: View {
                                 if scope == nil, index == 0 || rows[index - 1].section != row.section {
                                     Text(row.section.rawValue)
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Self.listSecondary)
                                         .padding(.horizontal, 16)
                                         .padding(.top, index == 0 ? 8 : 12)
                                         .padding(.bottom, 4)
@@ -432,6 +432,17 @@ struct CommandPaletteView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    /// Secondary text and icons in the list. iOS draws `.secondary` with vibrancy over the
+    /// material, and inside the scroll view that blended to nothing (headers, icons and values
+    /// vanished in light mode); a plain colour stays readable.
+    private static var listSecondary: Color {
+        #if os(iOS)
+        Color(uiColor: .secondaryLabel)
+        #else
+        Color.secondary
+        #endif
+    }
+
     @ViewBuilder
     private func rowView(_ row: Row, isHighlighted: Bool) -> some View {
         switch row.content {
@@ -442,11 +453,11 @@ struct CommandPaletteView: View {
                 HStack(spacing: 10) {
                     Color.clear.frame(width: 20, height: 1)
                     Text("Show All \(total)")
-                        .foregroundStyle(isHighlighted ? Color.white : Color.secondary)
+                        .foregroundStyle(isHighlighted ? Color.white : Self.listSecondary)
                     Spacer(minLength: 12)
                     Image(systemName: "chevron.right")
                         .font(.callout)
-                        .foregroundStyle(isHighlighted ? Color.white.opacity(0.85) : Color.secondary)
+                        .foregroundStyle(isHighlighted ? Color.white.opacity(0.85) : Self.listSecondary)
                         .accessibilityHidden(true)
                 }
             }
@@ -459,7 +470,7 @@ struct CommandPaletteView: View {
             HStack(spacing: 10) {
                 Image(systemName: item.systemImage)
                     .frame(width: 20)
-                    .foregroundStyle(isHighlighted ? Color.white : Color.secondary)
+                    .foregroundStyle(isHighlighted ? Color.white : Self.listSecondary)
                     .accessibilityHidden(true)
                 Text(item.title)
                     .lineLimit(1)
@@ -472,19 +483,19 @@ struct CommandPaletteView: View {
                         Text(subtitle).lineLimit(1).frame(width: 72, alignment: .leading)
                         Color.clear.frame(width: 0, height: 0)
                     }
-                    .foregroundStyle(isHighlighted ? Color.white.opacity(0.75) : Color.secondary)
+                    .foregroundStyle(isHighlighted ? Color.white.opacity(0.75) : Self.listSecondary)
                 }
                 Spacer(minLength: 12)
                 if let shortcut = item.shortcut {
                     Text(shortcut)
                         .font(.callout.monospacedDigit())
-                        .foregroundStyle(isHighlighted ? Color.white.opacity(0.85) : Color.secondary)
+                        .foregroundStyle(isHighlighted ? Color.white.opacity(0.85) : Self.listSecondary)
                         .accessibilityLabel("Shortcut \(shortcut)")
                 } else if let note = item.trailingNote {
                     // Always whole: a long variable name truncates instead.
                     Text(note)
                         .font(.callout)
-                        .foregroundStyle(isHighlighted ? Color.white.opacity(0.85) : Color.secondary)
+                        .foregroundStyle(isHighlighted ? Color.white.opacity(0.85) : Self.listSecondary)
                         .fixedSize()
                 }
             }

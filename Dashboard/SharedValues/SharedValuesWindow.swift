@@ -25,6 +25,8 @@ struct SharedValuesWindow: View {
     /// Not observed; just remembers organizer results between renders.
     @State private var planningCenterGroupsCache = PlanningCenterGroupsCache()
     @State private var expandedRemoteGroups: Set<String> = []
+    /// Wireless receivers and channels, rosters and rows, ProPresenter and transcription tiles.
+    @State private var expandedSourceGroups: Set<String> = []
     @ObservedObject private var devices = ExternalDevicesStore.shared
     @ObservedObject private var linkedPeople = LinkedComputerPersonVariableStore.shared
     private let picker = SharedValuePickerCoordinator.shared
@@ -42,8 +44,74 @@ struct SharedValuesWindow: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return store.snapshot.values.filter { value in
             q.isEmpty || value.name.localizedCaseInsensitiveContains(q) ||
-                sourceDescription(for: value.binding).localizedCaseInsensitiveContains(q)
+                sourceDescription(for: value.binding).localizedCaseInsensitiveContains(q) ||
+                SharedValueSearchTerms.matches(q, keywords: SharedValueSearchTerms.keywords(for: value.binding))
         }
+    }
+
+    private var groupOrganizer: SharedValueGroupOrganizer {
+        let devices = devices
+        return SharedValueGroupOrganizer(
+            deviceName: { id in devices.devices.first { $0.id == id }?.name },
+            channelName: { id, channel in
+                devices.devices.first { $0.id == id }?.shureChannelNames[channel]
+                    ?? devices.shureChannelNameCache[id]?[channel]
+                    ?? devices.sennheiserChannelNameCache[id]?[channel]
+            },
+            tabName: { SharedValueSourceCoordinator.shared.tabName(for: $0) },
+            tileLocation: { SharedValueSourceCoordinator.shared.tileLocation(for: $0) }
+        )
+    }
+
+    /// Groups for categories whose variables come in families (four per wireless channel,
+    /// one per roster cell, six per ProPresenter tile); nil for the flat categories.
+    private func sourceGroups(for category: SharedValueCategory) -> [SharedValueGroup]? {
+        let values = { matchingValues.filter { self.category(for: $0) == category } }
+        switch category {
+        case .wireless: return groupOrganizer.wireless(values())
+        case .rosters: return groupOrganizer.rosters(values())
+        case .proPresenter: return groupOrganizer.proPresenter(values())
+        case .transcription: return groupOrganizer.transcription(values())
+        default: return nil
+        }
+    }
+
+    private func expandSourceGroups(in categories: [SharedValueCategory], includingSubgroups: Bool) {
+        for category in categories {
+            for group in sourceGroups(for: category) ?? [] {
+                expandedSourceGroups.insert(group.id)
+                if includingSubgroups { expandedSourceGroups.formUnion(group.subgroups.map(\.id)) }
+            }
+        }
+    }
+
+    private func sourceGroupExpanded(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { expandedSourceGroups.contains(id) },
+            set: { expanded in
+                if expanded { expandedSourceGroups.insert(id) }
+                else { expandedSourceGroups.remove(id) }
+            }
+        )
+    }
+
+    private func sourceGroupView(_ group: SharedValueGroup) -> some View {
+        DisclosureGroup(isExpanded: sourceGroupExpanded(group.id)) {
+            ForEach(group.rows) { row in variableRow(row.value, displayName: row.label) }
+            ForEach(group.subgroups) { subgroup in
+                DisclosureGroup(isExpanded: sourceGroupExpanded(subgroup.id)) {
+                    ForEach(subgroup.rows) { row in variableRow(row.value, displayName: row.label) }
+                } label: {
+                    Label("\(subgroup.title) (\(subgroup.count))", systemImage: subgroup.systemImage)
+                        .font(.subheadline.weight(.semibold))
+                }
+                .listRowBackground(Color.clear)
+            }
+        } label: {
+            Label("\(group.title) (\(group.count))", systemImage: group.systemImage)
+                .font(.headline)
+        }
+        .listRowBackground(Color.clear)
     }
 
     private func category(for value: SharedValue) -> SharedValueCategory {
@@ -158,6 +226,8 @@ struct SharedValuesWindow: View {
         Button {
             selectedCategory = category
             if category == .planningCenter { expandPlanningCenterSections() }
+            // Choosing one category shows its receivers, rosters or tiles open.
+            if let category { expandSourceGroups(in: [category], includingSubgroups: false) }
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: icon).frame(width: 20)
@@ -385,6 +455,8 @@ struct SharedValuesWindow: View {
                             }
                             .listRowBackground(Color.clear)
                         }
+                    } else if let groups = sourceGroups(for: category) {
+                        ForEach(groups) { group in sourceGroupView(group) }
                     } else {
                         ForEach(matchingValues.filter { self.category(for: $0) == category ||
                             (category == .syncedData && SharedValueSourceCoordinator.shared.syncedTabName(for: $0) != nil)
@@ -434,7 +506,7 @@ struct SharedValuesWindow: View {
 
     private func personRow(_ person: LinkedComputerPersonVariable) -> some View {
         Button {
-            if picker.insertOrCopy(name: "person:\(person.variableName)") == .copied { copiedName = person.variableName }
+            if pick("person:\(person.variableName)") == .copied { copiedName = person.variableName }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: person.isDisconnected ? "person.crop.circle.badge.exclamationmark" : "person.crop.circle")
@@ -460,7 +532,7 @@ struct SharedValuesWindow: View {
 
     private func linkedVariableRow(_ entry: LinkedDeviceVariableEntry) -> some View {
         Button {
-            if picker.insertOrCopy(name: entry.tokenName) == .copied { copiedName = entry.value.name }
+            if pick(entry.tokenName) == .copied { copiedName = entry.value.name }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "desktopcomputer").frame(width: 24).foregroundStyle(.secondary)
@@ -484,7 +556,7 @@ struct SharedValuesWindow: View {
 
     private func syncedVariableRow(_ entry: SyncedTabVariableEntry) -> some View {
         Button {
-            if picker.insertOrCopy(name: entry.tokenName) == .copied { copiedName = entry.value.name }
+            if pick(entry.tokenName) == .copied { copiedName = entry.value.name }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.triangle.2.circlepath").frame(width: 24).foregroundStyle(.secondary)
@@ -604,9 +676,14 @@ struct SharedValuesWindow: View {
             #endif
         }
         .task { await store.load() }
+        #if !os(macOS)
+        // A field's Variables button armed it for this sheet only.
+        .onDisappear { picker.disarm() }
+        #endif
         .onChange(of: query) { _, newValue in
             if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 expandedConsoleIDs.formUnion(matchingConsoleGroups.map(\.id))
+                expandSourceGroups(in: visibleCategories, includingSubgroups: true)
                 expandPlanningCenterSections()
                 for tab in matchingPlanningCenterGroups {
                     for section in tab.sections {
@@ -759,8 +836,18 @@ struct SharedValuesWindow: View {
         return name.isEmpty ? "CH \(channel)" : name
     }
 
+    /// Inserts the variable where the user chose, or copies it.
+    private func pick(_ name: String) -> SharedValuePickerCoordinator.Result {
+        let result = picker.insertOrCopy(name: name)
+        #if !os(macOS)
+        // On iPad the sheet covers the field: close it so the token is seen landing.
+        if result == .inserted { dismiss() }
+        #endif
+        return result
+    }
+
     private func copy(_ value: SharedValue) {
-        if picker.insertOrCopy(name: "shared:\(value.name)") == .copied {
+        if pick("shared:\(value.name)") == .copied {
             copiedName = value.name
             AccessibilityNotification.Announcement("Copied \(value.name)").post()
         }
@@ -1467,18 +1554,6 @@ private struct ManualSharedValueEditSheet: View {
         guard let data = text.data(using: .utf8) else { return false }
         return (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) != nil
     }
-}
-
-private extension WirelessSharedValueField {
-    var label: String {
-        switch self {
-        case .batteryPercent: "Battery %"
-        case .rf: "RF"
-        case .audio: "Audio"
-        case .connected: "Connected"
-        }
-    }
-
 }
 
 private struct SharedValueRow: View {

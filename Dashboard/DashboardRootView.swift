@@ -358,7 +358,7 @@ struct DashboardRootView: View {
     @State private var commandPaletteGraphItems: [CommandPaletteItem] = []
     /// The variables (name and current value) as the palette opened. Copied then rather
     /// than read while it shows, so values updating every second don't redraw the view.
-    @State private var commandPaletteVariables: [(name: String, value: String)] = []
+    @State private var commandPaletteVariables: [(name: String, value: String, keywords: [String])] = []
     /// Whether choosing a variable inserts it (a text field had focus as the palette
     /// opened) rather than copying it.
     @State private var commandPaletteInsertsVariables = false
@@ -4405,7 +4405,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                     SharedValuePickerCoordinator.shared.capturePaletteTarget()
                     commandPaletteInsertsVariables = SharedValuePickerCoordinator.shared.paletteTarget != nil
                     commandPaletteVariables = SharedValueStore.shared.snapshot.values
-                        .map { (name: $0.name, value: $0.displayValue) }
+                        .map { (name: $0.name, value: $0.displayValue, keywords: SharedValueSearchTerms.keywords(for: $0.binding)) }
                         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
                     if layoutMode == .graph {
                         post(.dashboardCommandPaletteCollectGraphItems, CommandPaletteGraphRequest { items in
@@ -4496,7 +4496,8 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 title: variable.name,
                 section: .variables,
                 systemImage: "number.square",
-                keywords: ["variable"],
+                // Where it comes from too: "pco" finds planning_center_…, "shure" a receiver's.
+                keywords: ["variable"] + variable.keywords,
                 subtitle: variable.value.isEmpty ? nil : String(variable.value.prefix(80)),
                 trailingNote: inserts ? "Insert" : "Copy"
             ) {

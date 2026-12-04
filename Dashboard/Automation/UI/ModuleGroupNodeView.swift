@@ -1366,7 +1366,6 @@ struct ModuleGroupNodeView: View {
     }
 
     private func chooseSharedVariable(for config: Binding<DashboardGraph.VariableNodeConfig>) {
-        #if os(macOS)
         variableInsertionTarget.onInsert = { token in
             var value = config.wrappedValue
             value.sharedValueToken = token
@@ -1377,9 +1376,13 @@ struct ModuleGroupNodeView: View {
             config.wrappedValue = value
             return true
         }
+        #if os(macOS)
         SharedValuePickerCoordinator.shared.target = variableInsertionTarget
-        NotificationCenter.default.post(name: .relayShowSharedValues, object: nil)
+        #else
+        // The iPad Variables sheet ends editing, so the pick goes to this node by arming it.
+        SharedValuePickerCoordinator.shared.arm(variableInsertionTarget)
         #endif
+        NotificationCenter.default.post(name: .relayShowSharedValues, object: nil)
     }
 
     private var toggleNodeSettings: some View {
