@@ -377,6 +377,33 @@ extension View {
 // MARK: - Node link menus
 
 /// A node or link listed in a node's "Connect to…" / "Delete Link" menu.
+/// Link roles and display names for one render of the graph, shared by every node's
+/// "Connect to…" accessibility list (see `GraphDashboardView.connectTargets(from:)`).
+@MainActor
+final class GraphConnectTargetsMemo {
+    private var roles: [UUID: GraphLinkNodeRole] = [:]
+    private var names: [UUID: String] = [:]
+
+    func reset() {
+        if !roles.isEmpty { roles.removeAll(keepingCapacity: true) }
+        if !names.isEmpty { names.removeAll(keepingCapacity: true) }
+    }
+
+    func role(for id: UUID, compute: (UUID) -> GraphLinkNodeRole) -> GraphLinkNodeRole {
+        if let role = roles[id] { return role }
+        let role = compute(id)
+        roles[id] = role
+        return role
+    }
+
+    func name(for id: UUID, compute: (UUID) -> String) -> String {
+        if let name = names[id] { return name }
+        let name = compute(id)
+        names[id] = name
+        return name
+    }
+}
+
 struct GraphNodeMenuTarget: Identifiable, Equatable {
     let id: UUID
     let name: String

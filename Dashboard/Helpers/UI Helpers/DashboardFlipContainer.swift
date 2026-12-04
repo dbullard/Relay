@@ -45,7 +45,7 @@ struct FlipContainer<Front: View, Back: View>: View {
 
     init(
         isFlipped: Bool,
-        duration: Double = 0.55,
+        duration: Double = 0.3,
         onFlipBegan: ((Bool) -> Void)? = nil,
         onFlipCompleted: ((Bool) -> Void)? = nil,
         @ViewBuilder front: () -> Front,
@@ -72,7 +72,7 @@ struct FlipContainer<Front: View, Back: View>: View {
 
     private var frontWorkEnabled: Bool {
         // During the flip transition, both sides need live content so the
-        // 3D card turn renders visually instead of flipping into a blank face.
+        // switch animates between two live views instead of into a blank one.
         !isFlipped || isTransitioning
     }
 
@@ -80,34 +80,22 @@ struct FlipContainer<Front: View, Back: View>: View {
         isFlipped || isTransitioning
     }
 
-    /// Under Reduce Motion the sides crossfade in place instead of turning in 3D.
-    private func rotation(forBack isBack: Bool) -> Double {
-        guard !reduceMotion else { return 0 }
-        if isBack {
-            return displayedFlipped ? 0 : -180
-        }
-        return displayedFlipped ? 180 : 0
-    }
-
     var body: some View {
+        let progress: Double = displayedFlipped ? 1 : 0
         ZStack {
+            // Each side renders as one flattened layer, so the zoom only scales and fades
+            // two layers. The old 3D turn made macOS draw extra window-sized copies
+            // off-screen (a transient ~1 GB on a large dashboard), and drawing every tile's
+            // glass live held ~230 MB more graphics memory on a large canvas at rest.
             front
-                .opacity(displayedFlipped ? 0.0 : 1.0)
-                .rotation3DEffect(
-                    .degrees(rotation(forBack: false)),
-                    axis: (x: 0, y: 1, z: 0),
-                    perspective: 0.75
-                )
+                .compositingGroup()
+                .modifier(ZoomThroughEffect(progress: progress, isBack: false, zooms: !reduceMotion))
                 .environment(\.prodLinkIsActiveSide, frontIsActive)
                 .environment(\.prodLinkIsWorkEnabled, frontWorkEnabled)
 
             back
-                .opacity(displayedFlipped ? 1.0 : 0.0)
-                .rotation3DEffect(
-                    .degrees(rotation(forBack: true)),
-                    axis: (x: 0, y: 1, z: 0),
-                    perspective: 0.75
-                )
+                .compositingGroup()
+                .modifier(ZoomThroughEffect(progress: progress, isBack: true, zooms: !reduceMotion))
                 .environment(\.prodLinkIsActiveSide, backIsActive)
                 .environment(\.prodLinkIsWorkEnabled, backWorkEnabled)
         }
@@ -117,18 +105,46 @@ struct FlipContainer<Front: View, Back: View>: View {
 
             flipGeneration &+= 1
             let generation = flipGeneration
+            // Under Reduce Motion the views crossfade in place.
             let animation: Animation = reduceMotion
-                ? .easeInOut(duration: min(duration, 0.25))
+                ? .easeInOut(duration: min(duration, 0.2))
                 : .easeInOut(duration: duration)
             withAnimation(animation) {
                 displayedFlipped = newValue
             } completion: {
-                // A flip that was interrupted by a newer one completes late; only
-                // the latest flip may end the transition.
+                // A switch that was interrupted by a newer one completes late; only
+                // the latest one may end the transition.
                 guard generation == flipGeneration else { return }
                 isTransitioning = false
                 onFlipCompleted?(isFlipped)
             }
         }
+    }
+}
+
+/// Moves between the two views of a `FlipContainer` in depth rather than sideways, so it
+/// reads as changing mode, not paging. Going to the back (`progress` 0 → 1) the front grows
+/// slightly and fades out while the back settles in from slightly smaller; going back runs
+/// it in reverse (the back shrinks away, the front settles in from slightly larger).
+private struct ZoomThroughEffect: ViewModifier, Animatable {
+    var progress: Double
+    let isBack: Bool
+    /// False under Reduce Motion: a plain crossfade.
+    let zooms: Bool
+
+    /// How far each view scales over the switch.
+    private static let depth = 0.06
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let p = min(max(progress, 0), 1)
+        let scale = zooms ? (isBack ? 1 - Self.depth * (1 - p) : 1 + Self.depth * p) : 1
+        content
+            .scaleEffect(scale)
+            .opacity(isBack ? p : 1 - p)
     }
 }

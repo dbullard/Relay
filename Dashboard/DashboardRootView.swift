@@ -3331,6 +3331,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             selectionActionToolbarLayer()
             selectionOverlay()
         }
+        // Switching tabs swaps the canvas at once: only the tab strip animates. Letting
+        // the selection's spring reach here faded every tile of both tabs at once, which
+        // cost ~275 ms of frames and a transient ~1 GB of layers on a full canvas.
+        .transaction(value: selectedTabIndex) { $0.animation = nil }
         .tutorialAnchor("root.canvas")
 
         let graphStack = ZStack(alignment: .topLeading) {
@@ -3361,6 +3365,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 }
             }
         }
+        .transaction(value: selectedTabIndex) { $0.animation = nil }
         .tutorialAnchor("root.graph")
         let base = FlipContainer(
             isFlipped: isGraphLayoutActive,
@@ -8550,7 +8555,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 attachedRosterIDs: sharedRosters.map(\.id)
             )
             tabs.append(newTab)
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.82, blendDuration: 0.10)) {
+            withAnimation(DashboardTabSelectionAnimation.standard) {
                 selectedTabIndex = tabs.count - 1
             }
             saveState.hasUnsavedChanges = true
@@ -8720,7 +8725,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                     lanService.markGroupAsJoined(joinedGroupID)
                 }
                 tabs.append(newTab)
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.82, blendDuration: 0.10)) {
+                withAnimation(DashboardTabSelectionAnimation.standard) {
                     selectedTabIndex = tabs.count - 1
                 }
                 saveState.hasUnsavedChanges = true
@@ -10741,7 +10746,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         let clampedIndex = min(max(0, requestedIndex), tabs.count - 1)
         guard clampedIndex != selectedTabIndex else { return }
 
-        let tabSelectionAnimation = Animation.spring(response: 0.34, dampingFraction: 0.82, blendDuration: 0.10)
+        let tabSelectionAnimation = DashboardTabSelectionAnimation.standard
         if animated {
             withAnimation(tabSelectionAnimation) {
                 selectedTabIndex = clampedIndex

@@ -686,8 +686,12 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
     /// (and therefore never calls `applicationShouldTerminate`/`windowShouldClose`) while
     /// a SwiftUI `.sheet()` is presented on the window. This monitor catches Cmd+Q and
     /// Cmd+W directly so they always reach the app's quit/close logic, sheet or no sheet.
+    /// Held for the app's lifetime so the monitor is owned rather than orphaned.
+    private var quitAndCloseKeyMonitor: Any?
+
     private func installQuitAndCloseKeyMonitor() {
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        guard quitAndCloseKeyMonitor == nil else { return }
+        quitAndCloseKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else {
                 return event
             }

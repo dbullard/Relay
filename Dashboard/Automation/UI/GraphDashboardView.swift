@@ -75,6 +75,9 @@ private let isWorkEnabled: Bool = true
 // store instead of @State so per-event updates don't re-run this entire body.
 // See GraphInteractionStore.
 @State private var interaction = GraphInteractionStore()
+/// Link roles and names shared by every node's "Connect to…" list in one render; see
+/// `connectTargets(from:)`. Reset whenever the graph content is rebuilt.
+@State private var connectTargetsMemo = GraphConnectTargetsMemo()
 
 /// Cache the last non-empty module groups so brief/transitionary empty snapshots
 /// (e.g. during a flip) don't visually drop nodes.
@@ -1551,12 +1554,32 @@ private func deleteGraphSelection() {
 }
 
 /// Nodes the given node can link to, for "Connect to…" (keyboard and VoiceOver users can't drag ports).
+///
+/// Every node's accessibility actions call this on each graph render, so roles and names come
+/// from `connectTargetsMemo`: asking `linkNodeRole(for:)` (which scans the graph and derives
+/// the canvas groups) for every pair made one render O(nodes²) of those, several seconds of
+/// main-thread time for a 70-node graph. Same result as `receiverCandidateNodeIds(for:)`
+/// filtered by `linkValidation(fromNodeId:toReceiverNodeId:)`.
 private func connectTargets(from sourceNodeId: UUID) -> [GraphNodeMenuTarget] {
+    let memo = connectTargetsMemo
+    let role: (UUID) -> GraphLinkNodeRole = { id in memo.role(for: id) { linkNodeRole(for: $0) } }
+    let features = graphLinkFeatureFlags
     let hidden = hiddenGraphNodeIds
-    return receiverCandidateNodeIds(for: sourceNodeId)
-        .filter { $0 != sourceNodeId && !hidden.contains($0) }
-        .filter { linkValidation(fromNodeId: sourceNodeId, toReceiverNodeId: $0).isAllowed }
-        .map { GraphNodeMenuTarget(id: $0, name: graphNodeDisplayName($0)) }
+    let sourceRole = role(sourceNodeId)
+    let allowedReceiverRoles = GraphLinkPolicy.allowedReceiverRoles(for: sourceRole, features: features)
+    let candidateIds = consoleNodeIds + (tab.graph?.moduleGroupNodeInstances ?? []).map(\.id)
+    return candidateIds
+        .filter { candidateId in
+            guard candidateId != sourceNodeId, !hidden.contains(candidateId) else { return false }
+            let candidateRole = role(candidateId)
+            guard GraphLinkPolicy.canReceiveLinks(nodeRole: candidateRole, features: features),
+                  allowedReceiverRoles.contains(candidateRole) else { return false }
+            return linkValidation(
+                fromNodeId: sourceNodeId, toReceiverNodeId: candidateId,
+                fromRole: sourceRole, toRole: candidateRole, features: features
+            ).isAllowed
+        }
+        .map { GraphNodeMenuTarget(id: $0, name: memo.name(for: $0) { graphNodeDisplayName($0) }) }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
 }
 
@@ -6569,6 +6592,7 @@ var body: some View {
             #endif
     } else {
         GeometryReader { geo in
+            let _ = connectTargetsMemo.reset()
             let groups = computedModuleGroups()
             let canvasPeopleMembers = computedCanvasPeopleMembers(groups: groups)
             let peopleContext = GraphDashboardDataModel.resolvePeopleContext(
@@ -9394,16 +9418,34 @@ private func linkNodeRole(forAddableGroupKey key: String) -> GraphLinkNodeRole {
 }
 
 private func linkValidation(fromNodeId: UUID, toReceiverNodeId: UUID) -> GraphLinkValidation {
-    let roleValidation = GraphLinkPolicy.validate(
-        from: linkNodeRole(for: fromNodeId),
-        to: linkNodeRole(for: toReceiverNodeId),
-        isSameNode: fromNodeId == toReceiverNodeId,
+    linkValidation(
+        fromNodeId: fromNodeId,
+        toReceiverNodeId: toReceiverNodeId,
+        fromRole: linkNodeRole(for: fromNodeId),
+        toRole: linkNodeRole(for: toReceiverNodeId),
         features: graphLinkFeatureFlags
+    )
+}
+
+/// `linkValidation(fromNodeId:toReceiverNodeId:)` with both roles already known.
+private func linkValidation(
+    fromNodeId: UUID,
+    toReceiverNodeId: UUID,
+    fromRole: GraphLinkNodeRole,
+    toRole: GraphLinkNodeRole,
+    features: GraphLinkFeatureFlags
+) -> GraphLinkValidation {
+    let roleValidation = GraphLinkPolicy.validate(
+        from: fromRole,
+        to: toRole,
+        isSameNode: fromNodeId == toReceiverNodeId,
+        features: features
     )
     guard roleValidation.isAllowed else { return roleValidation }
 
-    // Capability gate: only applies when the target is a console destination node.
-    if consoleNodeIds.contains(toReceiverNodeId),
+    // Capability gate: only applies when the target is a console destination node
+    // (`linkNodeRole(for:)` gives exactly the console nodes this role).
+    if toRole == .consoleDestination,
        let device = consoleDevice(forNodeId: toReceiverNodeId),
        let groupKey = sourceGroupKey(for: fromNodeId) {
         let caps = device.consoleCapabilities
