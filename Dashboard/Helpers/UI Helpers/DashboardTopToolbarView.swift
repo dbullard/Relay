@@ -29,8 +29,6 @@ struct DashboardTopToolbarView: View {
 
     @Binding var automationScopePrimerShown: Bool
     let onSetAutomationMode: (DashboardTab.AutomationMode) -> Void
-    let onSelectAutomationScopeForTab: (UUID) -> Void
-    let onAutomationContextualAction: () -> Void
 
     // Tile/Inspector state
     @Binding var isTileOverviewVisible: Bool
@@ -1942,6 +1940,102 @@ struct DashboardTopToolbarView: View {
     }
     #endif
 
+    // MARK: - Automation tab pill
+
+    /// In Automation the tab strip collapses to one pill naming the tab and its automation
+    /// scope ("Sunday AM · All tabs ⌄"). It opens a popover to change the scope or switch tabs.
+    @ViewBuilder
+    private func automationTabScopePill(
+        barFont: Font,
+        tabHPad: CGFloat,
+        tabVPad: CGFloat,
+        toolbarForeground: Color,
+        tabsStripHeight: CGFloat
+    ) -> some View {
+        if tabs.indices.contains(selectedTabIndex) {
+            let tab = tabs[selectedTabIndex]
+            let isShared = tab.automationMode == .universal
+            Button {
+                showAutomationScopePopover.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Text(tab.name)
+                        .font(barFont)
+                        .foregroundStyle(toolbarForeground)
+                        .lineLimit(1)
+                    Text("·")
+                        .font(barFont)
+                        .foregroundStyle(.secondary)
+                    Label(isShared ? "All tabs" : "This tab", systemImage: isShared ? "link" : "lock")
+                        .labelStyle(.titleAndIcon)
+                        .font(barFont)
+                        .foregroundStyle(isShared ? Color.accentColor : Color.orange)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .imageScale(.small)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, tabHPad + 2)
+                .padding(.vertical, tabVPad)
+                .frame(height: tabsStripHeight)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.10))
+                        .liquidGlassSelectedSegment()
+                        .matchedGeometryEffect(id: "tabSelectionPill", in: tabSelectionNamespace)
+                )
+                .contentShape(Capsule())
+                .fixedSize()
+            }
+            .buttonStyle(ToolbarIconButtonStyle())
+            .accessibilityLabel("\(tab.name), automation \(isShared ? "shared by all tabs" : "private to this tab")")
+            .accessibilityHint("Changes the automation scope or switches tab.")
+            .help("Change automation scope or switch tab")
+            .popover(isPresented: $showAutomationScopePopover, arrowEdge: .bottom) {
+                AutomationScopePopover(
+                    currentTabName: tab.name,
+                    currentMode: tab.automationMode,
+                    // Mirrored LAN tabs have no Automation view of their own.
+                    rows: tabs.filter { $0.lanMirrorShareId == nil }.map { row in
+                        AutomationScopePopover.TabRow(
+                            id: row.id,
+                            name: row.name,
+                            mode: row.automationMode,
+                            isCurrent: row.id == tab.id
+                        )
+                    },
+                    showPrimer: !automationScopePrimerShown,
+                    onSetMode: { mode in
+                        guard mode != tab.automationMode else { return }
+                        if mode == .universal {
+                            // Switching to shared may ask to promote or adopt a graph:
+                            // let the popover go first so the confirmation isn't behind it.
+                            showAutomationScopePopover = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                onSetAutomationMode(mode)
+                            }
+                        } else {
+                            onSetAutomationMode(mode)
+                        }
+                    },
+                    onSelectTab: { selectTabFromAutomationPopover($0) }
+                )
+                .onAppear { automationScopePrimerShown = true }
+            }
+        }
+    }
+
+    private func selectTabFromAutomationPopover(_ id: UUID) {
+        showAutomationScopePopover = false
+        guard let idx = tabs.firstIndex(where: { $0.id == id }), idx != selectedTabIndex else { return }
+        lastSelectedTabIndex = selectedTabIndex
+        selectedLANShareId = nil
+        selectedLANDeviceName = nil
+        withAnimation(selectionPillAnimation) {
+            selectedTabIndex = idx
+        }
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -2068,37 +2162,6 @@ struct DashboardTopToolbarView: View {
                 .disabled(!canRedo)
                 .opacity(canRedo ? 1.0 : 0.35)
 
-                if isGraphMode, tabs.indices.contains(selectedTabIndex) {
-                    let currentMode = tabs[selectedTabIndex].automationMode
-                    AutomationScopeControl(
-                        mode: currentMode,
-                        onTapAllTabs: { onSetAutomationMode(.universal) },
-                        onTapThisTab: { onSetAutomationMode(.perTab) },
-                        onOpenPopover: { showAutomationScopePopover = true }
-                    )
-                    .popover(isPresented: $showAutomationScopePopover, arrowEdge: .bottom) {
-                        AutomationScopePopover(
-                            currentTabName: tabs[selectedTabIndex].name,
-                            currentMode: currentMode,
-                            rows: tabs.map { tab in
-                                AutomationScopePopover.TabRow(
-                                    id: tab.id,
-                                    name: tab.name,
-                                    mode: tab.automationMode,
-                                    isCurrent: tab.id == tabs[selectedTabIndex].id
-                                )
-                            },
-                            showPrimer: !automationScopePrimerShown,
-                            onSelectRow: { onSelectAutomationScopeForTab($0) },
-                            onContextualAction: {
-                                showAutomationScopePopover = false
-                                onAutomationContextualAction()
-                            },
-                            onShowPrimer: { automationScopePrimerShown = false }
-                        )
-                        .onAppear { automationScopePrimerShown = true }
-                    }
-                }
             }
                 #if os(iOS)
                 .padding(.horizontal, 8)
@@ -2112,22 +2175,13 @@ struct DashboardTopToolbarView: View {
                 // MARK: - Middle cluster (tabs)
                 Group {
                     if isGraphMode {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            Capsule()
-                                .fill(Color.white.opacity(0.10))
-                                .liquidGlassSelectedSegment()
-                                .matchedGeometryEffect(id: "tabSelectionPill", in: tabSelectionNamespace)
-                                .animation(selectionPillAnimation, value: selectedTabID)
-
-                            Text(selectedTabSafe?.name ?? "")
-                                .font(barFont)
-                                .foregroundStyle(toolbarForeground)
-                                .padding(.horizontal, tabHPad)
-                                .padding(.vertical, tabVPad)
-                        }
-                    }
-                    .frame(height: tabsStripHeight)
+                    automationTabScopePill(
+                        barFont: barFont,
+                        tabHPad: tabHPad,
+                        tabVPad: tabVPad,
+                        toolbarForeground: toolbarForeground,
+                        tabsStripHeight: tabsStripHeight
+                    )
                     .tutorialAnchor("root.tabs")
                 } else {
                     HStack(spacing: 10) {
@@ -3023,12 +3077,13 @@ struct DashboardTopToolbarView: View {
             // Center cluster (tabs) in a capsule
             Group {
                 if isGraphMode {
-                    Text(selectedTabSafe?.name ?? "")
-                        .font(barFont)
-                        .foregroundStyle(toolbarForeground)
-                        .lineLimit(1)
-                        .padding(.horizontal, tabHPad)
-                        .padding(.vertical, tabVPad)
+                    automationTabScopePill(
+                        barFont: barFont,
+                        tabHPad: tabHPad,
+                        tabVPad: tabVPad,
+                        toolbarForeground: toolbarForeground,
+                        tabsStripHeight: tabsStripHeight
+                    )
                 } else {
                     HStack(spacing: 8) {
                         ZStack {

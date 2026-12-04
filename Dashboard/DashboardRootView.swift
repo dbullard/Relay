@@ -1805,37 +1805,6 @@ var body: some View {
         }
     }
 
-    /// Tapping a row in the overview for a (possibly non-selected) tab toggles that tab.
-    private func requestAutomationModeChangeForTab(_ tabID: UUID) {
-        guard let idx = tabs.firstIndex(where: { $0.id == tabID }) else { return }
-        let newMode: DashboardTab.AutomationMode = tabs[idx].automationMode == .universal ? .perTab : .universal
-        if newMode == .perTab {
-            if tabs[idx].graph == nil || tabs[idx].graph?.hasAutomationContent != true {
-                tabs[idx].graph = universalGraph
-            }
-            tabs[idx].automationMode = .perTab
-            scheduleTabsSaveDebounced()
-            return
-        }
-        let outcome = AutomationScopeResolver.switchToShared(tab: tabs[idx], universalGraph: universalGraph)
-        switch outcome {
-        case .switchImmediately:
-            tabs[idx].automationMode = .universal
-            scheduleTabsSaveDebounced()
-        case .confirmPromoteOrAdopt(let hasExistingShared):
-            pendingSharedSwitchTabID = tabID
-            pendingSharedSwitchHasExistingShared = hasExistingShared
-            showSwitchToUniversalConfirmation = true
-        }
-    }
-
-    /// The popover's single contextual action (promote-or-make-private for the selected tab).
-    private func handleAutomationContextualAction() {
-        guard tabs.indices.contains(selectedTabIndex) else { return }
-        let mode = tabs[selectedTabIndex].automationMode
-        requestAutomationModeChange(to: mode == .universal ? .perTab : .universal)
-    }
-
     /// Promote the pending (or selected) tab's graph to become the shared graph, then set it shared.
     private func promoteSelectedOrPendingTabToShared() {
         let idx: Int
@@ -6657,12 +6626,6 @@ private func topToolbar() -> some View {
         onSetAutomationMode: { newMode in
             requestAutomationModeChange(to: newMode)
         },
-        onSelectAutomationScopeForTab: { tabID in
-            requestAutomationModeChangeForTab(tabID)
-        },
-        onAutomationContextualAction: {
-            handleAutomationContextualAction()
-        },
         isTileOverviewVisible: $isTileOverviewVisible,
         isInspectorVisible: $isInspectorVisible,
         editingTileID: $editingTileID,
@@ -6766,12 +6729,6 @@ private func topToolbar() -> some View {
         automationScopePrimerShown: $automationScopePrimerShown,
         onSetAutomationMode: { newMode in
             requestAutomationModeChange(to: newMode)
-        },
-        onSelectAutomationScopeForTab: { tabID in
-            requestAutomationModeChangeForTab(tabID)
-        },
-        onAutomationContextualAction: {
-            handleAutomationContextualAction()
         },
         isTileOverviewVisible: $isTileOverviewVisible,
         isInspectorVisible: $isInspectorVisible,

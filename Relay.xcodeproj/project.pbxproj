@@ -165,7 +165,6 @@
 				Automation/GraphRuntime.swift,
 				Automation/GraphTypes.swift,
 				Automation/UI/ActionGraphNodeView.swift,
-				Automation/UI/AutomationScopeControl.swift,
 				Automation/UI/AutomationScopePopover.swift,
 				Automation/UI/ConsoleDeviceDataAdapter.swift,
 				Automation/UI/ConsoleGraphNodeView.swift,
