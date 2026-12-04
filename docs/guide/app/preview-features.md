@@ -21,7 +21,7 @@ These need **Preview**:
 - **ProPresenter State trigger**: the [automation trigger](../dashboards/nodes/triggers.md#propresenter-state-preview) that fires when the slide, presentation, message, or timer changes
 - **Extra DAW transport protocols**: Logic Pro HUI, Reaper HUI and MCU, Cubase/Nuendo HUI, Digital Performer HUI, and Generic MTC/MMC. Pro Tools HUI and Generic HUI are always available. See [DAW Transport](../dashboards/modules/audio-visual.md).
 - **Newer device models**: Shure `ANX4`, `ADTD`, and `ADTQ` ([wireless devices](../integrations/wireless-devices.md)), the Allen & Heath dLive, Avantis, and SQ, Behringer WING, Avid VENUE S6L, and Yamaha DM7, RIVAGE PM, and CL/QL consoles ([audio consoles](../integrations/audio-consoles.md))
-- **[Shure Overview](../dashboards/modules/wireless.md#shure-overview)** module and the **[YouTube Live Stream Monitor](../integrations/youtube-live.md)**, which also needs your own Google OAuth client. See [Integrations that need your own credentials](../../INTEGRATIONS.md#youtube-stream-monitor)
+- **[Shure Overview](../dashboards/modules/wireless.md#shure-overview-preview)** module and the **[YouTube Live Stream Monitor](../integrations/youtube-live.md)**, which also needs your own Google OAuth client. See [Integrations that need your own credentials](../../INTEGRATIONS.md#youtube-stream-monitor)
 - **Wireless diagnostics logging** controls (see below)
 
 ## Other labels you'll see
