@@ -45,7 +45,7 @@ struct DashboardLiveStreamSettingsView: View {
                     }
 
                     if !LiveStreamFeatureFlags.isEnabled {
-                        Text("Live stream integrations are only available in Relay beta and debug builds right now.")
+                        Text("Live stream integrations are a Preview feature. Turn on Preview features in Settings > Preview, then restart Relay.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

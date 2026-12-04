@@ -82,7 +82,7 @@ struct VistaGraphNodeView: View {
                             .foregroundStyle(.secondary)
 
                         if isVistaIntegrationEnabled {
-                            Text("BETA")
+                            Text("PREVIEW")
                                 .font(.caption2)
                                 .fontWeight(.semibold)
                                 .padding(.horizontal, 6)

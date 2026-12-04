@@ -2011,6 +2011,9 @@ private enum ShureAnx4Handshake {
 
 @MainActor
 final class ShureWirelessService: ObservableObject {
+    /// Per-channel details beyond the main telemetry (see `ShureChannelStatus`).
+    let channelStatus = ShureChannelStatusStore()
+
     private enum DebugTelemetryProtocol: String {
         case tcp2202 = "TCP 2202"
         case udp = "UDP"
@@ -8189,6 +8192,11 @@ final class ShureWirelessService: ObservableObject {
                 processReportedFrame(frame, prepared: prepared, now: now)
             }
 
+            // Antenna strength, interference, encryption, transmitter model, locks, gain.
+            if !isPsmTransmitter {
+                channelStatus.ingest(frame.parts)
+            }
+
             // 3) For PSM transmitters (e.g. P10T), capture AUDIO_IN_LVL_L/R so we can
             // show audio level meters instead of RF strength bars.
             if liveModeEnabled, isPsmTransmitter {
@@ -8204,7 +8212,7 @@ final class ShureWirelessService: ObservableObject {
                 processSampleFrame(frame, now: now, isPsmTransmitter: isPsmTransmitter)
             }
         }
-
+        channelStatus.flush()
     }
 }
 

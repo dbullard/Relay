@@ -3358,7 +3358,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             onFlipCompleted: { flipped in
                 // Show AFTER the flip settles.
                 modeBannerText = flipped ? "Automation View" : "Canvas View"
-                modeBannerSubtitle = flipped ? "Beta" : nil
+                modeBannerSubtitle = flipped ? "Preview" : nil
                 withAnimation(.easeInOut(duration: 0.18)) {
                     modeBannerVisible = true
                 }

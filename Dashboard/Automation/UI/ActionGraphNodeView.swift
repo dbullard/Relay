@@ -918,7 +918,7 @@ struct ConditionGraphNodeView<Settings: View>: View {
                         .foregroundStyle(.secondary)
 
                     if isGraphConditionalsFeatureEnabled {
-                        BetaBadgeView(fontSize: 9, backgroundOpacity: 0.08, borderOpacity: 0.12)
+                        PreviewBadgeView(fontSize: 9, backgroundOpacity: 0.08, borderOpacity: 0.12)
                     }
 
                     Spacer(minLength: 0)
@@ -1111,7 +1111,7 @@ struct SmartLightGraphNodeView<Settings: View>: View {
                         .foregroundStyle(.secondary)
 
                     if SmartLightFeatureFlags.isEnabled {
-                        BetaBadgeView(fontSize: 9, backgroundOpacity: 0.08, borderOpacity: 0.12)
+                        PreviewBadgeView(fontSize: 9, backgroundOpacity: 0.08, borderOpacity: 0.12)
                     }
 
                     Spacer(minLength: 0)

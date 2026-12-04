@@ -74,7 +74,7 @@ Fires on application-level events.
 - **Setup:** Choose the event: **App Launch**, **Enter Live Mode**, **Exit Live Mode**, or **Tab Switch**.
 - **Features:** Useful for resetting variables when entering Live Mode, sending initialization commands to consoles when Relay starts, or running a different setup automation per tab.
 
-## ProPresenter State `Beta`
+## ProPresenter State `Preview`
 
 Fires when the current slide, presentation, message, or timer changes in ProPresenter.
 

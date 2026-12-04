@@ -43,7 +43,7 @@ Sennheiser support covers three device families, each communicating over a diffe
 Relay auto-selects the default port for the chosen model; override it only if your network requires a different one.
 
 > [!NOTE]
-> Sennheiser is available in all builds but carries a beta badge in the module picker and device list. Test it on your own network before relying on it live.
+> Sennheiser is available in all builds but carries a Preview badge in the module picker and device list. Test it on your own network before relying on it live.
 
 ### Spectera monitoring
 

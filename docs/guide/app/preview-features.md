@@ -18,7 +18,7 @@ Preview is off until you turn it on. Debug and release builds behave the same.
 These need **Preview**:
 
 - **[Smart Lights](../integrations/lighting.md)**: the Smart Light Control action node
-- **ProPresenter State trigger**: the [automation trigger](../dashboards/nodes/triggers.md#propresenter-state-beta) that fires when the slide, presentation, message, or timer changes
+- **ProPresenter State trigger**: the [automation trigger](../dashboards/nodes/triggers.md#propresenter-state-preview) that fires when the slide, presentation, message, or timer changes
 - **Extra DAW transport protocols**: Logic Pro HUI, Reaper HUI and MCU, Cubase/Nuendo HUI, Digital Performer HUI, and Generic MTC/MMC. Pro Tools HUI and Generic HUI are always available. See [DAW Transport](../dashboards/modules/audio-visual.md).
 - **Newer device models**: Shure `ANX4`, `ADTD`, and `ADTQ` ([wireless devices](../integrations/wireless-devices.md)), the Allen & Heath dLive, Avantis, and SQ, Behringer WING, Avid VENUE S6L, and Yamaha DM7, RIVAGE PM, and CL/QL consoles ([audio consoles](../integrations/audio-consoles.md))
 - **[Shure Overview](../dashboards/modules/wireless.md#shure-overview)** module and the **[YouTube Live Stream Monitor](../integrations/youtube-live.md)**, which also needs your own Google OAuth client. See [Integrations that need your own credentials](../../INTEGRATIONS.md#youtube-stream-monitor)
@@ -26,9 +26,9 @@ These need **Preview**:
 
 ## Other labels you'll see
 
-Not everything marked beta needs Preview:
+Not everything with a Preview badge needs the Preview switch:
 
-- **Beta badge, available everywhere:** [Sennheiser](../dashboards/modules/wireless.md#sennheiser), [NDI Feed](../integrations/ndi.md), [Vista](../integrations/vista.md), the **If / Else** node, and the Allen & Heath Qu console. They carry a badge in the app but appear in every build.
+- **Preview badge, available everywhere:** [Sennheiser](../dashboards/modules/wireless.md#sennheiser), [NDI Feed](../integrations/ndi.md), [Vista](../integrations/vista.md), the **If / Else** node, and the Allen & Heath Qu console. They carry a badge in the app but appear in every build.
 
 The standalone **Shure** module and **Live Transcription** are stable.
 

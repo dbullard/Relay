@@ -78,7 +78,23 @@ struct ShureOverviewModuleConfig: Codable, Equatable {
     /// Extra time a battery should have beyond the end of the service.
     var batteryReserveMinutes: Int = 15
 
+    /// Shows Sennheiser receivers' channels alongside the Shure ones.
+    var includeSennheiser: Bool = false
+
+    /// Networked battery chargers to show in the summary bar.
+    var chargers: [ShureChargerConfig] = []
+
+    // Frequency compatibility check.
+    var frequencyCheckEnabled: Bool = true
+    var minimumChannelSpacingKHz: Int = WirelessFrequencyCheck.defaultMinimumSpacingKHz
+    var intermodMarginKHz: Int = WirelessFrequencyCheck.defaultIntermodMarginKHz
+
     init() {}
+
+    /// Whether an Overview tile with this setting shows receivers of this kind.
+    nonisolated static func shows(kind: ExternalDeviceKind, includeSennheiser: Bool) -> Bool {
+        kind == .shureWireless || (includeSennheiser && kind == .sennheiserWireless)
+    }
 
     private enum CodingKeys: String, CodingKey {
         case deviceScope, selectedDeviceIDs, defaultTab, lowBatteryWarningPercent, criticalBatteryPercent
@@ -88,6 +104,8 @@ struct ShureOverviewModuleConfig: Codable, Equatable {
         case showLastUpdatedTimestamp
         case alertsEnabled, alertSoundEnabled, alertOnBattery, alertOnRF, alertOnConnectionLost, alertOnServiceShortfall
         case serviceCheckSource, serviceEndMinutesAfterMidnight, batteryReserveMinutes
+        case includeSennheiser, chargers
+        case frequencyCheckEnabled, minimumChannelSpacingKHz, intermodMarginKHz
     }
 
     /// Kept separate from `CodingKeys` so the automatically synthesized `encode(to:)`
@@ -138,6 +156,13 @@ struct ShureOverviewModuleConfig: Codable, Equatable {
         serviceCheckSource = (try? container.decodeIfPresent(ServiceCheckSource.self, forKey: .serviceCheckSource)) ?? .planningCenter
         serviceEndMinutesAfterMidnight = try container.decodeIfPresent(Int.self, forKey: .serviceEndMinutesAfterMidnight) ?? 12 * 60
         batteryReserveMinutes = try container.decodeIfPresent(Int.self, forKey: .batteryReserveMinutes) ?? 15
+        includeSennheiser = try container.decodeIfPresent(Bool.self, forKey: .includeSennheiser) ?? false
+        chargers = (try? container.decodeIfPresent([ShureChargerConfig].self, forKey: .chargers)) ?? []
+        frequencyCheckEnabled = try container.decodeIfPresent(Bool.self, forKey: .frequencyCheckEnabled) ?? true
+        minimumChannelSpacingKHz = try container.decodeIfPresent(Int.self, forKey: .minimumChannelSpacingKHz)
+            ?? WirelessFrequencyCheck.defaultMinimumSpacingKHz
+        intermodMarginKHz = try container.decodeIfPresent(Int.self, forKey: .intermodMarginKHz)
+            ?? WirelessFrequencyCheck.defaultIntermodMarginKHz
     }
 
     static func `default`() -> ShureOverviewModuleConfig {
@@ -206,8 +231,18 @@ struct ShureOverviewChannelSnapshot: Identifiable, Equatable {
     let warningReasons: [String]
     let severity: ShureOverviewSeverity
     let assignedPersonName: String?
+    /// Antenna strength, interference, encryption, transmitter model, locks and gain.
+    var channelStatus: ShureChannelStatus? = nil
 
     var id: String { stableID }
+
+    static let criticalReasons: Set<String> = ["Battery critical", "RF critical", "Encryption mismatch"]
+    static let warningOnlyReasons: Set<String> = ["Battery low", "RF low", "Interference"]
+
+    /// A reason the card shows as Critical (red).
+    var hasCriticalReason: Bool { warningReasons.contains(where: Self.criticalReasons.contains) }
+    /// A reason the card shows as Warning (yellow).
+    var hasWarningReason: Bool { warningReasons.contains(where: Self.warningOnlyReasons.contains) }
 }
 
 private func shureOverviewAssignmentKey(deviceName: String, channelIndex: Int) -> String {
@@ -233,6 +268,11 @@ final class ShureOverviewViewModel: ObservableObject {
     @Published private(set) var lastUpdated: Date?
     /// The pre-service battery check, when there's a service to check against.
     @Published private(set) var readiness: ShureServiceReadinessReport?
+    /// Every channel this tile covers, hidden ones included (for the history sheet).
+    private(set) var allChannelIDs: Set<String> = []
+    /// Frequency conflicts among this tile's channels.
+    @Published private(set) var frequencyConflicts: [WirelessFrequencyConflict] = []
+    private var frequencyCheckKey: [String] = []
 
     private let hub: ShureOverviewHub
     private var token: AnyCancellable?
@@ -285,7 +325,7 @@ final class ShureOverviewViewModel: ObservableObject {
     private func recompute(rawChannels: [ShureOverviewRawChannel]) {
         let now = Date()
         let store = ExternalDevicesStore.shared
-        let devices = store.devices.filter { $0.kind == .shureWireless }
+        let devices = store.devices.filter { ShureOverviewModuleConfig.shows(kind: $0.kind, includeSennheiser: config.includeSennheiser) }
         let selectedDevices: [ExternalDeviceConfig]
         if config.deviceScope == .selectedDevices {
             selectedDevices = devices.filter { config.selectedDeviceIDs.contains($0.id) }
@@ -358,6 +398,10 @@ final class ShureOverviewViewModel: ObservableObject {
             } else if rfLowSustained {
                 reasons.append("RF low")
             }
+            if transmitterConfirmedOn, !offline, let status = raw.status {
+                if status.encryptionProblem == true { reasons.append("Encryption mismatch") }
+                if status.interferenceDetected == true { reasons.append("Interference") }
+            }
 
             if connectionLost {
                 severity = .critical
@@ -366,7 +410,7 @@ final class ShureOverviewViewModel: ObservableObject {
                 severity = .healthy
             } else if transmitterOff {
                 severity = .healthy
-            } else if reasons.contains(where: { $0 == "Battery critical" || $0 == "RF critical" }) {
+            } else if reasons.contains(where: ShureOverviewChannelSnapshot.criticalReasons.contains) {
                 severity = .critical
             } else if !reasons.isEmpty {
                 severity = .warning
@@ -416,7 +460,8 @@ final class ShureOverviewViewModel: ObservableObject {
                 isConnectionLost: connectionLost,
                 warningReasons: reasons,
                 severity: severity,
-                assignedPersonName: assignedPersonName
+                assignedPersonName: assignedPersonName,
+                channelStatus: raw.status
             )
             everyChannel.append(snapshot)
             if !(config.hideOfflineChannels && offline) {
@@ -440,7 +485,35 @@ final class ShureOverviewViewModel: ObservableObject {
         criticalCount = sorted.filter { $0.severity == .critical }.count
         staleCount = sorted.filter { ($0.isConnectionLost || $0.isStale) && $0.transmitterState != .off }.count
         lastUpdated = hub.lastUpdated
+        allChannelIDs = Set(everyChannel.map(\.stableID))
+        updateFrequencyConflicts(everyChannel)
         updateReadinessAndAlerts(channels: everyChannel, now: now)
+    }
+
+    /// Re-checks frequencies only when a frequency, a name, or a setting changed.
+    private func updateFrequencyConflicts(_ channels: [ShureOverviewChannelSnapshot]) {
+        let inputs: [WirelessFrequencyChannel] = config.frequencyCheckEnabled
+            ? channels.compactMap { channel in
+                WirelessFrequencyCheck.kHz(fromLabel: channel.frequency).map {
+                    WirelessFrequencyChannel(
+                        id: channel.stableID,
+                        name: channel.displayName,
+                        location: "\(channel.deviceName) CH \(channel.channelIndex)",
+                        kHz: $0
+                    )
+                }
+            }
+            : []
+        let key = inputs.map { "\($0.id)=\($0.kHz)=\($0.name)" }.sorted()
+            + ["\(config.minimumChannelSpacingKHz)", "\(config.intermodMarginKHz)"]
+        guard key != frequencyCheckKey else { return }
+        frequencyCheckKey = key
+        let found = WirelessFrequencyCheck.conflicts(
+            inputs,
+            minimumSpacingKHz: config.minimumChannelSpacingKHz,
+            intermodMarginKHz: config.intermodMarginKHz
+        )
+        if found != frequencyConflicts { frequencyConflicts = found }
     }
 
     private func updateReadinessAndAlerts(channels: [ShureOverviewChannelSnapshot], now: Date) {
@@ -580,6 +653,10 @@ struct ShureOverviewModuleView: View {
     var serviceWindows: [PCOServiceWindow] = []
     @StateObject private var viewModel = ShureOverviewViewModel()
     @State private var showServiceCheck = false
+    @State private var showHistory = false
+    @State private var showFrequencyConflicts = false
+    /// The channel whose details popover is open.
+    @State private var detailChannelID: String?
     // Deliberately NOT an @ObservedObject: observing the hub here re-rendered
     // the entire module body (six filters + every card) on every hub change,
     // including the 1Hz blink toggle. The view model drives data updates; the
@@ -657,16 +734,19 @@ struct ShureOverviewModuleView: View {
         .onAppear {
             selectedTab = resolveDefaultTab()
             hub.registerInstance(instanceID, deviceScope: hubDeviceScope(for: config))
+            hub.setInstanceIncludesSennheiser(instanceID, config.includeSennheiser)
             viewModel.updateConfig(config)
             viewModel.updateServiceWindows(serviceWindows)
             viewModel.setLive(effectiveLiveMode)
             hub.setInstanceLiveMode(instanceID, enabled: effectiveLiveMode)
             hub.setInstanceAudioMode(instanceID, mode: config.audioActivityMode)
             if config.alertsEnabled { WirelessAlertNotifier.shared.prepare() }
+            updateChargers(config: config, live: effectiveLiveMode)
         }
         .onDisappear {
             hub.unregisterInstance(instanceID)
             viewModel.stopAlerts()
+            ShureChargerHub.shared.setChargers([], for: instanceID)
         }
         .onChange(of: serviceWindows) { _, newValue in
             viewModel.updateServiceWindows(newValue)
@@ -675,15 +755,24 @@ struct ShureOverviewModuleView: View {
             viewModel.updateConfig(newValue)
             hub.setInstanceAudioMode(instanceID, mode: newValue.audioActivityMode)
             hub.setInstanceDeviceScope(instanceID, deviceScope: hubDeviceScope(for: newValue))
+            hub.setInstanceIncludesSennheiser(instanceID, newValue.includeSennheiser)
+            updateChargers(config: newValue, live: effectiveLiveMode)
         }
         .onChange(of: isLiveMode, initial: true) { _, newValue in
             hub.setInstanceLiveMode(instanceID, enabled: newValue || liveModeEnabled)
             viewModel.setLive(newValue || liveModeEnabled)
+            updateChargers(config: config, live: newValue || liveModeEnabled)
         }
         .onChange(of: liveModeEnabled, initial: false) { _, newValue in
             hub.setInstanceLiveMode(instanceID, enabled: newValue || isLiveMode)
             viewModel.setLive(newValue || isLiveMode)
+            updateChargers(config: config, live: newValue || isLiveMode)
         }
+    }
+
+    /// Chargers connect only while the tile is live.
+    private func updateChargers(config: ShureOverviewModuleConfig, live: Bool) {
+        ShureChargerHub.shared.setChargers(live ? config.chargers : [], for: instanceID)
     }
 
     /// Receivers this tile shows, for the hub's connections; nil means every Shure receiver.
@@ -743,7 +832,12 @@ struct ShureOverviewModuleView: View {
                         }
                     }
                     serviceCheckChip
+                    if !config.chargers.isEmpty {
+                        ShureChargersChip(configs: config.chargers, font: detailFont)
+                    }
+                    frequencyChip
                     alertsIndicator
+                    historyButton
                     Spacer(minLength: 0)
                     if config.showLastUpdatedTimestamp, let last = viewModel.lastUpdated {
                         HStack(spacing: 4) {
@@ -765,7 +859,12 @@ struct ShureOverviewModuleView: View {
                         }
                     }
                     serviceCheckChip
+                    if !config.chargers.isEmpty {
+                        ShureChargersChip(configs: config.chargers, font: detailFont)
+                    }
+                    frequencyChip
                     alertsIndicator
+                    historyButton
                     Spacer()
                     if config.showLastUpdatedTimestamp, let last = viewModel.lastUpdated {
                         HStack(spacing: 4) {
@@ -919,6 +1018,16 @@ struct ShureOverviewModuleView: View {
         .padding(8)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(alertOverlay(for: row))
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onTapGesture { detailChannelID = row.stableID }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { detailChannelID = row.stableID }
+        .popover(isPresented: Binding(
+            get: { detailChannelID == row.stableID },
+            set: { if !$0, detailChannelID == row.stableID { detailChannelID = nil } }
+        )) {
+            ShureChannelDetailView(channelID: row.stableID, viewModel: viewModel)
+        }
     }
 
     private func statusPill(_ row: ShureOverviewChannelSnapshot) -> some View {
@@ -939,15 +1048,12 @@ struct ShureOverviewModuleView: View {
         else if row.transmitterState == .off { label = "Off"; color = secondaryTextColor }
         else if row.isSyncing { label = "Syncing"; color = .blue }
         else if row.isStale { label = "Stale"; color = .orange }
-        else if row.warningReasons.contains("Battery critical") || row.warningReasons.contains("RF critical") { label = "Critical"; color = .red }
-        else if row.warningReasons.contains("Battery low") || row.warningReasons.contains("RF low") { label = "Warning"; color = .yellow }
+        else if row.hasCriticalReason { label = "Critical"; color = .red }
+        else if row.hasWarningReason { label = "Warning"; color = .yellow }
         else if row.transmitterState == .on { label = "On"; color = .green }
         else { label = "Live"; color = .green }
 
-        useSolidFill =
-            row.warningReasons.contains("Battery critical")
-            || row.warningReasons.contains("RF critical")
-            || row.transmitterState == .on
+        useSolidFill = row.hasCriticalReason || row.transmitterState == .on
 
         return Text(label)
             .font(detailFont.weight(.semibold))
@@ -1022,6 +1128,59 @@ struct ShureOverviewModuleView: View {
             .popover(isPresented: $showServiceCheck, arrowEdge: .bottom) {
                 ShureServiceCheckView(viewModel: viewModel)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var frequencyChip: some View {
+        let conflicts = viewModel.frequencyConflicts
+        if !conflicts.isEmpty {
+            Button {
+                showFrequencyConflicts = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "waveform.badge.exclamationmark")
+                    Text(conflicts.count == 1 ? "1 frequency conflict" : "\(conflicts.count) frequency conflicts")
+                        .monospacedDigit()
+                }
+                .font(detailFont.weight(.semibold))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.orange.opacity(0.12), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.orange.opacity(0.3), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help("Frequency compatibility")
+            .popover(isPresented: $showFrequencyConflicts, arrowEdge: .bottom) {
+                WirelessFrequencyConflictsView(
+                    conflicts: conflicts,
+                    minimumSpacingKHz: config.minimumChannelSpacingKHz,
+                    intermodMarginKHz: config.intermodMarginKHz
+                )
+            }
+        }
+    }
+
+    private var historyButton: some View {
+        Button {
+            showHistory = true
+        } label: {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(detailFont)
+                .foregroundStyle(secondaryTextColor)
+                .padding(4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Wireless history")
+        .accessibilityLabel("Wireless history")
+        .sheet(isPresented: $showHistory) {
+            WirelessHistoryView(
+                history: WirelessHistory.shared,
+                channelIDs: viewModel.allChannelIDs,
+                title: "Wireless history"
+            )
         }
     }
 
@@ -1172,7 +1331,7 @@ struct ShureOverviewModuleView: View {
     private func alertTint(for row: ShureOverviewChannelSnapshot) -> Color? {
         if row.isSyncing || row.transmitterState == .off || row.isOffline {
             return row.isConnectionLost ? .red : nil
-        } else if row.warningReasons.contains("Battery critical") || row.warningReasons.contains("RF critical") {
+        } else if row.hasCriticalReason {
             return .red
         } else if row.isStale {
             return .orange
@@ -1186,8 +1345,7 @@ struct ShureOverviewModuleView: View {
     // alertTint or a yellow warning.
     private func isPoweredOnWithoutAlert(_ row: ShureOverviewChannelSnapshot) -> Bool {
         guard row.transmitterState == .on, alertTint(for: row) == nil else { return false }
-        if row.warningReasons.contains("Battery critical") || row.warningReasons.contains("RF critical") { return false }
-        if row.warningReasons.contains("Battery low") || row.warningReasons.contains("RF low") { return false }
+        if row.hasCriticalReason || row.hasWarningReason { return false }
         return true
     }
 
@@ -1196,7 +1354,7 @@ struct ShureOverviewModuleView: View {
     // grabbing blink.
     private func isWarningWithoutAlert(_ row: ShureOverviewChannelSnapshot) -> Bool {
         guard alertTint(for: row) == nil else { return false }
-        return row.warningReasons.contains("Battery low") || row.warningReasons.contains("RF low")
+        return row.hasWarningReason
     }
 
     @ViewBuilder
@@ -1407,14 +1565,26 @@ struct ShureOverviewModuleSettingsInspector: View {
     var body: some View {
         GroupBox("Shure Overview") {
             VStack(alignment: .leading, spacing: 10) {
+                Toggle(isOn: $config.includeSennheiser) {
+                    HStack(spacing: 6) {
+                        Text("Include Sennheiser receivers")
+                        PreviewBadgeView(fontSize: 9)
+                    }
+                }
+                if config.includeSennheiser {
+                    Text("Preview: not yet tested with real Sennheiser receivers. Battery, RF and on/off may read wrong.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Picker("Devices", selection: $config.deviceScope) {
-                    Text("All Shure devices").tag(ShureOverviewModuleConfig.DeviceScope.allShureDevices)
+                    Text(config.includeSennheiser ? "All devices" : "All Shure devices").tag(ShureOverviewModuleConfig.DeviceScope.allShureDevices)
                     Text("Selected devices").tag(ShureOverviewModuleConfig.DeviceScope.selectedDevices)
                 }
                 .pickerStyle(.segmented)
 
                 if config.deviceScope == .selectedDevices {
-                    ForEach(externalStore.devices.filter { $0.kind == .shureWireless }) { device in
+                    ForEach(externalStore.devices.filter { ShureOverviewModuleConfig.shows(kind: $0.kind, includeSennheiser: config.includeSennheiser) }) { device in
                         Toggle(device.name, isOn: Binding(
                             get: { config.selectedDeviceIDs.contains(device.id) },
                             set: { enabled in
@@ -1564,11 +1734,33 @@ struct ShureOverviewModuleSettingsInspector: View {
 
                 Divider()
                 serviceCheckSection
+
+                Divider()
+                frequencyCheckSection
+
+                Divider()
+                ShureChargersSettingsSection(chargers: $config.chargers, onPersist: onPersist)
             }
             .onChange(of: config, initial: false) { _, _ in onPersist() }
             .onChange(of: config.alertsEnabled) { _, enabled in
                 if enabled { WirelessAlertNotifier.shared.prepare() }
             }
+        }
+    }
+
+    private var frequencyCheckSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Frequency check")
+                .font(.headline)
+            Toggle("Check frequencies for conflicts", isOn: $config.frequencyCheckEnabled)
+            if config.frequencyCheckEnabled {
+                Stepper("Minimum spacing: \(config.minimumChannelSpacingKHz) kHz", value: $config.minimumChannelSpacingKHz, in: 100...1000, step: 25)
+                Stepper("Intermod margin: \(config.intermodMarginKHz) kHz", value: $config.intermodMarginKHz, in: 25...500, step: 25)
+            }
+            Text("Flags channels set too close together, and two transmitters whose third-order intermod (2 × f1 − f2) lands on another channel. Lower the spacing for receivers in high-density mode. This checks the current plan; it doesn't scan the room.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -1580,7 +1772,7 @@ struct ShureOverviewModuleSettingsInspector: View {
             if config.alertsEnabled {
                 Toggle("Play a sound", isOn: $config.alertSoundEnabled)
                 Toggle("Battery low or critical", isOn: $config.alertOnBattery)
-                Toggle("RF signal critical", isOn: $config.alertOnRF)
+                Toggle("RF signal critical, interference, or encryption mismatch", isOn: $config.alertOnRF)
                 Toggle("Receiver loses connection", isOn: $config.alertOnConnectionLost)
                 Toggle("Battery won't last the service", isOn: $config.alertOnServiceShortfall)
                     .disabled(config.serviceCheckSource == .off)

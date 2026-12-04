@@ -1,7 +1,7 @@
 import SwiftUI
 
-struct BetaBadgeView: View {
-    var label: String = "BETA"
+struct PreviewBadgeView: View {
+    var label: String = "PREVIEW"
     var fontSize: CGFloat = 11
     var foreground: Color = .secondary
     var backgroundOpacity: Double = 0.10

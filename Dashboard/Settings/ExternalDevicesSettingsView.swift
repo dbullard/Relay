@@ -1627,7 +1627,7 @@ struct ExternalDevicesSettingsView: View {
             } else {
                 HStack(spacing: 6) {
                     if device.kind == .sennheiserWireless || device.audioConsoleModel?.isBeta == true {
-                        BetaBadgeView(fontSize: 9)
+                        PreviewBadgeView(fontSize: 9)
                     }
                     Text(device.kind.displayName)
                         .font(.caption2)
@@ -1637,7 +1637,7 @@ struct ExternalDevicesSettingsView: View {
 #else
             HStack(spacing: 6) {
                 if device.kind == .sennheiserWireless || device.audioConsoleModel?.isBeta == true {
-                    BetaBadgeView(fontSize: 9)
+                    PreviewBadgeView(fontSize: 9)
                 }
                 Text(device.kind.displayName)
                     .font(.caption2)
@@ -3129,7 +3129,7 @@ private struct ExternalDeviceDetailEditor: View {
                                 Text("Brand")
                                     .font(.subheadline)
                                 if device.audioConsoleModel?.isBeta == true {
-                                    BetaBadgeView(fontSize: 9)
+                                    PreviewBadgeView(fontSize: 9)
                                 }
                                 Spacer()
                             }
@@ -3139,7 +3139,7 @@ private struct ExternalDeviceDetailEditor: View {
                                     HStack(spacing: 6) {
                                         Text(model.displayName)
                                         if model.isBeta {
-                                            BetaBadgeView(fontSize: 9)
+                                            PreviewBadgeView(fontSize: 9)
                                         }
                                     }
                                     .tag(Optional(model.rawValue))
@@ -4066,7 +4066,7 @@ private struct ExternalDeviceDetailEditor: View {
                     HStack(spacing: 8) {
                         Text("Model")
                             .font(.subheadline)
-                        BetaBadgeView(fontSize: 9)
+                        PreviewBadgeView(fontSize: 9)
                         Spacer()
                     }
                     Picker("Model", selection: Binding<SennheiserNetworkModel?>(
