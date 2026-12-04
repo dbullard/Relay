@@ -35,8 +35,6 @@ struct DashboardTopToolbarView: View {
 
     @Binding var automationScopePrimerShown: Bool
     let onSetAutomationMode: (DashboardTab.AutomationMode) -> Void
-    let onSelectAutomationScopeForTab: (UUID) -> Void
-    let onAutomationContextualAction: () -> Void
 
     // Tile/Inspector state
     @Binding var isTileOverviewVisible: Bool
@@ -163,6 +161,9 @@ struct DashboardTopToolbarView: View {
     @State private var canSendAllToConsoles: Bool = false
     @State private var lanOpenToken: UUID = UUID()
     @State private var showAutomationScopePopover: Bool = false
+    #if os(macOS)
+    @State private var isMorePopoverPresented: Bool = false
+    #endif
 
     @Namespace private var selectionChipNamespace
     // While renaming, freeze LAN-driven UI so frequent LAN publishes don’t disturb TextField selection.
@@ -1343,6 +1344,7 @@ struct DashboardTopToolbarView: View {
                     .frame(width: iOSToolbarIconW, height: iOSToolbarIconH)
                     .toolbarIconChrome(isActive: false)
                     .tutorialAnchor("root.mainMenu")
+                    .tutorialAnchor("root.moreMenu")
             }
             .buttonStyle(.plain)
             .popover(isPresented: $isCommandsPopoverPresented, arrowEdge: .top) {
@@ -1371,6 +1373,7 @@ struct DashboardTopToolbarView: View {
                     .frame(width: iOSToolbarIconW, height: iOSToolbarIconH)
                     .toolbarIconChrome(isActive: false)
                     .tutorialAnchor("root.mainMenu")
+                    .tutorialAnchor("root.moreMenu")
             }
             .buttonStyle(.plain)
             // When the user taps the menu button, pause LAN polling and keep the toolbar visible.
@@ -1397,6 +1400,30 @@ struct DashboardTopToolbarView: View {
 
     @ViewBuilder
     private var commandsMenuItems: some View {
+        // Dashboard (former toolbar buttons)
+        Button {
+            presentAfterCommandsMenuDismisses { showingPCOConfigForTab = true }
+        } label: {
+            Label("Tab Settings…", systemImage: "slider.horizontal.below.rectangle")
+        }
+
+        Button {
+            presentAfterCommandsMenuDismisses { showingRosters = true }
+        } label: {
+            Label("Rosters…", systemImage: DashboardSystemImage.name("list.dash.badge.ellipsis"))
+        }
+
+        Button {
+            presentAfterCommandsMenuDismisses {
+                editingTileID = nil
+                showingSettings = true
+            }
+        } label: {
+            Label("Settings…", systemImage: "gearshape")
+        }
+
+        Divider()
+
         // File
         Button {
             DashboardDocumentController.shared.newDocument()
@@ -1514,6 +1541,24 @@ struct DashboardTopToolbarView: View {
         let menuDisabledColor: Color = Color(white: 0.35)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
+                // Former toolbar buttons, gathered here so the toolbar keeps only frequent actions.
+                commandsMenuSectionHeader("Dashboard", disabledColor: menuDisabledColor)
+                commandsMenuRow("Tab Settings…", systemImage: "slider.horizontal.below.rectangle", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
+                    presentAfterCommandsMenuDismisses { showingPCOConfigForTab = true }
+                }
+                commandsMenuRow("Rosters…", systemImage: "list.dash.badge.ellipsis", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
+                    presentAfterCommandsMenuDismisses { showingRosters = true }
+                }
+                commandsMenuRow("Settings…", systemImage: "gearshape", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
+                    presentAfterCommandsMenuDismisses {
+                        editingTileID = nil
+                        showingSettings = true
+                    }
+                }
+                .keyboardShortcut(",", modifiers: [.command])
+
+                commandsMenuSectionDivider()
+
                 commandsMenuSectionHeader("File", disabledColor: menuDisabledColor)
                 commandsMenuRow("New Dashboard", systemImage: "doc.badge.plus", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
                     DashboardDocumentController.shared.newDocument()
@@ -1761,6 +1806,15 @@ struct DashboardTopToolbarView: View {
         .foregroundStyle(isEnabled ? enabledColor : disabledColor)
     }
 
+    /// Dismisses the commands menu, then opens a sheet once the popover has gone: presenting
+    /// while the popover is still dismissing can drop the sheet on iPad.
+    private func presentAfterCommandsMenuDismisses(_ present: @escaping () -> Void) {
+        resumeAfterMenuSelection()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            present()
+        }
+    }
+
     private func resumeAfterMenuSelection() {
         // If the user picked an item, resume immediately (better than waiting for the timer).
         commandsMenuResumeTask?.cancel()
@@ -1809,6 +1863,188 @@ struct DashboardTopToolbarView: View {
         }
     }
     #endif
+
+    #if os(macOS)
+    // MARK: - More menu (macOS)
+
+    /// ⋯ button holding the occasional toolbar tasks. A Button + popover rather than a Menu,
+    /// which is unreliable inside the nested pill HUD.
+    private func moreMenuButton(
+        mirrorSelected: Bool,
+        iconScale: Image.Scale,
+        toolbarForeground: Color,
+        iconW: CGFloat,
+        iconH: CGFloat
+    ) -> some View {
+        Button {
+            isMorePopoverPresented.toggle()
+        } label: {
+            Image(systemName: "ellipsis")
+                .imageScale(iconScale)
+                .foregroundStyle(toolbarForeground)
+                .frame(width: iconW, height: iconH)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
+                .toolbarIconChrome(isActive: isMorePopoverPresented)
+                .tutorialAnchor("root.moreMenu")
+        }
+        .buttonStyle(ToolbarIconButtonStyle())
+        .toolbarButtonAccessibility("More", help: "Tab Settings, Canvas Size, Rosters and Settings")
+        .popover(isPresented: $isMorePopoverPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+                ToolbarPopoverMenuRow(
+                    title: "Tab Settings…",
+                    systemImage: "slider.horizontal.below.rectangle"
+                ) {
+                    runFromMorePopover { showingPCOConfigForTab = true }
+                }
+                ToolbarPopoverMenuRow(
+                    title: "Canvas Size…",
+                    systemImage: "aspectratio",
+                    isEnabled: !mirrorSelected
+                ) {
+                    runFromMorePopover { presentCanvasSizeForTab(selectedTabIndex) }
+                }
+                ToolbarPopoverMenuRow(
+                    title: "Rosters…",
+                    systemImage: "list.dash.badge.ellipsis"
+                ) {
+                    runFromMorePopover { showingRosters = true }
+                }
+                Divider()
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                ToolbarPopoverMenuRow(
+                    title: "Settings…",
+                    systemImage: "gearshape",
+                    shortcut: "⌘,"
+                ) {
+                    runFromMorePopover {
+                        editingTileID = nil
+                        showingSettings = true
+                    }
+                }
+            }
+            .padding(6)
+            .frame(minWidth: 220)
+        }
+        .onChange(of: isMorePopoverPresented, initial: false) { _, presented in
+            // Keep the pill up while its popover is open (the pointer leaves the pill to reach it).
+            if presented {
+                hideTask?.cancel()
+                hideTask = nil
+            } else if usesPillHUD && autoHideEnabled {
+                scheduleAutoHidePillHUD(after: max(0.8, autoHideDelay))
+            }
+        }
+    }
+
+    /// Closes the More popover, then runs the action once it has dismissed, so a sheet
+    /// opened by the action doesn't race the popover's dismissal.
+    private func runFromMorePopover(_ action: @escaping () -> Void) {
+        isMorePopoverPresented = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            action()
+        }
+    }
+    #endif
+
+    // MARK: - Automation tab pill
+
+    /// In Automation the tab strip collapses to one pill naming the tab and its automation
+    /// scope ("Sunday AM · All tabs ⌄"). It opens a popover to change the scope or switch tabs.
+    @ViewBuilder
+    private func automationTabScopePill(
+        barFont: Font,
+        tabHPad: CGFloat,
+        tabVPad: CGFloat,
+        toolbarForeground: Color,
+        tabsStripHeight: CGFloat
+    ) -> some View {
+        if tabs.indices.contains(selectedTabIndex) {
+            let tab = tabs[selectedTabIndex]
+            let isShared = tab.automationMode == .universal
+            Button {
+                showAutomationScopePopover.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Text(tab.name)
+                        .font(barFont)
+                        .foregroundStyle(toolbarForeground)
+                        .lineLimit(1)
+                    Text("·")
+                        .font(barFont)
+                        .foregroundStyle(.secondary)
+                    Label(isShared ? "All tabs" : "This tab", systemImage: isShared ? "link" : "lock")
+                        .labelStyle(.titleAndIcon)
+                        .font(barFont)
+                        .foregroundStyle(isShared ? Color.accentColor : Color.orange)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .imageScale(.small)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, tabHPad + 2)
+                .padding(.vertical, tabVPad)
+                .frame(height: tabsStripHeight)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.10))
+                        .liquidGlassSelectedSegment()
+                        .matchedGeometryEffect(id: "tabSelectionPill", in: tabSelectionNamespace)
+                )
+                .contentShape(Capsule())
+                .fixedSize()
+            }
+            .buttonStyle(ToolbarIconButtonStyle())
+            .accessibilityLabel("\(tab.name), automation \(isShared ? "shared by all tabs" : "private to this tab")")
+            .accessibilityHint("Changes the automation scope or switches tab.")
+            .help("Change automation scope or switch tab")
+            .popover(isPresented: $showAutomationScopePopover, arrowEdge: .bottom) {
+                AutomationScopePopover(
+                    currentTabName: tab.name,
+                    currentMode: tab.automationMode,
+                    // Mirrored LAN tabs have no Automation view of their own.
+                    rows: tabs.filter { $0.lanMirrorShareId == nil }.map { row in
+                        AutomationScopePopover.TabRow(
+                            id: row.id,
+                            name: row.name,
+                            mode: row.automationMode,
+                            isCurrent: row.id == tab.id
+                        )
+                    },
+                    showPrimer: !automationScopePrimerShown,
+                    onSetMode: { mode in
+                        guard mode != tab.automationMode else { return }
+                        if mode == .universal {
+                            // Switching to shared may ask to promote or adopt a graph:
+                            // let the popover go first so the confirmation isn't behind it.
+                            showAutomationScopePopover = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                onSetAutomationMode(mode)
+                            }
+                        } else {
+                            onSetAutomationMode(mode)
+                        }
+                    },
+                    onSelectTab: { selectTabFromAutomationPopover($0) }
+                )
+                .onAppear { automationScopePrimerShown = true }
+            }
+        }
+    }
+
+    private func selectTabFromAutomationPopover(_ id: UUID) {
+        showAutomationScopePopover = false
+        guard let idx = tabs.firstIndex(where: { $0.id == id }), idx != selectedTabIndex else { return }
+        lastSelectedTabIndex = selectedTabIndex
+        selectedLANShareId = nil
+        selectedLANDeviceName = nil
+        withAnimation(selectionPillAnimation) {
+            selectedTabIndex = idx
+        }
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -1865,106 +2101,76 @@ struct DashboardTopToolbarView: View {
                 commandsMenu()
                 #endif
 
-                if !isGraphMode {
-                    Button {
-                        toggleTileOverview()
-                    } label: {
-                        DashboardSymbolImage("sidebar.leading")
-                            .imageScale(iconScale)
-                            .foregroundStyle(isTileOverviewVisible ? Color.accentColor : toolbarForeground)
-                            .frame(width: iconW, height: iconH)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 6)
-                            .toolbarIconChrome(isActive: isTileOverviewVisible)
-                            .tutorialAnchor("root.overviewButton")
-                    }
-                    .buttonStyle(ToolbarIconButtonStyle())
-                    .toolbarButtonAccessibility(
-                        isTileOverviewVisible ? "Hide Tile Overview" : "Show Tile Overview",
-                        isOn: isTileOverviewVisible
-                    )
-                    .disabled(!canToggleOverview)
-                    .opacity(canToggleOverview ? 1.0 : 0.35)
+                // Every slot stays put in both views (disabled where it doesn't apply) so
+                // switching views, or the undo stack emptying, never shifts the buttons.
+                let overviewEnabled = !isGraphMode && canToggleOverview
+                Button {
+                    toggleTileOverview()
+                } label: {
+                    DashboardSymbolImage("sidebar.leading")
+                        .imageScale(iconScale)
+                        .foregroundStyle((isTileOverviewVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
+                        .frame(width: iconW, height: iconH)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
+                        .toolbarIconChrome(isActive: isTileOverviewVisible && !isGraphMode)
+                        .tutorialAnchor("root.overviewButton")
                 }
+                .buttonStyle(ToolbarIconButtonStyle())
+                .toolbarButtonAccessibility(
+                    isTileOverviewVisible ? "Hide Tile Overview" : "Show Tile Overview",
+                    help: isGraphMode ? "Tile Overview (Canvas view only)" : nil,
+                    isOn: isTileOverviewVisible && !isGraphMode
+                )
+                .disabled(!overviewEnabled)
+                .opacity(overviewEnabled ? 1.0 : 0.35)
 
-                if isGraphMode, tabs.indices.contains(selectedTabIndex) {
-                    let currentMode = tabs[selectedTabIndex].automationMode
-                    AutomationScopeControl(
-                        mode: currentMode,
-                        onTapAllTabs: { onSetAutomationMode(.universal) },
-                        onTapThisTab: { onSetAutomationMode(.perTab) },
-                        onOpenPopover: { showAutomationScopePopover = true }
-                    )
-                    .popover(isPresented: $showAutomationScopePopover, arrowEdge: .bottom) {
-                        AutomationScopePopover(
-                            currentTabName: tabs[selectedTabIndex].name,
-                            currentMode: currentMode,
-                            rows: tabs.map { tab in
-                                AutomationScopePopover.TabRow(
-                                    id: tab.id,
-                                    name: tab.name,
-                                    mode: tab.automationMode,
-                                    isCurrent: tab.id == tabs[selectedTabIndex].id
-                                )
-                            },
-                            showPrimer: !automationScopePrimerShown,
-                            onSelectRow: { onSelectAutomationScopeForTab($0) },
-                            onContextualAction: {
-                                showAutomationScopePopover = false
-                                onAutomationContextualAction()
-                            },
-                            onShowPrimer: { automationScopePrimerShown = false }
-                        )
-                        .onAppear { automationScopePrimerShown = true }
-                    }
-                }
+                DashboardViewModeSwitch(
+                    isGraphMode: isGraphMode,
+                    isEnabled: !mirrorSelected,
+                    height: iconH + 12,
+                    font: barFont,
+                    onSelectCanvas: toggleGraphCanvas,
+                    onSelectAutomation: toggleGraphCanvas
+                )
+                .tutorialAnchor("root.graphToggle")
+
+                toolbarClusterDivider(height: iconH * 0.6)
 
                 // Undo/Redo live in the toolbar on every platform: in full screen on a touch
                 // screen the menu bar (Edit ▸ Undo) is hard to reach.
-                if canUndo || canRedo {
-                    toolbarClusterDivider(height: iconH * 0.6)
-                        .transition(.scale(scale: 0.2, anchor: .center).combined(with: .opacity))
+                Button {
+                    onUndo()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .imageScale(iconScale)
+                        .foregroundStyle(toolbarForeground)
+                        .frame(width: iconW, height: iconH)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
+                        .toolbarIconChrome(isActive: false)
                 }
+                .buttonStyle(ToolbarIconButtonStyle())
+                .toolbarButtonAccessibility("Undo", help: "Undo (⌘Z)")
+                .disabled(!canUndo)
+                .opacity(canUndo ? 1.0 : 0.35)
 
-                Group {
-                    if canUndo {
-                        Button {
-                            onUndo()
-                        } label: {
-                            Image(systemName: "arrow.uturn.backward")
-                                .imageScale(iconScale)
-                                .foregroundStyle(toolbarForeground)
-                                .frame(width: iconW, height: iconH)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 6)
-                                .toolbarIconChrome(isActive: false)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Undo")
-                        .help("Undo")
-                        .transition(.scale.combined(with: .opacity))
-                    }
-
-                    if canRedo {
-                        Button {
-                            onRedo()
-                        } label: {
-                            Image(systemName: "arrow.uturn.forward")
-                                .imageScale(iconScale)
-                                .foregroundStyle(toolbarForeground)
-                                .frame(width: iconW, height: iconH)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 6)
-                                .toolbarIconChrome(isActive: false)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Redo")
-                        .help("Redo")
-                        .transition(.scale.combined(with: .opacity))
-                    }
+                Button {
+                    onRedo()
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .imageScale(iconScale)
+                        .foregroundStyle(toolbarForeground)
+                        .frame(width: iconW, height: iconH)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 6)
+                        .toolbarIconChrome(isActive: false)
                 }
-                .animation(.easeInOut(duration: 0.18), value: canUndo)
-                .animation(.easeInOut(duration: 0.18), value: canRedo)
+                .buttonStyle(ToolbarIconButtonStyle())
+                .toolbarButtonAccessibility("Redo", help: "Redo (⇧⌘Z)")
+                .disabled(!canRedo)
+                .opacity(canRedo ? 1.0 : 0.35)
+
             }
                 #if os(iOS)
                 .padding(.horizontal, 8)
@@ -1978,22 +2184,13 @@ struct DashboardTopToolbarView: View {
                 // MARK: - Middle cluster (tabs)
                 Group {
                     if isGraphMode {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            Capsule()
-                                .fill(Color.white.opacity(0.10))
-                                .liquidGlassSelectedSegment()
-                                .matchedGeometryEffect(id: "tabSelectionPill", in: tabSelectionNamespace)
-                                .animation(selectionPillAnimation, value: selectedTabID)
-
-                            Text(selectedTabSafe?.name ?? "")
-                                .font(barFont)
-                                .foregroundStyle(toolbarForeground)
-                                .padding(.horizontal, tabHPad)
-                                .padding(.vertical, tabVPad)
-                        }
-                    }
-                    .frame(height: tabsStripHeight)
+                    automationTabScopePill(
+                        barFont: barFont,
+                        tabHPad: tabHPad,
+                        tabVPad: tabVPad,
+                        toolbarForeground: toolbarForeground,
+                        tabsStripHeight: tabsStripHeight
+                    )
                     .tutorialAnchor("root.tabs")
                 } else {
                     HStack(spacing: 10) {
@@ -2367,123 +2564,46 @@ struct DashboardTopToolbarView: View {
 
                 // MARK: - Right cluster
                 HStack(spacing: 8) {
-                    Button {
+                    LiveModePill(isLive: isLiveMode, height: iconH + 12, font: barFont) {
                         withAnimation(.easeInOut(duration: 0.25)) {
                             isLiveMode.toggle()
                         }
+                    }
+                    .tutorialAnchor("root.liveMode")
+
+                    #if os(macOS)
+                    // Tab Settings, Canvas Size, Rosters and Settings: occasional tasks, one menu.
+                    // (On iPad these live in the leading ⋯ commands menu.)
+                    moreMenuButton(
+                        mirrorSelected: mirrorSelected,
+                        iconScale: iconScale,
+                        toolbarForeground: toolbarForeground,
+                        iconW: iconW,
+                        iconH: iconH
+                    )
+                    #endif
+
+                    let inspectorEnabled = !isGraphMode && !mirrorSelected && canToggleInspector
+                    Button {
+                        toggleInspector()
                     } label: {
-                        Image(systemName: isLiveMode ? "play.rectangle.fill" : "play.rectangle")
+                        DashboardSymbolImage("sidebar.trailing")
                             .imageScale(iconScale)
-                            .foregroundStyle(isLiveMode ? Color.accentColor : toolbarForeground)
+                            .foregroundStyle((isInspectorVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
                             .frame(width: iconW, height: iconH)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 6)
-                            .toolbarIconChrome(isActive: isLiveMode)
-                            .tutorialAnchor("root.liveMode")
+                            .toolbarIconChrome(isActive: isInspectorVisible && !isGraphMode)
+                            .tutorialAnchor("root.inspectorButton")
                     }
                     .buttonStyle(ToolbarIconButtonStyle())
                     .toolbarButtonAccessibility(
-                        isLiveMode ? "Exit Live Mode" : "Enter Live Mode",
-                        help: isLiveMode ? "Exit Live Mode (⌘L)" : "Enter Live Mode (⌘L)",
-                        isOn: isLiveMode
+                        isInspectorVisible ? "Hide Inspector" : "Show Inspector",
+                        help: isGraphMode ? "Inspector (Canvas view only)" : nil,
+                        isOn: isInspectorVisible && !isGraphMode
                     )
-
-                    Button {
-                        showingPCOConfigForTab = true
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            DashboardSymbolImage("slider.horizontal.below.rectangle")
-                                .imageScale(iconScale)
-                                .foregroundStyle(toolbarForeground)
-                                .frame(width: iconW, height: iconH)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 6)
-                                .toolbarIconChrome(isActive: false)
-                                .tutorialAnchor("root.tabSettings")
-                        }
-                    }
-                    .buttonStyle(ToolbarIconButtonStyle())
-                    .toolbarButtonAccessibility("Tab Settings")
-
-                    Button {
-                        showingRosters = true
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            DashboardSymbolImage("list.dash.badge.ellipsis")
-                                .imageScale(iconScale)
-                                .foregroundStyle(toolbarForeground)
-                                .frame(width: iconW, height: iconH)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 6)
-                                .toolbarIconChrome(isActive: false)
-                                .tutorialAnchor("root.rosters")
-                        }
-                    }
-                    .buttonStyle(ToolbarIconButtonStyle())
-                    .toolbarButtonAccessibility("Rosters")
-
-                    Button {
-                        toggleGraphCanvas()
-                    } label: {
-                        ZStack(alignment: .topTrailing) {
-                            DashboardSymbolImage(isGraphMode ? "square.grid.2x2" : "point.3.connected.trianglepath.dotted")
-                                .imageScale(iconScale)
-                                .foregroundStyle(isGraphMode ? Color.accentColor : toolbarForeground)
-                                .frame(width: iconW, height: iconH)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 6)
-                                .toolbarIconChrome(isActive: isGraphMode)
-
-                        }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(isGraphMode ? "Switch to Canvas View" : "Automation")
-                        .accessibilityHint(
-                            "Switches between dashboard canvas and automation view."
-                        )
-                    }
-                    .buttonStyle(ToolbarIconButtonStyle())
-                    .disabled(mirrorSelected)
-                    .opacity(mirrorSelected ? 0.35 : 1.0)
-                    .help(isGraphMode ? "Switch to Canvas View (⌘1)" : "Switch to Automation View (⌘2)")
-                    .tutorialAnchor("root.graphToggle")
-
-                    Button {
-                        editingTileID = nil
-                        showingSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .imageScale(iconScale)
-                            .foregroundStyle(toolbarForeground)
-                            .frame(width: iconW, height: iconH)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 6)
-                            .toolbarIconChrome(isActive: false)
-                    }
-                    .buttonStyle(ToolbarIconButtonStyle())
-                    .toolbarButtonAccessibility("Settings", help: "Settings (⌘,)")
-                    .tutorialAnchor("root.settings")
-
-                    if !isGraphMode {
-                        Button {
-                            toggleInspector()
-                        } label: {
-                            DashboardSymbolImage("sidebar.trailing")
-                                .imageScale(iconScale)
-                                .foregroundStyle(isInspectorVisible ? Color.accentColor : toolbarForeground)
-                                .frame(width: iconW, height: iconH)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 6)
-                                .toolbarIconChrome(isActive: isInspectorVisible)
-                                .tutorialAnchor("root.inspectorButton")
-                        }
-                        .buttonStyle(ToolbarIconButtonStyle())
-                        .toolbarButtonAccessibility(
-                            isInspectorVisible ? "Hide Inspector" : "Show Inspector",
-                            isOn: isInspectorVisible
-                        )
-                        .disabled(mirrorSelected || !canToggleInspector)
-                        .opacity((mirrorSelected || !canToggleInspector) ? 0.35 : 1.0)
-                    }
+                    .disabled(!inspectorEnabled)
+                    .opacity(inspectorEnabled ? 1.0 : 0.35)
                 }
                 .layoutPriority(2)
             }
@@ -2896,62 +3016,65 @@ struct DashboardTopToolbarView: View {
             HStack(spacing: 8) {
                 commandsMenu()
 
-                if !isGraphMode {
-                    Button {
-                        toggleTileOverview()
-                    } label: {
-                        DashboardSymbolImage("sidebar.leading")
-                            .imageScale(iconScale)
-                            .foregroundStyle(isTileOverviewVisible ? Color.accentColor : toolbarForeground)
-                            .frame(width: iconW, height: iconH)
-                            .toolbarIconChrome(isActive: isTileOverviewVisible)
-                            .tutorialAnchor("root.overviewButton")
-                    }
-                    .buttonStyle(ToolbarIconButtonStyle())
-                    .toolbarButtonAccessibility(
-                        isTileOverviewVisible ? "Hide Tile Overview" : "Show Tile Overview",
-                        isOn: isTileOverviewVisible
-                    )
-                    .disabled(!canToggleOverview)
-                    .opacity(canToggleOverview ? 1.0 : 0.35)
+                // Every slot stays put in both views (disabled where it doesn't apply).
+                let overviewEnabled = !isGraphMode && canToggleOverview
+                Button {
+                    toggleTileOverview()
+                } label: {
+                    DashboardSymbolImage("sidebar.leading")
+                        .imageScale(iconScale)
+                        .foregroundStyle((isTileOverviewVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
+                        .frame(width: iconW, height: iconH)
+                        .toolbarIconChrome(isActive: isTileOverviewVisible && !isGraphMode)
+                        .tutorialAnchor("root.overviewButton")
                 }
+                .buttonStyle(ToolbarIconButtonStyle())
+                .toolbarButtonAccessibility(
+                    isTileOverviewVisible ? "Hide Tile Overview" : "Show Tile Overview",
+                    isOn: isTileOverviewVisible && !isGraphMode
+                )
+                .disabled(!overviewEnabled)
+                .opacity(overviewEnabled ? 1.0 : 0.35)
 
-                if canUndo || canRedo {
-                    toolbarClusterDivider(height: iconH * 0.6)
-                        .transition(.scale(scale: 0.2, anchor: .center).combined(with: .opacity))
+                DashboardViewModeSwitch(
+                    isGraphMode: isGraphMode,
+                    isEnabled: !mirrorSelected,
+                    height: iconH,
+                    font: barFont,
+                    onSelectCanvas: toggleGraphCanvas,
+                    onSelectAutomation: toggleGraphCanvas
+                )
+                .tutorialAnchor("root.graphToggle")
+
+                toolbarClusterDivider(height: iconH * 0.6)
+
+                Button {
+                    onUndo()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .imageScale(iconScale)
+                        .foregroundStyle(toolbarForeground)
+                        .frame(width: iconW, height: iconH)
+                        .toolbarIconChrome(isActive: false)
                 }
+                .buttonStyle(ToolbarIconButtonStyle())
+                .toolbarButtonAccessibility("Undo")
+                .disabled(!canUndo)
+                .opacity(canUndo ? 1.0 : 0.35)
 
-                Group {
-                    if canUndo {
-                        Button {
-                            onUndo()
-                        } label: {
-                            Image(systemName: "arrow.uturn.backward")
-                                .imageScale(iconScale)
-                                .foregroundStyle(toolbarForeground)
-                                .frame(width: iconW, height: iconH)
-                                .toolbarIconChrome(isActive: false)
-                        }
-                        .buttonStyle(.plain)
-                        .transition(.scale.combined(with: .opacity))
-                    }
-
-                    if canRedo {
-                        Button {
-                            onRedo()
-                        } label: {
-                            Image(systemName: "arrow.uturn.forward")
-                                .imageScale(iconScale)
-                                .foregroundStyle(toolbarForeground)
-                                .frame(width: iconW, height: iconH)
-                                .toolbarIconChrome(isActive: false)
-                        }
-                        .buttonStyle(.plain)
-                        .transition(.scale.combined(with: .opacity))
-                    }
+                Button {
+                    onRedo()
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .imageScale(iconScale)
+                        .foregroundStyle(toolbarForeground)
+                        .frame(width: iconW, height: iconH)
+                        .toolbarIconChrome(isActive: false)
                 }
-                .animation(.easeInOut(duration: 0.18), value: canUndo)
-                .animation(.easeInOut(duration: 0.18), value: canRedo)
+                .buttonStyle(ToolbarIconButtonStyle())
+                .toolbarButtonAccessibility("Redo")
+                .disabled(!canRedo)
+                .opacity(canRedo ? 1.0 : 0.35)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -2963,12 +3086,13 @@ struct DashboardTopToolbarView: View {
             // Center cluster (tabs) in a capsule
             Group {
                 if isGraphMode {
-                    Text(selectedTabSafe?.name ?? "")
-                        .font(barFont)
-                        .foregroundStyle(toolbarForeground)
-                        .lineLimit(1)
-                        .padding(.horizontal, tabHPad)
-                        .padding(.vertical, tabVPad)
+                    automationTabScopePill(
+                        barFont: barFont,
+                        tabHPad: tabHPad,
+                        tabVPad: tabVPad,
+                        toolbarForeground: toolbarForeground,
+                        tabsStripHeight: tabsStripHeight
+                    )
                 } else {
                     HStack(spacing: 8) {
                         ZStack {
@@ -3150,52 +3274,12 @@ struct DashboardTopToolbarView: View {
 
             // Trailing cluster in a capsule
             HStack(spacing: 8) {
-                Button {
+                LiveModePill(isLive: isLiveMode, height: iconH, font: barFont) {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         isLiveMode.toggle()
                     }
-                } label: {
-                    Image(systemName: isLiveMode ? "play.rectangle.fill" : "play.rectangle")
-                        .imageScale(iconScale)
-                        .foregroundStyle(isLiveMode ? Color.accentColor : toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: isLiveMode)
-                        .tutorialAnchor("root.liveMode")
                 }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility(
-                    isLiveMode ? "Exit Live Mode" : "Enter Live Mode",
-                    help: isLiveMode ? "Exit Live Mode (⌘L)" : "Enter Live Mode (⌘L)",
-                    isOn: isLiveMode
-                )
-
-                Button {
-                    showingPCOConfigForTab = true
-                } label: {
-                    ZStack(alignment: .topTrailing) {
-                        DashboardSymbolImage("slider.horizontal.below.rectangle")
-                            .imageScale(iconScale)
-                            .foregroundStyle(toolbarForeground)
-                            .frame(width: iconW, height: iconH)
-                            .toolbarIconChrome(isActive: false)
-                    }
-                }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility("Tab Settings")
-                .tutorialAnchor("root.tabSettings")
-
-                Button {
-                    showingRosters = true
-                } label: {
-                    DashboardSymbolImage("list.dash.badge.ellipsis")
-                        .imageScale(iconScale)
-                        .foregroundStyle(toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: false)
-                }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility("Rosters")
-                .tutorialAnchor("root.rosters")
+                .tutorialAnchor("root.liveMode")
 
                 if isGraphMode && canSendAllToConsoles && !mirrorSelected {
                     Button {
@@ -3212,62 +3296,25 @@ struct DashboardTopToolbarView: View {
                     .buttonStyle(.plain)
                     .help("Send All to Consoles")
                 }
-                Button {
-                    toggleGraphCanvas()
-                } label: {
-                    ZStack(alignment: .topTrailing) {
-                        DashboardSymbolImage(isGraphMode ? "square.grid.2x2" : "point.3.connected.trianglepath.dotted")
-                            .imageScale(iconScale)
-                            .foregroundStyle(isGraphMode ? Color.accentColor : toolbarForeground)
-                            .frame(width: iconW, height: iconH)
-                            .toolbarIconChrome(isActive: isGraphMode)
 
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(isGraphMode ? "Switch to Canvas View" : "Automation")
-                    .accessibilityHint(
-                        "Switches between dashboard canvas and automation view."
-                    )
-                }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .disabled(mirrorSelected)
-                .opacity(mirrorSelected ? 0.35 : 1.0)
-                .help(isGraphMode ? "Switch to Canvas View (⌘1)" : "Switch to Automation View (⌘2)")
-                .tutorialAnchor("root.graphToggle")
-
+                let inspectorEnabled = !isGraphMode && !mirrorSelected && canToggleInspector
                 Button {
-                    editingTileID = nil
-                    showingSettings = true
+                    toggleInspector()
                 } label: {
-                    Image(systemName: "gearshape")
+                    DashboardSymbolImage("sidebar.trailing")
                         .imageScale(iconScale)
-                        .foregroundStyle(toolbarForeground)
+                        .foregroundStyle((isInspectorVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
                         .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: false)
+                        .toolbarIconChrome(isActive: isInspectorVisible && !isGraphMode)
                 }
                 .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility("Settings", help: "Settings (⌘,)")
-                .tutorialAnchor("root.settings")
-
-                if !isGraphMode {
-                    Button {
-                        toggleInspector()
-                    } label: {
-                        DashboardSymbolImage("sidebar.trailing")
-                            .imageScale(iconScale)
-                            .foregroundStyle(isInspectorVisible ? Color.accentColor : toolbarForeground)
-                            .frame(width: iconW, height: iconH)
-                            .toolbarIconChrome(isActive: isInspectorVisible)
-                    }
-                    .buttonStyle(ToolbarIconButtonStyle())
-                    .toolbarButtonAccessibility(
-                        isInspectorVisible ? "Hide Inspector" : "Show Inspector",
-                        isOn: isInspectorVisible
-                    )
-                    .disabled(mirrorSelected || !canToggleInspector)
-                    .opacity((mirrorSelected || !canToggleInspector) ? 0.35 : 1.0)
-                    .tutorialAnchor("root.inspectorButton")
-                }
+                .toolbarButtonAccessibility(
+                    isInspectorVisible ? "Hide Inspector" : "Show Inspector",
+                    isOn: isInspectorVisible && !isGraphMode
+                )
+                .disabled(!inspectorEnabled)
+                .opacity(inspectorEnabled ? 1.0 : 0.35)
+                .tutorialAnchor("root.inspectorButton")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
