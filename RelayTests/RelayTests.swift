@@ -123,8 +123,8 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(AudioConsoleModel.behringerWing.capabilities.sceneRecall, .supported)
     }
 
-    func testBehringerWingIsBetaOrDebugOnly() {
-        XCTAssertTrue(AudioConsoleModel.betaOrDebugOnlyModels.contains(.behringerWing))
+    func testBehringerWingIsPreviewOnly() {
+        XCTAssertTrue(AudioConsoleModel.previewOnlyModels.contains(.behringerWing))
         XCTAssertFalse(AudioConsoleModel.debugOnlyModels.contains(.behringerWing))
     }
 
@@ -139,8 +139,8 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(AudioConsoleModel.avidVenueS6L.capabilities.sceneRecall, .supported)
     }
 
-    func testAvidVenueS6LIsBetaOrDebugOnly() {
-        XCTAssertTrue(AudioConsoleModel.betaOrDebugOnlyModels.contains(.avidVenueS6L))
+    func testAvidVenueS6LIsPreviewOnly() {
+        XCTAssertTrue(AudioConsoleModel.previewOnlyModels.contains(.avidVenueS6L))
         XCTAssertFalse(AudioConsoleModel.debugOnlyModels.contains(.avidVenueS6L))
     }
 

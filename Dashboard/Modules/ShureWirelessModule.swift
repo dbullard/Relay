@@ -2052,7 +2052,7 @@ final class ShureWirelessService: ObservableObject {
     }
 
     /// Master verbose-logging gate, resolved against `WirelessLoggingPreferences`.
-    /// Returns false in release builds; in beta/debug builds reflects the
+    /// Returns false unless Preview features are on; otherwise reflects the
     /// dashboard "Wireless Diagnostics Logging" master toggle. Family-specific
     /// gating for hot-path traces is performed via `isVerboseLogging(for:)`.
     nonisolated static var isVerboseLogging: Bool {
@@ -2061,7 +2061,7 @@ final class ShureWirelessService: ObservableObject {
 
     /// Per-device verbose-logging gate. Use this at hot-path call sites
     /// (per-packet `recordShureTrace`) so non-debug device families don't
-    /// pay the main-actor cost in beta builds.
+    /// pay the main-actor cost when Preview features are on.
     nonisolated static func isVerboseLogging(for device: ExternalDeviceConfig?) -> Bool {
         WirelessLoggingPreferences.isVerboseShure(forModel: device?.shureModelIdentifier)
     }

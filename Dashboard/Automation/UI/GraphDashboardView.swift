@@ -2254,7 +2254,7 @@ private struct AddableGroup: Identifiable {
     let category: String
     let subtitle: String
     let isEnabled: Bool
-    var isBeta: Bool = false
+    var isPreview: Bool = false
 }
 
 private struct DestinationPickerOption: Identifiable {
@@ -2325,7 +2325,7 @@ private var addableGroups: [AddableGroup] {
             category: "Actions",
             subtitle: "Control Philips Hue, Govee, and future light providers",
             isEnabled: SmartLightFeatureFlags.isEnabled,
-            isBeta: true
+            isPreview: true
         ),
         AddableGroup(
             id: "action.midiSend",
@@ -2382,7 +2382,7 @@ private var addableGroups: [AddableGroup] {
             category: "Destinations",
             subtitle: "Export cue lists and trigger basic Vista OSC commands",
             isEnabled: isVistaIntegrationEnabled && !availableVistaDestinationDevices.isEmpty,
-            isBeta: true
+            isPreview: true
         ),
         AddableGroup(
             id: "action.shureSend",
@@ -2543,7 +2543,7 @@ private var addableGroups: [AddableGroup] {
             category: "Triggers",
             subtitle: "Fire when the current slide, presentation, message, or timer changes in ProPresenter",
             isEnabled: isProPresenterTriggerFeatureEnabled,
-            isBeta: true
+            isPreview: true
         ),
         AddableGroup(
             id: "moduleGroup.appState",
@@ -2630,7 +2630,7 @@ private var addableGroups: [AddableGroup] {
                 category: "Utility",
                 subtitle: "Branch flow using payload or variable values",
                 isEnabled: true,
-                isBeta: true
+                isPreview: true
             )
         )
     }
@@ -2952,7 +2952,7 @@ private func addNodeRowLabel(_ group: AddableGroup, isHighlighted: Bool = false)
                 Text(group.title)
                     .font(.subheadline)
                     .opacity(1.0)
-                if group.isBeta {
+                if group.isPreview {
                     PreviewBadgeView(fontSize: 9, backgroundOpacity: 0.08, borderOpacity: 0.12)
                 }
             }

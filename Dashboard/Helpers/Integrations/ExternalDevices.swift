@@ -79,7 +79,7 @@ enum ShureNetworkModel: String, CaseIterable, Identifiable, Codable {
 
     var id: String { rawValue }
 
-    var isBetaOnly: Bool {
+    var isPreviewOnly: Bool {
         switch self {
         case .anx4, .adtd, .adtq:
             return true
@@ -89,7 +89,7 @@ enum ShureNetworkModel: String, CaseIterable, Identifiable, Codable {
     }
 
     var isAvailableInCurrentBuild: Bool {
-        !isBetaOnly || RelayBuildConfig.isPreviewEnabled
+        !isPreviewOnly || RelayBuildConfig.isPreviewEnabled
     }
 
     var displayName: String {
@@ -519,7 +519,7 @@ extension AudioConsoleModel {
         return nil
     }
 
-    static var betaOrDebugOnlyModels: Set<AudioConsoleModel> {
+    static var previewOnlyModels: Set<AudioConsoleModel> {
         [
             .allenHeathDlive,
             .allenHeathAvantis,
@@ -541,7 +541,7 @@ extension AudioConsoleModel {
         if RelayBuildConfig.isPreviewEnabled {
             return allCases
         }
-        return allCases.filter { !betaOrDebugOnlyModels.contains($0) && !debugOnlyModels.contains($0) }
+        return allCases.filter { !previewOnlyModels.contains($0) && !debugOnlyModels.contains($0) }
     }
 }
 
@@ -583,7 +583,7 @@ struct ConsoleCapabilities: Hashable, Codable {
 }
 
 extension AudioConsoleModel {
-    var isBeta: Bool {
+    var isPreview: Bool {
         switch self {
         case .digico, .behringerX32, .midasM32:
             return false
@@ -712,8 +712,8 @@ extension ExternalDeviceConfig {
     /// auto-detected licensed count (ANX4/ADTD/ADTQ), then the resolved
     /// model's fixed default. Falls back to raw model-string matching
     /// instead of `shureNetworkModel` so this still resolves correctly for
-    /// beta-only models (ANX4/ADTD/ADTQ) even in a Release build, where
-    /// `shureNetworkModel` is gated to nil.
+    /// Preview-only models (ANX4/ADTD/ADTQ) even when Preview features are
+    /// off, where `shureNetworkModel` is gated to nil.
     ///
     /// Every call site that needs a Shure device's channel count should go
     /// through this property rather than reading `shureNetworkModel?.channelCount`

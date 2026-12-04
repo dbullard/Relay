@@ -72,13 +72,13 @@ final class WirelessLoggingPreferences: ObservableObject {
 
     private init() {
         let defaults = UserDefaults.standard
-        let isBetaOrDebug = Self.isBetaOrDebugBuild
+        let isPreviewEnabled = Self.isPreviewFeaturesEnabled
 
         if defaults.object(forKey: Self.masterShureKey) == nil {
-            defaults.set(isBetaOrDebug, forKey: Self.masterShureKey)
+            defaults.set(isPreviewEnabled, forKey: Self.masterShureKey)
         }
         if defaults.object(forKey: Self.masterSennheiserKey) == nil {
-            defaults.set(isBetaOrDebug, forKey: Self.masterSennheiserKey)
+            defaults.set(isPreviewEnabled, forKey: Self.masterSennheiserKey)
         }
 
         self.shureMasterEnabled = defaults.bool(forKey: Self.masterShureKey)
@@ -112,7 +112,7 @@ final class WirelessLoggingPreferences: ObservableObject {
     /// True when verbose Shure logging is enabled for this device's family.
     /// Always false in release builds.
     nonisolated static func isVerboseShure(forModel identifier: String?) -> Bool {
-        guard isBetaOrDebugBuild else { return false }
+        guard isPreviewFeaturesEnabled else { return false }
         let defaults = UserDefaults.standard
         let masterStored = defaults.object(forKey: masterShureKey) as? Bool ?? true
         guard masterStored else { return false }
@@ -122,7 +122,7 @@ final class WirelessLoggingPreferences: ObservableObject {
 
     /// True when verbose Sennheiser logging is enabled for this device's family.
     nonisolated static func isVerboseSennheiser(forModel identifier: String?) -> Bool {
-        guard isBetaOrDebugBuild else { return false }
+        guard isPreviewFeaturesEnabled else { return false }
         let defaults = UserDefaults.standard
         let masterStored = defaults.object(forKey: masterSennheiserKey) as? Bool ?? true
         guard masterStored else { return false }
@@ -132,19 +132,19 @@ final class WirelessLoggingPreferences: ObservableObject {
 
     /// Master-only check for sites with no device in scope.
     nonisolated static var shureMasterVerbose: Bool {
-        guard isBetaOrDebugBuild else { return false }
+        guard isPreviewFeaturesEnabled else { return false }
         return UserDefaults.standard.object(forKey: masterShureKey) as? Bool ?? true
     }
 
     nonisolated static var sennheiserMasterVerbose: Bool {
-        guard isBetaOrDebugBuild else { return false }
+        guard isPreviewFeaturesEnabled else { return false }
         return UserDefaults.standard.object(forKey: masterSennheiserKey) as? Bool ?? true
     }
 
     // Computed once at launch: verbose wireless logging requires the Preview switch (restart required).
     // The key below deliberately duplicates RelayBuildConfig.previewFeaturesKey because this
     // nonisolated helper cannot reference the MainActor-isolated config type. A test pins them equal.
-    nonisolated static let isBetaOrDebugBuild: Bool = {
+    nonisolated static let isPreviewFeaturesEnabled: Bool = {
         UserDefaults.standard.bool(forKey: "relay_preview_features_enabled")
     }()
 
