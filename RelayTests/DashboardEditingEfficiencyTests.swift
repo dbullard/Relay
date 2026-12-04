@@ -43,9 +43,9 @@ final class DashboardEditingEfficiencyTests: XCTestCase {
         )
         let placed = CGRect(origin: CGPoint(x: offset.width, y: offset.height), size: defaultSize)
         XCTAssertFalse(placed.intersects(occupied))
-        // Right beside it (above, the closest spot in the first ring), not diagonal or far away.
+        // Right beside it (below, the closest spot in the first ring), not diagonal or far away.
         XCTAssertEqual(placed.midX, 500)
-        XCTAssertEqual(placed.midY, 400 - defaultSize.height - 20)
+        XCTAssertEqual(placed.midY, 400 + defaultSize.height + 20)
     }
 
     func testViewportPointConvertsThroughPanAndZoom() {
@@ -223,5 +223,37 @@ final class DashboardEditingEfficiencyTests: XCTestCase {
         let rects = [CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 200, y: 0, width: 100, height: 100)]
         let delta = DashboardClipboard.pasteDelta(for: rects, existingOrigins: [], anchor: CGPoint(x: 500, y: 500), step: 30)
         XCTAssertEqual(delta, CGSize(width: 350, height: 450))
+    }
+
+    // MARK: - Duplicate / paste group placement
+
+    func testDuplicateGroupGoesBesideTheOriginalsKeepingItsShape() throws {
+        let originals = [CGRect(x: 100, y: 100, width: 300, height: 100), CGRect(x: 100, y: 220, width: 300, height: 100)]
+        let delta = try XCTUnwrap(DashboardTilePlacement.freeGroupDelta(
+            for: originals, existingRects: originals, canvasSize: CGSize(width: 2000, height: 1000)
+        ))
+        // The group is 300×220, so the spot below it (240 down) is nearer than the one to its
+        // right (320 across).
+        let moved = originals.map { $0.offsetBy(dx: delta.width, dy: delta.height) }
+        XCTAssertFalse(moved.contains { m in originals.contains { $0.intersects(m) } })
+        XCTAssertTrue(delta.width == 0 || delta.height == 0, "Lined up with the originals, not diagonal")
+        XCTAssertEqual(delta, CGSize(width: 0, height: 240))
+    }
+
+    func testPasteIntoAnotherTabKeepsTheCopiedPositionWhenItIsFree() {
+        let copied = [CGRect(x: 100, y: 100, width: 200, height: 100)]
+        let delta = DashboardTilePlacement.freeGroupDelta(
+            for: copied, existingRects: [CGRect(x: 600, y: 600, width: 100, height: 100)],
+            canvasSize: CGSize(width: 2000, height: 1000)
+        )
+        XCTAssertEqual(delta, .zero)
+    }
+
+    func testGroupDeltaIsNilWhenTheCanvasIsFull() {
+        let canvas = CGSize(width: 400, height: 300)
+        let filling = [CGRect(x: 0, y: 0, width: 400, height: 300)]
+        XCTAssertNil(DashboardTilePlacement.freeGroupDelta(
+            for: [CGRect(x: 0, y: 0, width: 100, height: 100)], existingRects: filling, canvasSize: canvas
+        ))
     }
 }

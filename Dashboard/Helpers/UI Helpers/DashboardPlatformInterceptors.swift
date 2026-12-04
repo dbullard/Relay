@@ -200,17 +200,19 @@ struct DeleteKeyCatcher: NSViewRepresentable {
     let onArrowKey: (ArrowKey, NSEvent.ModifierFlags) -> Void
     /// When true, we should NOT steal first responder (text fields are editing).
     let isTextInputActive: Bool
-    /// Edit ▸ Copy / Cut / Paste while the canvas has focus. Text fields still get their
-    /// own when they're first responder, because these only reach this view otherwise.
-    var clipboard = Clipboard()
+    /// Edit ▸ Copy / Cut / Paste / Select All while the canvas has focus. Text fields still
+    /// get their own when they're first responder, because these only reach this view otherwise.
+    var editActions = EditActions()
 
-    struct Clipboard {
+    struct EditActions {
         var canCopy: () -> Bool = { false }
         var canCut: () -> Bool = { false }
         var canPaste: () -> Bool = { false }
+        var canSelectAll: () -> Bool = { false }
         var copy: () -> Void = {}
         var cut: () -> Void = {}
         var paste: () -> Void = {}
+        var selectAll: () -> Void = {}
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -239,21 +241,25 @@ struct DeleteKeyCatcher: NSViewRepresentable {
         view.onSelectAll = onSelectAll
         view.onArrowKey = onArrowKey
         view.isTextInputActive = isTextInputActive
-        view.clipboard = clipboard
+        view.editActions = editActions
     }
 
     private final class KeyCatcherView: NSView, NSMenuItemValidation {
-        var clipboard = Clipboard()
+        var editActions = EditActions()
 
-        @objc func copy(_ sender: Any?) { if clipboard.canCopy() { clipboard.copy() } }
-        @objc func cut(_ sender: Any?) { if clipboard.canCut() { clipboard.cut() } }
-        @objc func paste(_ sender: Any?) { if clipboard.canPaste() { clipboard.paste() } }
+        @objc func copy(_ sender: Any?) { if editActions.canCopy() { editActions.copy() } }
+        @objc func cut(_ sender: Any?) { if editActions.canCut() { editActions.cut() } }
+        @objc func paste(_ sender: Any?) { if editActions.canPaste() { editActions.paste() } }
+        // ⌘A also arrives here through the menu now that the item is enabled; keyDown's own
+        // ⌘A check stays for when the menu item is disabled.
+        override func selectAll(_ sender: Any?) { if editActions.canSelectAll() { editActions.selectAll() } }
 
         func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
             switch menuItem.action {
-            case #selector(copy(_:)): return clipboard.canCopy()
-            case #selector(cut(_:)): return clipboard.canCut()
-            case #selector(paste(_:)): return clipboard.canPaste()
+            case #selector(copy(_:)): return editActions.canCopy()
+            case #selector(cut(_:)): return editActions.canCut()
+            case #selector(paste(_:)): return editActions.canPaste()
+            case #selector(selectAll(_:)): return editActions.canSelectAll()
             default: return true
             }
         }

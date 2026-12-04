@@ -598,6 +598,8 @@ extension Notification.Name {
     static let dashboardGraphArrangeRequested = Notification.Name("Relay.GraphArrangeRequested")
     /// Edit ▸ Copy / Cut / Paste for the showing graph. object: `DashboardClipboardCommand`.
     static let dashboardGraphClipboardRequested = Notification.Name("Relay.GraphClipboardRequested")
+    /// Edit ▸ Select All for the showing graph.
+    static let dashboardGraphSelectAllRequested = Notification.Name("Relay.GraphSelectAllRequested")
     /// Edit ▸ Add Tile… / Add Node…
     static let dashboardAddItemRequested = Notification.Name("Relay.AddItemRequested")
     /// object: `Set<UUID>` of tiles to hide (the tile context menu's Hide).

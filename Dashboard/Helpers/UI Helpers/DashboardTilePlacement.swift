@@ -47,8 +47,14 @@ enum DashboardTilePlacement {
                     )))
                 }
             }
-            // Within a ring, the spot closest to the click wins (beside it before diagonal).
-            candidates.sort { distanceSquared($0, start) < distanceSquared($1, start) }
+            // Within a ring, the spot closest to the click wins (beside it before diagonal);
+            // on a tie, below before above and right before left.
+            candidates.sort { lhs, rhs in
+                let l = distanceSquared(lhs, start), r = distanceSquared(rhs, start)
+                if l != r { return l < r }
+                if lhs.height != rhs.height { return lhs.height > rhs.height }
+                return lhs.width > rhs.width
+            }
             for candidate in candidates {
                 let rect = CGRect(origin: CGPoint(x: candidate.width, y: candidate.height), size: tileSize)
                 if !existingRects.contains(where: { $0.intersects(rect) }) {
@@ -57,6 +63,29 @@ enum DashboardTilePlacement {
             }
         }
         return start
+    }
+
+    /// How far to move a group of tiles at `rects` so a copy of it lands on free canvas:
+    /// where it is when that's free (pasting into another tab), otherwise the nearest free
+    /// spot beside the group. `nil` when there's no free spot big enough.
+    static func freeGroupDelta(
+        for rects: [CGRect],
+        existingRects: [CGRect],
+        canvasSize: CGSize,
+        spacing: CGFloat = 20
+    ) -> CGSize? {
+        guard let first = rects.first else { return nil }
+        let bounds = rects.dropFirst().reduce(first) { $0.union($1) }
+        let offset = freeOffset(
+            centeredOn: CGPoint(x: bounds.midX, y: bounds.midY),
+            tileSize: bounds.size,
+            existingRects: existingRects,
+            canvasSize: canvasSize,
+            spacing: spacing
+        )
+        let placed = CGRect(origin: CGPoint(x: offset.width, y: offset.height), size: bounds.size)
+        guard !existingRects.contains(where: { $0.intersects(placed) }) else { return nil }
+        return CGSize(width: offset.width - bounds.minX, height: offset.height - bounds.minY)
     }
 
     private static func distanceSquared(_ a: CGSize, _ b: CGSize) -> CGFloat {
