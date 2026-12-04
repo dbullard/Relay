@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import Relay
 
 /// Loaded as the test bundle's principal class (`NSPrincipalClass` in the RelayTests
 /// build settings), before any test runs.
@@ -16,6 +17,9 @@ import XCTest
 /// saves the snapshot, and the last to finish restores it. Each copy taking and restoring
 /// its own snapshot let one that started after another had written test data restore
 /// that data at the end.
+///
+/// The values file is kept apart differently: in a test run `FileSharedValueStorage` uses
+/// a temporary file per process (`testRunFolder`), which this removes at the end.
 ///
 /// Limits: a real copy of Relay running at the same time can see the temporary values
 /// while tests run. A run that crashes leaves the ledger behind; the next run restores
@@ -47,7 +51,11 @@ final class TestSettingsGuard: NSObject, XCTestObservation {
         withLock {
             guard let ledger = readLedger() else { return }
             let left = TestSettingsLedger.leaving(ledger, processID: getpid(), isAlive: Self.isAlive)
-            if let snapshot = left.restore { restore(snapshot) }
+            if let snapshot = left.restore {
+                restore(snapshot)
+                // Last one out: the test processes' private values files go too.
+                try? FileManager.default.removeItem(at: FileSharedValueStorage.testRunFolder)
+            }
             writeLedger(left.ledger)
         }
     }

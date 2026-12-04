@@ -340,6 +340,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
         resetLANDefaults()
         trustTestClientDevice()
         let service = LANSharedTabsService()
+        service.liveSubscriberLifetime = .milliseconds(200)
         service.setSyncedTabs([
             (groupID: "GROUP-TTL", tabName: "Stage Plot", exportedTabJSON: Data("{}".utf8), version: SyncedTabVersion(revision: 1, editedAt: 1000, editedByDeviceID: service.localDeviceID), lastEditedByDeviceName: service.localDeviceName, tileCount: 1, moduleTypes: [], schemaVersion: 1)
         ])
@@ -347,43 +348,45 @@ final class LANSyncedTabsServiceTests: XCTestCase {
         _ = service.route(request: makeRequest(method: "GET", path: "/syncedTabs?joined=GROUP-TTL"))
         XCTAssertTrue(service.liveSubscriberDeviceIDs(for: "GROUP-TTL").contains(Self.testClientDeviceId))
 
-        try await Task.sleep(nanoseconds: 4_300_000_000)
-
-        XCTAssertTrue(
-            service.liveSubscriberDeviceIDs(for: "GROUP-TTL").isEmpty,
-            "entry should expire once the TTL elapses without a fresh poll"
-        )
+        // Done as soon as it expires; the long limit only matters on a heavily loaded machine.
+        let expired = await waitUntil(seconds: 5) { service.liveSubscriberDeviceIDs(for: "GROUP-TTL").isEmpty }
+        XCTAssertTrue(expired, "entry should expire once the TTL elapses without a fresh poll")
     }
 
     func testLiveSubscriberSurvivesRapidRepoll() async throws {
         resetLANDefaults()
         trustTestClientDevice()
         let service = LANSharedTabsService()
+        // Far longer than the test, so nothing expires for real: only a wrongly run cancelled
+        // timer could remove the entry.
+        service.liveSubscriberLifetime = .seconds(60)
         service.setSyncedTabs([
             (groupID: "GROUP-REPOLL", tabName: "Stage Plot", exportedTabJSON: Data("{}".utf8), version: SyncedTabVersion(revision: 1, editedAt: 1000, editedByDeviceID: service.localDeviceID), lastEditedByDeviceName: service.localDeviceName, tileCount: 1, moduleTypes: [], schemaVersion: 1)
         ])
 
-        // First poll starts a 4s expiry timer (deadline ~t=4.0, measuring from here).
         _ = service.route(request: makeRequest(method: "GET", path: "/syncedTabs?joined=GROUP-REPOLL"))
         XCTAssertTrue(service.liveSubscriberDeviceIDs(for: "GROUP-REPOLL").contains(Self.testClientDeviceId))
 
-        // Re-poll at t≈2.5s — well before the first timer's deadline (still a "rapid" repoll
-        // relative to the 4s TTL), cancelling the first expiry task and starting a second one
-        // with its own deadline at t≈6.5s. The bug: the cancelled first task's `try?` swallowed
-        // cancellation and deleted the entry the second task had just inserted, once its
-        // original ~4.0s deadline arrived.
-        try await Task.sleep(nanoseconds: 2_500_000_000)
+        // The re-poll cancels the first expiry task. The bug: that task's `try?` swallowed the
+        // cancellation, so it carried on and deleted the entry the re-poll had just refreshed.
         _ = service.route(request: makeRequest(method: "GET", path: "/syncedTabs?joined=GROUP-REPOLL"))
-
-        // Assert at t≈5.0s: comfortably past the first task's original ~4.0s deadline (where
-        // the bug would have deleted the entry), and comfortably before the second task's own
-        // ~6.5s deadline (so this isn't racing a legitimate expiry).
-        try await Task.sleep(nanoseconds: 2_500_000_000)
+        // Let the cancelled task run to its end.
+        try await Task.sleep(for: .milliseconds(300))
 
         XCTAssertTrue(
             service.liveSubscriberDeviceIDs(for: "GROUP-REPOLL").contains(Self.testClientDeviceId),
             "a re-poll before the previous expiry fired must not let the stale task delete the fresh entry"
         )
+    }
+
+    /// Checks `condition` every 50 ms until it holds (true) or `seconds` pass (false).
+    private func waitUntil(seconds: Double, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return condition()
     }
 
     // MARK: - GET /sharedTabs
