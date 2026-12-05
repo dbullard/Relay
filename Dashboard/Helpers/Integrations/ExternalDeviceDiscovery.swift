@@ -30,49 +30,201 @@ struct ExternalDeviceDiscoveryResult: Identifiable, Hashable {
     let shureDdlURL: String?
 }
 
+/// How a scan result relates to the devices already saved.
+enum ExternalDeviceScanMatch: Equatable {
+    case new
+    case alreadyAdded(UUID)
+    /// The same device at a new address. Matched by its SLP device ID, or for Shure by its
+    /// device name (MIC3.105) when exactly one saved device has that name.
+    case moved(UUID, previousHost: String)
+
+    var isAlreadyAdded: Bool {
+        if case .alreadyAdded = self { return true }
+        return false
+    }
+}
+
+nonisolated enum ExternalDeviceScanMatcher {
+    static func match(
+        kind: ExternalDeviceKind,
+        host: String,
+        shureCID: UUID?,
+        shureDeviceName: String?,
+        in devices: [ExternalDeviceConfig]
+    ) -> ExternalDeviceScanMatch {
+        let sameKind = devices.filter { $0.kind == kind }
+        let target = normalizedHost(host)
+
+        if let shureCID, let device = sameKind.first(where: { $0.shureDiscoveryCID == shureCID }) {
+            return normalizedHost(device.host) == target
+                ? .alreadyAdded(device.id)
+                : .moved(device.id, previousHost: device.host)
+        }
+        if let device = sameKind.first(where: { normalizedHost($0.host) == target }) {
+            return .alreadyAdded(device.id)
+        }
+        if kind == .shureWireless, let name = normalizedName(shureDeviceName) {
+            let named = sameKind.filter { normalizedName($0.shureDeviceIDName) == name }
+            if named.count == 1 {
+                return .moved(named[0].id, previousHost: named[0].host)
+            }
+        }
+        return .new
+    }
+
+    private static func normalizedHost(_ host: String) -> String {
+        host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func normalizedName(_ name: String?) -> String? {
+        guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed.uppercased()
+    }
+}
+
+/// Asks a Shure device for its name over the command-string port (TCP 2202). AD4, ULX-D and
+/// QLX-D answer `GET DEVICE_ID` (`< REP DEVICE_ID {MIC3.101   } >`); a PSM1000 P10T answers
+/// `GET DEVICE_NAME` (`< REPORT DEVICE_NAME IEM3.107 >`). Each family rejects or ignores the
+/// other key, so one connection asks both. Read-only: no SET commands.
+nonisolated enum ShureScanIdentity {
+    static let queryPayload = "< GET DEVICE_ID >\r\n< GET DEVICE_NAME >\r\n"
+
+    /// The device name in one `< ... >` frame, or nil when the frame isn't a name reply.
+    static func name(fromFrame frame: String) -> String? {
+        var body = frame.trimmingCharacters(in: .whitespacesAndNewlines)
+        if body.hasPrefix("<") { body.removeFirst() }
+        if body.hasSuffix(">") { body.removeLast() }
+        let tokens = body.split(separator: " ", omittingEmptySubsequences: true)
+        guard tokens.count >= 3,
+              ["REP", "REPORT"].contains(tokens[0].uppercased()),
+              ["DEVICE_ID", "DEVICE_NAME"].contains(tokens[1].uppercased()) else {
+            return nil
+        }
+        let value: String
+        if let open = body.firstIndex(of: "{"), let close = body.lastIndex(of: "}"), open < close {
+            value = String(body[body.index(after: open)..<close])
+        } else {
+            value = tokens[2...].joined(separator: " ")
+        }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Complete `< ... >` frames in `buffer`, plus whatever follows the last one.
+    static func frames(in buffer: String) -> (frames: [String], remainder: String) {
+        var frames: [String] = []
+        var remainder = buffer
+        while let open = remainder.firstIndex(of: "<"),
+              let close = remainder[open...].firstIndex(of: ">") {
+            frames.append(String(remainder[open...close]))
+            remainder = String(remainder[remainder.index(after: close)...])
+        }
+        return (frames, remainder)
+    }
+
+    static func queryName(host: String, port: UInt16 = 2202, timeout: TimeInterval = 2.5) async -> String? {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
+        let queue = DispatchQueue(label: "ShureScanIdentity.query")
+        let state = ShureScanIdentityQueryState()
+
+        return await withCheckedContinuation { continuation in
+            state.continuation = continuation
+            func finish(_ name: String?) {
+                if state.resumeOnce(with: name) {
+                    connection.cancel()
+                }
+            }
+            func receive() {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
+                    if let data, !data.isEmpty {
+                        let (frames, remainder) = frames(in: state.buffer + String(decoding: data, as: UTF8.self))
+                        state.buffer = remainder.count > 4096 ? String(remainder.suffix(1024)) : remainder
+                        if let name = frames.lazy.compactMap({ name(fromFrame: $0) }).first {
+                            finish(name)
+                            return
+                        }
+                    }
+                    if isComplete || error != nil {
+                        finish(nil)
+                        return
+                    }
+                    receive()
+                }
+            }
+            connection.stateUpdateHandler = { newState in
+                switch newState {
+                case .ready:
+                    connection.send(content: Data(queryPayload.utf8), completion: .contentProcessed { _ in })
+                    receive()
+                case .failed, .cancelled:
+                    finish(nil)
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { finish(nil) }
+        }
+    }
+}
+
+/// One name query's mutable state. Touched only on the query's own serial queue, except
+/// `resumeOnce`, which is locked so the continuation resumes exactly once.
+private nonisolated final class ShureScanIdentityQueryState: @unchecked Sendable {
+    var continuation: CheckedContinuation<String?, Never>?
+    var buffer = ""
+    private let lock = NSLock()
+
+    func resumeOnce(with name: String?) -> Bool {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        guard let pending else { return false }
+        pending.resume(returning: name)
+        return true
+    }
+}
+
 @MainActor
 final class ExternalDeviceDiscoveryService: ObservableObject {
     @Published private(set) var results: [ExternalDeviceDiscoveryResult] = []
     @Published private(set) var isScanning: Bool = false
     @Published private(set) var statusText: String = "Idle"
-    @Published var showAllHttpFallback: Bool = false
+    /// Names read from Shure devices during the scan, keyed by `storedHost`.
+    @Published private(set) var shureDeviceNames: [String: String] = [:]
+    /// Why the scan can't hear Shure devices, when it can't (e.g. UDP 8427 already in use).
+    @Published private(set) var shureListenerProblem: String?
     var debugLoggingEnabled: Bool = false
 
     private struct ServiceEntry {
         let type: String
         let kind: ExternalDeviceKind
         let isProvisional: Bool
-        let isHttpFallback: Bool
-        let isDeviceLevel: Bool
     }
 
-    // Provisional Shure service types (user-provided; not yet vendor-confirmed).
-    private let serviceEntries: [ServiceEntry] = {
-        var entries: [ServiceEntry] = [
-            ServiceEntry(type: "_shure-control._tcp", kind: .shureWireless, isProvisional: true, isHttpFallback: false, isDeviceLevel: true),
-            ServiceEntry(type: "_shure-audio._udp", kind: .shureWireless, isProvisional: true, isHttpFallback: false, isDeviceLevel: true),
-            ServiceEntry(type: "_shure-update._tcp", kind: .shureWireless, isProvisional: true, isHttpFallback: false, isDeviceLevel: true),
-            // Skip Dante (_netaudio-*) services to avoid grabbing Dante-only IPs.
-            ServiceEntry(type: "_http._tcp", kind: .shureWireless, isProvisional: true, isHttpFallback: true, isDeviceLevel: true)
-        ]
-        entries.insert(
-            ServiceEntry(type: "_ssc._tcp", kind: .sennheiserWireless, isProvisional: false, isHttpFallback: false, isDeviceLevel: true),
-            at: 0
-        )
-        return entries
-    }()
-    private let useShureMulticast: Bool = true
+    // Shure gear is found by its SLP adverts (ShureSLPDiscoveryService). Real Shure units
+    // advertise no Bonjour services, so only Sennheiser is browsed here.
+    private let serviceEntries: [ServiceEntry] = [
+        ServiceEntry(type: "_ssc._tcp", kind: .sennheiserWireless, isProvisional: false)
+    ]
 
     private var browsers: [NWBrowser] = []
     private let queue = DispatchQueue(label: "ExternalDeviceDiscoveryService")
     private var seenKeys: Set<String> = []
     private let shureSLPService = ShureSLPDiscoveryService()
     private var shureSLPCancellable: AnyCancellable?
-    private var shureSLPActivityCancellable: AnyCancellable?
-    private var shureFallbackWorkItem: DispatchWorkItem?
-    private var shureMulticastFound: Bool = false
-    private var shureFallbackStarted: Bool = false
-    private let shureFallbackDelaySeconds: TimeInterval = 8.0
+    private var shureNameQueryHosts: Set<String> = []
+    private var pendingShureNameHosts: [String] = []
+    private var activeShureNameQueries = 0
+    private let maxConcurrentShureNameQueries = 4
+    /// Bumped on each scan so name queries from an earlier scan don't land in this one.
+    private var scanGeneration = 0
+    private var resolveConnections: [ObjectIdentifier: NWConnection] = [:]
+    private let resolveTimeoutSeconds: TimeInterval = 5
     private let x32M32Service = X32M32DiscoveryService()
     private var x32M32Cancellable: AnyCancellable?
     private var x32M32ActivityCancellable: AnyCancellable?
@@ -88,7 +240,10 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     private var resolvedServiceKeys: [String: Date] = [:]
     private let resolveCooldownSeconds: TimeInterval = 30
     private var scanIdleTimeoutWorkItem: DispatchWorkItem?
-    private let scanIdleTimeoutSeconds: TimeInterval = 45
+    /// Ends the scan once nothing new has turned up for this long. Shure units advertise
+    /// about every 4 s, so all of them appear well inside it; repeat adverts from devices
+    /// already listed don't extend it. The console sweeps report progress while they run.
+    private let scanIdleTimeoutSeconds: TimeInterval = 15
     private var scanStartedAt: Date?
 
     private func recordShureDiscoveryTrace(_ message: String, model: String? = nil) {
@@ -104,10 +259,11 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         results.removeAll()
         seenKeys.removeAll()
         resolvedServiceKeys.removeAll()
-        shureFallbackWorkItem?.cancel()
-        shureFallbackWorkItem = nil
-        shureMulticastFound = false
-        shureFallbackStarted = false
+        shureDeviceNames.removeAll()
+        shureNameQueryHosts.removeAll()
+        pendingShureNameHosts.removeAll()
+        shureListenerProblem = nil
+        scanGeneration += 1
         scanStartedAt = Date()
         isScanning = true
         statusText = "Scanning local network…"
@@ -119,14 +275,6 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] devices in
                     self?.handleShureSLPDevices(devices)
-                }
-        }
-        if shureSLPActivityCancellable == nil {
-            shureSLPActivityCancellable = shureSLPService.$didActivity
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] didActivity in
-                    guard didActivity else { return }
-                    self?.scheduleIdleTimeout()
                 }
         }
         if x32M32Cancellable == nil {
@@ -208,19 +356,19 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         quService.startScan()
         wingService.startScan()
 
-        if useShureMulticast {
-            print("[ExternalDeviceScan] Shure multicast scan started; SLP fallback also starting in parallel")
-            recordShureDiscoveryTrace("scan_start source=multicast_plus_slp delay=\(Int(shureFallbackDelaySeconds))s")
-            startShureSLPFallbackIfNeeded(reason: "parallel with multicast")
-            scheduleShureFallbackIfNeeded()
-        } else {
-            startShureSLPFallbackIfNeeded(reason: "multicast disabled")
+        recordShureDiscoveryTrace("scan_start source=slp")
+        if !shureSLPService.start() {
+            let reason = shureSLPService.lastStartFailure ?? "the Shure discovery listener didn't start"
+            shureListenerProblem = "Shure devices can't be found: \(reason)."
+            RelayDiagnosticsStore.shared.recordNetworkScannerTrace(
+                "scan shure_slp_unavailable reason=\(reason)",
+                key: "network_scan_shure_slp_unavailable",
+                minInterval: 300,
+                level: "warning"
+            )
         }
 
         for entry in serviceEntries {
-            if entry.kind == .shureWireless, !useShureMulticast {
-                continue
-            }
             let parameters = entry.type.hasSuffix("._udp") ? NWParameters.udp : NWParameters.tcp
             let descriptor = NWBrowser.Descriptor.bonjour(type: entry.type, domain: nil)
             let browser = NWBrowser(for: descriptor, using: parameters)
@@ -233,9 +381,6 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
 
             browser.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }
-                if case .ready = state, entry.kind == .shureWireless {
-                    print("[ExternalDeviceScan] multicast browser ready type=\(entry.type)")
-                }
                 if case .failed(let error) = state {
                     Task { @MainActor in
                         let message = String(describing: error)
@@ -256,9 +401,6 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                                 level: "warning"
                             )
                         }
-                        if entry.kind == .shureWireless {
-                            self.startShureSLPFallbackIfNeeded(reason: "multicast error: \(error.localizedDescription)")
-                        }
                     }
                 }
             }
@@ -272,14 +414,18 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     func stopScan() {
         scanIdleTimeoutWorkItem?.cancel()
         scanIdleTimeoutWorkItem = nil
-        shureFallbackWorkItem?.cancel()
-        shureFallbackWorkItem = nil
 
         for browser in browsers {
             browser.cancel()
         }
         browsers.removeAll()
-        if shureFallbackStarted {
+        for connection in resolveConnections.values {
+            connection.cancel()
+        }
+        resolveConnections.removeAll()
+        // Name queries already queued keep running so rows found just before Stop still get
+        // their names; the next scan clears them.
+        if shureSLPService.isRunning {
             shureSLPService.stop()
         }
         x32M32Service.stopScan()
@@ -295,52 +441,11 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         #if DEBUG
         if debugLoggingEnabled, !results.isEmpty {
             print("[ExternalDeviceDiscovery] browse results type=\(entry.type) count=\(results.count)")
-            if entry.kind == .shureWireless {
-                for result in results {
-                    print("[ExternalDeviceDiscovery] multicast result entry=\(entry.type) endpoint=\(result.endpoint)")
-                }
-            }
         }
         #endif
-        if entry.kind == .shureWireless, !entry.isHttpFallback, !results.isEmpty {
-            markShureMulticastFound()
-        }
         for result in results {
             resolve(result: result, entry: entry)
         }
-    }
-
-    private func scheduleShureFallbackIfNeeded() {
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            Task { @MainActor in
-                if !self.shureMulticastFound {
-                    self.startShureSLPFallbackIfNeeded(reason: "multicast empty")
-                } else {
-                    print("[ExternalDeviceScan] multicast produced Shure results; SLP fallback skipped")
-                    self.recordShureDiscoveryTrace("scan_multicast_found fallback_skipped=true")
-                }
-            }
-        }
-        shureFallbackWorkItem = workItem
-        queue.asyncAfter(deadline: .now() + shureFallbackDelaySeconds, execute: workItem)
-    }
-
-    private func markShureMulticastFound() {
-        guard !shureMulticastFound else { return }
-        shureMulticastFound = true
-        shureFallbackWorkItem?.cancel()
-        shureFallbackWorkItem = nil
-        print("[ExternalDeviceScan] using multicast for Shure discovery")
-        recordShureDiscoveryTrace("scan_multicast_selected")
-    }
-
-    private func startShureSLPFallbackIfNeeded(reason: String) {
-        guard !shureFallbackStarted else { return }
-        shureFallbackStarted = true
-        print("[ExternalDeviceScan] using SLP fallback for Shure discovery reason=\(reason)")
-        recordShureDiscoveryTrace("scan_slp_fallback reason=\(reason)")
-        shureSLPService.start()
     }
 
     private func resolve(result: NWBrowser.Result, entry: ServiceEntry) {
@@ -353,9 +458,6 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                 entry: entry
             )
         case .service(let name, let type, let domain, _):
-            if entry.isHttpFallback, !shouldAllowHttpFallback(name: name) {
-                return
-            }
             let serviceKey = "\(name)|\(type)|\(domain)|\(entry.type)"
             if let last = resolvedServiceKeys[serviceKey],
                Date().timeIntervalSince(last) < resolveCooldownSeconds {
@@ -363,50 +465,41 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             }
             let endpoint = NWEndpoint.service(name: name, type: type, domain: domain, interface: nil)
             let parameters = entry.type.hasSuffix("._udp") ? NWParameters.udp : NWParameters.tcp
+            // Mark it now so a burst of browse updates doesn't start several lookups at once.
+            resolvedServiceKeys[serviceKey] = Date()
             let connection = NWConnection(to: endpoint, using: parameters)
+            let connectionID = ObjectIdentifier(connection)
+            resolveConnections[connectionID] = connection
             connection.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
                 switch state {
                 case .ready:
-                    if let endpoint = connection.currentPath?.remoteEndpoint {
-                        if case .hostPort(let host, let port) = endpoint {
-                            Task { @MainActor in
-                                self.addResult(name: name, host: host, port: port, entry: entry)
-                            }
+                    if case .hostPort(let host, let port)? = connection.currentPath?.remoteEndpoint {
+                        Task { @MainActor in
+                            self?.addResult(name: name, host: host, port: port, entry: entry)
                         }
-                    }
-                    Task { @MainActor in
-                        self.resolvedServiceKeys[serviceKey] = Date()
                     }
                     connection.cancel()
                 case .failed:
-                    Task { @MainActor in
-                        self.resolvedServiceKeys[serviceKey] = Date()
-                    }
                     connection.cancel()
+                case .cancelled:
+                    Task { @MainActor in
+                        self?.resolveConnections.removeValue(forKey: connectionID)
+                    }
                 default:
                     break
                 }
             }
             connection.start(queue: queue)
+            // A service that never resolves would otherwise keep its connection open forever.
+            queue.asyncAfter(deadline: .now() + resolveTimeoutSeconds) {
+                connection.cancel()
+            }
         default:
             break
         }
     }
 
-    private func shouldAllowHttpFallback(name: String) -> Bool {
-        if showAllHttpFallback { return true }
-        let lower = name.lowercased()
-        // Match common Shure product/model strings to avoid generic HTTP noise.
-        let keywords = [
-            "shure", "ulxd", "qlxd", "slxd", "ad4", "axient",
-            "psm", "p10t", "ad4q", "ad4d", "anx4", "adtq", "adtd"
-        ]
-        return keywords.contains { lower.contains($0) }
-    }
-
     private func addResult(name: String, host: NWEndpoint.Host, port: NWEndpoint.Port, entry: ServiceEntry) {
-        guard entry.isDeviceLevel else { return }
         let hostString = host.debugDescription
         let displayHost = Self.displayHost(from: hostString)
         let storedHost = Self.storedHost(from: hostString)
@@ -422,14 +515,8 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             print("[ExternalDeviceDiscovery] found type=\(entry.type) kind=\(entry.kind.rawValue) name=\(name) host=\(hostString) port=\(portValue) provisional=\(entry.isProvisional)")
         }
         #endif
-        if entry.kind == .shureWireless {
-            print("[ExternalDeviceScan] add name=\(name) kind=\(entry.kind.rawValue) host=\(hostString) port=\(portValue) source=multicast")
-            recordShureDiscoveryTrace("result name=\(name) host=\(storedHost) port=\(portValue) source=multicast")
-        }
-
         Task { @MainActor in
-            results.append(
-                ExternalDeviceDiscoveryResult(
+            let result = ExternalDeviceDiscoveryResult(
                     kind: entry.kind,
                     name: name,
                     model: nil,
@@ -448,7 +535,14 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                     shureSdtPort: nil,
                     shureDdlURL: nil
                 )
-            )
+            // Browse updates repeat every result; replace the row rather than adding it again.
+            if let idx = results.firstIndex(where: {
+                $0.kind == entry.kind && $0.storedHost == storedHost && $0.port == portValue
+            }) {
+                results[idx] = result
+            } else {
+                results.append(result)
+            }
             results.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             if isNew {
                 scheduleIdleTimeout()
@@ -665,6 +759,31 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             results.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             if !alreadySeen {
                 scheduleIdleTimeout()
+            }
+            queueShureNameQuery(host: storedHost)
+        }
+    }
+
+    private func queueShureNameQuery(host: String) {
+        guard shureNameQueryHosts.insert(host).inserted else { return }
+        pendingShureNameHosts.append(host)
+        pumpShureNameQueries()
+    }
+
+    private func pumpShureNameQueries() {
+        while activeShureNameQueries < maxConcurrentShureNameQueries, !pendingShureNameHosts.isEmpty {
+            let host = pendingShureNameHosts.removeFirst()
+            let generation = scanGeneration
+            activeShureNameQueries += 1
+            Task { [weak self] in
+                let name = await ShureScanIdentity.queryName(host: host)
+                guard let self else { return }
+                self.activeShureNameQueries -= 1
+                if let name, generation == self.scanGeneration {
+                    self.shureDeviceNames[host] = name
+                    self.recordShureDiscoveryTrace("name host=\(host) name=\(name)")
+                }
+                self.pumpShureNameQueries()
             }
         }
     }
@@ -964,7 +1083,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             .map { key, values in "\(key.rawValue)=\(values.count)" }
             .sorted()
             .joined(separator: ", ")
-        let shureMode = shureFallbackStarted ? "slp_fallback" : (shureMulticastFound ? "multicast" : "none")
+        let shureMode = shureListenerProblem == nil ? "slp" : "unavailable"
 
         RelayDiagnosticsStore.shared.recordNetworkScannerTrace(
             "scan finished duration=\(String(format: "%.1f", duration))s results=\(results.count) kinds=[\(deviceKindSummary.isEmpty ? "none" : deviceKindSummary)] services=[\(serviceSummary.isEmpty ? "none" : serviceSummary)] shure_mode=\(shureMode)",

@@ -43,12 +43,13 @@ struct OnboardingDevicesStepView: View {
                     }
                     ForEach(discoveryService.results) { result in
                         let isAdded = addedResultKeys.contains(discoveryKey(for: result))
+                            || scanMatch(for: result).isAlreadyAdded
                         Button {
                             add(result)
                         } label: {
                             OnboardingChecklistRow(
                                 icon: result.kind.systemImage,
-                                title: result.name,
+                                title: scannedName(for: result) ?? result.name,
                                 subtitle: result.kind.displayName
                             ) {
                                 if isAdded {
@@ -92,15 +93,48 @@ struct OnboardingDevicesStepView: View {
         return result.port
     }
 
+    /// The name a Shure device reported during the scan (MIC3.101), if it answered.
+    private func scannedName(for result: ExternalDeviceDiscoveryResult) -> String? {
+        guard result.kind == .shureWireless else { return nil }
+        return discoveryService.shureDeviceNames[result.storedHost]
+    }
+
+    private func scanMatch(for result: ExternalDeviceDiscoveryResult) -> ExternalDeviceScanMatch {
+        ExternalDeviceScanMatcher.match(
+            kind: result.kind,
+            host: result.storedHost,
+            shureCID: result.shureCID,
+            shureDeviceName: scannedName(for: result),
+            in: ExternalDevicesStore.shared.devices
+        )
+    }
+
     private func add(_ result: ExternalDeviceDiscoveryResult) {
+        switch scanMatch(for: result) {
+        case .alreadyAdded:
+            addedResultKeys.insert(discoveryKey(for: result))
+            return
+        case .moved(let deviceID, _):
+            // A device saved earlier that now has a different IP: point it at the new one.
+            ExternalDevicesStore.shared.updateDevice(id: deviceID) { device in
+                device.host = result.storedHost
+                if let cid = result.shureCID { device.shureDiscoveryCID = cid }
+            }
+            addedResultKeys.insert(discoveryKey(for: result))
+            return
+        case .new:
+            break
+        }
         let resolvedPort = resolvedDiscoveryPort(for: result)
+        let name = scannedName(for: result)
         _ = ExternalDevicesStore.shared.addDevice(
-            name: result.name,
+            name: name ?? result.name,
             kind: result.kind,
             host: result.storedHost,
             port: resolvedPort,
             consoleModelIdentifier: result.consoleModelIdentifier,
             consoleSubmodelIdentifier: result.consoleSubmodelIdentifier,
+            shureDeviceIDName: name,
             shureDiscoveryCID: result.shureCID,
             shureDiscoveryUACN: result.shureUacn,
             shureDiscoveryFCTN: result.shureFctn,
