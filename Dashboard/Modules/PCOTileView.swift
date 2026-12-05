@@ -972,7 +972,7 @@ struct PCOModuleSettingsInspector: View {
                                     .padding(.vertical, 6)
                                     .padding(.horizontal, 4)
                                     .background(Color.white.opacity(0.06))
-                                    .clipShape(.rect(cornerRadius: 12))
+                                    .clipShape(.rect(cornerRadius: 12, style: .continuous))
                                     .opacity(isHidden ? 0.45 : 1)
                                     .overlay(alignment: dropIndicatorAfter ? .trailing : .leading) {
                                         if dropIndicatorField == field {

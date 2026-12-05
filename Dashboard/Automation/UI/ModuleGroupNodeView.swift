@@ -497,18 +497,18 @@ struct ModuleGroupNodeView: View {
     private var nodeTintBackground: some View {
         // Slight tint by node kind for quick scanning.
         ZStack {
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                 .fill(Color.white.opacity(GraphNodeStyleTokens.elevatedFillOpacity))
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                 .fill(nodeTintColor)
                 .blendMode(.screen)
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                 .fill(Color.white.opacity(GraphNodeStyleTokens.highlightFillOpacity))
         }
     }
 
     private var nodeTintBorder: some View {
-        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
             .stroke(nodeCategory.borderColor, lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
     }
 
@@ -824,6 +824,7 @@ struct ModuleGroupNodeView: View {
                                         .opacity(0.85)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Remove")
                             }
                         }
                     }
@@ -862,6 +863,7 @@ struct ModuleGroupNodeView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Remove Rule")
                     }
 
                     GraphPicker("Match", selection: Binding(
@@ -927,7 +929,7 @@ struct ModuleGroupNodeView: View {
                 }
                 .padding(8)
                 .background(
-                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                         .fill(Color.white.opacity(GraphNodeStyleTokens.subtleFillOpacity))
                 )
             }
@@ -1157,7 +1159,7 @@ struct ModuleGroupNodeView: View {
                 ), variableValues: GraphRuntime.universalVariableValuesByName(tab: tab), multiline: true)
                 .frame(minHeight: 96)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .stroke(Color.white.opacity(GraphNodeStyleTokens.secondaryBorderOpacity), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
                 )
             } else {
@@ -1359,7 +1361,7 @@ struct ModuleGroupNodeView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .background(
-                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                         .fill(Color.white.opacity(GraphNodeStyleTokens.cardFillOpacity))
                 )
         }

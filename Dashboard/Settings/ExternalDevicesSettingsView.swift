@@ -529,6 +529,7 @@ struct ExternalDevicesSettingsView: View {
                     .font(.body)
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Help")
             .popover(isPresented: $isShowingHelp, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("External Devices")
@@ -785,6 +786,7 @@ struct ExternalDevicesSettingsView: View {
                                             .imageScale(.large)
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityLabel(isSelected ? "Deselect \(result.name)" : "Select \(result.name)")
                                 }
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -1614,6 +1616,7 @@ struct ExternalDevicesSettingsView: View {
                         Image(systemName: "chevron.up")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Move Up")
                     .disabled(!canMoveUp(device))
 
                     Button {
@@ -1622,6 +1625,7 @@ struct ExternalDevicesSettingsView: View {
                         Image(systemName: "chevron.down")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Move Down")
                     .disabled(!canMoveDown(device))
                 }
             } else {
@@ -2722,6 +2726,7 @@ private struct ExternalDeviceDetailEditor: View {
                             Image(systemName: "trash")
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove Mapping")
                     }
                 }
 
@@ -5401,7 +5406,7 @@ private struct DiGiCoSyncedChannelsSheet: View {
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal, 4)
                                         .padding(.vertical, 1)
-                                        .background(.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
+                                        .background(.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                                 }
                             }
                         }

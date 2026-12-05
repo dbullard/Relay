@@ -19,7 +19,7 @@ struct DashboardTileBackgroundFill: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if let gradient = tile.backgroundGradient {
             shape
                 .fill(

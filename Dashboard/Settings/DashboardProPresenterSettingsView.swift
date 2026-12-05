@@ -127,6 +127,7 @@ struct DashboardProPresenterSettingsView: View {
                                     Image(systemName: "checkmark.circle")
                                 }
                                 .buttonStyle(.borderless)
+                                .accessibilityLabel("Apply Profile")
 
                                 Image(systemName: "chevron.right")
                                     .font(.caption)

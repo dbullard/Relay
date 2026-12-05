@@ -47,6 +47,7 @@ struct DashboardRootView: View {
     @Environment(\.openWindow) private var openWindow
 #endif
     private static let log = Logger(subsystem: "Relay", category: "PCO")
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -972,7 +973,8 @@ var body: some View {
                         )
                         .frame(width: overviewPanelWidth)
                         .background(Color.black)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        // Reduce Motion: fade instead of sliding in from the edge.
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                     }
 
                     LazyView { self.mainCenterAndInspector(proxy: proxy) }
@@ -1026,7 +1028,7 @@ var body: some View {
                     .padding(.top, inspectorTopInset)
                     .padding(.bottom, inspectorBottomInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .transition(.move(edge: .trailing))
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
                     #if os(iOS)
                     // The inspector's own appearance, not a request to the window (see
                     // DashboardInspectorPanelView).
@@ -3510,6 +3512,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                             .overlay(Circle().stroke(Color.yellow.opacity(0.45), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Automation Performance Mode")
                     .help("Automation performance mode")
                     .popover(isPresented: $showGraphPerformanceNoticeDetails, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 10) {
@@ -5865,10 +5868,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(.regularMaterial)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 .animation(.easeInOut(duration: 0.25), value: showingBookmarkRestoreFailedBanner)
             }
         }

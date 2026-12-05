@@ -258,18 +258,18 @@ struct VistaGraphNodeView: View {
 
     private var receiverTintBackground: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                 .fill(Color.white.opacity(isSelected ? 0.09 : 0.08))
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                 .fill(destinationCategory.tintColor)
                 .blendMode(.screen)
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                 .fill(Color.white.opacity(GraphNodeStyleTokens.highlightFillOpacity))
         }
     }
 
     private var receiverTintBorder: some View {
-        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
             .stroke(destinationCategory.borderColor, lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
     }
 

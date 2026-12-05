@@ -269,7 +269,7 @@ struct YouTubeStreamMonitorModuleView: View {
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(Color.white.opacity(0.6))
             Text(value)
-                .font(.title3.weight(.semibold))
+                .font(.title3.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)

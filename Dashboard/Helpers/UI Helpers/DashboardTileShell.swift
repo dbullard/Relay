@@ -37,7 +37,7 @@ struct DashboardTileShell<Content: View>: View {
                     cornerRadius: cornerRadius
                 )
             )
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay {
                 DashboardTileSnapHighlightOverlay(
                     activeEdges: activeSnapEdges,

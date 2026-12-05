@@ -34,7 +34,7 @@ private struct DashboardGlassPanelModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let fill = DashboardGlassSurfaceMetrics.fill(.ultraThinMaterial, reduceTransparency: reduceTransparency)
 
         if #available(iOS 26.0, macOS 26.0, *) {
@@ -67,7 +67,7 @@ private struct DashboardGlassControlModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         if #available(iOS 26.0, macOS 26.0, *) {
             content

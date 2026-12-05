@@ -565,10 +565,10 @@ struct DashboardTutorialOverlay: View {
                 if let highlightRect {
                     if !shouldSkipHighlight(for: step) {
                         // Outline highlight only (no dimming scrim).
-                        let outline = RoundedRectangle(cornerRadius: cornerRadius)
+                        let outline = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .fill(Color.white.opacity(0.08))
                             .overlay(
-                                RoundedRectangle(cornerRadius: cornerRadius)
+                                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                                     .strokeBorder(Color.white.opacity(0.65), lineWidth: 1)
                             )
                             .frame(
@@ -576,11 +576,12 @@ struct DashboardTutorialOverlay: View {
                                 height: max(0, highlightRect.height)
                             )
                             .position(x: highlightRect.midX, y: highlightRect.midY)
-                            .animation(shouldAnimateHighlight ? .spring(response: 0.38, dampingFraction: 0.82) : .none, value: highlightRect)
+                            // Reduce Motion: the highlight jumps to the next target instead of travelling.
+                            .animation(shouldAnimateHighlight && !reduceMotion ? .spring(response: 0.38, dampingFraction: 0.82) : .none, value: highlightRect)
                             .allowsHitTesting(false)
 
                         Group {
-                            if shouldAnimateHighlight {
+                            if shouldAnimateHighlight && !reduceMotion {
                                 outline.matchedGeometryEffect(id: "tutorialHighlight", in: highlightNamespace)
                             } else {
                                 outline
@@ -588,7 +589,7 @@ struct DashboardTutorialOverlay: View {
                         }
                         .overlay {
                             if allowHighlightPulse {
-                                RoundedRectangle(cornerRadius: cornerRadius)
+                                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                                     .stroke(Color.white.opacity(0.5), lineWidth: 2)
                                     .frame(
                                         width: max(0, highlightRect.width),
@@ -675,7 +676,7 @@ struct DashboardTutorialOverlay: View {
                         .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
                 )
                 .shadow(radius: 14)
-                .transition(.opacity.combined(with: .scale))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale))
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     calloutHeader(sectionLabel: step.sectionLabel, progressText: progressText)
@@ -724,7 +725,7 @@ struct DashboardTutorialOverlay: View {
                 )
                 .shadow(radius: 14)
                 .zIndex(1)
-                .transition(.opacity.combined(with: .scale))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale))
             }
         }
         .position(x: clampedBubbleX, y: adjustedBubbleY)
@@ -814,7 +815,7 @@ struct DashboardTutorialOverlay: View {
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(8)
-                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10))
+                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             case .addMenu:
                 HStack(spacing: 8) {
@@ -825,7 +826,7 @@ struct DashboardTutorialOverlay: View {
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(8)
-                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10))
+                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             case .canvasTips:
                 VStack(alignment: .leading, spacing: 4) {
@@ -835,7 +836,7 @@ struct DashboardTutorialOverlay: View {
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(8)
-                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10))
+                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             case .graphTips:
                 VStack(alignment: .leading, spacing: 4) {
@@ -845,7 +846,7 @@ struct DashboardTutorialOverlay: View {
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(8)
-                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10))
+                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             case .inspectorTips:
                 VStack(alignment: .leading, spacing: 4) {
@@ -855,7 +856,7 @@ struct DashboardTutorialOverlay: View {
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(8)
-                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10))
+                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             case .settingsList:
                 VStack(alignment: .leading, spacing: 6) {
@@ -865,7 +866,7 @@ struct DashboardTutorialOverlay: View {
                 .font(.caption)
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(8)
-                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10))
+                .background(Color(red: 0.12, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             case .pcoSetupDemo:
                 TutorialPCOSetupDemo()
@@ -1030,10 +1031,10 @@ struct DashboardTutorialOverlay: View {
                             .frame(height: 18)
                             .overlay(alignment: .leading) {
                                 HStack(spacing: 6) {
-                                    RoundedRectangle(cornerRadius: 3)
+                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
                                         .fill(Color.white.opacity(0.35))
                                         .frame(width: 10, height: 10)
-                                    RoundedRectangle(cornerRadius: 3)
+                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
                                         .fill(Color.white.opacity(0.35))
                                         .frame(width: 40, height: 6)
                                 }
@@ -1051,14 +1052,14 @@ struct DashboardTutorialOverlay: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         VStack(alignment: .leading, spacing: 6) {
                             sliderRow(width: 86)
                             sliderRow(width: 72)
                         }
                     }
                     .padding(10)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
             }
             .onAppear {
@@ -1074,10 +1075,10 @@ struct DashboardTutorialOverlay: View {
 
         private func sliderRow(width: CGFloat) -> some View {
             HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 3)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(Color.white.opacity(0.2))
                     .frame(width: width, height: 6)
-                RoundedRectangle(cornerRadius: 3)
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(Color.white.opacity(0.12))
                     .frame(width: 22, height: 6)
             }
@@ -1105,16 +1106,16 @@ struct DashboardTutorialOverlay: View {
                     }
                     Spacer()
                     VStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 3)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(Color.white.opacity(0.2))
                             .frame(width: 36, height: 6)
-                        RoundedRectangle(cornerRadius: 3)
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
                             .fill(Color.white.opacity(0.14))
                             .frame(width: 28, height: 6)
                     }
                 }
                 .padding(6)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .onAppear {
                 guard !reduceMotion else {
@@ -1153,16 +1154,16 @@ struct DashboardTutorialOverlay: View {
                             Circle()
                                 .fill(Color.white.opacity(pulse ? 0.35 : 0.18))
                                 .frame(width: 16, height: 16)
-                            RoundedRectangle(cornerRadius: 3)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
                                 .fill(Color.white.opacity(0.18))
                                 .frame(width: 34, height: 6)
-                            RoundedRectangle(cornerRadius: 3)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
                                 .fill(Color.white.opacity(0.12))
                                 .frame(width: 26, height: 6)
                         }
                     }
                     .padding(6)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
             .onAppear {
@@ -1467,7 +1468,7 @@ struct DashboardTutorialOverlay: View {
                 Text(subtitle)
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.6))
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.white.opacity(0.08))
                     .frame(height: 18)
             }
@@ -1806,10 +1807,10 @@ struct DashboardTutorialOverlay: View {
                     .fill(Color.white.opacity(isSelected ? 0.22 : 0.12))
                     .frame(width: 32, height: 26)
                 VStack(alignment: .leading, spacing: 4) {
-                    RoundedRectangle(cornerRadius: 2)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(Color.white.opacity(isSelected ? 0.32 : 0.2))
                         .frame(width: 80, height: 6)
-                    RoundedRectangle(cornerRadius: 2)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(Color.white.opacity(0.16))
                         .frame(width: 54, height: 5)
                 }
@@ -1820,7 +1821,7 @@ struct DashboardTutorialOverlay: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(Color.white.opacity(isSelected ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 8))
+            .background(Color.white.opacity(isSelected ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }
 
@@ -1894,6 +1895,7 @@ struct DashboardTutorialOverlay: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(TutorialIconButtonStyle())
+            .accessibilityLabel("Back")
                 .disabled(controller.stepIndex == 0)
             Button {
                 controller.next()
@@ -1903,6 +1905,7 @@ struct DashboardTutorialOverlay: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(TutorialIconButtonStyle(isPrimary: true, isAccent: isLastStep))
+            .accessibilityLabel(isLastStep ? "Done" : "Next")
                 .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 12)
@@ -1910,9 +1913,9 @@ struct DashboardTutorialOverlay: View {
         .frame(width: panelWidth)
 
         let fallback = controls
-            .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 22))
+            .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 22).strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
             )
 
 #if os(macOS)
@@ -2035,7 +2038,7 @@ struct DashboardTutorialOverlay: View {
                     Text(key)
                         .font(.caption2)
                         .padding(4)
-                        .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+                        .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .foregroundStyle(Color.white)
                         .position(x: rect.minX + min(100, rect.width / 2), y: rect.minY - 10)
                 }

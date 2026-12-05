@@ -225,7 +225,7 @@ struct DashboardTileContainer: View {
             }()
 
             ZStack {
-                RoundedRectangle(cornerRadius: tileCornerRadius)
+                RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
                     .strokeBorder(
                         outlineColor,
                         lineWidth: (isSelected && !isLiveMode) ? outlineLineWidth : 0
@@ -250,7 +250,7 @@ struct DashboardTileContainer: View {
         let primary = remoteEditors[0].color
 
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: tileCornerRadius)
+            RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
                 .strokeBorder(primary, lineWidth: ringWidth)
                 .frame(width: size.width, height: size.height)
                 .allowsHitTesting(false)
@@ -266,7 +266,7 @@ struct DashboardTileContainer: View {
                         .padding(.horizontal, 5 / safeZoom)
                         .padding(.vertical, 2 / safeZoom)
                         .background(badge.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 3 / safeZoom))
+                        .clipShape(RoundedRectangle(cornerRadius: 3 / safeZoom, style: .continuous))
                 }
             }
             .offset(y: -(remoteEditors.count == 1 ? 20 : CGFloat(remoteEditors.count) * 18 + 4) / safeZoom)

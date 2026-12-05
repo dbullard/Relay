@@ -77,6 +77,7 @@ struct TriggerGraphNodeView: View {
     /// Used to sync standalone word trigger nodes with the canvas-backed transcription node.
     var wordTriggerSharedConfigKey: String? = nil
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lastOSCPacketAt: Date? = nil
     @State private var oscPacketCount: Int = 0
     @State private var oscDebugLastReceived: String = "—"
@@ -203,36 +204,36 @@ struct TriggerGraphNodeView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .fill(Color.white.opacity(0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .stroke(Color.orange.opacity(0.18), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
         )
     }
 
     private var baseBackground: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                 .fill(Color.white.opacity(GraphNodeStyleTokens.elevatedFillOpacity))
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                 .fill(triggerCategory.tintColor)
                 .blendMode(.screen)
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                 .fill(Color.white.opacity(GraphNodeStyleTokens.highlightFillOpacity))
         }
     }
 
     private var baseBorder: some View {
-        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
             .stroke(triggerBorder, lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
     }
 
     private var pulseOverlay: some View {
-        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
             .stroke(triggerBorder.opacity(0.75), lineWidth: GraphNodeStyleTokens.selectionStrokeWidth)
-            .scaleEffect(isPulseActive ? 1.03 : 1.0)
+            .scaleEffect(isPulseActive && !reduceMotion ? 1.03 : 1.0)
             .opacity(isPulseActive ? 1.0 : 0.0)
             .animation(.easeOut(duration: 0.18), value: isPulseActive)
     }
@@ -715,7 +716,7 @@ struct TriggerGraphNodeView: View {
         .overlay(baseBorder)
         .overlay(pulseOverlay)
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(isSelected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 2)
         )
         .onAppear {
@@ -1482,6 +1483,7 @@ struct TriggerGraphNodeView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Remove Rule")
                     }
 
                     GraphPicker("Match", selection: Binding(
@@ -1546,7 +1548,7 @@ struct TriggerGraphNodeView: View {
                 }
                 .padding(8)
                 .background(
-                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                         .fill(Color.white.opacity(GraphNodeStyleTokens.subtleFillOpacity))
                 )
             }

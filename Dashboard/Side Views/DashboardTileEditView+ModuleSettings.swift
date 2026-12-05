@@ -1562,6 +1562,7 @@ extension DashboardTileEditView {
                         ctx.updateModel(updated)
                     } label: { Image(systemName: "trash") }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove Source")
                 }
             }
 
@@ -1685,6 +1686,7 @@ extension DashboardTileEditView {
                         ctx.updateModel(updated)
                     } label: { Image(systemName: "trash") }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove Source")
                 }
             }
 

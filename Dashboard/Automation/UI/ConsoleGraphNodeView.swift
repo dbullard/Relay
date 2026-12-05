@@ -330,11 +330,11 @@ struct ConsoleGraphNodeView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .fill(Color.white.opacity(0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .stroke(
                     consoleActionWarningStyle == .error ? Color.red.opacity(0.20) : Color.orange.opacity(0.18),
                     lineWidth: GraphNodeStyleTokens.borderStrokeWidth
@@ -637,6 +637,7 @@ struct ConsoleGraphNodeView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -693,15 +694,15 @@ struct ConsoleGraphNodeView: View {
             .frame(width: 320)
             .background {
                 #if os(macOS)
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius, style: .continuous)
                     .fill(Color(NSColor.windowBackgroundColor).opacity(0.95))
                 #else
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius, style: .continuous)
                     .fill(Color(.systemBackground).opacity(0.95))
                 #endif
             }
             .overlay(
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius, style: .continuous)
                     .stroke(Color.white.opacity(GraphNodeStyleTokens.secondaryBorderOpacity), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
             )
             .shadow(radius: 18)
@@ -733,6 +734,7 @@ struct ConsoleGraphNodeView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
                 }
 
                 // Name format
@@ -772,6 +774,7 @@ struct ConsoleGraphNodeView: View {
                             .imageScale(.small)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Add Position")
                     .popover(isPresented: $showAddPositionPopover, arrowEdge: .trailing) {
                         addPositionPopoverContent
                     }
@@ -808,6 +811,7 @@ struct ConsoleGraphNodeView: View {
                                     .imageScale(.small)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Remove Rule")
                         }
                     }
                 }
@@ -817,15 +821,15 @@ struct ConsoleGraphNodeView: View {
             .fixedSize(horizontal: false, vertical: true)
             .background {
                 #if os(macOS)
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius, style: .continuous)
                     .fill(Color(NSColor.windowBackgroundColor).opacity(0.95))
                 #else
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius, style: .continuous)
                     .fill(Color(.systemBackground).opacity(0.95))
                 #endif
             }
             .overlay(
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius, style: .continuous)
                     .stroke(Color.white.opacity(GraphNodeStyleTokens.secondaryBorderOpacity), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
             )
             .shadow(radius: 18)
@@ -849,6 +853,7 @@ struct ConsoleGraphNodeView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Close")
             }
 
             GraphTextField("Search positions…", text: $positionSearchText)
@@ -890,15 +895,15 @@ struct ConsoleGraphNodeView: View {
         .frame(width: 360)
         .background {
             #if os(macOS)
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius, style: .continuous)
                 .fill(Color(NSColor.windowBackgroundColor).opacity(0.95))
             #else
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius, style: .continuous)
                 .fill(Color(.systemBackground).opacity(0.95))
             #endif
         }
         .overlay(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.popupCornerRadius, style: .continuous)
                 .stroke(Color.white.opacity(GraphNodeStyleTokens.secondaryBorderOpacity), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
         )
         .shadow(radius: 18)
@@ -1484,7 +1489,7 @@ struct ConsoleGraphNodeView: View {
                 }
                 .padding(10)
                 .background(Color.yellow.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 Divider().opacity(0.25)
             }
@@ -1771,7 +1776,7 @@ struct ConsoleGraphNodeView: View {
         }
         .padding(8)
         .background(Color.primary.opacity(0.03))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     /// Scene number format differs by console family: Yamaha uses "x.xx" (e.g. "1.00"),
@@ -1903,6 +1908,7 @@ struct ConsoleGraphNodeView: View {
                         .imageScale(.small)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Remove Action")
                 .foregroundStyle(.red)
             }
 
@@ -1977,7 +1983,7 @@ struct ConsoleGraphNodeView: View {
         }
         .padding(8)
         .background(Color.secondary.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func addDigiCoAction() {
@@ -2290,6 +2296,7 @@ struct ConsoleGraphNodeView: View {
                         .imageScale(.small)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Remove Action")
             }
 
             let isRaw = actionBinding.wrappedValue.useManualParameter
@@ -2400,6 +2407,7 @@ struct ConsoleGraphNodeView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Raw Message Info")
                         .popover(isPresented: $showRawInfo, arrowEdge: .bottom) {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Raw (Advanced)")
@@ -2522,11 +2530,11 @@ struct ConsoleGraphNodeView: View {
         }
         .padding(10)
         .background(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .fill(Color.white.opacity(GraphNodeStyleTokens.subtleFillOpacity))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .stroke(Color.white.opacity(GraphNodeStyleTokens.subtleBorderOpacity), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
         )
     }
@@ -2560,7 +2568,7 @@ struct ConsoleGraphNodeView: View {
         ) {
             nodeContent
         }
-        .contentShape(RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius))
+        .contentShape(RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous))
 
         let gestured = applyNodeGesture(base)
 

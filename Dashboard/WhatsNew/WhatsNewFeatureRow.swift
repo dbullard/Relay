@@ -10,7 +10,7 @@ struct WhatsNewFeatureRow: View {
                 .foregroundStyle(.white)
                 .frame(width: 40, height: 40)
                 .background(iconColor)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(Self.inlineMarkdown(feature.title))

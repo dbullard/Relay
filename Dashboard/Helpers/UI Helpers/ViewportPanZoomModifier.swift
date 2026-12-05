@@ -180,6 +180,19 @@ struct ViewportPanZoomControls: View {
     @State private var isZoomPopoverPresented: Bool = false
 
     private let zoomPresets: [CGFloat] = [0.25, 0.50, 0.75, 1.00, 1.25, 1.50, 2.00, 3.00]
+    // U2: hit targets sized for the input device; the glyphs alone are ~17 pt.
+    #if os(iOS)
+    /// 44 pt is the touch minimum. Vertical padding drops to 0 so the bar stays
+    /// inside the 44 pt frame below, and the generous hit areas replace spacing.
+    private static let iconHitSize: CGFloat = 44
+    private static let barVerticalPadding: CGFloat = 0
+    private static let itemSpacing: CGFloat = 0
+    #else
+    /// 24 pt is the floor for a pointer target.
+    private static let iconHitSize: CGFloat = 24
+    private static let barVerticalPadding: CGFloat = 2
+    private static let itemSpacing: CGFloat = 10
+    #endif
 
     var body: some View {
         GeometryReader { proxy in
@@ -190,18 +203,26 @@ struct ViewportPanZoomControls: View {
     }
 
     private func controls(defaultZoomAnchor: CGPoint) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Self.itemSpacing) {
             Button { zoomIn(anchor: defaultZoomAnchor) } label: {
                 Image(systemName: "plus.magnifyingglass")
                     .font(.system(size: 13, weight: .semibold))
+                    .frame(width: Self.iconHitSize, height: Self.iconHitSize)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Zoom In")
+            .help("Zoom In (⌘+)")
 
             Button { zoomOut(anchor: defaultZoomAnchor) } label: {
                 Image(systemName: "minus.magnifyingglass")
                     .font(.system(size: 13, weight: .semibold))
+                    .frame(width: Self.iconHitSize, height: Self.iconHitSize)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Zoom Out")
+            .help("Zoom Out (⌘−)")
 
             Button {
                 isZoomPopoverPresented.toggle()
@@ -216,10 +237,13 @@ struct ViewportPanZoomControls: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary.opacity(0.85))
                 }
-                .frame(minWidth: 60, alignment: .center)
+                .frame(minWidth: 60, minHeight: Self.iconHitSize, alignment: .center)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Zoom")
+            .accessibilityValue("\(Int((zoom * 100).rounded())) percent")
+            .help("Zoom presets")
             .popover(isPresented: $isZoomPopoverPresented, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Zoom")
@@ -276,12 +300,16 @@ struct ViewportPanZoomControls: View {
             Button { fitToWindow() } label: {
                 Image(systemName: "arrow.down.right.and.arrow.up.left")
                     .font(.system(size: 13, weight: .semibold))
+                    .frame(width: Self.iconHitSize, height: Self.iconHitSize)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Fit to Window")
             .help("Fit canvas to window")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        // Padding trimmed by the hit-area growth so the bar keeps its size.
+        .padding(.horizontal, 8)
+        .padding(.vertical, Self.barVerticalPadding)
         .background(.ultraThinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(

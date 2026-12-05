@@ -1112,7 +1112,7 @@ struct ButtonItemView: View {
                 .padding(.vertical, sharedStyle.verticalPadding)
                 .padding(.horizontal, sharedStyle.horizontalPadding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
-                .scaleEffect(config.feedback.animatePress && isPressed ? 0.97 : 1.0)
+                .scaleEffect(config.feedback.animatePress && isPressed && !reduceMotion ? 0.97 : 1.0)
 
                 if hasRuntimeError {
                     // The warning button lives in an overlay outside this Button so it
@@ -1129,7 +1129,7 @@ struct ButtonItemView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(buttonBackground(hasRuntimeError: hasRuntimeError, isStateActive: isStateActive))
-            .contentShape(.rect(cornerRadius: sharedStyle.cornerRadius))
+            .contentShape(.rect(cornerRadius: sharedStyle.cornerRadius, style: .continuous))
         }
 
         let unavailableReason = resolvedUnavailableReason
@@ -1501,7 +1501,7 @@ struct ButtonItemView: View {
             Color.clear
                 .glassEffect(
                     Glass.regular.tint(fillColor).interactive(),
-                    in: .rect(cornerRadius: sharedStyle.cornerRadius)
+                    in: .rect(cornerRadius: sharedStyle.cornerRadius, style: .continuous)
                 )
                 .overlay {
                     RoundedRectangle(cornerRadius: sharedStyle.cornerRadius, style: .continuous)

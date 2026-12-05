@@ -536,7 +536,7 @@ struct DashboardTileOverviewSidebar: View {
         let isSelected = selectedTileIDs.contains(tile.id)
 
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 2)
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(sidebarAccentColor(for: tile))
                 .frame(width: 3)
                 .opacity(tile.isHidden ? 0.30 : 0.95)
