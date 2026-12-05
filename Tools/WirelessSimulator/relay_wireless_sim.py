@@ -180,7 +180,6 @@ class ShureReceiver:
                 "BATT_BARS": lambda: [f"REP {n} BATT_BARS {ch.battery_bars() if on else 255:03d}"],
                 "BATT_RUN_TIME": lambda: [f"REP {n} BATT_RUN_TIME {ch.battery_minutes() if on else 65535:05d}"],
                 "BATT_TYPE": lambda: [f"REP {n} BATT_TYPE {'LION' if on else 'UNKN'}"],
-                "RF_TX_LVL": lambda: [f"REP {n} RF_TX_LVL {'010' if on else 'UNKN'}"],
                 "RX_RF_LVL": lambda: [f"REP {n} RX_RF_LVL {max(0, int(max(ch.dbm('A'), ch.dbm('B')) + 128)):03d}"],
                 "RF_ANTENNA": lambda: [f"REP {n} RF_ANTENNA {ch.active_antennas()}"],
                 "AUDIO_LVL": lambda: [f"REP {n} AUDIO_LVL {max(0, int(ch.audio_dbfs() + 50)):03d}"],
@@ -237,7 +236,7 @@ class ShureReceiver:
             return ["MODEL", "DEVICE_ID", "FW_VER"]
         keys = ["CHAN_NAME", "FREQUENCY", "AUDIO_GAIN", "AUDIO_MUTE", "METER_RATE"]
         if self.family == "ulxd":
-            keys += ["BATT_CHARGE", "BATT_BARS", "BATT_RUN_TIME", "BATT_TYPE", "RF_TX_LVL", "RX_RF_LVL",
+            keys += ["BATT_CHARGE", "BATT_BARS", "BATT_RUN_TIME", "BATT_TYPE", "RX_RF_LVL",
                      "RF_ANTENNA", "AUDIO_LVL", "TX_TYPE", "TX_MENU_LOCK", "TX_PWR_LOCK", "RF_INT_DET",
                      "ENCRYPTION_WARNING"]
         elif self.family == "axient":
@@ -414,7 +413,7 @@ class ShureReceiver:
                 "slxd": ["TX_BATT_BARS", "TX_BATT_MINS"]}[self.family]
 
     def presence_keys(self):
-        return {"ulxd": ["TX_TYPE", "RF_ANTENNA", "RF_TX_LVL", "BATT_TYPE"] + self.battery_keys(),
+        return {"ulxd": ["TX_TYPE", "RF_ANTENNA", "BATT_TYPE"] + self.battery_keys(),
                 "axient": ["TX_MODEL", "CHAN_QUALITY", "TX_DEVICE_ID"] + self.battery_keys(),
                 "slxd": ["TX_MODEL"] + self.battery_keys()}[self.family]
 
