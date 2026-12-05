@@ -280,6 +280,14 @@ final class GraphNodeOverviewTests: XCTestCase {
 
     // MARK: - Menu titles
 
+    func testTriggerNodeKeysAreFiledUnderTriggers() {
+        // These cards say TRIGGER; the panel and the zoomed-out cards must agree.
+        for key in ["moduleGroup.appState", "moduleGroup.pcoItemChanged", "moduleGroup.time", "moduleGroup.manualTrigger"] {
+            XCTAssertEqual(GraphNodeCategory(nodeKey: key), .triggers, key)
+        }
+        XCTAssertEqual(GraphNodeCategory(nodeKey: "moduleGroup.pco"), .sources)
+    }
+
     func testOverviewToggleTitleFollowsViewMode() {
         XCTAssertEqual(DashboardMenuTitles.overviewToggle(isVisible: false, isAutomation: false), "Show Tile Overview")
         XCTAssertEqual(DashboardMenuTitles.overviewToggle(isVisible: true, isAutomation: false), "Hide Tile Overview")
