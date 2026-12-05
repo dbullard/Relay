@@ -40,6 +40,17 @@ final class CoalescedMainActorWorkTests: XCTestCase {
 
     // MARK: schedule / flush / cancel
 
+    /// Waits, without blocking the main actor, until `condition` holds or `timeout` passes.
+    /// Use it instead of a fixed sleep before checking that scheduled work ran: the test
+    /// host's main thread sometimes stalls for about a third of a second (measured), which
+    /// held a 50 ms run past a fixed 300 ms sleep.
+    private func waitUntil(timeout: TimeInterval = 5, _ condition: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
     func testABurstOfRequestsRunsOnceWithTheLatestWork() async {
         let work = CoalescedMainActorWork(delay: 0.05, maximumDelay: 1)
         var runs: [Int] = []
@@ -48,7 +59,7 @@ final class CoalescedMainActorWorkTests: XCTestCase {
         }
         XCTAssertTrue(runs.isEmpty, "Nothing runs until the burst pauses")
 
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        await waitUntil { !work.hasPendingWork }
         XCTAssertEqual(runs, [20])
         XCTAssertFalse(work.hasPendingWork)
     }
