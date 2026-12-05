@@ -87,6 +87,15 @@ enum GraphNodeOverview {
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
 
+        /// The row's links line: the connections, or "Not connected". Nil for a node that
+        /// needs input and has no enabled links at all, because its "No input" line
+        /// already says nothing is linked to it.
+        var connectionSummary: String? {
+            if let connectionLine { return connectionLine }
+            if status == .noInput { return nil }
+            return "Not connected"
+        }
+
         /// "1 link off", or nil.
         var disabledLinksLine: String? {
             guard disabledLinkCount > 0 else { return nil }

@@ -66,6 +66,30 @@ final class GraphNodeOverviewTests: XCTestCase {
         XCTAssertNil(row(snapshot, trigger)?.connectionLine)
     }
 
+    func testConnectionSummarySkipsNotConnectedWhenNoInputAlreadySaysIt() {
+        let clock = node("Clock", category: .triggers, role: .trigger)
+        let loneDelay = node("Lone Delay", category: .utility, role: .delay)
+        let feedingDelay = node("Feeding Delay", category: .utility, role: .delay)
+        let console = node("FOH Console", category: .destinations, role: .consoleDestination)
+        let erroring = node("Broken Send", category: .actions, role: .action)
+        let snapshot = GraphNodeOverview.build(
+            tabId: tabId, nodes: [clock, loneDelay, feedingDelay, console, erroring],
+            links: [link(feedingDelay, console)],
+            errors: [erroring.id: "Send failed"]
+        )
+
+        // No input and no links: the "No input" line says it, so no second line.
+        XCTAssertEqual(row(snapshot, loneDelay)?.status, .noInput)
+        XCTAssertNil(row(snapshot, loneDelay)?.connectionSummary)
+        // No input but it does feed something: say where it goes.
+        XCTAssertEqual(row(snapshot, feedingDelay)?.status, .noInput)
+        XCTAssertEqual(row(snapshot, feedingDelay)?.connectionSummary, "To FOH Console")
+        // Unlinked trigger and unlinked node with an error still say "Not connected".
+        XCTAssertEqual(row(snapshot, clock)?.connectionSummary, "Not connected")
+        XCTAssertEqual(row(snapshot, erroring)?.connectionSummary, "Not connected")
+        XCTAssertEqual(row(snapshot, console)?.connectionSummary, "From Feeding Delay")
+    }
+
     func testLinksToMissingNodesAndSelfLinksAreIgnored() {
         let trigger = node("Clock", category: .triggers, role: .trigger)
         let ghost = node("Deleted", category: .actions, role: .action)

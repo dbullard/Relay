@@ -138,11 +138,13 @@ struct GraphNodeOverviewSidebar: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text(row.connectionLine ?? "Not connected")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let connections = row.connectionSummary {
+                    Text(connections)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Spacer(minLength: 0)
@@ -260,7 +262,7 @@ struct GraphNodeOverviewSidebar: View {
     private func accessibilityValue(for row: GraphNodeOverview.Row, isSelected: Bool) -> String {
         var parts = [typeLine(for: row)]
         if let problem = problemLine(for: row) { parts.append(problem) }
-        parts.append(row.connectionLine ?? "Not connected")
+        if let connections = row.connectionSummary { parts.append(connections) }
         if row.isHidden { parts.append("hidden") }
         if isSelected { parts.append("selected") }
         return parts.joined(separator: ", ")
