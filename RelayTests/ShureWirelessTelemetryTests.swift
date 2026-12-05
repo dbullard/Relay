@@ -141,6 +141,61 @@ final class ShureWirelessTelemetryTests: XCTestCase {
         )
     }
 
+    // MARK: P10T (checked against real PSM1000 P10T transmitters)
+
+    func testP10TIsRecognisedFromNetworkModelOrModelIdentifier() {
+        XCTAssertTrue(ShureP10TProtocol.isP10T(networkModel: .p10t, modelIdentifier: nil))
+        XCTAssertTrue(ShureP10TProtocol.isP10T(networkModel: nil, modelIdentifier: "p10t"))
+        XCTAssertFalse(ShureP10TProtocol.isP10T(networkModel: .psm900, modelIdentifier: "PSM900"))
+        XCTAssertFalse(ShureP10TProtocol.isP10T(networkModel: .ulxd4, modelIdentifier: "ULXD4"))
+        XCTAssertFalse(ShureP10TProtocol.isP10T(networkModel: nil, modelIdentifier: nil))
+    }
+
+    func testP10TIsAskedOnlyForKeysItAnswers() {
+        // Every key a real P10T answered with a REPORT.
+        let answered: Set<String> = [
+            "CHAN_NAME", "FREQUENCY", "GROUP_CHAN", "RF_TX_LVL", "RF_MUTE",
+            "AUDIO_IN_LVL", "AUDIO_IN_LINE_LVL", "AUDIO_TX_MODE", "METER_RATE",
+        ]
+        let commands = ShureP10TProtocol.startupChannelCommands(channel: 2)
+            + [ShureP10TProtocol.presenceRefreshCommand(channel: 2)]
+            + ShureP10TProtocol.mediumRefreshCommands(channel: 2)
+        for command in commands {
+            let parts = command.split(separator: " ")
+            XCTAssertEqual(parts.count, 3, command)
+            XCTAssertEqual(parts.first, "GET", command)
+            XCTAssertEqual(parts.dropFirst().first, "2", command)
+            XCTAssertTrue(answered.contains(String(parts[2])), "a P10T ignores \(command)")
+        }
+        // Receiver keys it ignored must not be sent.
+        for ignored in ["RF_ANTENNA", "RX_RF_LVL", "RSSI_LED_BITMAP", "AUDIO_LVL", "BATT_CHARGE", "AUDIO_MUTE"] {
+            XCTAssertFalse(commands.contains { $0.hasSuffix(" \(ignored)") }, ignored)
+        }
+    }
+
+    func testP10TPresenceComesFromRFMute() {
+        XCTAssertEqual(ShureP10TProtocol.presenceRefreshCommand(channel: 1), "GET 1 RF_MUTE")
+        XCTAssertEqual(ShureP10TProtocol.transmitterPresent(rfMute: "0"), true)
+        XCTAssertEqual(ShureP10TProtocol.transmitterPresent(rfMute: "1"), false)
+        XCTAssertEqual(ShureP10TProtocol.transmitterPresent(rfMute: "off"), true)
+        XCTAssertEqual(ShureP10TProtocol.transmitterPresent(rfMute: "ON"), false)
+        XCTAssertNil(ShureP10TProtocol.transmitterPresent(rfMute: "UNKNOWN"))
+    }
+
+    func testP10TOnAirStateIsUnknownWithoutAFreshRFMuteAnswer() {
+        let now = Date(timeIntervalSinceReferenceDate: 1_000)
+        let fresh = now.addingTimeInterval(-2)
+        let stale = now.addingTimeInterval(-(ShureP10TProtocol.rfMuteStaleAfter + 1))
+
+        XCTAssertEqual(ShureP10TProtocol.transmitterState(onAir: true, lastUpdated: fresh, now: now), .on)
+        XCTAssertEqual(ShureP10TProtocol.transmitterState(onAir: false, lastUpdated: fresh, now: now), .off)
+        // No answer yet, or one that has gone stale, never reads as "RF muted".
+        XCTAssertEqual(ShureP10TProtocol.transmitterState(onAir: nil, lastUpdated: nil, now: now), .unknown)
+        XCTAssertEqual(ShureP10TProtocol.transmitterState(onAir: true, lastUpdated: nil, now: now), .unknown)
+        XCTAssertEqual(ShureP10TProtocol.transmitterState(onAir: false, lastUpdated: stale, now: now), .unknown)
+        XCTAssertEqual(ShureP10TProtocol.transmitterState(onAir: true, lastUpdated: stale, now: now), .unknown)
+    }
+
     func testAxientSampleFrameUsesMeterFieldsInsteadOfTrailingRssiBytes() {
         let parsed = ShureAxientSampleFrameTelemetryParser.parse(
             from: "SAMPLE 2 ALL 255 003 005 033 XX 00 016 00 021"

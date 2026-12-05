@@ -5,8 +5,9 @@ Relay's wireless features can be tested without hardware. It needs only
 Python 3 (no packages).
 
 It is a test fixture, not a reference. The Shure keys follow Shure's published
-command-string pages for ULX-D, Axient Digital and SLX-D. The Sennheiser
-replies follow Relay's own parsers. Real receivers can still differ (firmware,
+command-string pages for ULX-D, Axient Digital and SLX-D, and what real QLX-D
+receivers and PSM1000 P10T transmitters answered. The Sennheiser replies follow
+Relay's own parsers. Real receivers can still differ (firmware,
 padding, unsupported keys), so confirm anything surprising on real gear.
 
 ## The default rig
@@ -18,6 +19,7 @@ All on 127.0.0.1. Ports start at `--base-port` (default 23200).
 | `ulxd`    | ULXD4Q             | Shure TCP           | 23201 | 4 |
 | `axient`  | AD4Q               | Shure TCP           | 23202 | 4 |
 | `slxd`    | SLXD4D             | Shure TCP           | 23203 | 2 |
+| `iem`     | P10T (PSM1000)     | Shure TCP           | 23204 | 2 |
 | `charger` | SBC240             | Shure TCP           | 23211 | 2 bays |
 | `ewdx`    | EW-DX EM 4 Dante   | SSC v1 JSON / UDP   | 23221 | 4 |
 | `d6000`   | EM 6000            | JSON / UDP          | 23222 | 2 |
@@ -25,6 +27,11 @@ All on 127.0.0.1. Ports start at `--base-port` (default 23200).
 
 The default frequency plan has no close spacing or third-order intermod hits.
 The `conflicts` scenario adds some.
+
+The P10T answers like the real ones: `REPORT` instead of `REP`, a command counts
+only once its line ends in a line break, and keys it doesn't have get no reply
+at all rather than `REP ERR`. It streams `AUDIO_IN_LVL_L`/`_R` on its own. `status`
+lists what it ignored.
 
 ## Running it against Relay
 
@@ -64,7 +71,7 @@ Send `help` for the full list. Common ones:
 | Command | Effect |
 |---------|--------|
 | `status` | Every device and channel, and which commands each receiver rejected |
-| `tx <dev> <ch> on\|off` | Transmitter on or off |
+| `tx <dev> <ch> on\|off` | Transmitter on or off (for `iem`: RF on the air or RF-muted) |
 | `batt <dev> <ch> <percent>` | Set the battery |
 | `drain <dev> <ch> <pct/min>` | Battery drain per real minute |
 | `fade <dev> <ch> <dB>` | Extra RF loss (40 is the edge of range) |
