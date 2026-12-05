@@ -15,9 +15,8 @@ The ProPresenter integration lets Relay talk directly to a running ProPresenter 
 ## Add a connection profile
 
 1. Open `Relay > Settings`.
-2. Select **External Connections**.
-3. Select `ProPresenter`.
-4. Add a profile with the correct host, port, and credentials if needed.
+2. Select **ProPresenter** in the sidebar, under Connections.
+3. Add a profile with the correct host, port, and credentials if needed.
 5. Save and confirm the connection succeeds.
 
 Credentials for a ProPresenter profile are stored in the macOS Keychain, not in the dashboard file itself — so a `.relay` file can be shared without exposing a saved password, but a profile's credentials won't automatically travel with it to another Mac.

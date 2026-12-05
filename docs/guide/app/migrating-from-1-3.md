@@ -24,7 +24,7 @@ Relay 2.0 is a new app: it has its own identifier (`app.relay.Relay`), so macOS 
    ![The import prompt, listing what will and won't be imported](../../images/import-prompt.jpg)
 
    Save any open dashboard first, because Relay restarts to finish. If you chose **Don't Import**, or want to import again later, use `Relay > Settings` → **General** → **Import from Previous Relay…**. Importing again replaces matching settings in the new app.
-4. **Reconnect your services.** `Relay > Settings` → **External Connections** → **Planning Center** → **Connect…**. Reconnect any other sign-ins the same way, and re-enter any device passwords that don't appear.
+4. **Reconnect your services.** `Relay > Settings` → **Planning Center** → **Connect…**. Reconnect any other sign-ins the same way, and re-enter any device passwords that don't appear.
 5. **Open your dashboards.** On the Home screen, choose **Open File…** and pick your saved `.relay` files. Set your startup file again if you used one.
 6. **Check your devices.** Open `Relay > Settings` → **External Devices** and confirm your consoles, wireless units, and other gear show as connected. Pair your linked computers again under **Sync & Mirror**.
 7. **Retire the old app** when you're happy. You can delete it. Relay 1.3.1 shows a one-time notice pointing here, and its update feed won't change again.
@@ -38,7 +38,7 @@ Open `Relay > Settings` → **General**. If **Previous Relay** is missing, Relay
 Those versions couldn't quit for an update while the Home screen was open. Choose **New Dashboard** on the Home screen, then run `Relay > Check for Updates…` again. Version 2.0.2 and later fix this.
 
 **Planning Center says "not configured".**
-You're running a source build. Enter your own client ID in **Settings → Integrations**, or install the official release.
+You're running a source build. Enter your own client ID under **App Registration** in **Settings → Planning Center**, or install the official release.
 
 **A device isn't listed after importing.**
 Scan for it in `Relay > Settings` → **External Devices**, or add it manually.

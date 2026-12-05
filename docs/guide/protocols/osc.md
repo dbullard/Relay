@@ -7,7 +7,7 @@ Relay can receive and send OSC messages over the network.
 ## Enable OSC receive
 
 1. Open `Relay > Settings`.
-2. Select **External Control**.
+2. Select **MIDI & OSC Input**.
 3. Switch to `OSC`.
 4. Turn on `OSC Listener`.
 5. Set the listen port.
@@ -21,7 +21,7 @@ Relay can receive and send OSC messages over the network.
 
 Beyond the main OSC listener, Relay can run additional custom listening ports at the same time — useful if you want to keep OSC traffic for different purposes (say, a console integration vs. a lighting console) isolated on separate ports rather than sharing one.
 
-The `External Control` page also shows the current IP address, message counts, and the most recent OSC packet so you can validate traffic before wiring it into a graph.
+The `MIDI & OSC Input` page also shows the current IP address, message counts, and the most recent OSC packet so you can validate traffic before wiring it into a graph.
 
 ## Troubleshooting
 

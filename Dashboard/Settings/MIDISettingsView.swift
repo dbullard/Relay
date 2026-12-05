@@ -87,7 +87,7 @@ struct ControlInputsSettingsView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("External Control")
+            Text("MIDI & OSC Input")
                 .font(.title2.bold())
 
             Text("Monitor incoming MIDI and OSC signals. Use receive nodes in Graph view to map messages to automations.")

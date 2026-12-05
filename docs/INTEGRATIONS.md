@@ -2,7 +2,7 @@
 
 Relay does not ship any API keys, OAuth clients, or hosted-service settings. Everything below uses **your own** accounts, so nothing in a build is tied to the original maintainer. Unconfigured integrations simply show a "not configured" message; the rest of the app is unaffected.
 
-**Easiest way:** open **Settings → Integrations** in Relay and paste your Planning Center client ID (and, with Preview on, your YouTube client ID). It takes effect immediately, with no rebuild.
+**Easiest way:** open **Settings → Planning Center** in Relay and paste your Planning Center client ID under App Registration (with Preview on, the YouTube client ID goes on **Settings → Live Stream**). It takes effect immediately, with no rebuild.
 
 If you build Relay yourself, you can also set build-time values in `Config/Local.xcconfig` (gitignored). They are used whenever the matching field in Settings is empty. Copy the example first:
 
@@ -14,8 +14,8 @@ In xcconfig files, write URL slashes as `https:/$()/example.com`, because `//` s
 
 | Integration | Needs | Where it is set |
 |---|---|---|
-| [Planning Center](#planning-center-pco) | Your own PCO OAuth app | Settings → Integrations (or `PCO_OAUTH_CLIENT_ID` in `Local.xcconfig`) |
-| [YouTube Stream Monitor](#youtube-stream-monitor) | Your own Google OAuth client | Settings → Integrations with Preview on (or `YOUTUBE_OAUTH_*` in `Local.xcconfig`) |
+| [Planning Center](#planning-center-pco) | Your own PCO OAuth app | Settings → Planning Center (or `PCO_OAUTH_CLIENT_ID` in `Local.xcconfig`) |
+| [YouTube Stream Monitor](#youtube-stream-monitor) | Your own Google OAuth client | Settings → Live Stream with Preview on (or `YOUTUBE_OAUTH_*` in `Local.xcconfig`) |
 | [Sparkle updates](#sparkle-updates) | Only if you ship your own fork | `SUFeedURL` and `SUPublicEDKey` |
 | [Hue and Govee smart lights](#smart-lights) | A Hue bridge, or a Govee API key | Entered in the app |
 | [NDI](#ndi) | The NDI runtime | See [DEVELOPMENT.md](DEVELOPMENT.md#ndi-runtime) |
@@ -29,8 +29,8 @@ Relay signs in with OAuth (PKCE), so no client secret is needed.
 1. Sign in to the [Planning Center developer portal](https://api.planningcenteronline.com/oauth/applications) and create a **new OAuth application**.
 2. Set the **Redirect URI** to exactly: `app.relay.pco://oauth/callback`
 3. Copy the application's **Client ID** (the Client Secret is not used).
-4. Open **Settings → Integrations**, paste the Client ID, and click **Save**. (Building from source? You can set `PCO_OAUTH_CLIENT_ID = your_client_id` in `Config/Local.xcconfig` and rebuild instead.)
-5. Open **Settings → External Connections → Planning Center** and choose **Connect…**.
+4. Open **Settings → Planning Center** and paste the Client ID under **App Registration**. It saves when you press Return or leave the field. (Building from source? You can set `PCO_OAUTH_CLIENT_ID = your_client_id` in `Config/Local.xcconfig` and rebuild instead.)
+5. On the same page, choose **Connect…**.
 
 The scopes requested are `services` and `people`. Your Planning Center account needs access to those products. The access token is stored in your macOS Keychain, not in the repository.
 
@@ -40,7 +40,7 @@ If you skip this, **Connect…** shows: "Planning Center sign-in is not configur
 
 ## YouTube Stream Monitor
 
-This module is a Preview feature. Turn on **Settings → Preview** and restart Relay.
+This module is a Preview feature. Turn on **Settings → Preview Features** and restart Relay.
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the **YouTube Data API v3**.
 2. Configure the OAuth consent screen. While the app is in "Testing" status, add your own Google account as a test user.
@@ -54,7 +54,7 @@ This module is a Preview feature. Turn on **Settings → Preview** and restart R
    ```
 
    The default redirect is `app.relay.youtube:/oauth2redirect`, and that scheme is declared in `Relay-Info.plist`. If you register a different redirect, its URL scheme must also be added to the app's URL Types.
-5. Rebuild, then open **Settings → External Connections → Live Stream** and choose **Connect YouTube…**.
+5. Rebuild, then open **Settings → Live Stream** and choose **Connect YouTube…**.
 
 iOS uses the matching `YOUTUBE_OAUTH_CLIENT_ID_IOS`, `YOUTUBE_OAUTH_REDIRECT_URI_IOS`, and `YOUTUBE_OAUTH_CALLBACK_SCHEME` keys. Relay Mobile is experimental: it builds for the iOS Simulator but hasn't been tested on devices.
 
@@ -71,7 +71,7 @@ An update installs only if it is signed with the private key matching `SUPublicE
 ## Smart lights
 
 - **Philips Hue:** no key to obtain ahead of time. In Relay, press the link button on your Hue bridge, then pair. Relay talks to the bridge over your local network.
-- **Govee:** create an API key in the Govee Developer settings, then enter it in Relay's Settings → External Connections → Smart Lights. It is stored in your Keychain.
+- **Govee:** create an API key in the Govee Developer settings, then enter it in Relay's Settings → Smart Lights. It is stored in your Keychain.
 
 ## NDI
 

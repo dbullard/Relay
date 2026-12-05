@@ -57,7 +57,7 @@ Automation View is the node-based editor where you connect triggers, actions, ut
 
 Two parts of the interface come up constantly in these docs, so it's worth knowing them before you start:
 
-- **Settings** (`Relay > Settings`, or `Cmd-,`) opens a window with a sidebar of icon-labeled sections — things like External Devices, External Control, and Access. Throughout these docs, a reference like "`Relay > Settings` → Sync & Mirror" means: open Settings, then click the section with that icon and label in the sidebar.
+- **Settings** (`Relay > Settings`, or `Cmd-,`) opens a window with a sidebar of icon-labeled sections — grouped into General, Connections, Network, and Advanced, with a search field at the top. Throughout these docs, a reference like "`Relay > Settings` → Sync & Mirror" means: open Settings, then click the section with that icon and label in the sidebar.
 - **The toolbar** at the top of the dashboard window has several icon-only buttons for quick actions — Tab Settings, Rosters, and switching between Canvas View and Automation View among them. Docs call these out by icon and label rather than a menu path, since there isn't one — they only exist as toolbar buttons.
 
 ## Dashboard files

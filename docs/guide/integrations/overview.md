@@ -4,7 +4,7 @@ Connect Relay to the software and hardware your team already uses.
 
 Relay connects to the software and hardware around your production so operators can see everything in one place and act without constant app switching.
 
-Software connections are configured under `Relay > Settings` → **External Connections**. Hardware devices are managed under `Relay > Settings` → **External Devices**.
+Software connections (Planning Center, ProPresenter, Live Stream, Smart Lights) each have their own page under **Connections** in the `Relay > Settings` sidebar. Hardware devices are managed under `Relay > Settings` → **External Devices**.
 
 ## Production software
 

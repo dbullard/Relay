@@ -7,7 +7,7 @@ Relay can receive and send MIDI on Mac.
 ## Enable MIDI receive
 
 1. Open `Relay > Settings`.
-2. Select **External Control**.
+2. Select **MIDI & OSC Input**.
 3. Switch to `MIDI`.
 4. Turn on `MIDI Input`.
 5. Choose all sources or a specific input.
@@ -21,7 +21,7 @@ Relay can receive and send MIDI on Mac.
 - Timecode display workflows — Relay includes a built-in MIDI timecode parser for the Timecode module and DAW Transport's timecode display mode.
 - DAW Transport module workflows.
 
-The `External Control` page also shows message counts and the last received MIDI event, which makes it much easier to verify routing before you build an automation.
+The `MIDI & OSC Input` page also shows message counts and the last received MIDI event, which makes it much easier to verify routing before you build an automation.
 
 ## Troubleshooting
 

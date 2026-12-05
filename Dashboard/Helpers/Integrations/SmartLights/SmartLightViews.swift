@@ -107,7 +107,7 @@ struct SmartLightNodeSettingsView: View {
                 }
 
             if enabledProfiles.isEmpty {
-                Text("Add a Smart Light profile in Settings > External Connections > Smart Lights before using this node.")
+                Text("Add a Smart Light profile in Settings > Smart Lights before using this node.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {

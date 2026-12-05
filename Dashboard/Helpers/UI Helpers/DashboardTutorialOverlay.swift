@@ -860,7 +860,7 @@ struct DashboardTutorialOverlay: View {
 
             case .settingsList:
                 VStack(alignment: .leading, spacing: 6) {
-                    DashboardSymbolLabel("External Connections", preferred: "link.badge.plus")
+                    DashboardSymbolLabel("Planning Center", preferred: "calendar")
                     DashboardSymbolLabel("External Devices", preferred: "externaldrive.connected.to.line.below")
                 }
                 .font(.caption)

@@ -10,7 +10,7 @@
 - `Config/`: safe defaults and an example for local service configuration.
 - `docs/guide/`: user documentation in plain Markdown. See [docs/guide/README.md](guide/README.md).
 
-Use the `Relay` scheme for everything. Debug and Release builds behave the same: the former Beta and Debug-only features are all behind **Settings → Preview**.
+Use the `Relay` scheme for everything. Debug and Release builds behave the same: the former Beta and Debug-only features are all behind **Settings → Preview Features**.
 
 ## Optional local service configuration
 

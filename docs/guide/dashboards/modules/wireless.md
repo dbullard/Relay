@@ -26,7 +26,7 @@ A detailed module for monitoring a single Shure wireless channel.
 
 ## Shure Overview `Preview`
 
-A centralized module for monitoring multiple Shure wireless devices at once. It needs Preview (**Settings → Preview**, then restart Relay).
+A centralized module for monitoring multiple Shure wireless devices at once. It needs Preview (**Settings → Preview Features**, then restart Relay).
 
 ### Setup
 1. Ensure your Shure receivers are connected to the same network and discovered in **External Devices**.

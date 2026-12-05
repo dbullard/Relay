@@ -29,7 +29,7 @@ struct OnboardingConnectionsStepView: View {
             }
         }
 
-        /// Mirrors `ExternalConnectionsSettingsView.visiblePages` so the onboarding
+        /// Mirrors `DashboardSettingsView.SettingsPage.visiblePages` so the onboarding
         /// wizard never surfaces a row that the main Settings flow would hide.
         static var visibleCases: [ConnectionKind] {
             allCases.filter { kind in

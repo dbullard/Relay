@@ -50,7 +50,7 @@ Check that Preview is on and that you restarted Relay after turning it on. Then 
 
 ### A Preview feature is missing entirely
 
-- Confirm **Enable preview features** is on under `Relay > Settings` → **Preview**, and restart Relay.
+- Confirm **Enable preview features** is on under `Relay > Settings` → **Preview Features**, and restart Relay.
 - Some device models only appear when the required hardware or integration is present.
 - The YouTube Live Stream Monitor needs Preview and your own OAuth client.
 

@@ -3,13 +3,13 @@
 Use smart light control as an automation destination to change colors, brightness, and scenes.
 
 > [!WARNING]
-> Smart Light Control carries a Preview badge and needs the Preview switch: it appears only after you turn on `Relay > Settings` → **Preview** and restart Relay. Test it before you rely on it in a live show.
+> Smart Light Control carries a Preview badge and needs the Preview switch: it appears only after you turn on `Relay > Settings` → **Preview Features** and restart Relay. Test it before you rely on it in a live show.
 
 Control your environment's lighting from an automation graph.
 
 ## Requirements
 
-- Preview features turned on (`Relay > Settings` → **Preview**, then restart Relay).
+- Preview features turned on (`Relay > Settings` → **Preview Features**, then restart Relay).
 - A supported smart light bridge on your network, or a Govee API key. See [Integrations that need your own credentials](../../INTEGRATIONS.md#smart-lights).
 
 ## Setup

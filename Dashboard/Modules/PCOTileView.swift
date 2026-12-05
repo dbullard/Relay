@@ -1948,7 +1948,7 @@ struct PCOTileView: View {
 
             if showsSignInAction, reason == Self.signInExpiredReason {
                 Button {
-                    // Planning Center sign-in lives on Settings' External Connections page.
+                    // Planning Center sign-in lives on Settings' Planning Center page.
                     NotificationCenter.default.post(
                         name: .openSettingsRequested,
                         object: nil,
