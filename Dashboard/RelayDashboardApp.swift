@@ -105,6 +105,14 @@ struct RelayDashboardApp: App {
     @State private var settingsOpenedFromLaunch: Bool = false
     #if canImport(Sparkle)
     private static var hasStartedUpdater = false
+
+    /// Whether this process should start Sparkle. Unit tests run inside a copy of Relay
+    /// that uses the real `app.relay.Relay` settings, so a started updater ran its daily
+    /// scheduled check in the middle of test runs: it fetched the appcast and rewrote
+    /// `SULastCheckTime` in the owner's settings.
+    static func shouldStartUpdater(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        !FileSharedValueStorage.isTestHost(environment: environment)
+    }
     #endif
     @AppStorage("relay_startup_file_bookmark") private var startupFileBookmarkData: Data = Data()
     @AppStorage("relay_startup_file_name") private var startupFileName: String = ""
@@ -156,7 +164,7 @@ struct RelayDashboardApp: App {
         ))
         .onAppear {
                 #if canImport(Sparkle)
-                if !Self.hasStartedUpdater {
+                if !Self.hasStartedUpdater, Self.shouldStartUpdater() {
                     Self.hasStartedUpdater = true
                     updaterController.startUpdater()
                 }
