@@ -97,9 +97,29 @@ final class ShureWirelessTelemetryTests: XCTestCase {
         XCTAssertFalse(ShureULXDProtocol.isULXD(networkModel: .p10t, modelIdentifier: nil))
     }
 
-    func testULXDQueriesOnlyKeysItsReferenceDocuments() {
-        let rf = ShureULXDProtocol.rfKeys(isULXD: true)
-        let battery = ShureULXDProtocol.batteryKeys(isULXD: true)
+    func testQLXDIsRecognisedFromNetworkModelOrModelIdentifier() {
+        XCTAssertTrue(ShureULXDProtocol.isQLXD(networkModel: .qlxd4, modelIdentifier: nil))
+        XCTAssertTrue(ShureULXDProtocol.isQLXD(networkModel: nil, modelIdentifier: "qlxd4"))
+        XCTAssertFalse(ShureULXDProtocol.isQLXD(networkModel: .ulxd4, modelIdentifier: "ULXD4"))
+        XCTAssertFalse(ShureULXDProtocol.isQLXD(networkModel: .ad4q, modelIdentifier: "AD4Q"))
+    }
+
+    func testULXDAndQLXDShareTheULXDKeySetAndNothingElseDoes() {
+        for model: ShureNetworkModel in [.ulxd4, .ulxd4d, .ulxd4q, .qlxd4] {
+            XCTAssertTrue(ShureULXDProtocol.usesULXDKeys(networkModel: model, modelIdentifier: nil), model.rawValue)
+        }
+        XCTAssertTrue(ShureULXDProtocol.usesULXDKeys(networkModel: nil, modelIdentifier: "QLXD4"))
+        XCTAssertTrue(ShureULXDProtocol.usesULXDKeys(networkModel: nil, modelIdentifier: "ULXD4Q"))
+        XCTAssertFalse(ShureULXDProtocol.usesULXDKeys(networkModel: .slxd4d, modelIdentifier: "SLXD4D"))
+        XCTAssertFalse(ShureULXDProtocol.usesULXDKeys(networkModel: .ad4q, modelIdentifier: "AD4Q"))
+        XCTAssertFalse(ShureULXDProtocol.usesULXDKeys(networkModel: .p10t, modelIdentifier: nil))
+    }
+
+    func testULXDKeySetHasOnlyKeysRealReceiversAnswer() {
+        // Checked against real ULXD4/ULXD4Q (firmware 2.8.6, 2.9.0) and QLXD4 (2.7.1):
+        // RF_TX_LVL, RSSI_LED_BITMAP and BATT_MINS all came back REP ERR.
+        let rf = ShureULXDProtocol.rfKeys(usesULXDKeys: true)
+        let battery = ShureULXDProtocol.batteryKeys(usesULXDKeys: true)
         XCTAssertFalse(rf.contains("RSSI_LED_BITMAP"))
         XCTAssertFalse(rf.contains("RF_TX_LVL"))
         XCTAssertFalse(battery.contains("BATT_MINS"))
@@ -110,13 +130,13 @@ final class ShureWirelessTelemetryTests: XCTestCase {
     }
 
     func testOtherNonAxientFamiliesKeepTheirQueries() {
-        // QLX-D and PSM aren't checked against a reference yet, so they're unchanged.
+        // PSM isn't checked against real hardware or a reference yet, so it's unchanged.
         XCTAssertEqual(
-            ShureULXDProtocol.rfKeys(isULXD: false),
+            ShureULXDProtocol.rfKeys(usesULXDKeys: false),
             ["RF_TX_LVL", "RX_RF_LVL", "RF_ANTENNA", "RSSI_LED_BITMAP"]
         )
         XCTAssertEqual(
-            ShureULXDProtocol.batteryKeys(isULXD: false),
+            ShureULXDProtocol.batteryKeys(usesULXDKeys: false),
             ["BATT_CHARGE", "BATT_BARS", "BATT_MINS", "BATT_RUN_TIME"]
         )
     }

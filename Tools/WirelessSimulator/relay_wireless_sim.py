@@ -156,6 +156,8 @@ class ShureReceiver:
     def value_lines(self, ch_index, key, arg=None):
         """REP lines (without brackets) for one key, or None if the model lacks it."""
         if ch_index == 0:
+            if key == "MODEL" and self.model == "QLXD4":
+                return None  # real QLXD4s (firmware 2.7.1) answer GET MODEL with REP ERR
             return {
                 "MODEL": [f"REP 0 MODEL {self.braced(self.model)}"],
                 "DEVICE_ID": [f"REP 0 DEVICE_ID {self.braced(self.device_name)}"],
@@ -233,7 +235,7 @@ class ShureReceiver:
 
     def all_keys(self, ch_index):
         if ch_index == 0:
-            return ["MODEL", "DEVICE_ID", "FW_VER"]
+            return ["DEVICE_ID", "FW_VER"] if self.model == "QLXD4" else ["MODEL", "DEVICE_ID", "FW_VER"]
         keys = ["CHAN_NAME", "FREQUENCY", "AUDIO_GAIN", "AUDIO_MUTE", "METER_RATE"]
         if self.family == "ulxd":
             keys += ["BATT_CHARGE", "BATT_BARS", "BATT_RUN_TIME", "BATT_TYPE", "RX_RF_LVL",
