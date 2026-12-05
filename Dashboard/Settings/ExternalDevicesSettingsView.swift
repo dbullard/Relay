@@ -45,6 +45,8 @@ struct ExternalDevicesSettingsView: View {
     /// (or dismissing without Save) restores this copy.
     @State private var editorSnapshot: ExternalDeviceConfig?
     @State private var showsDiscoverySheet: Bool = false
+    /// Set by the scan sheet's "Add by IP" button; the editor opens once the sheet is gone.
+    @State private var addsDeviceAfterScanSheet: Bool = false
     @State private var isRefreshingShureAfterScan: Bool = false
     /// A refresh running without the progress sheet (after adding devices from a scan).
     @State private var isRefreshingShureInBackground: Bool = false
@@ -338,7 +340,11 @@ struct ExternalDevicesSettingsView: View {
         #endif
 
         let withSheet = base
-            .sheet(isPresented: $showsDiscoverySheet) {
+            .sheet(isPresented: $showsDiscoverySheet, onDismiss: {
+                guard addsDeviceAfterScanSheet else { return }
+                addsDeviceAfterScanSheet = false
+                addNewDevice(proxy: nil)
+            }) {
                 discoverySheet
             }
             .sheet(isPresented: $isRefreshingShureAfterScan) {
@@ -701,6 +707,16 @@ struct ExternalDevicesSettingsView: View {
         }
     }
 
+    /// Devices the scan has no way to find, limited to the kinds this build can add.
+    private var scanCannotFindNote: String {
+        let models = Set(AudioConsoleModel.selectionCases)
+        var consoles = ["DiGiCo"]
+        if models.contains(.avidVenueS6L) { consoles.append("Avid S6L") }
+        if RelayBuildConfig.isVistaIntegrationEnabled { consoles.append("Vista") }
+        let list = ListFormatter.localizedString(byJoining: consoles)
+        return "The scan can't find \(list) consoles, or Shure ANX4, ADTD and ADTQ. Add these by IP."
+    }
+
     private var discoverySheet: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
@@ -746,9 +762,20 @@ struct ExternalDevicesSettingsView: View {
                         .foregroundStyle(.orange)
                 }
 
-                Text("Shure ANX4 / ADTD / ADTQ devices do not respond to network discovery and must be added manually by IP.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(scanCannotFindNote)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Add by IP…") {
+                        selectedDiscoveryKeys.removeAll()
+                        discoveryService.stopScan()
+                        addsDeviceAfterScanSheet = true
+                        showsDiscoverySheet = false
+                    }
+                    .controlSize(.small)
+                }
 
                 if discoveryService.statusText.contains("Local Network permission") {
 #if os(macOS)

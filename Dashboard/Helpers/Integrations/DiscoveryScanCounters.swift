@@ -26,3 +26,25 @@ final class DiscoveryScanCounters {
         queue.sync { values.removeAll() }
     }
 }
+
+/// Runs a probe's completion exactly once. A TCP probe can end several ways that each want
+/// to finish it (reply, error, timeout, and the `.cancelled` that follows cleaning up the
+/// connection); each finish frees a slot in the sweep's concurrency semaphore, so calling it
+/// twice would let more probes run at once than the sweep allows.
+nonisolated final class ProbeCompletionGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var hasFired = false
+    private let action: () -> Void
+
+    init(action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    func fire() {
+        lock.lock()
+        let shouldRun = !hasFired
+        hasFired = true
+        lock.unlock()
+        if shouldRun { action() }
+    }
+}

@@ -32,25 +32,28 @@ struct QuDiscoveredConsole: Identifiable, Hashable {
 final class QuDiscoveryService: ObservableObject {
     @Published private(set) var devices: [QuDiscoveredConsole] = []
     @Published private(set) var isRunning: Bool = false
-    @Published private(set) var didActivity: Bool = false
+    /// True while the subnet sweep has probes outstanding; goes false once every target
+    /// has answered, refused or timed out.
+    @Published private(set) var isSweeping: Bool = false
     var debugLoggingEnabled: Bool = false
     var preferredTargetIP: String? = nil
 
     private let port: UInt16 = 51325
     private let queue = DispatchQueue(label: "QuDiscovery.queue", qos: .utility, attributes: .concurrent)
     private let stateQueue = DispatchQueue(label: "QuDiscovery.state")
-    private let maxConcurrentProbes = 8
+    private let maxConcurrentProbes = 64
     private let probeTimeout: TimeInterval = 2.0
     private let responseTimeout: TimeInterval = 5.0
     private let probeThrottle: TimeInterval = 0.005
     private let diagnosticsMinInterval: TimeInterval = 60
-    private let progressHeartbeatInterval: TimeInterval = 1.0
 
     private var devicesByIP: [String: QuDiscoveredConsole] = [:]
     private var activeConnections: [String: NWConnection] = [:]
     private var timeoutWorkItems: [String: DispatchWorkItem] = [:]
     private var isCancelled: Bool = false
-    private var progressHeartbeatWorkItem: DispatchWorkItem?
+    /// Bumped by each startScan so a sweep still winding down from an earlier scan stops
+    /// scheduling probes.
+    private var sweepGeneration = 0
     private var outstandingProbeCount: Int = 0
     private var didScheduleAllTargets: Bool = false
     /// Diagnostic counters are incremented from `NWConnection` callbacks that can run
@@ -92,11 +95,13 @@ final class QuDiscoveryService: ObservableObject {
             didScheduleAllTargets = false
         }
 
+        isSweeping = true
         log("Started scan on TCP \(port)")
-        startProgressHeartbeat()
 
+        sweepGeneration += 1
+        let generation = sweepGeneration
         queue.async { [weak self] in
-            self?.probeSubnets()
+            self?.probeSubnets(generation: generation)
         }
     }
 
@@ -108,18 +113,15 @@ final class QuDiscoveryService: ObservableObject {
         #endif
     }
 
-    private func markActivity() {
+    private func markSweepFinished() {
         DispatchQueue.main.async { [weak self] in
-            self?.didActivity = true
-            self?.didActivity = false
+            self?.isSweeping = false
         }
     }
 
     func stopScan() {
         isCancelled = true
         log("Stopping scan")
-        progressHeartbeatWorkItem?.cancel()
-        progressHeartbeatWorkItem = nil
 
         let workItems = stateQueue.sync { timeoutWorkItems }
         for (_, workItem) in workItems {
@@ -134,6 +136,7 @@ final class QuDiscoveryService: ObservableObject {
         stateQueue.sync { activeConnections.removeAll() }
 
         isRunning = false
+        isSweeping = false
         let probes = counters.value("probeAttempt")
         let connected = counters.value("connectedHost")
         let identified = counters.value("identifiedHost")
@@ -149,11 +152,12 @@ final class QuDiscoveryService: ObservableObject {
         }
     }
 
-    private func probeSubnets() {
+    private func probeSubnets(generation: Int) {
         let targets = candidateIPv4Targets()
         if targets.isEmpty {
             log("No private subnet targets found")
             logDiagnosticError("No private subnet targets found for discovery", keySuffix: "no_targets")
+            markSweepFinished()
             return
         }
         log("Probing \(targets.count) targets")
@@ -168,7 +172,7 @@ final class QuDiscoveryService: ObservableObject {
         let semaphore = DispatchSemaphore(value: maxConcurrentProbes)
 
         for (index, ip) in targets.enumerated() {
-            if isCancelled { break }
+            if isCancelled || generation != sweepGeneration { break }
             semaphore.wait()
             stateQueue.sync {
                 outstandingProbeCount += 1
@@ -220,7 +224,6 @@ final class QuDiscoveryService: ObservableObject {
             activeConnections[ip] = connection
         }
         log("Probing \(ip):\(self.port)")
-        markActivity()
 
         let timeoutWorkItem = DispatchWorkItem { [weak self, weak connection] in
             connection?.cancel()
@@ -229,7 +232,6 @@ final class QuDiscoveryService: ObservableObject {
                 self?.timeoutWorkItems.removeValue(forKey: ip)
             }
             self?.counters.increment("timeout")
-            self?.markActivity()
             self?.logProbeFailureIfNeeded("Discovery timed out for \(ip):\(self?.port ?? 0)", keySuffix: "timeout_\(ip)")
             finish()
         }
@@ -246,9 +248,8 @@ final class QuDiscoveryService: ObservableObject {
                 // and .ready never follows a cancel.
                 guard let self else { return }
                 self.counters.increment("connectedHost")
-                self.markActivity()
                 self.log("Connected \(ip):\(self.port)")
-                self.rescheduleTimeout(for: ip, seconds: self.responseTimeout, completion: completion)
+                self.rescheduleTimeout(for: ip, seconds: self.responseTimeout, completion: finish)
                 let request = self.buildIdentityRequest()
                 self.log("Sending Qu identity request to \(ip)")
                 connection.send(content: request, completion: .contentProcessed({ _ in }))
@@ -261,16 +262,24 @@ final class QuDiscoveryService: ObservableObject {
                 // reference is released ("Semaphore object deallocated while in use").
                 if let self {
                     self.counters.increment("connectFailure")
-                    self.markActivity()
                     self.log("Failed \(ip):\(self.port) error=\(error)")
                     self.logProbeFailureIfNeeded("Connection failed to \(ip):\(self.port) — \(error.localizedDescription)", keySuffix: "connect_failed_\(ip)")
+                    self.cleanupConnection(for: ip)
+                }
+                finish()
+            case .waiting(let error):
+                // A host that refuses the port (or can't be reached) parks the connection
+                // in .waiting, where it would retry until the timeout; give up now.
+                if let self {
+                    self.counters.increment("connectFailure")
+                    self.log("Refused \(ip):\(self.port) error=\(error)")
+                    self.logProbeFailureIfNeeded("Connection refused by \(ip):\(self.port) — \(error.localizedDescription)", keySuffix: "connect_failed_\(ip)")
                     self.cleanupConnection(for: ip)
                 }
                 finish()
             case .cancelled:
                 // Same reasoning as .failed above — must fire unconditionally.
                 if let self {
-                    self.markActivity()
                     self.cleanupConnection(for: ip)
                 }
                 finish()
@@ -298,10 +307,8 @@ final class QuDiscoveryService: ObservableObject {
                         self.log("RX preview from \(ip): \(self.hexPreview(buffer))")
                         didLogPreview = true
                     }
-                    self.markActivity()
                     if let discovered = self.parseIdentity(from: buffer, ipAddress: ip) {
                         self.counters.increment("identifiedHost")
-                        self.markActivity()
                         self.log("Identified \(ip) as \(discovered.name)")
                         Task { @MainActor [weak self] in
                             self?.addDiscovered(discovered)
@@ -315,7 +322,6 @@ final class QuDiscoveryService: ObservableObject {
                 if let error {
                     if let fallback = self.parseFallbackIdentity(from: buffer, ipAddress: ip, receivedAnyData: receivedAnyData) {
                         self.counters.increment("fallbackIdentification")
-                        self.markActivity()
                         self.log("Fallback-identified \(ip) as \(fallback.name)")
                         Task { @MainActor [weak self] in
                             self?.addDiscovered(fallback)
@@ -387,28 +393,12 @@ final class QuDiscoveryService: ObservableObject {
         }
     }
 
-    private func startProgressHeartbeat() {
-        progressHeartbeatWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self, self.isRunning else { return }
-            let shouldContinue = self.stateQueue.sync {
-                !(self.didScheduleAllTargets && self.outstandingProbeCount == 0)
-            }
-            guard shouldContinue else { return }
-            self.markActivity()
-            self.startProgressHeartbeat()
-        }
-        progressHeartbeatWorkItem = workItem
-        queue.asyncAfter(deadline: .now() + progressHeartbeatInterval, execute: workItem)
-    }
-
     private func checkForScanCompletion() {
         let isComplete = stateQueue.sync {
             didScheduleAllTargets && outstandingProbeCount == 0
         }
         guard isComplete else { return }
-        progressHeartbeatWorkItem?.cancel()
-        progressHeartbeatWorkItem = nil
+        markSweepFinished()
         let probes = counters.value("probeAttempt")
         let connected = counters.value("connectedHost")
         let identified = counters.value("identifiedHost")
@@ -506,12 +496,6 @@ final class QuDiscoveryService: ObservableObject {
         return messages
     }
 
-    private struct IPv4Subnet: Hashable {
-        let network: UInt32
-        let netmask: UInt32
-        let address: UInt32
-    }
-
     private func candidateIPv4Targets() -> [String] {
         if let override = preferredTargetIP?.trimmingCharacters(in: .whitespacesAndNewlines),
            !override.isEmpty {
@@ -519,186 +503,13 @@ final class QuDiscoveryService: ObservableObject {
             return [override]
         }
 
-        guard let currentIP = currentIPv4(preferWiFi: true),
-              let subnet = localSubnetAroundCurrentIP(currentIP) else {
+        guard let subnet = LocalSubnets.primary() else {
             log("No current IPv4 subnet available")
             return []
         }
 
-        let targets = candidateHosts(for: subnet).map { ipv4String(from: $0) }
-        log("target count=\(targets.count) current_ip=\(currentIP) strategy=current_interface_/24")
+        let targets = subnet.sweepHosts().map(LocalSubnets.string(from:))
+        log("target count=\(targets.count) interface=\(subnet.interfaceName) address=\(LocalSubnets.string(from: subnet.address)) netmask=\(LocalSubnets.string(from: subnet.netmask))")
         return targets
-    }
-
-    private func candidateIPv4Subnets() -> [IPv4Subnet] {
-        #if canImport(Darwin)
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
-        defer { freeifaddrs(ifaddr) }
-
-        var subnets = Set<IPv4Subnet>()
-        var ptr = first
-        while true {
-            let flags = Int32(ptr.pointee.ifa_flags)
-            if (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
-               let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
-               let mask = ptr.pointee.ifa_netmask, mask.pointee.sa_family == sa_family_t(AF_INET) {
-                let addrIn = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-                let maskIn = mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-
-                let ip = UInt32(bigEndian: addrIn.sin_addr.s_addr)
-                let netmask = UInt32(bigEndian: maskIn.sin_addr.s_addr)
-                if netmask != 0, netmask != UInt32.max, isPrivateIPv4(ip) {
-                    let network = ip & netmask
-                    subnets.insert(IPv4Subnet(network: network, netmask: netmask, address: ip))
-                }
-            }
-
-            guard let next = ptr.pointee.ifa_next else { break }
-            ptr = next
-        }
-
-        return Array(subnets)
-        #else
-        return []
-        #endif
-    }
-
-    private func localSubnetAroundCurrentIP(_ ipString: String) -> IPv4Subnet? {
-        let parts = ipString.split(separator: ".")
-        guard parts.count == 4,
-              let a = UInt32(parts[0]),
-              let b = UInt32(parts[1]),
-              let c = UInt32(parts[2]),
-              let d = UInt32(parts[3]) else { return nil }
-        let ip = (a << 24) | (b << 16) | (c << 8) | d
-        let netmask: UInt32 = 0xFFFFFF00
-        let network = ip & netmask
-        return IPv4Subnet(network: network, netmask: netmask, address: ip)
-    }
-
-    private func currentIPv4(preferWiFi: Bool) -> String? {
-        #if canImport(Darwin)
-        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else { return nil }
-        defer { freeifaddrs(ifaddrPtr) }
-
-        var wifiCandidate: String?
-        var firstPrivate: String?
-
-        var ptr = first
-        while true {
-            let ifa = ptr.pointee
-            guard let addr = ifa.ifa_addr, Int32(addr.pointee.sa_family) == AF_INET else {
-                if let next = ifa.ifa_next { ptr = next } else { break }
-                continue
-            }
-
-            guard let cName = ifa.ifa_name else {
-                if let next = ifa.ifa_next { ptr = next } else { break }
-                continue
-            }
-            let name = String(cString: cName)
-
-            var addrIn = unsafeBitCast(addr.pointee, to: sockaddr_in.self)
-            var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-            let addrPtr = withUnsafePointer(to: &addrIn.sin_addr) {
-                $0.withMemoryRebound(to: in_addr.self, capacity: 1) { $0 }
-            }
-            inet_ntop(AF_INET, addrPtr, &buf, socklen_t(INET_ADDRSTRLEN))
-            let ip = String(cString: buf)
-
-            if isPrivateIPv4String(ip) {
-                if preferWiFi, (name == "en0" || name == "en1" || name == "en8") {
-                    wifiCandidate = ip
-                }
-                if firstPrivate == nil {
-                    firstPrivate = ip
-                }
-            }
-
-            if let next = ifa.ifa_next { ptr = next } else { break }
-        }
-
-        return wifiCandidate ?? firstPrivate
-        #else
-        return nil
-        #endif
-    }
-
-    private func candidateHosts(for subnet: IPv4Subnet) -> [UInt32] {
-        let hostCount = hostCountFor(subnet: subnet)
-        let maxHosts = 254
-
-        if hostCount <= 0 { return [] }
-
-        let (start, end): (UInt32, UInt32)
-
-        if hostCount <= maxHosts {
-            start = subnet.network + 1
-            end = subnet.network + UInt32(hostCount)
-        } else {
-            // For /23 and larger networks, scan only the /24 that contains the local interface first.
-            let base = subnet.address & 0xFFFFFF00
-            start = base + 1
-            end = base + 254
-        }
-
-        if end < start { return [] }
-
-        return (start...end).map { $0 }
-    }
-
-    private func hostCountFor(subnet: IPv4Subnet) -> Int {
-        let broadcast = subnet.network | ~subnet.netmask
-        if broadcast <= subnet.network { return 0 }
-        let count = broadcast - subnet.network - 1
-        return Int(count)
-    }
-
-    private func ipv4String(from value: UInt32) -> String {
-        var addr = in_addr(s_addr: value.bigEndian)
-        var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-        _ = inet_ntop(AF_INET, &addr, &buffer, socklen_t(INET_ADDRSTRLEN))
-        return String(cString: buffer)
-    }
-
-    private func isPrivateIPv4(_ value: UInt32) -> Bool {
-        if (value & 0xFF000000) == 0x0A000000 { return true }
-        if (value & 0xFFF00000) == 0xAC100000 { return true }
-        if (value & 0xFFFF0000) == 0xC0A80000 { return true }
-        if (value & 0xFFFF0000) == 0xA9FE0000 { return true } // 169.254.0.0/16 link-local
-        return false
-    }
-
-    private func isPrivateIPv4String(_ ip: String) -> Bool {
-        if ip.hasPrefix("10.") { return true }
-        if ip.hasPrefix("172.") {
-            let comps = ip.split(separator: ".")
-            if comps.count >= 2, let second = Int(comps[1]), (16...31).contains(second) {
-                return true
-            }
-        }
-        if ip.hasPrefix("192.168.") { return true }
-        if ip.hasPrefix("169.254.") { return true }
-        return false
-    }
-}
-
-private final class ProbeCompletionGate {
-    private let lock = NSLock()
-    private var hasFired = false
-    private let action: () -> Void
-
-    init(action: @escaping () -> Void) {
-        self.action = action
-    }
-
-    func fire() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !hasFired else { return }
-        hasFired = true
-        action()
     }
 }

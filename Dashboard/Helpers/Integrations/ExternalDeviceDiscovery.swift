@@ -331,10 +331,13 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     private var x32M32ActivityCancellable: AnyCancellable?
     private let dLiveService = DLiveDiscoveryService()
     private var dLiveCancellable: AnyCancellable?
-    private var dLiveActivityCancellable: AnyCancellable?
+    private var dLiveSweepCancellable: AnyCancellable?
     private let quService = QuDiscoveryService()
     private var quCancellable: AnyCancellable?
-    private var quActivityCancellable: AnyCancellable?
+    private var quSweepCancellable: AnyCancellable?
+    private let yamahaService = YamahaDiscoveryService()
+    private var yamahaCancellable: AnyCancellable?
+    private var yamahaSweepCancellable: AnyCancellable?
     private let wingService = WingDiscoveryService()
     private var wingCancellable: AnyCancellable?
     private var wingActivityCancellable: AnyCancellable?
@@ -343,8 +346,10 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     private var scanIdleTimeoutWorkItem: DispatchWorkItem?
     /// Ends the scan once nothing new has turned up for this long. Shure units advertise
     /// about every 4 s, so all of them appear well inside it; repeat adverts from devices
-    /// already listed don't extend it. The console sweeps report progress while they run.
+    /// already listed don't extend it. The Qu, dLive and Yamaha TCP sweeps don't extend it either:
+    /// if it runs out while one is still probing, the scan ends when that sweep finishes.
     private let scanIdleTimeoutSeconds: TimeInterval = 15
+    private var idleTimeoutElapsedDuringSweep = false
     private var scanStartedAt: Date?
 
     private func recordShureDiscoveryTrace(_ message: String, model: String? = nil) {
@@ -410,20 +415,32 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                     self?.handleDLiveDevices(devices)
                 }
         }
-        if quActivityCancellable == nil {
-            quActivityCancellable = quService.$didActivity
+        if quSweepCancellable == nil {
+            quSweepCancellable = quService.$isSweeping
                 .receive(on: DispatchQueue.main)
-                .sink { [weak self] didActivity in
-                    guard didActivity else { return }
-                    self?.scheduleIdleTimeout()
+                .sink { [weak self] _ in
+                    self?.consoleSweepChanged()
                 }
         }
-        if dLiveActivityCancellable == nil {
-            dLiveActivityCancellable = dLiveService.$didActivity
+        if dLiveSweepCancellable == nil {
+            dLiveSweepCancellable = dLiveService.$isSweeping
                 .receive(on: DispatchQueue.main)
-                .sink { [weak self] didActivity in
-                    guard didActivity else { return }
-                    self?.scheduleIdleTimeout()
+                .sink { [weak self] _ in
+                    self?.consoleSweepChanged()
+                }
+        }
+        if yamahaCancellable == nil {
+            yamahaCancellable = yamahaService.$devices
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] devices in
+                    self?.handleYamahaDevices(devices)
+                }
+        }
+        if yamahaSweepCancellable == nil {
+            yamahaSweepCancellable = yamahaService.$isSweeping
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    self?.consoleSweepChanged()
                 }
         }
         if wingCancellable == nil {
@@ -446,6 +463,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         x32M32Service.debugLoggingEnabled = debugLoggingEnabled
         dLiveService.debugLoggingEnabled = debugLoggingEnabled
         quService.debugLoggingEnabled = debugLoggingEnabled
+        yamahaService.debugLoggingEnabled = debugLoggingEnabled
         wingService.debugLoggingEnabled = debugLoggingEnabled
         #endif
         quService.preferredTargetIP = nil
@@ -458,6 +476,9 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         x32M32Service.startScan()
         dLiveService.startScan()
         quService.startScan()
+        if Self.isYamahaScanEnabled {
+            yamahaService.startScan()
+        }
         wingService.startScan()
 
         recordShureDiscoveryTrace("scan_start source=slp")
@@ -518,6 +539,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     func stopScan() {
         scanIdleTimeoutWorkItem?.cancel()
         scanIdleTimeoutWorkItem = nil
+        idleTimeoutElapsedDuringSweep = false
 
         for browser in browsers {
             browser.cancel()
@@ -535,6 +557,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         x32M32Service.stopScan()
         dLiveService.stopScan()
         quService.stopScan()
+        yamahaService.stopScan()
         wingService.stopScan()
         isScanning = false
         statusText = results.isEmpty ? "No devices discovered" : "Scan complete"
@@ -822,6 +845,38 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                 port: device.port,
                 consoleModelIdentifier: device.consoleModelIdentifier,
                 consoleSubmodelIdentifier: device.consoleSubmodelIdentifier
+            )
+        }
+    }
+
+    /// Yamaha consoles are only looked for when this build can add one.
+    static var isYamahaScanEnabled: Bool {
+        !Set(AudioConsoleModel.selectionCases).isDisjoint(with: [.yamahaDm7, .yamahaRivage, .yamahaClQl])
+    }
+
+    static func consoleModel(for family: YamahaScanIdentity.Family) -> AudioConsoleModel {
+        switch family {
+        case .dm7: return .yamahaDm7
+        case .rivage: return .yamahaRivage
+        case .clql: return .yamahaClQl
+        }
+    }
+
+    private func handleYamahaDevices(_ devices: [YamahaDiscoveredConsole]) {
+        #if DEBUG
+        if debugLoggingEnabled, !devices.isEmpty {
+            print("[ExternalDeviceDiscovery] Yamaha devices count=\(devices.count)")
+        }
+        #endif
+        for device in devices {
+            let model = Self.consoleModel(for: device.identity.family)
+            addDLiveResult(
+                name: device.identity.displayName,
+                model: "Yamaha \(device.identity.productName)",
+                ipAddress: device.ipAddress,
+                port: device.identity.port,
+                consoleModelIdentifier: model.rawValue,
+                consoleSubmodelIdentifier: nil
             )
         }
     }
@@ -1197,11 +1252,31 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
 
     private func scheduleIdleTimeout() {
         scanIdleTimeoutWorkItem?.cancel()
+        idleTimeoutElapsedDuringSweep = false
         let workItem = DispatchWorkItem { [weak self] in
-            self?.stopScan()
+            self?.idleTimeoutElapsed()
         }
         scanIdleTimeoutWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + scanIdleTimeoutSeconds, execute: workItem)
+    }
+
+    private var isConsoleSweepRunning: Bool {
+        quService.isSweeping || dLiveService.isSweeping || yamahaService.isSweeping
+    }
+
+    private func idleTimeoutElapsed() {
+        guard isScanning else { return }
+        if isConsoleSweepRunning {
+            // Nothing new for the whole idle period; stop once the sweep has covered every host.
+            idleTimeoutElapsedDuringSweep = true
+            return
+        }
+        stopScan()
+    }
+
+    private func consoleSweepChanged() {
+        guard isScanning, !isConsoleSweepRunning, idleTimeoutElapsedDuringSweep else { return }
+        stopScan()
     }
 
     private static func displayHost(from host: String) -> String {
@@ -1242,6 +1317,180 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     }
 }
 
+/// Tells Allen & Heath consoles apart from their replies on the MIDI-over-TCP port (51325).
+///
+/// dLive and Avantis share one SysEx header and channel-name request; they differ in input
+/// count (dLive 128, Avantis 96), so asking for Input 97's name answers only on a dLive.
+/// SQ ignores that SysEx and is read with an NRPN "get" instead (SQ MIDI Protocol, 3.7).
+nonisolated enum AllenHeathScanIdentity {
+    enum Console: Equatable {
+        /// `reportedName` is the name the console gave for Input 97, when it gave one.
+        case dLive(reportedName: String?)
+        case avantis
+        case sq
+    }
+
+    struct NameReply: Equatable {
+        let channelNote: UInt8
+        let name: String
+    }
+
+    static let controlPort: UInt16 = 51325
+    static let sysExHeader: [UInt8] = [0xF0, 0x00, 0x00, 0x1A, 0x50, 0x10, 0x01, 0x00]
+    static let input97Note: UInt8 = 0x60
+    static let input1Note: UInt8 = 0x00
+
+    /// Name requests for Input 97 on every possible base MIDI channel (0–11), then the same
+    /// for Input 1. The Input 97 requests go first, so a dLive answers them first.
+    static func dLiveFamilyProbe() -> Data {
+        var bytes: [UInt8] = []
+        for note in [input97Note, input1Note] {
+            for baseChannel: UInt8 in 0...11 {
+                bytes += sysExHeader + [baseChannel, 0x01, note, 0xF7]
+            }
+        }
+        return Data(bytes)
+    }
+
+    /// A read-only "get" of Input 1's mute on each of the 16 MIDI channels. The final `7F` is
+    /// what makes it a get; `00` in that place would toggle the mute.
+    static let sqGetProbe: Data = {
+        var bytes: [UInt8] = []
+        for channel: UInt8 in 0...15 {
+            let status = 0xB0 | channel
+            bytes += [status, 0x63, 0x00, status, 0x62, 0x00, status, 0x60, 0x7F]
+        }
+        return Data(bytes)
+    }()
+
+    /// Channel-name replies (`header, 0N, 02, CH, name…, F7`) found in `data`.
+    static func nameReplies(in data: Data) -> [NameReply] {
+        sysExMessages(in: data).compactMap { message in
+            guard message.count >= 12,
+                  message.starts(with: sysExHeader),
+                  (0x00...0x0B).contains(message[8]),
+                  message[9] == 0x02 else { return nil }
+            let nameBytes = message[11..<(message.count - 1)]
+            let name = String(bytes: nameBytes, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return NameReply(channelNote: message[10], name: name)
+        }
+    }
+
+    /// What the replies so far say the console is, or nil while that isn't settled.
+    /// - Parameters:
+    ///   - isControlPort: the reply came on 51325 (a dLive Surface answers on 51328 instead).
+    ///   - avantisGraceElapsed: an Input 1 reply has waited long enough for an Input 97 reply.
+    ///   - sqProbeSent: the SQ get went out, so an NRPN reply to it counts.
+    static func classify(_ data: Data, isControlPort: Bool, avantisGraceElapsed: Bool, sqProbeSent: Bool) -> Console? {
+        let replies = nameReplies(in: data)
+        if let input97 = replies.first(where: { $0.channelNote == input97Note }) {
+            return .dLive(reportedName: input97.name)
+        }
+        if replies.contains(where: { $0.channelNote == input1Note }) {
+            if !isControlPort { return .dLive(reportedName: nil) }
+            return avantisGraceElapsed ? .avantis : nil
+        }
+        if sqProbeSent, isControlPort, containsSQGetReply(data) {
+            return .sq
+        }
+        return nil
+    }
+
+    /// True when `data` holds an NRPN value for parameter 00/00 (Input 1 mute), the SQ's
+    /// answer to `sqGetProbe`. Handles running status and skips SysEx.
+    static func containsSQGetReply(_ data: Data) -> Bool {
+        var status: UInt8?
+        var dataBytes: [UInt8] = []
+        var inSysEx = false
+        var selected: [UInt8: (msb: UInt8, lsb: UInt8?)] = [:]
+
+        for byte in data {
+            if inSysEx {
+                if byte == 0xF7 { inSysEx = false }
+                continue
+            }
+            if byte >= 0xF8 { continue }               // real-time bytes can appear anywhere
+            if byte == 0xF0 {
+                inSysEx = true
+                status = nil
+                continue
+            }
+            if byte & 0x80 != 0 {
+                status = byte < 0xF0 ? byte : nil
+                dataBytes = []
+                continue
+            }
+            guard let status else { continue }
+            dataBytes.append(byte)
+            let kind = status & 0xF0
+            let length = (kind == 0xC0 || kind == 0xD0) ? 1 : 2
+            guard dataBytes.count == length else { continue }
+            defer { dataBytes = [] }
+            guard kind == 0xB0 else { continue }
+
+            let channel = status & 0x0F
+            switch dataBytes[0] {
+            case 0x63:
+                selected[channel] = (msb: dataBytes[1], lsb: nil)
+            case 0x62:
+                if let msb = selected[channel]?.msb { selected[channel] = (msb: msb, lsb: dataBytes[1]) }
+            case 0x06:
+                if let parameter = selected[channel], parameter.msb == 0x00, parameter.lsb == 0x00 {
+                    return true
+                }
+            default:
+                break
+            }
+        }
+        return false
+    }
+
+    /// The name to list a dLive under: what it reported, unless that's empty or a bare number.
+    static func dLiveDisplayName(reported: String?, fallback: String) -> String {
+        guard let reported, reported.count >= 3,
+              !reported.unicodeScalars.allSatisfy({ CharacterSet.decimalDigits.contains($0) }) else {
+            return fallback
+        }
+        return reported
+    }
+
+    static func sysExMessages(in data: Data) -> [[UInt8]] {
+        let bytes = [UInt8](data)
+        var messages: [[UInt8]] = []
+        var start: Int?
+        for (index, byte) in bytes.enumerated() {
+            if byte == 0xF0 {
+                start = index
+            } else if byte == 0xF7, let begin = start {
+                messages.append(Array(bytes[begin...index]))
+                start = nil
+            }
+        }
+        return messages
+    }
+}
+
+/// What one dLive-probe connection has heard so far, shared by its receive loop and timers.
+private nonisolated final class AllenHeathProbeState: @unchecked Sendable {
+    struct Fields {
+        var buffer = Data()
+        var settled = false
+        var sqProbeSent = false
+        var avantisGraceStarted = false
+        var avantisGraceElapsed = false
+    }
+
+    private let lock = NSLock()
+    private var fields = Fields()
+
+    func update<T>(_ body: (inout Fields) -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&fields)
+    }
+}
+
 struct DLiveDiscoveredConsole: Identifiable, Hashable {
     let id: UUID
     let ipAddress: String
@@ -1270,7 +1519,8 @@ struct DLiveDiscoveredConsole: Identifiable, Hashable {
 final class DLiveDiscoveryService: ObservableObject {
     @Published private(set) var devices: [DLiveDiscoveredConsole] = []
     @Published private(set) var isRunning: Bool = false
-    @Published private(set) var didActivity: Bool = false
+    /// True while the subnet sweep has probes outstanding.
+    @Published private(set) var isSweeping: Bool = false
     var debugLoggingEnabled: Bool = false
 
     private struct ProbeEndpoint {
@@ -1285,15 +1535,22 @@ final class DLiveDiscoveryService: ObservableObject {
     ]
     private let queue = DispatchQueue(label: "DLiveDiscovery.queue", qos: .utility, attributes: .concurrent)
     private let stateQueue = DispatchQueue(label: "DLiveDiscovery.state")
-    private let maxConcurrentProbes = 8
+    private let maxConcurrentProbes = 64
     private let probeTimeout: TimeInterval = 2.0
     private let responseTimeout: TimeInterval = 2.5
     private let probeThrottle: TimeInterval = 0.003
+    /// How long a console has to answer the dLive/Avantis request before the SQ get goes out.
+    private let sqProbeDelay: TimeInterval = 0.8
+    /// How long an Input 1 reply waits for an Input 97 reply before the console counts as Avantis.
+    private let avantisGrace: TimeInterval = 0.4
 
     private var devicesByEndpoint: [String: DLiveDiscoveredConsole] = [:]
     private var activeConnections: [String: NWConnection] = [:]
     private var timeoutWorkItems: [String: DispatchWorkItem] = [:]
     private var isCancelled: Bool = false
+    /// Bumped by each startScan so a sweep still winding down from an earlier scan stops
+    /// scheduling probes and can't clear `isSweeping` for the new one.
+    private var sweepGeneration = 0
 
     func startScan() {
         guard !isRunning else { return }
@@ -1301,10 +1558,13 @@ final class DLiveDiscoveryService: ObservableObject {
         devicesByEndpoint.removeAll()
         isCancelled = false
         isRunning = true
+        isSweeping = true
+        sweepGeneration += 1
+        let generation = sweepGeneration
         log("Started scan")
 
         queue.async { [weak self] in
-            self?.probeSubnets()
+            self?.probeSubnets(generation: generation)
         }
     }
 
@@ -1322,6 +1582,7 @@ final class DLiveDiscoveryService: ObservableObject {
         }
         stateQueue.sync { activeConnections.removeAll() }
         isRunning = false
+        isSweeping = false
     }
 
     private func log(_ message: String) {
@@ -1332,41 +1593,50 @@ final class DLiveDiscoveryService: ObservableObject {
         #endif
     }
 
-    private func markActivity() {
+    private func markSweepFinished(generation: Int) {
         DispatchQueue.main.async { [weak self] in
-            self?.didActivity = true
-            self?.didActivity = false
+            guard let self, generation == self.sweepGeneration else { return }
+            self.isSweeping = false
         }
     }
 
-    private func probeSubnets() {
-        let targets = candidateIPv4Targets()
-        guard !targets.isEmpty else { return }
+    private func probeSubnets(generation: Int) {
+        guard let subnet = LocalSubnets.primary() else {
+            log("No current IPv4 subnet available")
+            markSweepFinished(generation: generation)
+            return
+        }
+        let targets = subnet.sweepHosts().map(LocalSubnets.string(from:))
+        log("Probing \(targets.count) hosts on \(subnet.interfaceName)")
 
         let semaphore = DispatchSemaphore(value: maxConcurrentProbes)
+        let sweep = DispatchGroup()
         var scheduledIndex = 0
-        for ip in targets {
+        sweepLoop: for ip in targets {
             for endpoint in probeEndpoints {
-                if isCancelled { break }
+                if isCancelled || generation != sweepGeneration { break sweepLoop }
                 semaphore.wait()
+                sweep.enter()
+                // Every way a probe ends calls this; the gate lets only the first through,
+                // so each probe frees exactly one semaphore slot. It also fires when self
+                // is already gone, which keeps the semaphore balanced at deallocation.
+                let gate = ProbeCompletionGate {
+                    semaphore.signal()
+                    sweep.leave()
+                }
                 let delay = probeThrottle * Double(scheduledIndex)
                 scheduledIndex += 1
                 queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-                    // self can be nil if the owning service was deallocated (e.g. the
-                    // wizard step was popped) while this probe was still staggered/pending.
-                    // The signal() must still fire to balance this probe's semaphore.wait()
-                    // above — skipping it leaves the semaphore under-signaled and crashes
-                    // libdispatch when its last reference is released.
                     guard let self else {
-                        semaphore.signal()
+                        gate.fire()
                         return
                     }
-                    self.probeHost(ip, endpoint: endpoint) {
-                        semaphore.signal()
-                    }
+                    self.probeHost(ip, endpoint: endpoint, completion: gate.fire)
                 }
             }
-            if isCancelled { break }
+        }
+        sweep.notify(queue: queue) { [weak self] in
+            self?.markSweepFinished(generation: generation)
         }
     }
 
@@ -1407,11 +1677,20 @@ final class DLiveDiscoveryService: ObservableObject {
                 // and .ready never follows a cancel.
                 guard let self else { return }
                 self.log("Connected \(key)")
-                self.markActivity()
                 self.rescheduleTimeout(for: key, seconds: self.responseTimeout, completion: completion)
-                let probe = self.buildDetectionProbe()
-                connection.send(content: probe, completion: .contentProcessed({ _ in }))
-                self.receiveIdentity(on: connection, ip: ip, endpoint: endpoint, completion: completion)
+                let state = AllenHeathProbeState()
+                connection.send(content: AllenHeathScanIdentity.dLiveFamilyProbe(), completion: .contentProcessed({ _ in }))
+                self.receiveIdentity(on: connection, ip: ip, endpoint: endpoint, state: state, completion: completion)
+                if endpoint.port == AllenHeathScanIdentity.controlPort {
+                    self.scheduleSQProbe(on: connection, state: state)
+                }
+            case .waiting:
+                // A refused port parks the connection in .waiting until the timeout; the
+                // host isn't a dLive on this port, so finish now.
+                if let self {
+                    self.cleanupConnection(for: key)
+                }
+                completion()
             case .failed:
                 // completion() must run even if self has been deallocated (e.g. the
                 // owning view was torn down right after stopScan()) — it's what
@@ -1439,22 +1718,15 @@ final class DLiveDiscoveryService: ObservableObject {
     private func receiveIdentity(on connection: NWConnection,
                                  ip: String,
                                  endpoint: ProbeEndpoint,
+                                 state: AllenHeathProbeState,
                                  completion: @escaping () -> Void) {
-        var buffer = Data()
-
         func receiveNext() {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 2048) { [weak self] data, _, _, error in
                 guard let self else { return }
 
                 if let data, !data.isEmpty {
-                    buffer.append(data)
-                    self.markActivity()
-                    if let discovered = self.parseDiscoveryReply(from: buffer, ipAddress: ip, endpoint: endpoint) {
-                        Task { @MainActor [weak self] in
-                            self?.addDiscovered(discovered)
-                        }
-                        self.cleanupConnection(for: "\(ip):\(endpoint.port)")
-                        completion()
+                    state.update { $0.buffer.append(data) }
+                    if self.evaluateProbe(state, ip: ip, endpoint: endpoint, completion: completion) {
                         return
                     }
                 }
@@ -1470,6 +1742,92 @@ final class DLiveDiscoveryService: ObservableObject {
         }
 
         receiveNext()
+    }
+
+    /// Sends the SQ get if nothing has answered the dLive/Avantis request by then. dLive and
+    /// Avantis answer that request first, so they never receive it.
+    private func scheduleSQProbe(on connection: NWConnection, state: AllenHeathProbeState) {
+        queue.asyncAfter(deadline: .now() + sqProbeDelay) { [weak connection] in
+            guard let connection else { return }
+            let shouldSend = state.update { fields -> Bool in
+                guard !fields.settled,
+                      AllenHeathScanIdentity.nameReplies(in: fields.buffer).isEmpty else { return false }
+                fields.sqProbeSent = true
+                return true
+            }
+            if shouldSend {
+                connection.send(content: AllenHeathScanIdentity.sqGetProbe, completion: .contentProcessed({ _ in }))
+            }
+        }
+    }
+
+    /// Settles the probe once the replies identify the console. Returns true when it did.
+    @discardableResult
+    private func evaluateProbe(_ state: AllenHeathProbeState,
+                               ip: String,
+                               endpoint: ProbeEndpoint,
+                               completion: @escaping () -> Void) -> Bool {
+        let isControlPort = endpoint.port == AllenHeathScanIdentity.controlPort
+        let (console, startsAvantisGrace) = state.update { fields -> (AllenHeathScanIdentity.Console?, Bool) in
+            guard !fields.settled else { return (nil, false) }
+            if let console = AllenHeathScanIdentity.classify(
+                fields.buffer,
+                isControlPort: isControlPort,
+                avantisGraceElapsed: fields.avantisGraceElapsed,
+                sqProbeSent: fields.sqProbeSent
+            ) {
+                fields.settled = true
+                return (console, false)
+            }
+            let hasInput1Reply = AllenHeathScanIdentity.nameReplies(in: fields.buffer)
+                .contains { $0.channelNote == AllenHeathScanIdentity.input1Note }
+            guard hasInput1Reply, !fields.avantisGraceStarted else { return (nil, false) }
+            fields.avantisGraceStarted = true
+            return (nil, true)
+        }
+
+        if startsAvantisGrace {
+            queue.asyncAfter(deadline: .now() + avantisGrace) { [weak self] in
+                state.update { $0.avantisGraceElapsed = true }
+                self?.evaluateProbe(state, ip: ip, endpoint: endpoint, completion: completion)
+            }
+        }
+        guard let console else { return false }
+
+        let discovered = discoveredConsole(console, ip: ip, endpoint: endpoint)
+        log("Identified \(ip):\(endpoint.port) as \(discovered.model ?? discovered.name)")
+        Task { @MainActor [weak self] in
+            self?.addDiscovered(discovered)
+        }
+        cleanupConnection(for: "\(ip):\(endpoint.port)")
+        completion()
+        return true
+    }
+
+    private func discoveredConsole(_ console: AllenHeathScanIdentity.Console,
+                                   ip: String,
+                                   endpoint: ProbeEndpoint) -> DLiveDiscoveredConsole {
+        switch console {
+        case .dLive(let reportedName):
+            return DLiveDiscoveredConsole(
+                ipAddress: ip,
+                name: AllenHeathScanIdentity.dLiveDisplayName(reported: reportedName, fallback: endpoint.name),
+                model: AudioConsoleModel.allenHeathDlive.displayName,
+                consoleModelIdentifier: AudioConsoleModel.allenHeathDlive.rawValue,
+                consoleSubmodelIdentifier: endpoint.submodel,
+                port: endpoint.port
+            )
+        case .avantis, .sq:
+            let model: AudioConsoleModel = console == .sq ? .allenHeathSq : .allenHeathAvantis
+            return DLiveDiscoveredConsole(
+                ipAddress: ip,
+                name: model.displayName,
+                model: model.displayName,
+                consoleModelIdentifier: model.rawValue,
+                consoleSubmodelIdentifier: nil,
+                port: AllenHeathScanIdentity.controlPort
+            )
+        }
     }
 
     private func addDiscovered(_ discovered: DLiveDiscoveredConsole) {
@@ -1509,193 +1867,5 @@ final class DLiveDiscoveryService: ObservableObject {
             timeoutWorkItems[key] = workItem
             queue.asyncAfter(deadline: .now() + seconds, execute: workItem)
         }
-    }
-
-    private func buildDetectionProbe() -> Data {
-        var bytes: [UInt8] = []
-        for baseChannel in 0...11 {
-            bytes.append(contentsOf: [
-                0xF0, 0x00, 0x00, 0x1A, 0x50, 0x10, 0x01, 0x00,
-                UInt8(baseChannel), 0x01, 0x60, 0xF7
-            ])
-        }
-        return Data(bytes)
-    }
-
-    private func parseDiscoveryReply(from data: Data,
-                                     ipAddress: String,
-                                     endpoint: ProbeEndpoint) -> DLiveDiscoveredConsole? {
-        let messages = extractSysExMessages(from: data)
-        for message in messages {
-            let bytes = [UInt8](message)
-            guard bytes.count >= 12 else { continue }
-            let header: [UInt8] = [0xF0, 0x00, 0x00, 0x1A, 0x50, 0x10, 0x01, 0x00]
-            guard bytes.starts(with: header) else { continue }
-            guard (0x00...0x0B).contains(bytes[8]) else { continue }
-            guard bytes[9] == 0x02 else { continue }
-            guard bytes[10] == 0x60 else { continue }
-
-            let nameBytes = Array(bytes[11..<(bytes.count - 1)])
-            let decodedName = String(bytes: nameBytes, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let displayName: String = {
-                guard let decodedName, !decodedName.isEmpty else { return endpoint.name }
-                if decodedName.count < 3 {
-                    return endpoint.name
-                }
-                let isNumericOnly = decodedName.unicodeScalars.allSatisfy { CharacterSet.decimalDigits.contains($0) }
-                return isNumericOnly ? endpoint.name : decodedName
-            }()
-
-            return DLiveDiscoveredConsole(
-                ipAddress: ipAddress,
-                name: displayName,
-                model: "Allen & Heath dLive",
-                consoleModelIdentifier: AudioConsoleModel.allenHeathDlive.rawValue,
-                consoleSubmodelIdentifier: endpoint.submodel,
-                port: endpoint.port
-            )
-        }
-
-        return nil
-    }
-
-    private func extractSysExMessages(from data: Data) -> [Data] {
-        let bytes = [UInt8](data)
-        var messages: [Data] = []
-        var startIndex: Int? = nil
-
-        for (idx, byte) in bytes.enumerated() {
-            if byte == 0xF0 {
-                startIndex = idx
-            } else if byte == 0xF7, let start = startIndex, start <= idx {
-                messages.append(Data(bytes[start...idx]))
-                startIndex = nil
-            }
-        }
-
-        return messages
-    }
-
-    private struct IPv4Subnet: Hashable {
-        let network: UInt32
-        let netmask: UInt32
-        let address: UInt32
-    }
-
-    private func candidateIPv4Targets() -> [String] {
-        guard let currentIP = currentIPv4(preferWiFi: true),
-              let subnet = subnetFromCurrentIP(currentIP) else {
-            return []
-        }
-
-        return candidateHosts(for: subnet).map { ipv4String(from: $0) }
-    }
-
-    private func subnetFromCurrentIP(_ ipString: String) -> IPv4Subnet? {
-        let parts = ipString.split(separator: ".")
-        guard parts.count == 4,
-              let a = UInt32(parts[0]),
-              let b = UInt32(parts[1]),
-              let c = UInt32(parts[2]),
-              let d = UInt32(parts[3]) else { return nil }
-        let ip = (a << 24) | (b << 16) | (c << 8) | d
-        let netmask: UInt32 = 0xFFFFFE00
-        let network = ip & netmask
-        return IPv4Subnet(network: network, netmask: netmask, address: ip)
-    }
-
-    private func currentIPv4(preferWiFi: Bool) -> String? {
-        #if canImport(Darwin)
-        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else { return nil }
-        defer { freeifaddrs(ifaddrPtr) }
-
-        var wifiCandidate: String?
-        var firstPrivate: String?
-
-        var ptr = first
-        while true {
-            let ifa = ptr.pointee
-            guard let addr = ifa.ifa_addr, Int32(addr.pointee.sa_family) == AF_INET else {
-                if let next = ifa.ifa_next { ptr = next } else { break }
-                continue
-            }
-
-            guard let cName = ifa.ifa_name else {
-                if let next = ifa.ifa_next { ptr = next } else { break }
-                continue
-            }
-            let name = String(cString: cName)
-
-            var addrIn = unsafeBitCast(addr.pointee, to: sockaddr_in.self)
-            var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-            let addrPtr = withUnsafePointer(to: &addrIn.sin_addr) {
-                $0.withMemoryRebound(to: in_addr.self, capacity: 1) { $0 }
-            }
-            inet_ntop(AF_INET, addrPtr, &buf, socklen_t(INET_ADDRSTRLEN))
-            let ip = String(cString: buf)
-
-            if isPrivateIPv4(ip) {
-                if preferWiFi, (name == "en0" || name == "en1") {
-                    wifiCandidate = ip
-                }
-                if firstPrivate == nil {
-                    firstPrivate = ip
-                }
-            }
-
-            if let next = ifa.ifa_next { ptr = next } else { break }
-        }
-
-        return wifiCandidate ?? firstPrivate
-        #else
-        return nil
-        #endif
-    }
-
-    private func isPrivateIPv4(_ ip: String) -> Bool {
-        if ip.hasPrefix("10.") { return true }
-        if ip.hasPrefix("172.") {
-            let comps = ip.split(separator: ".")
-            if comps.count >= 2, let second = Int(comps[1]), (16...31).contains(second) {
-                return true
-            }
-        }
-        if ip.hasPrefix("192.168.") { return true }
-        return false
-    }
-
-    private func candidateHosts(for subnet: IPv4Subnet) -> [UInt32] {
-        let hostCount = hostCountFor(subnet: subnet)
-        let maxHosts = 512
-
-        if hostCount <= 0 { return [] }
-
-        let (start, end): (UInt32, UInt32)
-        if hostCount <= maxHosts {
-            start = subnet.network + 1
-            end = subnet.network + UInt32(hostCount)
-        } else {
-            let base = subnet.address & 0xFFFFFF00
-            start = base + 1
-            end = base + 254
-        }
-
-        if end < start { return [] }
-        return (start...end).map { $0 }
-    }
-
-    private func hostCountFor(subnet: IPv4Subnet) -> Int {
-        let broadcast = subnet.network | ~subnet.netmask
-        if broadcast <= subnet.network { return 0 }
-        return Int(broadcast - subnet.network - 1)
-    }
-
-    private func ipv4String(from value: UInt32) -> String {
-        var addr = in_addr(s_addr: value.bigEndian)
-        var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-        _ = inet_ntop(AF_INET, &addr, &buffer, socklen_t(INET_ADDRSTRLEN))
-        return String(cString: buffer)
     }
 }
