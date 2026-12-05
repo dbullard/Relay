@@ -3,10 +3,7 @@ import XCTest
 
 final class PreviousRelayImporterTests: XCTestCase {
     private func makeDefaults() -> UserDefaults {
-        let name = "PreviousRelayImporterTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
-        return defaults
+        TestDefaults.make("PreviousRelayImporterTests", in: self)
     }
 
     private func writePreferences(_ dict: [String: Any]) throws -> URL {

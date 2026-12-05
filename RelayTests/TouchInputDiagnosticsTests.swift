@@ -2,17 +2,17 @@ import XCTest
 @testable import Relay
 
 final class TouchInputDiagnosticsTests: XCTestCase {
-    private let suiteName = "TouchInputDiagnosticsTests"
+    private var suiteName: String!
     private var suite: UserDefaults!
 
     override func setUp() {
         super.setUp()
+        suiteName = TestDefaults.suiteName("TouchInputDiagnosticsTests")
         suite = UserDefaults(suiteName: suiteName)!
-        suite.removePersistentDomain(forName: suiteName)
     }
 
     override func tearDown() {
-        suite.removePersistentDomain(forName: suiteName)
+        TestDefaults.remove(suiteName)
         suite = nil
         super.tearDown()
     }

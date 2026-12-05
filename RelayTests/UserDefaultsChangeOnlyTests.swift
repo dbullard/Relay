@@ -7,12 +7,12 @@ final class UserDefaultsChangeOnlyTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        suiteName = "UserDefaultsChangeOnlyTests.\(UUID().uuidString)"
+        suiteName = TestDefaults.suiteName("UserDefaultsChangeOnlyTests")
         defaults = UserDefaults(suiteName: suiteName)!
     }
 
     override func tearDown() {
-        defaults.removePersistentDomain(forName: suiteName)
+        TestDefaults.remove(suiteName)
         defaults = nil
         super.tearDown()
     }

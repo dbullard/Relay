@@ -14,7 +14,7 @@ final class WhatsNewStoreTests: XCTestCase {
     ]
 
     private func makeStore(cacheFileURL: URL? = nil, currentAppVersion: String = "9.9.9") -> WhatsNewStore {
-        let defaults = UserDefaults(suiteName: "WhatsNewStoreTests.\(UUID().uuidString)")!
+        let defaults = TestDefaults.make("WhatsNewStoreTests", in: self)
         return WhatsNewStore(defaults: defaults, cacheFileURL: cacheFileURL, currentAppVersion: { currentAppVersion })
     }
 

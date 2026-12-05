@@ -34,10 +34,7 @@ final class PCOOAuthErrorTests: XCTestCase {
 
 final class ServiceCredentialsTests: XCTestCase {
     private func makeDefaults() -> UserDefaults {
-        let name = "ServiceCredentialsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
-        return defaults
+        TestDefaults.make("ServiceCredentialsTests", in: self)
     }
 
     func test_enteredValueWinsAndIsTrimmed() {

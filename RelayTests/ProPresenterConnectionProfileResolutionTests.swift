@@ -3,9 +3,7 @@ import XCTest
 
 final class ProPresenterConnectionProfileResolutionTests: XCTestCase {
     func testResolvesExplicitProfileIdWhenItExists() {
-        let defaults = UserDefaults(suiteName: #file)!
-        defer { defaults.removePersistentDomain(forName: #file) }
-        defaults.removePersistentDomain(forName: #file)
+        let defaults = TestDefaults.make("ProPresenterConnectionProfileResolutionTests", in: self)
         let profile = ProPresenterConnectionProfile(id: UUID(), name: "Test Profile", host: "127.0.0.1", port: 1025, transportRaw: "http", password: "")
         let data = try! JSONEncoder().encode([profile])
         defaults.set(data, forKey: ProPresenterProfilesStore.profilesKey)
@@ -16,9 +14,7 @@ final class ProPresenterConnectionProfileResolutionTests: XCTestCase {
     }
 
     func testFallsBackToActiveProfileWhenConfiguredIdIsNil() {
-        let defaults = UserDefaults(suiteName: #file)!
-        defer { defaults.removePersistentDomain(forName: #file) }
-        defaults.removePersistentDomain(forName: #file)
+        let defaults = TestDefaults.make("ProPresenterConnectionProfileResolutionTests", in: self)
         let activeId = UUID()
         let profile = ProPresenterConnectionProfile(id: activeId, name: "Active Profile", host: "127.0.0.1", port: 1025, transportRaw: "http", password: "")
         let data = try! JSONEncoder().encode([profile])
@@ -31,9 +27,7 @@ final class ProPresenterConnectionProfileResolutionTests: XCTestCase {
     }
 
     func testFallsBackToActiveProfileWhenConfiguredIdDoesNotExist() {
-        let defaults = UserDefaults(suiteName: #file)!
-        defer { defaults.removePersistentDomain(forName: #file) }
-        defaults.removePersistentDomain(forName: #file)
+        let defaults = TestDefaults.make("ProPresenterConnectionProfileResolutionTests", in: self)
         let activeId = UUID()
         let profile = ProPresenterConnectionProfile(id: activeId, name: "Active Profile", host: "127.0.0.1", port: 1025, transportRaw: "http", password: "")
         let data = try! JSONEncoder().encode([profile])
@@ -46,9 +40,7 @@ final class ProPresenterConnectionProfileResolutionTests: XCTestCase {
     }
 
     func testFallsBackToNilWhenActiveProfileIdIsStaleAndNoLongerExists() {
-        let defaults = UserDefaults(suiteName: #file)!
-        defer { defaults.removePersistentDomain(forName: #file) }
-        defaults.removePersistentDomain(forName: #file)
+        let defaults = TestDefaults.make("ProPresenterConnectionProfileResolutionTests", in: self)
         let staleActiveId = UUID()
         defaults.set(staleActiveId.uuidString, forKey: ProPresenterProfilesStore.activeProfileIDKey)
         // Deliberately do NOT add a profile with staleActiveId to profilesKey -- this
