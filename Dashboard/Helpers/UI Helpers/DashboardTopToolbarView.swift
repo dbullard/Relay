@@ -252,6 +252,8 @@ struct DashboardTopToolbarView: View {
     @State private var commandsMenuResumeTask: Task<Void, Never>? = nil
     @State private var isIPadToolbarVisible: Bool = true
     @State private var iPadHideTask: Task<Void, Never>? = nil
+    /// Width the floating toolbar is laid out in (narrower while the tile overview is open).
+    @State private var iPadToolbarAvailableWidth: CGFloat = 0
 #endif
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -1986,7 +1988,8 @@ struct DashboardTopToolbarView: View {
         tabHPad: CGFloat,
         tabVPad: CGFloat,
         toolbarForeground: Color,
-        tabsStripHeight: CGFloat
+        tabsStripHeight: CGFloat,
+        truncatesTabName: Bool = false
     ) -> some View {
         if tabs.indices.contains(selectedTabIndex) {
             let tab = tabs[selectedTabIndex]
@@ -1999,6 +2002,9 @@ struct DashboardTopToolbarView: View {
                         .font(barFont)
                         .foregroundStyle(toolbarForeground)
                         .lineLimit(1)
+                        // When the pill may shrink, the tab name gives way first;
+                        // the scope label and chevron keep their size.
+                        .layoutPriority(truncatesTabName ? -1 : 0)
                     Text("·")
                         .font(barFont)
                         .foregroundStyle(.secondary)
@@ -2021,7 +2027,7 @@ struct DashboardTopToolbarView: View {
                         .matchedGeometryEffect(id: "tabSelectionPill", in: tabSelectionNamespace)
                 )
                 .contentShape(Capsule())
-                .fixedSize()
+                .fixedSize(horizontal: !truncatesTabName, vertical: true)
             }
             .buttonStyle(ToolbarIconButtonStyle())
             .accessibilityLabel("\(tab.name), automation \(isShared ? "shared by all tabs" : "private to this tab")")
@@ -2901,6 +2907,7 @@ struct DashboardTopToolbarView: View {
 
                     if isTutorialPresented || !iPadAutoHideToolbarEnabled || isIPadToolbarVisible {
                         iPadFloatingToolbarOverlay(
+                            density: DashboardIPadToolbarDensity.forAvailableWidth(iPadToolbarAvailableWidth),
                             mirrorSelected: mirrorSelected,
                             lanRemoteTabsForUI: lanRemoteTabsForUI,
                             localNonMirrorTabCount: localNonMirrorTabCount,
@@ -2919,6 +2926,11 @@ struct DashboardTopToolbarView: View {
                             scheduleIPadAutoHideIfNeeded(delay: 4.0)
                         }
                     }
+                }
+                // The hot zone fills the width, so this is the space the bar has,
+                // even when its content would overflow.
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    iPadToolbarAvailableWidth = width
                 }
             } else {
                 toolbarContent
@@ -3025,6 +3037,7 @@ struct DashboardTopToolbarView: View {
     #if os(iOS)
     @ViewBuilder
     private func iPadFloatingToolbarOverlay(
+        density: DashboardIPadToolbarDensity,
         mirrorSelected: Bool,
         lanRemoteTabsForUI: [LANSharedTabManifest],
         localNonMirrorTabCount: Int,
@@ -3045,18 +3058,21 @@ struct DashboardTopToolbarView: View {
 
                 // The command palette without a hardware keyboard (⌘K). Posted directly, not
                 // after a menu closes, so a field being typed in keeps focus and a variable
-                // picked in the palette goes into it.
-                Button {
-                    NotificationCenter.default.post(name: .dashboardShowCommandPaletteRequested, object: nil)
-                } label: {
-                    DashboardSymbolImage("magnifyingglass")
-                        .imageScale(iconScale)
-                        .foregroundStyle(toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: false)
+                // picked in the palette goes into it. In a tight bar it gives way: the More
+                // menu lists Command Palette first.
+                if density.showsCommandPaletteButton {
+                    Button {
+                        NotificationCenter.default.post(name: .dashboardShowCommandPaletteRequested, object: nil)
+                    } label: {
+                        DashboardSymbolImage("magnifyingglass")
+                            .imageScale(iconScale)
+                            .foregroundStyle(toolbarForeground)
+                            .frame(width: iconW, height: iconH)
+                            .toolbarIconChrome(isActive: false)
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle())
+                    .toolbarButtonAccessibility("Command Palette", help: "Search commands, tabs, tiles and variables (⌘K)")
                 }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility("Command Palette", help: "Search commands, tabs, tiles and variables (⌘K)")
 
                 // Every slot stays put in both views (disabled where it doesn't apply).
                 let overviewEnabled = !isGraphMode && canToggleOverview
@@ -3083,6 +3099,7 @@ struct DashboardTopToolbarView: View {
                     isEnabled: !mirrorSelected,
                     height: iconH,
                     font: barFont,
+                    showsIcons: density.showsViewSwitchIcons,
                     onSelectCanvas: toggleGraphCanvas,
                     onSelectAutomation: toggleGraphCanvas
                 )
@@ -3122,6 +3139,8 @@ struct DashboardTopToolbarView: View {
             .padding(.vertical, 8)
             .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
             .frostedGlassSurface()
+            // The side clusters keep their size; the centre pill absorbs a narrow bar.
+            .fixedSize(horizontal: true, vertical: false)
 
             Spacer(minLength: 6)
 
@@ -3133,7 +3152,8 @@ struct DashboardTopToolbarView: View {
                         tabHPad: tabHPad,
                         tabVPad: tabVPad,
                         toolbarForeground: toolbarForeground,
-                        tabsStripHeight: tabsStripHeight
+                        tabsStripHeight: tabsStripHeight,
+                        truncatesTabName: true
                     )
                 } else {
                     HStack(spacing: 8) {
@@ -3362,6 +3382,7 @@ struct DashboardTopToolbarView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

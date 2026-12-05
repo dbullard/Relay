@@ -4,12 +4,44 @@ import SwiftUI
 ///
 /// Replaces the old single icon that showed the view you'd switch *to*: this always shows
 /// where you are, and both destinations are one click away.
+/// How much the iPad floating toolbar has to give up to fit its width.
+///
+/// The bar sits beside the tile overview when that is open, so a 13-inch iPad in
+/// portrait has ~810 pt and an 11-inch ~610 pt. Widths come from the bar's parts:
+/// leading cluster 455 pt (5 icons, the 176 pt Canvas/Automation switch, Undo, Redo),
+/// trailing 141 pt, gaps and margins 84 pt, and a centre pill that needs ~240 pt in
+/// Automation (~150 pt once the tab name truncates).
+enum DashboardIPadToolbarDensity: Equatable {
+    /// Everything at full size.
+    case regular
+    /// The view switch shows icons instead of words (saves ~90 pt).
+    case compact
+    /// Also drops the Command Palette button, which the More menu still lists (~50 pt).
+    case tight
+
+    static let regularMinWidth: CGFloat = 920
+    static let compactMinWidth: CGFloat = 740
+
+    /// `availableWidth` is the width the bar is laid out in; 0 means not measured yet.
+    static func forAvailableWidth(_ availableWidth: CGFloat) -> DashboardIPadToolbarDensity {
+        guard availableWidth > 0 else { return .regular }
+        if availableWidth >= regularMinWidth { return .regular }
+        if availableWidth >= compactMinWidth { return .compact }
+        return .tight
+    }
+
+    var showsViewSwitchIcons: Bool { self != .regular }
+    var showsCommandPaletteButton: Bool { self != .tight }
+}
+
 struct DashboardViewModeSwitch: View {
     let isGraphMode: Bool
     var isEnabled: Bool = true
     /// Control height; the segments fill it.
     var height: CGFloat = 28
     var font: Font = .subheadline
+    /// Icons instead of words, for a narrow toolbar. Names and tooltips are unchanged.
+    var showsIcons: Bool = false
     let onSelectCanvas: () -> Void
     let onSelectAutomation: () -> Void
 
@@ -20,12 +52,14 @@ struct DashboardViewModeSwitch: View {
         HStack(spacing: 2) {
             segment(
                 "Canvas",
+                symbol: "square.grid.2x2",
                 isSelected: !isGraphMode,
                 help: "Canvas View (⌘1)",
                 action: onSelectCanvas
             )
             segment(
                 "Automation",
+                symbol: "point.3.connected.trianglepath.dotted",
                 isSelected: isGraphMode,
                 help: "Automation View (⌘2)",
                 action: onSelectAutomation
@@ -44,6 +78,7 @@ struct DashboardViewModeSwitch: View {
 
     private func segment(
         _ title: String,
+        symbol: String,
         isSelected: Bool,
         help: String,
         action: @escaping () -> Void
@@ -52,10 +87,16 @@ struct DashboardViewModeSwitch: View {
             guard !isSelected else { return }
             action()
         } label: {
-            Text(title)
+            Group {
+                if showsIcons {
+                    DashboardSymbolImage(symbol)
+                } else {
+                    Text(title)
+                        .lineLimit(1)
+                }
+            }
                 .font(font.weight(isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .lineLimit(1)
                 .padding(.horizontal, 10)
                 .frame(maxHeight: .infinity)
                 .background {
