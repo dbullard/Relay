@@ -27,7 +27,7 @@ struct DashboardKeyboardShortcutsView: View {
                 ("Cmd + L", "Toggle Live Mode", "Live Mode ends only with this or the live menu, never with a double-tap"),
                 ("Cmd + 1", "Switch to Canvas View", nil),
                 ("Cmd + 2", "Switch to Automation View", nil),
-                ("Cmd + Control + S", "Show or Hide Tile Overview", nil),
+                ("Cmd + Control + S", "Show or Hide Tile or Node Overview", nil),
                 ("Cmd + Option + I", "Show or Hide Inspector", nil),
                 ("Cmd + + or Cmd + =", "Zoom In", nil),
                 ("Cmd + -", "Zoom Out", nil),

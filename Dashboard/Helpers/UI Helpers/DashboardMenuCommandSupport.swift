@@ -49,6 +49,12 @@ enum DashboardMenuTitles {
         isVisible ? "Hide Tile Overview" : "Show Tile Overview"
     }
 
+    /// The overview panel lists tiles in Canvas view and nodes in Automation view.
+    static func overviewToggle(isVisible: Bool, isAutomation: Bool) -> String {
+        guard isAutomation else { return tileOverviewToggle(isVisible: isVisible) }
+        return isVisible ? "Hide Node Overview" : "Show Node Overview"
+    }
+
     static func inspectorToggle(isVisible: Bool) -> String {
         isVisible ? "Hide Inspector" : "Show Inspector"
     }

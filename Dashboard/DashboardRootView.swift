@@ -97,6 +97,8 @@ struct DashboardRootView: View {
     }
     @State private var draggingGuideID: UUID? = nil
     @StateObject private var canvasBoundsStore = DashboardCanvasBoundsStore()
+    /// Carries the Automation view's node list to the overview panel.
+    @StateObject private var graphOverviewStore = GraphOverviewStore()
     @StateObject private var tutorialController = DashboardTutorialController()
     @StateObject private var onboardingWizardController = OnboardingWizardController()
     @StateObject private var pcoAutoAdvanceCoordinator = PCOAutoAdvanceCoordinator()
@@ -386,6 +388,8 @@ struct DashboardRootView: View {
     @State private var isInspectorVisible: Bool = false
     @State private var pendingModuleCatalogTileID: UUID? = nil
     @State private var pendingFirstModuleSelectTileID: UUID? = nil
+    /// A module the inspector should select once it shows the tile holding it.
+    @State private var pendingModuleSelectID: UUID? = nil
     @State private var isTileOverviewVisible: Bool = false
     
     // Multi-selection support
@@ -865,112 +869,134 @@ var body: some View {
             } else if !isReplacingDocumentState {
                 // Base layout: left overview + main canvas
                 HStack(spacing: 0) {
-                    // Left-side tile overview sidebar
+                    // Left-side overview: tiles in Canvas view, nodes in Automation view.
                     if isTileOverviewVisible,
                        let overviewTab = selectedTabSafe {
                         let overviewTabID = overviewTab.id
-                        DashboardTileOverviewSidebar(
-                            tab: overviewTab,
-                            selectedTileIDs: $selectedTileIDs,
-                            onSelectionChanged: { newSelection in
-                                overviewSelectionAnchorID = newSelection.first
-                                if newSelection.isEmpty {
-                                    selectionSource = .canvas
-                                    groupSelectionColor = nil
-                                } else if selectionSource != .overviewGroup {
-                                    selectionSource = .overviewTiles
-                                    groupSelectionColor = nil
-                                }
+                        // Switching views swaps the panel's content in place (a cross-fade);
+                        // opening and closing slide the whole panel.
+                        ZStack {
+                            if isGraphLayoutActive {
+                                nodeOverviewSidebar(tabID: overviewTabID)
+                                    .transition(.opacity)
+                            } else {
+                                DashboardTileOverviewSidebar(
+                                    tab: overviewTab,
+                                    selectedTileIDs: $selectedTileIDs,
+                                    onSelectionChanged: { newSelection in
+                                        overviewSelectionAnchorID = newSelection.first
+                                        if newSelection.isEmpty {
+                                            selectionSource = .canvas
+                                            groupSelectionColor = nil
+                                        } else if selectionSource != .overviewGroup {
+                                            selectionSource = .overviewTiles
+                                            groupSelectionColor = nil
+                                        }
 
-                                if isInspectorVisible {
-                                    if newSelection.isEmpty {
-                                        editingTileID = nil
-                                        isInspectorVisible = false
-                                    } else if let first = newSelection.first {
-                                        editingTileID = first
+                                        if isInspectorVisible {
+                                            if newSelection.isEmpty {
+                                                editingTileID = nil
+                                                isInspectorVisible = false
+                                            } else if let first = newSelection.first {
+                                                editingTileID = first
+                                            }
+                                        }
+                                    },
+                                    onRenameTile: { tileID, newName in
+                                        guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs),
+                                              var tile = tabs[tabIndex].tiles.first(where: { $0.id == tileID }) else {
+                                            RelayDiagnosticsStore.shared.incrementCounter("ui.overview.renameTile.rejected")
+                                            return
+                                        }
+
+                                        pushUndoSnapshot("Rename Tile")
+                                        tile.name = newName
+                                        DashboardTabIdentityMutation.replaceTile(tile, tabID: overviewTabID, tileID: tileID, in: &tabs)
+                                        saveState.hasUnsavedChanges = true
+                                        scheduleTabsSaveDebounced()
+                                    },
+                                    onUpdateTileSize: { tileID, newSize in
+                                        pushUndoSnapshot("Resize Tile")
+                                        guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs),
+                                              var tile = tabs[tabIndex].tiles.first(where: { $0.id == tileID }) else {
+                                            RelayDiagnosticsStore.shared.incrementCounter("ui.overview.resizeTile.rejected")
+                                            return
+                                        }
+
+                                        tile.size = newSize
+                                        DashboardTabIdentityMutation.replaceTile(tile, tabID: overviewTabID, tileID: tileID, in: &tabs)
+                                        saveState.hasUnsavedChanges = true
+                                        scheduleTabsSaveDebounced()
+                                    },
+                                    onToggleTileVisibility: { tileID, isHidden in
+                                        guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs),
+                                              var tile = tabs[tabIndex].tiles.first(where: { $0.id == tileID }) else {
+                                            RelayDiagnosticsStore.shared.incrementCounter("ui.overview.toggleTileVisibility.rejected")
+                                            return
+                                        }
+
+                                        tile.isHidden = isHidden
+                                        DashboardTabIdentityMutation.replaceTile(tile, tabID: overviewTabID, tileID: tileID, in: &tabs)
+
+                                        if isHidden {
+                                            selectedTileIDs.remove(tileID)
+                                            if editingTileID == tileID {
+                                                editingTileID = nil
+                                                isInspectorVisible = false
+                                            }
+                                        }
+
+                                        saveState.hasUnsavedChanges = true
+                                        scheduleTabsSaveDebounced()
+                                        updateHiddenTilesFlag()
+                                    },
+                                    onReorderTiles: { indices, newOffset in
+                                        guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs) else {
+                                            RelayDiagnosticsStore.shared.incrementCounter("ui.overview.reorderTiles.rejected")
+                                            return
+                                        }
+                                        tabs[tabIndex].tiles.move(fromOffsets: indices, toOffset: newOffset)
+                                        scheduleTabsSaveDebounced()
+                                    },
+                                    // Same paths as the tile context menu's Edit and Delete.
+                                    onEditTile: { tileID in
+                                        canvasActions.editRequested(tileID: tileID, selectFirstModule: false)
+                                    },
+                                    onDeleteTile: { tileID in
+                                        guard !isLiveMode else { return }
+                                        canvasActions.delete(tileID: tileID)
+                                    },
+                                    // Edits that tile alone, with the module chosen in the inspector.
+                                    onEditModule: { tileID, moduleID in
+                                        guard !isLiveMode else { return }
+                                        if selectedTileIDs != [tileID] {
+                                            selectedTileIDs = [tileID]
+                                            selectionSource = .overviewTiles
+                                            groupSelectionColor = nil
+                                        }
+                                        pendingModuleSelectID = moduleID
+                                        canvasActions.editRequested(tileID: tileID, selectFirstModule: false)
+                                    },
+                                    onEditGroup: { group in
+                                        beginEditTileGroup(group)
+                                    },
+                                    onDeleteGroup: { group in
+                                        deleteTileGroup(id: group.id)
+                                    },
+                                    onGroupSelected: { group in
+                                        selectionSource = .overviewGroup
+                                        groupSelectionColor = group.color.swiftUIColor
+                                    },
+                                    onCollapseSidebar: {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                            isTileOverviewVisible = false
+                                        }
                                     }
-                                }
-                            },
-                            onRenameTile: { tileID, newName in
-                                guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs),
-                                      var tile = tabs[tabIndex].tiles.first(where: { $0.id == tileID }) else {
-                                    RelayDiagnosticsStore.shared.incrementCounter("ui.overview.renameTile.rejected")
-                                    return
-                                }
-
-                                pushUndoSnapshot("Rename Tile")
-                                tile.name = newName
-                                DashboardTabIdentityMutation.replaceTile(tile, tabID: overviewTabID, tileID: tileID, in: &tabs)
-                                saveState.hasUnsavedChanges = true
-                                scheduleTabsSaveDebounced()
-                            },
-                            onUpdateTileSize: { tileID, newSize in
-                                pushUndoSnapshot("Resize Tile")
-                                guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs),
-                                      var tile = tabs[tabIndex].tiles.first(where: { $0.id == tileID }) else {
-                                    RelayDiagnosticsStore.shared.incrementCounter("ui.overview.resizeTile.rejected")
-                                    return
-                                }
-
-                                tile.size = newSize
-                                DashboardTabIdentityMutation.replaceTile(tile, tabID: overviewTabID, tileID: tileID, in: &tabs)
-                                saveState.hasUnsavedChanges = true
-                                scheduleTabsSaveDebounced()
-                            },
-                            onToggleTileVisibility: { tileID, isHidden in
-                                guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs),
-                                      var tile = tabs[tabIndex].tiles.first(where: { $0.id == tileID }) else {
-                                    RelayDiagnosticsStore.shared.incrementCounter("ui.overview.toggleTileVisibility.rejected")
-                                    return
-                                }
-
-                                tile.isHidden = isHidden
-                                DashboardTabIdentityMutation.replaceTile(tile, tabID: overviewTabID, tileID: tileID, in: &tabs)
-
-                                if isHidden {
-                                    selectedTileIDs.remove(tileID)
-                                    if editingTileID == tileID {
-                                        editingTileID = nil
-                                        isInspectorVisible = false
-                                    }
-                                }
-
-                                saveState.hasUnsavedChanges = true
-                                scheduleTabsSaveDebounced()
-                                updateHiddenTilesFlag()
-                            },
-                            onReorderTiles: { indices, newOffset in
-                                guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs) else {
-                                    RelayDiagnosticsStore.shared.incrementCounter("ui.overview.reorderTiles.rejected")
-                                    return
-                                }
-                                tabs[tabIndex].tiles.move(fromOffsets: indices, toOffset: newOffset)
-                                scheduleTabsSaveDebounced()
-                            },
-                            // Same paths as the tile context menu's Edit and Delete.
-                            onEditTile: { tileID in
-                                canvasActions.editRequested(tileID: tileID, selectFirstModule: false)
-                            },
-                            onDeleteTile: { tileID in
-                                guard !isLiveMode else { return }
-                                canvasActions.delete(tileID: tileID)
-                            },
-                            onEditGroup: { group in
-                                beginEditTileGroup(group)
-                            },
-                            onDeleteGroup: { group in
-                                deleteTileGroup(id: group.id)
-                            },
-                            onGroupSelected: { group in
-                                selectionSource = .overviewGroup
-                                groupSelectionColor = group.color.swiftUIColor
-                            },
-                            onCollapseSidebar: {
-                                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                                    isTileOverviewVisible = false
-                                }
+                                )
+                                .transition(.opacity)
                             }
-                        )
+                        }
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: isGraphLayoutActive)
                         .frame(width: overviewPanelWidth)
                         .background(Color.black)
                         // Reduce Motion: fade instead of sliding in from the edge.
@@ -3300,6 +3326,20 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         }
     }
 
+    /// The overview panel's Automation-view content.
+    private func nodeOverviewSidebar(tabID: UUID) -> some View {
+        GraphNodeOverviewSidebar(
+            tabID: tabID,
+            store: graphOverviewStore,
+            isLiveMode: isLiveMode,
+            onCollapseSidebar: {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                    isTileOverviewVisible = false
+                }
+            }
+        )
+    }
+
     @ViewBuilder
     private func mainCenterAndInspector(proxy: GeometryProxy) -> some View {
         let overviewWidth: CGFloat = isTileOverviewVisible ? overviewPanelWidth : 0
@@ -3338,7 +3378,8 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                     onGraphChanged: {
                         saveState.hasUnsavedChanges = true
                         scheduleTabsSaveDebounced(reconcileGraphNodes: false)
-                    }
+                    },
+                    overviewStore: graphOverviewStore
                 )
                 // Force recreation per tab so stale @State (positions, selections)
                 // doesn't carry over, and onAppear fires fresh on every tab switch.
@@ -3415,6 +3456,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         }
         .onChange(of: isTileOverviewVisible, initial: false) { _, _ in
             updateCanvasViewportSize(for: proxy.size)
+        }
+        // The graph only builds the panel's node list while the panel shows it.
+        .onChange(of: isTileOverviewVisible && isGraphLayoutActive, initial: true) { _, showsNodes in
+            graphOverviewStore.isNodeListVisible = showsNodes
         }
         // The empty-canvas context menu lives on `canvasBackgroundView()`.
         .overlay(alignment: .bottomTrailing) {
@@ -4658,14 +4703,14 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 post(.dashboardAutomationViewRequested)
             })
         }
-        if !isGraph && !isLiveMode {
-            if !(selectedTabSafe?.tiles.isEmpty ?? true) || isTileOverviewVisible {
-                items.append(.init(id: "view.tileOverview", title: DashboardMenuTitles.tileOverviewToggle(isVisible: isTileOverviewVisible),
+        if !isLiveMode {
+            if isGraph || !(selectedTabSafe?.tiles.isEmpty ?? true) || isTileOverviewVisible {
+                items.append(.init(id: "view.tileOverview", title: DashboardMenuTitles.overviewToggle(isVisible: isTileOverviewVisible, isAutomation: isGraph),
                                    section: .commands, systemImage: "sidebar.left", shortcut: "⌃⌘S", keywords: ["sidebar", "list"]) {
                     post(.dashboardToggleTileOverviewRequested)
                 })
             }
-            if isInspectorVisible || (commandPaletteEditableTab && !selectedTileIDs.isEmpty) {
+            if !isGraph, isInspectorVisible || (commandPaletteEditableTab && !selectedTileIDs.isEmpty) {
                 items.append(.init(id: "view.inspector", title: DashboardMenuTitles.inspectorToggle(isVisible: isInspectorVisible),
                                    section: .commands, systemImage: "sidebar.right", shortcut: "⌥⌘I") {
                     post(.dashboardToggleInspectorRequested)
@@ -7694,6 +7739,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             isInspectorVisible: $isInspectorVisible,
             pendingModuleCatalogTileID: $pendingModuleCatalogTileID,
             pendingFirstModuleSelectTileID: $pendingFirstModuleSelectTileID,
+            pendingModuleSelectID: $pendingModuleSelectID,
             clearEditFocusOffsetsX: {
             },
             pushUndoSnapshot: { actionName in

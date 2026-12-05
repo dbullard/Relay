@@ -337,7 +337,7 @@ struct DashboardTopToolbarView: View {
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
             .onReceive(NotificationCenter.default.publisher(for: .dashboardToggleTileOverviewRequested)) { _ in
-                guard !isGraphMode, canToggleOverview || isTileOverviewVisible else { return }
+                guard canToggleOverview || isTileOverviewVisible else { return }
                 toggleTileOverview()
             }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardToggleInspectorRequested)) { _ in
@@ -387,7 +387,9 @@ struct DashboardTopToolbarView: View {
         (selectedTabSafe?.tiles.isEmpty == false)
     }
 
-    private var canToggleOverview: Bool { hasTilesInTab }
+    /// Automation view always has the panel (an empty graph shows how to add a node);
+    /// Canvas view needs a tile to list.
+    private var canToggleOverview: Bool { isGraphMode || hasTilesInTab }
     private var canToggleInspector: Bool { !selectedTileIDs.isEmpty }
 
     /// Hit area for the tab close "x" (minimum target: 28 pt macOS, 44 pt iPad).
@@ -2130,24 +2132,23 @@ struct DashboardTopToolbarView: View {
 
                 // Every slot stays put in both views (disabled where it doesn't apply) so
                 // switching views, or the undo stack emptying, never shifts the buttons.
-                let overviewEnabled = !isGraphMode && canToggleOverview
+                let overviewEnabled = canToggleOverview
                 Button {
                     toggleTileOverview()
                 } label: {
                     DashboardSymbolImage("sidebar.leading")
                         .imageScale(iconScale)
-                        .foregroundStyle((isTileOverviewVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
+                        .foregroundStyle(isTileOverviewVisible ? Color.accentColor : toolbarForeground)
                         .frame(width: iconW, height: iconH)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 6)
-                        .toolbarIconChrome(isActive: isTileOverviewVisible && !isGraphMode)
+                        .toolbarIconChrome(isActive: isTileOverviewVisible)
                         .tutorialAnchor("root.overviewButton")
                 }
                 .buttonStyle(ToolbarIconButtonStyle())
                 .toolbarButtonAccessibility(
-                    isTileOverviewVisible ? "Hide Tile Overview" : "Show Tile Overview",
-                    help: isGraphMode ? "Tile Overview (Canvas view only)" : nil,
-                    isOn: isTileOverviewVisible && !isGraphMode
+                    DashboardMenuTitles.overviewToggle(isVisible: isTileOverviewVisible, isAutomation: isGraphMode),
+                    isOn: isTileOverviewVisible
                 )
                 .disabled(!overviewEnabled)
                 .opacity(overviewEnabled ? 1.0 : 0.35)
@@ -3059,21 +3060,21 @@ struct DashboardTopToolbarView: View {
                 .toolbarButtonAccessibility("Command Palette", help: "Search commands, tabs, tiles and variables (⌘K)")
 
                 // Every slot stays put in both views (disabled where it doesn't apply).
-                let overviewEnabled = !isGraphMode && canToggleOverview
+                let overviewEnabled = canToggleOverview
                 Button {
                     toggleTileOverview()
                 } label: {
                     DashboardSymbolImage("sidebar.leading")
                         .imageScale(iconScale)
-                        .foregroundStyle((isTileOverviewVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
+                        .foregroundStyle(isTileOverviewVisible ? Color.accentColor : toolbarForeground)
                         .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: isTileOverviewVisible && !isGraphMode)
+                        .toolbarIconChrome(isActive: isTileOverviewVisible)
                         .tutorialAnchor("root.overviewButton")
                 }
                 .buttonStyle(ToolbarIconButtonStyle())
                 .toolbarButtonAccessibility(
-                    isTileOverviewVisible ? "Hide Tile Overview" : "Show Tile Overview",
-                    isOn: isTileOverviewVisible && !isGraphMode
+                    DashboardMenuTitles.overviewToggle(isVisible: isTileOverviewVisible, isAutomation: isGraphMode),
+                    isOn: isTileOverviewVisible
                 )
                 .disabled(!overviewEnabled)
                 .opacity(overviewEnabled ? 1.0 : 0.35)
