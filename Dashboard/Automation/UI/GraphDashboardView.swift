@@ -10601,7 +10601,7 @@ private struct ModuleGroupInputs {
 /// - Shure: all `.shureWireless`
 /// - Sennheiser: all `.sennheiserWireless`
 /// - PCO: all `.pcoRundown`
-/// - Time/Text/Separator/Other likewise
+/// - Time and the other kinds `ModuleGraphNodeCatalog` gives a node likewise
 private func buildModuleGroups() -> [ModuleGroup] {
     let startedAt = CFAbsoluteTimeGetCurrent()
     let groups = Self.buildGroups(from: captureModuleGroupInputs())
@@ -10663,6 +10663,10 @@ nonisolated private static func resolvedPersonTeamNameStatic(_ person: PersonTil
 }
 
 private static func describeModuleForGroupingStatic(module: DashboardModuleModel, tileName: String, pcoAssignmentsDict: [String: String]?, pcoPositionToTeamName: [String: String]?) -> ModuleDescription {
+    // Which modules get a node lives in ModuleGraphNodeCatalog; this only adds titles.
+    guard let key = ModuleGraphNodeCatalog.nodeKey(for: module.kind) else {
+        return ModuleDescription(key: "", title: "", memberTitle: "")
+    }
     switch module.kind {
     case .person(let personModel):
         let fullName = resolvedPersonDisplayNameStatic(personModel, tileFallback: tileName, pcoAssignmentsDict: pcoAssignmentsDict)
@@ -10670,54 +10674,32 @@ private static func describeModuleForGroupingStatic(module: DashboardModuleModel
         let label = position.isEmpty ? fullName : "\(position) — \(fullName)"
         let team = resolvedPersonTeamNameStatic(personModel, pcoPositionToTeamName: pcoPositionToTeamName)
         let packed = team.isEmpty ? label : (label + "\n__TEAM__:" + team)
-        return ModuleDescription(key: "moduleGroup.person", title: "People", memberTitle: packed)
+        return ModuleDescription(key: key, title: "People", memberTitle: packed)
     case .shureWireless:
-        return ModuleDescription(key: "moduleGroup.shure", title: "Shure Wireless", memberTitle: tileName)
+        return ModuleDescription(key: key, title: "Shure Wireless", memberTitle: tileName)
     case .shureOverview:
-        return ModuleDescription(key: "moduleGroup.shure", title: "Shure Overview", memberTitle: tileName)
+        return ModuleDescription(key: key, title: "Shure Overview", memberTitle: tileName)
     case .sennheiserWireless:
-        return ModuleDescription(key: "moduleGroup.sennheiser", title: "Sennheiser Wireless", memberTitle: tileName)
+        return ModuleDescription(key: key, title: "Sennheiser Wireless", memberTitle: tileName)
     case .youtubeStreamMonitor:
-        return ModuleDescription(key: "moduleGroup.youtube", title: "YouTube Stream Monitor", memberTitle: tileName)
+        return ModuleDescription(key: key, title: "YouTube Stream Monitor", memberTitle: tileName)
     case .pcoRundown:
-        return ModuleDescription(key: "moduleGroup.pco", title: "Planning Center", memberTitle: "Rundown")
+        return ModuleDescription(key: key, title: "Planning Center", memberTitle: "Rundown")
     case .pcoTeamAssignments:
-        return ModuleDescription(key: "moduleGroup.pco", title: "Planning Center", memberTitle: "Team Assignments")
-    case .rosterTeamAssignments:
-        return ModuleDescription(key: "moduleGroup.roster", title: "Roster Team Assignments", memberTitle: tileName)
+        return ModuleDescription(key: key, title: "Planning Center", memberTitle: "Team Assignments")
     case .time:
-        return ModuleDescription(key: "moduleGroup.time", title: "Time", memberTitle: tileName)
+        return ModuleDescription(key: key, title: "Time", memberTitle: tileName)
     case .timecode:
-        return ModuleDescription(key: "moduleGroup.time", title: "Timecode", memberTitle: tileName)
-    case .dawTransport:
-        return ModuleDescription(key: "", title: "", memberTitle: "")
-    case .rosterPicker:
-        return ModuleDescription(key: "moduleGroup.rosterPicker", title: "Picker", memberTitle: tileName)
-    case .text:
-        return ModuleDescription(key: "moduleGroup.text", title: "Text", memberTitle: tileName)
-    case .image:
-        return ModuleDescription(key: "moduleGroup.image", title: "Image", memberTitle: tileName)
-    case .document:
-        return ModuleDescription(key: "moduleGroup.document", title: "Document", memberTitle: tileName)
-    case .ndi:
-        return ModuleDescription(key: "moduleGroup.ndi", title: "NDI Feed", memberTitle: tileName)
-    case .webpage:
-        return ModuleDescription(key: "moduleGroup.webpage", title: "Webpage", memberTitle: tileName)
-    case .separator:
-        return ModuleDescription(key: "moduleGroup.separator", title: "Separators", memberTitle: tileName)
-    case .proPresenter:
-        return ModuleDescription(key: "", title: "", memberTitle: "")
+        return ModuleDescription(key: key, title: "Timecode", memberTitle: tileName)
     case .resolume:
-        return ModuleDescription(key: "moduleGroup.resolume", title: "Resolume", memberTitle: tileName)
+        return ModuleDescription(key: key, title: "Resolume", memberTitle: tileName)
     case .dbReader:
-        return ModuleDescription(key: "moduleGroup.dbThreshold", title: "dB Threshold", memberTitle: tileName)
+        return ModuleDescription(key: key, title: "dB Threshold", memberTitle: tileName)
     case .liveTranscription:
-        return ModuleDescription(key: "moduleGroup.transcription", title: "Word Trigger", memberTitle: tileName)
-    case .button:
-        return ModuleDescription(key: "", title: "", memberTitle: "")
-    case .rta:
-        return ModuleDescription(key: "", title: "", memberTitle: "")
-    case .spectrograph:
+        return ModuleDescription(key: key, title: "Word Trigger", memberTitle: tileName)
+    case .rosterTeamAssignments, .rosterPicker, .text, .image, .document, .ndi, .webpage, .separator,
+         .dawTransport, .proPresenter, .button, .rta, .spectrograph:
+        // The catalog gives these no node, so the guard above has already returned.
         return ModuleDescription(key: "", title: "", memberTitle: "")
     }
 }
@@ -10812,66 +10794,6 @@ private static func buildGroups(from inputs: ModuleGroupInputs) -> [ModuleGroup]
     }
     groups.sort { $0.title < $1.title }
     return groups
-}
-
-private func describeModuleForGrouping(module: DashboardModuleModel, tileName: String) -> ModuleDescription {
-    switch module.kind {
-    case .person(let personModel):
-        let fullName = resolvedPersonDisplayName(personModel, tileFallback: tileName)
-        let position = resolvedPersonPositionLabel(personModel)
-        let label = position.isEmpty ? fullName : "\(position) — \(fullName)"
-        let team = resolvedPersonTeamName(personModel)
-        let packed = team.isEmpty ? label : (label + "\n__TEAM__:" + team)
-        return ModuleDescription(key: "moduleGroup.person", title: "People", memberTitle: packed)
-    case .shureWireless:
-        return ModuleDescription(key: "moduleGroup.shure", title: "Shure Wireless", memberTitle: tileName)
-    case .shureOverview:
-        return ModuleDescription(key: "moduleGroup.shure", title: "Shure Overview", memberTitle: tileName)
-    case .sennheiserWireless:
-        return ModuleDescription(key: "moduleGroup.sennheiser", title: "Sennheiser Wireless", memberTitle: tileName)
-    case .youtubeStreamMonitor:
-        return ModuleDescription(key: "moduleGroup.youtube", title: "YouTube Stream Monitor", memberTitle: tileName)
-    case .pcoRundown:
-        return ModuleDescription(key: "moduleGroup.pco", title: "Planning Center", memberTitle: "Rundown")
-    case .pcoTeamAssignments:
-        return ModuleDescription(key: "moduleGroup.pco", title: "Planning Center", memberTitle: "Team Assignments")
-    case .rosterTeamAssignments:
-        return ModuleDescription(key: "moduleGroup.roster", title: "Roster Team Assignments", memberTitle: tileName)
-    case .time:
-        return ModuleDescription(key: "moduleGroup.time", title: "Time", memberTitle: tileName)
-    case .timecode:
-        return ModuleDescription(key: "moduleGroup.time", title: "Timecode", memberTitle: tileName)
-    case .dawTransport:
-        return ModuleDescription(key: "", title: "", memberTitle: "")
-    case .rosterPicker:
-        return ModuleDescription(key: "moduleGroup.rosterPicker", title: "Picker", memberTitle: tileName)
-    case .text:
-        return ModuleDescription(key: "moduleGroup.text", title: "Text", memberTitle: tileName)
-    case .image:
-        return ModuleDescription(key: "moduleGroup.image", title: "Image", memberTitle: tileName)
-    case .document:
-        return ModuleDescription(key: "moduleGroup.document", title: "Document", memberTitle: tileName)
-    case .ndi:
-        return ModuleDescription(key: "moduleGroup.ndi", title: "NDI Feed", memberTitle: tileName)
-    case .webpage:
-        return ModuleDescription(key: "moduleGroup.webpage", title: "Webpage", memberTitle: tileName)
-    case .separator:
-        return ModuleDescription(key: "moduleGroup.separator", title: "Separators", memberTitle: tileName)
-    case .proPresenter:
-        return ModuleDescription(key: "", title: "", memberTitle: "")
-    case .resolume:
-        return ModuleDescription(key: "moduleGroup.resolume", title: "Resolume", memberTitle: tileName)
-    case .dbReader:
-        return ModuleDescription(key: "moduleGroup.dbThreshold", title: "dB Threshold", memberTitle: tileName)
-    case .liveTranscription:
-        return ModuleDescription(key: "moduleGroup.transcription", title: "Word Trigger", memberTitle: tileName)
-    case .button:
-        return ModuleDescription(key: "", title: "", memberTitle: "")
-    case .rta:
-        return ModuleDescription(key: "", title: "", memberTitle: "")
-    case .spectrograph:
-        return ModuleDescription(key: "", title: "", memberTitle: "")
-    }
 }
 
 private func unpackLegacyRundownTitleAndKey(from raw: String) -> LegacyRundownUnpack {

@@ -6,6 +6,7 @@
 //  Nodes are existing Dashboard tiles; the graph stores only layout + links.
 //
 
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -194,6 +195,144 @@ enum GraphNodeCategory: String, CaseIterable {
 
     var borderColor: Color {
         accentColor.opacity(self == .unknown ? 0.18 : 0.30)
+    }
+}
+
+// MARK: - Module-backed nodes
+
+/// Which canvas modules get a node in the Automation view.
+///
+/// All modules of one kind on a tab share one canvas-backed node. That node is only worth
+/// showing when the graph can do something with it: the runtime fires it as a trigger,
+/// reads a value from it, or a destination acts on its members. Modules that only display
+/// something (Text, Image, Separator, …) get no node.
+enum ModuleGraphNodeCatalog {
+
+    /// Keys the runtime acts on: triggers, People/PCO sources for consoles, dB and
+    /// transcription triggers.
+    static let automatedNodeKeys: Set<String> = [
+        "moduleGroup.person",
+        "moduleGroup.shure",
+        "moduleGroup.sennheiser",
+        "moduleGroup.pco",
+        "moduleGroup.time",
+        "moduleGroup.dbThreshold",
+        "moduleGroup.transcription"
+    ]
+
+    /// Keys that have no automation yet but are kept as a place for planned work
+    /// (stream-health triggers, Resolume clip triggers and actions). Don't add to this
+    /// list without a plan to give the node outputs or settings.
+    static let keptForPlannedAutomationNodeKeys: Set<String> = [
+        "moduleGroup.youtube",
+        "moduleGroup.resolume"
+    ]
+
+    /// Keys that display-only modules used to produce. Those nodes had no ports, settings
+    /// or runtime path, and links from them carried nothing. Saved graphs may still hold
+    /// their layout, hidden flag or links: `DashboardGraph.removeRetiredCanvasNodes(tabIds:)`
+    /// drops that state when a dashboard loads.
+    static let retiredCanvasNodeKeys: Set<String> = [
+        "moduleGroup.text",
+        "moduleGroup.image",
+        "moduleGroup.document",
+        "moduleGroup.ndi",
+        "moduleGroup.webpage",
+        "moduleGroup.separator",
+        "moduleGroup.roster",
+        "moduleGroup.rosterPicker"
+    ]
+
+    /// The node key modules of this kind are grouped under, or nil when they get no
+    /// canvas-backed node.
+    static func nodeKey(for kind: DashboardModuleKind) -> String? {
+        switch kind {
+        case .person: return "moduleGroup.person"
+        case .shureWireless, .shureOverview: return "moduleGroup.shure"
+        case .sennheiserWireless: return "moduleGroup.sennheiser"
+        case .pcoRundown, .pcoTeamAssignments: return "moduleGroup.pco"
+        case .time, .timecode: return "moduleGroup.time"
+        case .dbReader: return "moduleGroup.dbThreshold"
+        case .liveTranscription: return "moduleGroup.transcription"
+        case .youtubeStreamMonitor: return "moduleGroup.youtube"
+        case .resolume: return "moduleGroup.resolume"
+        // Display only: nothing to automate.
+        case .text, .image, .document, .ndi, .webpage, .separator,
+             .rosterTeamAssignments, .rosterPicker:
+            return nil
+        // No automation surface yet.
+        case .dawTransport, .proPresenter, .rta, .spectrograph:
+            return nil
+        // Each Button module gets its own trigger node (`reconcileButtonTriggerNodes`).
+        case .button:
+            return nil
+        }
+    }
+
+    /// The id of a tab's canvas-backed node for `groupKey`. Must match
+    /// `GraphDashboardView.groupNodeId(for:)` and the runtime's copy.
+    static func canvasGroupNodeId(tabId: UUID, groupKey: String) -> UUID {
+        let digest = SHA256.hash(data: Data((tabId.uuidString + "|" + groupKey).utf8))
+        let bytes = Array(digest.prefix(16))
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+}
+
+extension DashboardGraph {
+    /// Drops what a saved graph still holds for retired canvas-backed nodes (see
+    /// `ModuleGraphNodeCatalog.retiredCanvasNodeKeys`): layouts, hidden flags, links that
+    /// start or end at them, and any stray graph-only instance with a retired key. Links
+    /// between other nodes are kept.
+    ///
+    /// Canvas-backed node ids depend on the tab, so pass every tab id the graph may have
+    /// been edited under (one for a per-tab graph, all of them for the universal graph).
+    /// Returns true if anything was removed.
+    @discardableResult
+    mutating func removeRetiredCanvasNodes(tabIds: [UUID]) -> Bool {
+        let retiredKeys = ModuleGraphNodeCatalog.retiredCanvasNodeKeys
+        var retiredIds = Set<UUID>()
+        for tabId in tabIds {
+            for key in retiredKeys {
+                retiredIds.insert(ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: tabId, groupKey: key))
+            }
+        }
+        for instance in moduleGroupNodeInstances where retiredKeys.contains(instance.groupKey) {
+            retiredIds.insert(instance.id)
+        }
+
+        func refersToRetired(_ portId: String, _ tileId: UUID) -> Bool {
+            if retiredIds.contains(tileId) { return true }
+            if portId.hasPrefix("node:"), let id = UUID(uuidString: String(portId.dropFirst(5))),
+               retiredIds.contains(id) { return true }
+            if let id = nodeIdByPortId[portId], retiredIds.contains(id) { return true }
+            return false
+        }
+
+        var changed = false
+        let linkCount = links.count
+        links.removeAll { refersToRetired($0.fromPortId, $0.fromTileId) || refersToRetired($0.toPortId, $0.toTileId) }
+        if links.count != linkCount { changed = true }
+
+        let instanceCount = moduleGroupNodeInstances.count
+        moduleGroupNodeInstances.removeAll { retiredIds.contains($0.id) }
+        if moduleGroupNodeInstances.count != instanceCount { changed = true }
+
+        for id in retiredIds where tileLayouts.removeValue(forKey: id) != nil { changed = true }
+
+        let hiddenCount = hiddenNodeIds.count
+        hiddenNodeIds.removeAll { retiredIds.contains($0) }
+        if hiddenNodeIds.count != hiddenCount { changed = true }
+
+        let portCount = nodeIdByPortId.count
+        nodeIdByPortId = nodeIdByPortId.filter { !retiredIds.contains($0.value) }
+        if nodeIdByPortId.count != portCount { changed = true }
+
+        let enabledCount = enabledModuleGroupKeys.count
+        enabledModuleGroupKeys.removeAll { retiredKeys.contains($0) }
+        if enabledModuleGroupKeys.count != enabledCount { changed = true }
+
+        return changed
     }
 }
 
