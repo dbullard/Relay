@@ -225,7 +225,7 @@ struct DashboardTileContainer: View {
             }()
 
             ZStack {
-                RoundedRectangle(cornerRadius: tileCornerRadius)
+                RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
                     .strokeBorder(
                         outlineColor,
                         lineWidth: (isSelected && !isLiveMode) ? outlineLineWidth : 0
@@ -250,7 +250,7 @@ struct DashboardTileContainer: View {
         let primary = remoteEditors[0].color
 
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: tileCornerRadius)
+            RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous)
                 .strokeBorder(primary, lineWidth: ringWidth)
                 .frame(width: size.width, height: size.height)
                 .allowsHitTesting(false)

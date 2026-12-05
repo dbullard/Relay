@@ -48,65 +48,26 @@ public struct SelectiveRoundedCorners: Shape {
     }
 
     public func path(in rect: CGRect) -> Path {
-        var path = Path()
-
-        let r = min(radius, min(rect.width, rect.height) / 2)
-
-        let minX = rect.minX
-        let maxX = rect.maxX
-        let minY = rect.minY
-        let maxY = rect.maxY
+        let r = max(0, min(radius, min(rect.width, rect.height) / 2))
 
         let tl = (corners.rawValue & CornerMask.topLeft.rawValue) != 0 ? r : 0
         let tr = (corners.rawValue & CornerMask.topRight.rawValue) != 0 ? r : 0
         let bl = (corners.rawValue & CornerMask.bottomLeft.rawValue) != 0 ? r : 0
         let br = (corners.rawValue & CornerMask.bottomRight.rawValue) != 0 ? r : 0
 
-        // Start at top-left, shifted in by the top-left radius
-        path.move(to: CGPoint(x: minX + tl, y: minY))
-
-        // Top edge and top-right corner
-        path.addLine(to: CGPoint(x: maxX - tr, y: minY))
-        if tr > 0 {
-            path.addArc(center: CGPoint(x: maxX - tr, y: minY + tr),
-                        radius: tr,
-                        startAngle: .degrees(-90),
-                        endAngle: .degrees(0),
-                        clockwise: false)
-        }
-
-        // Right edge and bottom-right corner
-        path.addLine(to: CGPoint(x: maxX, y: maxY - br))
-        if br > 0 {
-            path.addArc(center: CGPoint(x: maxX - br, y: maxY - br),
-                        radius: br,
-                        startAngle: .degrees(0),
-                        endAngle: .degrees(90),
-                        clockwise: false)
-        }
-
-        // Bottom edge and bottom-left corner
-        path.addLine(to: CGPoint(x: minX + bl, y: maxY))
-        if bl > 0 {
-            path.addArc(center: CGPoint(x: minX + bl, y: maxY - bl),
-                        radius: bl,
-                        startAngle: .degrees(90),
-                        endAngle: .degrees(180),
-                        clockwise: false)
-        }
-
-        // Left edge and top-left corner
-        path.addLine(to: CGPoint(x: minX, y: minY + tl))
-        if tl > 0 {
-            path.addArc(center: CGPoint(x: minX + tl, y: minY + tl),
-                        radius: tl,
-                        startAngle: .degrees(180),
-                        endAngle: .degrees(270),
-                        clockwise: false)
-        }
-
-        path.closeSubpath()
-        return path
+        // Continuous ("squircle") corners, matching the tile's outer
+        // `RoundedRectangle(style: .continuous)` so a module clip and the tile clip
+        // trace the same curve.
+        return UnevenRoundedRectangle(
+            cornerRadii: RectangleCornerRadii(
+                topLeading: tl,
+                bottomLeading: bl,
+                bottomTrailing: br,
+                topTrailing: tr
+            ),
+            style: .continuous
+        )
+        .path(in: rect)
     }
 }
 
