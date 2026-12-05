@@ -882,6 +882,9 @@ struct ExternalDevicesSettingsView: View {
                     Text(name)
                         .font(.body)
                         .foregroundStyle(isAdded ? HierarchicalShapeStyle.secondary : .primary)
+                    if isPreviewScanResult(result) {
+                        PreviewBadgeView(fontSize: 9)
+                    }
                     if result.isProvisional {
                         discoveryTag("Provisional", tint: .secondary)
                     }
@@ -920,6 +923,15 @@ struct ExternalDevicesSettingsView: View {
             guard !isAdded else { return }
             toggleDiscoverySelection(result)
         }
+    }
+
+    /// Same rule as the saved device list, applied to what the scan identified.
+    private func isPreviewScanResult(_ result: ExternalDeviceDiscoveryResult) -> Bool {
+        ExternalDeviceConfig.isPreviewIntegration(
+            kind: result.kind,
+            consoleModel: result.consoleModelIdentifier.flatMap(AudioConsoleModel.from(identifier:)),
+            shureModel: resolvedShureModelIdentifier(for: result).flatMap(ShureNetworkModel.init(rawValue:))
+        )
     }
 
     private func discoveryTag(_ text: String, tint: Color) -> some View {
@@ -1783,7 +1795,7 @@ struct ExternalDevicesSettingsView: View {
                 }
             } else {
                 HStack(spacing: 6) {
-                    if device.kind == .sennheiserWireless || device.audioConsoleModel?.isPreview == true {
+                    if device.isPreviewIntegration {
                         PreviewBadgeView(fontSize: 9)
                     }
                     Text(device.kind.displayName)
@@ -1793,7 +1805,7 @@ struct ExternalDevicesSettingsView: View {
             }
 #else
             HStack(spacing: 6) {
-                if device.kind == .sennheiserWireless || device.audioConsoleModel?.isPreview == true {
+                if device.isPreviewIntegration {
                     PreviewBadgeView(fontSize: 9)
                 }
                 Text(device.kind.displayName)
@@ -4386,6 +4398,9 @@ private struct ExternalDeviceDetailEditor: View {
                 if device.kind == .shureWireless {
                     GroupBox("Shure Model") {
                         VStack(alignment: .leading, spacing: 8) {
+                            if resolvedShureModel?.isPreviewOnly == true {
+                                PreviewBadgeView(fontSize: 9)
+                            }
                             Picker("Model", selection: Binding<ShureNetworkModel?>(
                                 get: {
                                     if let explicit = selectedShureModel {
@@ -4409,7 +4424,13 @@ private struct ExternalDeviceDetailEditor: View {
                                 }
                             )) {
                                 ForEach(ShureNetworkModel.selectionCases) { model in
-                                    Text(model.displayName).tag(Optional(model))
+                                    HStack(spacing: 6) {
+                                        Text(model.displayName)
+                                        if model.isPreviewOnly {
+                                            PreviewBadgeView(fontSize: 9)
+                                        }
+                                    }
+                                    .tag(Optional(model))
                                 }
                             }
                             .pickerStyle(.menu)

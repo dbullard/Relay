@@ -708,6 +708,30 @@ extension ExternalDeviceConfig {
         ])
     }
 
+    /// Integrations not yet confirmed on real hardware; these show the PREVIEW badge.
+    var isPreviewIntegration: Bool {
+        ExternalDeviceConfig.isPreviewIntegration(
+            kind: kind,
+            consoleModel: audioConsoleModel,
+            shureModel: shureNetworkModel
+        )
+    }
+
+    static func isPreviewIntegration(kind: ExternalDeviceKind,
+                                     consoleModel: AudioConsoleModel?,
+                                     shureModel: ShureNetworkModel?) -> Bool {
+        switch kind {
+        case .sennheiserWireless, .vistaConsole:
+            return true
+        case .audioConsole:
+            return consoleModel?.isPreview == true
+        case .shureWireless:
+            return shureModel?.isPreviewOnly == true
+        default:
+            return false
+        }
+    }
+
     /// Canonical Shure channel count: manual override, then the
     /// auto-detected licensed count (ANX4/ADTD/ADTQ), then the resolved
     /// model's fixed default. Falls back to raw model-string matching
