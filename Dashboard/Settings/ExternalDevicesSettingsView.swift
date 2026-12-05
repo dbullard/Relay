@@ -46,6 +46,8 @@ struct ExternalDevicesSettingsView: View {
     @State private var editorSnapshot: ExternalDeviceConfig?
     @State private var showsDiscoverySheet: Bool = false
     @State private var isRefreshingShureAfterScan: Bool = false
+    /// A refresh running without the progress sheet (after adding devices from a scan).
+    @State private var isRefreshingShureInBackground: Bool = false
     @State private var shureRefreshStatus: String = "Refreshing Shure device names…"
     @State private var shureRefreshToken: UUID = UUID()
     @State private var isRefreshingX32AfterScan: Bool = false
@@ -738,6 +740,12 @@ struct ExternalDevicesSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                if let problem = discoveryService.shureListenerProblem {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+
                 Text("Shure ANX4 / ADTD / ADTQ devices do not respond to network discovery and must be added manually by IP.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -760,38 +768,7 @@ struct ExternalDevicesSettingsView: View {
                     ForEach(discoveryResultsByKind, id: \.0) { kind, results in
                         Section(kind.displayName) {
                             ForEach(results) { result in
-                                let isSelected = selectedDiscoveryKeys.contains(discoveryKey(for: result))
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            Text(result.name)
-                                                .font(.body)
-                                            if result.isProvisional {
-                                                Text("Provisional")
-                                                    .font(.caption2)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(Capsule().fill(Color.secondary.opacity(0.2)))
-                                            }
-                                        }
-                                        Text(detailLine(for: result))
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Button {
-                                        toggleDiscoverySelection(result)
-                                    } label: {
-                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .imageScale(.large)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(isSelected ? "Deselect \(result.name)" : "Select \(result.name)")
-                                }
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    toggleDiscoverySelection(result)
-                                }
+                                discoveryRow(result)
                             }
                         }
                     }
@@ -819,32 +796,37 @@ struct ExternalDevicesSettingsView: View {
 
                 Spacer()
 
-                if selectedDiscoveryKeys.isEmpty && !discoveryService.results.isEmpty {
+                if !discoveryService.results.isEmpty, selectableDiscoveryResults.isEmpty {
+                    Text("Everything found is already added")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if actionableDiscoverySelection.isEmpty && !discoveryService.results.isEmpty {
                     Text("Select devices to add")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 Button(action: {
-                    let addedDevices = addSelectedDiscoveryResults()
-                    autoSyncX32AfterDiscovery(addedDevices)
-                    autoSyncDLiveAfterDiscovery(addedDevices)
+                    backfillScanIdentities()
+                    let outcome = applySelectedDiscoveryResults()
+                    autoSyncX32AfterDiscovery(outcome.added)
+                    autoSyncDLiveAfterDiscovery(outcome.added)
                     selectedDiscoveryKeys.removeAll()
                     discoveryService.stopScan()
                     showsDiscoverySheet = false
-                    var shureDevices = store.devices.filter { $0.kind == .shureWireless }
-                    guard !shureDevices.isEmpty else { return }
-                    let backfillCount = applyShureSLPDeviceIDBackfill(devices: shureDevices)
-                    if backfillCount > 0 {
-                        shureDevices = store.devices.filter { $0.kind == .shureWireless }
+                    // Read only the new and moved Shure devices, in the background: the
+                    // rest are already connected, and the list stays usable meanwhile.
+                    let touchedIDs = Set((outcome.added + outcome.updated).map(\.id))
+                    let shureDevices = store.devices.filter {
+                        $0.kind == .shureWireless && touchedIDs.contains($0.id)
                     }
-                    startShureRefresh(devices: shureDevices)
+                    startShureRefresh(devices: shureDevices, presentsProgress: false)
                 }) {
                     Text(discoveryAddButtonTitle)
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(selectedDiscoveryKeys.isEmpty)
+                .disabled(actionableDiscoverySelection.isEmpty)
             }
             }
             .padding(16)
@@ -854,11 +836,122 @@ struct ExternalDevicesSettingsView: View {
             }
             .onDisappear {
                 discoveryService.stopScan()
+                backfillScanIdentities()
             }
 
         .frame(minWidth: 520, minHeight: 520)
     }
 
+    }
+
+    private func discoveryRow(_ result: ExternalDeviceDiscoveryResult) -> some View {
+        let match = scanMatch(for: result)
+        let name = scannedDisplayName(for: result)
+        let isAdded = match.isAlreadyAdded
+        let isSelected = !isAdded && selectedDiscoveryKeys.contains(discoveryKey(for: result))
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(name)
+                        .font(.body)
+                        .foregroundStyle(isAdded ? HierarchicalShapeStyle.secondary : .primary)
+                    if result.isProvisional {
+                        discoveryTag("Provisional", tint: .secondary)
+                    }
+                    switch match {
+                    case .alreadyAdded:
+                        discoveryTag("Added", tint: .secondary)
+                    case .moved:
+                        discoveryTag("New IP", tint: .orange)
+                    case .new:
+                        EmptyView()
+                    }
+                }
+                Text(detailLine(for: result, match: match))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if isAdded {
+                Image(systemName: "checkmark.circle")
+                    .imageScale(.large)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityLabel("\(name) is already added")
+            } else {
+                Button {
+                    toggleDiscoverySelection(result)
+                } label: {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .imageScale(.large)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isSelected ? "Deselect \(name)" : "Select \(name)")
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !isAdded else { return }
+            toggleDiscoverySelection(result)
+        }
+    }
+
+    private func discoveryTag(_ text: String, tint: Color) -> some View {
+        Text(text)
+            .font(.caption2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(tint.opacity(0.2)))
+    }
+
+    /// How a scan row relates to the saved devices: by SLP device ID, then IP, then (Shure)
+    /// the device name read during the scan.
+    private func scanMatch(for result: ExternalDeviceDiscoveryResult) -> ExternalDeviceScanMatch {
+        ExternalDeviceScanMatcher.match(
+            kind: result.kind,
+            host: result.storedHost,
+            shureCID: result.shureCID,
+            shureDeviceName: discoveryService.shureDeviceNames[result.storedHost],
+            in: store.devices
+        )
+    }
+
+    /// The name the device reported (MIC3.101) when the scan read one; otherwise the
+    /// advertised name, which for Shure is only the factory model string.
+    private func scannedDisplayName(for result: ExternalDeviceDiscoveryResult) -> String {
+        if result.kind == .shureWireless, let name = discoveryService.shureDeviceNames[result.storedHost] {
+            return name
+        }
+        return result.name
+    }
+
+    private var selectableDiscoveryResults: [ExternalDeviceDiscoveryResult] {
+        discoveryService.results.filter { !scanMatch(for: $0).isAlreadyAdded }
+    }
+
+    /// Selected rows that Add would act on, paired with what it would do to each.
+    private var actionableDiscoverySelection: [(result: ExternalDeviceDiscoveryResult, match: ExternalDeviceScanMatch)] {
+        discoveryService.results.compactMap { result in
+            guard selectedDiscoveryKeys.contains(discoveryKey(for: result)) else { return nil }
+            let match = scanMatch(for: result)
+            return match.isAlreadyAdded ? nil : (result, match)
+        }
+    }
+
+    /// Records what the scan learned about devices already added: the SLP device ID, so a
+    /// later scan still recognises them after an IP change, and the device name when none
+    /// is saved. Leaves values that are already set alone.
+    private func backfillScanIdentities() {
+        for result in discoveryService.results where result.kind == .shureWireless {
+            guard case .alreadyAdded(let deviceID) = scanMatch(for: result),
+                  let device = store.devices.first(where: { $0.id == deviceID }) else { continue }
+            if device.shureDiscoveryCID == nil, let cid = result.shureCID {
+                store.updateDevice(id: deviceID) { $0.shureDiscoveryCID = cid }
+            }
+            let savedName = device.shureDeviceIDName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if savedName.isEmpty, let name = discoveryService.shureDeviceNames[result.storedHost] {
+                store.updateShureDeviceIDName(deviceID: deviceID, name: name)
+            }
+        }
     }
 
     private var shureRefreshSheet: some View {
@@ -879,16 +972,25 @@ struct ExternalDevicesSettingsView: View {
         let grouped = Dictionary(grouping: discoveryService.results) { $0.kind }
         return grouped
             .sorted { $0.key.displayName.localizedCaseInsensitiveCompare($1.key.displayName) == .orderedAscending }
-            .map { (kind: $0.key, results: $0.value) }
+            .map { group in
+                // Sort by the name shown: for Shure that's the name the device reported, not
+                // the factory model string the results arrive sorted by.
+                let sorted = group.value.sorted {
+                    scannedDisplayName(for: $0).localizedStandardCompare(scannedDisplayName(for: $1)) == .orderedAscending
+                }
+                return (kind: group.key, results: sorted)
+            }
     }
 
-    private func detailLine(for result: ExternalDeviceDiscoveryResult) -> String {
-        let ipLine = "\(result.displayHost):\(result.port)"
-        let model = normalizedShureModelName(result.model)
-        if let model, !model.isEmpty {
-            return "\(model) - \(ipLine)"
+    private func detailLine(for result: ExternalDeviceDiscoveryResult, match: ExternalDeviceScanMatch) -> String {
+        var line = "\(result.displayHost):\(result.port)"
+        if let model = normalizedShureModelName(result.model), !model.isEmpty {
+            line = "\(model) - \(line)"
         }
-        return ipLine
+        if case .moved(_, let previousHost) = match {
+            line += " · was \(previousHost)"
+        }
+        return line
     }
 
     private func discoveryKey(for result: ExternalDeviceDiscoveryResult) -> String {
@@ -937,45 +1039,6 @@ struct ExternalDevicesSettingsView: View {
         }
 
         return nil
-    }
-
-    private func applyShureSLPDeviceIDBackfill(devices: [ExternalDeviceConfig]) -> Int {
-        guard !discoveryService.results.isEmpty else { return 0 }
-        var updates = 0
-        for device in devices where device.kind == .shureWireless {
-            if let existing = device.shureDeviceIDName?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !existing.isEmpty {
-                continue
-            }
-            if let uacn = device.shureDiscoveryUACN,
-               uacn.uppercased().contains("IEM") {
-                let trimmed = uacn.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    store.updateShureDeviceIDName(deviceID: device.id, name: trimmed)
-                    updates += 1
-                }
-                continue
-            }
-            guard let slpMatch = discoveryService.results.first(where: {
-                $0.kind == .shureWireless &&
-                $0.serviceType == "slp-udp-8427" &&
-                $0.storedHost == device.host
-            }) else { continue }
-            if let uacn = slpMatch.shureUacn,
-               uacn.uppercased().contains("IEM") {
-                let trimmed = uacn.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    store.updateShureDeviceIDName(deviceID: device.id, name: trimmed)
-                    updates += 1
-                }
-            }
-        }
-#if DEBUG
-        if updates > 0 {
-            print("[ExternalDevices] Shure SLP device ID backfill applied count=\(updates)")
-        }
-#endif
-        return updates
     }
 
     private func resolvedShureModelIdentifier(for result: ExternalDeviceDiscoveryResult) -> String? {
@@ -1030,6 +1093,7 @@ struct ExternalDevicesSettingsView: View {
         }
         guard !shureDevices.isEmpty || !x32Devices.isEmpty else { return }
 
+        isRefreshingShureInBackground = false
         isRefreshingShureAfterScan = true
         let refreshToken = UUID()
         shureRefreshToken = refreshToken
@@ -1062,22 +1126,29 @@ struct ExternalDevicesSettingsView: View {
         }
     }
 
-    private func startShureRefresh(devices: [ExternalDeviceConfig]) {
+    /// Reads names and channels from `devices`. With `presentsProgress` false it runs without
+    /// the blocking progress sheet.
+    private func startShureRefresh(devices: [ExternalDeviceConfig], presentsProgress: Bool = true) {
         guard !devices.isEmpty else { return }
 
-        isRefreshingShureAfterScan = true
+        if presentsProgress {
+            isRefreshingShureAfterScan = true
+        } else {
+            isRefreshingShureInBackground = true
+        }
         let refreshToken = UUID()
         shureRefreshToken = refreshToken
         shureRefreshStatus = "Refreshing Shure devices…"
 
         Task.detached(priority: .utility) {
-            // Hard stop so the modal can't hang forever.
+            // Hard stop so the refresh can't hang forever.
             Task.detached(priority: .background) {
                 try? await Task.sleep(nanoseconds: 120_000_000_000)
                 await MainActor.run {
-                    guard isRefreshingShureAfterScan, shureRefreshToken == refreshToken else { return }
+                    guard isShureRefreshCurrent(refreshToken) else { return }
                     shureRefreshStatus = "Timed out refreshing Shure devices."
                     isRefreshingShureAfterScan = false
+                    isRefreshingShureInBackground = false
                 }
             }
 
@@ -1086,9 +1157,14 @@ struct ExternalDevicesSettingsView: View {
             await MainActor.run {
                 if shureRefreshToken == refreshToken {
                     isRefreshingShureAfterScan = false
+                    isRefreshingShureInBackground = false
                 }
             }
         }
+    }
+
+    private func isShureRefreshCurrent(_ refreshToken: UUID) -> Bool {
+        (isRefreshingShureAfterScan || isRefreshingShureInBackground) && shureRefreshToken == refreshToken
     }
 
     private func runShureRefresh(devices: [ExternalDeviceConfig], refreshToken: UUID) async {
@@ -1119,7 +1195,7 @@ struct ExternalDevicesSettingsView: View {
                     let (index, device) = next
                     group.addTask {
                         let shouldContinue = await MainActor.run {
-                            isRefreshingShureAfterScan && shureRefreshToken == refreshToken
+                            isShureRefreshCurrent(refreshToken)
                         }
                         guard shouldContinue else { return (index, false, device) }
                         let label = "(\(index + 1)/\(total)) \(device.name) \(device.host)"
@@ -1332,70 +1408,111 @@ struct ExternalDevicesSettingsView: View {
         }
     }
 
-    private func addSelectedDiscoveryResults() -> [ExternalDeviceConfig] {
-        let selectedKeys = selectedDiscoveryKeys
-        guard !selectedKeys.isEmpty else { return [] }
+    /// Adds the selected new devices and moves selected known devices to their new IP.
+    /// Re-checks each row against the store as it goes, so nothing is added twice.
+    private func applySelectedDiscoveryResults() -> (added: [ExternalDeviceConfig], updated: [ExternalDeviceConfig]) {
         var added: [ExternalDeviceConfig] = []
-        for result in discoveryService.results {
-            let key = discoveryKey(for: result)
-            guard selectedKeys.contains(key) else { continue }
-            let resolvedPort = resolvedDiscoveryPort(for: result)
-            let shureDeviceIDName = resolvedShureDeviceIDName(for: result)
-            let shureModelIdentifier = resolvedShureModelIdentifier(for: result)
-            let psmSessionHost = result.shureSdtHost
-            let psmSessionPort = result.shureSdtPort
-            #if DEBUG
-            print("[ExternalDeviceScan] add name=\(result.name) kind=\(result.kind.rawValue) host=\(result.storedHost) port=\(resolvedPort) service=\(result.serviceType)")
-            #endif
-            if result.kind == .shureWireless, WirelessLoggingPreferences.shureMasterVerbose {
-                let modelDescription = shureModelIdentifier ?? result.model ?? "unknown"
-                RelayDiagnosticsStore.shared.recordShureTrace(
-                    "discovery add_device name=\(result.name) host=\(result.storedHost) port=\(resolvedPort) service=\(result.serviceType) model=\(modelDescription)"
-                )
+        var updated: [ExternalDeviceConfig] = []
+        for (result, _) in actionableDiscoverySelection {
+            switch scanMatch(for: result) {
+            case .alreadyAdded:
+                continue
+            case .moved(let deviceID, let previousHost):
+                updateMovedDevice(deviceID, from: previousHost, to: result)
+                if let device = store.devices.first(where: { $0.id == deviceID }) {
+                    updated.append(device)
+                }
+            case .new:
+                added.append(addDiscoveredDevice(result))
             }
-            let device = store.addDevice(
-                name: result.name,
-                kind: result.kind,
-                host: result.storedHost,
-                port: resolvedPort,
-                consoleModelIdentifier: result.consoleModelIdentifier,
-                consoleSubmodelIdentifier: result.consoleSubmodelIdentifier,
-                shureModelIdentifier: shureModelIdentifier,
-                shureDeviceIDName: shureDeviceIDName,
-                psmSessionHost: psmSessionHost,
-                psmSessionPort: psmSessionPort,
-                shureDiscoveryCID: result.shureCID,
-                shureDiscoveryUACN: result.shureUacn,
-                shureDiscoveryFCTN: result.shureFctn,
-                shureSdtHost: result.shureSdtHost,
-                shureSdtPort: result.shureSdtPort,
-                shureDiscoveryDDLURL: result.shureDdlURL
-            )
-            added.append(device)
         }
-        return added
+        return (added, updated)
+    }
+
+    private func updateMovedDevice(_ deviceID: UUID, from previousHost: String, to result: ExternalDeviceDiscoveryResult) {
+        #if DEBUG
+        print("[ExternalDeviceScan] update host device=\(deviceID) from=\(previousHost) to=\(result.storedHost)")
+        #endif
+        if result.kind == .shureWireless, WirelessLoggingPreferences.shureMasterVerbose {
+            RelayDiagnosticsStore.shared.recordShureTrace(
+                "discovery update_host from=\(previousHost) to=\(result.storedHost) service=\(result.serviceType)"
+            )
+        }
+        store.updateDevice(id: deviceID) { device in
+            device.host = result.storedHost
+            if let cid = result.shureCID { device.shureDiscoveryCID = cid }
+            if device.shureSdtHost == previousHost || result.shureSdtHost != nil {
+                device.shureSdtHost = result.shureSdtHost ?? result.storedHost
+            }
+            if let port = result.shureSdtPort { device.shureSdtPort = port }
+            if device.psmSessionHost == previousHost {
+                device.psmSessionHost = result.shureSdtHost ?? result.storedHost
+            }
+        }
+    }
+
+    private func addDiscoveredDevice(_ result: ExternalDeviceDiscoveryResult) -> ExternalDeviceConfig {
+        let resolvedPort = resolvedDiscoveryPort(for: result)
+        let scannedName = discoveryService.shureDeviceNames[result.storedHost]
+        let shureDeviceIDName = scannedName ?? resolvedShureDeviceIDName(for: result)
+        let shureModelIdentifier = resolvedShureModelIdentifier(for: result)
+        #if DEBUG
+        print("[ExternalDeviceScan] add name=\(result.name) kind=\(result.kind.rawValue) host=\(result.storedHost) port=\(resolvedPort) service=\(result.serviceType)")
+        #endif
+        if result.kind == .shureWireless, WirelessLoggingPreferences.shureMasterVerbose {
+            let modelDescription = shureModelIdentifier ?? result.model ?? "unknown"
+            RelayDiagnosticsStore.shared.recordShureTrace(
+                "discovery add_device name=\(scannedDisplayName(for: result)) host=\(result.storedHost) port=\(resolvedPort) service=\(result.serviceType) model=\(modelDescription)"
+            )
+        }
+        return store.addDevice(
+            name: scannedDisplayName(for: result),
+            kind: result.kind,
+            host: result.storedHost,
+            port: resolvedPort,
+            consoleModelIdentifier: result.consoleModelIdentifier,
+            consoleSubmodelIdentifier: result.consoleSubmodelIdentifier,
+            shureModelIdentifier: shureModelIdentifier,
+            shureDeviceIDName: shureDeviceIDName,
+            psmSessionHost: result.shureSdtHost,
+            psmSessionPort: result.shureSdtPort,
+            shureDiscoveryCID: result.shureCID,
+            shureDiscoveryUACN: result.shureUacn,
+            shureDiscoveryFCTN: result.shureFctn,
+            shureSdtHost: result.shureSdtHost,
+            shureSdtPort: result.shureSdtPort,
+            shureDiscoveryDDLURL: result.shureDdlURL
+        )
     }
 
     private var allDiscoverySelected: Bool {
-        let allKeys = Set(discoveryService.results.map { discoveryKey(for: $0) })
+        let allKeys = Set(selectableDiscoveryResults.map { discoveryKey(for: $0) })
         return !allKeys.isEmpty && allKeys.isSubset(of: selectedDiscoveryKeys)
     }
 
     private func selectAllDiscoverySelections() {
-        selectedDiscoveryKeys = Set(discoveryService.results.map { discoveryKey(for: $0) })
+        selectedDiscoveryKeys = Set(selectableDiscoveryResults.map { discoveryKey(for: $0) })
     }
 
     private func clearAllDiscoverySelections() {
         selectedDiscoveryKeys.removeAll()
     }
 
-    /// The scan sheet's primary action names what it does ("Add 2 Devices") rather than a
-    /// disabled "Done", so it's clear the user needs to select results first.
+    /// The scan sheet's primary action names what it does ("Add 2 Devices", "Update 1
+    /// Device") rather than a disabled "Done", so it's clear the user needs to select first.
     private var discoveryAddButtonTitle: String {
-        switch selectedDiscoveryKeys.count {
-        case 0: return "Add Selected"
-        case 1: return "Add 1 Device"
-        case let count: return "Add \(count) Devices"
+        let selection = actionableDiscoverySelection
+        let movedCount = selection.filter {
+            if case .moved = $0.match { return true }
+            return false
+        }.count
+        let newCount = selection.count - movedCount
+        func devices(_ count: Int) -> String { count == 1 ? "1 Device" : "\(count) Devices" }
+        switch (newCount, movedCount) {
+        case (0, 0): return "Add Selected"
+        case (_, 0): return "Add \(devices(newCount))"
+        case (0, _): return "Update \(devices(movedCount))"
+        default: return "Add \(newCount), Update \(movedCount)"
         }
     }
 

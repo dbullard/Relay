@@ -57,6 +57,8 @@ final class ShureSLPDiscoveryService: ObservableObject {
     @Published private(set) var devices: [ShureSLPDiscoveredDevice] = []
     @Published private(set) var isRunning: Bool = false
     @Published private(set) var didActivity: Bool = false
+    /// Why the last `start()` failed, in words a user can act on.
+    private(set) var lastStartFailure: String?
     var debugLoggingEnabled: Bool = false
 
     private let multicastGroup = "239.255.254.253"
@@ -80,15 +82,19 @@ final class ShureSLPDiscoveryService: ObservableObject {
     private nonisolated(unsafe) let counters = DiscoveryScanCounters()
     private var discoveredDeviceCount: Int = 0
 
-    func start(probeData: Data? = nil) {
-        guard !isRunning else { return }
+    /// Starts listening. Returns false when the socket can't be opened; `lastStartFailure`
+    /// then says why.
+    @discardableResult
+    func start(probeData: Data? = nil) -> Bool {
+        guard !isRunning else { return true }
+        lastStartFailure = nil
         guard openSocket() else {
             #if DEBUG
             if debugLoggingEnabled {
-                print("[ShureSLPDiscovery] Failed to open socket")
+                print("[ShureSLPDiscovery] Failed to open socket: \(lastStartFailure ?? "unknown")")
             }
             #endif
-            return
+            return false
         }
 
         devices.removeAll()
@@ -106,6 +112,7 @@ final class ShureSLPDiscoveryService: ObservableObject {
         scheduleIdleStop()
 
         sendProbe(probeData ?? buildServiceAgentDiscoveryRequest())
+        return true
     }
 
     func stop() {
@@ -146,7 +153,10 @@ final class ShureSLPDiscoveryService: ObservableObject {
     private func openSocket() -> Bool {
         #if canImport(Darwin)
         socketFD = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        guard socketFD >= 0 else { return false }
+        guard socketFD >= 0 else {
+            lastStartFailure = "couldn't open a UDP socket (\(String(cString: strerror(errno))))"
+            return false
+        }
         NetworkUtils.makeSocketNonBlocking(socketFD)
 
         var reuse: Int32 = 1
@@ -162,14 +172,19 @@ final class ShureSLPDiscoveryService: ObservableObject {
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socketFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
         guard bindResult == 0 else {
+            let bindErrno = errno
             close(socketFD)
             socketFD = -1
+            lastStartFailure = bindErrno == EADDRINUSE
+                ? "UDP port \(port) is in use by another app (Shure Wireless Workbench, for example)"
+                : "couldn't listen on UDP port \(port) (\(String(cString: strerror(bindErrno))))"
             return false
         }
 
         if !joinMulticastOnAllInterfaces() {
             close(socketFD)
             socketFD = -1
+            lastStartFailure = "couldn't join the Shure discovery group on any network interface"
             return false
         }
 
