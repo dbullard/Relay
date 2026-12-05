@@ -540,6 +540,60 @@ enum ShureULXDProtocol {
     }
 }
 
+/// PSM1000 P10T transmitter queries, from real P10Ts. A P10T answers GET with REPORT,
+/// only acts on a command ending in CRLF (sendRaw's framing), and silently ignores any
+/// key it doesn't have -- no REP ERR -- which is how receiver polling sent it ignored
+/// commands every tick unnoticed: GET 0 ALL, SAMPLE 0 ALL, RX_RF_LVL, RF_ANTENNA,
+/// RSSI_LED_BITMAP, AUDIO_LVL, every BATT_* key and AUDIO_MUTE. It answers the keys
+/// below, per channel (1 and 2). Its audio meters need no query: it streams
+/// AUDIO_IN_LVL_L/R REPORTs on its own at its METER_RATE.
+enum ShureP10TProtocol {
+    static func isP10T(networkModel: ShureNetworkModel?, modelIdentifier: String?) -> Bool {
+        if networkModel == .p10t { return true }
+        return (modelIdentifier ?? "").uppercased().contains("P10T")
+    }
+
+    /// Asked once per channel at connect.
+    static let startupChannelKeys = ["CHAN_NAME", "FREQUENCY", "GROUP_CHAN", "RF_TX_LVL", "RF_MUTE", "AUDIO_IN_LVL"]
+
+    static func startupChannelCommands(channel: Int) -> [String] {
+        startupChannelKeys.map { "GET \(channel) \($0)" }
+    }
+
+    /// Asked every poll tick: RF_MUTE is whether the channel is on the air, which is
+    /// what "on" means for an in-ear transmitter.
+    static func presenceRefreshCommand(channel: Int) -> String {
+        "GET \(channel) RF_MUTE"
+    }
+
+    /// Asked with the medium refresh, in place of a receiver's battery and mute keys.
+    static func mediumRefreshCommands(channel: Int) -> [String] {
+        ["GET \(channel) RF_TX_LVL"]
+    }
+
+    /// RF_MUTE 0 means the channel is transmitting; 1 means its RF is muted.
+    static func transmitterPresent(rfMute value: String) -> Bool? {
+        switch value.uppercased() {
+        case "0", "OFF": return true
+        case "1", "ON": return false
+        default: return nil
+        }
+    }
+
+    /// How long an RF_MUTE answer stays trusted. The poll asks every 0.15-1.2 s.
+    static let rfMuteStaleAfter: TimeInterval = 10
+
+    /// A P10T channel's state from its last RF_MUTE answer: on (on the air), off (RF
+    /// muted), or unknown when there's no answer yet or the last one is stale -- so a
+    /// connection that stops answering never reads as "RF muted".
+    static func transmitterState(onAir: Bool?, lastUpdated: Date?, now: Date) -> ShureTelemetryTransmitterState {
+        guard let onAir, let lastUpdated, now.timeIntervalSince(lastUpdated) <= rfMuteStaleAfter else {
+            return .unknown
+        }
+        return onAir ? .on : .off
+    }
+}
+
 enum ShureAxientSampleFrameTelemetryParser {
     static func parse(from rawLine: String) -> ShureAxientSampleFrameTelemetry? {
         let parts = rawLine.split(separator: " ")
@@ -799,6 +853,7 @@ enum ShureRssiLedBitmapDecoder {
 private struct ShureReportReductionContext: Sendable {
     let isAxientDevice: Bool
     let isSLXDDevice: Bool
+    var isP10TDevice = false
     let hasBatteryValue: Bool
     let meterRate: Int
     let lastNonZeroMicAudioAt: Date?
@@ -1507,6 +1562,11 @@ private enum ShureReportReducer {
                 if parts.count >= 4 {
                     let value = parts[3].uppercased()
                     reduction.transmitterPresent = (value != "XX")
+                }
+            case "RF_MUTE":
+                // A P10T's only on-air signal (it has no RF_ANTENNA).
+                if context.isP10TDevice, parts.count >= 4 {
+                    reduction.transmitterPresent = ShureP10TProtocol.transmitterPresent(rfMute: String(parts[3]))
                 }
             case "TX_MODEL":
                 // SLX-D's only transmitter-presence signal. Axient also
@@ -3742,6 +3802,8 @@ final class ShureWirelessService: ObservableObject {
         let host = NWEndpoint.Host(device.host)
         let probeConn = NWConnection(host: host, port: port, using: .tcp)
         transportProbeConnection = probeConn
+        // A P10T ignores GET 0 ALL; it answers CHAN_NAME with a REPORT.
+        let probePayload = Self.isP10TDeviceModel(device) ? "< GET 1 CHAN_NAME >\r\n" : "< GET 0 ALL >\r\n"
 
         final class ProbeResolveGate: @unchecked Sendable {
             private let lock = NSLock()
@@ -3768,7 +3830,6 @@ final class ShureWirelessService: ObservableObject {
         probeConn.stateUpdateHandler = { newState in
             switch newState {
             case .ready:
-                let probePayload = "< GET 0 ALL >\r\n"
                 probeConn.send(content: Data(probePayload.utf8), completion: .contentProcessed { _ in })
                 probeConn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, _, _ in
                     if let data, !data.isEmpty, String(decoding: data, as: UTF8.self).contains("REP") {
@@ -5657,7 +5718,8 @@ final class ShureWirelessService: ObservableObject {
 
     func sendSampleAll() {
         // SLX-D only streams SAMPLE after METER_RATE; it rejects this request.
-        guard !deviceTraits.isSLXD else { return }
+        // A P10T ignores it and streams its AUDIO_IN_LVL_L/R meters on its own.
+        guard !deviceTraits.isSLXD, !deviceTraits.isP10T else { return }
         sendRaw("SAMPLE 0 ALL")
     }
 
@@ -5709,6 +5771,14 @@ final class ShureWirelessService: ObservableObject {
         // starts, never as a request, so it gets no broadcast either.
         let isSLXDModel = Self.isSLXDDeviceModel(device)
         let usesULXDKeys = Self.usesULXDKeySet(device)
+        // A P10T ignores GET 0 ALL, SAMPLE and every receiver key (see
+        // ShureP10TProtocol), and isn't METER_RATE capable, so it gets only
+        // the transmitter keys it answers.
+        if Self.isP10TDeviceModel(device) {
+            let channelCount = inferredChannelCount(for: device)
+            guard channelCount > 0 else { return [] }
+            return (1...channelCount).flatMap { ShureP10TProtocol.startupChannelCommands(channel: $0) }
+        }
         let supportsSampleAllBroadcast = !Self.isAxientDeviceModel(device) && !isSLXDModel
         var commands: [String] = ["GET 0 ALL"]
         if liveModeEnabled, supportsSampleAllBroadcast {
@@ -5831,6 +5901,7 @@ final class ShureWirelessService: ObservableObject {
         var isUdpOnly = false
         var isULXD = false
         var isSLXD = false
+        var isP10T = false
         /// Model-based (not name-based like `isULXD`): picks ULX-D's query set,
         /// which QLX-D shares.
         var usesULXDCommandSet = false
@@ -5849,6 +5920,7 @@ final class ShureWirelessService: ObservableObject {
             isUdpOnly: Self.isUdpOnlyShureDevice(device),
             isULXD: model.contains("ULXD") || name.contains("ULX-D") || name.contains("ULXD"),
             isSLXD: Self.isSLXDDeviceModel(device),
+            isP10T: Self.isP10TDeviceModel(device),
             usesULXDCommandSet: Self.usesULXDKeySet(device)
         )
     }
@@ -5859,6 +5931,10 @@ final class ShureWirelessService: ObservableObject {
 
     private static func isSLXDDeviceModel(_ device: ExternalDeviceConfig) -> Bool {
         ShureSLXDProtocol.isSLXD(networkModel: device.shureNetworkModel, modelIdentifier: device.shureModelIdentifier)
+    }
+
+    private static func isP10TDeviceModel(_ device: ExternalDeviceConfig) -> Bool {
+        ShureP10TProtocol.isP10T(networkModel: device.shureNetworkModel, modelIdentifier: device.shureModelIdentifier)
     }
 
     /// ULX-D or QLX-D: the receivers that get ShureULXDProtocol's RF and battery keys.
@@ -6248,6 +6324,13 @@ final class ShureWirelessService: ObservableObject {
     }
 
     private func resolvedTelemetryTransmitterState(for channelIndex: Int, now: Date) -> ShureTelemetryTransmitterState {
+        if deviceTraits.isP10T {
+            return ShureP10TProtocol.transmitterState(
+                onAir: channelTransmitterPresent[channelIndex],
+                lastUpdated: channelTransmitterPresentLastUpdated[channelIndex],
+                now: now
+            )
+        }
         if isAxientDeviceModel(),
            let recentPositiveEvidenceAt = recentAxientPositivePresenceEvidence(for: channelIndex, now: now) {
             let recentNegativeEvidenceAt = recentTxDeviceIDPresence(for: channelIndex, now: now) == false
@@ -6441,6 +6524,10 @@ final class ShureWirelessService: ObservableObject {
             sendRaw(ShureSLXDProtocol.presenceRefreshCommand(channel: channelIndex), priority: priority)
             return
         }
+        if deviceTraits.isP10T {
+            sendRaw(ShureP10TProtocol.presenceRefreshCommand(channel: channelIndex), priority: priority)
+            return
+        }
         sendRaw("GET \(channelIndex) RF_ANTENNA", priority: priority)
     }
 
@@ -6476,6 +6563,13 @@ final class ShureWirelessService: ObservableObject {
         if deviceTraits.isSLXD {
             for key in ShureSLXDProtocol.batteryKeys {
                 sendRaw("GET \(channelIndex) \(key)", priority: priority)
+            }
+            return
+        }
+        // A P10T has no battery or AUDIO_MUTE; refresh its RF power instead.
+        if deviceTraits.isP10T {
+            for command in ShureP10TProtocol.mediumRefreshCommands(channel: channelIndex) {
+                sendRaw(command, priority: priority)
             }
             return
         }
@@ -7775,6 +7869,7 @@ final class ShureWirelessService: ObservableObject {
         text: String,
         isAxientDevice: Bool,
         isSLXDDevice: Bool,
+        isP10TDevice: Bool,
         contextSnapshot: ShureReportContextSnapshot,
         now: Date
     ) async -> ShurePreparedIncomingData {
@@ -7793,6 +7888,7 @@ final class ShureWirelessService: ObservableObject {
                 let context = ShureReportReductionContext(
                     isAxientDevice: isAxientDevice,
                     isSLXDDevice: isSLXDDevice,
+                    isP10TDevice: isP10TDevice,
                     hasBatteryValue: contextSnapshot.hasBatteryValueByChannel[channelIndex] ?? false,
                     meterRate: contextSnapshot.meterRates[channelIndex] ?? 0,
                     lastNonZeroMicAudioAt: contextSnapshot.lastNonZeroMicAudioAt[channelIndex],
@@ -8334,6 +8430,7 @@ final class ShureWirelessService: ObservableObject {
             text: text,
             isAxientDevice: isAxientDevice,
             isSLXDDevice: deviceTraits.isSLXD,
+            isP10TDevice: deviceTraits.isP10T,
             contextSnapshot: ShureReportContextSnapshot(
                 hasBatteryValueByChannel: hasBatteryValueByChannel,
                 meterRates: channelMeterRates,
@@ -9035,7 +9132,7 @@ struct ShureWirelessModuleView: View {
             let isPsmTransmitter = (modelCode == "P10T")
 
             let shouldShowHeader = isPsmTransmitter
-                ? (showFrequency || showRFStrength)
+                ? (showFrequency || showRFStrength || showAudioMeter)
                 : (showFrequency || showBattery || showRFStrength || showAudioMeter)
 
             if shouldShowHeader {
@@ -9155,47 +9252,40 @@ struct ShureWirelessModuleView: View {
                         }
 
                         // RF + audio section
-                        if isPsmTransmitter, showRFStrength {
-                            // For PSM (P10T), render audio level meters for L/R
-                            // (keep existing behavior tied to the RF toggle)
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 8) {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "speaker.wave.2.fill")
-                                            .font(captionFont)
-                                            .foregroundStyle(resolvedSecondaryColor)
-                                        ViewThatFits(in: .horizontal) {
-                                            Text(applyCapitalization("Audio"))
-                                                .font(captionFont)
-                                                .foregroundStyle(resolvedSecondaryColor)
-                                                .fixedSize(horizontal: true, vertical: false)
-                                            EmptyView()
+                        if isPsmTransmitter {
+                            // P10T: RF status (on the air or RF-muted, plus RF power) under the
+                            // RF toggle; the L/R input meters under the audio meter toggle.
+                            if showRFStrength || showAudioMeter {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if showRFStrength {
+                                        HStack(spacing: 8) {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "antenna.radiowaves.left.and.right")
+                                                    .font(captionFont)
+                                                    .foregroundStyle(resolvedSecondaryColor)
+                                                Text(applyCapitalization("RF"))
+                                                    .font(captionFont)
+                                                    .foregroundStyle(resolvedSecondaryColor)
+                                            }
+                                            Spacer()
+                                            psmRFStatusBadge(effectiveLiveMode ? channelSnapshot?.transmitterState : nil)
+                                            Text(rfTxLevel.map { "\($0) mW" } ?? "—")
+                                                .font(captionFont.monospacedDigit())
+                                                .foregroundStyle(resolvedPrimaryColor)
+                                                .accessibilityLabel(rfTxLevel.map { "RF power \($0) milliwatts" } ?? "RF power unknown")
                                         }
                                     }
-                                    Spacer()
-                                }
 
-                                VStack(alignment: .trailing, spacing: 4) {
-                                    HStack(spacing: 4) {
-                                        Text(applyCapitalization("L"))
-                                            .font(captionFont)
-                                            .foregroundStyle(resolvedSecondaryColor)
-                                        ShureTileStereoMeter(meter: channelMeter, side: .left, isActive: effectiveLiveMode)
-                                    }
-                                    HStack(spacing: 4) {
-                                        Text(applyCapitalization("R"))
-                                            .font(captionFont)
-                                            .foregroundStyle(resolvedSecondaryColor)
-                                        ShureTileStereoMeter(meter: channelMeter, side: .right, isActive: effectiveLiveMode)
+                                    if showAudioMeter {
+                                        psmAudioMeters(channelMeter)
                                     }
                                 }
+                                .padding(6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(resolvedSecondaryColor.opacity(0.08))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
-                            .padding(6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(resolvedSecondaryColor.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                        } else if !isPsmTransmitter {
+                        } else {
                             // For mic receivers: RF and audio are controlled by separate toggles.
                             // Only render the container if at least one of them is requested.
                             if showRFStrength || showAudioMeter {
@@ -9284,6 +9374,65 @@ struct ShureWirelessModuleView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
+
+    /// The P10T's L/R input meters (it streams AUDIO_IN_LVL_L/R on its own).
+    private func psmAudioMeters(_ channelMeter: ShureChannelMeter) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(captionFont)
+                        .foregroundStyle(resolvedSecondaryColor)
+                    ViewThatFits(in: .horizontal) {
+                        Text(applyCapitalization("Audio"))
+                            .font(captionFont)
+                            .foregroundStyle(resolvedSecondaryColor)
+                            .fixedSize(horizontal: true, vertical: false)
+                        EmptyView()
+                    }
+                }
+                Spacer()
+            }
+
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 4) {
+                    Text(applyCapitalization("L"))
+                        .font(captionFont)
+                        .foregroundStyle(resolvedSecondaryColor)
+                    ShureTileStereoMeter(meter: channelMeter, side: .left, isActive: effectiveLiveMode)
+                }
+                HStack(spacing: 4) {
+                    Text(applyCapitalization("R"))
+                        .font(captionFont)
+                        .foregroundStyle(resolvedSecondaryColor)
+                    ShureTileStereoMeter(meter: channelMeter, side: .right, isActive: effectiveLiveMode)
+                }
+            }
+        }
+    }
+
+    /// On air or RF-muted, from the P10T's RF_MUTE answer. Nothing when it isn't known
+    /// (no answer yet, a stale one, or Live Mode off).
+    @ViewBuilder
+    private func psmRFStatusBadge(_ state: ShureTelemetryTransmitterState?) -> some View {
+        switch state {
+        case .on?:
+            psmRFStatusBadge(label: "On air", tint: .green)
+        case .off?:
+            psmRFStatusBadge(label: "RF muted", tint: .orange)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func psmRFStatusBadge(label: String, tint: Color) -> some View {
+        Text(applyCapitalization(label))
+            .font(captionFont.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(tint.opacity(0.15), in: Capsule())
+    }
 
     private func rfBarFallbackCount(from rfTxLevel: Int) -> Int {
         let clamped = max(0, min(100, rfTxLevel))
@@ -9478,6 +9627,10 @@ struct ShureWirelessModuleView: View {
             return ChannelPowerResolution(isOn: false, sourceLabel: "no-device")
         }
         if isPSMDevice(deviceConfig) {
+            if ShureP10TProtocol.isP10T(networkModel: deviceConfig.shureNetworkModel, modelIdentifier: deviceConfig.shureModelIdentifier) {
+                let state = service.telemetrySnapshot.channelSnapshot(for: descriptor.channelIndex)?.transmitterState
+                return ChannelPowerResolution(isOn: state == .on, sourceLabel: "rf-mute")
+            }
             return ChannelPowerResolution(isOn: false, sourceLabel: "psm-device")
         }
 
@@ -9927,10 +10080,16 @@ struct ShureModuleSettingsInspector: View {
                             set: { config.showFrequency = $0; onPersist() }
                         ))
 
-                        // For PSM (P10T), the tile uses the RF toggle to show L/R audio meters.
-                        Toggle("Show audio meter", isOn: Binding(
+                        // On a P10T, RF status is on the air / RF-muted plus RF power and the audio
+                        // meter is the L/R input meters.
+                        Toggle("Show RF status", isOn: Binding(
                             get: { config.showRFStrength },
                             set: { config.showRFStrength = $0; onPersist() }
+                        ))
+
+                        Toggle("Show audio meter", isOn: Binding(
+                            get: { config.showAudioMeter },
+                            set: { config.showAudioMeter = $0; onPersist() }
                         ))
 
                     } else {

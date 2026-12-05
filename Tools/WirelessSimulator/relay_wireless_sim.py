@@ -539,6 +539,142 @@ class ShureCharger:
 
 
 # ---------------------------------------------------------------------------
+# Shure PSM1000 P10T transmitter
+# ---------------------------------------------------------------------------
+
+class P10TChannel:
+    def __init__(self, index, name, freq_khz, rf_power_mw):
+        self.index = index
+        self.name = name
+        self.freq_khz = freq_khz
+        self.rf_power_mw = rf_power_mw
+        self.rf_muted = False
+        self.meter_rate_ms = 100
+        self.next_sample_at = 0.0
+        self.talk_phase = random.random() * 10
+
+    def audio_level(self):
+        """Raw AUDIO_IN_LVL_L/R value; real P10Ts reported roughly 300-1200 with a mix playing."""
+        t = time.time() + self.talk_phase
+        return int(300 + 900 * (math.sin(t * 0.8) + 1) / 2 * abs(math.sin(t * 6.0)) + random.uniform(0, 60))
+
+
+class ShureP10T:
+    """Answers like the real P10Ts did: REPORT instead of REP, a command counts only once
+    its line ends (Relay sends CRLF), keys it doesn't have are silently ignored (no REP ERR),
+    and each channel streams AUDIO_IN_LVL_L/R at its METER_RATE without being asked."""
+    kind = "p10t"
+    model = "P10T"
+
+    def __init__(self, label, port, device_name, channel_specs):
+        self.label = label
+        self.port = port
+        self.device_name = device_name
+        self.channels = {i + 1: P10TChannel(i + 1, *spec) for i, spec in enumerate(channel_specs)}
+        self.clients = set()
+        self.commands_seen = 0
+        self.ignored = {}  # command -> count silently ignored
+
+    def value_lines(self, ch_index, key):
+        if ch_index == 0:
+            return [f"REPORT DEVICE_NAME {self.device_name}"] if key == "DEVICE_NAME" else None
+        ch = self.channels.get(ch_index)
+        if ch is None:
+            return None
+        n = ch_index
+        return {
+            "CHAN_NAME": [f"REPORT {n} CHAN_NAME {ch.name}"],
+            "FREQUENCY": [f"REPORT {n} FREQUENCY {ch.freq_khz}"],
+            "GROUP_CHAN": [f"REPORT {n} GROUP_CHAN --,--"],
+            "RF_TX_LVL": [f"REPORT {n} RF_TX_LVL {ch.rf_power_mw}"],
+            "RF_MUTE": [f"REPORT {n} RF_MUTE {1 if ch.rf_muted else 0}"],
+            "AUDIO_IN_LVL": [f"REPORT {n} AUDIO_IN_LVL -6"],
+            "AUDIO_IN_LINE_LVL": [f"REPORT {n} AUDIO_IN_LINE_LVL 1"],
+            "AUDIO_TX_MODE": [f"REPORT {n} AUDIO_TX_MODE 3"],
+            "METER_RATE": [f"REPORT {n} METER_RATE {ch.meter_rate_ms}"],
+        }.get(key)
+
+    def handle_line(self, line):
+        """Replies for one complete command line, or [] when the P10T ignores it."""
+        text = line.strip()
+        if not (text.startswith("<") and text.endswith(">")):
+            return []
+        parts = text[1:-1].split()
+        self.commands_seen += 1
+        if len(parts) == 2 and parts[0].upper() == "GET":
+            target, key = 0, parts[1].upper()
+        elif len(parts) == 3 and parts[0].upper() == "GET" and parts[1].isdigit():
+            target, key = int(parts[1]), parts[2].upper()
+        else:
+            label = " ".join(parts).upper()
+            self.ignored[label] = self.ignored.get(label, 0) + 1
+            return []
+        lines = self.value_lines(target, key)
+        if lines is None:
+            label = " ".join(parts).upper()
+            self.ignored[label] = self.ignored.get(label, 0) + 1
+            return []
+        return lines
+
+    def push_keys(self, ch_index, keys):
+        for k in keys:
+            for line in self.value_lines(ch_index, k) or []:
+                self.broadcast(line)
+
+    def broadcast(self, line):
+        payload = f"< {line} >".encode()
+        for w in list(self.clients):
+            try:
+                w.write(payload)
+            except Exception:
+                self.clients.discard(w)
+
+    async def start(self):
+        await asyncio.start_server(self.on_client, HOST, self.port)
+        log(f"[{self.label}] Shure P10T '{self.device_name}' on tcp {HOST}:{self.port}")
+
+    async def on_client(self, reader, writer):
+        log(f"[{self.label}] Relay connected")
+        self.clients.add(writer)
+        buffer = ""
+        try:
+            while True:
+                data = await reader.read(4096)
+                if not data:
+                    break
+                buffer += data.decode("ascii", "replace")
+                while "\n" in buffer:
+                    line, _, buffer = buffer.partition("\n")
+                    for reply in self.handle_line(line):
+                        writer.write(f"< {reply} >".encode())
+                await writer.drain()
+        except (ConnectionError, asyncio.CancelledError):
+            pass
+        finally:
+            self.clients.discard(writer)
+            writer.close()
+            log(f"[{self.label}] Relay disconnected")
+
+    async def tick(self):
+        while True:
+            now = time.time()
+            for ch in self.channels.values():
+                if ch.meter_rate_ms > 0 and now >= ch.next_sample_at and self.clients:
+                    self.broadcast(f"REPORT {ch.index} AUDIO_IN_LVL_L {ch.audio_level()}")
+                    self.broadcast(f"REPORT {ch.index} AUDIO_IN_LVL_R {ch.audio_level()}")
+                    ch.next_sample_at = now + ch.meter_rate_ms / 1000.0
+            await asyncio.sleep(0.02)
+
+    def status(self):
+        rows = [f"  ch{i} {c.name!r:12} {c.freq_khz / 1000:.3f} MHz rf={'MUTED' if c.rf_muted else 'on'} "
+                f"{c.rf_power_mw}mW meter={c.meter_rate_ms}ms" for i, c in self.channels.items()]
+        return (f"{self.label}: P10T tcp {self.port} clients={len(self.clients)} cmds={self.commands_seen}\n"
+                + "\n".join(rows)
+                + ("\n  ignored: " + ", ".join(f"{k} x{v}" for k, v in sorted(self.ignored.items(), key=lambda kv: -kv[1]))
+                   if self.ignored else ""))
+
+
+# ---------------------------------------------------------------------------
 # Sennheiser (UDP)
 # ---------------------------------------------------------------------------
 
@@ -761,6 +897,7 @@ def build_rig(base_port):
             ("Lead Vox", 572_100, 88), ("BGV 1", 573_900, 71), ("BGV 2", 576_300, 55), ("Spare", 579_650, 99)]),
         "slxd": ShureReceiver("slxd", "SLXD4D", base_port + 3, "SIM SLXD", [
             ("Lobby", 600_200, 77), ("Kids", 603_725, 33)]),
+        "iem": ShureP10T("iem", base_port + 4, "SIM P10T", [("Drums", 559_350, 50), ("Bass", 562_325, 100)]),
         "charger": ShureCharger("charger", "SBC240", base_port + 11, "SIM Charger", {
             1: dict(present=True, charge=100, health=97, cycles=112, state=None, error=0, temp=24),
             2: dict(present=True, charge=63, health=91, cycles=240, state=None, error=0, temp=29),
@@ -778,7 +915,7 @@ def relay_devices(rig):
     """external_devices_v1 entries (ExternalDevicesStore.Snapshot) for the rig."""
     devices = []
     for label, dev in rig.items():
-        if dev.kind == "shure":
+        if dev.kind in ("shure", "p10t"):
             devices.append({"id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"relay-sim-{label}")).upper(),
                             "name": dev.device_name, "kind": "shureWireless", "host": HOST, "port": dev.port,
                             "shureModelIdentifier": dev.model, "isEnabled": True})
@@ -793,9 +930,9 @@ def relay_devices(rig):
 # Control commands and scenarios
 # ---------------------------------------------------------------------------
 
-HELP = """commands (dev = ulxd, axient, slxd, ewdx, d6000, g4, charger; ch = channel number):
+HELP = """commands (dev = ulxd, axient, slxd, iem, ewdx, d6000, g4, charger; ch = channel number):
   status                      every device and channel
-  tx <dev> <ch> on|off        transmitter on or off
+  tx <dev> <ch> on|off        transmitter on or off (iem: RF on the air or RF-muted)
   batt <dev> <ch> <percent>   set battery
   drain <dev> <ch> <pct/min>  battery drain per real minute (0 stops)
   fade <dev> <ch> <dB>        extra RF loss (0 = normal, 40 = edge of range)
@@ -843,6 +980,19 @@ def apply_command(rig, line):
             return "ok"
         ch = dev.channels[int(p[2])]
         arg = " ".join(p[3:])
+        if dev.kind == "p10t":
+            if cmd == "tx":
+                ch.rf_muted = arg.lower() != "on"
+                dev.push_keys(ch.index, ["RF_MUTE"])
+            elif cmd == "freq":
+                ch.freq_khz = int(arg)
+                dev.push_keys(ch.index, ["FREQUENCY"])
+            elif cmd == "name":
+                ch.name = arg
+                dev.push_keys(ch.index, ["CHAN_NAME"])
+            else:
+                return f"{cmd!r} doesn't apply to a P10T (tx, freq, name do)"
+            return "ok"
         is_shure = dev.kind == "shure"
         if cmd == "tx":
             ch.tx_on = arg.lower() == "on"
