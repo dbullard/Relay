@@ -1766,8 +1766,17 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
+    /// `tab` with `graph` in place of its own graph. Value lookups read source nodes from
+    /// `tab.graph`; under shared automation the running graph is the shared one.
+    static func tab(_ tab: DashboardTab, running graph: DashboardGraph) -> DashboardTab {
+        var resolved = tab
+        resolved.graph = graph
+        return resolved
+    }
+
+    /// Internal (not private) so tests can build a context for `executeGraphFlow`.
     @MainActor
-    private func makeExecutionContext(tab: DashboardTab, graph: DashboardGraph) -> GraphActionExecutor.ExecutionContext {
+    func makeExecutionContext(tab: DashboardTab, graph: DashboardGraph) -> GraphActionExecutor.ExecutionContext {
         let snapshotDevices = ExternalDevicesStore.shared.currentSnapshot().devices
         let allIds = extractExternalDeviceIds(from: snapshotDevices)
 
@@ -1777,11 +1786,14 @@ final class GraphAutomationRuntime: ObservableObject {
             pcoRundownSnapshotTitles: { tab.pcoRundownSnapshotTitles },
             externalSnapshotDevices: snapshotDevices,
             linkedSourceTextForDestinationNode: { destinationNodeId, graph in
+                // Values come from the graph this flow is running (the shared graph for shared
+                // automation), as it stands now, not from the tab's own saved graph.
+                let runningTab = Self.tab(tab, running: graph)
                 for link in graph.links where link.isEnabled && link.kind == .patch {
                     let toId = self.resolveNodeId(fromPortId: link.toPortId, graph: graph) ?? link.toTileId
                     guard toId == destinationNodeId else { continue }
                     let fromId = self.resolveNodeId(fromPortId: link.fromPortId, graph: graph) ?? link.fromTileId
-                    if let value = GraphRuntime.resolveTextValue(nodeId: fromId, portId: link.fromPortId, tab: tab)?
+                    if let value = GraphRuntime.resolveTextValue(nodeId: fromId, portId: link.fromPortId, tab: runningTab)?
                         .trimmingCharacters(in: .whitespacesAndNewlines),
                        !value.isEmpty {
                         return value
@@ -1790,11 +1802,12 @@ final class GraphAutomationRuntime: ObservableObject {
                 return nil
             },
             linkedSourceTextsForDestinationNode: { destinationNodeId, graph in
+                let runningTab = Self.tab(tab, running: graph)
                 for link in graph.links where link.isEnabled && link.kind == .patch {
                     let toId = self.resolveNodeId(fromPortId: link.toPortId, graph: graph) ?? link.toTileId
                     guard toId == destinationNodeId else { continue }
                     let fromId = self.resolveNodeId(fromPortId: link.fromPortId, graph: graph) ?? link.fromTileId
-                    return GraphRuntime.resolveTextValues(nodeId: fromId, portId: link.fromPortId, tab: tab)
+                    return GraphRuntime.resolveTextValues(nodeId: fromId, portId: link.fromPortId, tab: runningTab)
                         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                         .filter { !$0.isEmpty }
                 }
@@ -1806,8 +1819,9 @@ final class GraphAutomationRuntime: ObservableObject {
         )
     }
 
+    /// Internal (not private) so tests can run a flow directly.
     @MainActor
-    private func executeGraphFlow(
+    func executeGraphFlow(
         from sourceNodeId: UUID,
         sourcePortId: String? = nil,
         payload: GraphTriggerPayload,
@@ -1841,9 +1855,11 @@ final class GraphAutomationRuntime: ObservableObject {
             )
         }
 
-        runQuConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId)
-        runDigiCoConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId)
-        runStandardConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId)
+        // Only consoles on the output that fired: an If/Else's false branch, a Toggle's off
+        // output or another Repeater output must not run this branch's consoles.
+        runQuConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+        runDigiCoConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+        runStandardConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
 
         let downstream = GraphAutomationTraversal.downstreamConnections(
             graph: graph,
@@ -2331,25 +2347,22 @@ final class GraphAutomationRuntime: ObservableObject {
         directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: nil)
     }
 
+    /// Nodes that links *from* `sourceNodeId` lead to, limited to `sourcePortId` when given.
+    /// Links only run forwards: a node linked into the source is upstream of it.
     private func directLinkedConsoleNodeIds(
         graph: DashboardGraph,
         sourceNodeId: UUID,
         sourcePortId: String?
     ) -> [UUID] {
-        var neighborNodeIds = Set<UUID>()
-        for link in graph.links where link.isEnabled {
-            let fromId = resolveNodeId(fromPortId: link.fromPortId, graph: graph) ?? link.fromTileId
-            let toId = resolveNodeId(fromPortId: link.toPortId, graph: graph) ?? link.toTileId
-
-            if fromId == sourceNodeId {
-                if let sourcePortId, link.fromPortId != sourcePortId {
-                    continue
-                }
-                neighborNodeIds.insert(toId)
-            }
-            if toId == sourceNodeId { neighborNodeIds.insert(fromId) }
-        }
-        return Array(neighborNodeIds)
+        var seen = Set<UUID>()
+        return GraphAutomationTraversal.downstreamConnections(
+            graph: graph,
+            sourceNodeId: sourceNodeId,
+            sourcePortId: sourcePortId,
+            resolveNodeIdFromPortId: { self.resolveNodeId(fromPortId: $0, graph: graph) }
+        )
+        .map(\.targetNodeId)
+        .filter { seen.insert($0).inserted }
     }
 
     func postConsoleActionStarted(nodeId: UUID) {
@@ -2418,8 +2431,8 @@ final class GraphAutomationRuntime: ObservableObject {
         runQuConsoleActionsIfConfigured(graph: graph, sourceNodeId: triggerNodeId)
     }
 
-    private func runQuConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID) {
-        let consoleNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId)
+    private func runQuConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil) {
+        let consoleNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
         guard !consoleNodeIds.isEmpty else { return }
 
         Task { @MainActor in
@@ -2451,8 +2464,8 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
-    private func runDigiCoConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID) {
-        let consoleNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId)
+    private func runDigiCoConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil) {
+        let consoleNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
         guard !consoleNodeIds.isEmpty else { return }
 
         Task { @MainActor in
@@ -2556,8 +2569,8 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
-    private func runStandardConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID) {
-        let consoleNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId)
+    private func runStandardConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil) {
+        let consoleNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
         guard !consoleNodeIds.isEmpty else { return }
 
         Task { @MainActor in
