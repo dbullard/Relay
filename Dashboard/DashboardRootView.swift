@@ -8801,11 +8801,17 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             // Deep-copy tiles so the duplicated tab does not share tile or module IDs
             var duplicatedTiles: [DashboardTileModel] = []
             var tileIdMap: [UUID: UUID] = [:]
+            // Ids inside copied modules that the graph refers to (Button trigger nodes and ports).
+            var moduleIdMap: [UUID: UUID] = [:]
             for tile in sourceTab.tiles {
                 let newId = UUID()
                 let duplicatedTile = duplicatedTile(from: tile, id: newId)
                 
                 tileIdMap[tile.id] = newId
+                for (module, copiedModule) in zip(tile.modules ?? [], duplicatedTile.modules ?? []) {
+                    moduleIdMap[module.id] = copiedModule.id
+                    moduleIdMap.merge(module.kind.idsCarried(to: copiedModule.kind)) { first, _ in first }
+                }
                 duplicatedTiles.append(duplicatedTile)
             }
             
@@ -8827,139 +8833,13 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             newTab.name = candidate
             newTab.tiles = duplicatedTiles
 
-            if var graph = newTab.graph {
-                graph.id = UUID()
-
-                var moduleGroupIdMap: [UUID: UUID] = [:]
-                if !graph.moduleGroupNodeInstances.isEmpty {
-                    graph.moduleGroupNodeInstances = graph.moduleGroupNodeInstances.map { instance in
-                        var updated = instance
-                        let newId = UUID()
-                        moduleGroupIdMap[instance.id] = newId
-                        updated.id = newId
-                        return updated
-                    }
-                }
-
-                func remapNodeKeyed<T>(_ dict: [String: T]) -> [String: T] {
-                    guard !moduleGroupIdMap.isEmpty else { return dict }
-                    var remapped: [String: T] = [:]
-                    remapped.reserveCapacity(dict.count)
-                    for (key, value) in dict {
-                        if let oldId = UUID(uuidString: key), let newId = moduleGroupIdMap[oldId] {
-                            remapped[newId.uuidString] = value
-                        } else {
-                            remapped[key] = value
-                        }
-                    }
-                    return remapped
-                }
-
-                if !graph.peopleSourceByNodeId.isEmpty {
-                    graph.peopleSourceByNodeId = remapNodeKeyed(graph.peopleSourceByNodeId)
-                }
-                if !graph.peopleTeamFiltersByNodeId.isEmpty {
-                    graph.peopleTeamFiltersByNodeId = remapNodeKeyed(graph.peopleTeamFiltersByNodeId)
-                }
-                if !graph.customPeopleByNodeId.isEmpty {
-                    graph.customPeopleByNodeId = remapNodeKeyed(graph.customPeopleByNodeId)
-                }
-                if !graph.oscReceiveConfigByNodeId.isEmpty {
-                    graph.oscReceiveConfigByNodeId = remapNodeKeyed(graph.oscReceiveConfigByNodeId)
-                }
-                if !graph.midiReceiveConfigByNodeId.isEmpty {
-                    graph.midiReceiveConfigByNodeId = remapNodeKeyed(graph.midiReceiveConfigByNodeId)
-                }
-                if !graph.timeTriggerConfigByNodeId.isEmpty {
-                    graph.timeTriggerConfigByNodeId = remapNodeKeyed(graph.timeTriggerConfigByNodeId)
-                }
-                if !graph.dbThresholdConfigByNodeId.isEmpty {
-                    graph.dbThresholdConfigByNodeId = remapNodeKeyed(graph.dbThresholdConfigByNodeId)
-                }
-                if !graph.shureTriggerConfigByNodeId.isEmpty {
-                    graph.shureTriggerConfigByNodeId = remapNodeKeyed(graph.shureTriggerConfigByNodeId)
-                }
-                if !graph.sennheiserTriggerConfigByNodeId.isEmpty {
-                    graph.sennheiserTriggerConfigByNodeId = remapNodeKeyed(graph.sennheiserTriggerConfigByNodeId)
-                }
-                if !graph.wordTriggerConfigByNodeId.isEmpty {
-                    graph.wordTriggerConfigByNodeId = remapNodeKeyed(graph.wordTriggerConfigByNodeId)
-                }
-                if !graph.pcoItemChangedConfigByNodeId.isEmpty   { graph.pcoItemChangedConfigByNodeId   = remapNodeKeyed(graph.pcoItemChangedConfigByNodeId) }
-                if !graph.appStateTriggerConfigByNodeId.isEmpty  { graph.appStateTriggerConfigByNodeId  = remapNodeKeyed(graph.appStateTriggerConfigByNodeId) }
-                if !graph.httpRequestActionConfigByNodeId.isEmpty { graph.httpRequestActionConfigByNodeId = remapNodeKeyed(graph.httpRequestActionConfigByNodeId) }
-                if !graph.setVariableActionConfigByNodeId.isEmpty { graph.setVariableActionConfigByNodeId = remapNodeKeyed(graph.setVariableActionConfigByNodeId) }
-                if !graph.toggleNodeConfigByNodeId.isEmpty       { graph.toggleNodeConfigByNodeId       = remapNodeKeyed(graph.toggleNodeConfigByNodeId) }
-                if !graph.counterNodeConfigByNodeId.isEmpty      { graph.counterNodeConfigByNodeId      = remapNodeKeyed(graph.counterNodeConfigByNodeId) }
-                if !graph.sequenceNodeConfigByNodeId.isEmpty     { graph.sequenceNodeConfigByNodeId     = remapNodeKeyed(graph.sequenceNodeConfigByNodeId) }
-                if !graph.latchNodeConfigByNodeId.isEmpty        { graph.latchNodeConfigByNodeId        = remapNodeKeyed(graph.latchNodeConfigByNodeId) }
-                if !graph.currentTimeSourceConfigByNodeId.isEmpty { graph.currentTimeSourceConfigByNodeId = remapNodeKeyed(graph.currentTimeSourceConfigByNodeId) }
-                if !graph.sendAllConsolesActionConfigByNodeId.isEmpty {
-                    graph.sendAllConsolesActionConfigByNodeId = remapNodeKeyed(graph.sendAllConsolesActionConfigByNodeId)
-                }
-                if !graph.oscSendActionConfigByNodeId.isEmpty {
-                    graph.oscSendActionConfigByNodeId = remapNodeKeyed(graph.oscSendActionConfigByNodeId)
-                }
-                if !graph.notifyActionConfigByNodeId.isEmpty {
-                    graph.notifyActionConfigByNodeId = remapNodeKeyed(graph.notifyActionConfigByNodeId)
-                }
-                if !graph.midiSendActionConfigByNodeId.isEmpty {
-                    graph.midiSendActionConfigByNodeId = remapNodeKeyed(graph.midiSendActionConfigByNodeId)
-                }
-                if !graph.repeaterActionConfigByNodeId.isEmpty {
-                    graph.repeaterActionConfigByNodeId = remapNodeKeyed(graph.repeaterActionConfigByNodeId)
-                }
-
-                if !graph.nodeIdByPortId.isEmpty {
-                    var remappedNodeIds: [String: UUID] = [:]
-                    remappedNodeIds.reserveCapacity(graph.nodeIdByPortId.count)
-                    for (portId, nodeId) in graph.nodeIdByPortId {
-                        let updatedNodeId = moduleGroupIdMap[nodeId] ?? tileIdMap[nodeId] ?? nodeId
-                        var updatedPortId = portId
-                        if portId.hasPrefix("node:"),
-                           let oldNode = UUID(uuidString: String(portId.dropFirst("node:".count))),
-                           let newNode = moduleGroupIdMap[oldNode] {
-                            updatedPortId = "node:\(newNode.uuidString)"
-                        }
-                        remappedNodeIds[updatedPortId] = updatedNodeId
-                    }
-                    graph.nodeIdByPortId = remappedNodeIds
-                }
-
-                if !graph.tileLayouts.isEmpty {
-                    var remappedLayouts: [UUID: TileGraphLayout] = [:]
-                    remappedLayouts.reserveCapacity(graph.tileLayouts.count)
-                    for (oldId, layout) in graph.tileLayouts {
-                        if let newId = tileIdMap[oldId] {
-                            remappedLayouts[newId] = layout
-                        }
-                    }
-                    graph.tileLayouts = remappedLayouts
-                }
-
-                if !graph.links.isEmpty {
-                    graph.links = graph.links.compactMap { link in
-                        guard let newFrom = tileIdMap[link.fromTileId],
-                              let newTo = tileIdMap[link.toTileId] else {
-                            return nil
-                        }
-                        var updated = link
-                        updated.fromTileId = newFrom
-                        updated.toTileId = newTo
-                        return updated
-                    }
-                }
-
-                if !graph.nodeIdByPortId.isEmpty {
-                    var remappedNodeIds: [String: UUID] = [:]
-                    remappedNodeIds.reserveCapacity(graph.nodeIdByPortId.count)
-                    for (portId, nodeId) in graph.nodeIdByPortId {
-                        remappedNodeIds[portId] = tileIdMap[nodeId] ?? nodeId
-                    }
-                    graph.nodeIdByPortId = remappedNodeIds
-                }
-
-                newTab.graph = graph
+            if let graph = newTab.graph {
+                newTab.graph = graph.duplicatedForTab(
+                    oldTabId: sourceTab.id,
+                    newTabId: newTab.id,
+                    tileIdMap: tileIdMap,
+                    moduleIdMap: moduleIdMap
+                )
             }
 
             if !newTab.tileGroups.isEmpty {
