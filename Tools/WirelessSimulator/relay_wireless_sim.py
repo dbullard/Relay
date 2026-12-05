@@ -22,6 +22,7 @@ Usage:
     python3 relay_wireless_sim.py                 # default rig, see --help
     python3 relay_wireless_sim.py --scenario show # run the scripted show
     python3 relay_wireless_sim.py --print-devices # Relay device settings
+    python3 relay_wireless_sim.py --bonjour       # also announce the EW-DX for scans
 
 Control it while it runs by sending lines to the control port
 (default 127.0.0.1:47999), for example:
@@ -31,9 +32,14 @@ Send `help` for the command list.
 
 import argparse
 import asyncio
+import atexit
 import json
 import math
+import os
 import random
+import shutil
+import signal
+import subprocess
 import sys
 import time
 import uuid
@@ -810,6 +816,10 @@ class SennheiserDevice(asyncio.DatagramProtocol):
             }.get(leaf)
         if p[0] == "audio" and len(p) == 3:
             return -20
+        if p[0] == "device" and self.protocol == "ssc":
+            # SSC's standard identity: what Relay's network scan asks a found device.
+            return {"identity/product": self.model, "identity/vendor": "Sennheiser",
+                    "identity/serial": f"SIM{self.port}", "name": self.device_name}.get("/".join(p[1:]))
         return None
 
     def fill(self, tree, prefix=""):
@@ -1101,6 +1111,35 @@ async def control_server(rig, port):
     log(f"control port tcp {HOST}:{port} (send 'help')")
 
 
+def announce_bonjour(rig):
+    """Announce each SSC device as _ssc._udp, as a real EW-DX does, so Relay's network
+    scan finds it. Uses macOS's dns-sd on its local-only interface (-lo), with a
+    made-up host name that resolves to 127.0.0.1, so the announcement never leaves
+    this Mac."""
+    dns_sd = shutil.which("dns-sd")
+    if not dns_sd:
+        log("dns-sd not found; --bonjour needs macOS")
+        return []
+    procs = []
+    for dev in rig.values():
+        if dev.kind != "sennheiser" or dev.protocol != "ssc":
+            continue
+        host = f"relay-sim-{dev.label}.local"
+        procs.append(subprocess.Popen(
+            [dns_sd, "-lo", "-P", dev.device_name, "_ssc._udp", "local", str(dev.port), host, HOST],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        log(f"[{dev.label}] announcing '{dev.device_name}' as _ssc._udp on {host} ({HOST}:{dev.port})")
+
+    def stop_announcing(*_):
+        for proc in procs:
+            if proc.poll() is None:
+                proc.terminate()
+    atexit.register(stop_announcing)
+    # A plain kill skips atexit; stop the announcements first, then exit.
+    signal.signal(signal.SIGTERM, lambda *_: (stop_announcing(), os._exit(0)))
+    return procs
+
+
 async def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base-port", type=int, default=23200,
@@ -1110,6 +1149,8 @@ async def main():
     ap.add_argument("--drain", type=float, default=0.0, help="battery drain for every transmitter, %% per minute")
     ap.add_argument("--print-devices", action="store_true",
                     help="print the Relay external_devices_v1 JSON for this rig and exit")
+    ap.add_argument("--bonjour", action="store_true",
+                    help="announce the EW-DX as _ssc._udp so Relay's network scan finds it")
     args = ap.parse_args()
 
     rig = build_rig(args.base_port)
@@ -1128,6 +1169,8 @@ async def main():
         else:
             tasks.append(dev.tick())
     await control_server(rig, args.control_port)
+    if args.bonjour:
+        announce_bonjour(rig)
     if args.scenario:
         tasks.append(run_scenario(rig, args.scenario))
     await asyncio.gather(*tasks)

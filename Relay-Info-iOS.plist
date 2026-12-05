@@ -59,9 +59,7 @@
 		<string>_elg._tcp</string>
 		<string>_companion-link._tcp</string>
 		<string>_ssc._tcp</string>
-		<string>_shure-control._tcp</string>
-		<string>_shure-audio._udp</string>
-		<string>_shure-update._tcp</string>
+		<string>_ssc._udp</string>
 		<string>_netaudio-arc._udp</string>
 		<string>_netaudio-chan._udp</string>
 		<string>_netaudio-cm._udp</string>

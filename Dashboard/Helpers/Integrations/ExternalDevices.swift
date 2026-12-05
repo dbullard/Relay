@@ -1876,7 +1876,8 @@ final class ExternalDevicesStore: ObservableObject {
         shureDiscoveryFCTN: String? = nil,
         shureSdtHost: String? = nil,
         shureSdtPort: UInt16? = nil,
-        shureDiscoveryDDLURL: String? = nil
+        shureDiscoveryDDLURL: String? = nil,
+        sennheiserModelIdentifier: String? = nil
     ) -> ExternalDeviceConfig {
         let device = ExternalDeviceConfig(
             name: name,
@@ -1886,6 +1887,7 @@ final class ExternalDevicesStore: ObservableObject {
             consoleModelIdentifier: consoleModelIdentifier,
             consoleSubmodelIdentifier: consoleSubmodelIdentifier,
             shureModelIdentifier: shureModelIdentifier,
+            sennheiserModelIdentifier: sennheiserModelIdentifier,
             shureDeviceIDName: shureDeviceIDName,
             psmSessionPort: psmSessionPort,
             psmSessionHost: psmSessionHost,

@@ -93,10 +93,13 @@ struct OnboardingDevicesStepView: View {
         return result.port
     }
 
-    /// The name a Shure device reported during the scan (MIC3.101), if it answered.
+    /// The name a Shure (MIC3.101) or Sennheiser device reported during the scan, if it answered.
     private func scannedName(for result: ExternalDeviceDiscoveryResult) -> String? {
-        guard result.kind == .shureWireless else { return nil }
-        return discoveryService.shureDeviceNames[result.storedHost]
+        switch result.kind {
+        case .shureWireless: return discoveryService.shureDeviceNames[result.storedHost]
+        case .sennheiserWireless: return discoveryService.sennheiserIdentities[result.storedHost]?.name
+        default: return nil
+        }
     }
 
     private func scanMatch(for result: ExternalDeviceDiscoveryResult) -> ExternalDeviceScanMatch {
@@ -134,13 +137,14 @@ struct OnboardingDevicesStepView: View {
             port: resolvedPort,
             consoleModelIdentifier: result.consoleModelIdentifier,
             consoleSubmodelIdentifier: result.consoleSubmodelIdentifier,
-            shureDeviceIDName: name,
+            shureDeviceIDName: result.kind == .shureWireless ? name : nil,
             shureDiscoveryCID: result.shureCID,
             shureDiscoveryUACN: result.shureUacn,
             shureDiscoveryFCTN: result.shureFctn,
             shureSdtHost: result.shureSdtHost,
             shureSdtPort: result.shureSdtPort,
-            shureDiscoveryDDLURL: result.shureDdlURL
+            shureDiscoveryDDLURL: result.shureDdlURL,
+            sennheiserModelIdentifier: discoveryService.sennheiserModel(for: result)?.rawValue
         )
         addedResultKeys.insert(discoveryKey(for: result))
     }

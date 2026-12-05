@@ -58,6 +58,18 @@ your values stale when it quits.
 When you're done, delete the copy's settings with
 `defaults delete app.relay.Relay.simtest`.
 
+## Testing the network scan
+
+`--bonjour` announces the EW-DX as `_ssc._udp`, the way a real EW-DX does, so
+Settings › External Devices › Scan Network lists it. It uses macOS's `dns-sd`
+with a made-up host name (`relay-sim-ewdx.local`) that points at 127.0.0.1, so
+nothing is offered to the rest of the network. The EW-DX also answers the
+scan's identity question (`/device/identity/product` and `/device/name`), so
+the row shows "SIM EW-DX" and the model is filled in when you add it.
+
+The EM 6000 and G4 aren't announced: Relay finds those models only when they're
+added by IP.
+
 ## Controlling it while it runs
 
 Send lines to the control port (default 127.0.0.1:47999):
