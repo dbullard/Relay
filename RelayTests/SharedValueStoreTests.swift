@@ -248,13 +248,13 @@ final class FileSharedValueStorageTests: XCTestCase {
         super.setUp()
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("FileSharedValueStorageTests-\(UUID().uuidString)", isDirectory: true)
-        suiteName = "FileSharedValueStorageTests-\(UUID().uuidString)"
+        suiteName = TestDefaults.suiteName("FileSharedValueStorageTests")
         defaults = UserDefaults(suiteName: suiteName)
     }
 
     override func tearDown() {
         try? FileManager.default.removeItem(at: directory)
-        defaults.removePersistentDomain(forName: suiteName)
+        TestDefaults.remove(suiteName)
         super.tearDown()
     }
 

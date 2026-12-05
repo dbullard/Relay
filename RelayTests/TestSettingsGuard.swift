@@ -20,6 +20,8 @@ import XCTest
 ///
 /// The values file is kept apart differently: in a test run `FileSharedValueStorage` uses
 /// a temporary file per process (`testRunFolder`), which this removes at the end.
+/// Tests' own throwaway settings suites (`TestDefaults`) live in a temporary folder that
+/// this also removes at the end.
 ///
 /// Limits: a real copy of Relay running at the same time can see the temporary values
 /// while tests run. A run that crashes leaves the ledger behind; the next run restores
@@ -55,6 +57,7 @@ final class TestSettingsGuard: NSObject, XCTestObservation {
                 restore(snapshot)
                 // Last one out: the test processes' private values files go too.
                 try? FileManager.default.removeItem(at: FileSharedValueStorage.testRunFolder)
+                try? FileManager.default.removeItem(at: TestDefaults.folder)
             }
             writeLedger(left.ledger)
         }

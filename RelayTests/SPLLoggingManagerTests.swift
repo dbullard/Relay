@@ -14,14 +14,14 @@ final class SPLLoggingManagerTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        suiteName = "RelayTests.SPLLogging.\(UUID().uuidString)"
+        suiteName = TestDefaults.suiteName("RelayTests.SPLLogging")
         defaults = UserDefaults(suiteName: suiteName)
         tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     }
 
     override func tearDown() async throws {
-        defaults.removePersistentDomain(forName: suiteName)
+        TestDefaults.remove(suiteName)
         try? FileManager.default.removeItem(at: tempDir)
         try await super.tearDown()
     }

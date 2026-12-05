@@ -106,9 +106,9 @@ final class DevicePairingStoreTests: XCTestCase {
     }
 
     func testSaveLoadRoundTrip() {
-        let suiteName = "DevicePairingStoreTests.\(UUID().uuidString)"
+        let suiteName = TestDefaults.suiteName("DevicePairingStoreTests")
         let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defer { TestDefaults.remove(suiteName) }
 
         let devices = ["device-a": PairedDevice(deviceId: "device-a", deviceName: "iPhone", deviceKind: .iphone, isEnabled: true, pairedAt: Date())]
         DevicePairingStore.save(devices, to: defaults)
@@ -118,9 +118,9 @@ final class DevicePairingStoreTests: XCTestCase {
     }
 
     func testLoadReturnsEmptyWhenNothingSaved() {
-        let suiteName = "DevicePairingStoreTests.\(UUID().uuidString)"
+        let suiteName = TestDefaults.suiteName("DevicePairingStoreTests")
         let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defer { TestDefaults.remove(suiteName) }
 
         XCTAssertTrue(DevicePairingStore.load(from: defaults).isEmpty)
     }

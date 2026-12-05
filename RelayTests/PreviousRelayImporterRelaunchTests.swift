@@ -5,10 +5,7 @@ import XCTest
 /// must ask first, and a cancel must leave everything as it was.
 final class PreviousRelayImporterRelaunchTests: XCTestCase {
     private func makeDefaults() -> UserDefaults {
-        let name = "PreviousRelayImporterRelaunchTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
-        return defaults
+        TestDefaults.make("PreviousRelayImporterRelaunchTests", in: self)
     }
 
     func test_cleanDocumentRelaunchesWithoutAsking() {
