@@ -83,6 +83,43 @@ final class ShureWirelessTelemetryTests: XCTestCase {
         XCTAssertTrue(commands.contains("GET 2 TX_MODEL"))
     }
 
+    // MARK: ULX-D (Shure ULX-D command-strings reference)
+
+    func testULXDIsRecognisedFromNetworkModelOrModelIdentifier() {
+        XCTAssertTrue(ShureULXDProtocol.isULXD(networkModel: .ulxd4q, modelIdentifier: nil))
+        XCTAssertTrue(ShureULXDProtocol.isULXD(networkModel: .ulxd4d, modelIdentifier: nil))
+        XCTAssertTrue(ShureULXDProtocol.isULXD(networkModel: .ulxd4, modelIdentifier: nil))
+        XCTAssertTrue(ShureULXDProtocol.isULXD(networkModel: nil, modelIdentifier: "ulxd4q"))
+        XCTAssertFalse(ShureULXDProtocol.isULXD(networkModel: .qlxd4, modelIdentifier: "QLXD4"))
+        XCTAssertFalse(ShureULXDProtocol.isULXD(networkModel: nil, modelIdentifier: "QLXD4"))
+        XCTAssertFalse(ShureULXDProtocol.isULXD(networkModel: .slxd4d, modelIdentifier: "SLXD4D"))
+        XCTAssertFalse(ShureULXDProtocol.isULXD(networkModel: .ad4q, modelIdentifier: "AD4Q"))
+        XCTAssertFalse(ShureULXDProtocol.isULXD(networkModel: .p10t, modelIdentifier: nil))
+    }
+
+    func testULXDQueriesOnlyKeysItsReferenceDocuments() {
+        let rf = ShureULXDProtocol.rfKeys(isULXD: true)
+        let battery = ShureULXDProtocol.batteryKeys(isULXD: true)
+        XCTAssertFalse(rf.contains("RSSI_LED_BITMAP"))
+        XCTAssertFalse(battery.contains("BATT_MINS"))
+        // Still asks for everything the cards draw from: presence (RF_ANTENNA),
+        // RF level, and battery charge, bars and runtime.
+        XCTAssertEqual(rf, ["RF_TX_LVL", "RX_RF_LVL", "RF_ANTENNA"])
+        XCTAssertEqual(battery, ["BATT_CHARGE", "BATT_BARS", "BATT_RUN_TIME"])
+    }
+
+    func testOtherNonAxientFamiliesKeepTheirQueries() {
+        // QLX-D and PSM aren't checked against a reference yet, so they're unchanged.
+        XCTAssertEqual(
+            ShureULXDProtocol.rfKeys(isULXD: false),
+            ["RF_TX_LVL", "RX_RF_LVL", "RF_ANTENNA", "RSSI_LED_BITMAP"]
+        )
+        XCTAssertEqual(
+            ShureULXDProtocol.batteryKeys(isULXD: false),
+            ["BATT_CHARGE", "BATT_BARS", "BATT_MINS", "BATT_RUN_TIME"]
+        )
+    }
+
     func testAxientSampleFrameUsesMeterFieldsInsteadOfTrailingRssiBytes() {
         let parsed = ShureAxientSampleFrameTelemetryParser.parse(
             from: "SAMPLE 2 ALL 255 003 005 033 XX 00 016 00 021"
