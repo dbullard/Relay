@@ -15,6 +15,10 @@ problems 2, 10, 12, 14 and 20 changed.
 open, and what still needs checking on hardware. The problem descriptions below are left as
 they were found, with line numbers from `168c727`.
 
+**Update 3 (second round):** groups C, D, F and I, the Send-All results, and the rest of the
+Qu send tables are done too. See [Second round](#second-round-groups-c-d-f-and-i). Still
+open: E (dLive TLS), H (Yamaha over RCP), and the low-severity problems 13, 17–19 and 21.
+
 ## How to read the protocol claims
 
 Each claim names the document it was checked against, with one of these tags:
@@ -451,11 +455,8 @@ examples in the official documents (`RelayTests/ConsoleProtocolBytesTests.swift`
   - the device is missing or disabled;
   - an action can't be built, such as a Standard mute set to "Toggle".
   
-  Still open: the Send-All path in `GraphActionExecutor` ignores the result.
-- **Problem 14, partly fixed.** A dLive Surface scene recall now reports a failure instead of
-  being dropped silently. It's still not sent, because nothing has been checked on a Surface.
-- **Problem 8, partly fixed.** The X32/WING `"1.00"` default now reports a failure instead of
-  being dropped silently. It is still not accepted; that is group C.
+  The Send-All path is covered in the second round.
+- **Problems 14 and 8** were reported as failures in this round and fixed in the second.
 - **Problem 27, fixed.** Queued UDP packets older than 3 seconds are dropped instead of being
   sent. The queue holds at most 256 packets, and the oldest are dropped first. A failed send is
   no longer queued again.
@@ -478,9 +479,8 @@ examples in the official documents (`RelayTests/ConsoleProtocolBytesTests.swift`
 - **Problem 12, documented, not built.** Settings now says only Qu-5/6/7 is supported, and
   that legacy Qu-16/24/32 uses a different protocol. Inputs past 32 are now rejected instead
   of turning into ST1.
-- **Not built:** the Qu-5/6/7 document also gives USB → Aux and Group → Aux sends
-  (`43 78`, `55 22` for pan). Relay's tables only route those sources to LR, so those
-  actions are rejected and reported. They aren't sent wrongly.
+- The remaining Qu-5/6/7 sends (USB, ST, groups and FX returns to auxes and FX sends) were
+  added in the second round.
 
 **B. SQ correctness**
 - **Problem 2, fixed.**
@@ -495,19 +495,91 @@ examples in the official documents (`RelayTests/ConsoleProtocolBytesTests.swift`
 **Needs checking on hardware:** RIVAGE and DM int32 values, Qu pan, and the connect timeout
 against a real console that is switched off.
 
+## Second round (groups C, D, F and I)
+
+Nothing here was tried on a console either. The tests are in
+`RelayTests/ConsoleControlFixesTests.swift`.
+
+**C. Scene recall**
+- **Problem 3, fixed.** The Standard actions editor now appears for every console with a
+  supported Standard action, not only for consoles with mute, level or pan. dLive, Avantis,
+  SQ and CL/QL get "Scene Recall". The editor's menu lists only what the linked console
+  supports (`ExternalDeviceConfig.supportedStandardActionKinds`), and the runtime uses the
+  same list. Qu and DiGiCo keep their own editors.
+- **Problem 8, fixed.** One parser (`ConsoleSceneNumber`) now reads scene numbers for X32/M32,
+  WING, A&H and Qu. It accepts `"12"`, `"12.0"` and `"12.00"`, so saved actions with the old
+  `"1.00"` default now recall scene 1. It also reads the number before a label
+  (`"12 | Walk-in"`). A new action starts with that console's format: `"1.00"` for Yamaha,
+  `"1"` for the others.
+- **Problem 14, fixed.** A dLive Surface now gets scene recall. The dLive document treats
+  Surface and MixRack the same for every message. If Relay's Surface port is wrong, the
+  connect times out and the node reports it.
+
+**Send-All**
+- **Problem 7, now complete.** A failed channel-name or snapshot send now shows on every
+  console node linked to that device, whether it came from Send-All or from the node's own
+  Send buttons. A node with no action section shows it too.
+
+**D. VENUE TCP framing**
+- **Problem 4, fixed.** TCP sends are now framed. A new "OSC version" setting appears when
+  the transport is TCP:
+  - **OSC 1.1 (SLIP)**, the default: double-ended SLIP.
+  - **OSC 1.0 (length prefix):** a big-endian int32 size before each packet.
+
+  The help text says to match the version set on the S6L ("1.1" or "1.0/Auto"). Which one
+  the S6L expects in each mode still needs a check on hardware.
+
+**F. Small bugs**
+- **Problem 6, fixed.** The registry remembers which model each cached connector was built
+  for. A model change closes the old connector's connection (A&H TCP, X32 UDP on local port
+  10024, DiGiCo UDP) and builds a new one.
+- **Problem 9, fixed.** X32 rejects channels outside 1–32 for names, mute, level and pan, and
+  reports it, instead of writing to channel 32.
+- **Problem 15, fixed.** The DiGiCo connector no longer adds the "existing snapshots" count;
+  the callers already do. With a count of 1, items 1 and 2 no longer land on the same snapshot.
+- **Problem 16, fixed.** `AudioConsoleModel.from(identifier:)` now accepts the legacy X32/M32
+  IDs ("X32", "M32", "Behringer X32", "Midas M32"). Send-All, the console node, Settings, the
+  group node and channel completion use one check (`X32ModelIdentifier`).
+
+**I. VENUE semantics**
+- **Problem 25, fixed.** The transport menu now reads "TCP (S6L set to TCP Server)" and "UDP
+  (ECx network only)", with help text for each.
+- **Problem 26, fixed.** Level goes out as whole dB (−90 to 10), and pan goes out as −100 to
+  100, both as int32 for the S6L's Integer trigger. Mute is still a Boolean, and scene recall
+  is still `true`. Settings explains which trigger each action needs.
+
+**Qu sends**
+- Every Qu-5/6/7 send now comes from one rule. Each source has a channel number (inputs
+  00–1F, ST1 20, ST2 22, USB 24, groups 30–3B, FX returns 3C–41). A send to Aux n is
+  `0x44 + ch×12 + (n−1)` above `40 00`, and a send to FX n is `0x14 + ch×4 + (n−1)` above
+  `4C 00`.
+  - Checked against every table in [AH-Qu567], including the document's examples (USB → Aux5
+    `43 78`, Grp4 → Aux8 `45 2F`, FX2Rtn → Aux3 `46 22`, FX1Rtn → FX1 `4E 04`).
+  - A group can't send to its own mix, as the table shows.
+- **Pan to Aux 1–6** uses the pair's odd aux, as the document says for stereo destinations,
+  so "Aux6" pans Aux5&6. A group can't pan into its own pair.
+
+**Still open**
+- **E. dLive TLS (problem 5):** needs a decision on certificate trust (trust on first use, or
+  pinning) and a hardware check of the login format.
+- **H. Yamaha over RCP (problem 11):** a larger feature.
+- **Problem 12:** legacy Qu-16/24/32 is still documented as unsupported, not built.
+- **Low-severity problems 13, 17, 18, 19 and 21,** plus the dLive name length and the WING
+  checks from problem 20.
+
 ## Suggested fix groups (for you to pick)
 
 - **A. Connection safety** (problems 1, 7, 27). **Done; see above.** Add a connect timeout and treat `.waiting` as failure in the A&H, Qu and VENUE-TCP connectors. Cancel orphaned connections. Drop queued commands instead of sending them late. Have connectors return a result, so nodes report real failures.
 - **B. SQ correctness** (problem 2). **Done; names marked unsupported, no NRPN connector.** Save the scanned MIDI channel for A&H (the SQ document states no factory default, so the scanned value is the only reliable one). Cap SQ recall at 300 scenes. Mark SQ names unsupported, or route SQ to an NRPN connector that reuses the existing tables (with the pan fix from G).
-- **C. Make scene recall reachable** (problems 3, 8, 14): show the Standard "Scene Recall" action whenever `sceneRecall == .supported`, not only for mute/level/pan consoles. Default the scene field per console. Report the Surface skip.
-- **D. VENUE TCP framing** (problem 4): this first needs the framing VENUE uses, from [AVID].
+- **C. Make scene recall reachable** (problems 3, 8, 14). **Done in the second round.** show the Standard "Scene Recall" action whenever `sceneRecall == .supported`, not only for mute/level/pan consoles. Default the scene field per console. Report the Surface skip.
+- **D. VENUE TCP framing** (problem 4). **Done: SLIP or length prefix, set to match the S6L.** this first needs the framing VENUE uses, from [AVID].
 - **E. dLive TLS** (problem 5): add a verify block (trust on first use, or pin the console's certificate) and check the auth format.
-- **F. Small bugs** (problems 6, 9, 15, 16): invalidate cached connectors on model change, reject out-of-range X32 channels, fix the DiGiCo double offset, and accept legacy X32 IDs.
+- **F. Small bugs** (problems 6, 9, 15, 16). **Done in the second round.** invalidate cached connectors on model change, reject out-of-range X32 channels, fix the DiGiCo double offset, and accept legacy X32 IDs.
 - **G. Protocol fixes from the official documents** (problems 10, 12, 20, 22–24). **Done; Qu-16/24/32 documented only.** Each with byte-level tests built from the documents' own examples:
   - Qu/SQ pan table (22) and the mix-master fix (23).
   - The RIVAGE `/X/1` address, int32 values and `MIXER:Lib/Scene` recall (24); int32 for DM7 too (10).
   - The SQ 300-scene cap; Avantis inputs up to 96 (20).
   - Legacy Qu-16/24/32 (12): either a separate model with its own tables, or a note that only Qu-5/6/7 is supported.
-- **I. VENUE semantics** (problems 25, 26): clearer transport labels and help text, and integer or valueless sends in place of floats. This can go together with D.
+- **I. VENUE semantics** (problems 25, 26). **Done in the second round.** clearer transport labels and help text, and integer or valueless sends in place of floats. This can go together with D.
 - *Downloaded documents:* already done (the verification section). X32, WING, DiGiCo and Vista are still unverified.
 - **H. Yamaha over RCP** (problem 11): a larger feature. It would move CL/QL, and possibly RIVAGE, onto TCP 49280.

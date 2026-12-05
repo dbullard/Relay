@@ -2595,7 +2595,7 @@ func completionDevices(
 
 func consoleCompletionChannelCount(for device: ExternalDeviceConfig) -> Int? {
     let modelId = (device.consoleModelIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    if modelId == "Behringer_X32" || modelId == "Midas_M32" || modelId.hasPrefix("AH_Qu") {
+    if X32ModelIdentifier.matches(modelId) || modelId.hasPrefix("AH_Qu") {
         return 32
     }
     guard let model = AudioConsoleModel.from(identifier: modelId) else { return nil }

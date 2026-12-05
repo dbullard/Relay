@@ -2640,9 +2640,7 @@ final class GraphAutomationRuntime: ObservableObject {
     }
 
     private func isStandardActionConsole(_ device: ExternalDeviceConfig) -> Bool {
-        device.consoleCapabilities.channelMute == .supported
-            || device.consoleCapabilities.channelLevel == .supported
-            || device.consoleCapabilities.channelPan == .supported
+        device.supportsStandardConsoleActions
     }
 
     private func buildQuConsoleCommands(actions: [DashboardGraph.QuConsoleAction], device: ExternalDeviceConfig) -> [GraphCommand] {
@@ -2697,13 +2695,15 @@ final class GraphAutomationRuntime: ObservableObject {
             guard let template = device.venueLevelAddressTemplate?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !template.isEmpty else { return nil }
             let address = VenueConsoleService.filledAddress(template: template, channel: action.channelIndex)
-            return .console(.venueOSC(externalDeviceId: device.id, address: address, value: .float32(Float(action.levelDb))))
+            return .console(.venueOSC(externalDeviceId: device.id, address: address,
+                                      value: .int32(VenueConsoleService.levelTriggerValue(db: action.levelDb))))
 
         case .pan:
             guard let template = device.venuePanAddressTemplate?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !template.isEmpty else { return nil }
             let address = VenueConsoleService.filledAddress(template: template, channel: action.channelIndex)
-            return .console(.venueOSC(externalDeviceId: device.id, address: address, value: .float32(Float(action.panValue))))
+            return .console(.venueOSC(externalDeviceId: device.id, address: address,
+                                      value: .int32(VenueConsoleService.panTriggerValue(normalized: action.panValue))))
         }
     }
 
@@ -2714,6 +2714,7 @@ final class GraphAutomationRuntime: ObservableObject {
 
         switch action.kind {
         case .sceneRecall:
+            guard device.consoleCapabilities.sceneRecall == .supported else { return nil }
             let trimmed = action.sceneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             return .console(.fireSnapshot(externalDeviceId: device.id, snapshot: .name(trimmed)))
@@ -3330,26 +3331,54 @@ enum QuMidiProtocol {
         }
     }
 
+    /// The source's channel number in the Qu-5/6/7 parameter tables: Ip1-32 = 00-1F,
+    /// ST1 = 20, ST2 = 22, USB = 24 (stereo sources use their left channel), Grp1-12 = 30-3B,
+    /// FX1-6 returns = 3C-41. Every send parameter is built from this number.
+    static func sourceChannel(_ source: DashboardGraph.QuSourceKind, index: Int) -> Int? {
+        switch source {
+        case .input:
+            guard (1...inputCount).contains(index) else { return nil }
+            return index - 1
+        case .st1: return 0x20
+        case .st2: return 0x22
+        case .usb: return 0x24
+        case .group:
+            guard (1...12).contains(index) else { return nil }
+            return 0x30 + index - 1
+        case .fxReturn:
+            guard (1...6).contains(index) else { return nil }
+            return 0x3C + index - 1
+        case .mix, .lr, .dca, .muteGroup:
+            return nil
+        }
+    }
+
+    /// A send from source channel `ch`: to LR `40 ch`; to Aux n `40 44` + ch x 12 + (n-1);
+    /// to FX send n `4C 14` + ch x 4 + (n-1). These match every row of the "Level Parameter
+    /// Numbers" tables (Ip1 to LR 40 00, USB to Aux5 43 78, Grp4 to Aux8 45 2F, FX1Rtn to
+    /// Aux1 46 14, Ip30 to FX3 4D 0A, FX1Rtn to FX1 4E 04).
+    static func sendParameter(channel ch: Int, destination: DashboardGraph.QuDestinationKind,
+                              destinationIndex: Int) -> (msb: UInt8, lsb: UInt8)? {
+        switch destination {
+        case .lr:
+            return (0x40, UInt8(ch))
+        case .mix:
+            guard (1...12).contains(destinationIndex) else { return nil }
+            let raw = 0x44 + ch * 0x0C + (destinationIndex - 1)
+            return (UInt8(0x40 + raw / 0x80), UInt8(raw % 0x80))
+        case .fxSend:
+            guard (1...4).contains(destinationIndex) else { return nil }
+            let raw = 0x14 + ch * 0x04 + (destinationIndex - 1)
+            return (UInt8(0x4C + raw / 0x80), UInt8(raw % 0x80))
+        }
+    }
+
     /// "Level Parameter Numbers" tables. A mix or LR source means that bus's master fader
     /// ("Mix Sends", Output column: LR 4F 00, MIX1-12 4F 01-0C); no mix-to-LR send exists.
+    /// A group can't send to its own mix (Grp3 to Aux3 is "-" in the table).
     static func levelParameter(source: DashboardGraph.QuSourceKind, sourceIndex: Int,
                                destination: DashboardGraph.QuDestinationKind, destinationIndex: Int) -> (msb: UInt8, lsb: UInt8)? {
         switch source {
-        case .input:
-            guard (1...inputCount).contains(sourceIndex) else { return nil }
-            return inputToDestination(input: sourceIndex, destination: destination, destinationIndex: destinationIndex)
-        case .st1:
-            return destination == .lr ? (0x40, 0x20) : nil
-        case .st2:
-            return destination == .lr ? (0x40, 0x22) : nil
-        case .usb:
-            return destination == .lr ? (0x40, 0x24) : nil
-        case .group:
-            guard destination == .lr, (1...12).contains(sourceIndex) else { return nil }
-            return (0x40, UInt8(0x30 + sourceIndex - 1))
-        case .fxReturn:
-            guard destination == .lr, (1...6).contains(sourceIndex) else { return nil }
-            return (0x40, UInt8(0x3C + sourceIndex - 1))
         case .mix:
             guard destination != .fxSend, (1...12).contains(sourceIndex) else { return nil }
             return (0x4F, UInt8(sourceIndex))
@@ -3357,12 +3386,19 @@ enum QuMidiProtocol {
             return (0x4F, 0x00)
         case .dca, .muteGroup:
             return nil
+        case .group where destination == .mix && destinationIndex == sourceIndex:
+            return nil
+        case .input, .st1, .st2, .usb, .group, .fxReturn:
+            guard let ch = sourceChannel(source, index: sourceIndex) else { return nil }
+            return sendParameter(channel: ch, destination: destination, destinationIndex: destinationIndex)
         }
     }
 
     /// "Panning/Balance Parameter Numbers" tables. Each pan parameter is the matching send
     /// level parameter with 0x10 added to the MSB (Ip1 to LR: level 40 00, pan 50 00; Ip24
-    /// to Aux5&6: level 42 5C, pan 52 5C). Masters (4F xx) and FX sends have no pan.
+    /// to Aux5&6: level 42 5C, pan 52 5C). Aux 1-6 pan as stereo pairs, named by the odd aux
+    /// ("use the MSB/LSB parameter number for the left/odd channel"), so Aux6 means Aux5&6.
+    /// Masters, FX sends, and a group to its own mix or pair have no pan.
     static func panParameter(source: DashboardGraph.QuSourceKind, sourceIndex: Int,
                              destination: DashboardGraph.QuDestinationKind, destinationIndex: Int) -> (msb: UInt8, lsb: UInt8)? {
         guard destination != .fxSend else { return nil }
@@ -3370,29 +3406,19 @@ enum QuMidiProtocol {
         case .mix, .lr, .dca, .muteGroup:
             return nil
         case .input, .st1, .st2, .usb, .group, .fxReturn:
-            guard let level = levelParameter(source: source, sourceIndex: sourceIndex,
-                                             destination: destination, destinationIndex: destinationIndex),
+            var target = destinationIndex
+            if destination == .mix {
+                guard (1...12).contains(destinationIndex) else { return nil }
+                if destinationIndex <= 6, destinationIndex % 2 == 0 { target = destinationIndex - 1 }
+                if source == .group {
+                    let ownMix = target <= 6 ? [target, target + 1] : [target]
+                    guard !ownMix.contains(sourceIndex) else { return nil }
+                }
+            }
+            guard let ch = sourceChannel(source, index: sourceIndex),
+                  let level = sendParameter(channel: ch, destination: destination, destinationIndex: target),
                   level.msb >= 0x40, level.msb < 0x4C else { return nil }
             return (level.msb + 0x10, level.lsb)
-        }
-    }
-
-    /// Input to LR (40 00-1F), to Aux 1-12 (base 40 44, 12 per input), or to FX send 1-4
-    /// (base 4C 14, 4 per input).
-    static func inputToDestination(input: Int, destination: DashboardGraph.QuDestinationKind,
-                                   destinationIndex: Int) -> (msb: UInt8, lsb: UInt8)? {
-        let idx = input - 1
-        switch destination {
-        case .lr:
-            return (0x40, UInt8(idx))
-        case .mix:
-            guard (1...12).contains(destinationIndex) else { return nil }
-            let raw = 0x44 + (destinationIndex - 1) + (idx * 0x0C)
-            return (UInt8(0x40 + raw / 0x80), UInt8(raw % 0x80))
-        case .fxSend:
-            guard (1...4).contains(destinationIndex) else { return nil }
-            let raw = 0x14 + (destinationIndex - 1) + (idx * 0x04)
-            return (UInt8(0x4C + raw / 0x80), UInt8(raw % 0x80))
         }
     }
 

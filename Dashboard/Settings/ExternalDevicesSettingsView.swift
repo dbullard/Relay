@@ -101,11 +101,7 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func isX32FamilyModel(_ modelIdentifier: String?) -> Bool {
-        let model = (modelIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if model.isEmpty { return false }
-        return model == "Behringer_X32" || model == "Midas_M32" ||
-            model == "Behringer X32" || model == "Midas M32" ||
-            model == "X32" || model == "M32"
+        X32ModelIdentifier.matches(modelIdentifier)
     }
 
     private func autoSyncX32AfterDiscovery(_ devices: [ExternalDeviceConfig]) {
@@ -4081,6 +4077,39 @@ private struct ExternalDeviceDetailEditor: View {
                                         }
                                     }
                                     .pickerStyle(.menu)
+
+                                    Text((device.venueTransportMode ?? .tcp).helpText)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+
+                                    if (device.venueTransportMode ?? .tcp) == .tcp {
+                                        Picker(
+                                            "OSC version",
+                                            selection: Binding(
+                                                get: { device.venueOSCFraming ?? .slip },
+                                                set: {
+                                                    device.venueOSCFraming = $0
+                                                    onChange()
+                                                }
+                                            )
+                                        ) {
+                                            ForEach(VenueOSCFraming.allCases) { framing in
+                                                Text(framing.displayName).tag(framing)
+                                            }
+                                        }
+                                        .pickerStyle(.menu)
+
+                                        Text("Match the OSC version set for this slot on the S6L (1.1, or 1.0/Auto).")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+
+                                    Text("Mute sends true or false, for a Boolean trigger. Level sends whole dB (for example -10) and pan sends -100 (left) to 100 (right), for an Integer trigger. Scene recall sends true, for a Message Received trigger.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
 
                                     TextField(
                                         "Mute address, e.g. /relay/ch/{channel}/mute",

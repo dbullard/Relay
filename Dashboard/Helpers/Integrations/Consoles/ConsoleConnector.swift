@@ -66,6 +66,14 @@ protocol ConsoleConnector: Sendable {
     /// network stack counts as sent.
     @discardableResult
     func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult
+
+    /// Closes any open connection. Called when the registry drops this connector, for
+    /// example after the device's console model changes.
+    func shutDown()
+}
+
+extension ConsoleConnector {
+    func shutDown() {}
 }
 
 /// What a connector actually did with a batch of console commands.
@@ -99,6 +107,43 @@ nonisolated struct ConsoleExecutionResult: Sendable, Equatable {
 /// a timeout `connect()` never returns and a later reconnect would fire stale commands.
 nonisolated enum ConsoleTransportTimeouts {
     static let tcpConnect: TimeInterval = 3.0
+}
+
+/// Scene numbers for consoles that number scenes with whole numbers (X32/M32, WING, A&H).
+enum ConsoleSceneNumber {
+    /// "12", "12.0" and "12.00" all give 12, so the Standard action's old "1.00" default
+    /// still works. "12.5", "-1" and "abc" give nil.
+    nonisolated static func wholeNumber(from raw: String) -> Int? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let whole = parts.first, !whole.isEmpty, whole.count <= 6,
+              whole.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        if parts.count == 2 {
+            guard !parts[1].isEmpty, parts[1].allSatisfy({ $0 == "0" }) else { return nil }
+        }
+        return Int(whole)
+    }
+
+    /// The scene number in a selector. A name may carry a label after the number, as rundown
+    /// snapshot titles do ("12 | Walk-in", "12: Walk-in", "12 Walk-in").
+    static func index(from snapshot: ConsoleSnapshotSelector) -> Int? {
+        switch snapshot {
+        case .index(let i):
+            return i
+        case .name(let raw):
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let token: Substring
+            if let bar = trimmed.firstIndex(of: "|") {
+                token = trimmed[..<bar]
+            } else if let colon = trimmed.firstIndex(of: ":") {
+                token = trimmed[..<colon]
+            } else {
+                token = trimmed.split(separator: " ").first ?? Substring(trimmed)
+            }
+            return wholeNumber(from: String(token))
+        }
+    }
 }
 
 extension ConsoleCommand {
@@ -142,6 +187,9 @@ final class ConsoleConnectorRegistry: ObservableObject {
     let objectWillChange = ObservableObjectPublisher()
 
     private var connectors: [UUID: ConsoleConnector] = [:]
+    /// The model identifier each cached connector was built for, so a model change builds a
+    /// new connector instead of reusing the old protocol.
+    private var connectorModelIds: [UUID: String] = [:]
 
     private func postSendAllDebug(_ message: String) {
         NotificationCenter.default.post(
@@ -157,13 +205,21 @@ final class ConsoleConnectorRegistry: ObservableObject {
 
     /// Creates (or returns existing) connector for a device.
     func connector(for device: ExternalDeviceConfig) -> ConsoleConnector? {
-        if let existing = connectors[device.id] { return existing }
+        let modelIdRaw = device.consoleModelIdentifier ?? ""
+        let modelId = modelIdRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let existing = connectors[device.id] {
+            if connectorModelIds[device.id] == modelId, device.kind == .audioConsole {
+                return existing
+            }
+            existing.shutDown()
+            connectors[device.id] = nil
+            connectorModelIds[device.id] = nil
+        }
         guard device.kind == .audioConsole else { return nil }
 
         // Select implementation by stored model identifier.
         // `consoleModelIdentifier` is optional; if nil/unknown we can't route yet.
-        let modelIdRaw = device.consoleModelIdentifier ?? ""
-        let modelId = modelIdRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !modelId.isEmpty else {
             #if DEBUG
             print("[ConsoleConnectorRegistry] connector(for:): missing modelId for device=\(device.name) id=\(device.id) host=\(device.host):\(device.port)")
@@ -210,6 +266,7 @@ final class ConsoleConnectorRegistry: ObservableObject {
 
         if let connector {
             connectors[device.id] = connector
+            connectorModelIds[device.id] = modelId
         }
         return connector
     }
@@ -391,6 +448,18 @@ final class OSCClient {
 
     init() {}
 
+    /// Cancels the connection and drops anything still queued.
+    func shutDown() {
+        queue.async {
+            self.connection?.cancel()
+            self.connection = nil
+            self.isReady = false
+            self.pendingPayloads.removeAll()
+            self.currentHost = ""
+            self.currentPort = 0
+        }
+    }
+
     /// Prepare (or re-prepare) the UDP connection if host/port changed.
     func configure(host: String, port: UInt16) {
         queue.async {
@@ -555,6 +624,10 @@ final class DiGiCoConsoleConnector: ConsoleConnector, @unchecked Sendable {
 
     private let osc = OSCClient()
 
+    func shutDown() {
+        osc.shutDown()
+    }
+
     /// DiGiCo can get a little unhappy if we blast snapshot OSC too quickly.
     /// Throttle snapshot-related OSC calls with a tiny delay.
     private let snapshotSendDelayNs: UInt64 = 120_000_000 // 120ms
@@ -575,19 +648,11 @@ final class DiGiCoConsoleConnector: ConsoleConnector, @unchecked Sendable {
         ExternalDevicesStore.shared.devices.first(where: { $0.id == externalDeviceId })
     }
 
-    private func effectiveSnapshotIndex(requested: Int, device: ExternalDeviceConfig) -> Int {
-        let base = max(0, requested)
-        guard device.consoleExistingSnapshots else { return base }
-
-        // If the caller is already providing an absolute snapshot index (common in the new Graph workflow
-        // where a user chooses a starting index like 3), do NOT add the existing snapshot count again.
-        // We only apply the existing snapshot offset when the caller sends a small relative index (0/1).
-        // This preserves the legacy "append after existing snapshots" behavior while preventing double offsets.
-        if base > 1 {
-            return base
-        }
-
-        return base + max(0, device.consoleExistingSnapshotCount)
+    /// Callers (Send-All and the console node's snapshot list) already add the device's
+    /// "existing snapshots" count, so the index is used as given. Adding it again here made
+    /// items 1 and 2 land on the same snapshot when that count was 1.
+    nonisolated static func effectiveSnapshotIndex(requested: Int) -> Int {
+        max(0, requested)
     }
 
     func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult {
@@ -612,12 +677,12 @@ final class DiGiCoConsoleConnector: ConsoleConnector, @unchecked Sendable {
                 osc.send(address: addr, [.string(safe)])
 
             case .createSnapshot(_, let index):
-                let eff = effectiveSnapshotIndex(requested: index, device: device)
+                let eff = Self.effectiveSnapshotIndex(requested: index)
                 osc.sendNewSnapshot(index: eff)
                 await throttleSnapshotSend()
 
             case .renameSnapshot(_, let index, let name):
-                let eff = effectiveSnapshotIndex(requested: index, device: device)
+                let eff = Self.effectiveSnapshotIndex(requested: index)
                 osc.sendRenameSnapshot(index: eff, name: name)
                 await throttleSnapshotSend()
 
@@ -664,7 +729,7 @@ final class DiGiCoConsoleConnector: ConsoleConnector, @unchecked Sendable {
                     name = "Snapshot \(idx)"
                 }
 
-                let eff = effectiveSnapshotIndex(requested: idx, device: device)
+                let eff = Self.effectiveSnapshotIndex(requested: idx)
                 osc.sendNewSnapshot(index: eff)
                 await throttleSnapshotSend()
                 osc.sendRenameSnapshot(index: eff, name: name)
@@ -943,29 +1008,36 @@ final class X32OSCClient {
         return false
     }
 
+    /// Input channels the `/ch/NN/...` addresses cover. Aux ins and other strips have their
+    /// own address trees (`/auxin/01-08`), so anything outside 1-32 is rejected rather than
+    /// sent to channel 32.
+    nonisolated static let channelRange = 1...32
+
+    /// `/ch/NN/<suffix>`, or nil when the channel is outside 1-32.
+    nonisolated static func channelAddress(channel: Int, suffix: String) -> String? {
+        guard channelRange.contains(channel) else { return nil }
+        return String(format: "/ch/%02d/", channel) + suffix
+    }
+
     func setChannelName(channel: Int, name: String) {
-        let ch = max(1, min(channel, 32))
-        let path = String(format: "/ch/%02d/config/name", ch)
+        guard let path = Self.channelAddress(channel: channel, suffix: "config/name") else { return }
         let safe = String(name.prefix(12)) // X32 channel names are 12 chars
         sendOSC(address: path, args: [.string(safe)])
     }
 
     /// X32 "on" is 1=unmuted, 0=muted — inverted from the muted:Bool argument here.
     func setChannelMute(channel: Int, muted: Bool) {
-        let ch = max(1, min(channel, 32))
-        let path = String(format: "/ch/%02d/mix/on", ch)
+        guard let path = Self.channelAddress(channel: channel, suffix: "mix/on") else { return }
         sendOSC(address: path, args: [.int32(muted ? 0 : 1)])
     }
 
     func setChannelLevel(channel: Int, db: Double) {
-        let ch = max(1, min(channel, 32))
-        let path = String(format: "/ch/%02d/mix/fader", ch)
+        guard let path = Self.channelAddress(channel: channel, suffix: "mix/fader") else { return }
         sendOSC(address: path, args: [.float32(Self.faderValue(fromDb: db))])
     }
 
     func setChannelPan(channel: Int, value: Double) {
-        let ch = max(1, min(channel, 32))
-        let path = String(format: "/ch/%02d/mix/pan", ch)
+        guard let path = Self.channelAddress(channel: channel, suffix: "mix/pan") else { return }
         sendOSC(address: path, args: [.float32(Self.panValue(from: value))])
     }
     // MARK: - X32/M32 Show Control (Cues / Snippets)
@@ -1162,6 +1234,10 @@ final class X32ConsoleConnector: ConsoleConnector, @unchecked Sendable {
 
     private let osc = X32OSCClient()
 
+    func shutDown() {
+        osc.resetConnection()
+    }
+
     init(device: ExternalDeviceConfig) {
         self.externalDeviceId = device.id
         self.deviceName = device.name
@@ -1194,9 +1270,12 @@ final class X32ConsoleConnector: ConsoleConnector, @unchecked Sendable {
         for (i, cmd) in commands.enumerated() {
             switch cmd {
             case .setChannelName(_, let channelIndex, let name):
+                guard X32OSCClient.channelRange.contains(channelIndex) else {
+                    result.fail("Channel \(channelIndex) is out of range on X32/M32 (1-32)")
+                    continue
+                }
                 #if DEBUG
-                let ch = max(1, channelIndex)
-                let path = String(format: "/ch/%02d/config/name", ch)
+                let path = String(format: "/ch/%02d/config/name", channelIndex)
                 print("[X32Connector] setChannelName -> \(device.host):10023 \(path) name=\(String(name.prefix(12)))")
                 #endif
                 osc.setChannelName(channel: channelIndex, name: name)
@@ -1206,15 +1285,7 @@ final class X32ConsoleConnector: ConsoleConnector, @unchecked Sendable {
                 result.fail(cmd.unsupportedMessage(on: "X32/M32"))
 
             case .fireSnapshot(_, let snapshot):
-                let idx: Int?
-                switch snapshot {
-                case .index(let i):
-                    idx = i
-                case .name(let s):
-                    idx = Int(s.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-
-                guard let idx else {
+                guard let idx = ConsoleSceneNumber.index(from: snapshot) else {
                     print("[X32Connector] fireSnapshot ignored (non-numeric): \(snapshot)")
                     result.fail("Scene number \"\(Self.describe(snapshot))\" isn't a whole number")
                     continue
@@ -1222,6 +1293,10 @@ final class X32ConsoleConnector: ConsoleConnector, @unchecked Sendable {
                 osc.loadScene(index: idx)
 
             case .setChannelParameter(_, let channel, let parameter, let value):
+                guard X32OSCClient.channelRange.contains(channel) else {
+                    result.fail("Channel \(channel) is out of range on X32/M32 (1-32)")
+                    continue
+                }
                 switch parameter {
                 case .mute:
                     osc.setChannelMute(channel: channel, muted: value >= 0.5)
@@ -1820,6 +1895,10 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
 
     private let service: AllenHeathTCPService
 
+    func shutDown() {
+        service.disconnect()
+    }
+
     init(device: ExternalDeviceConfig) {
         self.externalDeviceId = device.id
         self.deviceName = device.name
@@ -1954,12 +2033,9 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
                     result.fail("Scene \"\(Self.describe(snapshot))\" has no scene number")
                     continue
                 }
-                guard model != .dLiveSurface else {
-                    // Not sent until the Surface target is checked on hardware: the dLive
-                    // protocol documents ports 51325/51327 only, not Relay's Surface ports.
-                    result.fail("Scene recall isn't sent to a dLive Surface target yet (not checked on hardware)")
-                    continue
-                }
+                // The dLive protocol (V1.9) treats Surface and MixRack the same for every
+                // message, so the Surface gets the same recall. If its port is wrong, the
+                // connect times out and is reported below.
                 do {
                     try await service.recallScene(index: sceneIndex)
                 } catch {
@@ -2037,24 +2113,7 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
     }
 
     private func sceneIndex(from snapshot: ConsoleSnapshotSelector) -> Int? {
-        switch snapshot {
-        case .index(let i):
-            return i
-        case .name(let raw):
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
-
-            let token: String
-            if trimmed.contains("|") {
-                token = trimmed.split(separator: "|", maxSplits: 1).first.map(String.init) ?? trimmed
-            } else if trimmed.contains(":") {
-                token = trimmed.split(separator: ":", maxSplits: 1).first.map(String.init) ?? trimmed
-            } else {
-                token = trimmed.split(separator: " ").first.map(String.init) ?? trimmed
-            }
-
-            return Int(token.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
+        ConsoleSceneNumber.index(from: snapshot)
     }
 }
 
@@ -2144,24 +2203,7 @@ final class QuMidiTCPConsoleConnector: ConsoleConnector, @unchecked Sendable {
     }
 
     private static func sceneIndex(from snapshot: ConsoleSnapshotSelector) -> Int? {
-        switch snapshot {
-        case .index(let i):
-            return i
-        case .name(let raw):
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
-
-            let token: String
-            if trimmed.contains("|") {
-                token = trimmed.split(separator: "|", maxSplits: 1).first.map(String.init) ?? trimmed
-            } else if trimmed.contains(":") {
-                token = trimmed.split(separator: ":", maxSplits: 1).first.map(String.init) ?? trimmed
-            } else {
-                token = trimmed.split(separator: " ").first.map(String.init) ?? trimmed
-            }
-
-            return Int(token.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
+        ConsoleSceneNumber.index(from: snapshot)
     }
 }
 
@@ -2435,14 +2477,7 @@ final class WingConsoleConnector: ConsoleConnector, @unchecked Sendable {
         for cmd in commands {
             switch cmd {
             case .fireSnapshot(_, let snapshot):
-                let sceneNumber: Int?
-                switch snapshot {
-                case .index(let i):
-                    sceneNumber = i
-                case .name(let s):
-                    sceneNumber = Int(s.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
-                guard let sceneNumber else {
+                guard let sceneNumber = ConsoleSceneNumber.index(from: snapshot) else {
                     print("[WingConnector] fireSnapshot ignored (non-numeric): \(snapshot)")
                     if case .name(let raw) = snapshot {
                         result.fail("Scene number \"\(raw.trimmingCharacters(in: .whitespacesAndNewlines))\" isn't a whole number")

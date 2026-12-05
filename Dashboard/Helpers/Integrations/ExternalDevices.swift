@@ -260,10 +260,39 @@ enum VenueOSCTransportMode: String, CaseIterable, Identifiable, Codable {
 
     var id: String { rawValue }
 
+    /// The S6L names its modes from its own side (VENUE 8.2 OSC page): "TCP Client" means
+    /// the S6L connects out, "TCP Server" means it listens. Relay connects out, so it needs
+    /// the S6L set to TCP Server. The S6L's UDP mode works over the ECx network only.
     var displayName: String {
         switch self {
-        case .tcp: return "TCP Client"
-        case .udp: return "UDP"
+        case .tcp: return "TCP (S6L set to TCP Server)"
+        case .udp: return "UDP (ECx network only)"
+        }
+    }
+
+    var helpText: String {
+        switch self {
+        case .tcp:
+            return "Relay connects to the S6L. On the console, set this OSC slot to TCP Server, with the same port."
+        case .udp:
+            return "The S6L accepts OSC over UDP only on its ECx network, so this Mac must be on that network."
+        }
+    }
+}
+
+/// How OSC packets are framed on a VENUE TCP connection. TCP is a byte stream, so each
+/// packet needs a boundary: OSC 1.1 uses SLIP, OSC 1.0 a 4-byte length prefix. The S6L
+/// offers "1.1" and "1.0/Auto"; this must match its setting.
+enum VenueOSCFraming: String, CaseIterable, Identifiable, Codable {
+    case slip
+    case lengthPrefix
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .slip: return "OSC 1.1 (SLIP)"
+        case .lengthPrefix: return "OSC 1.0 (length prefix)"
         }
     }
 }
@@ -516,7 +545,12 @@ extension AudioConsoleModel {
             return .allenHeathQu
         }
 
-        return nil
+        // Legacy X32/M32 identifiers, which the connector registry has always accepted.
+        switch identifier {
+        case "Behringer X32", "X32": return .behringerX32
+        case "Midas M32", "M32": return .midasM32
+        default: return nil
+        }
     }
 
     static var previewOnlyModels: Set<AudioConsoleModel> {
@@ -593,6 +627,17 @@ extension AudioConsoleModel {
     }
 
     /// Capability matrix used by the app UI. This reflects current connector support.
+    /// The scene number a new Standard "Scene Recall" action starts with. Yamaha numbers
+    /// scenes "x.xx"; the others use whole numbers.
+    var defaultSceneNumber: String {
+        switch self {
+        case .yamahaDm7, .yamahaRivage, .yamahaClQl:
+            return "1.00"
+        default:
+            return "1"
+        }
+    }
+
     var capabilities: ConsoleCapabilities {
         switch self {
         case .digico:
@@ -682,6 +727,20 @@ extension AudioConsoleModel {
     }
 }
 
+/// Every identifier an X32 or M32 may be saved under: the canonical ones and the legacy
+/// ones. A plain string check, so it can be used from any isolation.
+nonisolated enum X32ModelIdentifier {
+    static let all: Set<String> = [
+        "Behringer_X32", "Midas_M32",
+        "Behringer X32", "Midas M32",
+        "X32", "M32"
+    ]
+
+    static func matches(_ identifier: String?) -> Bool {
+        all.contains((identifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
 extension ExternalDeviceConfig {
     var audioConsoleModel: AudioConsoleModel? {
         guard let modelId = consoleModelIdentifier,
@@ -697,6 +756,23 @@ extension ExternalDeviceConfig {
             return .unknown
         }
         return model.capabilities
+    }
+
+    /// Standard console actions this device can run, in menu order. Qu and DiGiCo have their
+    /// own action editors, so they get none here.
+    var supportedStandardActionKinds: [DashboardGraph.StandardActionKind] {
+        guard let model = audioConsoleModel, model != .allenHeathQu, model != .digico else { return [] }
+        let caps = model.capabilities
+        var kinds: [DashboardGraph.StandardActionKind] = []
+        if caps.sceneRecall == .supported { kinds.append(.sceneRecall) }
+        if caps.channelMute == .supported { kinds.append(.mute) }
+        if caps.channelLevel == .supported { kinds.append(.level) }
+        if caps.channelPan == .supported { kinds.append(.pan) }
+        return kinds
+    }
+
+    var supportsStandardConsoleActions: Bool {
+        !supportedStandardActionKinds.isEmpty
     }
 
     var shureNetworkModel: ShureNetworkModel? {
@@ -847,6 +923,10 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
     /// Avid VENUE S6L: transport mode for the OSC connection (TCP client or UDP unicast) —
     /// must match whichever connection slot the operator configured on the console.
     var venueTransportMode: VenueOSCTransportMode? = nil
+
+    /// Avid VENUE S6L: packet framing on a TCP connection; nil means OSC 1.1 (SLIP).
+    /// Must match the OSC version set on the console.
+    var venueOSCFraming: VenueOSCFraming? = nil
 
     /// Avid VENUE S6L: OSC address templates for Standard Console Actions. `{channel}` is
     /// substituted with the 1-based channel index (mute/level/pan); `{scene}` with the
@@ -1101,6 +1181,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         case psmChannel1Name
         case psmChannel2Name
         case venueTransportMode
+        case venueOSCFraming
         case venueMuteAddressTemplate
         case venueLevelAddressTemplate
         case venuePanAddressTemplate
@@ -1186,6 +1267,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         self.digicoMaxScanCounts = try c.decodeIfPresent([String: Int].self, forKey: .digicoMaxScanCounts) ?? [:]
         self.digicoConsoleModel = try c.decodeIfPresent(DiGiCoConsoleModel.self, forKey: .digicoConsoleModel)
         self.venueTransportMode = try c.decodeIfPresent(VenueOSCTransportMode.self, forKey: .venueTransportMode)
+        self.venueOSCFraming = try c.decodeIfPresent(VenueOSCFraming.self, forKey: .venueOSCFraming)
         self.venueMuteAddressTemplate = try c.decodeIfPresent(String.self, forKey: .venueMuteAddressTemplate)
         self.venueLevelAddressTemplate = try c.decodeIfPresent(String.self, forKey: .venueLevelAddressTemplate)
         self.venuePanAddressTemplate = try c.decodeIfPresent(String.self, forKey: .venuePanAddressTemplate)
@@ -1259,6 +1341,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         }
         try c.encodeIfPresent(digicoConsoleModel, forKey: .digicoConsoleModel)
         try c.encodeIfPresent(venueTransportMode, forKey: .venueTransportMode)
+        try c.encodeIfPresent(venueOSCFraming, forKey: .venueOSCFraming)
         try c.encodeIfPresent(venueMuteAddressTemplate, forKey: .venueMuteAddressTemplate)
         try c.encodeIfPresent(venueLevelAddressTemplate, forKey: .venueLevelAddressTemplate)
         try c.encodeIfPresent(venuePanAddressTemplate, forKey: .venuePanAddressTemplate)
@@ -1805,6 +1888,7 @@ final class ExternalDevicesStore: ObservableObject {
                 updated.consoleNameCasing = incoming.consoleNameCasing
                 updated.consolePositionChannelDefaults = incoming.consolePositionChannelDefaults
                 updated.venueTransportMode = incoming.venueTransportMode
+                updated.venueOSCFraming = incoming.venueOSCFraming
                 updated.venueMuteAddressTemplate = incoming.venueMuteAddressTemplate
                 updated.venueLevelAddressTemplate = incoming.venueLevelAddressTemplate
                 updated.venuePanAddressTemplate = incoming.venuePanAddressTemplate

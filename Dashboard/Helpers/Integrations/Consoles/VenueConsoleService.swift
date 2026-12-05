@@ -26,6 +26,7 @@ final class VenueConsoleService: ObservableObject {
     private var host: String
     private var port: UInt16
     private var transportMode: VenueOSCTransportMode
+    private var framing: VenueOSCFraming = .slip
 
     private var oscConnection: NWConnection?
     private var currentHost: String = ""
@@ -43,6 +44,7 @@ final class VenueConsoleService: ObservableObject {
         host = device.host
         port = device.port
         transportMode = device.venueTransportMode ?? .tcp
+        framing = device.venueOSCFraming ?? .slip
     }
 
     /// Sends a raw OSC message built from an operator-configured address template.
@@ -67,9 +69,36 @@ final class VenueConsoleService: ObservableObject {
             }
         }
 
-        let payload = OSCCodec.encode(message: OSCMessage(address: trimmedAddress, args: [value]))
+        let packet = OSCCodec.encode(message: OSCMessage(address: trimmedAddress, args: [value]))
+        let payload = transportMode == .tcp ? Self.framedForTCP(packet, framing: framing) : packet
         conn.send(content: payload, completion: .contentProcessed { _ in })
         return nil
+    }
+
+    /// One OSC packet framed for a TCP stream. OSC 1.1 uses double-ended SLIP (RFC 1055):
+    /// END (C0) before and after, with C0 sent as DB DC and DB as DB DD. OSC 1.0 puts the
+    /// packet's size in front as a big-endian int32.
+    nonisolated static func framedForTCP(_ packet: Data, framing: VenueOSCFraming) -> Data {
+        switch framing {
+        case .slip:
+            let end: UInt8 = 0xC0, esc: UInt8 = 0xDB
+            var out = Data([end])
+            out.reserveCapacity(packet.count + 2)
+            for byte in packet {
+                switch byte {
+                case end: out.append(contentsOf: [esc, 0xDC])
+                case esc: out.append(contentsOf: [esc, 0xDD])
+                default: out.append(byte)
+                }
+            }
+            out.append(end)
+            return out
+        case .lengthPrefix:
+            var size = UInt32(packet.count).bigEndian
+            var out = Data(bytes: &size, count: 4)
+            out.append(packet)
+            return out
+        }
     }
 
     /// Polls the connection state until it is ready, gives up (failed, waiting, cancelled),
@@ -143,6 +172,22 @@ final class VenueConsoleService: ObservableObject {
         }
         oscConnection = conn
         conn.start(queue: .global(qos: .userInitiated))
+    }
+
+    // MARK: - Trigger values
+
+    /// The S6L's OSC triggers are "Message Received", "Integer" (>, <, =) and "Boolean";
+    /// there is no float trigger (VENUE 8.2 OSC page). So level and pan go out as integers
+    /// an Event can compare against.
+
+    /// Level in whole dB, -90...10 (for example -10 for -10 dB).
+    nonisolated static func levelTriggerValue(db: Double) -> Int32 {
+        Int32(max(-90.0, min(10.0, db)).rounded())
+    }
+
+    /// Pan from -100 (full left) through 0 (centre) to 100 (full right).
+    nonisolated static func panTriggerValue(normalized: Double) -> Int32 {
+        Int32((max(-1.0, min(1.0, normalized)) * 100.0).rounded())
     }
 
     // MARK: - Address template substitution
