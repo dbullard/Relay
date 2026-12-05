@@ -29,8 +29,16 @@ struct ConsoleGraphNodeView: View {
         formatter.allowsFloats = false
         return formatter
     }()
+    /// The node's sections. With more than one, they show as tabs.
+    enum NodeTab: Hashable {
+        case actions
+        case assignments
+        case snapshots
+    }
+
     private enum QuActionMenu: String, CaseIterable, Identifiable {
         case level
+        case pan
         case mute
         case softKey
         case sceneRecall
@@ -41,6 +49,7 @@ struct ConsoleGraphNodeView: View {
         var displayName: String {
             switch self {
             case .level: return "Level"
+            case .pan: return "Pan"
             case .mute: return "Mute"
             case .softKey: return "Soft Key"
             case .sceneRecall: return "Scene Recall"
@@ -176,12 +185,20 @@ struct ConsoleGraphNodeView: View {
 
             Spacer()
 
-            let portString = String(format: "%d", Int(device.port))
-            Text("\(device.host):\(portString)")
+            Text(addressText)
                 .font(.caption2)
                 .opacity(0.6)
                 .lineLimit(1)
         }
+    }
+
+    /// "host:port", using the port the connector really sends to (WING always uses 2223),
+    /// or a prompt when no address is set.
+    private var addressText: String {
+        let host = device.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty else { return "No address set" }
+        let port = device.audioConsoleModel == .behringerWing ? Int(WingConsoleService.oscPort) : Int(device.port)
+        return port > 0 ? "\(host):\(port)" : host
     }
 
     @ViewBuilder
@@ -230,35 +247,31 @@ struct ConsoleGraphNodeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isSnapshotsCollapsed ? "Expand Snapshots" : "Collapse Snapshots")
+            .allowsHitTesting(!usesTabs)
 
             Spacer()
 
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    isSnapshotsCollapsed.toggle()
+            if !usesTabs {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isSnapshotsCollapsed.toggle()
+                    }
+                    persistCollapseState()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .imageScale(.small)
+                        .opacity(0.85)
+                        .rotationEffect(.degrees(isSnapshotsCollapsed ? -90 : 0))
+                        .animation(.easeInOut(duration: 0.18), value: isSnapshotsCollapsed)
                 }
-                persistCollapseState()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .imageScale(.small)
-                    .opacity(0.85)
-                    .rotationEffect(.degrees(isSnapshotsCollapsed ? -90 : 0))
-                    .animation(.easeInOut(duration: 0.18), value: isSnapshotsCollapsed)
+                .buttonStyle(.plain)
+                .accessibilityLabel(isSnapshotsCollapsed ? "Expand Snapshots" : "Collapse Snapshots")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isSnapshotsCollapsed ? "Expand Snapshots" : "Collapse Snapshots")
 
             // Trigger binding control
             triggerBindingControl(selection: triggerSendConfig.snapshotsTriggerNodeId)
 
             Button {
-                let rawCount = rundownSnapshotTitles.count
-                let effCount = effectiveRundownTitles.count
-                let workCount = buildSnapshotWorkItems().count
-                print("[ConsoleGraphNodeView] Snapshots Send tapped: deviceId=\(device.id) model=\(device.consoleModelIdentifier ?? "") rawTitles=\(rawCount) effectiveTitles=\(effCount) workItems=\(workCount)")
-                if rawCount > 0 {
-                    print("[ConsoleGraphNodeView] Snapshots raw preview: \(rundownSnapshotTitles.prefix(5))")
-                }
                 confirmIfLive("snapshot names") { postCreateRenameSnapshotsRequest() }
             } label: {
                 Label("Test", systemImage: "paperplane.fill")
@@ -276,6 +289,10 @@ struct ConsoleGraphNodeView: View {
     let nodeId: UUID
     var linkedTriggerNodes: [ConsoleTriggerNodeRef] = []
     var triggerSendConfig: Binding<DashboardGraph.ConsoleTriggerSendConfig> = .constant(DashboardGraph.ConsoleTriggerSendConfig())
+    /// Trigger nodes on this tab that could be linked to this console (built when the menu opens).
+    var linkableTriggerNodes: () -> [ConsoleTriggerNodeRef] = { [] }
+    var onLinkTrigger: (UUID) -> Void = { _ in }
+    var onUnlinkTrigger: (UUID) -> Void = { _ in }
     let showAssignments: Bool
     let showSnapshots: Bool
     let showQuActions: Bool
@@ -416,6 +433,9 @@ struct ConsoleGraphNodeView: View {
     @Binding var graph: DashboardGraph?
     @State private var isAssignmentsCollapsed: Bool = false
     @State private var isSnapshotsCollapsed: Bool = false
+    @State private var selectedTab: NodeTab = .actions
+    /// Action rows showing their full editor; the others show a one-line summary.
+    @State private var expandedActionIDs: Set<UUID> = []
     @State private var positionSearchText: String = ""
     @State private var snapshotNameEdits: [Int: String] = [:]
     @State private var nameFormatSelection: String = "first"
@@ -1242,29 +1262,31 @@ struct ConsoleGraphNodeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isAssignmentsCollapsed ? "Expand Assignments" : "Collapse Assignments")
+            .allowsHitTesting(!usesTabs)
 
             Spacer()
 
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    isAssignmentsCollapsed.toggle()
+            if !usesTabs {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isAssignmentsCollapsed.toggle()
+                    }
+                    persistCollapseState()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .imageScale(.small)
+                        .opacity(0.85)
+                        .rotationEffect(.degrees(isAssignmentsCollapsed ? -90 : 0))
+                        .animation(.easeInOut(duration: 0.18), value: isAssignmentsCollapsed)
                 }
-                persistCollapseState()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .imageScale(.small)
-                    .opacity(0.85)
-                    .rotationEffect(.degrees(isAssignmentsCollapsed ? -90 : 0))
-                    .animation(.easeInOut(duration: 0.18), value: isAssignmentsCollapsed)
+                .buttonStyle(.plain)
+                .accessibilityLabel(isAssignmentsCollapsed ? "Expand Assignments" : "Collapse Assignments")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isAssignmentsCollapsed ? "Expand Assignments" : "Collapse Assignments")
 
             // Trigger binding control
             triggerBindingControl(selection: triggerSendConfig.assignmentsTriggerNodeId)
 
             Button {
-                print("[ConsoleGraphNodeView] Assignments Send tapped: deviceId=\(device.id) assignedCount=\(assignmentWorkItems.count)")
                 confirmIfLive("channel names") { postSendChannelAssignmentsRequest() }
             } label: {
                 Label("Test", systemImage: "paperplane.fill")
@@ -1277,7 +1299,7 @@ struct ConsoleGraphNodeView: View {
             .disabled(assignedCount == 0)
         }
 
-        if !isAssignmentsCollapsed {
+        if !assignmentsCollapsed {
             HStack {
                 Spacer()
 
@@ -1301,7 +1323,7 @@ struct ConsoleGraphNodeView: View {
             }
         }
 
-        if !isAssignmentsCollapsed {
+        if !assignmentsCollapsed {
             // Keep the default light, but allow expanding to all.
             let all = cachedAssignmentRows
             let shown = showAllAssignments ? all : Array(all.prefix(24))
@@ -1361,7 +1383,7 @@ struct ConsoleGraphNodeView: View {
         VStack(alignment: .leading, spacing: 10) {
             snapshotsHeaderRow
 
-            if !isSnapshotsCollapsed {
+            if !snapshotsCollapsed {
                 HStack {
                     Spacer()
 
@@ -1390,7 +1412,7 @@ struct ConsoleGraphNodeView: View {
                 }
             }
 
-            if !isSnapshotsCollapsed {
+            if !snapshotsCollapsed {
                 Group {
                     if effectiveRundownTitles.isEmpty {
                         Text("Link a Planning Center node and enter Graph mode with a captured rundown to generate snapshot names.")
@@ -1495,32 +1517,270 @@ struct ConsoleGraphNodeView: View {
 
             deviceHeaderRow
 
-            if showAssignments {
+            if hasActionSection {
+                triggerStrip
+            }
+
+            if usesTabs {
+                GraphPicker("Section", selection: tabSelection) {
+                    ForEach(availableTabs, id: \.self) { tab in
+                        Text(tabTitle(tab)).tag(tab)
+                    }
+                }
+                .labelsHidden()
+                .graphPickerStyle(.segmented)
+                .frame(maxWidth: .infinity)
+            }
+
+            if showAssignments, isTabShown(.assignments) {
                 assignmentsSection
             }
 
-            if showSnapshots {
+            if showSnapshots, isTabShown(.snapshots) {
                 snapshotsSection
             }
 
-            if showQuActions {
-                quActionsSection
+            if isTabShown(.actions) {
+                if showQuActions {
+                    quActionsSection
+                }
+
+                if showStandardActions {
+                    standardConsoleActionsSection
+                }
+
+                if showDigiCoActions {
+                    digicoActionsSection
+                }
             }
 
-            if showStandardActions {
-                standardConsoleActionsSection
-            }
-
-            if showDigiCoActions {
-                digicoActionsSection
-            }
-
-            // A failed name or snapshot send on a node with no action section still needs
-            // somewhere to show; the action sections show the pill themselves.
-            if !showQuActions, !showStandardActions, !showDigiCoActions,
+            // A failed name or snapshot send on a node with no action section (or with the
+            // actions tab hidden) still needs somewhere to show; the action sections show it themselves.
+            if !(hasActionSection && isTabShown(.actions)),
                let consoleActionWarningText, !consoleActionWarningText.isEmpty {
                 consoleActionWarningPill(text: consoleActionWarningText)
             }
+        }
+    }
+
+    // MARK: - Sections as tabs
+
+    private var hasActionSection: Bool {
+        showQuActions || showStandardActions || showDigiCoActions
+    }
+
+    private var availableTabs: [NodeTab] {
+        var tabs: [NodeTab] = []
+        if hasActionSection { tabs.append(.actions) }
+        if showAssignments { tabs.append(.assignments) }
+        if showSnapshots { tabs.append(.snapshots) }
+        return tabs
+    }
+
+    /// Tabs only when the node has more than one section; a single section shows on its own.
+    private var usesTabs: Bool { availableTabs.count > 1 }
+
+    private var currentTab: NodeTab {
+        availableTabs.contains(selectedTab) ? selectedTab : (availableTabs.first ?? .actions)
+    }
+
+    private var tabSelection: Binding<NodeTab> {
+        Binding(get: { currentTab }, set: { selectedTab = $0 })
+    }
+
+    private func isTabShown(_ tab: NodeTab) -> Bool {
+        !usesTabs || currentTab == tab
+    }
+
+    private func tabTitle(_ tab: NodeTab) -> String {
+        switch tab {
+        case .actions:
+            let count = actionCount
+            return count > 0 ? "Actions \(count)" : "Actions"
+        case .assignments:
+            let count = assignmentWorkItems.count
+            return count > 0 ? "Assignments \(count)" : "Assignments"
+        case .snapshots:
+            let count = effectiveRundownTitles.count
+            return count > 0 ? "Snapshots \(count)" : "Snapshots"
+        }
+    }
+
+    private var actionCount: Int {
+        (showQuActions ? quActions.wrappedValue.count : 0)
+            + (showStandardActions ? standardActions.wrappedValue.count : 0)
+            + (showDigiCoActions ? digicoActions.wrappedValue.count : 0)
+    }
+
+    /// Inside a tab a section is always open, so it ignores its collapsed state.
+    private var assignmentsCollapsed: Bool { !usesTabs && isAssignmentsCollapsed }
+    private var snapshotsCollapsed: Bool { !usesTabs && isSnapshotsCollapsed }
+
+    // MARK: - Trigger strip
+
+    /// Says whether anything will run the actions: a dashed warning with Link Trigger… when no
+    /// trigger is linked, or the trigger's name when one is.
+    @ViewBuilder
+    private var triggerStrip: some View {
+        if linkedTriggerNodes.isEmpty {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "bolt.slash.fill")
+                    .foregroundStyle(.orange)
+                    .imageScale(.small)
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("No trigger linked")
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                    Text("These actions won\u{2019}t run on their own. Link a Trigger node, or click Test to send them now.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 4)
+
+                GraphMenu {
+                    GraphNodeMenuTargetList(
+                        emptyText: "No Trigger nodes on this tab",
+                        targets: { linkableTriggerNodes().map { GraphNodeMenuTarget(id: $0.id, name: $0.name) } },
+                        onSelect: onLinkTrigger
+                    )
+                } label: {
+                    Text("Link Trigger\u{2026}")
+                        .font(.caption2)
+                        .fontWeight(.semibold)
+                }
+                .fixedSize()
+                .help("Link a Trigger node on this tab to this console")
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
+                    .fill(Color.orange.opacity(0.10))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            )
+        } else {
+            HStack(spacing: 8) {
+                Image(systemName: "bolt.fill")
+                    .foregroundStyle(.orange)
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+
+                Text(runsWhenText)
+                    .font(.caption)
+                    .lineLimit(2)
+
+                Spacer(minLength: 4)
+
+                if linkedTriggerNodes.count == 1, let trigger = linkedTriggerNodes.first {
+                    Button("Unlink") { onUnlinkTrigger(trigger.id) }
+                        .buttonStyle(.plain)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .help("Remove the link from \(trigger.name)")
+                } else {
+                    GraphMenu {
+                        ForEach(linkedTriggerNodes) { trigger in
+                            Button(trigger.name) { onUnlinkTrigger(trigger.id) }
+                        }
+                    } label: {
+                        Text("Unlink")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
+                    .fill(Color.orange.opacity(0.14))
+            )
+        }
+    }
+
+    private var runsWhenText: AttributedString {
+        let names = linkedTriggerNodes.map(\.name)
+        var text = AttributedString("Runs when ")
+        // Any one of them runs the actions: "A, B or C fires".
+        for (index, triggerName) in names.enumerated() {
+            if index > 0 {
+                text.append(AttributedString(index == names.count - 1 ? " or " : ", "))
+            }
+            var name = AttributedString(triggerName)
+            name.inlinePresentationIntent = .stronglyEmphasized
+            text.append(name)
+        }
+        text.append(AttributedString(" fires"))
+        return text
+    }
+
+    /// The top of every action section: its title (left out inside the Actions tab, which
+    /// already names it) and a hint when it has no actions yet.
+    @ViewBuilder
+    private func actionSectionHeader(title: String, isEmpty: Bool) -> some View {
+        if !usesTabs {
+            Text(title)
+                .font(.caption)
+                .opacity(0.75)
+        }
+
+        if isEmpty {
+            Text("No actions yet. Click Add Action to add one.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The bottom of every action section: Add Action, and Test, which sends the enabled
+    /// actions now whether or not a trigger is linked.
+    private func actionSectionFooter(
+        enabledCount: Int,
+        testDescription: String,
+        addLabel: String,
+        onTest: @escaping () -> Void,
+        onAdd: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
+            Button(action: onAdd) {
+                Label("Add Action", systemImage: "plus")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption2)
+            }
+            .buttonStyle(GraphPushButtonStyle())
+            .controlSize(.small)
+            .accessibilityLabel(addLabel)
+
+            Spacer()
+
+            Button {
+                confirmIfLive(testDescription) { onTest() }
+            } label: {
+                if isTestingConsoleAction {
+                    HStack(spacing: 4) {
+                        ProgressView().controlSize(.small)
+                        Text("Testing\u{2026}")
+                    }
+                    .font(.caption2)
+                } else {
+                    Label(enabledCount == 1 ? "Test 1 Action" : "Test \(enabledCount) Actions", systemImage: "paperplane.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption2)
+                }
+            }
+            .buttonStyle(GraphPushButtonStyle(isProminent: true))
+            .controlSize(.small)
+            .opacity(enabledCount == 0 ? 0.35 : 1.0)
+            .disabled(enabledCount == 0 || isTestingConsoleAction)
+            .help("Send the enabled actions to the console now")
         }
     }
 
@@ -1535,67 +1795,26 @@ struct ConsoleGraphNodeView: View {
         let actionsBinding = quActions
 
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Qu Actions")
-                    .font(.caption)
-                    .opacity(0.75)
+            actionSectionHeader(title: "Qu Actions", isEmpty: actionsBinding.wrappedValue.isEmpty)
 
-                Spacer()
-
-                Text("TRIGGER LINKED")
-                    .font(.caption2)
-                    .fontWeight(.semibold)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule().fill(Color.orange.opacity(0.22))
-                    )
-                    .foregroundStyle(.secondary)
-
-                Button {
-                    confirmIfLive("the Qu actions") { onTestQuActions() }
-                } label: {
-                    if isTestingConsoleAction {
-                        HStack(spacing: 4) {
-                            ProgressView().controlSize(.small)
-                            Text("Testing…")
-                        }
-                        .font(.caption2)
-                    } else {
-                        Label("Test", systemImage: "paperplane")
-                            .labelStyle(.titleAndIcon)
-                            .font(.caption2)
-                    }
-                }
-                .buttonStyle(.plain)
-                .opacity(actionsBinding.wrappedValue.isEmpty ? 0.35 : 1.0)
-                .disabled(actionsBinding.wrappedValue.isEmpty || isTestingConsoleAction)
-
-                Button {
-                    addQuAction()
-                } label: {
-                    Image(systemName: "plus")
-                        .imageScale(.small)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Add Qu action")
-            }
-
-            Text("Add one or more actions to run when a Trigger node is linked to this console.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            if actionsBinding.wrappedValue.isEmpty {
-                Text("No actions configured yet.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else {
+            if !actionsBinding.wrappedValue.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(actionsBinding.wrappedValue.enumerated()), id: \.element.id) { index, _ in
                         quActionRow(at: index)
                     }
                 }
             }
+
+            actionSectionFooter(
+                enabledCount: actionsBinding.wrappedValue.filter(\.isEnabled).count,
+                testDescription: "the Qu actions",
+                addLabel: "Add Qu action",
+                onTest: onTestQuActions,
+                onAdd: {
+                    addQuAction()
+                    expandNewestAction(in: quActions.wrappedValue)
+                }
+            )
         }
     }
 
@@ -1610,67 +1829,250 @@ struct ConsoleGraphNodeView: View {
         let actionsBinding = standardActions
 
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Console Actions")
-                    .font(.caption)
-                    .opacity(0.75)
+            actionSectionHeader(title: "Console Actions", isEmpty: actionsBinding.wrappedValue.isEmpty)
 
-                Spacer()
-
-                Text("TRIGGER LINKED")
-                    .font(.caption2)
-                    .fontWeight(.semibold)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule().fill(Color.orange.opacity(0.22))
-                    )
-                    .foregroundStyle(.secondary)
-
-                Button {
-                    confirmIfLive("the console actions") { onTestStandardActions() }
-                } label: {
-                    if isTestingConsoleAction {
-                        HStack(spacing: 4) {
-                            ProgressView().controlSize(.small)
-                            Text("Testing…")
-                        }
-                        .font(.caption2)
-                    } else {
-                        Label("Test", systemImage: "paperplane")
-                            .labelStyle(.titleAndIcon)
-                            .font(.caption2)
-                    }
-                }
-                .buttonStyle(.plain)
-                .opacity(actionsBinding.wrappedValue.isEmpty ? 0.35 : 1.0)
-                .disabled(actionsBinding.wrappedValue.isEmpty || isTestingConsoleAction)
-
-                Button {
-                    addStandardAction()
-                } label: {
-                    Image(systemName: "plus")
-                        .imageScale(.small)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Add console action")
-            }
-
-            Text("Add one or more actions to run when a Trigger node is linked to this console.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            if actionsBinding.wrappedValue.isEmpty {
-                Text("No actions configured yet.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else {
+            if !actionsBinding.wrappedValue.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(actionsBinding.wrappedValue.enumerated()), id: \.element.id) { index, _ in
                         standardActionRow(at: index)
                     }
                 }
             }
+
+            actionSectionFooter(
+                enabledCount: actionsBinding.wrappedValue.filter(\.isEnabled).count,
+                testDescription: "the console actions",
+                addLabel: "Add console action",
+                onTest: onTestStandardActions,
+                onAdd: {
+                    addStandardAction()
+                    expandNewestAction(in: standardActions.wrappedValue)
+                }
+            )
+        }
+    }
+
+    // MARK: - One-line action rows
+
+    /// An action as one line (switch, kind, summary, warning, chevron). Clicking the line opens
+    /// the full editor below it, with Remove at the bottom.
+    @ViewBuilder
+    private func collapsibleActionRow<Editor: View>(
+        id: UUID,
+        isEnabled: Binding<Bool>,
+        title: String,
+        summary: String,
+        warning: String?,
+        onRemove: @escaping () -> Void,
+        @ViewBuilder editor: () -> Editor
+    ) -> some View {
+        let isExpanded = expandedActionIDs.contains(id)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Toggle("Enabled", isOn: isEnabled)
+                    .labelsHidden()
+                    .toggleStyle(GraphSwitchToggleStyle())
+                    .controlSize(.small)
+                    .help(isEnabled.wrappedValue ? "Enabled: runs on trigger and Test" : "Disabled: skipped")
+
+                Button {
+                    if isExpanded {
+                        expandedActionIDs.remove(id)
+                    } else {
+                        expandedActionIDs.insert(id)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        if warning != nil {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .imageScale(.small)
+                                .foregroundStyle(.orange)
+                                .accessibilityLabel("Can\u{2019}t send")
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(warning ?? (isExpanded ? "Hide details" : "Edit this action"))
+                .accessibilityLabel("\(title), \(summary)")
+                .accessibilityHint(isExpanded ? "Hides the action\u{2019}s settings" : "Shows the action\u{2019}s settings")
+            }
+            .opacity(isEnabled.wrappedValue ? 1 : 0.45)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    editor()
+                        .controlSize(.small)
+                        .font(.caption)
+
+                    Button(role: .destructive, action: {
+                        expandedActionIDs.remove(id)
+                        onRemove()
+                    }) {
+                        Text("Remove")
+                            .font(.caption2)
+                            .foregroundStyle(.red)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove \(title) action")
+                }
+                .padding(.leading, 4)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
+                .fill(Color.white.opacity(GraphNodeStyleTokens.subtleFillOpacity))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
+                .stroke(Color.white.opacity(GraphNodeStyleTokens.subtleBorderOpacity), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
+        )
+    }
+
+    private func quActionRow(at index: Int) -> some View {
+        let actionBinding = bindingForQuAction(at: index)
+        let action = actionBinding.wrappedValue
+        return collapsibleActionRow(
+            id: action.id,
+            isEnabled: actionBinding.isEnabled,
+            title: quMenuSelection(for: action).displayName,
+            summary: quActionSummary(action),
+            warning: QuMidiProtocol.unsendableReason(for: action),
+            onRemove: { removeQuAction(at: index) }
+        ) {
+            quActionEditor(at: index)
+        }
+    }
+
+    private func standardActionRow(at index: Int) -> some View {
+        let actionBinding = bindingForStandardAction(at: index)
+        let action = actionBinding.wrappedValue
+        let outOfRange = action.kind != .sceneRecall && !standardChannelRange.contains(action.channelIndex)
+        return collapsibleActionRow(
+            id: action.id,
+            isEnabled: actionBinding.isEnabled,
+            title: action.kind.displayName,
+            summary: Self.standardActionSummary(action, scenePlaceholder: scenePlaceholder),
+            warning: outOfRange ? "\(consoleDisplayName) has channels \(standardChannelRange.lowerBound)\u{2013}\(standardChannelRange.upperBound), so this action won\u{2019}t send." : nil,
+            onRemove: { removeStandardAction(at: index) }
+        ) {
+            standardActionEditor(at: index)
+        }
+    }
+
+    private func digicoActionRow(at index: Int) -> some View {
+        let actionBinding = bindingForDigiCoAction(at: index)
+        let action = actionBinding.wrappedValue
+        return collapsibleActionRow(
+            id: action.id,
+            isEnabled: actionBinding.isEnabled,
+            title: action.kind.displayName,
+            summary: digicoActionSummary(action),
+            warning: nil,
+            onRemove: { removeDigiCoAction(at: index) }
+        ) {
+            digicoActionEditor(at: index)
+        }
+    }
+
+    /// What a Qu action does, for its one-line row: "Input 4 · On", "Input 1 \u{2192} Main · -10.0 dB", "Scene 12".
+    private func quActionSummary(_ action: DashboardGraph.QuConsoleAction) -> String {
+        if action.useManualParameter {
+            return "MSB \(action.manualMSB) · LSB \(action.manualLSB) · \(action.value)"
+        }
+        switch action.kind {
+        case .sceneRecall:
+            guard action.sceneRecallMode == .custom else { return action.sceneRecallMode.displayName }
+            let scene = QuMidiProtocol.scene(bank: action.bank, program: action.program) ?? 1
+            return "Scene \(scene)"
+        case .softKey:
+            return "#\(action.softKey)"
+        case .channelMute, .groupMute:
+            return "\(Self.quSourceLabel(action)) · \(action.muteMode.displayName)"
+        case .mixAssign:
+            return "\(Self.quSourceLabel(action)) \u{2192} \(Self.quDestinationLabel(action)) · \(action.boolValue ? "On" : "Off")"
+        case .channelPan:
+            let pan = Self.panLabel(percent: QuMidiProtocol.panPercent(value: action.value))
+            return "\(Self.quSourceLabel(action)) \u{2192} \(Self.quDestinationLabel(action)) · \(pan)"
+        case .channelLevel, .sendLevel, .groupLevel, .fxSendLevel, .fxReturnLevel:
+            return "\(Self.quSourceLabel(action)) \u{2192} \(Self.quDestinationLabel(action)) · \(quDbDisplay(action.value)) dB"
+        }
+    }
+
+    /// "Input 4", or just "ST1" for sources that have only one.
+    static func quSourceLabel(_ action: DashboardGraph.QuConsoleAction) -> String {
+        switch action.sourceKind {
+        case .st1, .st2, .usb, .lr:
+            return action.sourceKind.displayName
+        default:
+            return "\(action.sourceKind.displayName) \(action.sourceIndex)"
+        }
+    }
+
+    static func quDestinationLabel(_ action: DashboardGraph.QuConsoleAction) -> String {
+        action.destinationKind == .lr
+            ? action.destinationKind.displayName
+            : "\(action.destinationKind.displayName) \(action.destinationIndex)"
+    }
+
+    /// What a standard console action does: "Scene 2", "Ch 4 · Mute", "Ch 1 · -10 dB", "Ch 3 · L50".
+    static func standardActionSummary(_ action: DashboardGraph.StandardConsoleAction, scenePlaceholder: String) -> String {
+        switch action.kind {
+        case .sceneRecall:
+            let scene = action.sceneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "Scene \(scene.isEmpty ? scenePlaceholder : scene)"
+        case .mute:
+            let mode: String
+            switch action.muteMode {
+            case .on: mode = "Mute"
+            case .off: mode = "Unmute"
+            case .toggle: mode = "Toggle"
+            }
+            return "Ch \(action.channelIndex) · \(mode)"
+        case .level:
+            return "Ch \(action.channelIndex) · \(action.levelDb.formatted(.number.precision(.fractionLength(0...1)))) dB"
+        case .pan:
+            return "Ch \(action.channelIndex) · \(panLabel(percent: Int((action.panValue * 100).rounded())))"
+        }
+    }
+
+    /// What a DiGiCo action does: "Input Channel 5 · On", "Aux Output 2 · -6 dB", "Macro #3".
+    private func digicoActionSummary(_ action: DashboardGraph.DiGiCoConsoleAction) -> String {
+        if action.kind == .macro {
+            return "Macro #\(action.channelIndex)"
+        }
+        let channelName = digicoChannelOptions(for: action.channelType)
+            .first(where: { $0.channel == action.channelIndex })?.label
+            ?? "\(action.channelType.displayName) \(action.channelIndex)"
+        if action.kind == .fader {
+            return "\(channelName) · \(action.faderDb.formatted(.number.precision(.fractionLength(0...1)))) dB"
+        }
+        return "\(channelName) · \(action.boolValue ? "On" : "Off")"
+    }
+
+    /// Opens the editor of an action that was just added, so its fields can be set.
+    private func expandNewestAction<Action: Identifiable>(in actions: [Action]) where Action.ID == UUID {
+        if let id = actions.last?.id {
+            expandedActionIDs.insert(id)
         }
     }
 
@@ -1712,7 +2114,7 @@ struct ConsoleGraphNodeView: View {
         )
     }
 
-    private func standardActionRow(at index: Int) -> some View {
+    private func standardActionEditor(at index: Int) -> some View {
         let actionBinding = bindingForStandardAction(at: index)
 
         return VStack(alignment: .leading, spacing: 6) {
@@ -1723,80 +2125,95 @@ struct ConsoleGraphNodeView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: 140)
-
-                Spacer()
-
-                Toggle("", isOn: actionBinding.isEnabled)
-                    .labelsHidden()
-                    .toggleStyle(GraphSwitchToggleStyle())
-                    .controlSize(.small)
-
-                Button {
-                    removeStandardAction(at: index)
-                } label: {
-                    Image(systemName: "minus.circle")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove action")
+                .frame(maxWidth: 140, alignment: .leading)
             }
 
+            Group {
             switch actionBinding.wrappedValue.kind {
             case .sceneRecall:
                 HStack {
                     Text("Scene").font(.caption2).foregroundStyle(.secondary)
                     GraphTextField(scenePlaceholder, text: actionBinding.sceneNumber)
                         .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 100)
+                        .frame(maxWidth: 100, alignment: .leading)
                 }
 
             case .mute:
                 HStack {
                     Text("Ch").font(.caption2).foregroundStyle(.secondary)
-                    GraphStepper(value: actionBinding.channelIndex, in: 1...128) {
+                    GraphStepper(value: actionBinding.channelIndex, in: standardChannelRange) {
                         Text("\(actionBinding.wrappedValue.channelIndex)").font(.caption2)
                     }
-                    .frame(maxWidth: 90)
+                    .frame(maxWidth: 90, alignment: .leading)
 
                     GraphPicker("", selection: actionBinding.muteMode) {
-                        Text("On").tag(DashboardGraph.StandardMuteMode.on)
-                        Text("Off").tag(DashboardGraph.StandardMuteMode.off)
+                        Text("Mute").tag(DashboardGraph.StandardMuteMode.on)
+                        Text("Unmute").tag(DashboardGraph.StandardMuteMode.off)
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 100)
+                    .frame(maxWidth: 100, alignment: .leading)
                 }
 
             case .level:
                 HStack {
                     Text("Ch").font(.caption2).foregroundStyle(.secondary)
-                    GraphStepper(value: actionBinding.channelIndex, in: 1...128) {
+                    GraphStepper(value: actionBinding.channelIndex, in: standardChannelRange) {
                         Text("\(actionBinding.wrappedValue.channelIndex)").font(.caption2)
                     }
-                    .frame(maxWidth: 90)
+                    .frame(maxWidth: 90, alignment: .leading)
 
                     Text("dB").font(.caption2).foregroundStyle(.secondary)
                     GraphTextField("0.0", value: actionBinding.levelDb, format: .number)
                         .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 70)
+                        .frame(maxWidth: 70, alignment: .leading)
                 }
 
             case .pan:
                 HStack {
                     Text("Ch").font(.caption2).foregroundStyle(.secondary)
-                    GraphStepper(value: actionBinding.channelIndex, in: 1...128) {
+                    GraphStepper(value: actionBinding.channelIndex, in: standardChannelRange) {
                         Text("\(actionBinding.wrappedValue.channelIndex)").font(.caption2)
                     }
-                    .frame(maxWidth: 90)
+                    .frame(maxWidth: 90, alignment: .leading)
 
                     Slider(value: actionBinding.panValue, in: -1.0...1.0)
-                        .frame(maxWidth: 140)
+                        .frame(maxWidth: 140, alignment: .leading)
+
+                    Text(Self.panLabel(percent: Int((actionBinding.wrappedValue.panValue * 100).rounded())))
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 36, alignment: .trailing)
                 }
             }
+            }
+            .opacity(actionBinding.wrappedValue.isEnabled ? 1 : 0.45)
+
+            if actionBinding.wrappedValue.kind != .sceneRecall,
+               !standardChannelRange.contains(actionBinding.wrappedValue.channelIndex) {
+                Label(
+                    "\(consoleDisplayName) has channels \(standardChannelRange.lowerBound)–\(standardChannelRange.upperBound), so this action won't send.",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(.caption2)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(8)
-        .background(Color.primary.opacity(0.03))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    /// Whether this console has trigger-driven actions (Qu, DiGiCo or Standard actions).
+    private var consoleTakesTriggerActions: Bool {
+        let model = device.audioConsoleModel
+        return model == .allenHeathQu || model == .digico || device.supportsStandardConsoleActions
+    }
+
+    private var standardChannelRange: ClosedRange<Int> {
+        device.audioConsoleModel?.standardActionChannelRange ?? 1...128
+    }
+
+    private var consoleDisplayName: String {
+        device.audioConsoleModel?.displayName ?? "This console"
     }
 
     /// Scene number format differs by console family: Yamaha uses "x.xx" (e.g. "1.00"),
@@ -1816,81 +2233,35 @@ struct ConsoleGraphNodeView: View {
         let actionsBinding = digicoActions
 
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("DiGiCo Actions")
-                    .font(.caption)
-                    .opacity(0.75)
+            actionSectionHeader(title: "DiGiCo Actions", isEmpty: actionsBinding.wrappedValue.isEmpty)
 
-                Spacer()
-
-                Text("TRIGGER LINKED")
-                    .font(.caption2)
-                    .fontWeight(.semibold)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule().fill(Color.orange.opacity(0.22))
-                    )
-                    .foregroundStyle(.secondary)
-
-                Button {
-                    confirmIfLive("the DiGiCo actions") { onTestDigiCoActions() }
-                } label: {
-                    if isTestingConsoleAction {
-                        HStack(spacing: 4) {
-                            ProgressView().controlSize(.small)
-                            Text("Testing…")
-                        }
-                        .font(.caption2)
-                    } else {
-                        Label("Test", systemImage: "paperplane")
-                            .labelStyle(.titleAndIcon)
-                            .font(.caption2)
-                    }
-                }
-                .buttonStyle(.plain)
-                .opacity(actionsBinding.wrappedValue.isEmpty ? 0.35 : 1.0)
-                .disabled(actionsBinding.wrappedValue.isEmpty || isTestingConsoleAction)
-
-                Button {
-                    addDigiCoAction()
-                } label: {
-                    Image(systemName: "plus")
-                        .imageScale(.small)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Add DiGiCo action")
-            }
-
-            Text("Add one or more actions to run when a Trigger node is linked to this console.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            if actionsBinding.wrappedValue.isEmpty {
-                Text("No actions configured yet.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else {
+            if !actionsBinding.wrappedValue.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(actionsBinding.wrappedValue.enumerated()), id: \.element.id) { index, _ in
                         digicoActionRow(at: index)
                     }
                 }
             }
+
+            actionSectionFooter(
+                enabledCount: actionsBinding.wrappedValue.filter(\.isEnabled).count,
+                testDescription: "the DiGiCo actions",
+                addLabel: "Add DiGiCo action",
+                onTest: onTestDigiCoActions,
+                onAdd: {
+                    addDigiCoAction()
+                    expandNewestAction(in: digicoActions.wrappedValue)
+                }
+            )
         }
     }
 
     @ViewBuilder
-    private func digicoActionRow(at index: Int) -> some View {
+    private func digicoActionEditor(at index: Int) -> some View {
         let actionBinding = bindingForDigiCoAction(at: index)
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Toggle("Enabled", isOn: actionBinding.isEnabled)
-                    .labelsHidden()
-                    .toggleStyle(GraphSwitchToggleStyle())
-                    .controlSize(.mini)
-
                 if actionBinding.wrappedValue.kind != .macro {
                     GraphPicker("Type", selection: actionBinding.channelType) {
                         ForEach(DashboardGraph.DiGiCoChannelType.allCases, id: \.self) { type in
@@ -1910,18 +2281,6 @@ struct ConsoleGraphNodeView: View {
                 .graphPickerStyle(.menu)
                 .labelsHidden()
                 .font(.caption)
-
-                Spacer()
-
-                Button(role: .destructive) {
-                    removeDigiCoAction(at: index)
-                } label: {
-                    Image(systemName: "trash")
-                        .imageScale(.small)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove Action")
-                .foregroundStyle(.red)
             }
 
             HStack(spacing: 8) {
@@ -1992,10 +2351,8 @@ struct ConsoleGraphNodeView: View {
                     }
                 }
             }
+            .opacity(actionBinding.wrappedValue.isEnabled ? 1 : 0.45)
         }
-        .padding(8)
-        .background(Color.secondary.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func addDigiCoAction() {
@@ -2071,9 +2428,17 @@ struct ConsoleGraphNodeView: View {
             return .sceneRecall
         case .channelMute, .groupMute, .mixAssign:
             return .mute
-        case .channelLevel, .sendLevel, .groupLevel, .fxSendLevel, .fxReturnLevel, .channelPan:
+        case .channelPan:
+            return .pan
+        case .channelLevel, .sendLevel, .groupLevel, .fxSendLevel, .fxReturnLevel:
             return .level
         }
+    }
+
+    /// "L50", "C" or "R50" for a pan from -100 to 100.
+    static func panLabel(percent: Int) -> String {
+        if percent == 0 { return "C" }
+        return percent < 0 ? "L\(-percent)" : "R\(percent)"
     }
 
     private func quDbFromValue(_ value: Int) -> Double {
@@ -2092,13 +2457,6 @@ struct ConsoleGraphNodeView: View {
     private func quValueFromDb(_ db: Double) -> Int {
         let clamped = max(-80.0, min(10.0, db))
         return quAudioTaperValue(fromDb: clamped)
-    }
-
-    private func quSceneBankProgram(fromScene scene: Int) -> (bank: Int, program: Int) {
-        let clamped = max(1, min(300, scene))
-        let bank = ((clamped - 1) / 128) + 1
-        let program = ((clamped - 1) % 128) + 1
-        return (bank, program)
     }
 
     private func quAudioTaperValue(fromDb db: Double) -> Int {
@@ -2259,7 +2617,7 @@ struct ConsoleGraphNodeView: View {
     }
 
     @ViewBuilder
-    private func quActionRow(at index: Int) -> some View {
+    private func quActionEditor(at index: Int) -> some View {
         let actionBinding = bindingForQuAction(at: index)
         let action = actionBinding.wrappedValue
 
@@ -2270,8 +2628,17 @@ struct ConsoleGraphNodeView: View {
                     set: { newValue in
                         switch newValue {
                         case .level:
+                            if actionBinding.wrappedValue.kind == .channelPan {
+                                actionBinding.wrappedValue.value = quValueFromDb(0)
+                            }
                             actionBinding.wrappedValue.useManualParameter = false
                             actionBinding.wrappedValue.kind = .channelLevel
+                        case .pan:
+                            if actionBinding.wrappedValue.kind != .channelPan {
+                                actionBinding.wrappedValue.value = QuMidiProtocol.panCentre
+                            }
+                            actionBinding.wrappedValue.useManualParameter = false
+                            actionBinding.wrappedValue.kind = .channelPan
                         case .mute:
                             actionBinding.wrappedValue.useManualParameter = false
                             actionBinding.wrappedValue.kind = .channelMute
@@ -2294,25 +2661,12 @@ struct ConsoleGraphNodeView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: 220)
-
-                Toggle("Enabled", isOn: actionBinding.isEnabled)
-                    .toggleStyle(GraphSwitchToggleStyle())
-
-                Spacer()
-
-                Button(role: .destructive) {
-                    removeQuAction(at: index)
-                } label: {
-                    Image(systemName: "trash")
-                        .imageScale(.small)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove Action")
+                .fixedSize()
             }
 
             let isRaw = actionBinding.wrappedValue.useManualParameter
 
+            Group {
             switch action.kind {
             case .sceneRecall:
                 VStack(alignment: .leading, spacing: 8) {
@@ -2330,48 +2684,37 @@ struct ConsoleGraphNodeView: View {
                     }
 
                     if actionBinding.wrappedValue.sceneRecallMode == .custom {
-                        let bankBinding = Binding<String>(
-                            get: { actionBinding.wrappedValue.bank.map { String($0) } ?? "" },
+                        let sceneBinding = Binding<String>(
+                            get: {
+                                QuMidiProtocol.scene(
+                                    bank: actionBinding.wrappedValue.bank,
+                                    program: actionBinding.wrappedValue.program
+                                ).map { String($0) } ?? ""
+                            },
                             set: { raw in
                                 let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
                                 if trimmed.isEmpty {
                                     actionBinding.wrappedValue.bank = nil
-                                    return
-                                }
-                                if let value = Int(trimmed) {
-                                    actionBinding.wrappedValue.bank = max(1, min(3, value))
-                                }
-                            }
-                        )
-                        let programBinding = Binding<String>(
-                            get: { actionBinding.wrappedValue.program.map { String($0) } ?? "" },
-                            set: { raw in
-                                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if trimmed.isEmpty {
                                     actionBinding.wrappedValue.program = nil
                                     return
                                 }
                                 if let value = Int(trimmed) {
-                                    let (bank, program) = quSceneBankProgram(fromScene: value)
+                                    let (bank, program) = QuMidiProtocol.bankAndProgram(forScene: value)
                                     actionBinding.wrappedValue.bank = bank
                                     actionBinding.wrappedValue.program = program
                                 }
                             }
                         )
                         HStack(spacing: 10) {
-                            Text("Bank")
+                            Text("Scene")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            GraphTextField("1", text: bankBinding)
+                            GraphTextField("1", text: sceneBinding)
                                 .textFieldStyle(.roundedBorder)
-                                .frame(width: 90)
-
-                            Text("Program")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            GraphTextField("1", text: programBinding)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(width: 90)
+                                .frame(width: 70)
+                            Text("1–\(QuMidiProtocol.sceneCount)")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
                     }
                 }
@@ -2516,6 +2859,23 @@ struct ConsoleGraphNodeView: View {
                 } else if action.kind == .mixAssign {
                     Toggle("On", isOn: actionBinding.boolValue)
                         .font(.caption)
+                } else if action.kind == .channelPan {
+                    let panBinding = Binding<Double>(
+                        get: { Double(QuMidiProtocol.panPercent(value: actionBinding.wrappedValue.value)) },
+                        set: { actionBinding.wrappedValue.value = QuMidiProtocol.panValue(percent: Int($0.rounded())) }
+                    )
+                    HStack {
+                        Text("Pan")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Slider(value: panBinding, in: -100...100, step: 5)
+                            .frame(maxWidth: 160)
+                        Text(Self.panLabel(percent: QuMidiProtocol.panPercent(value: actionBinding.wrappedValue.value)))
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 36, alignment: .trailing)
+                    }
                 } else {
                     let dbBinding = Binding<Double>(
                         get: { quDbFromValue(actionBinding.wrappedValue.value) },
@@ -2532,23 +2892,19 @@ struct ConsoleGraphNodeView: View {
                         Text(quDbDisplay(actionBinding.wrappedValue.value))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-
-                        Text("\(actionBinding.wrappedValue.value)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
+            }
+            .opacity(actionBinding.wrappedValue.isEnabled ? 1 : 0.45)
+
+            if let reason = QuMidiProtocol.unsendableReason(for: actionBinding.wrappedValue) {
+                Label(reason, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
-                .fill(Color.white.opacity(GraphNodeStyleTokens.subtleFillOpacity))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
-                .stroke(Color.white.opacity(GraphNodeStyleTokens.subtleBorderOpacity), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
-        )
     }
 
     @ViewBuilder

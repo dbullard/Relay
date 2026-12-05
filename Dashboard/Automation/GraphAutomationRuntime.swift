@@ -3229,6 +3229,79 @@ enum QuMidiProtocol {
     /// 300 scenes in banks 00-02.
     static let sceneCount = 300
 
+    /// Scene 1-300 as bank 1-3 and program 1-128 (128 scenes per bank).
+    static func bankAndProgram(forScene scene: Int) -> (bank: Int, program: Int) {
+        let clamped = max(1, min(sceneCount, scene))
+        return ((clamped - 1) / 128 + 1, (clamped - 1) % 128 + 1)
+    }
+
+    /// The scene a bank and program select, or nil if either is unset.
+    static func scene(bank: Int?, program: Int?) -> Int? {
+        guard let bank, let program else { return nil }
+        return (bank - 1) * 128 + program
+    }
+
+    /// Pan centre, `3F 7F` ("Example Pan/Balance Values").
+    static let panCentre = 8191
+
+    /// Pan or balance from -100 (L100%) through 0 (centre) to 100 (R100%), as the 14-bit value.
+    /// Matches every entry of the document's "Example Pan/Balance Values" table
+    /// (L50% `1F 7F`, L10% `39 4B`, R15% `49 4B`, R100% `7F 7F`).
+    static func panValue(percent: Int) -> Int {
+        let p = max(-100, min(100, percent))
+        return p <= 0 ? (100 + p) * panCentre / 100 : panCentre + p * 8192 / 100
+    }
+
+    /// The nearest whole percent for a 14-bit pan value: the inverse of `panValue(percent:)`.
+    static func panPercent(value: Int) -> Int {
+        let v = max(0, min(16383, value))
+        if v <= panCentre {
+            return Int((Double(v) * 100 / Double(panCentre)).rounded()) - 100
+        }
+        return Int((Double(v - panCentre) * 100 / 8192).rounded())
+    }
+
+    /// Why an action can't be sent as set up, or nil when it can.
+    static func unsendableReason(for action: DashboardGraph.QuConsoleAction) -> String? {
+        if action.useManualParameter { return nil }
+        switch action.kind {
+        case .sceneRecall:
+            guard action.sceneRecallMode == .custom else { return nil }
+            // An empty field sends scene 1, as `midiBytes(for:channel:)` does.
+            let scene = (max(1, action.bank ?? 1) - 1) * 128 + max(1, action.program ?? 1)
+            return (1...sceneCount).contains(scene) ? nil : "Qu scenes run from 1 to \(sceneCount)."
+        case .softKey:
+            return nil
+        case .mixAssign:
+            return "Mix Assign has no built-in mapping. Use Advanced (Raw) instead."
+        case .channelMute, .groupMute:
+            return parameterNumber(for: action) == nil
+                ? "The Qu has no mute for \(sourceLabel(action))."
+                : nil
+        case .channelPan:
+            return parameterNumber(for: action) == nil
+                ? "The Qu has no pan from \(sourceLabel(action)) to \(destinationLabel(action))."
+                : nil
+        case .channelLevel, .sendLevel, .groupLevel, .fxSendLevel, .fxReturnLevel:
+            return parameterNumber(for: action) == nil
+                ? "The Qu has no send from \(sourceLabel(action)) to \(destinationLabel(action))."
+                : nil
+        }
+    }
+
+    private static func sourceLabel(_ action: DashboardGraph.QuConsoleAction) -> String {
+        switch action.sourceKind {
+        case .st1, .st2, .usb, .lr: return action.sourceKind.displayName
+        default: return "\(action.sourceKind.displayName) \(action.sourceIndex)"
+        }
+    }
+
+    private static func destinationLabel(_ action: DashboardGraph.QuConsoleAction) -> String {
+        action.destinationKind == .lr
+            ? action.destinationKind.displayName
+            : "\(action.destinationKind.displayName) \(action.destinationIndex)"
+    }
+
     /// `channel` is the MIDI channel 1...16.
     static func midiBytes(for action: DashboardGraph.QuConsoleAction, channel: Int) -> [UInt8]? {
         switch action.kind {

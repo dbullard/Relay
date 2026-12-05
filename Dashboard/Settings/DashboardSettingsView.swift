@@ -402,6 +402,14 @@ private struct SettingsSidebarStatus: View {
             dot(isOn: lanSharingEnabled, on: "LAN sharing on", off: "LAN sharing off")
         case .devices:
             let count = devicesStore.devices.count
+            let needsAttention = devicesStore.devices.contains { $0.isEnabled && $0.needsNetworkAddress }
+            if needsAttention {
+                Circle()
+                    .fill(Color.orange)
+                    .frame(width: 7, height: 7)
+                    .help("A device has no IP address")
+                    .accessibilityLabel("A device has no IP address")
+            }
             if count > 0 {
                 Text("\(count)")
                     .font(.caption.monospacedDigit())

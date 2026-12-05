@@ -641,6 +641,20 @@ extension AudioConsoleModel {
         }
     }
 
+    /// The channel numbers a Standard mute, level or pan action can address.
+    /// X32/M32 and WING match the limits their connectors enforce. Yamaha's documents give
+    /// the count as "1 - InputChannelNum" (it depends on the model), so DM7 and RIVAGE use the
+    /// largest model in each family. VENUE only fills in an address template, so it isn't capped.
+    var standardActionChannelRange: ClosedRange<Int> {
+        switch self {
+        case .behringerX32, .midasM32: return X32OSCClient.channelRange
+        case .behringerWing: return WingConsoleService.channelRange
+        case .yamahaDm7: return 1...120
+        case .yamahaRivage: return 1...144
+        default: return 1...128
+        }
+    }
+
     var capabilities: ConsoleCapabilities {
         switch self {
         case .digico:
@@ -763,6 +777,42 @@ extension ExternalDeviceConfig {
             return .unknown
         }
         return model.capabilities
+    }
+
+    /// True when Relay needs an IP address to reach this device and none is set. PSM 900
+    /// placeholders and MIDI-only consoles never use one.
+    var needsNetworkAddress: Bool {
+        guard host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        switch kind {
+        case .shureWireless:
+            let model = (shureModelIdentifier ?? "").uppercased()
+            let upperName = name.uppercased()
+            let isPSM900 = model.contains("PSM900") || upperName.contains("PSM 900") || upperName.contains("PSM900")
+            return !isPSM900
+        case .audioConsole:
+            let transports = consoleCapabilities.transports
+            return !(transports.count == 1 && transports.first == .midi)
+        case .vistaConsole, .sennheiserWireless:
+            return true
+        case .lightingConsole, .genericOsc:
+            return false
+        }
+    }
+
+    /// True when the device's model is known, stored or inferred from its name the way the
+    /// settings editor does it. The editor only shows the Network section once this is true.
+    var hasKnownModel: Bool {
+        switch kind {
+        case .audioConsole:
+            return consoleModelIdentifier?.isEmpty == false
+        case .shureWireless:
+            return ShureNetworkModel.mostSpecific(from: [shureModelIdentifier, name, shureDeviceIDName]) != nil
+        case .sennheiserWireless:
+            if let code = sennheiserModelIdentifier, SennheiserNetworkModel(rawValue: code) != nil { return true }
+            return SennheiserNetworkModel.from(deviceName: name) != nil
+        case .vistaConsole, .lightingConsole, .genericOsc:
+            return true
+        }
     }
 
     /// Standard console actions this device can run, in menu order. Qu and DiGiCo have their

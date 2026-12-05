@@ -8056,6 +8056,9 @@ private func makeDetailedConsoleNodeView(
         nodeId: nodeId,
         linkedTriggerNodes: linkedTriggerNodes(forConsoleNodeId: nodeId),
         triggerSendConfig: consoleTriggerSendConfigBinding(forConsoleNodeId: nodeId),
+        linkableTriggerNodes: { [self] in linkableTriggerNodes(forConsoleNodeId: nodeId) },
+        onLinkTrigger: { [self] triggerId in connectNodes(from: triggerId, to: nodeId) },
+        onUnlinkTrigger: { [self] triggerId in unlinkTrigger(triggerId, fromConsoleNodeId: nodeId) },
         showAssignments: showAssignments,
         showSnapshots: showSnapshots,
         showQuActions: showQuActions,
@@ -8140,9 +8143,12 @@ private func consoleNodeView(
     let people = peopleMembersForConsoleNode(consoleNodeId: nodeId, canvasPeopleMembers: canvasPeopleMembers)
     let showAssignments = isPeopleLinked(toConsoleNodeId: nodeId)
     let showSnapshots = isPCORundownLinked(toConsoleNodeId: nodeId)
-    let showQuActions = isQuConsole(device) && isTriggerLinked(toConsoleNodeId: nodeId)
-    let showDigiCoActions = isDigiCoConsole(device) && isTriggerLinked(toConsoleNodeId: nodeId)
-    let showStandardActions = isStandardActionConsole(device) && isTriggerLinked(toConsoleNodeId: nodeId)
+    // Actions show whether or not a trigger is linked; the node says when nothing will run them.
+    let showQuActions = isQuConsole(device)
+    let showDigiCoActions = isDigiCoConsole(device)
+    let showStandardActions = isStandardActionConsole(device)
+    let takesTriggerActions = showQuActions || showDigiCoActions || showStandardActions
+    let triggerLinked = takesTriggerActions && isTriggerLinked(toConsoleNodeId: nodeId)
     let packedTitles = packedRundownSnapshotTitles(forConsoleNodeId: nodeId, currentGroups: currentGroups)
     let availablePositions = allPCOPositions
     let showDetailed = shouldRenderDetailedGraphNode(nodeId)
@@ -8164,7 +8170,7 @@ private func consoleNodeView(
                 detail: [
                     showAssignments ? "\(people.count) assignments" : nil,
                     showSnapshots ? "\(packedTitles.count) snapshots" : nil,
-                    (showQuActions || showDigiCoActions || showStandardActions) ? "trigger actions linked" : nil
+                    takesTriggerActions ? (triggerLinked ? "trigger linked" : "no trigger linked") : nil
                 ]
                 .compactMap { $0 }
                 .joined(separator: " • "),
@@ -8188,12 +8194,22 @@ private func consoleNodeView(
             .stroke(selectedGraphNodeIds.contains(nodeId) ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 2)
     )
     .overlay(alignment: .leading) {
+        // A console with actions but no trigger gets a hollow, dashed orange input, matching
+        // the "No trigger linked" strip inside the node.
+        let awaitingTrigger = takesTriggerActions && !triggerLinked && hoverReceiverNodeId != nodeId
         Circle()
-            .fill(hoverReceiverNodeId == nodeId ? Color.accentColor.opacity(0.95) : Color.white.opacity(0.55))
+            .fill(hoverReceiverNodeId == nodeId ? Color.accentColor.opacity(0.95)
+                  : (awaitingTrigger ? Color.black.opacity(0.35) : Color.white.opacity(0.55)))
             .frame(width: 10, height: 10)
-            .overlay(Circle().stroke(Color.black.opacity(0.55), lineWidth: 1))
+            .overlay {
+                if awaitingTrigger {
+                    Circle().strokeBorder(Color.orange.opacity(0.85), style: StrokeStyle(lineWidth: 1.5, dash: [2, 2]))
+                } else {
+                    Circle().stroke(Color.black.opacity(0.55), lineWidth: 1)
+                }
+            }
             .offset(x: -5)
-            .accessibilityLabel("Link input")
+            .accessibilityLabel(awaitingTrigger ? "Link input, no trigger linked" : "Link input")
     }
     .modifier(nodePositioner(nodeId))
     .simultaneousGesture(
@@ -9321,6 +9337,33 @@ private func linkedTriggerNodes(forConsoleNodeId nodeId: UUID) -> [ConsoleTrigge
         result.append(ConsoleTriggerNodeRef(id: fromId, name: displayNameForTriggerNode(fromId)))
     }
     return result
+}
+
+/// Trigger nodes on this tab that aren't linked to the console yet and may link to it,
+/// for the node's "Link Trigger…" menu.
+private func linkableTriggerNodes(forConsoleNodeId nodeId: UUID) -> [ConsoleTriggerNodeRef] {
+    let alreadyLinked = Set(linkedTriggerNodes(forConsoleNodeId: nodeId).map(\.id))
+    let hidden = hiddenGraphNodeIds
+    return allVisibleGraphNodeIds
+        .filter { id in
+            !alreadyLinked.contains(id) && !hidden.contains(id) && isTriggerNodeId(id)
+                && linkValidation(fromNodeId: id, toReceiverNodeId: nodeId).isAllowed
+        }
+        .map { ConsoleTriggerNodeRef(id: $0, name: displayNameForTriggerNode($0)) }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+}
+
+/// Removes every link from the trigger to the console (the node's "Unlink").
+private func unlinkTrigger(_ triggerId: UUID, fromConsoleNodeId nodeId: UUID) {
+    guard let graph = tab.graph else { return }
+    let linkIds = graph.links.compactMap { link -> UUID? in
+        let fromId = nodeIdFromPortId(link.fromPortId) ?? link.fromTileId
+        let toId = nodeIdFromPortId(link.toPortId) ?? link.toTileId
+        return (fromId == triggerId && toId == nodeId) ? link.id : nil
+    }
+    for id in linkIds {
+        deleteGraphLink(id: id)
+    }
 }
 
 private struct LinkReceiverHit {

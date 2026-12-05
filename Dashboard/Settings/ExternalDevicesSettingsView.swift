@@ -38,12 +38,8 @@ struct ExternalDevicesSettingsView: View {
 
     @State private var selectedDeviceID: ExternalDeviceConfig.ID?
     @State private var selectedDeviceIDs: Set<ExternalDeviceConfig.ID> = []
-    @State private var showingEditor = false
-    @State private var pendingNewDeviceID: ExternalDeviceConfig.ID? = nil
-    @State private var didConfirmNewDevice: Bool = false
-    /// The device as it was when the editor opened. Edits apply live, so Cancel
-    /// (or dismissing without Save) restores this copy.
-    @State private var editorSnapshot: ExternalDeviceConfig?
+    /// The device whose settings page is open in place of the list. Edits save as they're made.
+    @State private var detailDeviceID: ExternalDeviceConfig.ID?
     @State private var showsDiscoverySheet: Bool = false
     /// Set by the scan sheet's "Add by IP" button; the editor opens once the sheet is gone.
     @State private var addsDeviceAfterScanSheet: Bool = false
@@ -62,7 +58,6 @@ struct ExternalDevicesSettingsView: View {
     @State private var isSelectingDevices: Bool = false
 
     // Collapsible list sections (by device kind)
-    @State private var expandedKinds: Set<ExternalDeviceKind> = Set(ExternalDeviceKind.allCases)
     @State private var searchText: String = ""
     @State private var isShowingHelp: Bool = false
     @State private var pendingDeleteDevice: ExternalDeviceConfig?
@@ -87,18 +82,6 @@ struct ExternalDevicesSettingsView: View {
         )
     }
 
-    private func isExpandedBinding(for kind: ExternalDeviceKind) -> Binding<Bool> {
-        Binding(
-            get: { expandedKinds.contains(kind) },
-            set: { newValue in
-                if newValue {
-                    expandedKinds.insert(kind)
-                } else {
-                    expandedKinds.remove(kind)
-                }
-            }
-        )
-    }
 
     private func isX32FamilyModel(_ modelIdentifier: String?) -> Bool {
         X32ModelIdentifier.matches(modelIdentifier)
@@ -224,14 +207,12 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func openEditor(for id: ExternalDeviceConfig.ID, proxy: ScrollViewProxy) {
-        // Ensure selection + sheet happen after the view has mounted (fixes "works second time")
+        // Open after the view has mounted (fixes "works second time").
         Task { @MainActor in
             await Task.yield()
             selectedDeviceID = id
-            showingEditor = true
-            withAnimation {
-                proxy.scrollTo(id, anchor: .center)
-            }
+            selectedDeviceIDs = [id]
+            detailDeviceID = id
         }
     }
 
@@ -296,14 +277,18 @@ struct ExternalDevicesSettingsView: View {
 
     private func fullSettingsContent(proxy: ScrollViewProxy) -> some View {
         let content = VStack(alignment: .leading, spacing: 10) {
-            headerRow(proxy: proxy)
+            if let detailBinding = detailDeviceBinding {
+                devicePage(detailBinding, showsBack: true)
+            } else {
+                headerRow(proxy: proxy)
 #if os(macOS)
-            if !isReorderingActive {
-                searchRow
-            }
+                if !isReorderingActive {
+                    searchRow
+                }
 #endif
-            devicesList
-            footerHint
+                devicesList
+                footerHint
+            }
         }
         #if os(iOS)
         .padding(.horizontal, 16)
@@ -469,43 +454,10 @@ struct ExternalDevicesSettingsView: View {
             guard store.devices.contains(where: { $0.id == id }) else { return }
             openEditor(for: id, proxy: proxy)
         }
-        .onChange(of: showingEditor) { _, isShowing in
-            guard isShowing else { return }
-            editorSnapshot = selectedDeviceID.flatMap { id in store.devices.first(where: { $0.id == id }) }
-        }
-        .sheet(isPresented: $showingEditor, onDismiss: handleEditorDismiss) {
-            if let binding = selectedBinding {
-                VStack(spacing: 0) {
-                    HStack {
-                        Text("Edit Device")
-                            .font(.headline)
-                        Spacer()
-                        Button("Cancel") {
-                            didConfirmNewDevice = false
-                            showingEditor = false
-                        }
-                        .keyboardShortcut(.cancelAction)
-                        Button("Save") {
-                            // Changes are applied live via onChange in the editor,
-                            // so Save keeps them; Cancel restores `editorSnapshot`.
-                            didConfirmNewDevice = true
-                            showingEditor = false
-                        }
-                        .keyboardShortcut(.defaultAction)
-                    }
-                    .padding([.top, .horizontal])
-
-                    Divider()
-
-                    ExternalDeviceDetailEditor(device: binding) {
-                        store.updateDevice(binding.wrappedValue)
-                    }
-                    .padding()
-                }
-                .frame(minWidth: 420, minHeight: 360)
-            } else {
-                Text("No device selected.")
-                    .padding()
+        .onChange(of: store.devices.map(\.id)) { _, ids in
+            // The open device was deleted (here or elsewhere): go back to the list.
+            if let id = detailDeviceID, !ids.contains(id) {
+                detailDeviceID = nil
             }
         }
 
@@ -521,119 +473,119 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func headerRow(proxy: ScrollViewProxy) -> some View {
-        HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
 #if os(macOS)
-            Text("External Devices")
-                .font(.headline)
+                Text("External Devices")
+                    .font(.title2.bold())
 
-            Button {
-                isShowingHelp = true
-            } label: {
-                Image(systemName: "questionmark.circle")
-                    .font(.body)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Help")
-            .popover(isPresented: $isShowingHelp, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("External Devices")
-                        .font(.headline)
-                    Text("Add devices to show their status, control them from modules, or keep a shared device list across dashboards.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("Tip: Use search to find devices by name, model, or IP.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                Button {
+                    isShowingHelp = true
+                } label: {
+                    Image(systemName: "questionmark.circle")
                 }
-                .padding(12)
-                .frame(width: 280)
-            }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Help")
+                .help("About External Devices")
+                .popover(isPresented: $isShowingHelp, arrowEdge: .bottom) {
+                    externalDevicesHelp
+                }
 #endif
 
-            Spacer()
+                Spacer()
 
 #if os(iOS)
-            if editMode == .active || isSelectingDevices {
-                Button("Done") {
-                    stopListEditingModes()
+                if editMode == .active || isSelectingDevices {
+                    Button("Done") {
+                        stopListEditingModes()
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
-            }
 #else
-            if isReorderingActive {
-                Button("Done") {
-                    stopListEditingModes()
+                if isReorderingActive {
+                    Button("Done") {
+                        stopListEditingModes()
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.bordered)
-            }
+
+                Button("Scan Network\u{2026}") {
+                    showsDiscoverySheet = true
+                }
+                .help("Find consoles and wireless receivers on this network")
+
+                Button {
+                    addNewDevice(proxy: proxy)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .help("Add a Device by IP Address")
+                .accessibilityLabel("Add Device")
+
+                Menu {
+                    Button(isReorderingActive ? "Done Reordering" : "Reorder Devices") {
+                        toggleReorderingMode()
+                    }
+                    Divider()
+                    Button("Resync Devices") {
+                        startResyncDevices()
+                    }
+                    Divider()
+                    Button("Delete Selected", role: .destructive) {
+                        pendingDeleteDeviceIDs = Array(selectedDeviceIDs)
+                    }
+                    .disabled(selectedDeviceIDs.isEmpty)
+                    Button("Delete All Devices", role: .destructive) {
+                        pendingDeleteAllDevices = true
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More Actions")
+                .accessibilityLabel("More Actions")
 #endif
-
-#if os(macOS)
-            Button {
-                addNewDevice(proxy: proxy)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.body)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .labelStyle(.iconOnly)
-            .help("Add Device")
-            .accessibilityLabel("Add Device")
 
-            Button {
-                showsDiscoverySheet = true
-            } label: {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.body)
+            if !store.devices.isEmpty && !isReorderingActive {
+                Text(listHelpText)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .labelStyle(.iconOnly)
-            .help("Scan Network")
-            .accessibilityLabel("Scan Network")
-
-            Menu {
-                Button(isReorderingActive ? "Done Reordering" : "Reorder Devices") {
-                    toggleReorderingMode()
-                }
-                Divider()
-                Button("Collapse All") {
-                    expandedKinds.removeAll()
-                }
-                Button("Expand All") {
-                    expandedKinds = Set(ExternalDeviceKind.allCases)
-                }
-                Divider()
-                Button("Resync Devices") {
-                    startResyncDevices()
-                }
-                Divider()
-                Button("Delete Selected", role: .destructive) {
-                    pendingDeleteDeviceIDs = Array(selectedDeviceIDs)
-                }
-                .disabled(selectedDeviceIDs.isEmpty)
-                Button("Delete All Devices", role: .destructive) {
-                    pendingDeleteAllDevices = true
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .labelStyle(.iconOnly)
-            .menuStyle(.borderlessButton)
-            .help("More Actions")
-#endif
         }
+    }
+
+    private var listHelpText: String {
+#if os(iOS)
+        return "Consoles and wireless receivers Relay can show and control. Tap one to change its settings."
+#else
+        return "Consoles and wireless receivers Relay can show and control. Click one to change its settings."
+#endif
+    }
+
+    private var externalDevicesHelp: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("External Devices")
+                .font(.headline)
+            Text("Add the mixers and wireless receivers Relay should talk to. Modules show their status, and Automation nodes control them.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("Scan Network finds most of them. Add the rest by IP address with +.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .frame(width: 280)
     }
 
 #if os(macOS)
     private var searchRow: some View {
         HStack {
-            TextField("Search devices", text: $searchText)
+            TextField("Search devices", text: $searchText, prompt: Text("Search by name, model or IP"))
                 .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 260)
+                .frame(maxWidth: 280)
             Spacer()
         }
     }
@@ -666,13 +618,6 @@ struct ExternalDevicesSettingsView: View {
                     toggleReorderingMode()
                 }
                 Divider()
-                Button("Collapse All") {
-                    expandedKinds.removeAll()
-                }
-                Button("Expand All") {
-                    expandedKinds = Set(ExternalDeviceKind.allCases)
-                }
-                Divider()
                 Button("Delete Selected", role: .destructive) {
                     pendingDeleteDeviceIDs = Array(selectedDeviceIDs)
                 }
@@ -686,18 +631,7 @@ struct ExternalDevicesSettingsView: View {
             .help("More Actions")
 #if os(iOS)
             .popover(isPresented: $isShowingHelp, arrowEdge: .top) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("External Devices")
-                        .font(.headline)
-                    Text("Add devices to show their status, control them from modules, or keep a shared device list across dashboards.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("Tip: Use search to find devices by name, model, or IP.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(12)
-                .frame(width: 280)
+                externalDevicesHelp
             }
 #endif
         }
@@ -1575,11 +1509,11 @@ struct ExternalDevicesSettingsView: View {
                 emptyDevicesView
             } else {
                 ForEach(devicesGroupedByKind, id: \.kind) { group in
-                    DisclosureGroup(isExpanded: isExpandedBinding(for: group.kind)) {
+                    Section {
                         ForEach(group.devices) { device in
                             deviceRow(device)
                         }
-                    } label: {
+                    } header: {
                         groupHeader(group)
                     }
                 }
@@ -1588,6 +1522,14 @@ struct ExternalDevicesSettingsView: View {
         .listStyle(.inset)
         .focused($isListFocused)
         .focusable(true)
+        #if os(macOS)
+        .onKeyPress(.return) {
+            guard !isReorderingActive, selectedDeviceIDs.count == 1,
+                  let id = selectedDeviceIDs.first else { return .ignored }
+            openDevicePage(id)
+            return .handled
+        }
+        #endif
         #if os(iOS)
         .environment(\.editMode, .constant(listEditMode))
         #endif
@@ -1641,56 +1583,26 @@ struct ExternalDevicesSettingsView: View {
         }
     }
 
-    /// Adds a blank device and opens its editor (shared by the toolbar "+" and the
+    /// Adds a blank device and opens its settings page (shared by the toolbar "+" and the
     /// empty-state "Add Device" action).
     private func addNewDevice(proxy: ScrollViewProxy?) {
         store.addDevice()
         guard let last = store.devices.last else { return }
         selectedDeviceID = last.id
         selectedDeviceIDs = [last.id]
-        pendingNewDeviceID = last.id
-        didConfirmNewDevice = false
-        showingEditor = true
-        expandedKinds.insert(last.kind)
-        if let proxy {
-            withAnimation {
-                proxy.scrollTo(last.id, anchor: .center)
-            }
-        }
+        detailDeviceID = last.id
     }
 
     private func groupHeader(_ group: (kind: ExternalDeviceKind, devices: [ExternalDeviceConfig])) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: group.kind.systemImage)
+        HStack(spacing: 6) {
             Text(group.kind.displayName)
                 .font(.headline)
-            Spacer()
+                .foregroundStyle(.primary)
             Text("\(group.devices.count)")
-                .font(.caption2)
+                .font(.headline.weight(.regular).monospacedDigit())
                 .foregroundStyle(.secondary)
+            Spacer()
         }
-        .contentShape(Rectangle())
-    }
-
-    private func syncStatusText(for device: ExternalDeviceConfig) -> String {
-        guard deviceSupportsChannelSync(device) else {
-            return "Sync: n/a"
-        }
-
-        let timestamp: Date?
-        switch device.kind {
-        case .shureWireless:
-            timestamp = device.lastChannelSyncAt
-        case .audioConsole:
-            timestamp = device.lastChannelSyncAt ?? loadX32SyncTimestamp(for: device.id)
-        default:
-            timestamp = nil
-        }
-
-        if let timestamp {
-            return "Sync: \(timestamp.formatted(date: .abbreviated, time: .shortened))"
-        }
-        return "Sync: Not yet"
     }
 
     private func deviceSupportsChannelSync(_ device: ExternalDeviceConfig) -> Bool {
@@ -1727,49 +1639,20 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func deviceRow(_ device: ExternalDeviceConfig) -> some View {
-        HStack {
-            Image(systemName: device.kind.systemImage)
+        HStack(spacing: 10) {
+            DeviceIconTile(systemImage: device.kind.systemImage, size: 30)
 
             VStack(alignment: .leading, spacing: 2) {
-                if device.kind == .shureWireless {
-                    let deviceIDName = device.shureDeviceIDName?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let primaryName = (deviceIDName?.isEmpty == false) ? deviceIDName! : device.name
-                    Text(primaryName)
-                        .font(.body)
-
-                    let modelName = (device.shureModelIdentifier ?? device.name).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !modelName.isEmpty {
-                        Text("Model: \(modelName)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text(device.name)
-                        .font(.body)
-                }
-
-                if !(device.kind == .shureWireless && isPSM900(device)) {
-                    let hostPort = "\(device.host):\(String(device.port))"
-                    let brandPrefix: String = {
-                        guard device.kind == .audioConsole else {
-                            return ""
-                        }
-                        if let model = device.audioConsoleModel {
-                            return "\(model.displayName) - "
-                        }
-                        return "Audio Console - "
-                    }()
-                    Text(brandPrefix + hostPort)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-
-                    Text(syncStatusText(for: device))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                Text(rowTitle(for: device))
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                Text(rowSubtitle(for: device))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
 #if os(macOS)
             if isReorderingActive {
@@ -1793,24 +1676,10 @@ struct ExternalDevicesSettingsView: View {
                     .disabled(!canMoveDown(device))
                 }
             } else {
-                HStack(spacing: 6) {
-                    if device.isPreviewIntegration {
-                        PreviewBadgeView(fontSize: 9)
-                    }
-                    Text(device.kind.displayName)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                deviceRowTrailing(device)
             }
 #else
-            HStack(spacing: 6) {
-                if device.isPreviewIntegration {
-                    PreviewBadgeView(fontSize: 9)
-                }
-                Text(device.kind.displayName)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+            deviceRowTrailing(device)
 #endif
         }
         .padding(.vertical, 8)
@@ -1820,14 +1689,12 @@ struct ExternalDevicesSettingsView: View {
             handleDeviceTap(device)
             isListFocused = true
         }
-        .onTapGesture(count: 2) {
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens this device's settings")
+        .accessibilityAction {
             guard !isReorderingActive else { return }
-#if os(iOS)
-            guard !isSelectingDevices else { return }
-#endif
-            selectedDeviceID = device.id
-            selectedDeviceIDs = [device.id]
-            showingEditor = true
+            openDevicePage(device.id)
         }
         .contextMenu {
 #if os(macOS)
@@ -1836,10 +1703,8 @@ struct ExternalDevicesSettingsView: View {
                     pendingDeleteDeviceIDs = Array(selectedDeviceIDs)
                 }
             } else {
-                Button("Edit Device") {
-                    selectedDeviceID = device.id
-                    selectedDeviceIDs = [device.id]
-                    showingEditor = true
+                Button("Open Settings") {
+                    openDevicePage(device.id)
                 }
                 Divider()
                 Button("Delete Device", role: .destructive) {
@@ -1856,10 +1721,8 @@ struct ExternalDevicesSettingsView: View {
                 .disabled(!canMoveDown(device))
             }
 #else
-            Button("Edit Device") {
-                selectedDeviceID = device.id
-                selectedDeviceIDs = [device.id]
-                showingEditor = true
+            Button("Open Settings") {
+                openDevicePage(device.id)
             }
             Divider()
             Button("Delete Device", role: .destructive) {
@@ -1880,66 +1743,211 @@ struct ExternalDevicesSettingsView: View {
         .tag(device.id)
     }
 
+    /// Status at the end of a row: a missing address, Off, or when channel names last synced.
+    @ViewBuilder
+    private func deviceRowTrailing(_ device: ExternalDeviceConfig) -> some View {
+        HStack(spacing: 6) {
+            if device.isPreviewIntegration {
+                PreviewBadgeView(fontSize: 9)
+            }
+            if device.needsNetworkAddress {
+                Label("No IP address", systemImage: "exclamationmark.triangle.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if !device.isEnabled {
+                Text("Off")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let syncText = rowSyncText(for: device) {
+                Text(syncText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func rowTitle(for device: ExternalDeviceConfig) -> String {
+        if device.kind == .shureWireless,
+           let deviceIDName = device.shureDeviceIDName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !deviceIDName.isEmpty {
+            return deviceIDName
+        }
+        let name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Unnamed Device" : name
+    }
+
+    /// "Allen & Heath Qu-5/6/7 · 192.168.1.40", "ULXD4Q · 192.168.1.60", "PSM 900 · No network control".
+    private func rowSubtitle(for device: ExternalDeviceConfig) -> String {
+        deviceModelText(for: device, includeHost: true)
+    }
+
+    private func deviceModelText(for device: ExternalDeviceConfig, includeHost: Bool) -> String {
+        let host = device.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts: [String] = []
+        switch device.kind {
+        case .audioConsole:
+            parts.append(device.audioConsoleModel?.displayName ?? "Audio Console")
+        case .shureWireless:
+            if isPSM900(device) {
+                return "PSM 900 · No network control"
+            }
+            let model = (device.shureModelIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            parts.append(model.isEmpty ? "Shure Wireless" : model)
+        default:
+            parts.append(device.kind.displayName)
+        }
+        if includeHost, !host.isEmpty {
+            parts.append(device.port > 0 && device.kind != .audioConsole && device.kind != .shureWireless
+                         ? "\(host):\(device.port)" : host)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Synced Dec 4" or "Not synced" for devices whose channel names Relay syncs, else nil.
+    private func rowSyncText(for device: ExternalDeviceConfig) -> String? {
+        guard deviceSupportsChannelSync(device) else { return nil }
+        let timestamp: Date?
+        switch device.kind {
+        case .shureWireless:
+            timestamp = device.lastChannelSyncAt
+        case .audioConsole:
+            timestamp = device.lastChannelSyncAt ?? loadX32SyncTimestamp(for: device.id)
+        default:
+            timestamp = nil
+        }
+        guard let timestamp else { return "Not synced" }
+        return "Synced \(timestamp.formatted(.dateTime.month(.abbreviated).day()))"
+    }
+
+    private func openDevicePage(_ id: ExternalDeviceConfig.ID) {
+        selectedDeviceID = id
+        selectedDeviceIDs = [id]
+        detailDeviceID = id
+    }
+
+    private var detailDeviceBinding: Binding<ExternalDeviceConfig>? {
+        guard let id = detailDeviceID else { return nil }
+        return deviceBinding(for: id)
+    }
+
+    private func deviceBinding(for id: ExternalDeviceConfig.ID) -> Binding<ExternalDeviceConfig>? {
+        guard store.devices.contains(where: { $0.id == id }) else { return nil }
+        return Binding(
+            get: { store.devices.first(where: { $0.id == id }) ?? ExternalDeviceConfig(name: "", kind: .audioConsole, host: "", port: 0) },
+            set: { newValue in
+                guard let index = store.devices.firstIndex(where: { $0.id == id }) else { return }
+                store.devices[index] = newValue
+            }
+        )
+    }
+
+    // MARK: - Device page
+
+    /// One device's settings, in place of the list. Changes save as they're made.
+    private func devicePage(_ binding: Binding<ExternalDeviceConfig>, showsBack: Bool) -> some View {
+        let device = binding.wrappedValue
+        return VStack(alignment: .leading, spacing: 12) {
+            if showsBack {
+                Button {
+                    detailDeviceID = nil
+                } label: {
+                    Label("External Devices", systemImage: "chevron.left")
+                }
+                .buttonStyle(.borderless)
+                .keyboardShortcut("[", modifiers: .command)
+                .help("Back to External Devices (\u{2318}[)")
+            }
+
+            HStack(spacing: 10) {
+                DeviceIconTile(systemImage: device.kind.systemImage, size: 36)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(rowTitle(for: device))
+                        .font(.title2.bold())
+                        .lineLimit(1)
+                    Text(deviceModelText(for: device, includeHost: false))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Menu {
+                    Button("Remove Device\u{2026}", role: .destructive) {
+                        pendingDeleteDevice = device
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More Actions")
+                .accessibilityLabel("More Actions")
+            }
+
+            if device.needsNetworkAddress {
+                Label(device.hasKnownModel
+                      ? "Add the device\u{2019}s IP address under Network so Relay can reach it."
+                      : "Choose the model, then add the device\u{2019}s IP address under Network so Relay can reach it.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            ExternalDeviceDetailEditor(device: binding) {
+                store.updateDevice(binding.wrappedValue)
+            }
+        }
+    }
+
+    @ViewBuilder
     private var footerHint: some View {
-        let hintText: String = {
-            if isReorderingActive {
-                return "Reorder devices, then click “Done Reordering” when finished."
-            }
-            if isSelectingDevices {
+        if isReorderingActive {
+            Text("Reorder devices, then click Done.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else if isSelectingDevices {
 #if os(iOS)
-                return "Tap devices to select multiple items, then use More Actions to delete them."
+            Text("Tap devices to select several, then use More Actions to delete them.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 #else
-                return "Command-click toggles devices and Shift-click selects ranges."
+            Text("Command-click toggles devices and Shift-click selects ranges.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 #endif
+        } else {
+#if os(macOS)
+            if !store.devices.isEmpty {
+                Text("Command-click or Shift-click to select several devices.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-#if os(iOS)
-            return "Double-tap a device to edit its settings."
-#else
-            return "Double-click a device to edit its settings. Command-click toggles devices and Shift-click selects ranges."
 #endif
-        }()
-        return Text(hintText)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
+        }
     }
 
     // MARK: - Edit-Only Body
 
     private var editDeviceOnlyBody: some View {
-        return VStack(spacing: 0) {
-            HStack {
-                Text("Edit Device")
-                    .font(.headline)
-                Spacer()
-                Button("Cancel") {
-                    // Changes are applied live; put the device back the way it was.
-                    if let snapshot = editorSnapshot {
-                        store.updateDevice(snapshot)
-                    }
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Button("Save") {
-                    // Changes are applied live; Save keeps them.
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding([.top, .horizontal])
-
-            Divider()
-
+        VStack(spacing: 0) {
             Group {
-                if let binding = selectedBinding {
-                    ExternalDeviceDetailEditor(device: binding) {
-                        store.updateDevice(binding.wrappedValue)
-                    }
-                    .padding()
+                if let id = selectedDeviceID, let binding = deviceBinding(for: id) {
+                    devicePage(binding, showsBack: false)
+                        .padding()
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         ProgressView()
-                        Text("Loading device…")
+                        Text("Loading device\u{2026}")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -1947,52 +1955,38 @@ struct ExternalDevicesSettingsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 }
             }
+
+            Divider()
+
+            HStack {
+                Text("Changes save as you make them.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Done") {
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(12)
         }
         .frame(minWidth: 520, minHeight: 420)
         .task(id: initialDeviceID) {
-            // Always prefer the deep-linked id.
             if let id = initialDeviceID {
                 selectedDeviceID = id
             }
-
-            // If we already have the device loaded, ensure selection sticks.
-            if let id = initialDeviceID,
-               store.devices.contains(where: { $0.id == id }) {
-                selectedDeviceID = id
-            }
-            captureEditOnlySnapshotIfNeeded()
         }
-        .onChange(of: store.devices.map(\.id)) { _, _ in
-            // Re-apply selection once devices load.
-            if let id = initialDeviceID,
-               store.devices.contains(where: { $0.id == id }) {
-                if selectedDeviceID != id {
-                    selectedDeviceID = id
-                }
+        .onChange(of: store.devices.map(\.id)) { _, ids in
+            // Re-apply the deep-linked selection once devices load; close if the device is removed.
+            if let id = initialDeviceID, ids.contains(id), selectedDeviceID != id {
+                selectedDeviceID = id
+            } else if let id = initialDeviceID, !ids.contains(id), selectedDeviceID == id {
+                dismiss()
             }
-            captureEditOnlySnapshotIfNeeded()
         }
     }
 
     // MARK: - Helpers
-
-    /// Edit-only mode: remember the device the first time it is available, so Cancel can restore it.
-    private func captureEditOnlySnapshotIfNeeded() {
-        guard editorSnapshot == nil,
-              let id = selectedDeviceID,
-              let device = store.devices.first(where: { $0.id == id }) else { return }
-        editorSnapshot = device
-    }
-
-    private var selectedBinding: Binding<ExternalDeviceConfig>? {
-        guard let id = selectedDeviceID else { return nil }
-        guard let idx = store.devices.firstIndex(where: { $0.id == id }) else { return nil }
-
-        return Binding(
-            get: { store.devices[idx] },
-            set: { store.devices[idx] = $0 }
-        )
-    }
 
     private func canMoveUp(_ device: ExternalDeviceConfig) -> Bool {
         guard let index = store.devices.firstIndex(where: { $0.id == device.id }) else { return false }
@@ -2019,24 +2013,6 @@ struct ExternalDevicesSettingsView: View {
         if let index = store.devices.firstIndex(where: { $0.id == device.id }), index < store.devices.count - 1 {
             let element = store.devices.remove(at: index)
             store.devices.insert(element, at: index + 1)
-        }
-    }
-
-    private func handleEditorDismiss() {
-        let confirmed = didConfirmNewDevice
-        let snapshot = editorSnapshot
-        editorSnapshot = nil
-        didConfirmNewDevice = false
-        if let newID = pendingNewDeviceID {
-            if !confirmed {
-                deleteDevices(withIDs: [newID])
-            }
-            pendingNewDeviceID = nil
-            return
-        }
-        // Existing device: undo the live edits unless the user pressed Save.
-        if !confirmed, let snapshot {
-            store.updateDevice(snapshot)
         }
     }
 
@@ -2121,8 +2097,7 @@ struct ExternalDevicesSettingsView: View {
 
 #if os(iOS)
         guard isSelectingDevices else {
-            selectedDeviceID = device.id
-            selectedDeviceIDs = [device.id]
+            openDevicePage(device.id)
             return
         }
 #endif
@@ -2142,8 +2117,7 @@ struct ExternalDevicesSettingsView: View {
             return
         }
 
-        selectedDeviceID = device.id
-        selectedDeviceIDs = [device.id]
+        openDevicePage(device.id)
         return
 #endif
 #if os(iOS)
@@ -2194,6 +2168,24 @@ struct ExternalDevicesSettingsView: View {
         }
 
         selectedDeviceID = deviceID
+    }
+}
+
+/// A device's icon on a tinted rounded square, as in the device list and page header.
+private struct DeviceIconTile: View {
+    let systemImage: String
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: size * 0.48, weight: .medium))
+            .foregroundStyle(Color.accentColor)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.16))
+            )
+            .accessibilityHidden(true)
     }
 }
 
@@ -2248,7 +2240,7 @@ private struct ExternalDeviceDetailEditor: View {
         let transports = orderedUniqueTransports(capabilities.transports)
         let sceneSupport = consolidatedSceneSupport(capabilities)
         return VStack(alignment: .leading, spacing: 6) {
-            Text("Capabilities")
+            Text("What Relay can do")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -2964,7 +2956,7 @@ private struct ExternalDeviceDetailEditor: View {
     }
 
     private var basicsSection: some View {
-        GroupBox("Basics") {
+        GroupBox("Device") {
             VStack(alignment: .leading, spacing: 8) {
                 TextField("Name", text: $device.name)
                     .onChange(of: device.name) { _, _ in onChange() }
@@ -3293,16 +3285,16 @@ private struct ExternalDeviceDetailEditor: View {
                 if device.kind == .audioConsole {
                     GroupBox {
                         VStack(alignment: .leading, spacing: 10) {
-                            // Brand selection
+                            // Console model selection
                             HStack(spacing: 8) {
-                                Text("Brand")
+                                Text("Console")
                                     .font(.subheadline)
                                 if device.audioConsoleModel?.isPreview == true {
                                     PreviewBadgeView(fontSize: 9)
                                 }
                                 Spacer()
                             }
-                            Picker("Brand", selection: $device.consoleModelIdentifier) {
+                            Picker("Console", selection: $device.consoleModelIdentifier) {
                                 Text("Not Set").tag(String?.none)
                                 ForEach(AudioConsoleModel.selectionCases) { model in
                                     HStack(spacing: 6) {
@@ -3389,16 +3381,13 @@ private struct ExternalDeviceDetailEditor: View {
                                 onChange()
                             }
 
+                            Text("Choose the closest console model. It decides which commands Relay can send and how it reaches the console.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+
                             if let modelCode = device.consoleModelIdentifier,
                                let model = AudioConsoleModel.from(identifier: modelCode) {
-
-                                // Enable toggle (console-specific label like old panes)
-                                Toggle(isOn: $device.isEnabled) {
-                                    Text(device.isEnabled ? "Enabled" : "Disabled")
-                                        .foregroundStyle(.secondary)
-                                }
-                                .toggleStyle(.switch)
-                                .onChange(of: device.isEnabled) { _, _ in onChange() }
 
                                 capabilityIndicatorSection(device: device)
 
@@ -3667,10 +3656,14 @@ private struct ExternalDeviceDetailEditor: View {
                                                     .foregroundStyle(.red)
                                             }
                                             if let debugLog = quTestService.lastDebugLog, !debugLog.isEmpty {
-                                                Text(debugLog)
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.secondary)
-                                                    .textSelection(.enabled)
+                                                DisclosureGroup("Details") {
+                                                    Text(debugLog)
+                                                        .font(.caption2.monospaced())
+                                                        .foregroundStyle(.secondary)
+                                                        .textSelection(.enabled)
+                                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                                }
+                                                .font(.caption2)
                                             }
 
                                             Text("Uses MIDI over TCP/IP and sends a MIDI NRPN ‘get’ request, waiting for any response bytes.")
@@ -3699,7 +3692,8 @@ private struct ExternalDeviceDetailEditor: View {
                                                 }
                                             }
                                             .pickerStyle(.segmented)
-                                            .onChange(of: x32ShowSendMode) { newValue, _ in
+                                            // The two-value form passes (old, new): persist the new one.
+                                            .onChange(of: x32ShowSendMode) { _, newValue in
                                                 persistX32ShowSendMode(newValue)
                                                 onChange()
                                             }
@@ -3850,7 +3844,7 @@ private struct ExternalDeviceDetailEditor: View {
                                             onChange()
                                         }
 
-                                        Text("Use MixRack for channel-name sync and scene recall. Surface is available for surface-endpoint testing.")
+                                        Text("Use MixRack for channel-name sync and scene recall. Surface uses ports 51328/51329, which aren't in Allen & Heath's document, so check it on your system before relying on it.")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     } else {
@@ -4140,8 +4134,9 @@ private struct ExternalDeviceDetailEditor: View {
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
 
-                                    TextField(
-                                        "Mute address, e.g. /relay/ch/{channel}/mute",
+                                    venueAddressField(
+                                        "Mute address",
+                                        placeholder: "/relay/ch/{channel}/mute",
                                         text: Binding(
                                             get: { device.venueMuteAddressTemplate ?? "" },
                                             set: {
@@ -4151,8 +4146,9 @@ private struct ExternalDeviceDetailEditor: View {
                                         )
                                     )
 
-                                    TextField(
-                                        "Level address, e.g. /relay/ch/{channel}/level",
+                                    venueAddressField(
+                                        "Level address",
+                                        placeholder: "/relay/ch/{channel}/level",
                                         text: Binding(
                                             get: { device.venueLevelAddressTemplate ?? "" },
                                             set: {
@@ -4162,8 +4158,9 @@ private struct ExternalDeviceDetailEditor: View {
                                         )
                                     )
 
-                                    TextField(
-                                        "Pan address, e.g. /relay/ch/{channel}/pan",
+                                    venueAddressField(
+                                        "Pan address",
+                                        placeholder: "/relay/ch/{channel}/pan",
                                         text: Binding(
                                             get: { device.venuePanAddressTemplate ?? "" },
                                             set: {
@@ -4173,8 +4170,9 @@ private struct ExternalDeviceDetailEditor: View {
                                         )
                                     )
 
-                                    TextField(
-                                        "Scene recall address, e.g. /relay/scene/{scene}/recall",
+                                    venueAddressField(
+                                        "Scene recall address",
+                                        placeholder: "/relay/scene/{scene}/recall",
                                         text: Binding(
                                             get: { device.venueSceneRecallAddressTemplate ?? "" },
                                             set: {
@@ -4205,6 +4203,11 @@ private struct ExternalDeviceDetailEditor: View {
                                             .disabled(!device.isEnabled || !device.consoleExistingSnapshots)
                                             .onChange(of: device.consoleExistingSnapshotCount) { _, _ in onChange() }
                                     }
+
+                                    Text("Turn this on to keep snapshots already on the console: Relay starts writing rundown snapshots after that many, instead of from the first one.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
 
                             } else {
@@ -4213,14 +4216,34 @@ private struct ExternalDeviceDetailEditor: View {
                                     .foregroundStyle(.secondary)
                             }
 
-                            Text("Select the closest console family/model. This is used by Graph + ConsoleConnector routing for channel naming.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            if consoleTakesAutomationActions {
+                                Label("To control it, add this console to an Automation tab, link a Trigger node to it, then add actions.", systemImage: "point.3.connected.trianglepath.dotted")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     } label: {
                         Text("Audio Console")
                     }
                 }
+    }
+
+    /// Qu, DiGiCo and consoles with standard actions take trigger-driven actions in Automation.
+    private var consoleTakesAutomationActions: Bool {
+        let model = device.audioConsoleModel
+        return model == .allenHeathQu || model == .digico || device.supportsStandardConsoleActions
+    }
+
+    /// A VENUE address template field with a label that stays visible once it's filled in.
+    private func venueAddressField(_ label: String, placeholder: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField(placeholder, text: text)
+                .accessibilityLabel(label)
+        }
     }
 
     @ViewBuilder
