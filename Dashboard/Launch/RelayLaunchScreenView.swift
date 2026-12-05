@@ -195,7 +195,7 @@ struct RelayLaunchScreenView: View {
                 .padding(.leading, 8)
                 .padding(.vertical, 2)
                 .background(.quaternary)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else {
                 Text(DashboardPlatformCopy.startupFileHint)
                     .font(.caption2)
@@ -328,7 +328,7 @@ private struct LaunchSidebarNavItem: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 8)
             .background(isActive ? Color.primary.opacity(0.08) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 12)
@@ -343,7 +343,7 @@ private struct LaunchPrimaryButtonStyle: ButtonStyle {
             .padding(.vertical, 8)
             .padding(.horizontal, 12)
             .background(Color.accentColor)
-            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .opacity(configuration.isPressed ? 0.85 : 1.0)
     }
 }
@@ -356,7 +356,7 @@ private struct LaunchSecondaryButtonStyle: ButtonStyle {
             .padding(.vertical, 7)
             .padding(.horizontal, 12)
             .background(.quaternary)
-            .clipShape(RoundedRectangle(cornerRadius: 7))
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .opacity(configuration.isPressed ? 0.7 : 1.0)
     }
 }
@@ -417,13 +417,13 @@ private struct RecentFileCard: View {
         }
         .buttonStyle(.plain)
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(
                     isHovered ? Color.accentColor : Color.primary.opacity(0.12),
                     lineWidth: isHovered ? 1.5 : 1
                 )
         )
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
         .onHover { isHovered = $0 }
         .task(id: url) {

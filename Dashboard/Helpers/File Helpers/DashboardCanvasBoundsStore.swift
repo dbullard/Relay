@@ -460,10 +460,10 @@ private struct PresetCard: View {
         Button(action: action) {
             VStack(alignment: .center, spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.white.opacity(0.06))
                         .frame(width: 84, height: 52)
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .stroke(isSelected ? Color.accentColor : Color.white.opacity(0.2), lineWidth: isSelected ? 2 : 1)
                         .frame(width: boxSize.width, height: boxSize.height)
                     Text(detail.isEmpty ? title : detail)
@@ -481,10 +481,10 @@ private struct PresetCard: View {
             .padding(8)
             .frame(minWidth: 108, alignment: .center)
             .background(
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color.white.opacity(isSelected ? 0.12 : 0.06))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .stroke(isSelected ? Color.accentColor.opacity(0.9) : Color.white.opacity(0.12), lineWidth: 1)
                     )
             )
@@ -869,6 +869,6 @@ struct DashboardCanvasSizePromptView: View {
         .padding(12)
         .frame(width: 220, alignment: .top)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
     }
 }

@@ -5401,7 +5401,7 @@ private struct DiGiCoSyncedChannelsSheet: View {
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal, 4)
                                         .padding(.vertical, 1)
-                                        .background(.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
+                                        .background(.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                                 }
                             }
                         }

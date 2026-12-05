@@ -1091,10 +1091,10 @@ struct DbReaderInspectorInputMeter: View {
                 let width = max(0, geo.size.width)
                 let level = CGFloat(min(1.0, max(0.0, levelMonitor.level)))
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(Color.white.opacity(0.08))
                         .frame(height: 6)
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(meterColor(forPeak: levelMonitor.processedPeak))
                         .frame(width: max(4, width * level), height: 6)
                 }
@@ -3377,10 +3377,10 @@ extension DashboardTileEditView {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(inspectorSectionFillColor)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(inspectorSectionStrokeColor, lineWidth: 1)
                 )
         )
@@ -3467,10 +3467,10 @@ extension DashboardTileEditView {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(inspectorSectionFillColor)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(inspectorSectionStrokeColor, lineWidth: 1)
                 )
         )

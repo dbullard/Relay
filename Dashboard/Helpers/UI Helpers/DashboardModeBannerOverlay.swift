@@ -57,7 +57,7 @@ struct DashboardModeBannerOverlay: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(.ultraThickMaterial)
-                .clipShape(.rect(cornerRadius: 12))
+                .clipShape(.rect(cornerRadius: 12, style: .continuous))
                 .shadow(radius: 8)
                 // Only an actionable banner takes input; the transparent space around it never does.
                 .allowsHitTesting(hasAction)

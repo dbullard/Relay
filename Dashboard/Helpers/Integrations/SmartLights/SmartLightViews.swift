@@ -384,7 +384,7 @@ struct SmartLightNodeSettingsView: View {
                 .textFieldStyle(.roundedBorder)
 
                 HStack(spacing: 8) {
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(colorPreview)
                         .frame(width: 40, height: 20)
                     Text(config.action.color?.hexString ?? "Enter a 6-digit hex color")

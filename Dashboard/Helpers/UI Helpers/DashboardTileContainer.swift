@@ -266,7 +266,7 @@ struct DashboardTileContainer: View {
                         .padding(.horizontal, 5 / safeZoom)
                         .padding(.vertical, 2 / safeZoom)
                         .background(badge.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 3 / safeZoom))
+                        .clipShape(RoundedRectangle(cornerRadius: 3 / safeZoom, style: .continuous))
                 }
             }
             .offset(y: -(remoteEditors.count == 1 ? 20 : CGFloat(remoteEditors.count) * 18 + 4) / safeZoom)

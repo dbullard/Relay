@@ -35,7 +35,7 @@ struct DashboardTileTitleBadge: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Color.black.opacity(0.45))
             )
             .padding(8)

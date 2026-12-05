@@ -488,10 +488,10 @@ private struct InputLevelBar: View {
                 let width = max(0, geo.size.width)
                 let fillWidth = CGFloat(min(1.0, max(0.0, level))) * width
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(Color.white.opacity(0.08))
                         .frame(height: 6)
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .fill(meterColor())
                         .frame(width: max(4, fillWidth), height: 6)
                 }

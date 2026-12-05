@@ -5865,7 +5865,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(.regularMaterial)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))

@@ -153,7 +153,7 @@ struct GuideLineView: View {
                     .padding(.horizontal, willDelete ? 8 : 4)
                     .padding(.vertical, 4)
                     .background(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(willDelete ? Color.red.opacity(0.85) : tintColor.opacity(0.92))
                     )
                     .foregroundStyle(.white)
@@ -171,7 +171,7 @@ struct GuideLineView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
                     .background(
-                        RoundedRectangle(cornerRadius: 6)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(tintColor.opacity(0.92))
                     )
                     .foregroundStyle(.white)

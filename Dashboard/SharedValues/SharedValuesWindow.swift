@@ -238,7 +238,7 @@ struct SharedValuesWindow: View {
             }
             .padding(.vertical, 9)
             .padding(.horizontal, 10)
-            .background(RoundedRectangle(cornerRadius: 10).fill(selectedCategory == category ? Color.primary.opacity(0.10) : .clear))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selectedCategory == category ? Color.primary.opacity(0.10) : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -523,7 +523,7 @@ struct SharedValuesWindow: View {
                 Image(systemName: "plus").foregroundStyle(.secondary)
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
         }
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8))
@@ -547,7 +547,7 @@ struct SharedValuesWindow: View {
                 Image(systemName: "plus").foregroundStyle(.secondary)
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
         }
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8))
@@ -570,7 +570,7 @@ struct SharedValuesWindow: View {
                 Image(systemName: "plus").foregroundStyle(.secondary)
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
         }
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8))
@@ -607,7 +607,7 @@ struct SharedValuesWindow: View {
             Image(systemName: "plus").foregroundStyle(.secondary)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
     }
 
     var body: some View {
@@ -1617,8 +1617,8 @@ private struct SharedValueRow: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.10), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.10), lineWidth: 1))
         .contextMenu {
             Button("Copy Token") { copy(value) }
             if let edit { Button("Edit Value") { edit() } }
