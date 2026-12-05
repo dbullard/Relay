@@ -18,8 +18,8 @@ import UIKit
 enum DashboardSettingsInitialSelection {
     case general
     case audio(AudioInputsConfigView.Tab)
-    /// External Connections, which opens on Planning Center sign-in.
-    case externalConnections
+    /// The Planning Center page (sign-in and app credentials).
+    case planningCenter
 
     /// `userInfo` key on `.openSettingsRequested` naming the page to open.
     static let notificationPageKey = "page"
@@ -27,49 +27,120 @@ enum DashboardSettingsInitialSelection {
 }
 
 /// High-level settings container for the Relay Dashboard.
-/// This hosts multiple settings pages (General, Planning Center, etc.).
+/// The sidebar is grouped into sections; each connected system has its own page.
 struct DashboardSettingsView: View {
-    private enum SettingsPage: String, CaseIterable, Identifiable {
+    fileprivate enum SettingsSection: String, CaseIterable, Identifiable {
         case general = "General"
-        case audio = "Audio"
-        case externalConnections = "External Connections"
-        case integrations = "Integrations"
-        case devices = "External Devices"
-        case controlInputs = "External Control"
-        case lan = "Sync & Mirror"
-        case access = "Access"
-        case help = "Help"
-        case preview = "Preview"
+        case connections = "Connections"
+        case network = "Network"
+        case advanced = "Advanced"
 
         var id: String { rawValue }
+    }
+
+    fileprivate enum SettingsPage: String, CaseIterable, Identifiable {
+        case general = "General"
+        case audio = "Audio"
+        case planningCenter = "Planning Center"
+        case proPresenter = "ProPresenter"
+        case liveStream = "Live Stream"
+        case smartLights = "Smart Lights"
+        case devices = "External Devices"
+        case controlInputs = "MIDI & OSC Input"
+        case lan = "Sync & Mirror"
+        case access = "Permissions"
+        case preview = "Preview Features"
+        case help = "Help & Diagnostics"
+
+        var id: String { rawValue }
+
+        var section: SettingsSection {
+            switch self {
+            case .general, .audio: return .general
+            case .planningCenter, .proPresenter, .liveStream, .smartLights, .devices, .controlInputs:
+                return .connections
+            case .lan: return .network
+            case .access, .preview, .help: return .advanced
+            }
+        }
 
         var iconName: String {
             switch self {
             case .general: return "gearshape"
             case .audio: return "mic"
-            case .externalConnections: return "link.badge.plus"
-            case .integrations: return "key"
+            case .planningCenter: return "calendar"
+            case .proPresenter: return "play.rectangle.on.rectangle"
+            case .liveStream: return "antenna.radiowaves.left.and.right"
+            case .smartLights: return "lightbulb.2"
             case .devices: return "externaldrive.connected.to.line.below"
-            case .lan: return "wifi"
-            case .controlInputs: return "dot.radiowaves.left.and.right"
+            case .controlInputs: return "pianokeys"
+            case .lan: return "arrow.triangle.2.circlepath"
             case .access: return "hand.raised"
-            case .help: return "questionmark.circle"
             case .preview: return "testtube.2"
+            case .help: return "questionmark.circle"
             }
         }
 
-        var tutorialAnchorID: String? {
+        /// Extra words the sidebar search matches, so people can find a page by
+        /// the setting they're after rather than the page name.
+        var searchKeywords: [String] {
             switch self {
-            case .externalConnections: return "settings.externalConnections"
+            case .general:
+                return ["appearance", "theme", "dark", "light", "glass", "grid", "overlap", "tiles",
+                        "live mode", "canvas", "window", "autosave", "saving", "headshots",
+                        "person images", "folder", "import", "previous relay"]
+            case .audio: return ["input", "microphone", "measurement", "spl", "meter", "transcription"]
+            case .planningCenter:
+                return ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"]
+            case .proPresenter: return ["slides", "presentation", "host", "port", "profiles"]
+            case .liveStream: return ["youtube", "stream", "google", "client id", "credentials"]
+            case .smartLights: return ["hue", "govee", "lights", "scenes"]
+            case .devices:
+                return ["console", "mixer", "digico", "yamaha", "qu", "allen", "wireless", "shure",
+                        "sennheiser", "psm", "receiver", "external devices", "scan"]
+            case .controlInputs: return ["midi", "osc", "listen port", "external control", "trigger"]
+            case .lan: return ["lan", "network", "pairing", "mirror", "browser", "view-only", "link", "peers"]
+            case .access: return ["access", "privacy", "permissions"]
+            case .preview: return ["beta", "preview", "verbose", "logging", "wireless diagnostics"]
+            case .help:
+                return ["logs", "export", "bug", "report", "support", "diagnostic", "reset", "debug"]
+            }
+        }
+
+        var tutorialAnchorID: String {
+            switch self {
+            case .planningCenter: return "settings.externalConnections"
             case .devices: return "settings.externalDevices"
             case .audio: return "settings.audio"
-            default: return nil
+            default: return "settings.\(id)"
+            }
+        }
+
+        func matches(_ query: String) -> Bool {
+            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !needle.isEmpty else { return true }
+            if rawValue.lowercased().contains(needle) { return true }
+            return searchKeywords.contains { $0.contains(needle) }
+        }
+
+        /// Pages shown on this platform with the current feature flags.
+        static var visiblePages: [SettingsPage] {
+            allCases.filter { page in
+                switch page {
+                case .liveStream: return LiveStreamFeatureFlags.isEnabled
+                case .smartLights: return SmartLightFeatureFlags.isEnabled
+#if os(iOS)
+                case .access: return false
+#endif
+                default: return true
+                }
             }
         }
     }
 
     @State private var selection: SettingsPage = .general
     @State private var initialAudioTab: AudioInputsConfigView.Tab
+    @State private var searchText = ""
     @Environment(\.dismiss) private var dismiss
 #if os(iOS)
     @State private var phoneNavigationPath: [SettingsPage] = []
@@ -84,9 +155,18 @@ struct DashboardSettingsView: View {
         case .audio(let tab):
             _selection = State(initialValue: .audio)
             _initialAudioTab = State(initialValue: tab)
-        case .externalConnections:
-            _selection = State(initialValue: .externalConnections)
+        case .planningCenter:
+            _selection = State(initialValue: .planningCenter)
             _initialAudioTab = State(initialValue: .measurement)
+        }
+    }
+
+    /// Visible pages that match the search, grouped by section in sidebar order.
+    private var filteredSections: [(section: SettingsSection, pages: [SettingsPage])] {
+        let pages = SettingsPage.visiblePages.filter { $0.matches(searchText) }
+        return SettingsSection.allCases.compactMap { section in
+            let inSection = pages.filter { $0.section == section }
+            return inSection.isEmpty ? nil : (section, inSection)
         }
     }
 
@@ -97,10 +177,15 @@ struct DashboardSettingsView: View {
             GeneralDashboardSettingsPane()
         case .audio:
             AudioInputsConfigView(initialTab: initialAudioTab, presentationStyle: .embedded)
-        case .externalConnections:
-            ExternalConnectionsSettingsView()
-        case .integrations:
-            DashboardIntegrationsSettingsView()
+        case .planningCenter:
+            DashboardPCOSettingsView(showsCredentials: true)
+        case .proPresenter:
+            DashboardProPresenterSettingsView()
+        case .liveStream:
+            DashboardLiveStreamSettingsView(showsCredentials: true)
+        case .smartLights:
+            DashboardSmartLightsSettingsView()
+                .padding(24)
         case .devices:
             ExternalDevicesSettingsView()
         case .lan:
@@ -120,23 +205,51 @@ struct DashboardSettingsView: View {
     private func sidebarLabel(for page: SettingsPage) -> some View {
         HStack(spacing: 8) {
             Image(systemName: page.iconName)
+                .frame(width: 18)
             Text(page.rawValue)
+            Spacer(minLength: 4)
+            SettingsSidebarStatus(page: page)
         }
+    }
+
+    @ViewBuilder
+    private var noMatchesRow: some View {
+        Text("No settings match \u{201C}\(searchText)\u{201D}.")
+            .font(.callout)
+            .foregroundStyle(.secondary)
     }
 
     var body: some View {
 #if os(macOS)
         HStack(spacing: 0) {
             // Sidebar
-            List(selection: $selection) {
-                ForEach(SettingsPage.allCases) { page in
-                    sidebarLabel(for: page)
-                        .tag(page)
-                        .tutorialAnchor(page.tutorialAnchorID ?? "settings.\(page.id)")
+            VStack(spacing: 0) {
+                SettingsSearchField(text: $searchText)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+
+                List(selection: $selection) {
+                    if filteredSections.isEmpty {
+                        noMatchesRow
+                    }
+                    ForEach(filteredSections, id: \.section) { group in
+                        Section(group.section.rawValue) {
+                            ForEach(group.pages) { page in
+                                sidebarLabel(for: page)
+                                    .tag(page)
+                                    .tutorialAnchor(page.tutorialAnchorID)
+                            }
+                        }
+                    }
                 }
+                .listStyle(.sidebar)
             }
-            .listStyle(.sidebar)
-            .frame(minWidth: 200, idealWidth: 220, maxWidth: 260)
+            .frame(minWidth: 210, idealWidth: 230, maxWidth: 270)
+            .onSubmit(of: .text) {
+                // Return in the search field opens the first match.
+                if let first = filteredSections.first?.pages.first { selection = first }
+            }
 
             Divider()
 
@@ -158,31 +271,35 @@ struct DashboardSettingsView: View {
             }
                 .frame(minWidth: 520, minHeight: 520)
         }
-        .frame(minWidth: 820, minHeight: 560)
+        .frame(minWidth: 840, minHeight: 560)
 #else
         if isIPad {
             // iPad: two-column layout
             NavigationSplitView {
                 List {
-                    ForEach(SettingsPage.allCases.filter { $0 != .access }) { page in
-                        Button { selection = page } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: page.iconName)
-                                Text(page.rawValue)
-                                Spacer()
+                    if filteredSections.isEmpty {
+                        noMatchesRow
+                    }
+                    ForEach(filteredSections, id: \.section) { group in
+                        Section(group.section.rawValue) {
+                            ForEach(group.pages) { page in
+                                Button { selection = page } label: {
+                                    sidebarLabel(for: page)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .listRowBackground(
+                                    selection == page
+                                        ? RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.15))
+                                        : nil
+                                )
+                                .tutorialAnchor(page.tutorialAnchorID)
                             }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .listRowBackground(
-                            selection == page
-                                ? RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.15))
-                                : nil
-                        )
-                        .tutorialAnchor(page.tutorialAnchorID ?? "settings.\(page.id)")
                     }
                 }
                 .listStyle(.sidebar)
+                .searchable(text: $searchText, placement: .sidebar, prompt: "Search")
                 .navigationTitle("Settings")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -199,13 +316,21 @@ struct DashboardSettingsView: View {
             // iPhone: NavigationStack
             NavigationStack(path: $phoneNavigationPath) {
                 List {
-                    ForEach(SettingsPage.allCases.filter { $0 != .access }) { page in
-                        NavigationLink(value: page) {
-                            sidebarLabel(for: page)
+                    if filteredSections.isEmpty {
+                        noMatchesRow
+                    }
+                    ForEach(filteredSections, id: \.section) { group in
+                        Section(group.section.rawValue) {
+                            ForEach(group.pages) { page in
+                                NavigationLink(value: page) {
+                                    sidebarLabel(for: page)
+                                }
+                                .tutorialAnchor(page.tutorialAnchorID)
+                            }
                         }
-                        .tutorialAnchor(page.tutorialAnchorID ?? "settings.\(page.id)")
                     }
                 }
+                .searchable(text: $searchText, prompt: "Search")
                 .navigationTitle("Settings")
                 .navigationDestination(for: SettingsPage.self) { page in
                     detail(for: page)
@@ -225,220 +350,96 @@ struct DashboardSettingsView: View {
 }
 
 #if os(macOS)
-#endif
-
-/// Combined settings page for external integrations (PCO, ProPresenter, NDI).
-struct ExternalConnectionsSettingsView: View {
-    enum ConnectionPage: String, CaseIterable, Identifiable {
-        case pco = "Planning Center"
-        case propresenter = "ProPresenter"
-        case liveStream = "Live Stream"
-        case smartLights = "Smart Lights"
-
-        var id: String { rawValue }
-
-        var iconName: String {
-            switch self {
-            case .pco: return "link"
-            case .liveStream: return "dot.radiowaves.left.and.right"
-            case .propresenter: return "play.rectangle.on.rectangle"
-            case .smartLights: return "lightbulb.2"
-            }
-        }
-    }
-
-    @State private var selection: ConnectionPage = .pco
-#if os(iOS)
-    private var isIPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
-#endif
-
-    private var visiblePages: [ConnectionPage] {
-        ConnectionPage.allCases.filter { page in
-            if page == .liveStream {
-                return LiveStreamFeatureFlags.isEnabled
-            }
-            if page == .smartLights {
-                return SmartLightFeatureFlags.isEnabled
-            }
-            return true
-        }
-    }
+/// Search field at the top of the macOS settings sidebar.
+private struct SettingsSearchField: View {
+    @Binding var text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("External Connections")
-                .font(.title2.bold())
-
-            Text("Configure integrations for Planning Center, live streaming, and ProPresenter.")
-                .font(.footnote)
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-
-#if os(macOS)
-            ConnectionSegmentedControl(
-                selection: $selection,
-                visiblePages: visiblePages
-            )
-            .padding(.bottom, 4)
-
-            Group {
-                switch selection {
-                case .pco:
-                    DashboardPCOSettingsView()
-                case .liveStream:
-                    DashboardLiveStreamSettingsView()
-                case .propresenter:
-                    DashboardProPresenterSettingsView()
-                case .smartLights:
-                    DashboardSmartLightsSettingsView()
+            TextField("Search", text: $text)
+                .textFieldStyle(.plain)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-#else
-            if isIPad {
-                Picker("Connection", selection: $selection) {
-                    ForEach(visiblePages) { page in
-                        Text(page.rawValue)
-                            .tag(page)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .padding(.bottom, 4)
-
-                Group {
-                    switch selection {
-                    case .pco:
-                        DashboardPCOSettingsView()
-                    case .liveStream:
-                        DashboardLiveStreamSettingsView()
-                    case .propresenter:
-                        DashboardProPresenterSettingsView()
-                    case .smartLights:
-                        DashboardSmartLightsSettingsView()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                // iPhone: show each integration as a navigation list.
-                List {
-                    ForEach(visiblePages) { page in
-                        NavigationLink(value: page) {
-                            HStack(spacing: 8) {
-                                Label(page.rawValue, systemImage: page.iconName)
-                            }
-                        }
-                    }
-                }
-                .listStyle(.insetGrouped)
-                .navigationDestination(for: ConnectionPage.self) { page in
-                    Group {
-                        switch page {
-                        case .pco:
-                            DashboardPCOSettingsView()
-                        case .liveStream:
-                            DashboardLiveStreamSettingsView()
-                        case .propresenter:
-                            DashboardProPresenterSettingsView()
-                        case .smartLights:
-                            DashboardSmartLightsSettingsView()
-                        }
-                    }
-                    .navigationTitle(page.rawValue)
-                    .navigationBarTitleDisplayMode(.inline)
-                }
-            }
-#endif
         }
-        .padding(24)
-    }
-
-#if os(macOS)
-    private struct ConnectionSegmentedControl: View {
-        @Binding var selection: ConnectionPage
-        let visiblePages: [ConnectionPage]
-
-        var body: some View {
-            HStack(spacing: 0) {
-                ForEach(Array(visiblePages.enumerated()), id: \.element) { index, page in
-                    if index > 0 {
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.12))
-                            .frame(width: 1)
-                    }
-                    segment(page)
-                }
-            }
-            .frame(height: 30)
-            .background(Color.primary.opacity(0.06), in: Capsule())
-        }
-
-        private func segment(_ page: ConnectionPage) -> some View {
-            let isSelected = selection == page
-            let firstPage = visiblePages.first
-            let lastPage = visiblePages.last
-            return Button {
-                selection = page
-            } label: {
-                HStack(spacing: 6) {
-                    Text(page.rawValue)
-                        .font(.subheadline.weight(.semibold))
-                }
-                .foregroundStyle(isSelected ? .white : .secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(
-                    AsymmetricRoundedRect(
-                        topLeft: page == firstPage ? 14 : 0,
-                        topRight: page == lastPage ? 14 : 0,
-                        bottomLeft: page == firstPage ? 14 : 0,
-                        bottomRight: page == lastPage ? 14 : 0
-                    )
-                    .fill(isSelected ? Color.blue : Color.clear)
-                )
-                .padding(2)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .animation(.easeInOut(duration: 0.2), value: selection)
-        }
-    }
-#endif
-}
-
-#if os(macOS)
-private struct AsymmetricRoundedRect: Shape {
-    let topLeft: CGFloat
-    let topRight: CGFloat
-    let bottomLeft: CGFloat
-    let bottomRight: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let tl = min(min(topLeft, rect.width / 2), rect.height / 2)
-        let tr = min(min(topRight, rect.width / 2), rect.height / 2)
-        let bl = min(min(bottomLeft, rect.width / 2), rect.height / 2)
-        let br = min(min(bottomRight, rect.width / 2), rect.height / 2)
-
-        path.move(to: CGPoint(x: rect.minX + tl, y: rect.minY))
-        path.addLine(to: CGPoint(x: rect.maxX - tr, y: rect.minY))
-        path.addArc(center: CGPoint(x: rect.maxX - tr, y: rect.minY + tr), radius: tr, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - br))
-        path.addArc(center: CGPoint(x: rect.maxX - br, y: rect.maxY - br), radius: br, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
-        path.addLine(to: CGPoint(x: rect.minX + bl, y: rect.maxY))
-        path.addArc(center: CGPoint(x: rect.minX + bl, y: rect.maxY - bl), radius: bl, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + tl))
-        path.addArc(center: CGPoint(x: rect.minX + tl, y: rect.minY + tl), radius: tl, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        return path
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 #endif
+
+/// Trailing status for a sidebar row: a dot for connections with a known state,
+/// or a device count. Reads only stored state, never probes the network.
+private struct SettingsSidebarStatus: View {
+    let page: DashboardSettingsView.SettingsPage
+
+    @AppStorage("dashboard_pco_connected") private var pcoConnected = false
+    @AppStorage("dashboard_youtube_connected") private var youTubeConnected = false
+    @AppStorage("propresenter_host") private var proPresenterHost = ""
+    @AppStorage("lan_sharing_enabled") private var lanSharingEnabled = true
+    @ObservedObject private var devicesStore = ExternalDevicesStore.shared
+
+    var body: some View {
+        switch page {
+        case .planningCenter:
+            dot(isOn: pcoConnected, on: "Signed in", off: "Not signed in")
+        case .liveStream:
+            dot(isOn: youTubeConnected, on: "Signed in", off: "Not signed in")
+        case .proPresenter:
+            dot(isOn: !proPresenterHost.trimmingCharacters(in: .whitespaces).isEmpty,
+                on: "Host set", off: "Not set up")
+        case .lan:
+            dot(isOn: lanSharingEnabled, on: "LAN sharing on", off: "LAN sharing off")
+        case .devices:
+            let count = devicesStore.devices.count
+            if count > 0 {
+                Text("\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+                    .help(count == 1 ? "1 device" : "\(count) devices")
+                    .accessibilityLabel(count == 1 ? "1 device" : "\(count) devices")
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private func dot(isOn: Bool, on: String, off: String) -> some View {
+        Circle()
+            .fill(isOn ? Color.green : Color.secondary.opacity(0.35))
+            .frame(width: 7, height: 7)
+            .help(isOn ? on : off)
+            .accessibilityLabel(isOn ? on : off)
+    }
+}
 
 struct DashboardHelpSettingsView: View {
     @State private var showCopiedToast = false
     @State private var showingReport = false
     @StateObject private var diagnostics = RelayDiagnosticsStore.shared
+#if DEBUG
+    @State private var isShowingFactoryResetConfirmation = false
+#if os(iOS)
+    @State private var isShowingFactoryResetCompleteIOS = false
+#endif
+#endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Help")
+            Text("Help & Diagnostics")
                 .font(.title2.bold())
 
             Text("Export logs for support and debugging. This includes connection details, LAN activity, and OSC events.")
@@ -494,15 +495,61 @@ struct DashboardHelpSettingsView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+#if DEBUG
+            debugSection
+                .padding(.top, 8)
+#endif
 
             Spacer(minLength: 0)
         }
-        .padding(12)
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheet(isPresented: $showingReport) {
             RelayBugReportSheet()
         }
     }
+
+#if DEBUG
+    /// Debug-build-only tools, kept apart from everyday settings.
+    private var debugSection: some View {
+        GroupBox("Debug") {
+            VStack(alignment: .leading, spacing: 8) {
+                Button("Reset Auto-Save Announcement") {
+                    UserDefaults.standard.removeObject(forKey: "autosave_announcement_shown_v1")
+                }
+                .buttonStyle(.bordered)
+
+                Divider()
+                    .padding(.vertical, 4)
+
+                Button("Factory Reset…") {
+                    isShowingFactoryResetConfirmation = true
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .alert("Factory Reset?", isPresented: $isShowingFactoryResetConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reset", role: .destructive) {
+                DebugFactoryReset.perform()
+#if os(iOS)
+                isShowingFactoryResetCompleteIOS = true
+#endif
+            }
+        } message: {
+            Text("Wipes all local app configuration — devices, audio inputs, connections, onboarding state, window/UI prefs, cached feeds — back to a fresh install. Your Pro license (Keychain-based) is not affected.\n\nOn macOS the app relaunches automatically.")
+        }
+#if os(iOS)
+        .alert("Reset Complete", isPresented: $isShowingFactoryResetCompleteIOS) {
+            Button("OK") {}
+        } message: {
+            Text("Force-quit and reopen Relay to finish applying the reset.")
+        }
+#endif
+    }
+#endif
 
     private func buildDiagnosticSummary() -> String {
         diagnostics.diagnosticSummary()
@@ -598,7 +645,7 @@ struct DashboardPreviewSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Preview")
+                Text("Preview Features")
                     .font(.title2.bold())
 
                 GroupBox("Preview features") {
@@ -617,7 +664,7 @@ struct DashboardPreviewSettingsView: View {
                     wirelessLoggingSection
                 }
             }
-            .padding(12)
+            .padding(24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -684,7 +731,7 @@ struct DashboardPreviewSettingsView: View {
 
 }
 
-/// Placeholder for general dashboard settings.
+/// Global appearance, layout, Live Mode, saving, and headshot settings.
 struct GeneralDashboardSettingsPane: View {
     @AppStorage("dashboard_personImageFolder") private var personImageFolder: String = ""
     @State private var previousImport: (entries: [String: Any], summary: PreviousRelayImporter.Summary)?
@@ -695,12 +742,6 @@ struct GeneralDashboardSettingsPane: View {
     @AppStorage("dashboard_file_autosave_enabled") private var fileAutosaveEnabled: Bool = false
     @AppStorage("dashboard_live_mode_canvas_behavior") private var liveModeCanvasBehaviorRaw: String = LiveModeCanvasBehavior.fitToScreen.rawValue
     @AppStorage("dashboard_live_mode_window_behavior") private var liveModeWindowBehaviorRaw: String = LiveModeWindowBehavior.keepCurrentSize.rawValue
-#if DEBUG
-    @State private var isShowingFactoryResetConfirmation: Bool = false
-#if os(iOS)
-    @State private var isShowingFactoryResetCompleteIOS: Bool = false
-#endif
-#endif
 
     /// Global setting controlling whether tiles are allowed to overlap
     /// in Z-space on the dashboard.
@@ -1000,43 +1041,6 @@ struct GeneralDashboardSettingsPane: View {
                 }
 #endif
 
-#if DEBUG
-                GroupBox("Debug") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Button("Reset Auto-Save Announcement") {
-                            UserDefaults.standard.removeObject(forKey: "autosave_announcement_shown_v1")
-                        }
-                        .buttonStyle(.bordered)
-
-                        Divider()
-                            .padding(.vertical, 4)
-
-                        Button("Factory Reset…") {
-                            isShowingFactoryResetConfirmation = true
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.red)
-                    }
-                }
-                .alert("Factory Reset?", isPresented: $isShowingFactoryResetConfirmation) {
-                    Button("Cancel", role: .cancel) {}
-                    Button("Reset", role: .destructive) {
-                        DebugFactoryReset.perform()
-#if os(iOS)
-                        isShowingFactoryResetCompleteIOS = true
-#endif
-                    }
-                } message: {
-                    Text("Wipes all local app configuration — devices, audio inputs, connections, onboarding state, window/UI prefs, cached feeds — back to a fresh install. Your Pro license (Keychain-based) is not affected.\n\nOn macOS the app relaunches automatically.")
-                }
-#if os(iOS)
-                .alert("Reset Complete", isPresented: $isShowingFactoryResetCompleteIOS) {
-                    Button("OK") {}
-                } message: {
-                    Text("Force-quit and reopen Relay to finish applying the reset.")
-                }
-#endif
-#endif
 
                 Color.clear
                     .frame(height: 1)

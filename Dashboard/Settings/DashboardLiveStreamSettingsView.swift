@@ -4,6 +4,10 @@ struct DashboardLiveStreamSettingsView: View {
     @AppStorage("dashboard_youtube_connected") private var isConnected: Bool = false
     @AppStorage("dashboard_youtube_account_name") private var accountName: String = ""
 
+    /// Settings shows the app-registration fields under the sign-in controls;
+    /// onboarding leaves them out.
+    var showsCredentials = false
+
     @State private var isBusy = false
     @State private var errorMessage: String?
     @State private var isShowingHelp = false
@@ -15,7 +19,7 @@ struct DashboardLiveStreamSettingsView: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 20) {
                     HStack(spacing: 8) {
-                        Text("Live Stream Settings")
+                        Text("Live Stream")
                             .font(.title2.bold())
                         Button {
                             isShowingHelp = true
@@ -45,7 +49,7 @@ struct DashboardLiveStreamSettingsView: View {
                     }
 
                     if !LiveStreamFeatureFlags.isEnabled {
-                        Text("Live stream integrations are a Preview feature. Turn on Preview features in Settings > Preview, then restart Relay.")
+                        Text("Live stream integrations are a Preview feature. Turn on Preview features in Settings > Preview Features, then restart Relay.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -108,6 +112,10 @@ struct DashboardLiveStreamSettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    if showsCredentials {
+                        ServiceCredentialsSection(service: .youTube)
+                    }
                 }
                 .padding(.bottom, 72)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -156,7 +164,7 @@ struct DashboardLiveStreamSettingsView: View {
             maxWidth: 640,
             minHeight: 220,
             idealHeight: 280,
-            maxHeight: 360
+            maxHeight: showsCredentials ? .infinity : 360
         )
 #else
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

@@ -19,7 +19,7 @@ Release notes live with each release on the project's [GitHub releases page](htt
 
 ## Preview features after an update
 
-Updating doesn't change your **Enable preview features** setting. If a Preview feature stops appearing after an update, check `Relay > Settings` → **Preview** and restart Relay. See [Preview features](preview-features.md).
+Updating doesn't change your **Enable preview features** setting. If a Preview feature stops appearing after an update, check `Relay > Settings` → **Preview Features** and restart Relay. See [Preview features](preview-features.md).
 
 ## Troubleshooting
 

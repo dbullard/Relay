@@ -4,7 +4,7 @@ Connect Relay to your production environment through OSC, MIDI, LAN sharing, aud
 
 Relay supports a range of protocols and network features that let your dashboard communicate with the rest of your production environment.
 
-The incoming MIDI and OSC setup experience is centered under `Relay > Settings` → **External Control**, where you can monitor messages live while building automations.
+The incoming MIDI and OSC setup experience is centered under `Relay > Settings` → **MIDI & OSC Input**, where you can monitor messages live while building automations.
 
 ## What is in this section
 

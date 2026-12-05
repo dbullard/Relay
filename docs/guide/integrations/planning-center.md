@@ -6,14 +6,13 @@ Relay can use Planning Center for service and plan selection, rundown display, d
 
 ## Before you connect
 
-The official Relay release you download from GitHub already includes Planning Center sign-in, so you can connect right away. If you build Relay from source, or **Connect** says "not configured", register your own free Public app in the Planning Center developer portal, set the callback URL to `app.relay.pco://oauth/callback`, and enter its Client ID in `Relay > Settings` → **Integrations**. Step-by-step instructions are in [Integrations that need your own credentials](../../INTEGRATIONS.md).
+The official Relay release you download from GitHub already includes Planning Center sign-in, so you can connect right away. If you build Relay from source, or **Connect** says "not configured", register your own free Public app in the Planning Center developer portal, set the callback URL to `app.relay.pco://oauth/callback`, and enter its Client ID under **App Registration** in `Relay > Settings` → **Planning Center**. Step-by-step instructions are in [Integrations that need your own credentials](../../INTEGRATIONS.md).
 
 ## Connect your account
 
 1. Open `Relay > Settings`.
-2. Select **External Connections**.
-3. Select `Planning Center`.
-4. Click `Connect to Planning Center`.
+2. Select **Planning Center** in the sidebar, under Connections.
+3. Click `Connect to Planning Center`.
 5. Finish sign-in and approval in your browser.
 6. Return to Relay and confirm the connection is active.
 

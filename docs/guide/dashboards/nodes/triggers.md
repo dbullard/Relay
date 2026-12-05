@@ -8,14 +8,14 @@ Trigger nodes are the starting points of your automation graphs. When a trigger 
 
 Fires when an OSC message arrives on Relay's OSC listener.
 
-- **Setup:** Set the address pattern to match. Under `Relay > Settings` → **External Control** → **OSC**, the OSC listener must be turned on.
+- **Setup:** Set the address pattern to match. Under `Relay > Settings` → **MIDI & OSC Input** → **OSC**, the OSC listener must be turned on.
 - **Features:** Drives automation directly from show control systems, consoles, or any app that can send OSC.
 
 ## MIDI Receive
 
 Fires when a MIDI message arrives on a selected MIDI input.
 
-- **Setup:** Choose the MIDI source and the message type to watch for. Under `Relay > Settings` → **External Control** → **MIDI**, MIDI Input must be turned on.
+- **Setup:** Choose the MIDI source and the message type to watch for. Under `Relay > Settings` → **MIDI & OSC Input** → **MIDI**, MIDI Input must be turned on.
 - **Features:** Works with Note On/Off, Program Change, Control Change, and SysEx messages, so you can trigger from a MIDI controller, DAW, or lighting console.
 
 ## Time
@@ -78,4 +78,4 @@ Fires on application-level events.
 
 Fires when the current slide, presentation, message, or timer changes in ProPresenter.
 
-- **Setup:** Turn on Preview features (`Relay > Settings` → **Preview**, then restart Relay) and connect ProPresenter under [ProPresenter](../../integrations/propresenter.md).
+- **Setup:** Turn on Preview features (`Relay > Settings` → **Preview Features**, then restart Relay) and connect ProPresenter under [ProPresenter](../../integrations/propresenter.md).

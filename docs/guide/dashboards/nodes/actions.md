@@ -63,7 +63,7 @@ Send control commands to a connected wireless receiver.
 
 Control your environment's lighting.
 
-- **Setup:** Turn on Preview features (`Relay > Settings` → **Preview**, then restart Relay), and connect to a supported smart light bridge on your network.
+- **Setup:** Turn on Preview features (`Relay > Settings` → **Preview Features**, then restart Relay), and connect to a supported smart light bridge on your network.
 - **Features:** Set colors, adjust brightness, or recall scenes on Philips Hue or Govee devices as part of any automation flow. See [Smart lights](../../integrations/lighting.md) for the full guide.
 
 ## Vista `Preview`

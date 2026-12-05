@@ -20,7 +20,7 @@ import CryptoKit
 #endif
 
 enum LiveStreamFeatureFlags {
-    /// YouTube Live is a Preview feature (Settings > Preview).
+    /// YouTube Live is a Preview feature (Settings > Preview Features).
     static var isEnabled: Bool {
         RelayBuildConfig.isPreviewEnabled
     }

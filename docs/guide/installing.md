@@ -21,7 +21,7 @@ Relay is a free macOS app. You don't need an account, license key, or subscripti
 
 ## Connect your services
 
-- **Planning Center.** Official releases include Planning Center sign-in. Open `Relay > Settings` → **External Connections** → **Planning Center**, choose **Connect…**, and sign in. If you build Relay from source, or the button says "not configured", register your own app and enter its ID in **Settings → Integrations**. See [Integrations that need your own credentials](../INTEGRATIONS.md).
+- **Planning Center.** Official releases include Planning Center sign-in. Open `Relay > Settings` → **Planning Center**, choose **Connect…**, and sign in. If you build Relay from source, or the button says "not configured", register your own app and enter its ID under **App Registration** on the same page. See [Integrations that need your own credentials](../INTEGRATIONS.md).
 - **Hardware.** Consoles, wireless systems, ProPresenter, MIDI, and OSC need no keys. Add them under `Relay > Settings` → **External Devices** or let the wizard find them.
 - **YouTube Live Stream Monitor.** A [Preview feature](app/preview-features.md) that needs your own Google OAuth client.
 - **NDI.** Needs the separately installed NDI runtime. See [NDI](integrations/ndi.md).

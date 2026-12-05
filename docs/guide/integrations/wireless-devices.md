@@ -56,7 +56,7 @@ Relay monitors Sennheiser Spectera systems:
 
 ## Availability notes
 
-- Shure `ANX4`, `ADTD`, and `ADTQ` models appear only when Preview features are on (`Relay > Settings` → **Preview**) .
+- Shure `ANX4`, `ADTD`, and `ADTQ` models appear only when Preview features are on (`Relay > Settings` → **Preview Features**) .
 - The `Shure Overview` module needs Preview.
 - Verbose wireless diagnostics logging controls appear on the **Preview** settings page when Preview is on, and take effect after you restart Relay.
 

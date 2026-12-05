@@ -485,7 +485,7 @@
 				Migration/PreviousRelayImporter.swift,
 				Migration/PreviousRelayImportSheet.swift,
 				Diagnostics/GitHubIssueReport.swift,
-				Settings/DashboardIntegrationsSettingsView.swift,
+				Settings/ServiceCredentialsSection.swift,
 				Settings/LiveModeBehavior.swift,
 				"Helpers/UI Helpers/TileEditorCopy.swift",
 				"Helpers/UI Helpers/RectArrangement.swift",

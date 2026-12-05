@@ -14,6 +14,10 @@ struct DashboardPCOSettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    /// Settings shows the app-registration fields under the sign-in controls;
+    /// onboarding leaves them out.
+    var showsCredentials = false
+
     @State private var isBusy = false
     @State private var errorMessage: String?
     @State private var isShowingHelp: Bool = false
@@ -24,7 +28,7 @@ struct DashboardPCOSettingsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     // Title
                     HStack(spacing: 8) {
-                        Text("Planning Center Settings")
+                        Text("Planning Center")
                             .font(.title2.bold())
                         Button {
                             isShowingHelp = true
@@ -120,6 +124,10 @@ struct DashboardPCOSettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
 
 
+
+                    if showsCredentials {
+                        ServiceCredentialsSection(service: .planningCenter)
+                    }
                 }
                 .padding(.bottom, 72)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -168,7 +176,7 @@ struct DashboardPCOSettingsView: View {
             maxWidth: 640,
             minHeight: 220,
             idealHeight: 260,
-            maxHeight: 320
+            maxHeight: showsCredentials ? .infinity : 320
         )
 #else
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

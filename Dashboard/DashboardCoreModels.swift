@@ -1588,7 +1588,7 @@ extension DashboardModuleKind {
     var unavailableInCurrentBuildMessage: String {
         switch self {
         case .shureOverview:
-            return "Shure Overview is a Preview feature. Turn on Settings > Preview and restart Relay to use it."
+            return "Shure Overview is a Preview feature. Turn on Settings > Preview Features and restart Relay to use it."
         default:
             return "This module isn't available in this build."
         }

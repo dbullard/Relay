@@ -43,7 +43,7 @@ Check:
 
 ### A feature is missing
 
-Some newer features appear only when Preview is on. Check `Relay > Settings` → **Preview**, then restart Relay. See [Preview features](preview-features.md).
+Some newer features appear only when Preview is on. Check `Relay > Settings` → **Preview Features**, then restart Relay. See [Preview features](preview-features.md).
 
 ## Export logs
 

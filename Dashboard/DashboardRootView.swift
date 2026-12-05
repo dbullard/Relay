@@ -5837,7 +5837,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             .onReceive(NotificationCenter.default.publisher(for: .openSettingsRequested)) { note in
                 if note.userInfo?[DashboardSettingsInitialSelection.notificationPageKey] as? String
                     == DashboardSettingsInitialSelection.planningCenterPageValue {
-                    settingsInitialSelection = .externalConnections
+                    settingsInitialSelection = .planningCenter
                 }
                 showingSettings = true
             }

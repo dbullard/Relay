@@ -125,7 +125,7 @@ struct YouTubeStreamMonitorModuleView: View {
             placeholder(
                 systemImage: "testtube.2",
                 title: "Live Stream Is Limited",
-                message: "YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings > Preview, then restart Relay."
+                message: "YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings > Preview Features, then restart Relay."
             )
         } else if let message = missingConfigurationMessage {
             placeholder(
@@ -354,7 +354,7 @@ struct YouTubeStreamMonitorSettingsView: View {
                 .foregroundStyle(.secondary)
 
             if !LiveStreamFeatureFlags.isEnabled {
-                Text("YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings > Preview, then restart Relay.")
+                Text("YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings > Preview Features, then restart Relay.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -409,7 +409,7 @@ struct YouTubeStreamMonitorSettingsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if !isConnected {
-                    Text("Connect YouTube in Settings > External Connections > Live Stream, then return here to choose a broadcast.")
+                    Text("Connect YouTube in Settings > Live Stream, then return here to choose a broadcast.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
