@@ -1483,6 +1483,7 @@ struct TriggerGraphNodeView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Remove Rule")
                     }
 
                     GraphPicker("Match", selection: Binding(

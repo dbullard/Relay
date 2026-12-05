@@ -637,6 +637,7 @@ struct ConsoleGraphNodeView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -733,6 +734,7 @@ struct ConsoleGraphNodeView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
                 }
 
                 // Name format
@@ -772,6 +774,7 @@ struct ConsoleGraphNodeView: View {
                             .imageScale(.small)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Add Position")
                     .popover(isPresented: $showAddPositionPopover, arrowEdge: .trailing) {
                         addPositionPopoverContent
                     }
@@ -808,6 +811,7 @@ struct ConsoleGraphNodeView: View {
                                     .imageScale(.small)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Remove Rule")
                         }
                     }
                 }
@@ -849,6 +853,7 @@ struct ConsoleGraphNodeView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Close")
             }
 
             GraphTextField("Search positions…", text: $positionSearchText)
@@ -1903,6 +1908,7 @@ struct ConsoleGraphNodeView: View {
                         .imageScale(.small)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Remove Action")
                 .foregroundStyle(.red)
             }
 
@@ -2290,6 +2296,7 @@ struct ConsoleGraphNodeView: View {
                         .imageScale(.small)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Remove Action")
             }
 
             let isRaw = actionBinding.wrappedValue.useManualParameter
@@ -2400,6 +2407,7 @@ struct ConsoleGraphNodeView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Raw Message Info")
                         .popover(isPresented: $showRawInfo, arrowEdge: .bottom) {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Raw (Advanced)")

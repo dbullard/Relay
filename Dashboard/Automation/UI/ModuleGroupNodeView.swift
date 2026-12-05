@@ -824,6 +824,7 @@ struct ModuleGroupNodeView: View {
                                         .opacity(0.85)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Remove")
                             }
                         }
                     }
@@ -862,6 +863,7 @@ struct ModuleGroupNodeView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Remove Rule")
                     }
 
                     GraphPicker("Match", selection: Binding(

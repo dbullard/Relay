@@ -3510,6 +3510,7 @@ private func peopleNameFormatSettingsPopover(
                     .opacity(0.8)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Close")
         }
 
         VStack(alignment: .leading, spacing: 6) {
@@ -6962,6 +6963,7 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear Search")
                 }
             }
             .padding(.horizontal, 12)
@@ -7034,6 +7036,7 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss")
                         }
 
                         Text(help.message)
