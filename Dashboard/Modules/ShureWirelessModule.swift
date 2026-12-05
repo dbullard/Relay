@@ -8804,7 +8804,7 @@ struct ShureWirelessModuleView: View {
                     }
                     Spacer()
                     Text(demoFrequencyLabel)
-                        .font(captionFont)
+                        .font(captionFont.monospacedDigit())
                         .foregroundStyle(resolvedPrimaryColor)
                 }
             }
@@ -8821,7 +8821,7 @@ struct ShureWirelessModuleView: View {
                     }
                     Spacer()
                     Text("\(max(0, min(100, demoBatteryPercent)))%")
-                        .font(captionFont)
+                        .font(captionFont.monospacedDigit())
                         .foregroundStyle(resolvedPrimaryColor)
                 }
             }
@@ -9134,7 +9134,7 @@ struct ShureWirelessModuleView: View {
                                 }
                                 Spacer()
                                 Text(batteryLabel ?? "—")
-                                    .font(captionFont)
+                                    .font(captionFont.monospacedDigit())
                                     .foregroundStyle(resolvedPrimaryColor)
                             }
                         }

@@ -273,7 +273,7 @@ struct ShureChannelDetailView: View {
                 .foregroundStyle(Self.secondary)
                 .frame(width: 84, alignment: .leading)
             Text(value)
-                .font(.callout)
+                .font(.callout.monospacedDigit())
                 .foregroundStyle(tint ?? .primary)
             Spacer(minLength: 0)
         }
