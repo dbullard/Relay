@@ -1556,6 +1556,20 @@ enum DashboardModuleKind: Codable, Equatable {
 }
 
 extension DashboardModuleKind {
+    /// Original → copied ids inside a kind and its `duplicatedForCanvasCopy()` copy: a Button
+    /// module's model id (its trigger node's id), button ids (its output ports) and action ids.
+    func idsCarried(to copy: DashboardModuleKind) -> [UUID: UUID] {
+        guard case .button(let original) = self, case .button(let copied) = copy else { return [:] }
+        var ids: [UUID: UUID] = [original.id: copied.id]
+        for (button, copiedButton) in zip(original.buttons, copied.buttons) {
+            ids[button.id] = copiedButton.id
+            for (action, copiedAction) in zip(button.actions, copiedButton.actions) {
+                ids[action.id] = copiedAction.id
+            }
+        }
+        return ids
+    }
+
     func duplicatedForCanvasCopy() -> DashboardModuleKind {
         switch self {
         case .button(var model):

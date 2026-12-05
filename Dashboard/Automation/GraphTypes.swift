@@ -282,6 +282,71 @@ enum ModuleGraphNodeCatalog {
 }
 
 extension DashboardGraph {
+    /// This graph for a duplicated tab: every node gets a new id, and every link, layout,
+    /// hidden flag and per-node setting moves with it.
+    ///
+    /// - `tileIdMap`: original tile id → copied tile id.
+    /// - `moduleIdMap`: original → copied ids from inside the copied modules (module ids, and a
+    ///   Button module's model and button ids, which name its trigger node and output ports).
+    ///
+    /// Graph-only nodes get fresh ids, except Button trigger nodes, whose id is their Button
+    /// module's. Canvas-backed nodes take the ids the new tab derives for them.
+    func duplicatedForTab(
+        oldTabId: UUID,
+        newTabId: UUID,
+        tileIdMap: [UUID: UUID],
+        moduleIdMap: [UUID: UUID]
+    ) -> DashboardGraph {
+        var idMap = tileIdMap.merging(moduleIdMap) { tileId, _ in tileId }
+        idMap[id] = UUID()
+        for instance in moduleGroupNodeInstances where idMap[instance.id] == nil {
+            idMap[instance.id] = UUID()
+        }
+        let canvasKeys = ModuleGraphNodeCatalog.automatedNodeKeys
+            .union(ModuleGraphNodeCatalog.keptForPlannedAutomationNodeKeys)
+        for key in canvasKeys {
+            idMap[ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: oldTabId, groupKey: key)] =
+                ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: newTabId, groupKey: key)
+        }
+        return replacingIds(idMap)
+    }
+
+    /// Replaces each id in `idMap` wherever the saved graph holds it: dictionary keys, link
+    /// ends, port ids (`node:<id>`, `condition:<id>:true`, …), layouts and ids stored inside
+    /// node settings. Working on the saved form means a new `…ByNodeId` property is covered
+    /// without being listed here; `NodeFlowFixesTests` checks every stored property is saved.
+    func replacingIds(_ idMap: [UUID: UUID]) -> DashboardGraph {
+        guard !idMap.isEmpty,
+              let data = try? JSONEncoder().encode(self),
+              let text = String(data: data, encoding: .utf8) else { return self }
+        let replacements = Dictionary(
+            idMap.map { ($0.key.uuidString, $0.value.uuidString) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let source = text as NSString
+        var output = ""
+        var copiedUpTo = 0
+        for match in Self.uuidPattern.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            guard let replacement = replacements[source.substring(with: match.range).uppercased()] else { continue }
+            output += source.substring(with: NSRange(location: copiedUpTo, length: match.range.location - copiedUpTo))
+            output += replacement
+            copiedUpTo = match.range.location + match.range.length
+        }
+        output += source.substring(from: copiedUpTo)
+        do {
+            return try JSONDecoder().decode(DashboardGraph.self, from: Data(output.utf8))
+        } catch {
+            assertionFailure("Remapped graph failed to decode: \(error)")
+            return self
+        }
+    }
+
+    private static let uuidPattern = try! NSRegularExpression(
+        pattern: "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+    )
+}
+
+extension DashboardGraph {
     /// Drops what a saved graph still holds for retired canvas-backed nodes (see
     /// `ModuleGraphNodeCatalog.retiredCanvasNodeKeys`): layouts, hidden flags, links that
     /// start or end at them, and any stray graph-only instance with a retired key. Links
@@ -2326,6 +2391,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case id
         case tileLayouts
         case hiddenNodeIds
+        case peopleSourceByNodeId
         case enabledModuleGroupKeys
         case moduleGroupNodeInstances
         case peopleTeamFiltersByNodeId
@@ -2382,6 +2448,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         self.tileLayouts = try c.decodeIfPresent([UUID: TileGraphLayout].self, forKey: .tileLayouts) ?? [:]
         self.hiddenNodeIds = try c.decodeIfPresent([UUID].self, forKey: .hiddenNodeIds) ?? []
+        self.peopleSourceByNodeId = try c.decodeIfPresent([String: String].self, forKey: .peopleSourceByNodeId) ?? [:]
         self.enabledModuleGroupKeys = try c.decodeIfPresent([String].self, forKey: .enabledModuleGroupKeys) ?? []
         self.moduleGroupNodeInstances = try c.decodeIfPresent([ModuleGroupNodeInstance].self, forKey: .moduleGroupNodeInstances) ?? []
         self.peopleTeamFiltersByNodeId = try c.decodeIfPresent([String: [String]].self, forKey: .peopleTeamFiltersByNodeId) ?? [:]
@@ -2438,6 +2505,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(id, forKey: .id)
         try c.encode(tileLayouts, forKey: .tileLayouts)
         try c.encode(hiddenNodeIds, forKey: .hiddenNodeIds)
+        try c.encode(peopleSourceByNodeId, forKey: .peopleSourceByNodeId)
         try c.encode(enabledModuleGroupKeys, forKey: .enabledModuleGroupKeys)
         try c.encode(moduleGroupNodeInstances, forKey: .moduleGroupNodeInstances)
         try c.encode(peopleTeamFiltersByNodeId, forKey: .peopleTeamFiltersByNodeId)
