@@ -101,10 +101,11 @@ final class ShureWirelessTelemetryTests: XCTestCase {
         let rf = ShureULXDProtocol.rfKeys(isULXD: true)
         let battery = ShureULXDProtocol.batteryKeys(isULXD: true)
         XCTAssertFalse(rf.contains("RSSI_LED_BITMAP"))
+        XCTAssertFalse(rf.contains("RF_TX_LVL"))
         XCTAssertFalse(battery.contains("BATT_MINS"))
         // Still asks for everything the cards draw from: presence (RF_ANTENNA),
         // RF level, and battery charge, bars and runtime.
-        XCTAssertEqual(rf, ["RF_TX_LVL", "RX_RF_LVL", "RF_ANTENNA"])
+        XCTAssertEqual(rf, ["RX_RF_LVL", "RF_ANTENNA"])
         XCTAssertEqual(battery, ["BATT_CHARGE", "BATT_BARS", "BATT_RUN_TIME"])
     }
 

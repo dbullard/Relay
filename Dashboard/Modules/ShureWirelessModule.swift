@@ -494,11 +494,12 @@ enum ShureSLXDProtocol {
 }
 
 /// ULX-D's per-channel queries, per Shure's ULX-D command-strings reference. The
-/// reference has no BATT_MINS (BATT_RUN_TIME is its runtime, in minutes) and no
-/// RSSI_LED_BITMAP (RF bars come from RX_RF_LVL and SAMPLE), so ULX-D receivers
-/// aren't asked for either; they only answered both with REP ERR. Every other
-/// non-Axient, non-SLX-D family (QLX-D, PSM) keeps the `legacy` sets, unchanged,
-/// until its own reference is checked. The reducer still parses every key.
+/// reference has no BATT_MINS (BATT_RUN_TIME is its runtime, in minutes), no
+/// RSSI_LED_BITMAP and no RF_TX_LVL (RF bars and RF freshness come from RX_RF_LVL
+/// and SAMPLE), so ULX-D receivers aren't asked for any of them; they only answered
+/// them with REP ERR. Every other non-Axient, non-SLX-D family (QLX-D, PSM) keeps
+/// the `legacy` sets, unchanged, until its own reference is checked. The reducer
+/// still parses every key.
 enum ShureULXDProtocol {
     static func isULXD(networkModel: ShureNetworkModel?, modelIdentifier: String?) -> Bool {
         switch networkModel {
@@ -509,7 +510,7 @@ enum ShureULXDProtocol {
         }
     }
 
-    static let rfKeys = ["RF_TX_LVL", "RX_RF_LVL", "RF_ANTENNA"]
+    static let rfKeys = ["RX_RF_LVL", "RF_ANTENNA"]
     static let batteryKeys = ["BATT_CHARGE", "BATT_BARS", "BATT_RUN_TIME"]
 
     static let legacyRFKeys = ["RF_TX_LVL", "RX_RF_LVL", "RF_ANTENNA", "RSSI_LED_BITMAP"]
