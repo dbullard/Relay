@@ -623,8 +623,9 @@ extension AudioConsoleModel {
             )
 
         case .allenHeathSq:
+            // SQ's MIDI protocol has no channel-name message (SQ MIDI Protocol Issue 5).
             return ConsoleCapabilities(
-                channelNameChange: .supported,
+                channelNameChange: .unsupported,
                 sceneRecall: .supported,
                 sceneStore: .unsupported,
                 transports: [.tcp]
@@ -1901,9 +1902,10 @@ final class ExternalDevicesStore: ObservableObject {
         shureSdtHost: String? = nil,
         shureSdtPort: UInt16? = nil,
         shureDiscoveryDDLURL: String? = nil,
-        sennheiserModelIdentifier: String? = nil
+        sennheiserModelIdentifier: String? = nil,
+        consoleBaseMidiChannel: UInt8? = nil
     ) -> ExternalDeviceConfig {
-        let device = ExternalDeviceConfig(
+        var device = ExternalDeviceConfig(
             name: name,
             kind: kind,
             host: host,
@@ -1922,6 +1924,9 @@ final class ExternalDevicesStore: ObservableObject {
             shureSdtPort: shureSdtPort,
             shureDiscoveryDDLURL: shureDiscoveryDDLURL
         )
+        // A scanned Allen & Heath console reports the MIDI channel it's on; keep it so the
+        // connector doesn't fall back to a default the console may not be set to.
+        device.consoleBaseMidiChannel = consoleBaseMidiChannel
         devices.append(device)
         return device
     }

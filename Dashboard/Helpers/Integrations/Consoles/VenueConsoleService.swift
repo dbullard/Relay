@@ -46,10 +46,48 @@ final class VenueConsoleService: ObservableObject {
     }
 
     /// Sends a raw OSC message built from an operator-configured address template.
-    func send(address: String, value: OSCValue) {
+    /// Returns a failure message when nothing was sent. In TCP mode the message is sent only
+    /// once the connection is ready; if it isn't ready within the connect timeout the attempt
+    /// is dropped, so a console that comes back later never receives a stale command.
+    func send(address: String, value: OSCValue) async -> String? {
         let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedAddress.isEmpty else { return }
-        sendOSC(address: trimmedAddress, args: [value])
+        guard !trimmedAddress.isEmpty else { return "VENUE action has no OSC address" }
+        configureConnectionIfNeeded()
+        guard let conn = oscConnection else { return "VENUE host or port isn't set" }
+
+        if transportMode == .tcp {
+            let ready = await Self.waitUntilReady(conn, timeout: ConsoleTransportTimeouts.tcpConnect)
+            guard ready else {
+                if oscConnection === conn {
+                    conn.cancel()
+                    oscConnection = nil
+                    connectionStatus = .disconnected
+                }
+                return "Couldn't connect to the VENUE console over TCP"
+            }
+        }
+
+        let payload = OSCCodec.encode(message: OSCMessage(address: trimmedAddress, args: [value]))
+        conn.send(content: payload, completion: .contentProcessed { _ in })
+        return nil
+    }
+
+    /// Polls the connection state until it is ready, gives up (failed, waiting, cancelled),
+    /// or the timeout passes.
+    private static func waitUntilReady(_ conn: NWConnection, timeout: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            switch conn.state {
+            case .ready:
+                return true
+            case .failed, .waiting, .cancelled:
+                return false
+            default:
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+        if case .ready = conn.state { return true }
+        return false
     }
 
     func stop() {
@@ -59,13 +97,6 @@ final class VenueConsoleService: ObservableObject {
     }
 
     // MARK: - OSC
-
-    private func sendOSC(address: String, args: [OSCValue]) {
-        configureConnectionIfNeeded()
-        guard let oscConnection else { return }
-        let payload = OSCCodec.encode(message: OSCMessage(address: address, args: args))
-        oscConnection.send(content: payload, completion: .contentProcessed { _ in })
-    }
 
     private func configureConnectionIfNeeded() {
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -97,6 +128,14 @@ final class VenueConsoleService: ObservableObject {
                 case .failed, .cancelled:
                     self.oscConnection = nil
                     self.connectionStatus = .disconnected
+                case .waiting:
+                    // TCP to an offline or refusing console parks here forever; drop it so
+                    // nothing buffered is delivered late and the next send starts fresh.
+                    if self.currentTransportMode == .tcp {
+                        conn.cancel()
+                        self.oscConnection = nil
+                        self.connectionStatus = .disconnected
+                    }
                 default:
                     break
                 }

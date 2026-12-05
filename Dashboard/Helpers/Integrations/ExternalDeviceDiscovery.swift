@@ -28,6 +28,8 @@ struct ExternalDeviceDiscoveryResult: Identifiable, Hashable {
     let shureSdtHost: String?
     let shureSdtPort: UInt16?
     let shureDdlURL: String?
+    /// Allen & Heath: the base MIDI channel (0-15) the console answered on, when known.
+    var consoleBaseMidiChannel: UInt8? = nil
 }
 
 /// How a scan result relates to the devices already saved.
@@ -844,7 +846,8 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                 ipAddress: device.ipAddress,
                 port: device.port,
                 consoleModelIdentifier: device.consoleModelIdentifier,
-                consoleSubmodelIdentifier: device.consoleSubmodelIdentifier
+                consoleSubmodelIdentifier: device.consoleSubmodelIdentifier,
+                consoleBaseMidiChannel: device.baseMidiChannel
             )
         }
     }
@@ -1170,7 +1173,8 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         ipAddress: String,
         port: UInt16,
         consoleModelIdentifier: String?,
-        consoleSubmodelIdentifier: String?
+        consoleSubmodelIdentifier: String?,
+        consoleBaseMidiChannel: UInt8? = nil
     ) {
         let displayHost = Self.displayHost(from: ipAddress)
         let storedHost = Self.storedHost(from: ipAddress)
@@ -1201,7 +1205,8 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             shureFctn: nil,
             shureSdtHost: nil,
             shureSdtPort: nil,
-            shureDdlURL: nil
+            shureDdlURL: nil,
+            consoleBaseMidiChannel: consoleBaseMidiChannel
         )
 
         Task { @MainActor in
@@ -1333,6 +1338,8 @@ nonisolated enum AllenHeathScanIdentity {
     struct NameReply: Equatable {
         let channelNote: UInt8
         let name: String
+        /// The base MIDI channel N (0-11) the reply came on: `header, 0N, 02, CH, name, F7`.
+        var baseChannel: UInt8 = 0
     }
 
     static let controlPort: UInt16 = 51325
@@ -1373,7 +1380,7 @@ nonisolated enum AllenHeathScanIdentity {
             let nameBytes = message[11..<(message.count - 1)]
             let name = String(bytes: nameBytes, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return NameReply(channelNote: message[10], name: name)
+            return NameReply(channelNote: message[10], name: name, baseChannel: message[8])
         }
     }
 
@@ -1397,9 +1404,29 @@ nonisolated enum AllenHeathScanIdentity {
         return nil
     }
 
+    /// The base MIDI channel (0-15) the console answered on, so it can be saved with the
+    /// device instead of falling back to a default. dLive and Avantis: the `0N` byte of the
+    /// name reply. SQ: the channel of its NRPN answer to `sqGetProbe`.
+    static func baseMidiChannel(in data: Data, console: Console) -> UInt8? {
+        switch console {
+        case .dLive:
+            let replies = nameReplies(in: data)
+            return (replies.first(where: { $0.channelNote == input97Note }) ?? replies.first)?.baseChannel
+        case .avantis:
+            return nameReplies(in: data).first(where: { $0.channelNote == input1Note })?.baseChannel
+        case .sq:
+            return sqGetReplyChannel(data)
+        }
+    }
+
     /// True when `data` holds an NRPN value for parameter 00/00 (Input 1 mute), the SQ's
     /// answer to `sqGetProbe`. Handles running status and skips SysEx.
     static func containsSQGetReply(_ data: Data) -> Bool {
+        sqGetReplyChannel(data) != nil
+    }
+
+    /// The MIDI channel (0-15) of the SQ's answer to `sqGetProbe`, if `data` holds one.
+    static func sqGetReplyChannel(_ data: Data) -> UInt8? {
         var status: UInt8?
         var dataBytes: [UInt8] = []
         var inSysEx = false
@@ -1437,13 +1464,13 @@ nonisolated enum AllenHeathScanIdentity {
                 if let msb = selected[channel]?.msb { selected[channel] = (msb: msb, lsb: dataBytes[1]) }
             case 0x06:
                 if let parameter = selected[channel], parameter.msb == 0x00, parameter.lsb == 0x00 {
-                    return true
+                    return channel
                 }
             default:
                 break
             }
         }
-        return false
+        return nil
     }
 
     /// The name to list a dLive under: what it reported, unless that's empty or a bare number.
@@ -1499,13 +1526,16 @@ struct DLiveDiscoveredConsole: Identifiable, Hashable {
     let consoleModelIdentifier: String?
     let consoleSubmodelIdentifier: String?
     let port: UInt16
+    /// The base MIDI channel (0-15) the console answered on, when the scan saw it.
+    let baseMidiChannel: UInt8?
 
     init(ipAddress: String,
          name: String,
          model: String?,
          consoleModelIdentifier: String?,
          consoleSubmodelIdentifier: String?,
-         port: UInt16) {
+         port: UInt16,
+         baseMidiChannel: UInt8? = nil) {
         self.id = UUID()
         self.ipAddress = ipAddress
         self.name = name
@@ -1513,6 +1543,7 @@ struct DLiveDiscoveredConsole: Identifiable, Hashable {
         self.consoleModelIdentifier = consoleModelIdentifier
         self.consoleSubmodelIdentifier = consoleSubmodelIdentifier
         self.port = port
+        self.baseMidiChannel = baseMidiChannel
     }
 }
 
@@ -1794,7 +1825,9 @@ final class DLiveDiscoveryService: ObservableObject {
         }
         guard let console else { return false }
 
-        let discovered = discoveredConsole(console, ip: ip, endpoint: endpoint)
+        let buffer = state.update { $0.buffer }
+        let baseMidiChannel = AllenHeathScanIdentity.baseMidiChannel(in: buffer, console: console)
+        let discovered = discoveredConsole(console, ip: ip, endpoint: endpoint, baseMidiChannel: baseMidiChannel)
         log("Identified \(ip):\(endpoint.port) as \(discovered.model ?? discovered.name)")
         Task { @MainActor [weak self] in
             self?.addDiscovered(discovered)
@@ -1806,7 +1839,8 @@ final class DLiveDiscoveryService: ObservableObject {
 
     private func discoveredConsole(_ console: AllenHeathScanIdentity.Console,
                                    ip: String,
-                                   endpoint: ProbeEndpoint) -> DLiveDiscoveredConsole {
+                                   endpoint: ProbeEndpoint,
+                                   baseMidiChannel: UInt8?) -> DLiveDiscoveredConsole {
         switch console {
         case .dLive(let reportedName):
             return DLiveDiscoveredConsole(
@@ -1815,7 +1849,8 @@ final class DLiveDiscoveryService: ObservableObject {
                 model: AudioConsoleModel.allenHeathDlive.displayName,
                 consoleModelIdentifier: AudioConsoleModel.allenHeathDlive.rawValue,
                 consoleSubmodelIdentifier: endpoint.submodel,
-                port: endpoint.port
+                port: endpoint.port,
+                baseMidiChannel: baseMidiChannel
             )
         case .avantis, .sq:
             let model: AudioConsoleModel = console == .sq ? .allenHeathSq : .allenHeathAvantis
@@ -1825,7 +1860,8 @@ final class DLiveDiscoveryService: ObservableObject {
                 model: model.displayName,
                 consoleModelIdentifier: model.rawValue,
                 consoleSubmodelIdentifier: nil,
-                port: AllenHeathScanIdentity.controlPort
+                port: AllenHeathScanIdentity.controlPort,
+                baseMidiChannel: baseMidiChannel
             )
         }
     }

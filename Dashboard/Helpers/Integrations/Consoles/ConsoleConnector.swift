@@ -60,7 +60,73 @@ protocol ConsoleConnector: Sendable {
     var deviceName: String { get }
 
     /// Execute a batch of commands. Implementations should coalesce calls when possible.
-    func execute(_ commands: [ConsoleCommand]) async
+    /// The result lists every command that was not sent (unsupported, invalid, or a
+    /// transport failure), so callers can report a real failure instead of assuming success.
+    /// UDP connectors can only report what they know locally: a packet handed to the
+    /// network stack counts as sent.
+    @discardableResult
+    func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult
+}
+
+/// What a connector actually did with a batch of console commands.
+nonisolated struct ConsoleExecutionResult: Sendable, Equatable {
+    private(set) var failures: [String] = []
+
+    nonisolated init(failures: [String] = []) {
+        self.failures = failures
+    }
+
+    var isSuccess: Bool { failures.isEmpty }
+
+    mutating func fail(_ message: String) {
+        failures.append(message)
+    }
+
+    mutating func merge(_ other: ConsoleExecutionResult) {
+        failures.append(contentsOf: other.failures)
+    }
+
+    /// One line for a node's status: the first failure, plus how many more there were.
+    var summary: String {
+        guard let first = failures.first else { return "" }
+        let more = failures.count - 1
+        return more > 0 ? "\(first) (and \(more) more)" : first
+    }
+}
+
+/// Connect timeout shared by the TCP connectors. Network.framework parks a TCP connection
+/// in `.waiting` (not `.failed`) when the console is offline or refuses the port, so without
+/// a timeout `connect()` never returns and a later reconnect would fire stale commands.
+nonisolated enum ConsoleTransportTimeouts {
+    static let tcpConnect: TimeInterval = 3.0
+}
+
+extension ConsoleCommand {
+    /// Short name of what the command does, for failure messages shown on a node.
+    var failureLabel: String {
+        switch self {
+        case .setChannelName: return "Channel names"
+        case .fireSnapshot: return "Scene recall"
+        case .setChannelParameter(_, _, let parameter, _):
+            switch parameter {
+            case .mute: return "Channel mute"
+            case .level: return "Channel level"
+            case .pan: return "Channel pan"
+            }
+        case .createSnapshot: return "Creating snapshots"
+        case .renameSnapshot: return "Renaming snapshots"
+        case .sendMidi: return "MIDI messages"
+        case .createCue: return "Creating cues"
+        case .createSnippet: return "Creating snippets"
+        case .renameSnippet: return "Renaming snippets"
+        case .digicoOSC, .digicoOSCInt32: return "DiGiCo actions"
+        case .venueOSC: return "VENUE actions"
+        }
+    }
+
+    func unsupportedMessage(on console: String) -> String {
+        "\(failureLabel) isn't supported on \(console)"
+    }
 }
 
 /// Resolves ExternalDeviceConfig (audioConsole) into a connector implementation.
@@ -149,7 +215,9 @@ final class ConsoleConnectorRegistry: ObservableObject {
     }
 
     /// Convenience: execute commands, grouping by console.
-    func execute(_ commands: [GraphCommand]) async {
+    @discardableResult
+    func execute(_ commands: [GraphCommand]) async -> ConsoleExecutionResult {
+        var result = ConsoleExecutionResult()
         let consoleCommands = commands.compactMap { cmd -> ConsoleCommand? in
             if case let .console(c) = cmd { return c }
             return nil
@@ -183,6 +251,7 @@ final class ConsoleConnectorRegistry: ObservableObject {
                 print("[ConsoleConnectorRegistry] execute: device not found id=\(deviceId) cmds=\(cmds.count)")
                 #endif
                 postSendAllDebug("Registry: device not found • id=\(deviceId.uuidString.prefix(6)) cmds=\(cmds.count)")
+                result.fail("Console device not found")
                 continue
             }
 
@@ -191,6 +260,7 @@ final class ConsoleConnectorRegistry: ObservableObject {
                 print("[ConsoleConnectorRegistry] execute: device disabled id=\(deviceId) name=\(device.name) model=\((device.consoleModelIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) cmds=\(cmds.count)")
                 #endif
                 postSendAllDebug("Registry: device disabled • id=\(deviceId.uuidString.prefix(6)) name=\(device.name)")
+                result.fail("\(device.name) is disabled")
                 continue
             }
 
@@ -199,6 +269,7 @@ final class ConsoleConnectorRegistry: ObservableObject {
                 print("[ConsoleConnectorRegistry] execute: NO CONNECTOR id=\(deviceId) name=\(device.name) kind=\(device.kind) model=\((device.consoleModelIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) host=\(device.host):\(device.port) cmds=\(cmds.count)")
                 #endif
                 postSendAllDebug("Registry: no connector • id=\(deviceId.uuidString.prefix(6)) model=\((device.consoleModelIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines))")
+                result.fail("\(device.name) has no supported console model")
                 continue
             }
 
@@ -210,8 +281,9 @@ final class ConsoleConnectorRegistry: ObservableObject {
 
             postSendAllDebug("Registry: routed • cmds=\(cmds.count) model=\(model) id=\(deviceId.uuidString.prefix(6))")
 
-            await connector.execute(cmds)
+            result.merge(await connector.execute(cmds))
         }
+        return result
     }
 
     /// X32/M32: Sync channel names from the console (reads the active show).
@@ -293,7 +365,15 @@ final class OSCClient {
     private var currentPort: UInt16 = 0
     private var isReady = false
     private var didFail = false
-    private var pendingPayloads: [Data] = []
+    /// Packets waiting for the connection to become ready. Each one carries the time it was
+    /// queued so that a connection that only comes back much later doesn't replay stale
+    /// commands (a mute or snapshot from minutes ago) at the console.
+    private var pendingPayloads: [(payload: Data, queuedAt: Date)] = []
+
+    /// Queued packets older than this are dropped instead of sent.
+    nonisolated static let pendingPayloadMaxAge: TimeInterval = 3.0
+    /// Upper bound on queued packets; the oldest are dropped first.
+    nonisolated static let pendingPayloadLimit = 256
 
     enum OSCArgument: CustomStringConvertible {
         case int32(Int32)
@@ -341,8 +421,17 @@ final class OSCClient {
             if self.isReady {
                 self.sendPayload(payload)
             } else {
-                self.pendingPayloads.append(payload)
+                self.enqueuePending(payload)
             }
+        }
+    }
+
+    private func enqueuePending(_ payload: Data) {
+        pendingPayloads.append((payload, Date()))
+        let overflow = pendingPayloads.count - Self.pendingPayloadLimit
+        if overflow > 0 {
+            pendingPayloads.removeFirst(overflow)
+            print("OSC: dropped \(overflow) queued packet(s); the queue is full")
         }
     }
 
@@ -385,25 +474,35 @@ final class OSCClient {
 
     private func flushPendingPayloads() {
         guard isReady, !pendingPayloads.isEmpty else { return }
-        let payloads = pendingPayloads
+        let entries = pendingPayloads
         pendingPayloads.removeAll(keepingCapacity: true)
-        for payload in payloads {
-            sendPayload(payload)
+        let now = Date()
+        var expired = 0
+        for entry in entries {
+            if now.timeIntervalSince(entry.queuedAt) > Self.pendingPayloadMaxAge {
+                expired += 1
+                continue
+            }
+            sendPayload(entry.payload)
+        }
+        if expired > 0 {
+            print("OSC: dropped \(expired) stale queued packet(s)")
         }
     }
 
     private func sendPayload(_ payload: Data) {
         guard let connection else {
-            pendingPayloads.append(payload)
+            enqueuePending(payload)
             return
         }
         connection.send(content: payload, completion: .contentProcessed { [weak self] error in
             guard let self, let error else { return }
             self.queue.async {
+                // Mark the connection for a rebuild on the next send, but drop this packet:
+                // re-queuing it would replay an old command whenever the network came back.
                 self.isReady = false
                 self.didFail = true
-                self.pendingPayloads.insert(payload, at: 0)
-                print("OSC: send error: \(error)")
+                print("OSC: send error, packet dropped: \(error)")
             }
         })
     }
@@ -491,9 +590,16 @@ final class DiGiCoConsoleConnector: ConsoleConnector, @unchecked Sendable {
         return base + max(0, device.consoleExistingSnapshotCount)
     }
 
-    func execute(_ commands: [ConsoleCommand]) async {
-        guard let device = latestDevice() else { return }
-        guard device.isEnabled else { return }
+    func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult {
+        var result = ConsoleExecutionResult()
+        guard let device = latestDevice() else {
+            result.fail("Console device not found")
+            return result
+        }
+        guard device.isEnabled else {
+            result.fail("\(device.name) is disabled")
+            return result
+        }
 
         // Configure each time in case host/port changed in settings.
         osc.configure(host: device.host, port: device.port)
@@ -515,25 +621,8 @@ final class DiGiCoConsoleConnector: ConsoleConnector, @unchecked Sendable {
                 osc.sendRenameSnapshot(index: eff, name: name)
                 await throttleSnapshotSend()
 
-            case .createCue(_, let index, let name):
-                #if DEBUG
-                print("[DiGiCoConnector] createCue not supported (index=\(index) name=\(name))")
-                #endif
-
-            case .createSnippet(_, let index, let name):
-                #if DEBUG
-                print("[DiGiCoConnector] createSnippet not supported (index=\(index) name=\(name))")
-                #endif
-
-            case .renameSnippet(_, let slot, let name):
-                #if DEBUG
-                print("[DiGiCoConnector] renameSnippet not supported (slot=\(slot) name=\(name))")
-                #endif
-
-            case .sendMidi:
-                #if DEBUG
-                print("[DiGiCoConnector] sendMidi not supported")
-                #endif
+            case .createCue, .createSnippet, .renameSnippet, .sendMidi, .setChannelParameter, .venueOSC:
+                result.fail(cmd.unsupportedMessage(on: "DiGiCo"))
 
             case .digicoOSC(_, let address, let floatValue):
                 osc.send(address: address, [.float32(floatValue)])
@@ -564,6 +653,7 @@ final class DiGiCoConsoleConnector: ConsoleConnector, @unchecked Sendable {
 
                 guard let idx = Int(parts[0].trimmingCharacters(in: .whitespacesAndNewlines)) else {
                     print("[DiGiCoConnector] snapshot create/rename ignored (missing numeric index): \(snapshot)")
+                    result.fail("Snapshot \"\(trimmed)\" has no snapshot number")
                     continue
                 }
 
@@ -580,22 +670,11 @@ final class DiGiCoConsoleConnector: ConsoleConnector, @unchecked Sendable {
                 osc.sendRenameSnapshot(index: eff, name: name)
                 await throttleSnapshotSend()
 
-            case .setChannelParameter:
-                #if DEBUG
-                print("[DiGiCoConnector] setChannelParameter not supported")
-                #endif
-
-            case .venueOSC:
-                #if DEBUG
-                print("[DiGiCoConnector] venueOSC not supported")
-                #endif
-
             @unknown default:
-                #if DEBUG
-                print("[DiGiCoConnector] command ignored (unknown/not supported)")
-                #endif
+                result.fail(cmd.unsupportedMessage(on: "DiGiCo"))
             }
         }
+        return result
     }
 }
 
@@ -1094,9 +1173,16 @@ final class X32ConsoleConnector: ConsoleConnector, @unchecked Sendable {
         ExternalDevicesStore.shared.devices.first(where: { $0.id == externalDeviceId })
     }
 
-    func execute(_ commands: [ConsoleCommand]) async {
-        guard let device = latestDevice() else { return }
-        guard device.isEnabled else { return }
+    func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult {
+        var result = ConsoleExecutionResult()
+        guard let device = latestDevice() else {
+            result.fail("Console device not found")
+            return result
+        }
+        guard device.isEnabled else {
+            result.fail("\(device.name) is disabled")
+            return result
+        }
         // X32/M32 destination (send) port is always 10023.
         osc.configure(host: device.host, port: 10023)
         osc.xremote()
@@ -1115,13 +1201,9 @@ final class X32ConsoleConnector: ConsoleConnector, @unchecked Sendable {
                 #endif
                 osc.setChannelName(channel: channelIndex, name: name)
 
-            case .createSnapshot(_, _):
-                // X32 does not support snapshot create via OSC; no-op
-                print("[X32Connector] createSnapshot not supported")
-
-            case .renameSnapshot(_, _, _):
-                // X32 does not support snapshot rename via OSC; no-op
-                print("[X32Connector] renameSnapshot not supported")
+            case .createSnapshot, .renameSnapshot:
+                // X32 does not support snapshot create/rename via OSC (it uses cues and snippets).
+                result.fail(cmd.unsupportedMessage(on: "X32/M32"))
 
             case .fireSnapshot(_, let snapshot):
                 let idx: Int?
@@ -1134,6 +1216,7 @@ final class X32ConsoleConnector: ConsoleConnector, @unchecked Sendable {
 
                 guard let idx else {
                     print("[X32Connector] fireSnapshot ignored (non-numeric): \(snapshot)")
+                    result.fail("Scene number \"\(Self.describe(snapshot))\" isn't a whole number")
                     continue
                 }
                 osc.loadScene(index: idx)
@@ -1166,15 +1249,8 @@ final class X32ConsoleConnector: ConsoleConnector, @unchecked Sendable {
                 #endif
                 osc.renameSnippet(slot: slot, name: name)
 
-            case .sendMidi:
-                #if DEBUG
-                print("[X32Connector] sendMidi not supported")
-                #endif
-
             default:
-                #if DEBUG
-                print("[X32Connector] command ignored (unknown/not supported)")
-                #endif
+                result.fail(cmd.unsupportedMessage(on: "X32/M32"))
             }
 
             // Keep the X32/M32 session alive during bursts.
@@ -1186,6 +1262,14 @@ final class X32ConsoleConnector: ConsoleConnector, @unchecked Sendable {
             if i < commands.count - 1 {
                 try? await Task.sleep(nanoseconds: 35_000_000) // 35ms
             }
+        }
+        return result
+    }
+
+    private static func describe(_ snapshot: ConsoleSnapshotSelector) -> String {
+        switch snapshot {
+        case .index(let i): return String(i)
+        case .name(let s): return s.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
@@ -1295,7 +1379,7 @@ final class AllenHeathTCPService {
         }
     }
 
-    func connect() async throws {
+    func connect(timeout: TimeInterval = ConsoleTransportTimeouts.tcpConnect) async throws {
         if let connection, case .ready = connection.state { return }
 
         let (port, tls) = portAndTLS()
@@ -1311,38 +1395,76 @@ final class AllenHeathTCPService {
             params.defaultProtocolStack.applicationProtocols.insert(NWProtocolTLS.Options(), at: 0)
         }
 
+        // Cancel any earlier attempt that never reached `.ready`, so it can't complete
+        // later and deliver commands from a batch that has already given up.
+        connection?.cancel()
+        connection = nil
+
         let endpoint = NWEndpoint.Host(cfg.host)
         let nwPort = NWEndpoint.Port(rawValue: port)!
         let conn = NWConnection(host: endpoint, port: nwPort, using: params)
         connection = conn
 
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let resumeGate = OneShotGate()
-            conn.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .ready:
+        do {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                let resumeGate = OneShotGate()
+                let timeoutWorkItem = DispatchWorkItem {
                     guard resumeGate.tryFire() else { return }
-                    // dLive TLS requires immediate "UserProfile,UserPassword" and an AuthOK response.
-                    if tls, let self {
-                        Task {
-                            do {
-                                try await self.sendDLIVEAuthAndWaitForConfirmation()
-                                cont.resume()
-                            } catch {
-                                cont.resume(throwing: error)
-                            }
-                        }
-                    } else {
-                        cont.resume()
-                    }
-                case .failed(let err):
-                    guard resumeGate.tryFire() else { return }
-                    cont.resume(throwing: err)
-                default:
-                    break
+                    cont.resume(throwing: NSError(
+                        domain: "AllenHeathTCPService",
+                        code: -25,
+                        userInfo: [NSLocalizedDescriptionKey: "No answer from the console on port \(port) within \(Int(timeout)) s"]
+                    ))
                 }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutWorkItem)
+
+                conn.stateUpdateHandler = { [weak self] state in
+                    switch state {
+                    case .ready:
+                        guard resumeGate.tryFire() else { return }
+                        timeoutWorkItem.cancel()
+                        // dLive TLS requires immediate "UserProfile,UserPassword" and an AuthOK response.
+                        if tls, let self {
+                            Task {
+                                do {
+                                    try await self.sendDLIVEAuthAndWaitForConfirmation()
+                                    cont.resume()
+                                } catch {
+                                    cont.resume(throwing: error)
+                                }
+                            }
+                        } else {
+                            cont.resume()
+                        }
+                    case .waiting(let err):
+                        // Refused or unreachable: Network.framework would wait here forever.
+                        guard resumeGate.tryFire() else { return }
+                        timeoutWorkItem.cancel()
+                        cont.resume(throwing: err)
+                    case .failed(let err):
+                        guard resumeGate.tryFire() else { return }
+                        timeoutWorkItem.cancel()
+                        cont.resume(throwing: err)
+                    case .cancelled:
+                        guard resumeGate.tryFire() else { return }
+                        timeoutWorkItem.cancel()
+                        cont.resume(throwing: NSError(
+                            domain: "AllenHeathTCPService",
+                            code: -26,
+                            userInfo: [NSLocalizedDescriptionKey: "Connection cancelled"]
+                        ))
+                    default:
+                        break
+                    }
+                }
+                conn.start(queue: .global(qos: .userInitiated))
             }
-            conn.start(queue: .global(qos: .userInitiated))
+        } catch {
+            // Never leave a half-open attempt behind: it would otherwise reach `.ready`
+            // when the console comes back and be reused by a much later batch.
+            conn.cancel()
+            if connection === conn { connection = nil }
+            throw error
         }
     }
 
@@ -1588,9 +1710,10 @@ final class AllenHeathTCPService {
             }
             return UInt8(i)
         case (.avantis, .input):
+            // Avantis V2.0+ firmware: Inputs 1 to 96 = 00 to 5F (Avantis MIDI TCP/IP Protocol).
             let i = index - 1
-            guard i <= 0x3F else {
-                throw NSError(domain: "AllenHeathTCPService", code: -12, userInfo: [NSLocalizedDescriptionKey: "Avantis input out of range (1..64)"])
+            guard i <= 0x5F else {
+                throw NSError(domain: "AllenHeathTCPService", code: -12, userInfo: [NSLocalizedDescriptionKey: "Avantis input out of range (1..96)"])
             }
             return UInt8(i)
         case (.sq, .input):
@@ -1602,7 +1725,7 @@ final class AllenHeathTCPService {
         }
     }
 
-    private func buildSetNameMessage(kind: StripKind, index: Int, name: String) throws -> [UInt8] {
+    func buildSetNameMessage(kind: StripKind, index: Int, name: String) throws -> [UInt8] {
         let safeName: Substring
         switch cfg.model {
         case .avantis, .sq:
@@ -1641,12 +1764,21 @@ final class AllenHeathTCPService {
         return String(bytes: nameBytes, encoding: .utf8) ?? ""
     }
 
-    private func buildSceneRecallMessages(index: Int) throws -> [[UInt8]] {
-        guard index >= 1, index <= 500 else {
+    /// Highest scene number the console accepts: dLive and Avantis have 500 scenes in four
+    /// banks; SQ has 300 in three (SQ MIDI Protocol Issue 5).
+    var maxSceneNumber: Int {
+        switch cfg.model {
+        case .sq: return 300
+        case .dLiveMixRack, .dLiveSurface, .avantis: return 500
+        }
+    }
+
+    func buildSceneRecallMessages(index: Int) throws -> [[UInt8]] {
+        guard index >= 1, index <= maxSceneNumber else {
             throw NSError(
                 domain: "AllenHeathTCPService",
                 code: -22,
-                userInfo: [NSLocalizedDescriptionKey: "Scene index out of range (1...500)"]
+                userInfo: [NSLocalizedDescriptionKey: "Scene \(index) is out of range (1...\(maxSceneNumber))"]
             )
         }
 
@@ -1771,9 +1903,16 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
         }
     }
 
-    func execute(_ commands: [ConsoleCommand]) async {
-        guard let device = latestDevice() else { return }
-        guard device.isEnabled else { return }
+    func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult {
+        var result = ConsoleExecutionResult()
+        guard let device = latestDevice() else {
+            result.fail("Console device not found")
+            return result
+        }
+        guard device.isEnabled else {
+            result.fail("\(device.name) is disabled")
+            return result
+        }
         let model = Self.resolvedModel(from: device)
         let modelDescription = describe(model: model)
         service.updateConfig(host: device.host,
@@ -1788,33 +1927,37 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
             let message = "connect failed model=\(modelDescription) host=\(device.host) tls=\(device.consoleUseTLS) error=\(error.localizedDescription)"
             print("[AllenHeathConnector] \(message)")
             recordIntegrationError(message, key: "ah_connect_failed_\(externalDeviceId.uuidString)")
-            return
+            result.fail("Couldn't connect to the \(modelDescription): \(error.localizedDescription)")
+            return result
         }
 
         for cmd in commands {
             switch cmd {
             case .setChannelName(_, let channelIndex, let name):
+                // SQ has no channel-name message (SQ MIDI Protocol Issue 5): the dLive SysEx
+                // name message would be silently ignored, so don't send it.
+                guard model != .sq else {
+                    result.fail(cmd.unsupportedMessage(on: modelDescription))
+                    continue
+                }
                 do {
                     try await service.setInputName(index: channelIndex, name: name)
                 } catch {
                     let message = "setChannelName failed model=\(modelDescription) ch=\(channelIndex) error=\(error.localizedDescription)"
                     print("[AllenHeathConnector] \(message)")
                     recordIntegrationError(message, key: "ah_set_name_failed_\(externalDeviceId.uuidString)")
+                    result.fail("Channel \(channelIndex) name wasn't sent: \(error.localizedDescription)")
                 }
-
-            case .createSnapshot(_, _):
-                // Not implemented for Allen & Heath yet
-                print("[AllenHeathConnector] createSnapshot not implemented yet")
-
-            case .renameSnapshot(_, _, _):
-                // Not implemented for Allen & Heath yet
-                print("[AllenHeathConnector] renameSnapshot not implemented yet")
 
             case .fireSnapshot(_, let snapshot):
                 guard let sceneIndex = sceneIndex(from: snapshot) else {
+                    result.fail("Scene \"\(Self.describe(snapshot))\" has no scene number")
                     continue
                 }
                 guard model != .dLiveSurface else {
+                    // Not sent until the Surface target is checked on hardware: the dLive
+                    // protocol documents ports 51325/51327 only, not Relay's Surface ports.
+                    result.fail("Scene recall isn't sent to a dLive Surface target yet (not checked on hardware)")
                     continue
                 }
                 do {
@@ -1823,23 +1966,20 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
                     let message = "scene recall failed model=\(modelDescription) scene=\(sceneIndex) error=\(error.localizedDescription)"
                     print("[AllenHeathConnector] \(message)")
                     recordIntegrationError(message, key: "ah_scene_failed_\(externalDeviceId.uuidString)")
+                    result.fail("Scene \(sceneIndex) wasn't recalled: \(error.localizedDescription)")
                 }
 
-            case .createCue(_, let index, let name):
-                print("[AllenHeathConnector] createCue not implemented (index=\(index) name=\(name))")
-
-            case .createSnippet(_, let index, let name):
-                print("[AllenHeathConnector] createSnippet not implemented (index=\(index) name=\(name))")
-
-            case .renameSnippet(_, let slot, let name):
-                print("[AllenHeathConnector] renameSnippet not implemented (slot=\(slot) name=\(name))")
-            case .sendMidi:
-                print("[AllenHeathConnector] sendMidi not supported")
             default:
-                #if DEBUG
-                print("[AllenHeathConnector] command ignored (unknown/not supported)")
-                #endif
+                result.fail(cmd.unsupportedMessage(on: modelDescription))
             }
+        }
+        return result
+    }
+
+    private static func describe(_ snapshot: ConsoleSnapshotSelector) -> String {
+        switch snapshot {
+        case .index(let i): return String(i)
+        case .name(let s): return s.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
@@ -1848,6 +1988,8 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
         guard device.isEnabled else { return [:] }
 
         let model = Self.resolvedModel(from: device)
+        // SQ has no channel-name message (SQ MIDI Protocol Issue 5).
+        guard model != .sq else { return [:] }
         let modelDescription = describe(model: model)
         service.updateConfig(host: device.host,
                              model: model,
@@ -1869,8 +2011,11 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
         switch model {
         case .dLiveMixRack, .dLiveSurface:
             limitedChannelCount = min(max(0, channelCount), 128)
-        case .avantis, .sq:
-            limitedChannelCount = min(max(0, channelCount), 64)
+        case .avantis:
+            limitedChannelCount = min(max(0, channelCount), 96)
+        case .sq:
+            // SQ has no channel-name message, so every request would just time out.
+            limitedChannelCount = 0
         }
 
         guard limitedChannelCount > 0 else { return [:] }
@@ -1929,17 +2074,27 @@ final class QuMidiTCPConsoleConnector: ConsoleConnector, @unchecked Sendable {
         ExternalDevicesStore.shared.devices.first(where: { $0.id == externalDeviceId })
     }
 
-    func execute(_ commands: [ConsoleCommand]) async {
-        guard let device = latestDevice() else { return }
-        guard device.isEnabled else { return }
+    func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult {
+        var result = ConsoleExecutionResult()
+        guard let device = latestDevice() else {
+            result.fail("Console device not found")
+            return result
+        }
+        guard device.isEnabled else {
+            result.fail("\(device.name) is disabled")
+            return result
+        }
 
         service.updateHost(device.host, port: device.port)
         do {
             try await service.connect()
         } catch {
             print("[QuMIDIConnector] connect failed: \(error)")
-            return
+            result.fail("Couldn't connect to the Qu: \(error.localizedDescription)")
+            return result
         }
+        // Close after each batch to avoid stale sessions on the console.
+        defer { service.disconnect() }
 
         let channel = (device.consoleBaseMidiChannel ?? 0) & 0x0F
 
@@ -1948,45 +2103,44 @@ final class QuMidiTCPConsoleConnector: ConsoleConnector, @unchecked Sendable {
             case .fireSnapshot(_, let snapshot):
                 guard let sceneIndex = Self.sceneIndex(from: snapshot) else {
                     print("[QuMIDIConnector] fireSnapshot ignored (non-numeric): \(snapshot)")
+                    result.fail("Scene has no scene number")
                     continue
                 }
-                await sendSceneRecall(index: sceneIndex, channel: channel)
-            case .setChannelName(_, _, _):
-                print("[QuMIDIConnector] setChannelName not implemented")
-            case .createSnapshot(_, _):
-                print("[QuMIDIConnector] createSnapshot not implemented")
-            case .renameSnapshot(_, _, _):
-                print("[QuMIDIConnector] renameSnapshot not implemented")
-            case .createCue(_, let index, let name):
-                print("[QuMIDIConnector] createCue not implemented (index=\(index) name=\(name))")
-            case .createSnippet(_, let index, let name):
-                print("[QuMIDIConnector] createSnippet not implemented (index=\(index) name=\(name))")
-            case .renameSnippet(_, let slot, let name):
-                print("[QuMIDIConnector] renameSnippet not implemented (slot=\(slot) name=\(name))")
+                guard let bytes = Self.sceneRecallBytes(index: sceneIndex, channel: channel) else {
+                    result.fail("Scene \(sceneIndex) is out of range (1...\(Self.maxSceneNumber))")
+                    continue
+                }
+                do {
+                    try await service.send(bytes: bytes)
+                } catch {
+                    result.fail("Scene \(sceneIndex) wasn't recalled: \(error.localizedDescription)")
+                }
             case .sendMidi(_, let bytes):
-                await service.send(bytes: bytes)
+                do {
+                    try await service.send(bytes: bytes)
+                } catch {
+                    result.fail("MIDI message wasn't sent: \(error.localizedDescription)")
+                }
             default:
-                #if DEBUG
-                print("[QuMIDIConnector] command ignored (unknown/not supported)")
-                #endif
+                result.fail(cmd.unsupportedMessage(on: "Qu"))
             }
         }
-
-        // Close after each batch to avoid stale sessions on the console.
-        service.disconnect()
+        return result
     }
 
-    /// Qu scene recall: Bank Select (CC#0) + Program Change, matching Allen & Heath's
-    /// documented Qu MIDI Protocol (Bank Select value = index / 128, PC value = index % 128,
-    /// with a -1 offset since Qu numbers scenes 1...N but MIDI counts 0...127 per bank).
-    private func sendSceneRecall(index: Int, channel: UInt8) async {
-        let clamped = max(1, min(500, index))
-        let zeroBased = clamped - 1
+    /// Qu-5/6/7 has 300 scenes in banks 00-02 (Qu-5/6/7 MIDI Protocol Issue 2).
+    static let maxSceneNumber = 300
+
+    /// Qu scene recall: Bank Select (CC#0) + Program Change, per the Qu-5/6/7 MIDI Protocol
+    /// (`BN 00 BK CN PG`; Bank Select value = (scene-1) / 128, PC value = (scene-1) % 128).
+    static func sceneRecallBytes(index: Int, channel: UInt8) -> [UInt8]? {
+        guard index >= 1, index <= maxSceneNumber else { return nil }
+        let zeroBased = index - 1
         let bank = UInt8(zeroBased / 128)
         let scene = UInt8(zeroBased % 128)
-        let bankStatus: UInt8 = 0xB0 | channel
-        let programStatus: UInt8 = 0xC0 | channel
-        await service.send(bytes: [bankStatus, 0x00, bank, programStatus, scene])
+        let bankStatus: UInt8 = 0xB0 | (channel & 0x0F)
+        let programStatus: UInt8 = 0xC0 | (channel & 0x0F)
+        return [bankStatus, 0x00, bank, programStatus, scene]
     }
 
     private static func sceneIndex(from snapshot: ConsoleSnapshotSelector) -> Int? {
@@ -2047,36 +2201,60 @@ final class QuMidiTCPService {
         try await task.value
     }
 
-    private func connectInternal() async throws {
+    private func connectInternal(timeout: TimeInterval = ConsoleTransportTimeouts.tcpConnect) async throws {
         guard let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw NSError(domain: "QuMidiTCPService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid port \(port)"])
         }
 
+        // Drop any earlier attempt that never became ready.
+        connection?.cancel()
         let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
         connection = conn
 
         let resumeGate = OneShotGate()
+        let port = self.port
 
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            conn.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
+        do {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                let timeoutWorkItem = DispatchWorkItem {
                     guard resumeGate.tryFire() else { return }
-                    conn.stateUpdateHandler = nil
-                    cont.resume()
-                case .failed(let error):
-                    guard resumeGate.tryFire() else { return }
-                    conn.stateUpdateHandler = nil
-                    cont.resume(throwing: error)
-                case .cancelled:
-                    guard resumeGate.tryFire() else { return }
-                    conn.stateUpdateHandler = nil
-                    cont.resume(throwing: NSError(domain: "QuMidiTCPService", code: -2, userInfo: [NSLocalizedDescriptionKey: "Connection cancelled"]))
-                default:
-                    break
+                    cont.resume(throwing: NSError(
+                        domain: "QuMidiTCPService",
+                        code: -3,
+                        userInfo: [NSLocalizedDescriptionKey: "No answer from the console on port \(port) within \(Int(timeout)) s"]
+                    ))
                 }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutWorkItem)
+
+                conn.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        guard resumeGate.tryFire() else { return }
+                        timeoutWorkItem.cancel()
+                        conn.stateUpdateHandler = nil
+                        cont.resume()
+                    case .waiting(let error), .failed(let error):
+                        // `.waiting` means refused or unreachable; Network.framework would
+                        // otherwise wait there forever and connect later with stale commands.
+                        guard resumeGate.tryFire() else { return }
+                        timeoutWorkItem.cancel()
+                        conn.stateUpdateHandler = nil
+                        cont.resume(throwing: error)
+                    case .cancelled:
+                        guard resumeGate.tryFire() else { return }
+                        timeoutWorkItem.cancel()
+                        conn.stateUpdateHandler = nil
+                        cont.resume(throwing: NSError(domain: "QuMidiTCPService", code: -2, userInfo: [NSLocalizedDescriptionKey: "Connection cancelled"]))
+                    default:
+                        break
+                    }
+                }
+                conn.start(queue: .global(qos: .userInitiated))
             }
-            conn.start(queue: .global(qos: .userInitiated))
+        } catch {
+            conn.cancel()
+            if connection === conn { connection = nil }
+            throw error
         }
     }
 
@@ -2085,14 +2263,20 @@ final class QuMidiTCPService {
         connection = nil
     }
 
-    func send(bytes: [UInt8]) async {
-        guard let connection else { return }
+    func send(bytes: [UInt8]) async throws {
+        guard let connection else {
+            throw NSError(domain: "QuMidiTCPService", code: -4, userInfo: [NSLocalizedDescriptionKey: "Not connected"])
+        }
         guard !bytes.isEmpty else { return }
         let data = Data(bytes)
 
-        await withCheckedContinuation { continuation in
-            connection.send(content: data, completion: .contentProcessed { _ in
-                continuation.resume()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.send(content: data, completion: .contentProcessed { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
             })
         }
     }
@@ -2132,11 +2316,24 @@ final class YamahaConsoleConnector: ConsoleConnector, @unchecked Sendable {
         }
     }
 
-    func execute(_ commands: [ConsoleCommand]) async {
-        guard let device = latestDevice() else { return }
-        guard device.isEnabled else { return }
+    func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult {
+        var result = ConsoleExecutionResult()
+        guard let device = latestDevice() else {
+            result.fail("Console device not found")
+            return result
+        }
+        guard device.isEnabled else {
+            result.fail("\(device.name) is disabled")
+            return result
+        }
 
         let family = Self.family(from: device)
+        let consoleName: String
+        switch family {
+        case .dm7: consoleName = "DM7"
+        case .rivage: consoleName = "RIVAGE PM"
+        case .clql: consoleName = "CL/QL"
+        }
         service.updateFamily(family)
         service.updateFromDevice(device)
         service.startListeningForSceneRecallViaMIDI()
@@ -2144,15 +2341,26 @@ final class YamahaConsoleConnector: ConsoleConnector, @unchecked Sendable {
         for cmd in commands {
             switch cmd {
             case .setChannelName(_, let channelIndex, let name):
-                if family == .clql { continue }
+                if family == .clql {
+                    result.fail(cmd.unsupportedMessage(on: consoleName))
+                    continue
+                }
                 service.setInputLabel(channel: channelIndex, name: name)
 
             case .fireSnapshot(_, let snapshot):
-                guard let scene = sceneRef(from: snapshot, device: device) else { continue }
-                service.recallScene(scene, fallbackBank: device.yamahaDm7SceneBank)
+                guard let scene = sceneRef(from: snapshot, device: device) else {
+                    result.fail("Scene has no scene number")
+                    continue
+                }
+                if let failure = service.recallScene(scene, fallbackBank: device.yamahaDm7SceneBank) {
+                    result.fail(failure)
+                }
 
             case .setChannelParameter(_, let channel, let parameter, let value):
-                if family == .clql { continue } // CL/QL has no OSC; not supported in this phase
+                if family == .clql { // CL/QL has no OSC; not supported in this phase
+                    result.fail(cmd.unsupportedMessage(on: consoleName))
+                    continue
+                }
                 switch parameter {
                 case .mute:
                     service.setChannelMute(channel: channel, muted: value >= 0.5)
@@ -2162,28 +2370,11 @@ final class YamahaConsoleConnector: ConsoleConnector, @unchecked Sendable {
                     service.setChannelPan(channel: channel, value: value)
                 }
 
-            case .createSnapshot(_, _):
-                print("[YamahaConnector] createSnapshot not supported")
-
-            case .renameSnapshot(_, _, _):
-                print("[YamahaConnector] renameSnapshot not supported")
-
-            case .createCue(_, let index, let name):
-                print("[YamahaConnector] createCue not supported (index=\(index) name=\(name))")
-
-            case .createSnippet(_, let index, let name):
-                print("[YamahaConnector] createSnippet not supported (index=\(index) name=\(name))")
-
-            case .renameSnippet(_, let slot, let name):
-                print("[YamahaConnector] renameSnippet not supported (slot=\(slot) name=\(name))")
-            case .sendMidi:
-                print("[YamahaConnector] sendMidi not supported")
             default:
-                #if DEBUG
-                print("[YamahaConnector] command ignored (unknown/not supported)")
-                #endif
+                result.fail(cmd.unsupportedMessage(on: consoleName))
             }
         }
+        return result
     }
 
     private func sceneRef(from snapshot: ConsoleSnapshotSelector, device: ExternalDeviceConfig) -> YamahaSceneRef? {
@@ -2229,9 +2420,16 @@ final class WingConsoleConnector: ConsoleConnector, @unchecked Sendable {
         ExternalDevicesStore.shared.devices.first(where: { $0.id == externalDeviceId })
     }
 
-    func execute(_ commands: [ConsoleCommand]) async {
-        guard let device = latestDevice() else { return }
-        guard device.isEnabled else { return }
+    func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult {
+        var result = ConsoleExecutionResult()
+        guard let device = latestDevice() else {
+            result.fail("Console device not found")
+            return result
+        }
+        guard device.isEnabled else {
+            result.fail("\(device.name) is disabled")
+            return result
+        }
         service.updateFromDevice(device)
 
         for cmd in commands {
@@ -2246,6 +2444,11 @@ final class WingConsoleConnector: ConsoleConnector, @unchecked Sendable {
                 }
                 guard let sceneNumber else {
                     print("[WingConnector] fireSnapshot ignored (non-numeric): \(snapshot)")
+                    if case .name(let raw) = snapshot {
+                        result.fail("Scene number \"\(raw.trimmingCharacters(in: .whitespacesAndNewlines))\" isn't a whole number")
+                    } else {
+                        result.fail("Scene has no scene number")
+                    }
                     continue
                 }
                 service.recallScene(number: sceneNumber)
@@ -2260,24 +2463,11 @@ final class WingConsoleConnector: ConsoleConnector, @unchecked Sendable {
                     service.setChannelPan(channel: channel, value: value)
                 }
 
-            case .setChannelName(_, _, _):
-                print("[WingConnector] setChannelName not supported")
-
-            case .createSnapshot(_, _):
-                print("[WingConnector] createSnapshot not supported")
-
-            case .renameSnapshot(_, _, _):
-                print("[WingConnector] renameSnapshot not supported")
-
-            case .sendMidi:
-                print("[WingConnector] sendMidi not supported")
-
             default:
-                #if DEBUG
-                print("[WingConnector] command ignored (unknown/not supported)")
-                #endif
+                result.fail(cmd.unsupportedMessage(on: "WING"))
             }
         }
+        return result
     }
 }
 
@@ -2307,22 +2497,30 @@ final class VenueConsoleConnector: ConsoleConnector, @unchecked Sendable {
         ExternalDevicesStore.shared.devices.first(where: { $0.id == externalDeviceId })
     }
 
-    func execute(_ commands: [ConsoleCommand]) async {
-        guard let device = latestDevice() else { return }
-        guard device.isEnabled else { return }
+    func execute(_ commands: [ConsoleCommand]) async -> ConsoleExecutionResult {
+        var result = ConsoleExecutionResult()
+        guard let device = latestDevice() else {
+            result.fail("Console device not found")
+            return result
+        }
+        guard device.isEnabled else {
+            result.fail("\(device.name) is disabled")
+            return result
+        }
         service.updateFromDevice(device)
 
         for cmd in commands {
             switch cmd {
             case .venueOSC(_, let address, let value):
-                service.send(address: address, value: value)
+                if let failure = await service.send(address: address, value: value) {
+                    result.fail(failure)
+                }
 
             default:
-                #if DEBUG
-                print("[VenueConnector] command ignored (unknown/not supported)")
-                #endif
+                result.fail(cmd.unsupportedMessage(on: "VENUE"))
             }
         }
+        return result
     }
 }
 

@@ -1529,7 +1529,8 @@ struct ExternalDevicesSettingsView: View {
             shureSdtHost: result.shureSdtHost,
             shureSdtPort: result.shureSdtPort,
             shureDiscoveryDDLURL: result.shureDdlURL,
-            sennheiserModelIdentifier: discoveryService.sennheiserModel(for: result)?.rawValue
+            sennheiserModelIdentifier: discoveryService.sennheiserModel(for: result)?.rawValue,
+            consoleBaseMidiChannel: result.consoleBaseMidiChannel
         )
     }
 
@@ -1705,8 +1706,10 @@ struct ExternalDevicesSettingsView: View {
             switch model {
             case .behringerX32, .midasM32:
                 return true
-            case .allenHeathDlive, .allenHeathAvantis, .allenHeathSq:
+            case .allenHeathDlive, .allenHeathAvantis:
                 return true
+            case .allenHeathSq:
+                return false  // SQ's MIDI protocol has no channel-name message
             case .digico:
                 return true  // DiGiCo supports OSC channel sync
             case .allenHeathQu:
@@ -2524,10 +2527,10 @@ private struct ExternalDeviceDetailEditor: View {
         switch device.audioConsoleModel {
         case .allenHeathDlive:
             return 128
-        case .allenHeathAvantis, .allenHeathSq:
-            return 64
+        case .allenHeathAvantis:
+            return 96  // Avantis V2.0+ firmware
         default:
-            return 0
+            return 0  // SQ has no channel-name message
         }
     }
 
@@ -3623,7 +3626,7 @@ private struct ExternalDeviceDetailEditor: View {
                                             .font(.caption)
                                     }
 
-                                    Text("Qu series uses MIDI over TCP/IP (port 51325). Use the network settings below to reach the mixer.")
+                                    Text("Qu series uses MIDI over TCP/IP (port 51325). Use the network settings below to reach the mixer. Relay's Qu actions follow the Qu-5/6/7 MIDI protocol; Qu-16, Qu-24 and Qu-32 use a different protocol and aren't supported yet.")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
 
@@ -3932,7 +3935,8 @@ private struct ExternalDeviceDetailEditor: View {
                                             .font(.caption)
                                     }
 
-                                    if model == .allenHeathDlive || model == .allenHeathAvantis || model == .allenHeathSq {
+                                    // SQ has no channel-name message, so there's nothing to sync.
+                                    if model == .allenHeathDlive || model == .allenHeathAvantis {
                                         GroupBox("Sync (Channel Names)") {
                                             VStack(alignment: .leading, spacing: 10) {
                                                 HStack(spacing: 10) {

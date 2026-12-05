@@ -2398,6 +2398,22 @@ final class GraphAutomationRuntime: ObservableObject {
         )
     }
 
+    /// Posts success only when every configured action was built and the connector reports
+    /// every command as sent; otherwise posts the first failure.
+    private func postConsoleResult(_ result: ConsoleExecutionResult, skippedActions: Int, nodeId: UUID) {
+        var result = result
+        if skippedActions > 0 {
+            result.fail(skippedActions == 1
+                ? "1 action couldn't be built and was skipped"
+                : "\(skippedActions) actions couldn't be built and were skipped")
+        }
+        if result.isSuccess {
+            postConsoleActionSucceeded(nodeId: nodeId)
+        } else {
+            postConsoleActionFailed(nodeId: nodeId, message: result.summary)
+        }
+    }
+
     private func runQuConsoleActionsIfConfigured(graph: DashboardGraph, triggerNodeId: UUID) {
         runQuConsoleActionsIfConfigured(graph: graph, sourceNodeId: triggerNodeId)
     }
@@ -2428,8 +2444,9 @@ final class GraphAutomationRuntime: ObservableObject {
                     postConsoleActionFailed(nodeId: nodeId, message: "No valid commands could be built for the configured actions")
                     continue
                 }
-                await ConsoleConnectorRegistry.shared.execute(commands)
-                postConsoleActionSucceeded(nodeId: nodeId)
+                let skipped = actions.filter(\.isEnabled).count - commands.count
+                let result = await ConsoleConnectorRegistry.shared.execute(commands)
+                postConsoleResult(result, skippedActions: skipped, nodeId: nodeId)
             }
         }
     }
@@ -2460,8 +2477,9 @@ final class GraphAutomationRuntime: ObservableObject {
                     postConsoleActionFailed(nodeId: nodeId, message: "No valid commands could be built for the configured actions")
                     continue
                 }
-                await ConsoleConnectorRegistry.shared.execute(commands)
-                postConsoleActionSucceeded(nodeId: nodeId)
+                let skipped = actions.filter(\.isEnabled).count - commands.count
+                let result = await ConsoleConnectorRegistry.shared.execute(commands)
+                postConsoleResult(result, skippedActions: skipped, nodeId: nodeId)
             }
         }
     }
@@ -2500,8 +2518,9 @@ final class GraphAutomationRuntime: ObservableObject {
                 postConsoleActionFailed(nodeId: consoleNodeId, message: "No valid commands could be built for the configured actions")
                 return
             }
-            await ConsoleConnectorRegistry.shared.execute(commands)
-            postConsoleActionSucceeded(nodeId: consoleNodeId)
+            let skipped = actions.filter(\.isEnabled).count - commands.count
+            let result = await ConsoleConnectorRegistry.shared.execute(commands)
+            postConsoleResult(result, skippedActions: skipped, nodeId: consoleNodeId)
         }
     }
 
@@ -2531,8 +2550,9 @@ final class GraphAutomationRuntime: ObservableObject {
                 postConsoleActionFailed(nodeId: consoleNodeId, message: "No valid commands could be built for the configured actions")
                 return
             }
-            await ConsoleConnectorRegistry.shared.execute(commands)
-            postConsoleActionSucceeded(nodeId: consoleNodeId)
+            let skipped = actions.filter(\.isEnabled).count - commands.count
+            let result = await ConsoleConnectorRegistry.shared.execute(commands)
+            postConsoleResult(result, skippedActions: skipped, nodeId: consoleNodeId)
         }
     }
 
@@ -2562,8 +2582,9 @@ final class GraphAutomationRuntime: ObservableObject {
                     postConsoleActionFailed(nodeId: nodeId, message: "No valid commands could be built for the configured actions")
                     continue
                 }
-                await ConsoleConnectorRegistry.shared.execute(commands)
-                postConsoleActionSucceeded(nodeId: nodeId)
+                let skipped = actions.filter(\.isEnabled).count - commands.count
+                let result = await ConsoleConnectorRegistry.shared.execute(commands)
+                postConsoleResult(result, skippedActions: skipped, nodeId: nodeId)
             }
         }
     }
@@ -2598,8 +2619,9 @@ final class GraphAutomationRuntime: ObservableObject {
                 postConsoleActionFailed(nodeId: consoleNodeId, message: "No valid commands could be built for the configured actions")
                 return
             }
-            await ConsoleConnectorRegistry.shared.execute(commands)
-            postConsoleActionSucceeded(nodeId: consoleNodeId)
+            let skipped = actions.filter(\.isEnabled).count - commands.count
+            let result = await ConsoleConnectorRegistry.shared.execute(commands)
+            postConsoleResult(result, skippedActions: skipped, nodeId: consoleNodeId)
         }
     }
 
@@ -2710,52 +2732,7 @@ final class GraphAutomationRuntime: ObservableObject {
     }
 
     private func buildQuMidiBytes(action: DashboardGraph.QuConsoleAction, device: ExternalDeviceConfig) -> [UInt8]? {
-        let channel = normalizedMidiChannel(action.midiChannel, device: device)
-
-        switch action.kind {
-        case .sceneRecall:
-            var bytes: [UInt8] = []
-            let bankValue = max(1, action.bank ?? 1)
-            let baseProgram = max(1, action.program ?? 1)
-            let programValue: Int
-            switch action.sceneRecallMode {
-            case .custom:
-                programValue = baseProgram
-            case .next:
-                programValue = min(128, baseProgram + 1)
-            case .previous:
-                programValue = max(1, baseProgram - 1)
-            }
-            bytes += midiCC(channel: channel, controller: 0x00, value: clamp7(bankValue - 1))
-            bytes += midiProgramChange(channel: channel, program: clamp7(programValue - 1))
-            return bytes.isEmpty ? nil : bytes
-
-        case .softKey:
-            let key = max(1, min(16, action.softKey))
-            let note = UInt8(0x30 + (key - 1))
-            return midiNoteOn(channel: channel, note: note, velocity: 0x7F) +
-                   midiNoteOff(channel: channel, note: note, velocity: 0x00)
-
-        case .channelMute, .groupMute:
-            guard let param = quParameterNumber(action: action) else { return nil }
-            switch action.muteMode {
-            case .on:
-                return quNRPNSet(channel: channel, msb: param.msb, lsb: param.lsb, value: 1)
-            case .off:
-                return quNRPNSet(channel: channel, msb: param.msb, lsb: param.lsb, value: 0)
-            case .toggle:
-                return quNRPNIncrement(channel: channel, msb: param.msb, lsb: param.lsb)
-            }
-
-        case .mixAssign:
-            guard let param = quParameterNumber(action: action) else { return nil }
-            return quNRPNSet(channel: channel, msb: param.msb, lsb: param.lsb, value: action.boolValue ? 1 : 0)
-
-        case .channelLevel, .sendLevel, .groupLevel, .fxSendLevel, .fxReturnLevel, .channelPan:
-            guard let param = quParameterNumber(action: action) else { return nil }
-            let value = clamp14(action.value)
-            return quNRPNSet(channel: channel, msb: param.msb, lsb: param.lsb, value: value)
-        }
+        QuMidiProtocol.midiBytes(for: action, channel: normalizedMidiChannel(action.midiChannel, device: device))
     }
 
     private func normalizedMidiChannel(_ raw: Int, device: ExternalDeviceConfig) -> Int {
@@ -2764,178 +2741,6 @@ final class GraphAutomationRuntime: ObservableObject {
         }
         if raw >= 1 && raw <= 16 { return raw }
         return 1
-    }
-
-    private func clamp7(_ value: Int) -> Int {
-        max(0, min(127, value))
-    }
-
-    private func clamp14(_ value: Int) -> Int {
-        max(0, min(16383, value))
-    }
-
-    private func midiStatus(base: UInt8, channel: Int) -> UInt8 {
-        let ch = UInt8(max(1, min(16, channel)) - 1)
-        return base | ch
-    }
-
-    private func midiCC(channel: Int, controller: Int, value: Int) -> [UInt8] {
-        let status = midiStatus(base: 0xB0, channel: channel)
-        return [status, UInt8(clamp7(controller)), UInt8(clamp7(value))]
-    }
-
-    private func midiProgramChange(channel: Int, program: Int) -> [UInt8] {
-        let status = midiStatus(base: 0xC0, channel: channel)
-        return [status, UInt8(clamp7(program))]
-    }
-
-    private func midiNoteOn(channel: Int, note: UInt8, velocity: UInt8) -> [UInt8] {
-        let status = midiStatus(base: 0x90, channel: channel)
-        return [status, note, velocity]
-    }
-
-    private func midiNoteOff(channel: Int, note: UInt8, velocity: UInt8) -> [UInt8] {
-        let status = midiStatus(base: 0x80, channel: channel)
-        return [status, note, velocity]
-    }
-
-    private func quNRPNSet(channel: Int, msb: UInt8, lsb: UInt8, value: Int) -> [UInt8] {
-        let coarse = UInt8((value >> 7) & 0x7F)
-        let fine = UInt8(value & 0x7F)
-        return midiCC(channel: channel, controller: 0x63, value: Int(msb)) +
-               midiCC(channel: channel, controller: 0x62, value: Int(lsb)) +
-               midiCC(channel: channel, controller: 0x06, value: Int(coarse)) +
-               midiCC(channel: channel, controller: 0x26, value: Int(fine))
-    }
-
-    private func quNRPNIncrement(channel: Int, msb: UInt8, lsb: UInt8) -> [UInt8] {
-        midiCC(channel: channel, controller: 0x63, value: Int(msb)) +
-        midiCC(channel: channel, controller: 0x62, value: Int(lsb)) +
-        midiCC(channel: channel, controller: 0x60, value: 0x00)
-    }
-
-    private func quParameterNumber(action: DashboardGraph.QuConsoleAction) -> (msb: UInt8, lsb: UInt8)? {
-        if action.useManualParameter {
-            return (UInt8(clamp7(action.manualMSB)), UInt8(clamp7(action.manualLSB)))
-        }
-
-        switch action.kind {
-        case .channelMute, .groupMute:
-            return quMuteParameter(action: action)
-        case .channelLevel, .channelPan, .sendLevel, .groupLevel, .fxSendLevel, .fxReturnLevel:
-            return quLevelParameter(action: action)
-        case .mixAssign:
-            return quAssignParameter(action: action)
-        case .sceneRecall, .softKey:
-            return nil
-        }
-    }
-
-    private func quMuteParameter(action: DashboardGraph.QuConsoleAction) -> (msb: UInt8, lsb: UInt8)? {
-        switch action.sourceKind {
-        case .input:
-            return (0x00, UInt8(clamp7(action.sourceIndex - 1)))
-        case .st1:
-            return (0x00, 0x20)
-        case .st2:
-            return (0x00, 0x22)
-        case .usb:
-            return (0x00, 0x24)
-        case .fxReturn:
-            return (0x00, UInt8(0x3C + max(0, min(5, action.sourceIndex - 1))))
-        case .lr:
-            return (0x00, 0x44)
-        case .mix:
-            return (0x00, UInt8(0x45 + max(0, min(11, action.sourceIndex - 1))))
-        case .dca:
-            return (0x02, UInt8(max(0, min(7, action.sourceIndex - 1))))
-        case .muteGroup:
-            return (0x04, UInt8(max(0, min(7, action.sourceIndex - 1))))
-        case .group:
-            return nil
-        }
-    }
-
-    private func quLevelParameter(action: DashboardGraph.QuConsoleAction) -> (msb: UInt8, lsb: UInt8)? {
-        guard let dest = quDestinationFor(action: action) else { return nil }
-
-        switch action.sourceKind {
-        case .input:
-            return quInputToDestinationParameter(sourceIndex: action.sourceIndex, destination: dest)
-        case .st1:
-            if dest.kind == .lr { return (0x40, 0x20) }
-            return nil
-        case .st2:
-            if dest.kind == .lr { return (0x40, 0x22) }
-            return nil
-        case .usb:
-            if dest.kind == .lr { return (0x40, 0x24) }
-            return nil
-        case .group:
-            if dest.kind == .lr {
-                return (0x40, UInt8(0x30 + max(0, min(11, action.sourceIndex - 1))))
-            }
-            return nil
-        case .fxReturn:
-            if dest.kind == .lr {
-                return (0x40, UInt8(0x3C + max(0, min(5, action.sourceIndex - 1))))
-            }
-            return nil
-        case .mix:
-            if dest.kind == .lr {
-                return (0x40, UInt8(0x45 + max(0, min(11, action.sourceIndex - 1))))
-            }
-            if dest.kind == .mix {
-                return (0x4F, UInt8(max(1, min(12, action.sourceIndex))))
-            }
-            return nil
-        case .lr:
-            // Output control for LR master fader.
-            return (0x4F, 0x00)
-        default:
-            return nil
-        }
-    }
-
-    private func quAssignParameter(action: DashboardGraph.QuConsoleAction) -> (msb: UInt8, lsb: UInt8)? {
-        // Assignment tables are extensive; allow manual parameter entry for now.
-        return nil
-    }
-
-    private struct QuDestinationRef {
-        var kind: DashboardGraph.QuDestinationKind
-        var index: Int
-    }
-
-    private func quDestinationFor(action: DashboardGraph.QuConsoleAction) -> QuDestinationRef? {
-        switch action.destinationKind {
-        case .lr:
-            return QuDestinationRef(kind: .lr, index: 1)
-        case .mix:
-            return QuDestinationRef(kind: .mix, index: max(1, min(12, action.destinationIndex)))
-        case .fxSend:
-            return QuDestinationRef(kind: .fxSend, index: max(1, min(4, action.destinationIndex)))
-        }
-    }
-
-    private func quInputToDestinationParameter(sourceIndex: Int, destination: QuDestinationRef) -> (msb: UInt8, lsb: UInt8)? {
-        let idx = max(1, min(32, sourceIndex)) - 1
-        switch destination.kind {
-        case .lr:
-            return (0x40, UInt8(idx))
-        case .mix:
-            let base = 0x44 + (destination.index - 1)
-            let raw = base + (idx * 0x0C)
-            let msb = 0x40 + (raw / 0x80)
-            let lsb = raw % 0x80
-            return (UInt8(msb), UInt8(lsb))
-        case .fxSend:
-            let base = 0x14 + (destination.index - 1)
-            let raw = base + (idx * 0x04)
-            let msb = 0x4C + (raw / 0x80)
-            let lsb = raw % 0x80
-            return (UInt8(msb), UInt8(lsb))
-        }
     }
 
     /// Best-effort lookup of a console node's external device id from the graph model.
@@ -3408,5 +3213,227 @@ final class GraphAutomationRuntime: ObservableObject {
         }
 
         return out
+    }
+}
+
+// MARK: - Qu-5/6/7 MIDI protocol
+
+/// Builds the MIDI bytes for Qu console actions, following Allen & Heath's *Qu-5/6/7 MIDI
+/// Protocol* (Issue 2, firmware V1.1+). The parameter numbers below are that document's
+/// reference tables. Qu-16/24/32 use a different protocol (*Qu MIDI Protocol* V1.9: Note On
+/// mutes, NRPN MSB = channel), so these tables don't apply to them.
+enum QuMidiProtocol {
+    /// Mono inputs Ip1-Ip32.
+    static let inputCount = 32
+    /// 300 scenes in banks 00-02.
+    static let sceneCount = 300
+
+    /// `channel` is the MIDI channel 1...16.
+    static func midiBytes(for action: DashboardGraph.QuConsoleAction, channel: Int) -> [UInt8]? {
+        switch action.kind {
+        case .sceneRecall:
+            let bankValue = max(1, action.bank ?? 1)
+            let baseProgram = max(1, action.program ?? 1)
+            let programValue: Int
+            switch action.sceneRecallMode {
+            case .custom:
+                programValue = baseProgram
+            case .next:
+                programValue = min(128, baseProgram + 1)
+            case .previous:
+                programValue = max(1, baseProgram - 1)
+            }
+            // Banks 1-3 (00-02 on the wire), and no scene past 300.
+            guard bankValue <= 3, programValue <= 128,
+                  (bankValue - 1) * 128 + programValue <= sceneCount else { return nil }
+            return midiCC(channel: channel, controller: 0x00, value: bankValue - 1) +
+                   midiProgramChange(channel: channel, program: programValue - 1)
+
+        case .softKey:
+            let key = max(1, min(16, action.softKey))
+            let note = UInt8(0x30 + (key - 1))
+            return midiNoteOn(channel: channel, note: note, velocity: 0x7F) +
+                   midiNoteOff(channel: channel, note: note, velocity: 0x00)
+
+        case .channelMute, .groupMute:
+            guard let param = parameterNumber(for: action) else { return nil }
+            switch action.muteMode {
+            case .on:
+                return nrpnSet(channel: channel, msb: param.msb, lsb: param.lsb, value: 1)
+            case .off:
+                return nrpnSet(channel: channel, msb: param.msb, lsb: param.lsb, value: 0)
+            case .toggle:
+                return nrpnIncrement(channel: channel, msb: param.msb, lsb: param.lsb)
+            }
+
+        case .mixAssign:
+            guard let param = parameterNumber(for: action) else { return nil }
+            return nrpnSet(channel: channel, msb: param.msb, lsb: param.lsb, value: action.boolValue ? 1 : 0)
+
+        case .channelLevel, .sendLevel, .groupLevel, .fxSendLevel, .fxReturnLevel, .channelPan:
+            guard let param = parameterNumber(for: action) else { return nil }
+            let value = max(0, min(16383, action.value))
+            return nrpnSet(channel: channel, msb: param.msb, lsb: param.lsb, value: value)
+        }
+    }
+
+    static func parameterNumber(for action: DashboardGraph.QuConsoleAction) -> (msb: UInt8, lsb: UInt8)? {
+        if action.useManualParameter {
+            return (UInt8(clamp7(action.manualMSB)), UInt8(clamp7(action.manualLSB)))
+        }
+
+        switch action.kind {
+        case .channelMute, .groupMute:
+            return muteParameter(source: action.sourceKind, index: action.sourceIndex)
+        case .channelLevel, .sendLevel, .groupLevel, .fxSendLevel, .fxReturnLevel:
+            return levelParameter(source: action.sourceKind, sourceIndex: action.sourceIndex,
+                                  destination: action.destinationKind, destinationIndex: action.destinationIndex)
+        case .channelPan:
+            return panParameter(source: action.sourceKind, sourceIndex: action.sourceIndex,
+                                destination: action.destinationKind, destinationIndex: action.destinationIndex)
+        case .mixAssign:
+            // Assignment tables are extensive; allow manual parameter entry for now.
+            return nil
+        case .sceneRecall, .softKey:
+            return nil
+        }
+    }
+
+    /// "Mute Parameter Numbers" table.
+    static func muteParameter(source: DashboardGraph.QuSourceKind, index: Int) -> (msb: UInt8, lsb: UInt8)? {
+        switch source {
+        case .input:
+            guard (1...inputCount).contains(index) else { return nil }
+            return (0x00, UInt8(index - 1))
+        case .st1:
+            return (0x00, 0x20)
+        case .st2:
+            return (0x00, 0x22)
+        case .usb:
+            return (0x00, 0x24)
+        case .fxReturn:
+            guard (1...6).contains(index) else { return nil }
+            return (0x00, UInt8(0x3C + index - 1))
+        case .lr:
+            return (0x00, 0x44)
+        case .mix:
+            guard (1...12).contains(index) else { return nil }
+            return (0x00, UInt8(0x45 + index - 1))
+        case .dca:
+            guard (1...8).contains(index) else { return nil }
+            return (0x02, UInt8(index - 1))
+        case .muteGroup:
+            guard (1...8).contains(index) else { return nil }
+            return (0x04, UInt8(index - 1))
+        case .group:
+            return nil
+        }
+    }
+
+    /// "Level Parameter Numbers" tables. A mix or LR source means that bus's master fader
+    /// ("Mix Sends", Output column: LR 4F 00, MIX1-12 4F 01-0C); no mix-to-LR send exists.
+    static func levelParameter(source: DashboardGraph.QuSourceKind, sourceIndex: Int,
+                               destination: DashboardGraph.QuDestinationKind, destinationIndex: Int) -> (msb: UInt8, lsb: UInt8)? {
+        switch source {
+        case .input:
+            guard (1...inputCount).contains(sourceIndex) else { return nil }
+            return inputToDestination(input: sourceIndex, destination: destination, destinationIndex: destinationIndex)
+        case .st1:
+            return destination == .lr ? (0x40, 0x20) : nil
+        case .st2:
+            return destination == .lr ? (0x40, 0x22) : nil
+        case .usb:
+            return destination == .lr ? (0x40, 0x24) : nil
+        case .group:
+            guard destination == .lr, (1...12).contains(sourceIndex) else { return nil }
+            return (0x40, UInt8(0x30 + sourceIndex - 1))
+        case .fxReturn:
+            guard destination == .lr, (1...6).contains(sourceIndex) else { return nil }
+            return (0x40, UInt8(0x3C + sourceIndex - 1))
+        case .mix:
+            guard destination != .fxSend, (1...12).contains(sourceIndex) else { return nil }
+            return (0x4F, UInt8(sourceIndex))
+        case .lr:
+            return (0x4F, 0x00)
+        case .dca, .muteGroup:
+            return nil
+        }
+    }
+
+    /// "Panning/Balance Parameter Numbers" tables. Each pan parameter is the matching send
+    /// level parameter with 0x10 added to the MSB (Ip1 to LR: level 40 00, pan 50 00; Ip24
+    /// to Aux5&6: level 42 5C, pan 52 5C). Masters (4F xx) and FX sends have no pan.
+    static func panParameter(source: DashboardGraph.QuSourceKind, sourceIndex: Int,
+                             destination: DashboardGraph.QuDestinationKind, destinationIndex: Int) -> (msb: UInt8, lsb: UInt8)? {
+        guard destination != .fxSend else { return nil }
+        switch source {
+        case .mix, .lr, .dca, .muteGroup:
+            return nil
+        case .input, .st1, .st2, .usb, .group, .fxReturn:
+            guard let level = levelParameter(source: source, sourceIndex: sourceIndex,
+                                             destination: destination, destinationIndex: destinationIndex),
+                  level.msb >= 0x40, level.msb < 0x4C else { return nil }
+            return (level.msb + 0x10, level.lsb)
+        }
+    }
+
+    /// Input to LR (40 00-1F), to Aux 1-12 (base 40 44, 12 per input), or to FX send 1-4
+    /// (base 4C 14, 4 per input).
+    static func inputToDestination(input: Int, destination: DashboardGraph.QuDestinationKind,
+                                   destinationIndex: Int) -> (msb: UInt8, lsb: UInt8)? {
+        let idx = input - 1
+        switch destination {
+        case .lr:
+            return (0x40, UInt8(idx))
+        case .mix:
+            guard (1...12).contains(destinationIndex) else { return nil }
+            let raw = 0x44 + (destinationIndex - 1) + (idx * 0x0C)
+            return (UInt8(0x40 + raw / 0x80), UInt8(raw % 0x80))
+        case .fxSend:
+            guard (1...4).contains(destinationIndex) else { return nil }
+            let raw = 0x14 + (destinationIndex - 1) + (idx * 0x04)
+            return (UInt8(0x4C + raw / 0x80), UInt8(raw % 0x80))
+        }
+    }
+
+    // MARK: MIDI helpers
+
+    static func nrpnSet(channel: Int, msb: UInt8, lsb: UInt8, value: Int) -> [UInt8] {
+        let coarse = (value >> 7) & 0x7F
+        let fine = value & 0x7F
+        return midiCC(channel: channel, controller: 0x63, value: Int(msb)) +
+               midiCC(channel: channel, controller: 0x62, value: Int(lsb)) +
+               midiCC(channel: channel, controller: 0x06, value: coarse) +
+               midiCC(channel: channel, controller: 0x26, value: fine)
+    }
+
+    static func nrpnIncrement(channel: Int, msb: UInt8, lsb: UInt8) -> [UInt8] {
+        midiCC(channel: channel, controller: 0x63, value: Int(msb)) +
+        midiCC(channel: channel, controller: 0x62, value: Int(lsb)) +
+        midiCC(channel: channel, controller: 0x60, value: 0x00)
+    }
+
+    private static func clamp7(_ value: Int) -> Int {
+        max(0, min(127, value))
+    }
+
+    private static func midiStatus(base: UInt8, channel: Int) -> UInt8 {
+        base | UInt8(max(1, min(16, channel)) - 1)
+    }
+
+    private static func midiCC(channel: Int, controller: Int, value: Int) -> [UInt8] {
+        [midiStatus(base: 0xB0, channel: channel), UInt8(clamp7(controller)), UInt8(clamp7(value))]
+    }
+
+    private static func midiProgramChange(channel: Int, program: Int) -> [UInt8] {
+        [midiStatus(base: 0xC0, channel: channel), UInt8(clamp7(program))]
+    }
+
+    private static func midiNoteOn(channel: Int, note: UInt8, velocity: UInt8) -> [UInt8] {
+        [midiStatus(base: 0x90, channel: channel), note, velocity]
+    }
+
+    private static func midiNoteOff(channel: Int, note: UInt8, velocity: UInt8) -> [UInt8] {
+        [midiStatus(base: 0x80, channel: channel), note, velocity]
     }
 }

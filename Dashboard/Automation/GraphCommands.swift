@@ -35,9 +35,9 @@ enum ConsoleCommand: Equatable {
     case fireSnapshot(externalDeviceId: UUID, snapshot: ConsoleSnapshotSelector)
 
     /// Set a normalized channel parameter (mute/level/pan). Value semantics documented
-    /// on `ConsoleParameterKind`. Not all consoles/parameters are supported — connectors
-    /// that don't support a given (console, parameter) pair silently no-op, matching the
-    /// existing pattern for unsupported ConsoleCommand cases.
+    /// on `ConsoleParameterKind`. Not all consoles/parameters are supported — a connector
+    /// that doesn't support a given (console, parameter) pair sends nothing and reports it
+    /// in its `ConsoleExecutionResult`.
     case setChannelParameter(externalDeviceId: UUID, channel: Int, parameter: ConsoleParameterKind, value: Double)
 
     /// Explicitly create a snapshot at the given index.
