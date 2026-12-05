@@ -2939,7 +2939,7 @@ private func addNodeRow(_ group: AddableGroup, canvasSize: CGSize, isHighlighted
 private func addNodeRowLabel(_ group: AddableGroup, isHighlighted: Bool = false) -> some View {
     let tint = addNodeCategoryColor(group.category)
     HStack(spacing: 12) {
-        RoundedRectangle(cornerRadius: 2)
+        RoundedRectangle(cornerRadius: 2, style: .continuous)
             .fill(tint.opacity(0.9))
             .frame(width: 4)
 
@@ -2978,16 +2978,16 @@ private func addNodeRowLabel(_ group: AddableGroup, isHighlighted: Bool = false)
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
     .background(
-        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
             .fill(Color.white.opacity(GraphNodeStyleTokens.subtleFillOpacity))
             .overlay(
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                     .fill(tint.opacity(GraphNodeStyleTokens.elevatedFillOpacity))
             )
     )
     .overlay(
         // The row Return adds.
-        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
             .strokeBorder(Color.accentColor, lineWidth: 1.5)
             .opacity(isHighlighted ? 1 : 0)
     )
@@ -3013,7 +3013,7 @@ private func addNodeSidebar(categories: [String]) -> some View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(addNodeSelectedCategory == "All" ? Color.white.opacity(0.08) : .clear)
             )
         }
@@ -3045,7 +3045,7 @@ private func addNodeSidebar(categories: [String]) -> some View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(
-                            RoundedRectangle(cornerRadius: 8)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(addNodeSelectedCategory == cat ? Color.white.opacity(0.08) : .clear)
                         )
                     }
@@ -3540,11 +3540,11 @@ private func peopleNameFormatSettingsPopover(
     .padding(14)
     .frame(width: 320)
     .background(
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(Color.black.opacity(0.85))
     )
     .overlay(
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .stroke(Color.white.opacity(GraphNodeStyleTokens.secondaryBorderOpacity), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
     )
     .shadow(color: Color.black.opacity(0.45), radius: 14, x: 0, y: 8)
@@ -5347,7 +5347,7 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
                         ), variableValues: GraphRuntime.universalVariableValuesByName(tab: tab), multiline: true)
                         .frame(height: 90)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .stroke(Color.white.opacity(GraphNodeStyleTokens.secondaryBorderOpacity), lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
                         )
                     }
@@ -6967,7 +6967,7 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
             .background(
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                     .fill(Color.white.opacity(GraphNodeStyleTokens.cardFillOpacity))
             )
             .padding(.horizontal, 16)
@@ -6995,11 +6995,11 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
         }
         .frame(width: 660)
         .background(
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.ultraThinMaterial)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(Color.white.opacity(0.14), lineWidth: 1)
         )
         .shadow(radius: 28)
@@ -7043,11 +7043,11 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
                     }
                     .padding(16)
                     .background(
-                        RoundedRectangle(cornerRadius: 14)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(.ultraThinMaterial)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(Color.white.opacity(0.18), lineWidth: 1)
                     )
                     .shadow(radius: 22)
@@ -7097,7 +7097,7 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
                                 .padding(.vertical, 8)
                                 .padding(.horizontal, 10)
                                 .background(
-                                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                                         .fill(Color.white.opacity(GraphNodeStyleTokens.cardFillOpacity))
                                 )
                             }
@@ -7183,11 +7183,11 @@ private func canvasBackedModuleGroupNodeView(
         }
         .overlay(invalidLinkHoverOverlay(for: nodeId))
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(linkingFromNodeId == nodeId ? Color.accentColor.opacity(0.9) : Color.clear, lineWidth: 2)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(selectedGraphNodeIds.contains(nodeId) ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 2)
         )
         .overlay(alignment: .trailing) {
@@ -7471,15 +7471,15 @@ private func graphOnlyModuleGroupNodeView(
         }
         .overlay(invalidLinkHoverOverlay(for: nodeId))
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(linkingFromNodeId == nodeId ? Color.accentColor.opacity(0.9) : Color.clear, lineWidth: 2)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(selectedGraphNodeIds.contains(nodeId) ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 2)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(canReceiveLinks && isHoverReceiver ? Color.accentColor.opacity(0.9) : Color.clear, lineWidth: 2)
         )
         .overlay(alignment: .leading) {
@@ -8158,11 +8158,11 @@ private func consoleNodeView(
     }
     .overlay(invalidLinkHoverOverlay(for: nodeId))
     .overlay(
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .stroke(hoverReceiverNodeId == nodeId ? Color.accentColor.opacity(0.9) : Color.clear, lineWidth: 2)
     )
     .overlay(
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .stroke(selectedGraphNodeIds.contains(nodeId) ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 2)
     )
     .overlay(alignment: .leading) {
@@ -8230,16 +8230,16 @@ private func missingConsoleNodeView(nodeId: UUID) -> some View {
     .padding(12)
     .frame(width: consoleNodeWidth, alignment: .leading)
     .background(
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(Color.white.opacity(GraphNodeStyleTokens.cardFillOpacity))
     )
     .overlay(invalidLinkHoverOverlay(for: nodeId))
     .overlay(
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .stroke(isHoverReceiver ? Color.accentColor.opacity(0.9) : Color.clear, lineWidth: 2)
     )
     .overlay(
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .stroke(isSelected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 2)
     )
     .modifier(nodePositioner(nodeId))
@@ -8466,11 +8466,11 @@ private func vistaNodeView(nodeId: UUID, pos: CGPoint) -> some View {
     }
     .overlay(invalidLinkHoverOverlay(for: nodeId))
     .overlay(
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .stroke(hoverReceiverNodeId == nodeId ? Color.accentColor.opacity(0.9) : Color.clear, lineWidth: 2)
     )
     .overlay(
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .stroke(selectedGraphNodeIds.contains(nodeId) ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 2)
     )
     .overlay(alignment: .leading) {
@@ -9328,9 +9328,9 @@ private func invalidLinkHoverOverlay(for nodeId: UUID) -> some View {
     // During a link drag, nodes that can't take the link are dimmed so valid targets stand out.
     let isDimmed = linkingFromNodeId != nil && linkDragIncompatibleNodeIds.contains(nodeId)
     ZStack(alignment: .top) {
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .fill(Color.black.opacity(isDimmed ? 0.5 : 0))
-        RoundedRectangle(cornerRadius: 14)
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
             .stroke(isInvalidHover ? Color.red.opacity(0.9) : Color.clear, lineWidth: 2)
         if isInvalidHover {
             Label("Can\u{2019}t link here", systemImage: "nosign")

@@ -442,7 +442,7 @@ struct ActionGraphNodeView<Settings: View>: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(
-                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.runButtonCornerRadius)
+                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.runButtonCornerRadius, style: .continuous)
                         .fill(Color.white.opacity(GraphNodeStyleTokens.runButtonFillOpacity))
                 )
             }
@@ -593,7 +593,7 @@ struct RepeaterGraphNodeView<Settings: View>: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                             .fill(Color.white.opacity(GraphNodeStyleTokens.runButtonFillOpacity))
                     )
             }
@@ -782,7 +782,7 @@ struct DelayGraphNodeView<Settings: View>: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                             .fill(Color.white.opacity(GraphNodeStyleTokens.runButtonFillOpacity))
                     )
             }
@@ -937,7 +937,7 @@ struct ConditionGraphNodeView<Settings: View>: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                             .fill(Color.white.opacity(GraphNodeStyleTokens.runButtonFillOpacity))
                     )
             }
@@ -1029,11 +1029,11 @@ struct ConditionGraphNodeView<Settings: View>: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .fill(Color.white.opacity(0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .stroke(
                     warningStyle == .error ? Color.red.opacity(0.20) : Color.orange.opacity(0.18),
                     lineWidth: GraphNodeStyleTokens.borderStrokeWidth
@@ -1130,7 +1130,7 @@ struct SmartLightGraphNodeView<Settings: View>: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+                        RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                             .fill(Color.white.opacity(GraphNodeStyleTokens.runButtonFillOpacity))
                     )
             }
@@ -1241,11 +1241,11 @@ struct SmartLightGraphNodeView<Settings: View>: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .fill(Color.white.opacity(0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius)
+            RoundedRectangle(cornerRadius: GraphNodeStyleTokens.secondaryCornerRadius, style: .continuous)
                 .stroke(
                     warningStyle == .error ? Color.red.opacity(0.20) : Color.orange.opacity(0.18),
                     lineWidth: GraphNodeStyleTokens.borderStrokeWidth

@@ -64,23 +64,23 @@ struct GraphNodeChromeContainer<Content: View>: View {
             .padding(contentPadding)
             .background(
                 ZStack {
-                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                         .fill(Color.white.opacity(GraphNodeStyleTokens.baseFillOpacity))
-                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+                    RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                         .fill(showsError ? errorTint : tint)
                         .blendMode(.screen)
                 }
             )
             .overlay(
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                     .stroke(showsError ? errorBorder : border, lineWidth: GraphNodeStyleTokens.borderStrokeWidth)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                     .stroke(isHoverReceiver ? Color.accentColor.opacity(0.9) : Color.clear, lineWidth: GraphNodeStyleTokens.selectionStrokeWidth)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius)
+                RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
                     .stroke(isSelected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: GraphNodeStyleTokens.selectionStrokeWidth)
             )
             .overlay(alignment: .leading) {

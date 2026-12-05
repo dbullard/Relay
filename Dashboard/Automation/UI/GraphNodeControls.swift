@@ -153,11 +153,11 @@ struct GraphTextField<Field: View>: View {
             alignment: frameAlignment
         )
         .background(
-            RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius, style: .continuous)
                 .fill(GraphControlMetrics.fieldFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius)
+            RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius, style: .continuous)
                 .strokeBorder(GraphControlMetrics.border, lineWidth: 1)
         )
         .contentShape(Rectangle())
@@ -390,7 +390,7 @@ struct GraphPicker<SelectionValue: Hashable, Content: View, Label: View>: View {
                             .frame(minWidth: 28, maxHeight: .infinity)
                             .background(
                                 // Concentric with the track (ui-rules S1).
-                                RoundedRectangle(cornerRadius: outerRadius - inset)
+                                RoundedRectangle(cornerRadius: outerRadius - inset, style: .continuous)
                                     .fill(selected ? GraphControlMetrics.selectedSegmentFill : Color.clear)
                             )
                             .contentShape(Rectangle())
@@ -403,7 +403,7 @@ struct GraphPicker<SelectionValue: Hashable, Content: View, Label: View>: View {
         .padding(inset)
         .frame(height: height)
         .background(
-            RoundedRectangle(cornerRadius: outerRadius).fill(GraphControlMetrics.controlFill)
+            RoundedRectangle(cornerRadius: outerRadius, style: .continuous).fill(GraphControlMetrics.controlFill)
         )
         .opacity(isEnabled ? 1 : 0.5)
     }
@@ -439,11 +439,11 @@ struct GraphPicker<SelectionValue: Hashable, Content: View, Label: View>: View {
             .padding(.horizontal, 7)
             .frame(height: height)
             .background(
-                RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius)
+                RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius, style: .continuous)
                     .fill(GraphControlMetrics.controlFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius)
+                RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius, style: .continuous)
                     .strokeBorder(GraphControlMetrics.border, lineWidth: 1)
             )
             .contentShape(Rectangle())
@@ -527,7 +527,7 @@ private struct GraphPickerMenuRow: View {
             .padding(.horizontal, 6)
             .frame(minHeight: 22)
             .background(
-                RoundedRectangle(cornerRadius: 4)
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(isHovered ? Color.accentColor : Color.clear)
             )
             .contentShape(Rectangle())
@@ -595,7 +595,7 @@ private struct GraphMenuRowButtonStyle: ButtonStyle {
                 .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 4)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(isHovered ? Color.accentColor : Color.clear)
                 )
                 .contentShape(Rectangle())
@@ -650,10 +650,10 @@ struct GraphStepper<Label: View>: View {
             }
             .frame(width: 15, height: GraphControlMetrics.height(for: controlSize))
             .background(
-                RoundedRectangle(cornerRadius: 4).fill(GraphControlMetrics.controlFill)
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(GraphControlMetrics.controlFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 4)
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .strokeBorder(GraphControlMetrics.border, lineWidth: 1)
             )
             .opacity(isEnabled ? 1 : 0.5)
@@ -758,10 +758,10 @@ struct GraphCheckboxToggleStyle: ToggleStyle {
 
         private var checkboxLabel: some View {
             HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 3.5)
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                     .fill(configuration.isOn ? Color.accentColor : GraphControlMetrics.fieldFill)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 3.5)
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                             .strokeBorder(
                                 configuration.isOn ? Color.clear : Color.white.opacity(0.28),
                                 lineWidth: 1
@@ -814,10 +814,10 @@ struct GraphPushButtonStyle: ButtonStyle {
                 .padding(.horizontal, controlSize == .small || controlSize == .mini ? 7 : 10)
                 .frame(minHeight: GraphControlMetrics.height(for: controlSize))
                 .background(
-                    RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius + 1).fill(fill)
+                    RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius + 1, style: .continuous).fill(fill)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius + 1)
+                    RoundedRectangle(cornerRadius: GraphControlMetrics.cornerRadius + 1, style: .continuous)
                         .strokeBorder(GraphControlMetrics.border, lineWidth: isProminent ? 0 : 1)
                 )
                 .opacity(isEnabled ? 1 : 0.5)
