@@ -180,8 +180,19 @@ struct ViewportPanZoomControls: View {
     @State private var isZoomPopoverPresented: Bool = false
 
     private let zoomPresets: [CGFloat] = [0.25, 0.50, 0.75, 1.00, 1.25, 1.50, 2.00, 3.00]
-    /// U2: 24 pt is the floor for a pointer target; the glyphs alone were ~17 pt.
+    // U2: hit targets sized for the input device; the glyphs alone are ~17 pt.
+    #if os(iOS)
+    /// 44 pt is the touch minimum. Vertical padding drops to 0 so the bar stays
+    /// inside the 44 pt frame below, and the generous hit areas replace spacing.
+    private static let iconHitSize: CGFloat = 44
+    private static let barVerticalPadding: CGFloat = 0
+    private static let itemSpacing: CGFloat = 0
+    #else
+    /// 24 pt is the floor for a pointer target.
     private static let iconHitSize: CGFloat = 24
+    private static let barVerticalPadding: CGFloat = 2
+    private static let itemSpacing: CGFloat = 10
+    #endif
 
     var body: some View {
         GeometryReader { proxy in
@@ -192,7 +203,7 @@ struct ViewportPanZoomControls: View {
     }
 
     private func controls(defaultZoomAnchor: CGPoint) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Self.itemSpacing) {
             Button { zoomIn(anchor: defaultZoomAnchor) } label: {
                 Image(systemName: "plus.magnifyingglass")
                     .font(.system(size: 13, weight: .semibold))
@@ -298,7 +309,7 @@ struct ViewportPanZoomControls: View {
         }
         // Padding trimmed by the hit-area growth so the bar keeps its size.
         .padding(.horizontal, 8)
-        .padding(.vertical, 2)
+        .padding(.vertical, Self.barVerticalPadding)
         .background(.ultraThinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
