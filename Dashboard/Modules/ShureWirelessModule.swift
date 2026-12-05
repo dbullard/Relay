@@ -497,9 +497,11 @@ enum ShureSLXDProtocol {
 /// reference has no BATT_MINS (BATT_RUN_TIME is its runtime, in minutes), no
 /// RSSI_LED_BITMAP and no RF_TX_LVL (RF bars and RF freshness come from RX_RF_LVL
 /// and SAMPLE), so ULX-D receivers aren't asked for any of them; they only answered
-/// them with REP ERR. Every other non-Axient, non-SLX-D family (QLX-D, PSM) keeps
-/// the `legacy` sets, unchanged, until its own reference is checked. The reducer
-/// still parses every key.
+/// them with REP ERR. QLX-D gets the same set: Shure's QLX-D reference isn't online,
+/// but real QLXD4 receivers (firmware 2.7.1) answered all three with REP ERR and every
+/// key in this set with a value, the same as real ULXD4 and ULXD4Q receivers (firmware
+/// 2.8.6 and 2.9.0). PSM keeps the `legacy` sets, unchanged, until it's checked. The
+/// reducer still parses every key.
 enum ShureULXDProtocol {
     static func isULXD(networkModel: ShureNetworkModel?, modelIdentifier: String?) -> Bool {
         switch networkModel {
@@ -510,6 +512,17 @@ enum ShureULXDProtocol {
         }
     }
 
+    static func isQLXD(networkModel: ShureNetworkModel?, modelIdentifier: String?) -> Bool {
+        if networkModel == .qlxd4 { return true }
+        return (modelIdentifier ?? "").uppercased().contains("QLXD")
+    }
+
+    /// True for the receivers that get `rfKeys` and `batteryKeys`: ULX-D and QLX-D.
+    static func usesULXDKeys(networkModel: ShureNetworkModel?, modelIdentifier: String?) -> Bool {
+        isULXD(networkModel: networkModel, modelIdentifier: modelIdentifier)
+            || isQLXD(networkModel: networkModel, modelIdentifier: modelIdentifier)
+    }
+
     static let rfKeys = ["RX_RF_LVL", "RF_ANTENNA"]
     static let batteryKeys = ["BATT_CHARGE", "BATT_BARS", "BATT_RUN_TIME"]
 
@@ -517,13 +530,13 @@ enum ShureULXDProtocol {
     static let legacyBatteryKeys = ["BATT_CHARGE", "BATT_BARS", "BATT_MINS", "BATT_RUN_TIME"]
 
     /// RF keys for a non-Axient, non-SLX-D receiver.
-    static func rfKeys(isULXD: Bool) -> [String] {
-        isULXD ? rfKeys : legacyRFKeys
+    static func rfKeys(usesULXDKeys: Bool) -> [String] {
+        usesULXDKeys ? rfKeys : legacyRFKeys
     }
 
     /// Battery keys for a non-Axient, non-SLX-D receiver.
-    static func batteryKeys(isULXD: Bool) -> [String] {
-        isULXD ? batteryKeys : legacyBatteryKeys
+    static func batteryKeys(usesULXDKeys: Bool) -> [String] {
+        usesULXDKeys ? batteryKeys : legacyBatteryKeys
     }
 }
 
@@ -5695,7 +5708,7 @@ final class ShureWirelessService: ObservableObject {
         // SLX-D's reference documents SAMPLE only as the stream METER_RATE
         // starts, never as a request, so it gets no broadcast either.
         let isSLXDModel = Self.isSLXDDeviceModel(device)
-        let isULXDModel = Self.isULXDDeviceModel(device)
+        let usesULXDKeys = Self.usesULXDKeySet(device)
         let supportsSampleAllBroadcast = !Self.isAxientDeviceModel(device) && !isSLXDModel
         var commands: [String] = ["GET 0 ALL"]
         if liveModeEnabled, supportsSampleAllBroadcast {
@@ -5732,7 +5745,7 @@ final class ShureWirelessService: ObservableObject {
                     commands.append("GET \(ch) RSSI_LED_BITMAP 0")
                     commands.append("GET \(ch) CHAN_QUALITY")
                 } else {
-                    for key in ShureULXDProtocol.rfKeys(isULXD: isULXDModel) {
+                    for key in ShureULXDProtocol.rfKeys(usesULXDKeys: usesULXDKeys) {
                         commands.append("GET \(ch) \(key)")
                     }
                 }
@@ -5759,7 +5772,7 @@ final class ShureWirelessService: ObservableObject {
                     commands.append("GET \(ch) TX_BATT_BARS")
                     commands.append("GET \(ch) TX_BATT_MINS")
                 } else {
-                    for key in ShureULXDProtocol.batteryKeys(isULXD: isULXDModel) {
+                    for key in ShureULXDProtocol.batteryKeys(usesULXDKeys: usesULXDKeys) {
                         commands.append("GET \(ch) \(key)")
                     }
                 }
@@ -5818,7 +5831,8 @@ final class ShureWirelessService: ObservableObject {
         var isUdpOnly = false
         var isULXD = false
         var isSLXD = false
-        /// Model-based (not name-based like `isULXD`): picks ULX-D's query set.
+        /// Model-based (not name-based like `isULXD`): picks ULX-D's query set,
+        /// which QLX-D shares.
         var usesULXDCommandSet = false
     }
     private var deviceTraits = DeviceTraits()
@@ -5835,7 +5849,7 @@ final class ShureWirelessService: ObservableObject {
             isUdpOnly: Self.isUdpOnlyShureDevice(device),
             isULXD: model.contains("ULXD") || name.contains("ULX-D") || name.contains("ULXD"),
             isSLXD: Self.isSLXDDeviceModel(device),
-            usesULXDCommandSet: Self.isULXDDeviceModel(device)
+            usesULXDCommandSet: Self.usesULXDKeySet(device)
         )
     }
 
@@ -5847,8 +5861,9 @@ final class ShureWirelessService: ObservableObject {
         ShureSLXDProtocol.isSLXD(networkModel: device.shureNetworkModel, modelIdentifier: device.shureModelIdentifier)
     }
 
-    private static func isULXDDeviceModel(_ device: ExternalDeviceConfig) -> Bool {
-        ShureULXDProtocol.isULXD(networkModel: device.shureNetworkModel, modelIdentifier: device.shureModelIdentifier)
+    /// ULX-D or QLX-D: the receivers that get ShureULXDProtocol's RF and battery keys.
+    private static func usesULXDKeySet(_ device: ExternalDeviceConfig) -> Bool {
+        ShureULXDProtocol.usesULXDKeys(networkModel: device.shureNetworkModel, modelIdentifier: device.shureModelIdentifier)
     }
 
     /// How often this device's `@Published telemetrySnapshot` -- the sole
@@ -6466,7 +6481,7 @@ final class ShureWirelessService: ObservableObject {
         }
         let batteryKeys = isAxientDeviceModel()
             ? ["TX_BATT_CHARGE_PERCENT", "TX_BATT_BARS", "TX_BATT_MINS"]
-            : ShureULXDProtocol.batteryKeys(isULXD: deviceTraits.usesULXDCommandSet)
+            : ShureULXDProtocol.batteryKeys(usesULXDKeys: deviceTraits.usesULXDCommandSet)
         for key in batteryKeys {
             sendRaw("GET \(channelIndex) \(key)", priority: priority)
         }
