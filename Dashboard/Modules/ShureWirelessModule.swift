@@ -416,6 +416,83 @@ enum ShureSampleFrameTelemetryParser {
     }
 }
 
+struct ShureSLXDSampleFrameTelemetry: Equatable {
+    /// Audio levels in Relay's 0–20 meter units.
+    let audioPeakLevel: Double
+    let audioRmsLevel: Double
+    /// RSSI in dBm (-120 to 0).
+    let rssiDbm: Double
+}
+
+/// SLX-D's command set, per Shure's SLX-D command-strings reference. It is much
+/// smaller than ULX-D's: there is no RF_ANTENNA, AUDIO_LVL, AUDIO_MUTE, BATT_*,
+/// RF_TX_LVL, RX_RF_LVL, RSSI_LED_BITMAP or TX_DEVICE_ID. The transmitter is
+/// reported by TX_MODEL (UNKNOWN when none is received), the battery by
+/// TX_BATT_BARS/TX_BATT_MINS, and metering by METER_RATE + SAMPLE.
+enum ShureSLXDProtocol {
+    static func isSLXD(networkModel: ShureNetworkModel?, modelIdentifier: String?) -> Bool {
+        switch networkModel {
+        case .slxd4, .slxd4d:
+            return true
+        default:
+            return (modelIdentifier ?? "").uppercased().contains("SLXD")
+        }
+    }
+
+    static let batteryKeys = ["TX_BATT_BARS", "TX_BATT_MINS"]
+
+    /// Per-channel startup queries. GET 0 ALL already covers these on real
+    /// receivers; they're asked for explicitly in case it doesn't.
+    static func startupChannelCommands(channel: Int) -> [String] {
+        [
+            "GET \(channel) CHAN_NAME",
+            "GET \(channel) FREQUENCY",
+            "GET \(channel) TX_MODEL",
+            "GET \(channel) RSSI",
+            "GET \(channel) AUDIO_LEVEL_RMS"
+        ] + batteryKeys.map { "GET \(channel) \($0)" }
+    }
+
+    /// The query whose reply says whether a transmitter is being received.
+    static func presenceRefreshCommand(channel: Int) -> String {
+        "GET \(channel) TX_MODEL"
+    }
+
+    /// Fallback for a channel whose SAMPLE stream has gone quiet.
+    static func meterRefreshCommands(channel: Int) -> [String] {
+        ["GET \(channel) RSSI", "GET \(channel) AUDIO_LEVEL_RMS"]
+    }
+
+    /// TX_MODEL is SLXD1, SLXD2, … while a transmitter is received, and UNKNOWN otherwise.
+    static func transmitterPresent(txModel: String) -> Bool {
+        let value = txModel.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return !value.isEmpty && value != "UNKNOWN"
+    }
+
+    /// AUDIO_LEVEL_PEAK/RMS report dBFS + 120 (0–120). Relay's meters run 0–20.
+    static func meterLevel(fromReported reported: Double) -> Double {
+        min(max(reported, 0.0), 120.0) / 120.0 * 20.0
+    }
+
+    /// `SAMPLE x ALL audPeak audRms rfRssi`, each a 3-digit value offset by 120.
+    static func parseSample(from rawLine: String) -> ShureSLXDSampleFrameTelemetry? {
+        let parts = rawLine.split(separator: " ")
+        guard parts.count >= 6,
+              parts[0].uppercased() == "SAMPLE",
+              parts[2].uppercased() == "ALL",
+              let peak = Double(parts[3]),
+              let rms = Double(parts[4]),
+              let rssi = Double(parts[5]) else {
+            return nil
+        }
+        return ShureSLXDSampleFrameTelemetry(
+            audioPeakLevel: meterLevel(fromReported: peak),
+            audioRmsLevel: meterLevel(fromReported: rms),
+            rssiDbm: rssi - 120.0
+        )
+    }
+}
+
 enum ShureAxientSampleFrameTelemetryParser {
     static func parse(from rawLine: String) -> ShureAxientSampleFrameTelemetry? {
         let parts = rawLine.split(separator: " ")
@@ -674,6 +751,7 @@ enum ShureRssiLedBitmapDecoder {
 
 private struct ShureReportReductionContext: Sendable {
     let isAxientDevice: Bool
+    let isSLXDDevice: Bool
     let hasBatteryValue: Bool
     let meterRate: Int
     let lastNonZeroMicAudioAt: Date?
@@ -1383,6 +1461,13 @@ private enum ShureReportReducer {
                     let value = parts[3].uppercased()
                     reduction.transmitterPresent = (value != "XX")
                 }
+            case "TX_MODEL":
+                // SLX-D's only transmitter-presence signal. Axient also
+                // reports TX_MODEL but its presence comes from CHAN_QUALITY
+                // and TX_DEVICE_ID, so this stays SLX-D only.
+                if context.isSLXDDevice, parts.count >= 4 {
+                    reduction.transmitterPresent = ShureSLXDProtocol.transmitterPresent(txModel: String(parts[3]))
+                }
             case "TX_DEVICE_ID":
                 if let value = ShureIncomingFrameParser.bracedValue(in: frame.rawLine) {
                     reduction.transmitterDeviceIDPresent = !value.isEmpty
@@ -1486,7 +1571,11 @@ private enum ShureReportReducer {
         guard parts.count >= 4 else { return nil }
 
         var allowedAudioKeys: Set<String> = ["AUDIO_LVL"]
-        if context.isAxientDevice {
+        if context.isSLXDDevice {
+            // RMS only: it is what the meters show, and letting PEAK write
+            // the same level would make the two fight.
+            allowedAudioKeys = ["AUDIO_LEVEL_RMS"]
+        } else if context.isAxientDevice {
             allowedAudioKeys.formUnion([
                 "AUDIO_LEVEL_PEAK",
                 "AUDIO_LEVEL_RMS",
@@ -1533,11 +1622,10 @@ private enum ShureReportReducer {
             }
             isOverload = (mask & 0x80) != 0
             level = Double(count) / 8.0 * 20.0
-        } else if context.isAxientDevice,
+        } else if context.isAxientDevice || context.isSLXDDevice,
                   (keyUpper == "AUDIO_LEVEL_PEAK" || keyUpper == "AUDIO_LEVEL_RMS"),
                   let raw = level {
-            let clamped = min(max(raw, 0.0), 120.0)
-            level = (clamped / 120.0) * 20.0
+            level = ShureSLXDProtocol.meterLevel(fromReported: raw)
         }
 
         guard let level else { return nil }
@@ -5521,6 +5609,8 @@ final class ShureWirelessService: ObservableObject {
     }
 
     func sendSampleAll() {
+        // SLX-D only streams SAMPLE after METER_RATE; it rejects this request.
+        guard !deviceTraits.isSLXD else { return }
         sendRaw("SAMPLE 0 ALL")
     }
 
@@ -5568,7 +5658,10 @@ final class ShureWirelessService: ObservableObject {
         // but the same rejection happens on plain AD4Q -- broadened to
         // every Axient Digital model. Rely on unprompted SAMPLE streaming
         // once METER_RATE is set per channel instead.
-        let supportsSampleAllBroadcast = !Self.isAxientDeviceModel(device)
+        // SLX-D's reference documents SAMPLE only as the stream METER_RATE
+        // starts, never as a request, so it gets no broadcast either.
+        let isSLXDModel = Self.isSLXDDeviceModel(device)
+        let supportsSampleAllBroadcast = !Self.isAxientDeviceModel(device) && !isSLXDModel
         var commands: [String] = ["GET 0 ALL"]
         if liveModeEnabled, supportsSampleAllBroadcast {
             commands.append("SAMPLE 0 ALL")
@@ -5583,6 +5676,10 @@ final class ShureWirelessService: ObservableObject {
             }
 
             for ch in 1...channelCount {
+                if isSLXDModel {
+                    commands.append(contentsOf: ShureSLXDProtocol.startupChannelCommands(channel: ch))
+                    continue
+                }
                 // Keep the startup query set explicit so older 2202 receivers
                 // get the same coverage without relying on GET <ch> ALL support.
                 commands.append("GET \(ch) CHAN_NAME")
@@ -5687,6 +5784,7 @@ final class ShureWirelessService: ObservableObject {
         var isAxient = false
         var isUdpOnly = false
         var isULXD = false
+        var isSLXD = false
     }
     private var deviceTraits = DeviceTraits()
 
@@ -5700,12 +5798,17 @@ final class ShureWirelessService: ObservableObject {
         deviceTraits = DeviceTraits(
             isAxient: Self.isAxientDeviceModel(device),
             isUdpOnly: Self.isUdpOnlyShureDevice(device),
-            isULXD: model.contains("ULXD") || name.contains("ULX-D") || name.contains("ULXD")
+            isULXD: model.contains("ULXD") || name.contains("ULX-D") || name.contains("ULXD"),
+            isSLXD: Self.isSLXDDeviceModel(device)
         )
     }
 
     private func isAxientDeviceModel() -> Bool {
         deviceTraits.isAxient
+    }
+
+    private static func isSLXDDeviceModel(_ device: ExternalDeviceConfig) -> Bool {
+        ShureSLXDProtocol.isSLXD(networkModel: device.shureNetworkModel, modelIdentifier: device.shureModelIdentifier)
     }
 
     /// How often this device's `@Published telemetrySnapshot` -- the sole
@@ -6279,6 +6382,10 @@ final class ShureWirelessService: ObservableObject {
     /// unprompted TX_DEVICE_ID pushes and no explicit RF_ANTENNA requests
     /// at all, while sibling channels with an open tile stayed solid.
     private func sendUlxdPresenceRefresh(for channelIndex: Int, priority: SendPriority = .normal) {
+        if deviceTraits.isSLXD {
+            sendRaw(ShureSLXDProtocol.presenceRefreshCommand(channel: channelIndex), priority: priority)
+            return
+        }
         sendRaw("GET \(channelIndex) RF_ANTENNA", priority: priority)
     }
 
@@ -6311,6 +6418,12 @@ final class ShureWirelessService: ObservableObject {
     /// the night. reduceBattery's parsing still accepts both naming
     /// conventions unconditionally -- only what gets requested changes.
     private func sendMediumPriorityRefresh(for channelIndex: Int, priority: SendPriority = .normal) async {
+        if deviceTraits.isSLXD {
+            for key in ShureSLXDProtocol.batteryKeys {
+                sendRaw("GET \(channelIndex) \(key)", priority: priority)
+            }
+            return
+        }
         let batteryKeys = isAxientDeviceModel()
             ? ["TX_BATT_CHARGE_PERCENT", "TX_BATT_BARS", "TX_BATT_MINS"]
             : ["BATT_CHARGE", "BATT_BARS", "BATT_MINS", "BATT_RUN_TIME"]
@@ -6556,7 +6669,15 @@ final class ShureWirelessService: ObservableObject {
                         // channel at once, so any single stale channel is
                         // reason enough to send it.
                         if !staleMeter.isEmpty {
-                            self.sendSampleAll()
+                            if self.deviceTraits.isSLXD {
+                                for channelIndex in staleMeter {
+                                    for command in ShureSLXDProtocol.meterRefreshCommands(channel: channelIndex) {
+                                        self.sendRaw(command)
+                                    }
+                                }
+                            } else {
+                                self.sendSampleAll()
+                            }
                             sentAnything = true
                         }
                     }
@@ -6794,7 +6915,10 @@ final class ShureWirelessService: ObservableObject {
         // processSampleFrame's non-Axient parser already treats QLX-D's
         // SAMPLE format as the same shape as ULX-D's (see its own comment),
         // so no separate parsing path is needed here.
+        // SLX-D documents METER_RATE too, and meters nothing until it is
+        // set (its default is 00000, metering off).
         return model.contains("ULXD") || model.contains("QLXD") || model.contains("AD4") || model.contains("ANX4") || model.contains("AXIENT")
+            || isSLXDDeviceModel(device)
     }
 
     func setChannelConsumer(_ consumerID: UUID, channelIndex: Int?) {
@@ -7595,6 +7719,7 @@ final class ShureWirelessService: ObservableObject {
     private nonisolated static func prepareIncomingData(
         text: String,
         isAxientDevice: Bool,
+        isSLXDDevice: Bool,
         contextSnapshot: ShureReportContextSnapshot,
         now: Date
     ) async -> ShurePreparedIncomingData {
@@ -7612,6 +7737,7 @@ final class ShureWirelessService: ObservableObject {
 
                 let context = ShureReportReductionContext(
                     isAxientDevice: isAxientDevice,
+                    isSLXDDevice: isSLXDDevice,
                     hasBatteryValue: contextSnapshot.hasBatteryValueByChannel[channelIndex] ?? false,
                     meterRate: contextSnapshot.meterRates[channelIndex] ?? 0,
                     lastNonZeroMicAudioAt: contextSnapshot.lastNonZeroMicAudioAt[channelIndex],
@@ -7929,15 +8055,21 @@ final class ShureWirelessService: ObservableObject {
             return
         }
 
-        guard let parsedTelemetry = ShureSampleFrameTelemetryParser.parseCompactSamplePayload(from: frame.rawLine) else {
-            return
+        let rfBarCount: Int
+        let audioLevel: Double?
+        if deviceTraits.isSLXD {
+            guard let slxd = ShureSLXDProtocol.parseSample(from: frame.rawLine) else { return }
+            rfBarCount = rfBars(fromDbm: slxd.rssiDbm)
+            audioLevel = slxd.audioRmsLevel
+        } else {
+            guard let parsedTelemetry = ShureSampleFrameTelemetryParser.parseCompactSamplePayload(from: frame.rawLine) else {
+                return
+            }
+            rfBarCount = rfBars(fromDbm: parsedTelemetry.rfLevel - 128.0)
+            audioLevel = parsedTelemetry.audioLevel
         }
-
-        let dbm = parsedTelemetry.rfLevel - 128.0
-        let rfBarCount = rfBars(fromDbm: dbm)
         channelRfLastUpdated[chIndex] = now
 
-        let audioLevel = parsedTelemetry.audioLevel
         var acceptedMicLevel: Double? = nil
         if let level = audioLevel,
            shouldAcceptMicLevel(level, channelIndex: chIndex, now: now) {
@@ -8146,6 +8278,7 @@ final class ShureWirelessService: ObservableObject {
         let preparedData = await Self.prepareIncomingData(
             text: text,
             isAxientDevice: isAxientDevice,
+            isSLXDDevice: deviceTraits.isSLXD,
             contextSnapshot: ShureReportContextSnapshot(
                 hasBatteryValueByChannel: hasBatteryValueByChannel,
                 meterRates: channelMeterRates,

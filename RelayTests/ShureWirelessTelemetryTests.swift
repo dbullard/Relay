@@ -24,6 +24,65 @@ final class ShureWirelessTelemetryTests: XCTestCase {
         XCTAssertEqual(parsed?.audioLevel, 19)
     }
 
+    // MARK: SLX-D (Shure SLX-D command-strings reference)
+
+    func testSLXDSampleFrameParsesPeakRmsAndRssi() {
+        // The reference's own example: < SAMPLE 1 ALL 102 102 086 >.
+        let parsed = ShureSLXDProtocol.parseSample(from: "SAMPLE 1 ALL 102 090 086")
+
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.audioPeakLevel ?? 0, 17.0, accuracy: 0.0001)
+        XCTAssertEqual(parsed?.audioRmsLevel ?? 0, 15.0, accuracy: 0.0001)
+        XCTAssertEqual(parsed?.rssiDbm ?? 0, -34.0, accuracy: 0.0001)
+    }
+
+    func testSLXDSampleFrameRejectsShortOrNonNumericPayloads() {
+        XCTAssertNil(ShureSLXDProtocol.parseSample(from: "SAMPLE 1 ALL 102 090"))
+        XCTAssertNil(ShureSLXDProtocol.parseSample(from: "SAMPLE 1 ALL XX 034 000"))
+        XCTAssertNil(ShureSLXDProtocol.parseSample(from: "REP 1 ALL 102 090 086"))
+    }
+
+    func testSLXDMeterLevelClampsToTheDocumentedRange() {
+        XCTAssertEqual(ShureSLXDProtocol.meterLevel(fromReported: 0), 0)
+        XCTAssertEqual(ShureSLXDProtocol.meterLevel(fromReported: 120), 20)
+        XCTAssertEqual(ShureSLXDProtocol.meterLevel(fromReported: 255), 20)
+        XCTAssertEqual(ShureSLXDProtocol.meterLevel(fromReported: -5), 0)
+    }
+
+    func testSLXDTransmitterPresenceComesFromTxModel() {
+        XCTAssertTrue(ShureSLXDProtocol.transmitterPresent(txModel: "SLXD2"))
+        XCTAssertTrue(ShureSLXDProtocol.transmitterPresent(txModel: "SLXD1"))
+        XCTAssertFalse(ShureSLXDProtocol.transmitterPresent(txModel: "UNKNOWN"))
+        XCTAssertFalse(ShureSLXDProtocol.transmitterPresent(txModel: "unknown"))
+        XCTAssertFalse(ShureSLXDProtocol.transmitterPresent(txModel: ""))
+    }
+
+    func testSLXDIsRecognisedFromNetworkModelOrModelIdentifier() {
+        XCTAssertTrue(ShureSLXDProtocol.isSLXD(networkModel: .slxd4d, modelIdentifier: nil))
+        XCTAssertTrue(ShureSLXDProtocol.isSLXD(networkModel: .slxd4, modelIdentifier: nil))
+        XCTAssertTrue(ShureSLXDProtocol.isSLXD(networkModel: nil, modelIdentifier: "slxd4d"))
+        XCTAssertFalse(ShureSLXDProtocol.isSLXD(networkModel: .ulxd4q, modelIdentifier: "ULXD4Q"))
+        XCTAssertFalse(ShureSLXDProtocol.isSLXD(networkModel: nil, modelIdentifier: "AD4Q"))
+    }
+
+    func testSLXDQueriesOnlyKeysItsReferenceDocuments() {
+        let documented: Set<String> = [
+            "CHAN_NAME", "FREQUENCY", "AUDIO_GAIN", "METER_RATE", "RSSI",
+            "AUDIO_LEVEL_PEAK", "AUDIO_LEVEL_RMS", "TX_MODEL", "TX_BATT_BARS", "TX_BATT_MINS"
+        ]
+        let commands = ShureSLXDProtocol.startupChannelCommands(channel: 2)
+            + [ShureSLXDProtocol.presenceRefreshCommand(channel: 2)]
+            + ShureSLXDProtocol.meterRefreshCommands(channel: 2)
+            + ShureSLXDProtocol.batteryKeys.map { "GET 2 \($0)" }
+        for command in commands {
+            let parts = command.split(separator: " ")
+            XCTAssertEqual(parts.first, "GET", command)
+            XCTAssertEqual(parts.dropFirst().first, "2", command)
+            XCTAssertTrue(documented.contains(String(parts[2])), "\(command) isn't in the SLX-D reference")
+        }
+        XCTAssertTrue(commands.contains("GET 2 TX_MODEL"))
+    }
+
     func testAxientSampleFrameUsesMeterFieldsInsteadOfTrailingRssiBytes() {
         let parsed = ShureAxientSampleFrameTelemetryParser.parse(
             from: "SAMPLE 2 ALL 255 003 005 033 XX 00 016 00 021"
