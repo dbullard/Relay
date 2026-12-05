@@ -2109,7 +2109,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
                 case .play:
                     return "Play"
                 case .back:
-                    return "Back"
+                    return "Pause/Back"
                 case .skipForward:
                     return "Skip Forward"
                 case .skipBack:

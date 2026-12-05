@@ -3909,6 +3909,35 @@ private struct ExternalDeviceDetailEditor: View {
                                         Text("Relay uses dLive TLS profile 1 unless you choose another profile. Leave the password blank if that dLive user profile has no password.")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
+
+                                        if device.consoleUseTLS {
+                                            if let fingerprint = device.consoleTLSCertificateSHA256 {
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Text("Trusted certificate (SHA-256)")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                    Text(TLSCertificatePin.displayString(fingerprint))
+                                                        .font(.caption2.monospaced())
+                                                        .textSelection(.enabled)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                    Button("Forget Certificate") {
+                                                        device.consoleTLSCertificateSHA256 = nil
+                                                        onChange()
+                                                    }
+                                                    .controlSize(.small)
+                                                    .disabled(!device.isEnabled)
+                                                    Text("Relay only accepts this certificate. If the console was replaced or reset, forget it and Relay will trust the next one it sees.")
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                }
+                                            } else {
+                                                Text("Relay will trust the console's certificate the first time it connects over TLS, then refuse any other certificate.")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                        }
                                     }
 
                                     let midiChannelBinding = Binding<Int>(

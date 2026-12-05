@@ -19,6 +19,11 @@ they were found, with line numbers from `168c727`.
 Qu send tables are done too. See [Second round](#second-round-groups-c-d-f-and-i). Still
 open: E (dLive TLS), H (Yamaha over RCP), and the low-severity problems 13, 17–19 and 21.
 
+**Update 4 (third round):** E (dLive TLS, trust on first use), problems 13, 17, 18, 19 and 21,
+and the WING checks are done or closed. Vista is now checked against Chroma-Q's own release notes,
+and that check found a wrong address. See [Third round](#third-round-e-the-low-severity-problems-wing-and-vista).
+H and the legacy Qu-16/24/32 were left as they are, by choice.
+
 ## How to read the protocol claims
 
 Each claim names the document it was checked against, with one of these tags:
@@ -35,17 +40,19 @@ Each claim names the document it was checked against, with one of these tags:
 | **[YAM-DM]** | Yamaha, *DM Series OSC Specifications* V2.0.0 (checked) | Official |
 | **[YAM-PM]** | Yamaha, *RIVAGE PM Series OSC Specifications* v1.02 (checked) | Official |
 | **[X32-PGM]** | Patrick-Gilles Maillot, *Unofficial X32/M32 OSC Remote Protocol* | **Unofficial** |
-| **[WING-COMP]** | `bitfocus/companion-module-behringer-wing` source (cited in `WingConsoleService.swift`) | **Unofficial** |
+| **[WING-COMP]** | `bitfocus/companion-module-behringer-wing` source: `src/actions/control.ts`, `src/commands/control.ts` and `src/models/*.ts` (read in the third round) | **Unofficial** |
 | **[YAM-DM7]** | Yamaha, *DM7 Series OSC Specifications* v1.1.0 (cited in `YamahaConsoleService.swift`; superseded by [YAM-DM]) | Official |
 | **[YAM-RCP]** | Yamaha RCP over TCP 49280; documented officially only for MCP1 and amplifiers; Companion's `yamaha-rcp` module covers CL/QL, RIVAGE and DM7 | Partly official |
 | **[DIGICO]** | DiGiCo publishes no third-party OSC spec; the addresses come from the legacy Relay app, and DiGiCo is confirmed on hardware (it carries no PREVIEW badge) | **Unofficial** |
 | **[AVID]** | Avid, "VENUE 8.2 adds OSC support to Avid VENUE S6L" (avid.com resource centre; checked). It describes the modes and trigger types but not the wire framing | Official |
-| **[VISTA]** | Chroma-Q, *Vista 3* OSC documentation | Official |
+| **[VISTA]** | Chroma-Q, *Vista 3 R5.0 Release Notes*, document revision 9 (last modified 03/02/2026), OSC tables on pages 38–43 (checked in the third round). The copy read is hosted by a distributor (sceneteknikk.no), but the document is Chroma-Q's | Official |
+| **[VISTA-COMP]** | `bitfocus/companion-module-chromaq-vista` source, `src/actions.ts` and `src/core/client.ts` | **Unofficial** |
 | **[OSC]** | OpenSoundControl 1.0/1.1 specifications (framing on stream transports) | Official |
 
 "Memory" means I'm relying on my own knowledge of that document and it still needs checking.
 "Code" means I confirmed it by reading Relay's source. X32, WING, DiGiCo and Vista were not checked
-again: the first three have no official third-party spec, and the Vista document wasn't downloaded.
+again: the first three have no official third-party spec. Vista was checked in the third round,
+against [VISTA].
 
 ## Verification against official documents
 
@@ -257,7 +264,7 @@ Transport: OSC over UDP to `host:2223`, always; `device.port` is ignored (`WingC
 | Mute | Standard action → `:42-45` | `/ch/{n}/mute ,i 1\|0` | Same | OK. No upper bound on channels (WING has 40) |
 | Level | `:48-52` | `/ch/{n}/fdr ,f dB` (−144…10) | Same: dB float | OK |
 | Pan | `:55-59` | `/ch/{n}/pan ,i −100…100` | Pan −100…100 | OK if the console accepts an int (Maillot documents a float) |
-| Scene recall | `:62-66` | `/$ctl/lib/$actionidx ,i n`, then `/$ctl/lib/$action ,s "GO"` | Same sequence | Verify that `$actionidx` is the scene's position in the library (whether it is 0- or 1-based, and whether folders count). **The default `"1.00"` is silently dropped** (problem 8) |
+| Scene recall | `:62-66` | `/$ctl/lib/$actionidx ,i n`, then `/$ctl/lib/$action ,s "GO"` | Same sequence | Third round: [WING-COMP] takes a scene number from 1 to 16384 for `$actionidx` (0 keeps the current selection), so 1-based. Relay now rejects numbers outside 1–16384. Whether folders count is still unchecked. **The default `"1.00"` is silently dropped** (problem 8, fixed in the second round) |
 | Channel name | — | — | WING has `/ch/{n}/name` | Gap; the capability correctly says unsupported |
 
 ### Avid VENUE S6L — preview
@@ -276,8 +283,18 @@ templates (`VenueConsoleService.swift`).
 
 Transport: OSC over UDP through `OSCManager` to `device.port` (`VistaIntegration.swift:266-305`).
 It sends `/V3/console/EX/{n}/spbPlay|spbPlayBack|spbSkipForward|spbSkipBack`, `T` and then `F`
-after 120 ms; `gmFader` gets `,f 0…1`. Check the addresses and the `T`/`F` versus float types against
-[VISTA]. Nothing else in this audit touches Vista.
+after 120 ms; `gmFader` gets `,f 0…1`. Nothing else in this audit touches Vista.
+
+Checked in the third round against [VISTA], with [VISTA-COMP] as a second opinion:
+
+| Command | Relay sent | [VISTA] says | Verdict |
+|---|---|---|---|
+| Play | `/V3/console/EX/{n}/spbPlay` | Item 31, same address | OK |
+| Back | `/V3/console/EX/{n}/spbPlayBack` | Item 32, **`spbPauseBack`**; there is no `spbPlayBack` | **Wrong address; fixed** |
+| Skip forward / back | `spbSkipForward`, `spbSkipBack` | Items 34 and 33, same | OK |
+| Grand master | `gmFader ,f 0…1` | Item 22 gives the address without a value; the other faders take 0–1 | Address OK; [VISTA-COMP] also sends 0–1 |
+| Button value | `T`, then `F` 120 ms later | `1` on press, `0` on release; the type isn't stated | **Unverified.** [VISTA-COMP] sends the strings `"true"`/`"false"`, 20 ms apart, so Vista seems to accept more than one type. Check `T`/`F` on hardware |
+| Target | `EX/1` by default | `EX/{n}`, numbered in the order the virtual EXs were added to the show file | OK |
 
 ---
 
@@ -567,13 +584,70 @@ Nothing here was tried on a console either. The tests are in
 - **Low-severity problems 13, 17, 18, 19 and 21,** plus the dLive name length and the WING
   checks from problem 20.
 
+## Third round (E, the low-severity problems, WING and Vista)
+
+Your decisions: trust on first use for dLive TLS; skip Yamaha RCP (H) for now; keep the note for
+legacy Qu-16/24/32 (problem 12); fetch the Vista and WING sources and flag the unofficial ones.
+
+**Done**
+- **E. dLive TLS (problem 5): trust on first use.**
+  - The TLS options now have a verify block (`sec_protocol_options_set_verify_block`). It hashes
+    the console's leaf certificate with SHA-256 (`TLSCertificatePin`, `ConsoleConnector.swift`).
+  - The first time a TLS connection succeeds, Relay saves that fingerprint in the device's settings
+    (`consoleTLSCertificateSHA256`). After that it refuses any other certificate and reports:
+    "The console's TLS certificate isn't the one Relay trusted before…".
+  - Settings shows the trusted fingerprint under the TLS options, with a **Forget Certificate**
+    button for a replaced or reset console. With nothing saved yet, it explains that Relay will
+    trust the first certificate it sees.
+  - A scan or snapshot merge never clears a saved fingerprint. Changing the fingerprint reconnects.
+  - Still unchecked on hardware: the login format (`"%02X,password"`) and the Surface ports
+    51328/51329, both from problem 5.
+- **Problem 17:** the A&H connection now closes as soon as each batch of commands is sent, so
+  the console's unsolicited traffic can't pile up in an unread buffer. The next command opens a
+  fresh connection, which the 3 s connect timeout from group A keeps bounded.
+- **Problem 18:** DiGiCo and X32/M32 now list only the OSC transport. Comments on
+  `ConsoleCapabilities` say that X32's `sceneStore` means writing cues and snippets, and that
+  DiGiCo's mute, fader and macro actions come from DiGiCo's own action editor, not the Standard actions.
+- **Problem 19:** the dead link evaluator in `GraphRuntime.swift` (`evaluate`,
+  `evaluateTriggerEvent`, `pollTriggerEvents` and their helpers, 303 lines) is removed. Trigger
+  automation runs through `GraphAutomationRuntime`. The `GraphEvent` enum is now unused but kept.
+- **WING (problem 20):** channels are limited to 1–40 and scenes to 1–16384, from [WING-COMP].
+  Out-of-range commands now fail with a message on the node instead of being sent.
+- **Vista (problem 21):** "Back" sent `spbPlayBack`, which isn't a Vista address, so the button
+  did nothing. It now sends `spbPauseBack` (item 32 in [VISTA]), and the command is labelled
+  "Pause/Back" to match. Saved graphs keep working: the stored value is still `back`. The other
+  addresses match [VISTA]. See the Vista table above.
+
+**Closed: not a bug**
+- **Problem 13:** a Qu action has no editor for its own MIDI channel; only the device's MIDI
+  Channel setting can be edited, and it applies to every action. The per-action value exists only
+  in older saved data, so the device setting winning is the right behaviour.
+
+**Left as is, by choice**
+- **H. Yamaha over RCP (problem 11)** is skipped for now.
+- **Problem 12:** legacy Qu-16/24/32 stays documented as unsupported.
+
+**Still unverified**
+- The Vista button value: Relay sends `T`/`F`, [VISTA] writes `1`/`0`, and [VISTA-COMP] sends strings.
+- The dLive name length (16): [AH-dLive] states no limit.
+- WING: whether library folders count toward `$actionidx`. The WING limits come from an
+  unofficial source.
+
+**Follow-up**
+- The dLive TLS password is still stored as plain text in the device settings. The Keychain would
+  be better, but Keychain prompts can hang development builds, so it needs care.
+
+**Tests:** new file `RelayTests/ConsoleAuditRound3Tests.swift` covers the fingerprint hash and
+matching, the saved fingerprint surviving a save and load, the WING limits, the DiGiCo and X32
+transports, and the Vista Pause/Back address.
+
 ## Suggested fix groups (for you to pick)
 
 - **A. Connection safety** (problems 1, 7, 27). **Done; see above.** Add a connect timeout and treat `.waiting` as failure in the A&H, Qu and VENUE-TCP connectors. Cancel orphaned connections. Drop queued commands instead of sending them late. Have connectors return a result, so nodes report real failures.
 - **B. SQ correctness** (problem 2). **Done; names marked unsupported, no NRPN connector.** Save the scanned MIDI channel for A&H (the SQ document states no factory default, so the scanned value is the only reliable one). Cap SQ recall at 300 scenes. Mark SQ names unsupported, or route SQ to an NRPN connector that reuses the existing tables (with the pan fix from G).
 - **C. Make scene recall reachable** (problems 3, 8, 14). **Done in the second round.** show the Standard "Scene Recall" action whenever `sceneRecall == .supported`, not only for mute/level/pan consoles. Default the scene field per console. Report the Surface skip.
 - **D. VENUE TCP framing** (problem 4). **Done: SLIP or length prefix, set to match the S6L.** this first needs the framing VENUE uses, from [AVID].
-- **E. dLive TLS** (problem 5): add a verify block (trust on first use, or pin the console's certificate) and check the auth format.
+- **E. dLive TLS** (problem 5). **Done in the third round: trust on first use.** add a verify block (trust on first use, or pin the console's certificate) and check the auth format.
 - **F. Small bugs** (problems 6, 9, 15, 16). **Done in the second round.** invalidate cached connectors on model change, reject out-of-range X32 channels, fix the DiGiCo double offset, and accept legacy X32 IDs.
 - **G. Protocol fixes from the official documents** (problems 10, 12, 20, 22–24). **Done; Qu-16/24/32 documented only.** Each with byte-level tests built from the documents' own examples:
   - Qu/SQ pan table (22) and the mix-master fix (23).
@@ -581,5 +655,5 @@ Nothing here was tried on a console either. The tests are in
   - The SQ 300-scene cap; Avantis inputs up to 96 (20).
   - Legacy Qu-16/24/32 (12): either a separate model with its own tables, or a note that only Qu-5/6/7 is supported.
 - **I. VENUE semantics** (problems 25, 26). **Done in the second round.** clearer transport labels and help text, and integer or valueless sends in place of floats. This can go together with D.
-- *Downloaded documents:* already done (the verification section). X32, WING, DiGiCo and Vista are still unverified.
-- **H. Yamaha over RCP** (problem 11): a larger feature. It would move CL/QL, and possibly RIVAGE, onto TCP 49280.
+- *Downloaded documents:* already done (the verification section). Vista was checked in the third round. X32, WING and DiGiCo have no official third-party spec.
+- **H. Yamaha over RCP** (problem 11). **Skipped for now, by choice.** a larger feature. It would move CL/QL, and possibly RIVAGE, onto TCP 49280.

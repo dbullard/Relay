@@ -228,7 +228,8 @@ enum VistaOSCCommandSender {
         case .play:
             return "/V3/console/\(targetPath)/spbPlay"
         case .back:
-            return "/V3/console/\(targetPath)/spbPlayBack"
+            // Vista 3 R5.0 release notes (OSC table, item 32): Pause/Back is spbPauseBack.
+            return "/V3/console/\(targetPath)/spbPauseBack"
         case .skipForward:
             return "/V3/console/\(targetPath)/spbSkipForward"
         case .skipBack:

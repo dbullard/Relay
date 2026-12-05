@@ -8,7 +8,9 @@
 
 @preconcurrency import Foundation
 import Combine
+import CryptoKit
 import Network
+import Security
 
 /// Synchronous one-shot gate for `NWConnection` completion handlers.
 ///
@@ -107,6 +109,70 @@ nonisolated struct ConsoleExecutionResult: Sendable, Equatable {
 /// a timeout `connect()` never returns and a later reconnect would fire stale commands.
 nonisolated enum ConsoleTransportTimeouts {
     static let tcpConnect: TimeInterval = 3.0
+}
+
+/// Trust on first use for a console's TLS certificate. A dLive's certificate won't chain to a
+/// trusted root for its IP address, so default validation always fails. Instead Relay saves
+/// the SHA-256 of the certificate it sees first and refuses any other one after that.
+nonisolated enum TLSCertificatePin {
+    /// Lowercase hex SHA-256 of a certificate's DER bytes.
+    static func sha256Hex(_ der: Data) -> String {
+        SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// No saved fingerprint: trust what's seen (first use). Otherwise it must match.
+    static func accepts(observed: String?, pinned: String?) -> Bool {
+        guard let observed, !observed.isEmpty else { return false }
+        guard let pinned = pinned?.trimmingCharacters(in: .whitespacesAndNewlines), !pinned.isEmpty else { return true }
+        return observed.caseInsensitiveCompare(pinned) == .orderedSame
+    }
+
+    /// "ab12 cd34 …" groups of four, for showing in Settings.
+    static func displayString(_ hex: String) -> String {
+        stride(from: 0, to: hex.count, by: 4).map { offset -> String in
+            let start = hex.index(hex.startIndex, offsetBy: offset)
+            let end = hex.index(start, offsetBy: 4, limitedBy: hex.endIndex) ?? hex.endIndex
+            return String(hex[start..<end])
+        }.joined(separator: " ")
+    }
+
+    static func leafFingerprint(_ trust: SecTrust) -> String? {
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first else { return nil }
+        return sha256Hex(SecCertificateCopyData(leaf) as Data)
+    }
+}
+
+/// What the TLS verify block saw, read back after the handshake.
+final class TLSCertificateCheck: @unchecked Sendable {
+    private let lock = NSLock()
+    private let pinned: String?
+    nonisolated(unsafe) private var observedValue: String?
+    nonisolated(unsafe) private var rejectedValue = false
+
+    nonisolated init(pinned: String?) {
+        self.pinned = pinned
+    }
+
+    nonisolated func evaluate(_ trust: SecTrust) -> Bool {
+        let observed = TLSCertificatePin.leafFingerprint(trust)
+        let accepted = TLSCertificatePin.accepts(observed: observed, pinned: pinned)
+        lock.lock()
+        observedValue = observed
+        rejectedValue = !accepted
+        lock.unlock()
+        return accepted
+    }
+
+    nonisolated var observed: String? {
+        lock.lock(); defer { lock.unlock() }
+        return observedValue
+    }
+
+    nonisolated var wasRejected: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return rejectedValue
+    }
 }
 
 /// Scene numbers for consoles that number scenes with whole numbers (X32/M32, WING, A&H).
@@ -1391,6 +1457,8 @@ final class AllenHeathTCPService {
         var useTLS: Bool
         var dLiveTLSUserProfile: UInt8? = nil
         var dLiveTLSPassword: String? = nil
+        /// SHA-256 of the certificate trusted on first use; nil until the first TLS connect.
+        var pinnedCertificateSHA256: String? = nil
         var baseMidiChannelN: UInt8 = 0x0B
 
         init(host: String, model: Model, useTLS: Bool = false) {
@@ -1404,6 +1472,9 @@ final class AllenHeathTCPService {
 
     private var cfg: Config
     private var connection: NWConnection?
+    /// The certificate fingerprint seen on the last successful TLS connect, so the connector
+    /// can save it on first use.
+    private(set) var observedCertificateSHA256: String?
 
     init(config: Config) {
         self.cfg = config
@@ -1418,13 +1489,16 @@ final class AllenHeathTCPService {
                       useTLS: Bool,
                       tlsUserProfile: UInt8?,
                       tlsPassword: String?,
+                      pinnedCertificateSHA256: String? = nil,
                       baseMidiChannelN: UInt8?) {
         let needsReconnect = (cfg.host != host) || (cfg.model != model) || (cfg.useTLS != useTLS)
+            || (cfg.pinnedCertificateSHA256 != pinnedCertificateSHA256)
         cfg.host = host
         cfg.model = model
         cfg.useTLS = useTLS
         cfg.dLiveTLSUserProfile = tlsUserProfile
         cfg.dLiveTLSPassword = tlsPassword
+        cfg.pinnedCertificateSHA256 = pinnedCertificateSHA256
         if let baseMidiChannelN { cfg.baseMidiChannelN = baseMidiChannelN }
         if needsReconnect {
             disconnect()
@@ -1466,8 +1540,9 @@ final class AllenHeathTCPService {
             )
         }
         let params = NWParameters.tcp
+        let certificateCheck = TLSCertificateCheck(pinned: cfg.pinnedCertificateSHA256)
         if tls {
-            params.defaultProtocolStack.applicationProtocols.insert(NWProtocolTLS.Options(), at: 0)
+            params.defaultProtocolStack.applicationProtocols.insert(Self.tlsOptions(check: certificateCheck), at: 0)
         }
 
         // Cancel any earlier attempt that never reached `.ready`, so it can't complete
@@ -1539,13 +1614,32 @@ final class AllenHeathTCPService {
             // when the console comes back and be reused by a much later batch.
             conn.cancel()
             if connection === conn { connection = nil }
+            if tls, certificateCheck.wasRejected {
+                throw NSError(
+                    domain: "AllenHeathTCPService",
+                    code: -27,
+                    userInfo: [NSLocalizedDescriptionKey: "The console's TLS certificate isn't the one Relay trusted before. If the console was replaced or reset, use Forget Certificate in Settings."]
+                )
+            }
             throw error
         }
+        if tls { observedCertificateSHA256 = certificateCheck.observed }
     }
 
     func disconnect() {
         connection?.cancel()
         connection = nil
+    }
+
+    /// TLS options whose verify block applies trust on first use instead of default chain
+    /// validation. `nonisolated` because Network.framework calls the block on its own queue.
+    nonisolated private static func tlsOptions(check: TLSCertificateCheck) -> NWProtocolTLS.Options {
+        let options = NWProtocolTLS.Options()
+        sec_protocol_options_set_verify_block(options.securityProtocolOptions, { _, trust, complete in
+            let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
+            complete(check.evaluate(secTrust))
+        }, DispatchQueue.global(qos: .userInitiated))
+        return options
     }
 
     func setInputName(index: Int, name: String) async throws {
@@ -1899,6 +1993,18 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
         service.disconnect()
     }
 
+    /// Trust on first use: the first TLS connect saves the console's certificate fingerprint
+    /// on the device, and later connects must present the same certificate.
+    private func saveTrustedCertificateIfFirstUse(_ device: ExternalDeviceConfig) {
+        guard device.consoleUseTLS, device.consoleTLSCertificateSHA256 == nil,
+              let observed = service.observedCertificateSHA256 else { return }
+        ExternalDevicesStore.shared.updateDevice(id: device.id) { stored in
+            if stored.consoleTLSCertificateSHA256 == nil {
+                stored.consoleTLSCertificateSHA256 = observed
+            }
+        }
+    }
+
     init(device: ExternalDeviceConfig) {
         self.externalDeviceId = device.id
         self.deviceName = device.name
@@ -1999,6 +2105,7 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
                              useTLS: device.consoleUseTLS,
                              tlsUserProfile: device.consoleTLSUserProfile,
                              tlsPassword: device.consoleTLSPassword,
+                             pinnedCertificateSHA256: device.consoleTLSCertificateSHA256,
                              baseMidiChannelN: device.consoleBaseMidiChannel)
         do {
             try await service.connect()
@@ -2009,6 +2116,11 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
             result.fail("Couldn't connect to the \(modelDescription): \(error.localizedDescription)")
             return result
         }
+        // Close the connection when the batch ends. Relay only reads replies it asked for, so
+        // a connection left open between batches would fill with anything the console sends
+        // on its own.
+        defer { service.disconnect() }
+        saveTrustedCertificateIfFirstUse(device)
 
         for cmd in commands {
             switch cmd {
@@ -2072,6 +2184,7 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
                              useTLS: device.consoleUseTLS,
                              tlsUserProfile: device.consoleTLSUserProfile,
                              tlsPassword: device.consoleTLSPassword,
+                             pinnedCertificateSHA256: device.consoleTLSCertificateSHA256,
                              baseMidiChannelN: device.consoleBaseMidiChannel)
 
         do {
@@ -2082,6 +2195,8 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
             recordIntegrationError(message, key: "ah_sync_connect_failed_\(externalDeviceId.uuidString)")
             return [:]
         }
+        defer { service.disconnect() }
+        saveTrustedCertificateIfFirstUse(device)
 
         let limitedChannelCount: Int
         switch model {
@@ -2486,9 +2601,17 @@ final class WingConsoleConnector: ConsoleConnector, @unchecked Sendable {
                     }
                     continue
                 }
+                guard WingConsoleService.sceneRange.contains(sceneNumber) else {
+                    result.fail("Scene \(sceneNumber) is out of range on WING (1-16384)")
+                    continue
+                }
                 service.recallScene(number: sceneNumber)
 
             case .setChannelParameter(_, let channel, let parameter, let value):
+                guard WingConsoleService.channelRange.contains(channel) else {
+                    result.fail("Channel \(channel) is out of range on WING (1-40)")
+                    continue
+                }
                 switch parameter {
                 case .mute:
                     service.setChannelMute(channel: channel, muted: value >= 0.5)

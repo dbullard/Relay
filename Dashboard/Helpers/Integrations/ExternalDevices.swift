@@ -595,7 +595,10 @@ enum ConsoleCapabilitySupport: String, Codable {
 struct ConsoleCapabilities: Hashable, Codable {
     var channelNameChange: ConsoleCapabilitySupport
     var sceneRecall: ConsoleCapabilitySupport
+    /// Can create or rename snapshots from rundown data: DiGiCo snapshots, or X32/M32 show
+    /// cues and snippets.
     var sceneStore: ConsoleCapabilitySupport
+    /// How Relay itself talks to the console (shown as pills in Settings).
     var transports: [ConsoleTransport]
 
     /// Per-channel mute/level/pan via a trigger-linked "Standard Console Action".
@@ -641,19 +644,23 @@ extension AudioConsoleModel {
     var capabilities: ConsoleCapabilities {
         switch self {
         case .digico:
+            // OSC only: Relay has no MIDI path to DiGiCo. Mute, fader and macro actions
+            // come from DiGiCo's own action editor, not the Standard-action fields below.
             return ConsoleCapabilities(
                 channelNameChange: .supported,
                 sceneRecall: .unsupported,
                 sceneStore: .supported,
-                transports: [.osc, .midi]
+                transports: [.osc]
             )
 
         case .behringerX32, .midasM32:
+            // sceneStore here means writing rundown items as show cues or snippets
+            // (/add), not storing console scenes.
             return ConsoleCapabilities(
                 channelNameChange: .supported,
                 sceneRecall: .supported,
                 sceneStore: .supported,
-                transports: [.osc, .midi],
+                transports: [.osc],
                 channelMute: .supported,
                 channelLevel: .supported,
                 channelPan: .supported
@@ -904,6 +911,9 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
     /// Allen & Heath: TLS user profile (dLive) and password for TLS authentication.
     var consoleTLSUserProfile: UInt8? = nil
     var consoleTLSPassword: String? = nil
+    /// Allen & Heath dLive TLS: SHA-256 of the console certificate trusted on first use.
+    /// nil until the first TLS connection; cleared by "Forget Certificate".
+    var consoleTLSCertificateSHA256: String? = nil
 
     /// Allen & Heath: base MIDI channel (0-15). If nil, defaults to 0x0B.
     var consoleBaseMidiChannel: UInt8? = nil
@@ -1134,6 +1144,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         case consoleUseTLS
         case consoleTLSUserProfile
         case consoleTLSPassword
+        case consoleTLSCertificateSHA256
         case consoleBaseMidiChannel
         case yamahaDm7SceneBank
         case yamahaProgramChangeMappings
@@ -1217,6 +1228,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         self.consoleUseTLS = try c.decodeIfPresent(Bool.self, forKey: .consoleUseTLS) ?? false
         self.consoleTLSUserProfile = try c.decodeIfPresent(UInt8.self, forKey: .consoleTLSUserProfile)
         self.consoleTLSPassword = try c.decodeIfPresent(String.self, forKey: .consoleTLSPassword)
+        self.consoleTLSCertificateSHA256 = try c.decodeIfPresent(String.self, forKey: .consoleTLSCertificateSHA256)
         self.consoleBaseMidiChannel = try c.decodeIfPresent(UInt8.self, forKey: .consoleBaseMidiChannel)
 
         self.yamahaDm7SceneBank = try c.decodeIfPresent(String.self, forKey: .yamahaDm7SceneBank) ?? "scene_a"
@@ -1288,6 +1300,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         try c.encode(consoleUseTLS, forKey: .consoleUseTLS)
         try c.encodeIfPresent(consoleTLSUserProfile, forKey: .consoleTLSUserProfile)
         try c.encodeIfPresent(consoleTLSPassword, forKey: .consoleTLSPassword)
+        try c.encodeIfPresent(consoleTLSCertificateSHA256, forKey: .consoleTLSCertificateSHA256)
         try c.encodeIfPresent(consoleBaseMidiChannel, forKey: .consoleBaseMidiChannel)
         try c.encode(yamahaDm7SceneBank, forKey: .yamahaDm7SceneBank)
         try c.encode(yamahaProgramChangeMappings, forKey: .yamahaProgramChangeMappings)
@@ -1878,6 +1891,9 @@ final class ExternalDevicesStore: ObservableObject {
                 updated.consoleUseTLS = incoming.consoleUseTLS
                 updated.consoleTLSUserProfile = incoming.consoleTLSUserProfile
                 updated.consoleTLSPassword = incoming.consoleTLSPassword
+                if let fingerprint = incoming.consoleTLSCertificateSHA256 {
+                    updated.consoleTLSCertificateSHA256 = fingerprint
+                }
                 updated.consoleBaseMidiChannel = incoming.consoleBaseMidiChannel
                 updated.yamahaDm7SceneBank = incoming.yamahaDm7SceneBank
                 updated.yamahaProgramChangeMappings = incoming.yamahaProgramChangeMappings
