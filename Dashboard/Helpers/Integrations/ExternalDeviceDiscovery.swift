@@ -31,7 +31,7 @@ struct ExternalDeviceDiscoveryResult: Identifiable, Hashable {
 }
 
 /// How a scan result relates to the devices already saved.
-enum ExternalDeviceScanMatch: Equatable {
+nonisolated enum ExternalDeviceScanMatch: Equatable {
     case new
     case alreadyAdded(UUID)
     /// The same device at a new address. Matched by its SLP device ID, or for Shure by its
@@ -128,16 +128,16 @@ nonisolated enum ShureScanIdentity {
         guard let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
         let queue = DispatchQueue(label: "ShureScanIdentity.query")
-        let state = ShureScanIdentityQueryState()
+        let state = ScanIdentityQueryState<String>()
 
         return await withCheckedContinuation { continuation in
             state.continuation = continuation
-            func finish(_ name: String?) {
+            @Sendable func finish(_ name: String?) {
                 if state.resumeOnce(with: name) {
                     connection.cancel()
                 }
             }
-            func receive() {
+            @Sendable func receive() {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
                     if let data, !data.isEmpty {
                         let (frames, remainder) = frames(in: state.buffer + String(decoding: data, as: UTF8.self))
@@ -171,20 +171,112 @@ nonisolated enum ShureScanIdentity {
     }
 }
 
-/// One name query's mutable state. Touched only on the query's own serial queue, except
-/// `resumeOnce`, which is locked so the continuation resumes exactly once.
-private nonisolated final class ShureScanIdentityQueryState: @unchecked Sendable {
-    var continuation: CheckedContinuation<String?, Never>?
+/// Asks a Sennheiser SSC device (EW-DX and other SSCv1 gear, UDP port 45) what it is:
+/// `/device/identity/product` and `/device/name`. Read-only.
+nonisolated enum SennheiserScanIdentity {
+    struct Info: Equatable, Sendable {
+        let product: String?
+        let name: String?
+    }
+
+    static let queryPayload = #"{"device":{"identity":{"product":null},"name":null}}"#
+
+    /// SSCv1 answers on UDP; Spectera's SSCv2 API is HTTPS on 443 and isn't asked.
+    static func isSSCv1(port: UInt16) -> Bool { port != 443 }
+
+    /// The product and name in one SSC reply, or nil when it carries neither.
+    static func info(fromReply data: Data) -> Info? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let device = object["device"] as? [String: Any] else { return nil }
+        func text(_ value: Any?) -> String? {
+            guard let string = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !string.isEmpty else { return nil }
+            return string
+        }
+        let product = text((device["identity"] as? [String: Any])?["product"])
+        let name = text(device["name"])
+        guard product != nil || name != nil else { return nil }
+        return Info(product: product, name: name)
+    }
+
+    static func query(host: String, port: UInt16 = 45, timeout: TimeInterval = 2.0) async -> Info? {
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .udp)
+        let queue = DispatchQueue(label: "SennheiserScanIdentity.query")
+        let state = ScanIdentityQueryState<Info>()
+
+        return await withCheckedContinuation { continuation in
+            state.continuation = continuation
+            @Sendable func finish(_ info: Info?) {
+                if state.resumeOnce(with: info) {
+                    connection.cancel()
+                }
+            }
+            @Sendable func receive() {
+                connection.receiveMessage { data, _, _, error in
+                    if let data, let info = info(fromReply: data) {
+                        finish(info)
+                        return
+                    }
+                    if error != nil {
+                        finish(nil)
+                        return
+                    }
+                    receive()
+                }
+            }
+            connection.stateUpdateHandler = { newState in
+                switch newState {
+                case .ready:
+                    connection.send(content: Data(queryPayload.utf8), completion: .contentProcessed { _ in })
+                    receive()
+                case .failed, .cancelled:
+                    finish(nil)
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { finish(nil) }
+        }
+    }
+
+    /// The model to save for a scanned device: from the product it reported, else from its
+    /// advertised name, else Spectera when it only offers the HTTPS API.
+    @MainActor
+    static func model(serviceName: String, port: UInt16, product: String?) -> SennheiserNetworkModel? {
+        if let product, let model = SennheiserNetworkModel.from(deviceName: product) {
+            return model
+        }
+        if let model = SennheiserNetworkModel.from(deviceName: serviceName) {
+            return model
+        }
+        return port == 443 ? .specteraBaseStation : nil
+    }
+
+    /// A device that named a product Relay can't read (a ceiling mic, a speaker): leave it out.
+    @MainActor
+    static func isUnsupportedProduct(_ product: String?) -> Bool {
+        guard let product else { return false }
+        guard let model = SennheiserNetworkModel.from(deviceName: product) else { return true }
+        return !model.isSupportedNow
+    }
+}
+
+/// One identity query's mutable state. Touched only on the query's own serial queue,
+/// except `resumeOnce`, which is locked so the continuation resumes exactly once.
+private nonisolated final class ScanIdentityQueryState<Value: Sendable>: @unchecked Sendable {
+    var continuation: CheckedContinuation<Value?, Never>?
     var buffer = ""
     private let lock = NSLock()
 
-    func resumeOnce(with name: String?) -> Bool {
+    func resumeOnce(with value: Value?) -> Bool {
         lock.lock()
         let pending = continuation
         continuation = nil
         lock.unlock()
         guard let pending else { return false }
-        pending.resume(returning: name)
+        pending.resume(returning: value)
         return true
     }
 }
@@ -196,6 +288,8 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     @Published private(set) var statusText: String = "Idle"
     /// Names read from Shure devices during the scan, keyed by `storedHost`.
     @Published private(set) var shureDeviceNames: [String: String] = [:]
+    /// What Sennheiser devices said they are during the scan, keyed by `storedHost`.
+    @Published private(set) var sennheiserIdentities: [String: SennheiserScanIdentity.Info] = [:]
     /// Why the scan can't hear Shure devices, when it can't (e.g. UDP 8427 already in use).
     @Published private(set) var shureListenerProblem: String?
     var debugLoggingEnabled: Bool = false
@@ -207,10 +301,17 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     }
 
     // Shure gear is found by its SLP adverts (ShureSLPDiscoveryService). Real Shure units
-    // advertise no Bonjour services, so only Sennheiser is browsed here.
+    // advertise no Bonjour services, so only Sennheiser is browsed here. SSC devices
+    // (EW-DX) announce `_ssc._udp`, and may also announce `_ssc._tcp`; Spectera's HTTPS API
+    // is `_ssc._tcp` on 443.
+    private static let sscUDPType = "_ssc._udp"
     private let serviceEntries: [ServiceEntry] = [
+        ServiceEntry(type: "_ssc._udp", kind: .sennheiserWireless, isProvisional: false),
         ServiceEntry(type: "_ssc._tcp", kind: .sennheiserWireless, isProvisional: false)
     ]
+    private var sennheiserQueriedHosts: Set<String> = []
+    /// Hosts that said they're Sennheiser gear Relay can't read; kept out of the list.
+    private var unsupportedSennheiserHosts: Set<String> = []
 
     private var browsers: [NWBrowser] = []
     private let queue = DispatchQueue(label: "ExternalDeviceDiscoveryService")
@@ -260,6 +361,9 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         seenKeys.removeAll()
         resolvedServiceKeys.removeAll()
         shureDeviceNames.removeAll()
+        sennheiserIdentities.removeAll()
+        sennheiserQueriedHosts.removeAll()
+        unsupportedSennheiserHosts.removeAll()
         shureNameQueryHosts.removeAll()
         pendingShureNameHosts.removeAll()
         shureListenerProblem = nil
@@ -471,11 +575,12 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             let connectionID = ObjectIdentifier(connection)
             resolveConnections[connectionID] = connection
             connection.stateUpdateHandler = { [weak self] state in
+                let owner = self
                 switch state {
                 case .ready:
                     if case .hostPort(let host, let port)? = connection.currentPath?.remoteEndpoint {
                         Task { @MainActor in
-                            self?.addResult(name: name, host: host, port: port, entry: entry)
+                            owner?.addResult(name: name, host: host, port: port, entry: entry)
                         }
                     }
                     connection.cancel()
@@ -483,7 +588,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                     connection.cancel()
                 case .cancelled:
                     Task { @MainActor in
-                        self?.resolveConnections.removeValue(forKey: connectionID)
+                        owner?.resolveConnections.removeValue(forKey: connectionID)
                     }
                 default:
                     break
@@ -516,6 +621,20 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         }
         #endif
         Task { @MainActor in
+            if entry.kind == .sennheiserWireless {
+                guard !unsupportedSennheiserHosts.contains(storedHost) else { return }
+                // A device that announces both _ssc._udp and _ssc._tcp gets one row. Relay
+                // reads SSC over UDP, so the UDP announcement wins.
+                if let existing = results.firstIndex(where: {
+                    $0.kind == .sennheiserWireless && $0.storedHost == storedHost
+                }) {
+                    let existingIsUDP = results[existing].serviceType == Self.sscUDPType
+                    if existingIsUDP && entry.type != Self.sscUDPType { return }
+                    if !existingIsUDP && entry.type == Self.sscUDPType {
+                        results.remove(at: existing)
+                    }
+                }
+            }
             let result = ExternalDeviceDiscoveryResult(
                     kind: entry.kind,
                     name: name,
@@ -547,7 +666,36 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             if isNew {
                 scheduleIdleTimeout()
             }
+            if entry.kind == .sennheiserWireless {
+                querySennheiserIdentity(host: storedHost, port: portValue)
+            }
         }
+    }
+
+    private func querySennheiserIdentity(host: String, port: UInt16) {
+        guard SennheiserScanIdentity.isSSCv1(port: port),
+              sennheiserQueriedHosts.insert(host).inserted else { return }
+        let generation = scanGeneration
+        Task { [weak self] in
+            let info = await SennheiserScanIdentity.query(host: host, port: port)
+            guard let self, let info, generation == self.scanGeneration else { return }
+            if SennheiserScanIdentity.isUnsupportedProduct(info.product) {
+                self.unsupportedSennheiserHosts.insert(host)
+                self.results.removeAll { $0.kind == .sennheiserWireless && $0.storedHost == host }
+                return
+            }
+            self.sennheiserIdentities[host] = info
+        }
+    }
+
+    /// The model a scanned Sennheiser device should be saved with, when it can be told.
+    func sennheiserModel(for result: ExternalDeviceDiscoveryResult) -> SennheiserNetworkModel? {
+        guard result.kind == .sennheiserWireless else { return nil }
+        return SennheiserScanIdentity.model(
+            serviceName: result.name,
+            port: result.port,
+            product: sennheiserIdentities[result.storedHost]?.product
+        )
     }
 
     private func handleShureSLPDevices(_ devices: [ShureSLPDiscoveredDevice]) {

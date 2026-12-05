@@ -155,13 +155,9 @@ private final class FakeShureDevice: @unchecked Sendable {
     static func start(reply: String?) async throws -> FakeShureDevice {
         let listener = try NWListener(using: .tcp, on: .any)
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
-            let once = NSLock()
-            var resumed = false
-            func resume(_ result: Result<UInt16, Error>) {
-                once.lock(); defer { once.unlock() }
-                guard !resumed else { return }
-                resumed = true
-                continuation.resume(with: result)
+            let gate = ResumeGate()
+            @Sendable func resume(_ result: Result<UInt16, Error>) {
+                if gate.claim() { continuation.resume(with: result) }
             }
             listener.stateUpdateHandler = { state in
                 switch state {
@@ -203,5 +199,18 @@ private final class FakeShureDevice: @unchecked Sendable {
         lock.lock(); let open = connections; lock.unlock()
         open.forEach { $0.cancel() }
         listener.cancel()
+    }
+}
+
+/// Lets exactly one caller through, from any thread.
+private final class ResumeGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !claimed else { return false }
+        claimed = true
+        return true
     }
 }

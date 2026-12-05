@@ -918,8 +918,13 @@ struct ExternalDevicesSettingsView: View {
     /// The name the device reported (MIC3.101) when the scan read one; otherwise the
     /// advertised name, which for Shure is only the factory model string.
     private func scannedDisplayName(for result: ExternalDeviceDiscoveryResult) -> String {
-        if result.kind == .shureWireless, let name = discoveryService.shureDeviceNames[result.storedHost] {
-            return name
+        switch result.kind {
+        case .shureWireless:
+            if let name = discoveryService.shureDeviceNames[result.storedHost] { return name }
+        case .sennheiserWireless:
+            if let name = discoveryService.sennheiserIdentities[result.storedHost]?.name { return name }
+        default:
+            break
         }
         return result.name
     }
@@ -984,7 +989,10 @@ struct ExternalDevicesSettingsView: View {
 
     private func detailLine(for result: ExternalDeviceDiscoveryResult, match: ExternalDeviceScanMatch) -> String {
         var line = "\(result.displayHost):\(result.port)"
-        if let model = normalizedShureModelName(result.model), !model.isEmpty {
+        if result.kind == .sennheiserWireless {
+            let model = discoveryService.sennheiserModel(for: result)?.rawValue ?? "Model unknown"
+            line = "\(model) - \(line)"
+        } else if let model = normalizedShureModelName(result.model), !model.isEmpty {
             line = "\(model) - \(line)"
         }
         if case .moved(_, let previousHost) = match {
@@ -1481,7 +1489,8 @@ struct ExternalDevicesSettingsView: View {
             shureDiscoveryFCTN: result.shureFctn,
             shureSdtHost: result.shureSdtHost,
             shureSdtPort: result.shureSdtPort,
-            shureDiscoveryDDLURL: result.shureDdlURL
+            shureDiscoveryDDLURL: result.shureDdlURL,
+            sennheiserModelIdentifier: discoveryService.sennheiserModel(for: result)?.rawValue
         )
     }
 
