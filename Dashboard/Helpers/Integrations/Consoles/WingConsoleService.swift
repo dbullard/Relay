@@ -21,6 +21,13 @@ final class WingConsoleService: ObservableObject {
 
     static let oscPort: UInt16 = 2223
 
+    /// Every WING model (full, Compact, Rack) has 40 input channels.
+    nonisolated static let channelRange = 1...40
+    /// `$actionidx` takes the scene's number in the loaded show, 1-16384; 0 would keep the
+    /// current selection (companion-module-behringer-wing, src/actions/control.ts:
+    /// "Recall Scene by Number"; unofficial).
+    nonisolated static let sceneRange = 1...16384
+
     @Published private(set) var connectionStatus: ConnectionStatus = .disconnected
 
     private let externalDeviceId: UUID
@@ -40,27 +47,27 @@ final class WingConsoleService: ObservableObject {
 
     /// /ch/{n}/mute — int 1=mute, 0=unmute.
     func setChannelMute(channel: Int, muted: Bool) {
-        guard channel >= 1 else { return }
+        guard Self.channelRange.contains(channel) else { return }
         sendOSC(address: "/ch/\(channel)/mute", args: [.int32(muted ? 1 : 0)])
     }
 
     /// /ch/{n}/fdr — float, dB directly (no fader-curve conversion, unlike X32/Yamaha).
     func setChannelLevel(channel: Int, db: Double) {
-        guard channel >= 1 else { return }
+        guard Self.channelRange.contains(channel) else { return }
         let clamped = Self.wingLevelDb(from: db)
         sendOSC(address: "/ch/\(channel)/fdr", args: [.float32(Float(clamped))])
     }
 
     /// /ch/{n}/pan — int, -100 (full left) ... 100 (full right).
     func setChannelPan(channel: Int, value: Double) {
-        guard channel >= 1 else { return }
+        guard Self.channelRange.contains(channel) else { return }
         let panInt = Self.wingPanValue(from: value)
         sendOSC(address: "/ch/\(channel)/pan", args: [.int32(Int32(panInt))])
     }
 
     /// Scene recall is two sequential sends: set the selection index, then trigger "GO".
     func recallScene(number: Int) {
-        guard number >= 1 else { return }
+        guard Self.sceneRange.contains(number) else { return }
         sendOSC(address: "/$ctl/lib/$actionidx", args: [.int32(Int32(number))])
         sendOSC(address: "/$ctl/lib/$action", args: [.string("GO")])
     }

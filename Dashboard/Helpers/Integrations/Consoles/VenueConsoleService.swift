@@ -26,6 +26,7 @@ final class VenueConsoleService: ObservableObject {
     private var host: String
     private var port: UInt16
     private var transportMode: VenueOSCTransportMode
+    private var framing: VenueOSCFraming = .slip
 
     private var oscConnection: NWConnection?
     private var currentHost: String = ""
@@ -43,13 +44,79 @@ final class VenueConsoleService: ObservableObject {
         host = device.host
         port = device.port
         transportMode = device.venueTransportMode ?? .tcp
+        framing = device.venueOSCFraming ?? .slip
     }
 
     /// Sends a raw OSC message built from an operator-configured address template.
-    func send(address: String, value: OSCValue) {
+    /// Returns a failure message when nothing was sent. In TCP mode the message is sent only
+    /// once the connection is ready; if it isn't ready within the connect timeout the attempt
+    /// is dropped, so a console that comes back later never receives a stale command.
+    func send(address: String, value: OSCValue) async -> String? {
         let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedAddress.isEmpty else { return }
-        sendOSC(address: trimmedAddress, args: [value])
+        guard !trimmedAddress.isEmpty else { return "VENUE action has no OSC address" }
+        configureConnectionIfNeeded()
+        guard let conn = oscConnection else { return "VENUE host or port isn't set" }
+
+        if transportMode == .tcp {
+            let ready = await Self.waitUntilReady(conn, timeout: ConsoleTransportTimeouts.tcpConnect)
+            guard ready else {
+                if oscConnection === conn {
+                    conn.cancel()
+                    oscConnection = nil
+                    connectionStatus = .disconnected
+                }
+                return "Couldn't connect to the VENUE console over TCP"
+            }
+        }
+
+        let packet = OSCCodec.encode(message: OSCMessage(address: trimmedAddress, args: [value]))
+        let payload = transportMode == .tcp ? Self.framedForTCP(packet, framing: framing) : packet
+        conn.send(content: payload, completion: .contentProcessed { _ in })
+        return nil
+    }
+
+    /// One OSC packet framed for a TCP stream. OSC 1.1 uses double-ended SLIP (RFC 1055):
+    /// END (C0) before and after, with C0 sent as DB DC and DB as DB DD. OSC 1.0 puts the
+    /// packet's size in front as a big-endian int32.
+    nonisolated static func framedForTCP(_ packet: Data, framing: VenueOSCFraming) -> Data {
+        switch framing {
+        case .slip:
+            let end: UInt8 = 0xC0, esc: UInt8 = 0xDB
+            var out = Data([end])
+            out.reserveCapacity(packet.count + 2)
+            for byte in packet {
+                switch byte {
+                case end: out.append(contentsOf: [esc, 0xDC])
+                case esc: out.append(contentsOf: [esc, 0xDD])
+                default: out.append(byte)
+                }
+            }
+            out.append(end)
+            return out
+        case .lengthPrefix:
+            var size = UInt32(packet.count).bigEndian
+            var out = Data(bytes: &size, count: 4)
+            out.append(packet)
+            return out
+        }
+    }
+
+    /// Polls the connection state until it is ready, gives up (failed, waiting, cancelled),
+    /// or the timeout passes.
+    private static func waitUntilReady(_ conn: NWConnection, timeout: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            switch conn.state {
+            case .ready:
+                return true
+            case .failed, .waiting, .cancelled:
+                return false
+            default:
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+        if case .ready = conn.state { return true }
+        return false
     }
 
     func stop() {
@@ -59,13 +126,6 @@ final class VenueConsoleService: ObservableObject {
     }
 
     // MARK: - OSC
-
-    private func sendOSC(address: String, args: [OSCValue]) {
-        configureConnectionIfNeeded()
-        guard let oscConnection else { return }
-        let payload = OSCCodec.encode(message: OSCMessage(address: address, args: args))
-        oscConnection.send(content: payload, completion: .contentProcessed { _ in })
-    }
 
     private func configureConnectionIfNeeded() {
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -97,6 +157,14 @@ final class VenueConsoleService: ObservableObject {
                 case .failed, .cancelled:
                     self.oscConnection = nil
                     self.connectionStatus = .disconnected
+                case .waiting:
+                    // TCP to an offline or refusing console parks here forever; drop it so
+                    // nothing buffered is delivered late and the next send starts fresh.
+                    if self.currentTransportMode == .tcp {
+                        conn.cancel()
+                        self.oscConnection = nil
+                        self.connectionStatus = .disconnected
+                    }
                 default:
                     break
                 }
@@ -104,6 +172,22 @@ final class VenueConsoleService: ObservableObject {
         }
         oscConnection = conn
         conn.start(queue: .global(qos: .userInitiated))
+    }
+
+    // MARK: - Trigger values
+
+    /// The S6L's OSC triggers are "Message Received", "Integer" (>, <, =) and "Boolean";
+    /// there is no float trigger (VENUE 8.2 OSC page). So level and pan go out as integers
+    /// an Event can compare against.
+
+    /// Level in whole dB, -90...10 (for example -10 for -10 dB).
+    nonisolated static func levelTriggerValue(db: Double) -> Int32 {
+        Int32(max(-90.0, min(10.0, db)).rounded())
+    }
+
+    /// Pan from -100 (full left) through 0 (centre) to 100 (full right).
+    nonisolated static func panTriggerValue(normalized: Double) -> Int32 {
+        Int32((max(-1.0, min(1.0, normalized)) * 100.0).rounded())
     }
 
     // MARK: - Address template substitution

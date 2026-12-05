@@ -103,38 +103,53 @@ final class YamahaConsoleService: ObservableObject {
 
     /// Mute is only meaningful for DM7/Rivage (OSC). CL/QL has no equivalent in this
     /// service and must not call these — enforced by the caller (YamahaConsoleConnector).
+    /// Numeric values go out as OSC int32: the RIVAGE PM spec types Fader/On, Fader/Level and
+    /// ToSt/Pan as `i:` int, and the DM spec accepts an integer value.
     func setChannelMute(channel: Int, muted: Bool) {
         guard channel >= 1 else { return }
-        sendOSC(address: "/yosc:req/set/MIXER:Current/InCh/Fader/On/\(channel)", args: [.string(muted ? "0" : "1")])
+        let address = Self.parameterAddress(family: endpoint.family, path: "InCh/Fader/On", channel: channel)
+        sendOSC(address: address, args: [.int32(muted ? 0 : 1)])
     }
 
     func setChannelLevel(channel: Int, db: Double) {
         guard channel >= 1 else { return }
         let value = Self.levelValue(fromDb: db)
-        sendOSC(address: "/yosc:req/set/MIXER:Current/InCh/Fader/Level/\(channel)", args: [.string(String(value))])
+        let address = Self.parameterAddress(family: endpoint.family, path: "InCh/Fader/Level", channel: channel)
+        sendOSC(address: address, args: [.int32(Int32(value))])
     }
 
     func setChannelPan(channel: Int, value: Double) {
         guard channel >= 1 else { return }
         let panInt = Self.panValue(from: value)
-        sendOSC(address: "/yosc:req/set/MIXER:Current/InCh/ToSt/Pan/\(channel)", args: [.string(String(panInt))])
+        let address = Self.parameterAddress(family: endpoint.family, path: "InCh/ToSt/Pan", channel: channel)
+        sendOSC(address: address, args: [.int32(Int32(panInt))])
     }
 
-    func recallScene(_ scene: YamahaSceneRef, fallbackBank: String? = nil) {
-        guard let sceneString = YamahaConsoleService.normalizedSceneNumber(scene.numberString) else { return }
+    /// Recalls a scene. Returns a failure message when nothing was sent.
+    @discardableResult
+    func recallScene(_ scene: YamahaSceneRef, fallbackBank: String? = nil) -> String? {
+        guard let sceneString = YamahaConsoleService.normalizedSceneNumber(scene.numberString) else {
+            return "Scene \"\(scene.numberString)\" isn't a scene number"
+        }
 
         switch endpoint.family {
         case .dm7, .rivage:
+            guard let value = Double(sceneString), Self.sceneRange(family: endpoint.family).contains(value) else {
+                let range = Self.sceneRange(family: endpoint.family)
+                return "Scene \(sceneString) is out of range (\(String(format: "%.2f", range.lowerBound))-\(String(format: "%.2f", range.upperBound)))"
+            }
             let bank = Self.resolvedSceneBank(family: endpoint.family, explicitBank: scene.bank, fallbackBank: fallbackBank)
             sendOSC(address: "/yosc:req/ssrecallt_ex", args: [.string(bank), .string(sceneString)])
+            return nil
         case .clql:
             guard let pc = programChangeForScene(sceneString, bank: scene.bank) else {
                 #if DEBUG
                 print("[YamahaConsoleService] No PC mapping for scene \(sceneString)")
                 #endif
-                return
+                return "Scene \(sceneString) has no Program Change mapping"
             }
             midiBridge.sendProgramChange(pc)
+            return nil
         }
     }
 
@@ -166,7 +181,7 @@ final class YamahaConsoleService: ObservableObject {
 
         for (channel, name) in updates {
             if lastSentLabelUpdates[channel] == name { continue }
-            let addr = "/yosc:req/set/MIXER:Current/InCh/Label/Name/\(channel)"
+            let addr = Self.parameterAddress(family: endpoint.family, path: "InCh/Label/Name", channel: channel)
             sendOSC(address: addr, args: [.string(name)])
             lastSentLabelUpdates[channel] = name
         }
@@ -174,10 +189,30 @@ final class YamahaConsoleService: ObservableObject {
 
     // MARK: - OSC
 
-    private enum OSCArgument {
+    enum OSCArgument: Equatable {
         case string(String)
+        case int32(Int32)
 
-        var typeTag: String { "s" }
+        var typeTag: String {
+            switch self {
+            case .string: return "s"
+            case .int32: return "i"
+            }
+        }
+    }
+
+    /// `/yosc:req/set/MIXER:Current/<path>/<X>[/<Y>]` for an input-channel parameter.
+    /// RIVAGE PM gives every parameter an X and a Y index, with Y = 1 for channel parameters
+    /// (`/InCh/Fader/Level/1/1`, RIVAGE PM OSC Specifications v1.02). The DM series uses one
+    /// index for channel parameters (`/InCh/Fader/On/1`, DM Series OSC Specifications V2.0).
+    static func parameterAddress(family: YamahaConsoleFamily, path: String, channel: Int) -> String {
+        let base = "/yosc:req/set/MIXER:Current/\(path)/\(channel)"
+        return family == .rivage ? base + "/1" : base
+    }
+
+    /// Scene numbers each family accepts for `ssrecallt_ex`: DM 1.00-499.99, RIVAGE PM 1.00-999.99.
+    static func sceneRange(family: YamahaConsoleFamily) -> ClosedRange<Double> {
+        family == .rivage ? 1.0...999.99 : 1.0...499.99
     }
 
     private func sendOSC(address: String, args: [OSCArgument]) {
@@ -225,6 +260,12 @@ final class YamahaConsoleService: ObservableObject {
     }
 
     private func buildOSCMessage(address: String, args: [OSCArgument]) -> Data {
+        Self.encodeOSCMessage(address: address, args: args)
+    }
+
+    /// Encodes one OSC message: address, type tags, then each argument (strings padded to
+    /// 4 bytes, int32 big-endian). Static so tests can check the exact bytes.
+    static func encodeOSCMessage(address: String, args: [OSCArgument]) -> Data {
         var data = Data()
         data.append(paddedCString(address))
 
@@ -236,12 +277,15 @@ final class YamahaConsoleService: ObservableObject {
             switch arg {
             case .string(let s):
                 data.append(paddedCString(s))
+            case .int32(let v):
+                var big = v.bigEndian
+                withUnsafeBytes(of: &big) { data.append(contentsOf: $0) }
             }
         }
         return data
     }
 
-    private func paddedCString(_ s: String) -> Data {
+    private static func paddedCString(_ s: String) -> Data {
         var bytes = Array(s.utf8)
         bytes.append(0)
         while bytes.count % 4 != 0 { bytes.append(0) }
@@ -313,11 +357,17 @@ final class YamahaConsoleService: ObservableObject {
         return nil
     }
 
-    /// DM7 and Rivage PM share the same yosc:req OSC namespace and both use "scene_a"/"scene_b"
-    /// as the bank parameter for /yosc:req/ssrecallt_ex — confirmed by the official DM7 Series
-    /// OSC Specifications v1.1.0. (Previously Rivage incorrectly sent "MIXER:Lib/Scene".)
+    /// The first `/yosc:req/ssrecallt_ex` argument. The DM series takes the scene list,
+    /// "scene_a" or "scene_b" (DM Series OSC Specifications V2.0). RIVAGE PM has no scene
+    /// lists and always takes "MIXER:Lib/Scene" (RIVAGE PM OSC Specifications v1.02:
+    /// `/yosc:req/ssrecallt_ex MIXER:Lib/Scene "5.00"`).
     static func resolvedSceneBank(family: YamahaConsoleFamily, explicitBank: String?, fallbackBank: String?) -> String {
-        explicitBank ?? fallbackBank ?? "scene_a"
+        switch family {
+        case .rivage:
+            return "MIXER:Lib/Scene"
+        case .dm7, .clql:
+            return explicitBank ?? fallbackBank ?? "scene_a"
+        }
     }
 
     /// dB to DM7/Rivage Fader/Level integer encoding: value = dB * 100, range [-32768, 1000].

@@ -10332,7 +10332,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
 
         let shureDevices = targets.filter { $0.kind == .shureWireless }
-        let syncableConsoleDevices = targets.filter { $0.kind == .audioConsole }
+        // SQ has no channel-name message, so it's left out instead of being probed for nothing.
+        let syncableConsoleDevices = targets.filter { $0.kind == .audioConsole && $0.audioConsoleModel != .allenHeathSq }
 
         guard !shureDevices.isEmpty || !syncableConsoleDevices.isEmpty else {
             let message = refreshDeviceOptions.targetScope == .selectedDevices
@@ -10457,13 +10458,15 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                     channelCount: 128,
                     timeout: 1.0
                 )
-            case .allenHeathAvantis, .allenHeathSq:
+            case .allenHeathAvantis:
                 map = await ConsoleConnectorRegistry.shared.syncAllenHeathChannelNames(
                     externalDeviceId: device.id,
-                    channelCount: 64,
+                    channelCount: 96,
                     timeout: 1.0
                 )
             default:
+                // SQ has no channel-name message in its MIDI protocol (SQ MIDI Protocol Issue 5),
+                // so there is nothing to refresh.
                 continue
             }
 

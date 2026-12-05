@@ -144,7 +144,8 @@ struct OnboardingDevicesStepView: View {
             shureSdtHost: result.shureSdtHost,
             shureSdtPort: result.shureSdtPort,
             shureDiscoveryDDLURL: result.shureDdlURL,
-            sennheiserModelIdentifier: discoveryService.sennheiserModel(for: result)?.rawValue
+            sennheiserModelIdentifier: discoveryService.sennheiserModel(for: result)?.rawValue,
+            consoleBaseMidiChannel: result.consoleBaseMidiChannel
         )
         addedResultKeys.insert(discoveryKey(for: result))
     }

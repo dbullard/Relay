@@ -29,6 +29,9 @@ enum ActionNodeNotifications {
     static let consoleActionStarted = Notification.Name("Relay.ActionNode.ConsoleActionStarted")
     static let consoleActionSucceeded = Notification.Name("Relay.ActionNode.ConsoleActionSucceeded")
     static let consoleActionFailed = Notification.Name("Relay.ActionNode.ConsoleActionFailed")
+    /// Posted when a channel-name or snapshot send (Send-All, or a console node's Send
+    /// buttons) fails. userInfo: `externalDeviceId` (UUID) and `errorMessage`.
+    static let consoleSendFailed = Notification.Name("Relay.ActionNode.ConsoleSendFailed")
     static let conditionEvaluationResolved = Notification.Name("Relay.ActionNode.ConditionEvaluationResolved")
     static let conditionEvaluationMismatch = Notification.Name("Relay.ActionNode.ConditionEvaluationMismatch")
     /// Posted with a `GraphActionRunStatus` (userInfo `runStatus`) when an OSC, HTTP, MIDI,
@@ -52,6 +55,7 @@ enum ActionNodeUserInfoKeys {
     static let refreshTargetScope = "refreshTargetScope"
     static let selectedDeviceIDs  = "selectedDeviceIDs"
     static let errorMessage       = "errorMessage"
+    static let externalDeviceId   = "externalDeviceId"
     static let stateJSON          = "stateJSON"
     static let runStatus          = "runStatus"
 }
@@ -883,7 +887,7 @@ enum GraphActionExecutor {
             }
 
             // X32/M32: /add includes the name
-            if modelId == "Behringer_X32" || modelId == "Midas_M32" {
+            if X32ModelIdentifier.matches(modelId) {
                 switch x32ShowSendMode(for: externalDeviceId) {
                 case .cues:
                     return [
@@ -906,9 +910,23 @@ enum GraphActionExecutor {
         postSendAllDebug("Snapshots: executing cmds for id=\(externalDeviceId.uuidString.prefix(6))")
 
         Task { @MainActor in
-            await ConsoleConnectorRegistry.shared.execute(commands)
+            let result = await ConsoleConnectorRegistry.shared.execute(commands)
             postSendAllDebug("Snapshots: execute returned • id=\(externalDeviceId.uuidString.prefix(6))")
+            postConsoleSendFailureIfNeeded(result, externalDeviceId: externalDeviceId, what: "Snapshots")
         }
+    }
+
+    /// Shows a failed name or snapshot send on the console's nodes.
+    private static func postConsoleSendFailureIfNeeded(_ result: ConsoleExecutionResult, externalDeviceId: UUID, what: String) {
+        guard !result.isSuccess else { return }
+        NotificationCenter.default.post(
+            name: ActionNodeNotifications.consoleSendFailed,
+            object: nil,
+            userInfo: [
+                ActionNodeUserInfoKeys.externalDeviceId: externalDeviceId,
+                ActionNodeUserInfoKeys.errorMessage: "\(what): \(result.summary)"
+            ]
+        )
     }
 
     private static func buildMIDIBytes(from cfg: DashboardGraph.MIDISendActionConfig) -> [UInt8] {
@@ -1039,7 +1057,8 @@ enum GraphActionExecutor {
         }
 
         Task { @MainActor in
-            await ConsoleConnectorRegistry.shared.execute(commands)
+            let result = await ConsoleConnectorRegistry.shared.execute(commands)
+            postConsoleSendFailureIfNeeded(result, externalDeviceId: externalDeviceId, what: "Channel names")
         }
     }
 
@@ -1715,7 +1734,7 @@ enum GraphActionExecutor {
         let modelId = (extractString(dev, key: "consoleModelIdentifier") ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if modelId.hasPrefix("DiGiCo") { return true }
-        if modelId == "Behringer_X32" || modelId == "Midas_M32" { return true }
+        if X32ModelIdentifier.matches(modelId) { return true }
         let lowered = modelId.lowercased()
         if lowered.contains("yamaha") || lowered.contains("dm7") || lowered.contains("rivage") || lowered.contains("cl") || lowered.contains("ql") {
             return true
@@ -1724,8 +1743,7 @@ enum GraphActionExecutor {
         return false
     }
     private static func isX32OrM32(modelId: String) -> Bool {
-        let m = modelId.trimmingCharacters(in: .whitespacesAndNewlines)
-        return m == "Behringer_X32" || m == "Midas_M32"
+        X32ModelIdentifier.matches(modelId)
     }
 
     private static func splitLabel(_ label: String) -> (position: String, fullName: String) {

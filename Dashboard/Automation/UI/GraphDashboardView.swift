@@ -4017,6 +4017,18 @@ private func applyGraphLifecycle<Content: View>(
         consoleActionRunningNodeIds.remove(id)
         consoleActionErrors[id] = trimmed?.isEmpty == false ? trimmed : "Console action failed"
     }
+    .onReceive(NotificationCenter.default.publisher(for: ActionNodeNotifications.consoleSendFailed)) { note in
+        guard isWorkEnabled else { return }
+        let ui = note.userInfo ?? [:]
+        guard let deviceId = ui[ActionNodeUserInfoKeys.externalDeviceId] as? UUID,
+              let byNode = tab.graph?.consoleDeviceIdByNodeId else { return }
+        let message = (ui[ActionNodeUserInfoKeys.errorMessage] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        for (key, linkedId) in byNode where linkedId == deviceId {
+            guard let nodeId = UUID(uuidString: key) else { continue }
+            consoleActionErrors[nodeId] = message?.isEmpty == false ? message : "Console send failed"
+        }
+    }
     .onChange(of: pcoTabSelectionRefreshKey, initial: false) { _, _ in
         guard isWorkEnabled else { return }
         scheduleGraphCacheRefresh()
@@ -8633,9 +8645,7 @@ private func isDigiCoConsole(_ device: ExternalDeviceConfig) -> Bool {
 }
 
 private func isStandardActionConsole(_ device: ExternalDeviceConfig) -> Bool {
-    device.consoleCapabilities.channelMute == .supported
-        || device.consoleCapabilities.channelLevel == .supported
-        || device.consoleCapabilities.channelPan == .supported
+    device.supportsStandardConsoleActions
 }
 
 private func quActionsBinding(forConsoleNodeId nodeId: UUID) -> Binding<[DashboardGraph.QuConsoleAction]> {

@@ -84,6 +84,11 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(AudioConsoleModel.allenHeathQu.capabilities.channelNameChange, .unsupported)
     }
 
+    func testChannelNameChangeUnsupportedForSQ() {
+        // SQ MIDI Protocol Issue 5 has no channel-name message.
+        XCTAssertEqual(AudioConsoleModel.allenHeathSq.capabilities.channelNameChange, .unsupported)
+    }
+
     func testChannelNameChangeSupportedForDlive() {
         XCTAssertEqual(AudioConsoleModel.allenHeathDlive.capabilities.channelNameChange, .supported)
     }
@@ -262,24 +267,29 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(X32OSCClient.panValue(from: 2.0), 1.0, accuracy: 0.0001)   // clamped
     }
 
-    func testYamahaSceneBankResolvesToSceneAOrBForBothDm7AndRivage() {
-        // Confirmed against the official DM7 Series OSC Specifications v1.1.0:
-        // the bank parameter is always "scene_a"/"scene_b", never "MIXER:Lib/Scene".
+    func testYamahaSceneBankUsesSceneListsOnDm7AndLibSceneOnRivage() {
+        // DM Series OSC Specifications V2.0: the bank is the scene list, "scene_a"/"scene_b".
         XCTAssertEqual(
             YamahaConsoleService.resolvedSceneBank(family: .dm7, explicitBank: nil, fallbackBank: nil),
             "scene_a"
         )
         XCTAssertEqual(
+            YamahaConsoleService.resolvedSceneBank(family: .dm7, explicitBank: "scene_b", fallbackBank: nil),
+            "scene_b"
+        )
+        XCTAssertEqual(
+            YamahaConsoleService.resolvedSceneBank(family: .dm7, explicitBank: nil, fallbackBank: "scene_b"),
+            "scene_b"
+        )
+        // RIVAGE PM OSC Specifications v1.02 has no scene lists:
+        // `/yosc:req/ssrecallt_ex MIXER:Lib/Scene "5.00"`, whatever bank was saved.
+        XCTAssertEqual(
             YamahaConsoleService.resolvedSceneBank(family: .rivage, explicitBank: nil, fallbackBank: nil),
-            "scene_a"
+            "MIXER:Lib/Scene"
         )
         XCTAssertEqual(
-            YamahaConsoleService.resolvedSceneBank(family: .rivage, explicitBank: "scene_b", fallbackBank: nil),
-            "scene_b"
-        )
-        XCTAssertEqual(
-            YamahaConsoleService.resolvedSceneBank(family: .rivage, explicitBank: nil, fallbackBank: "scene_b"),
-            "scene_b"
+            YamahaConsoleService.resolvedSceneBank(family: .rivage, explicitBank: "scene_b", fallbackBank: "scene_b"),
+            "MIXER:Lib/Scene"
         )
     }
 

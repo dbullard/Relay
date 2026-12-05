@@ -1677,7 +1677,7 @@ struct ModuleGroupNodeView: View {
         let synced = syncedConsoleChannelNamesByChannel(deviceId: device.id)
         let modelId = (device.consoleModelIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if modelId == "Behringer_X32" || modelId == "Midas_M32" {
+        if X32ModelIdentifier.matches(modelId) {
             return (1...32).map { channel in
                 if let name = synced[channel]?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
                     return ("#\(channel) — \(name)", channel)

@@ -50,7 +50,7 @@ struct VistaGraphNodeView: View {
         case .play:
             return "/V3/console/\(target)/spbPlay true"
         case .back:
-            return "/V3/console/\(target)/spbPlayBack true"
+            return "/V3/console/\(target)/spbPauseBack true"
         case .skipForward:
             return "/V3/console/\(target)/spbSkipForward true"
         case .skipBack:

@@ -101,11 +101,7 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func isX32FamilyModel(_ modelIdentifier: String?) -> Bool {
-        let model = (modelIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if model.isEmpty { return false }
-        return model == "Behringer_X32" || model == "Midas_M32" ||
-            model == "Behringer X32" || model == "Midas M32" ||
-            model == "X32" || model == "M32"
+        X32ModelIdentifier.matches(modelIdentifier)
     }
 
     private func autoSyncX32AfterDiscovery(_ devices: [ExternalDeviceConfig]) {
@@ -1529,7 +1525,8 @@ struct ExternalDevicesSettingsView: View {
             shureSdtHost: result.shureSdtHost,
             shureSdtPort: result.shureSdtPort,
             shureDiscoveryDDLURL: result.shureDdlURL,
-            sennheiserModelIdentifier: discoveryService.sennheiserModel(for: result)?.rawValue
+            sennheiserModelIdentifier: discoveryService.sennheiserModel(for: result)?.rawValue,
+            consoleBaseMidiChannel: result.consoleBaseMidiChannel
         )
     }
 
@@ -1705,8 +1702,10 @@ struct ExternalDevicesSettingsView: View {
             switch model {
             case .behringerX32, .midasM32:
                 return true
-            case .allenHeathDlive, .allenHeathAvantis, .allenHeathSq:
+            case .allenHeathDlive, .allenHeathAvantis:
                 return true
+            case .allenHeathSq:
+                return false  // SQ's MIDI protocol has no channel-name message
             case .digico:
                 return true  // DiGiCo supports OSC channel sync
             case .allenHeathQu:
@@ -2524,10 +2523,10 @@ private struct ExternalDeviceDetailEditor: View {
         switch device.audioConsoleModel {
         case .allenHeathDlive:
             return 128
-        case .allenHeathAvantis, .allenHeathSq:
-            return 64
+        case .allenHeathAvantis:
+            return 96  // Avantis V2.0+ firmware
         default:
-            return 0
+            return 0  // SQ has no channel-name message
         }
     }
 
@@ -3623,7 +3622,7 @@ private struct ExternalDeviceDetailEditor: View {
                                             .font(.caption)
                                     }
 
-                                    Text("Qu series uses MIDI over TCP/IP (port 51325). Use the network settings below to reach the mixer.")
+                                    Text("Qu series uses MIDI over TCP/IP (port 51325). Use the network settings below to reach the mixer. Relay's Qu actions follow the Qu-5/6/7 MIDI protocol; Qu-16, Qu-24 and Qu-32 use a different protocol and aren't supported yet.")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
 
@@ -3910,6 +3909,35 @@ private struct ExternalDeviceDetailEditor: View {
                                         Text("Relay uses dLive TLS profile 1 unless you choose another profile. Leave the password blank if that dLive user profile has no password.")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
+
+                                        if device.consoleUseTLS {
+                                            if let fingerprint = device.consoleTLSCertificateSHA256 {
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    Text("Trusted certificate (SHA-256)")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                    Text(TLSCertificatePin.displayString(fingerprint))
+                                                        .font(.caption2.monospaced())
+                                                        .textSelection(.enabled)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                    Button("Forget Certificate") {
+                                                        device.consoleTLSCertificateSHA256 = nil
+                                                        onChange()
+                                                    }
+                                                    .controlSize(.small)
+                                                    .disabled(!device.isEnabled)
+                                                    Text("Relay only accepts this certificate. If the console was replaced or reset, forget it and Relay will trust the next one it sees.")
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                }
+                                            } else {
+                                                Text("Relay will trust the console's certificate the first time it connects over TLS, then refuse any other certificate.")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.secondary)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                        }
                                     }
 
                                     let midiChannelBinding = Binding<Int>(
@@ -3932,7 +3960,8 @@ private struct ExternalDeviceDetailEditor: View {
                                             .font(.caption)
                                     }
 
-                                    if model == .allenHeathDlive || model == .allenHeathAvantis || model == .allenHeathSq {
+                                    // SQ has no channel-name message, so there's nothing to sync.
+                                    if model == .allenHeathDlive || model == .allenHeathAvantis {
                                         GroupBox("Sync (Channel Names)") {
                                             VStack(alignment: .leading, spacing: 10) {
                                                 HStack(spacing: 10) {
@@ -4077,6 +4106,39 @@ private struct ExternalDeviceDetailEditor: View {
                                         }
                                     }
                                     .pickerStyle(.menu)
+
+                                    Text((device.venueTransportMode ?? .tcp).helpText)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+
+                                    if (device.venueTransportMode ?? .tcp) == .tcp {
+                                        Picker(
+                                            "OSC version",
+                                            selection: Binding(
+                                                get: { device.venueOSCFraming ?? .slip },
+                                                set: {
+                                                    device.venueOSCFraming = $0
+                                                    onChange()
+                                                }
+                                            )
+                                        ) {
+                                            ForEach(VenueOSCFraming.allCases) { framing in
+                                                Text(framing.displayName).tag(framing)
+                                            }
+                                        }
+                                        .pickerStyle(.menu)
+
+                                        Text("Match the OSC version set for this slot on the S6L (1.1, or 1.0/Auto).")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+
+                                    Text("Mute sends true or false, for a Boolean trigger. Level sends whole dB (for example -10) and pan sends -100 (left) to 100 (right), for an Integer trigger. Scene recall sends true, for a Message Received trigger.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
 
                                     TextField(
                                         "Mute address, e.g. /relay/ch/{channel}/mute",

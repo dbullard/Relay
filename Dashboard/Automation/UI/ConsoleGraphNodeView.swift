@@ -377,8 +377,7 @@ struct ConsoleGraphNodeView: View {
     }
 
     private var isX32OrM32Console: Bool {
-        let modelId = (device.consoleModelIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return modelId == "Behringer_X32" || modelId == "Midas_M32"
+        X32ModelIdentifier.matches(device.consoleModelIdentifier)
     }
 
     private var isAllenHeathQuConsole: Bool {
@@ -1515,6 +1514,13 @@ struct ConsoleGraphNodeView: View {
             if showDigiCoActions {
                 digicoActionsSection
             }
+
+            // A failed name or snapshot send on a node with no action section still needs
+            // somewhere to show; the action sections show the pill themselves.
+            if !showQuActions, !showStandardActions, !showDigiCoActions,
+               let consoleActionWarningText, !consoleActionWarningText.isEmpty {
+                consoleActionWarningPill(text: consoleActionWarningText)
+            }
         }
     }
 
@@ -1669,7 +1675,21 @@ struct ConsoleGraphNodeView: View {
     }
 
     private func addStandardAction() {
-        standardActions.wrappedValue.append(DashboardGraph.StandardConsoleAction())
+        var action = DashboardGraph.StandardConsoleAction()
+        if let first = device.supportedStandardActionKinds.first {
+            action.kind = first
+        }
+        if let model = device.audioConsoleModel {
+            action.sceneNumber = model.defaultSceneNumber
+        }
+        standardActions.wrappedValue.append(action)
+    }
+
+    /// The kinds this console supports, plus the row's own kind if a saved action uses one it
+    /// doesn't, so the menu never shows a blank selection.
+    private func standardActionKinds(including current: DashboardGraph.StandardActionKind) -> [DashboardGraph.StandardActionKind] {
+        let supported = device.supportedStandardActionKinds
+        return supported.contains(current) ? supported : supported + [current]
     }
 
     private func removeStandardAction(at index: Int) {
@@ -1698,7 +1718,7 @@ struct ConsoleGraphNodeView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 GraphPicker("", selection: actionBinding.kind) {
-                    ForEach(DashboardGraph.StandardActionKind.allCases, id: \.self) { kind in
+                    ForEach(standardActionKinds(including: actionBinding.wrappedValue.kind), id: \.self) { kind in
                         Text(kind.displayName).tag(kind)
                     }
                 }
@@ -1780,17 +1800,9 @@ struct ConsoleGraphNodeView: View {
     }
 
     /// Scene number format differs by console family: Yamaha uses "x.xx" (e.g. "1.00"),
-    /// X32/M32 uses a plain integer. Show a console-appropriate placeholder so users
-    /// don't leave the field at a format the linked console's connector will silently
-    /// reject (X32's fireSnapshot handler parses this as Int and no-ops on non-numeric
-    /// strings like the default "1.00").
+    /// the others use whole numbers.
     private var scenePlaceholder: String {
-        switch device.audioConsoleModel {
-        case .behringerX32, .midasM32:
-            return "12"
-        default:
-            return "1.00"
-        }
+        device.audioConsoleModel?.defaultSceneNumber ?? "1"
     }
 
     @ViewBuilder
