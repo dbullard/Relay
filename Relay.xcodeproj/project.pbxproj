@@ -364,6 +364,7 @@
 				"Helpers/UI Helpers/ViewportPanZoomModifier.swift",
 				"Helpers/UI Helpers/ViewportZoomMath.swift",
 				Launch/LaunchNewDashboardSheet.swift,
+				Launch/LaunchStartView.swift,
 				Launch/RelayLaunchScreenView.swift,
 				Config/RelayBuildConfig.swift,
 				Modules/ButtonModule.swift,
