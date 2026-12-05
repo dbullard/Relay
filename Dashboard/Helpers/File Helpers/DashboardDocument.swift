@@ -190,6 +190,9 @@ struct DashboardDocument: FileDocument {
                 canvasSize = referenceCanvasSize
             }
             universalGraph = try container.decodeIfPresent(DashboardGraph.self, forKey: .universalGraph)
+            // The universal graph is edited under whichever tab is selected, so its retired
+            // canvas-backed node ids may come from any tab.
+            universalGraph?.removeRetiredCanvasNodes(tabIds: tabs.map(\.id))
         }
         
         func encode(to encoder: Encoder) throws {

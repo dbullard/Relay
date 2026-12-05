@@ -534,6 +534,8 @@ struct DashboardTab: Identifiable, Codable, Equatable {
 
         // Graph state (newer)
         self.graph = try c.decodeIfPresent(DashboardGraph.self, forKey: .graph)
+        // Older files may still hold layouts and links for retired display-only nodes.
+        self.graph?.removeRetiredCanvasNodes(tabIds: [self.id])
 
         // LAN mirroring (newer)
         self.lanMirrorShareId = try c.decodeIfPresent(String.self, forKey: .lanMirrorShareId)
