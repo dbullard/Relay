@@ -576,11 +576,12 @@ struct DashboardTutorialOverlay: View {
                                 height: max(0, highlightRect.height)
                             )
                             .position(x: highlightRect.midX, y: highlightRect.midY)
-                            .animation(shouldAnimateHighlight ? .spring(response: 0.38, dampingFraction: 0.82) : .none, value: highlightRect)
+                            // Reduce Motion: the highlight jumps to the next target instead of travelling.
+                            .animation(shouldAnimateHighlight && !reduceMotion ? .spring(response: 0.38, dampingFraction: 0.82) : .none, value: highlightRect)
                             .allowsHitTesting(false)
 
                         Group {
-                            if shouldAnimateHighlight {
+                            if shouldAnimateHighlight && !reduceMotion {
                                 outline.matchedGeometryEffect(id: "tutorialHighlight", in: highlightNamespace)
                             } else {
                                 outline
@@ -675,7 +676,7 @@ struct DashboardTutorialOverlay: View {
                         .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
                 )
                 .shadow(radius: 14)
-                .transition(.opacity.combined(with: .scale))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale))
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     calloutHeader(sectionLabel: step.sectionLabel, progressText: progressText)
@@ -724,7 +725,7 @@ struct DashboardTutorialOverlay: View {
                 )
                 .shadow(radius: 14)
                 .zIndex(1)
-                .transition(.opacity.combined(with: .scale))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale))
             }
         }
         .position(x: clampedBubbleX, y: adjustedBubbleY)

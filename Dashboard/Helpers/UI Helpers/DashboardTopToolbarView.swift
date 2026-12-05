@@ -3739,7 +3739,7 @@ private struct ToolbarIconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.6 : 1.0)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1.0)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1.0)
             .animation(.spring(duration: 0.3, bounce: 0), value: configuration.isPressed)
     }
 }

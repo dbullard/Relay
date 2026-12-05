@@ -17,6 +17,7 @@ struct FloatingAddMenuView: View {
     @Binding var isAddMenuOpen: Bool
 
     @State private var isPlusPressed: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let selectedTileCount: Int
     let selectedGraphNodeCount: Int
@@ -71,8 +72,9 @@ struct FloatingAddMenuView: View {
                 menuPanel
                     .fixedSize()
                     .opacity(isAddMenuOpen ? 1.0 : 0.0)
-                    .scaleEffect(isAddMenuOpen ? 1.0 : 0.98, anchor: .bottomTrailing)
-                    .offset(y: isAddMenuOpen ? 0.0 : 18.0) // vertical-only
+                    // Reduce Motion: the panel only fades.
+                    .scaleEffect(isAddMenuOpen || reduceMotion ? 1.0 : 0.98, anchor: .bottomTrailing)
+                    .offset(y: isAddMenuOpen || reduceMotion ? 0.0 : 18.0) // vertical-only
                     .allowsHitTesting(isAddMenuOpen)
                     .animation(.spring(response: 0.22, dampingFraction: 0.86), value: isAddMenuOpen)
                     .padding(.trailing, edgePadding)
@@ -329,11 +331,11 @@ struct FloatingAddMenuView: View {
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(Color.white.opacity(0.95))
                     .rotationEffect(.degrees(isAddMenuOpen ? 45 : 0))
-                    .animation(.spring(response: 0.25, dampingFraction: 0.9), value: isAddMenuOpen)
+                    .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.9), value: isAddMenuOpen)
             }
             .frame(width: 52, height: 52)
             .contentShape(Circle())
-            .scaleEffect(isPlusPressed ? 0.96 : 1.0)
+            .scaleEffect(isPlusPressed && !reduceMotion ? 0.96 : 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isPlusPressed)
         }
         .buttonStyle(.plain)

@@ -900,6 +900,7 @@ private struct SmartLightEditorSheet: View {
 private struct AdvancedSection: View {
     @Binding var config: DashboardGraph.SmartLightActionConfig
     @State private var isExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -925,7 +926,7 @@ private struct AdvancedSection: View {
                     Toggle("Color input overrides configured value", isOn: $config.colorInputOverridesConfig)
                 }
                 .font(.caption)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
     }

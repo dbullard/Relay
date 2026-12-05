@@ -77,6 +77,7 @@ struct TriggerGraphNodeView: View {
     /// Used to sync standalone word trigger nodes with the canvas-backed transcription node.
     var wordTriggerSharedConfigKey: String? = nil
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lastOSCPacketAt: Date? = nil
     @State private var oscPacketCount: Int = 0
     @State private var oscDebugLastReceived: String = "—"
@@ -232,7 +233,7 @@ struct TriggerGraphNodeView: View {
     private var pulseOverlay: some View {
         RoundedRectangle(cornerRadius: GraphNodeStyleTokens.cornerRadius, style: .continuous)
             .stroke(triggerBorder.opacity(0.75), lineWidth: GraphNodeStyleTokens.selectionStrokeWidth)
-            .scaleEffect(isPulseActive ? 1.03 : 1.0)
+            .scaleEffect(isPulseActive && !reduceMotion ? 1.03 : 1.0)
             .opacity(isPulseActive ? 1.0 : 0.0)
             .animation(.easeOut(duration: 0.18), value: isPulseActive)
     }

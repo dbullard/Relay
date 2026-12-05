@@ -1112,7 +1112,7 @@ struct ButtonItemView: View {
                 .padding(.vertical, sharedStyle.verticalPadding)
                 .padding(.horizontal, sharedStyle.horizontalPadding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
-                .scaleEffect(config.feedback.animatePress && isPressed ? 0.97 : 1.0)
+                .scaleEffect(config.feedback.animatePress && isPressed && !reduceMotion ? 0.97 : 1.0)
 
                 if hasRuntimeError {
                     // The warning button lives in an overlay outside this Button so it
