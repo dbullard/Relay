@@ -157,7 +157,7 @@ final class X32M32DiscoveryService: ObservableObject {
 
     private func probeSubnets() {
         #if canImport(Darwin)
-        let subnets = candidateIPv4Subnets()
+        let subnets = LocalSubnets.current()
         let targets = candidateIPv4Targets(from: subnets)
         guard !subnets.isEmpty || !targets.isEmpty else { return }
 
@@ -302,20 +302,13 @@ final class X32M32DiscoveryService: ObservableObject {
         return ""
     }
 
-    private struct IPv4Subnet: Hashable {
-        let network: UInt32
-        let netmask: UInt32
-        let address: UInt32
-    }
-
-    private func candidateIPv4Targets(from subnets: [IPv4Subnet]? = nil) -> [String] {
-        let subnets = subnets ?? candidateIPv4Subnets()
+    private func candidateIPv4Targets(from subnets: [LocalIPv4Subnet]) -> [String] {
         var targets: [String] = []
         var seen = Set<String>()
 
         for subnet in subnets {
-            for ip in candidateHosts(for: subnet) {
-                let ipString = ipv4String(from: ip)
+            for ip in subnet.sweepHosts() {
+                let ipString = LocalSubnets.string(from: ip)
                 if seen.insert(ipString).inserted {
                     targets.append(ipString)
                 }
@@ -331,14 +324,12 @@ final class X32M32DiscoveryService: ObservableObject {
         return targets
     }
 
-    private func broadcastTargets(for subnets: [IPv4Subnet]) -> [String] {
+    private func broadcastTargets(for subnets: [LocalIPv4Subnet]) -> [String] {
         var targets: [String] = []
         var seen = Set<String>()
 
-        for subnet in subnets {
-            let broadcast = subnet.network | ~subnet.netmask
-            guard broadcast > subnet.network else { continue }
-            let ipString = ipv4String(from: broadcast)
+        for subnet in subnets where subnet.broadcast > subnet.network {
+            let ipString = LocalSubnets.string(from: subnet.broadcast)
             if seen.insert(ipString).inserted {
                 targets.append(ipString)
             }
@@ -356,87 +347,4 @@ final class X32M32DiscoveryService: ObservableObject {
 
         return targets
     }
-
-    private func candidateIPv4Subnets() -> [IPv4Subnet] {
-        #if canImport(Darwin)
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return [] }
-        defer { freeifaddrs(ifaddr) }
-
-        var subnets = Set<IPv4Subnet>()
-        var ptr = first
-
-        while true {
-            let flags = Int32(ptr.pointee.ifa_flags)
-            if (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
-               let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
-               let mask = ptr.pointee.ifa_netmask, mask.pointee.sa_family == sa_family_t(AF_INET) {
-
-                let addrIn = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-                let maskIn = mask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-
-                let ip = UInt32(bigEndian: addrIn.sin_addr.s_addr)
-                let netmask = UInt32(bigEndian: maskIn.sin_addr.s_addr)
-
-                if netmask != 0 && netmask != UInt32.max, isPrivateIPv4(ip) {
-                    let network = ip & netmask
-                    subnets.insert(IPv4Subnet(network: network, netmask: netmask, address: ip))
-                }
-            }
-
-            guard let next = ptr.pointee.ifa_next else { break }
-            ptr = next
-        }
-
-        return Array(subnets)
-        #else
-        return []
-        #endif
-    }
-
-    private func candidateHosts(for subnet: IPv4Subnet) -> [UInt32] {
-        let hostCount = hostCountFor(subnet: subnet)
-        let maxHosts = 512
-
-        if hostCount <= 0 { return [] }
-
-        let (start, end): (UInt32, UInt32)
-
-        if hostCount <= maxHosts {
-            start = subnet.network + 1
-            end = subnet.network + UInt32(hostCount)
-        } else {
-            // For very large subnets (e.g. /16 or /8), probe only the /24 that contains the interface address.
-            let base = subnet.address & 0xFFFFFF00
-            start = base + 1
-            end = base + 254
-        }
-
-        if end < start { return [] }
-
-        return (start...end).map { $0 }
-    }
-
-    private func hostCountFor(subnet: IPv4Subnet) -> Int {
-        let broadcast = subnet.network | ~subnet.netmask
-        if broadcast <= subnet.network { return 0 }
-        let count = broadcast - subnet.network - 1
-        return Int(count)
-    }
-
-    private func ipv4String(from value: UInt32) -> String {
-        var addr = in_addr(s_addr: value.bigEndian)
-        var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-        _ = inet_ntop(AF_INET, &addr, &buffer, socklen_t(INET_ADDRSTRLEN))
-        return String(cString: buffer)
-    }
-
-    private func isPrivateIPv4(_ value: UInt32) -> Bool {
-        if (value & 0xFF000000) == 0x0A000000 { return true }
-        if (value & 0xFFF00000) == 0xAC100000 { return true }
-        if (value & 0xFFFF0000) == 0xC0A80000 { return true }
-        if (value & 0xFFFF0000) == 0xA9FE0000 { return true } // 169.254.0.0/16 link-local
-        return false
-    }
-
 }
