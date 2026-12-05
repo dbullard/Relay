@@ -150,7 +150,9 @@ enum GraphNodeCategory: String, CaseIterable {
              "moduleGroup.dbThreshold",
              "moduleGroup.manualTrigger",
              "moduleGroup.button",
-             "moduleGroup.proPresenterTrigger":
+             "moduleGroup.proPresenterTrigger",
+             "moduleGroup.appState",
+             "moduleGroup.pcoItemChanged":
             self = .triggers
         default:
             if nodeKey.hasPrefix("action.") {

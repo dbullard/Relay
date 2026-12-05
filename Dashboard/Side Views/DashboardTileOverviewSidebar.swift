@@ -55,6 +55,8 @@ struct DashboardTileOverviewSidebar: View {
     let onEditTile: (UUID) -> Void
     /// Delete a tile (or the selection it belongs to), like the tile context menu.
     let onDeleteTile: (UUID) -> Void
+    /// Open the inspector on a tile with one of its modules selected.
+    let onEditModule: (_ tileID: UUID, _ moduleID: UUID) -> Void
 
     /// Edit an existing tile group.
     let onEditGroup: (DashboardTileGroup) -> Void
@@ -74,86 +76,15 @@ struct DashboardTileOverviewSidebar: View {
     @State private var sizeEditorWidth: String = ""
     @State private var sizeEditorHeight: String = ""
     @State private var searchText: String = ""
-    @State private var isSearchExpanded: Bool = false
-    @FocusState private var isSearchFieldFocused: Bool
     @State private var lastClickedTileID: UUID? = nil
 
     var body: some View {
         List(selection: $selectedTileIDs) {
-            // Sidebar header: expandable search + collapse
-            Section {
-                HStack(spacing: 10) {
-                    Group {
-                        if isSearchExpanded {
-                            HStack(spacing: 8) {
-                                Image(systemName: "magnifyingglass")
-                                    .foregroundStyle(.secondary)
-
-                                TextField("Search tiles", text: $searchText)
-                                    .textFieldStyle(.plain)
-                                    .focused($isSearchFieldFocused)
-                                    .onSubmit {
-                                        // If they submit with an empty query, collapse.
-                                        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                            isSearchExpanded = false
-                                        }
-                                    }
-
-                                if !searchText.isEmpty {
-                                    Button {
-                                        searchText = ""
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Clear search")
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .dashboardGlassControl(cornerRadius: 10)
-                        } else {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    isSearchExpanded = true
-                                }
-                                // Focus next run loop so layout is updated.
-                                DispatchQueue.main.async {
-                                    isSearchFieldFocused = true
-                                }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "magnifyingglass")
-                                    Text("Search tiles")
-                                        .foregroundStyle(.secondary)
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .dashboardGlassControl(cornerRadius: 10)
-                            .accessibilityLabel("Search tiles")
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-
-                    sidebarCollapseButton(
-                        action: { onCollapseSidebar() },
-                        iconSize: 12,
-                        innerDiameter: 22,
-                        hitPadding: 6
-                    )
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-            }
-            .textCase(nil)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-            .listRowBackground(Color.clear)
+            OverviewSidebarSearchHeader(
+                placeholder: "Search tiles",
+                searchText: $searchText,
+                onCollapse: onCollapseSidebar
+            )
             Section {
                 ForEach(filteredTilesWithIndex, id: \.tile.id) { index, tile in
                     tileRow(index: index, tile: tile)
@@ -164,15 +95,7 @@ struct DashboardTileOverviewSidebar: View {
                     onReorderTiles(indices, newOffset)
                 }
             } header: {
-                HStack {
-                    Text("Tiles")
-                    Spacer()
-                    Text("\(tab.tiles.count)")
-                        .foregroundStyle(.secondary)
-                }
-                .font(.caption)
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
+                OverviewSidebarSectionHeader(title: "Tiles", count: tab.tiles.count)
             }
 
             if !tab.tileGroups.isEmpty {
@@ -181,48 +104,17 @@ struct DashboardTileOverviewSidebar: View {
                         groupRow(group)
                     }
                 } header: {
-                    HStack {
-                        Text("Groups")
-                        Spacer()
-                        Text("\(tab.tileGroups.count)")
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.caption)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
+                    OverviewSidebarSectionHeader(title: "Groups", count: tab.tileGroups.count)
                 }
             }
         }
-        .sidebarListStyleForOS26()
-        .scrollContentBackground(.hidden)
-        .background(Color.clear)
-        .dashboardGlassPanel(cornerRadius: 18, appliesScrollContentBackground: true)
-        .contentShape(Rectangle())
-        .background(Color.black.opacity(0.001))
-        .contentShape(Rectangle())
-        .allowsHitTesting(true)
-        .zIndex(50_000)
-        .background(
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    selectedTileIDs.removeAll()
-                    onSelectionChanged(selectedTileIDs)
-                }
-        )
+        .overviewSidebarPanelChrome {
+            selectedTileIDs.removeAll()
+            onSelectionChanged(selectedTileIDs)
+        }
         .onChange(of: selectedTileIDs, initial: false) { _, newValue in
             onSelectionChanged(newValue)
         }
-        .onChange(of: isSearchFieldFocused, initial: false) { _, focused in
-            if !focused && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    isSearchExpanded = false
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color.clear)
-        .environment(\.defaultMinListRowHeight, 44)
         .sheet(item: $sizeEditorTile) { sizeEditorTile in
             let tileID = sizeEditorTile.id
 
@@ -341,7 +233,7 @@ struct DashboardTileOverviewSidebar: View {
         return Array(tab.tiles.enumerated()).filter { _, tile in
             let title = displayTitle(for: tile).lowercased()
             let summary = tileSummaryStatic(for: tile, in: tab).lowercased()
-            return title.contains(q) || summary.contains(q)
+            return title.contains(q) || summary.contains(q) || TileOverviewModules.matches(tile, query: q)
         }.map { ($0.offset, $0.element) }
     }
 
@@ -531,6 +423,55 @@ struct DashboardTileOverviewSidebar: View {
         }
     }
 
+    /// One module under a tile: its symbol, kind and what it shows. Double-click opens
+    /// its settings in the inspector (the tile's own double-click renames it).
+    private func moduleLine(_ module: TileOverviewModuleRow, tile: DashboardTileModel) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: module.systemImage)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(width: 14)
+                .accessibilityHidden(true)
+            Text(module.title)
+                .foregroundStyle(tile.isHidden ? .tertiary : .secondary)
+                .layoutPriority(1)
+            if let detail = module.detail {
+                Text(detail)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            onEditModule(tile.id, module.id)
+        }
+        .help("Double-click to edit this module")
+    }
+
+    /// Every module with what it shows, then the size: what the row shows, for VoiceOver.
+    private func tileAccessibilitySummary(for tile: DashboardTileModel) -> String {
+        let modules = TileOverviewModules.rows(for: tile)
+        guard !modules.isEmpty else { return tileSummaryStatic(for: tile, in: tab) }
+        var parts = modules.map { module in
+            module.detail.map { "\(module.title), \($0)" } ?? module.title
+        }
+        if let size = tileSizeLine(for: tile) { parts.append(size) }
+        return parts.joined(separator: "; ")
+    }
+
+    private func moduleMenuTitle(_ module: TileOverviewModuleRow) -> String {
+        guard let detail = module.detail else { return module.title }
+        return "\(module.title): \(detail)"
+    }
+
+    /// "520×300 pt" for a tile with an explicit size.
+    private func tileSizeLine(for tile: DashboardTileModel) -> String? {
+        guard let size = tile.size else { return nil }
+        return "\(Int(size.width.rounded()))×\(Int(size.height.rounded())) pt"
+    }
+
     @ViewBuilder
     private func tileRow(index: Int, tile: DashboardTileModel) -> some View {
         let isSelected = selectedTileIDs.contains(tile.id)
@@ -567,12 +508,28 @@ struct DashboardTileOverviewSidebar: View {
                         .layoutPriority(2)
                 }
 
-                Text(tileSummaryStatic(for: tile, in: tab))
-                    .font(.caption2)
-                    .foregroundStyle(tile.isHidden ? .tertiary : .secondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
+                let moduleRows = TileOverviewModules.rows(for: tile)
+                if moduleRows.isEmpty {
+                    Text(tileSummaryStatic(for: tile, in: tab))
+                        .font(.caption2)
+                        .foregroundStyle(tile.isHidden ? .tertiary : .secondary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(moduleRows) { module in
+                            moduleLine(module, tile: tile)
+                        }
+                    }
+                    .padding(.top, 2)
+                    if let size = tileSizeLine(for: tile) {
+                        Text(size)
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.tertiary)
+                    }
+                }
             }
 
             Spacer(minLength: 0)
@@ -609,7 +566,7 @@ struct DashboardTileOverviewSidebar: View {
 #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(displayTitle(for: tile)))
-        .accessibilityValue(Text("\(tileSummaryStatic(for: tile, in: tab))\(tile.isHidden ? ", hidden" : "")\(isSelected ? ", selected" : "")"))
+        .accessibilityValue(Text("\(tileAccessibilitySummary(for: tile))\(tile.isHidden ? ", hidden" : "")\(isSelected ? ", selected" : "")"))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: Text("Select Tile")) {
             handleTileSelection(tileID: tile.id)
@@ -619,6 +576,13 @@ struct DashboardTileOverviewSidebar: View {
         }
         .accessibilityAction(named: Text("Edit Size")) {
             beginEditingSize(for: tile)
+        }
+        .accessibilityActions {
+            ForEach(TileOverviewModules.rows(for: tile)) { module in
+                Button("Edit \(module.title) Module") {
+                    onEditModule(tile.id, module.id)
+                }
+            }
         }
         .accessibilityAction(named: Text(tile.isHidden ? "Show Tile" : "Hide Tile")) {
             toggleVisibilityFromOverviewControl(for: tile)
@@ -642,6 +606,19 @@ struct DashboardTileOverviewSidebar: View {
 
             Button("Rename Tile") {
                 beginRenamingTile(tile)
+            }
+
+            let moduleRows = TileOverviewModules.rows(for: tile)
+            if !moduleRows.isEmpty {
+                Menu("Edit Module") {
+                    ForEach(moduleRows) { module in
+                        Button {
+                            onEditModule(tile.id, module.id)
+                        } label: {
+                            Label(moduleMenuTitle(module), systemImage: module.systemImage)
+                        }
+                    }
+                }
             }
 
             Divider()
@@ -699,60 +676,11 @@ func tileSummaryStatic(for tile: DashboardTileModel, in tab: DashboardTab) -> St
         let sorted = modules.sorted { $0.order < $1.order }
 
         let parts: [String] = sorted.prefix(3).map { module in
-            switch module.kind {
-            case .person(let model):
+            if case .person(let model) = module.kind {
                 let name = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 return name.isEmpty ? "Person" : "Person: \(name)"
-            case .pcoRundown:
-                return "PCO Rundown"
-            case .pcoTeamAssignments:
-                return "PCO Team Assignments"
-            case .rosterTeamAssignments:
-                return "Roster Team Assignments"
-            case .shureWireless:
-                return "Shure Wireless"
-            case .shureOverview:
-                return "Shure Overview"
-            case .sennheiserWireless:
-                return "Sennheiser Wireless"
-            case .youtubeStreamMonitor:
-                return "YouTube Stream Monitor"
-            case .webpage:
-                return "Webpage"
-            case .time:
-                return "Time"
-            case .timecode:
-                return "Timecode"
-            case .dawTransport:
-                return "DAW Transport"
-            case .rosterPicker:
-                return "Picker"
-            case .text:
-                return "Text"
-            case .image:
-                return "Image"
-            case .document:
-                return "Document"
-            case .ndi:
-                return "NDI Feed"
-            case .separator:
-                return "Separator"
-            case .proPresenter:
-                return "ProPresenter"
-            case .resolume:
-                return "Resolume"
-            case .dbReader:
-                return "SPL Meter"
-            case .liveTranscription:
-                return "Live Transcription"
-            case .button:
-                return "Button"
-            case .rta:
-                return "RTA"
-            case .spectrograph:
-                return "Spectrograph"
             }
-
+            return TileOverviewModules.title(for: module.kind)
         }
 
         let summary = parts.joined(separator: ", ")
@@ -796,6 +724,159 @@ private func sidebarAccentColor(for tile: DashboardTileModel) -> Color {
 
     // Match the tile’s background opacity so it feels connected but not too loud.
     return baseColor.opacity(tile.backgroundOpacity)
+}
+
+// MARK: - Shared panel pieces (tile and node lists)
+
+/// The overview panel's first row: a search field that expands from a button, and the
+/// collapse button.
+struct OverviewSidebarSearchHeader: View {
+    let placeholder: String
+    @Binding var searchText: String
+    let onCollapse: () -> Void
+
+    @State private var isExpanded: Bool = false
+    @FocusState private var isFieldFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Section {
+            HStack(spacing: 10) {
+                Group {
+                    if isExpanded {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+
+                            TextField(placeholder, text: $searchText)
+                                .textFieldStyle(.plain)
+                                .focused($isFieldFocused)
+                                .onSubmit {
+                                    // Submitting an empty query collapses the field.
+                                    if isQueryEmpty { setExpanded(false) }
+                                }
+
+                            if !searchText.isEmpty {
+                                Button {
+                                    searchText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Clear search")
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .dashboardGlassControl(cornerRadius: 10)
+                    } else {
+                        Button {
+                            setExpanded(true)
+                            // Focus next run loop so layout is updated.
+                            DispatchQueue.main.async {
+                                isFieldFocused = true
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass")
+                                Text(placeholder)
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .dashboardGlassControl(cornerRadius: 10)
+                        .accessibilityLabel(placeholder)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                sidebarCollapseButton(
+                    action: onCollapse,
+                    iconSize: 12,
+                    innerDiameter: 22,
+                    hitPadding: 6
+                )
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+        }
+        .textCase(nil)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+        .listRowBackground(Color.clear)
+        .onChange(of: isFieldFocused, initial: false) { _, focused in
+            if !focused && isQueryEmpty { setExpanded(false) }
+        }
+    }
+
+    private var isQueryEmpty: Bool {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func setExpanded(_ expanded: Bool) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            isExpanded = expanded
+        }
+    }
+}
+
+/// A section header in the overview panel: title on the left, count on the right.
+struct OverviewSidebarSectionHeader: View {
+    let title: String
+    let count: Int
+    var systemImage: String? = nil
+    var tint: Color? = nil
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+            Spacer()
+            Text("\(count)")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+        .font(.caption)
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+extension View {
+    /// The overview panel's glass container. `onBackgroundTap` runs for clicks on the
+    /// empty area below the rows (clearing the selection).
+    func overviewSidebarPanelChrome(onBackgroundTap: @escaping () -> Void) -> some View {
+        self
+            .sidebarListStyleForOS26()
+            .scrollContentBackground(.hidden)
+            .background(Color.clear)
+            .dashboardGlassPanel(cornerRadius: 18, appliesScrollContentBackground: true)
+            .contentShape(Rectangle())
+            .background(Color.black.opacity(0.001))
+            .contentShape(Rectangle())
+            .allowsHitTesting(true)
+            .zIndex(50_000)
+            .background(
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onBackgroundTap)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Color.clear)
+            .environment(\.defaultMinListRowHeight, 44)
+    }
 }
 
 // MARK: - Liquid Glass helpers

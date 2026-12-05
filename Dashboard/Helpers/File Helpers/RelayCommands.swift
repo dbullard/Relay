@@ -328,12 +328,12 @@ struct RelayCommands: Commands {
 
             Divider()
 
-            // Same state as the toolbar's Tile Overview and Inspector buttons.
-            Button(DashboardMenuTitles.tileOverviewToggle(isVisible: menu.isTileOverviewVisible)) {
+            // Same state as the toolbar's overview and Inspector buttons.
+            Button(DashboardMenuTitles.overviewToggle(isVisible: menu.isTileOverviewVisible, isAutomation: isAutomationView)) {
                 post(.dashboardToggleTileOverviewRequested)
             }
             .keyboardShortcut("s", modifiers: [.command, .control])
-            .disabled(isAutomationView || liveModeEnabled || !(menu.hasTilesInTab || menu.isTileOverviewVisible))
+            .disabled(liveModeEnabled || !(isAutomationView || menu.hasTilesInTab || menu.isTileOverviewVisible))
 
             Button(DashboardMenuTitles.inspectorToggle(isVisible: menu.isInspectorVisible)) {
                 post(.dashboardToggleInspectorRequested)

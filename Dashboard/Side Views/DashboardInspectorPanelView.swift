@@ -23,6 +23,8 @@ struct DashboardInspectorPanelView: View {
     @Binding var isInspectorVisible: Bool
     @Binding var pendingModuleCatalogTileID: UUID?
     @Binding var pendingFirstModuleSelectTileID: UUID?
+    /// A module to select once the inspector shows the tile that holds it (the overview panel's module rows).
+    @Binding var pendingModuleSelectID: UUID?
 
     /// Temporary focus offsets used by the canvas to keep tiles visible next to the inspector.
     let clearEditFocusOffsetsX: () -> Void
@@ -124,6 +126,7 @@ struct DashboardInspectorPanelView: View {
             sharedRosters: sharedRosters,
             pendingModuleCatalogTileID: $pendingModuleCatalogTileID,
             pendingFirstModuleSelectTileID: $pendingFirstModuleSelectTileID,
+            pendingModuleSelectID: $pendingModuleSelectID,
 
             onMoveModule: { moduleID, newIndex in
                 pushUndoSnapshot("Reorder Modules")

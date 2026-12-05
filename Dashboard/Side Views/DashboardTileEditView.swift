@@ -224,6 +224,8 @@ struct DashboardTileEditView: View {
     /// Set by the canvas when a tile is opened via double-click, requesting that the
     /// first module's settings be shown immediately instead of the empty-selection state.
     @Binding var pendingFirstModuleSelectTileID: UUID?
+    /// A module to select when this tile holds it, then cleared (the overview panel's module rows).
+    @Binding var pendingModuleSelectID: UUID?
 
     // Tile-level text formatting (applies to all modules)
     @State private var textFontSize: Double = 24
@@ -362,6 +364,7 @@ struct DashboardTileEditView: View {
         sharedRosters: [DashboardRoster],
         pendingModuleCatalogTileID: Binding<UUID?> = .constant(nil),
         pendingFirstModuleSelectTileID: Binding<UUID?> = .constant(nil),
+        pendingModuleSelectID: Binding<UUID?> = .constant(nil),
         onMoveModule: @escaping (UUID, Int) -> Void,
         onAddModule: @escaping (DashboardModuleKind) -> Void,
         onRemoveModule: @escaping (UUID) -> Void,
@@ -443,6 +446,7 @@ struct DashboardTileEditView: View {
         self.sharedRosters = sharedRosters
         _pendingModuleCatalogTileID = pendingModuleCatalogTileID
         _pendingFirstModuleSelectTileID = pendingFirstModuleSelectTileID
+        _pendingModuleSelectID = pendingModuleSelectID
         self.onMoveModule = onMoveModule
         self.onAddModule = onAddModule
         self.onRemoveModule = onRemoveModule
@@ -1760,6 +1764,7 @@ extension DashboardTileEditView {
             moduleHeightByID = Dictionary(uniqueKeysWithValues: modules.map { ($0.id, $0.moduleHeightPoints ?? defaultModuleHeightDisplayPoints(for: $0)) })
             syncModuleSelection(with: modules)
             consumePendingFirstModuleSelectionIfNeeded()
+            consumePendingModuleSelectionIfNeeded()
             rebuildShureChannelDescriptors()
             if pendingModuleCatalogTileID == tileID {
                 showsModuleCatalogModal = true
@@ -1842,6 +1847,11 @@ extension DashboardTileEditView {
             moduleHeightByID = Dictionary(uniqueKeysWithValues: modules.map { ($0.id, $0.moduleHeightPoints ?? defaultModuleHeightDisplayPoints(for: $0)) })
             syncModuleSelection(with: modules)
             consumePendingFirstModuleSelectionIfNeeded()
+            consumePendingModuleSelectionIfNeeded()
+        }
+        // The inspector may already be showing this tile, so neither of the above runs.
+        .onChange(of: pendingModuleSelectID, initial: false) { _, _ in
+            consumePendingModuleSelectionIfNeeded()
         }
     }
 
@@ -2438,6 +2448,15 @@ extension DashboardTileEditView {
 
     /// Explicitly selects the first module when this tile was opened via double-click,
     /// replacing any surviving selection from a previous visit.
+    /// Selects the module the overview panel asked for, if this tile holds it.
+    private func consumePendingModuleSelectionIfNeeded() {
+        guard let moduleID = pendingModuleSelectID,
+              sortedModules.contains(where: { $0.id == moduleID }) else { return }
+        pendingModuleSelectID = nil
+        selectedModuleID = moduleID
+        selectedModuleIDs = [moduleID]
+    }
+
     private func consumePendingFirstModuleSelectionIfNeeded() {
         guard pendingFirstModuleSelectTileID == tileID else { return }
         pendingFirstModuleSelectTileID = nil

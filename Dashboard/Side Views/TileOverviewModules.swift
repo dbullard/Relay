@@ -1,0 +1,137 @@
+//
+//  TileOverviewModules.swift
+//  Relay Dashboard
+//
+//  The modules the overview panel lists under each tile in Canvas view.
+//
+
+import Foundation
+
+struct TileOverviewModuleRow: Identifiable, Equatable {
+    let id: UUID
+    let tileID: UUID
+    /// The module kind ("Shure Wireless", "Webpage").
+    let title: String
+    /// What this module shows, when the model says: a person's name, a text header, a
+    /// webpage's host, a file's name, button titles.
+    let detail: String?
+    let systemImage: String
+}
+
+enum TileOverviewModules {
+    /// The tile's modules in display order.
+    static func rows(for tile: DashboardTileModel) -> [TileOverviewModuleRow] {
+        (tile.modules ?? [])
+            .sorted { $0.order < $1.order }
+            .map { module in
+                TileOverviewModuleRow(
+                    id: module.id,
+                    tileID: tile.id,
+                    title: title(for: module.kind),
+                    detail: detail(for: module.kind),
+                    systemImage: systemImage(for: module.kind)
+                )
+            }
+    }
+
+    static func title(for kind: DashboardModuleKind) -> String {
+        switch kind {
+        case .person: return "Person"
+        case .pcoRundown: return "PCO Rundown"
+        case .pcoTeamAssignments: return "PCO Team Assignments"
+        case .rosterTeamAssignments: return "Roster Team Assignments"
+        case .shureWireless: return "Shure Wireless"
+        case .shureOverview: return "Shure Overview"
+        case .sennheiserWireless: return "Sennheiser Wireless"
+        case .youtubeStreamMonitor: return "YouTube Stream Monitor"
+        case .webpage: return "Webpage"
+        case .time: return "Time"
+        case .timecode: return "Timecode"
+        case .dawTransport: return "DAW Transport"
+        case .rosterPicker: return "Picker"
+        case .text: return "Text"
+        case .image: return "Image"
+        case .document: return "Document"
+        case .ndi: return "NDI Feed"
+        case .separator: return "Separator"
+        case .proPresenter: return "ProPresenter"
+        case .resolume: return "Resolume"
+        case .dbReader: return "SPL Meter"
+        case .liveTranscription: return "Live Transcription"
+        case .button: return "Button"
+        case .rta: return "RTA"
+        case .spectrograph: return "Spectrograph"
+        }
+    }
+
+    /// The module picker's symbol for each kind (`DashboardModuleCatalog`).
+    static func systemImage(for kind: DashboardModuleKind) -> String {
+        switch kind {
+        case .person: return "person.crop.square"
+        case .pcoRundown: return "list.bullet.rectangle.portrait"
+        case .pcoTeamAssignments: return "person.2.crop.square.stack"
+        case .rosterTeamAssignments: return "person.2.crop.square.stack.fill"
+        case .shureWireless, .sennheiserWireless: return "dot.radiowaves.left.and.right"
+        case .shureOverview: return "list.bullet.rectangle"
+        case .youtubeStreamMonitor: return "play.rectangle.fill"
+        case .webpage: return "globe"
+        case .time: return "clock"
+        case .timecode: return "timer"
+        case .dawTransport: return "playpause"
+        case .rosterPicker: return "list.bullet.below.rectangle"
+        case .text: return "text.alignleft"
+        case .image: return "photo"
+        case .document: return "doc.richtext"
+        case .ndi: return "play.tv"
+        case .separator: return "line.horizontal.3"
+        case .proPresenter: return "play.rectangle.on.rectangle"
+        case .resolume: return "square.grid.3x3.square"
+        case .dbReader: return "speaker.wave.2.fill"
+        case .liveTranscription: return "text.bubble.fill"
+        case .button: return "button.programmable"
+        case .rta: return "waveform.badge.magnifyingglass"
+        case .spectrograph: return "waveform"
+        }
+    }
+
+    static func detail(for kind: DashboardModuleKind) -> String? {
+        let text: String?
+        switch kind {
+        case .person(let model):
+            text = model.name
+        case .text(let model):
+            let header = model.header?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            text = header.isEmpty ? firstLine(of: String(model.content.characters)) : header
+        case .webpage(let model):
+            text = model.normalizedURL?.host() ?? model.trimmedURLString
+        case .image(let model):
+            text = model.displayName
+        case .document(let model):
+            text = model.displayName
+        case .button(let model):
+            let titles = model.buttons
+                .map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            text = titles.isEmpty ? nil : GraphNodeOverview.list(titles)
+        default:
+            text = nil
+        }
+        let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func firstLine(of text: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return line.count > 60 ? String(line.prefix(60)) + "…" : line
+    }
+
+    /// Text search over a tile's modules: kind names and details.
+    static func matches(_ tile: DashboardTileModel, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        return rows(for: tile).contains { row in
+            row.title.localizedCaseInsensitiveContains(q)
+                || (row.detail?.localizedCaseInsensitiveContains(q) ?? false)
+        }
+    }
+}

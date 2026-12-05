@@ -11,6 +11,7 @@ import SwiftUI
 #endif
 import Foundation
 import CryptoKit
+import Combine
 #if os(macOS)
 import AppKit
 #endif
@@ -37,6 +38,9 @@ var pcoRundownSnapshotTitles: [String] = []
 
 /// Called whenever tab.graph changes so the parent can schedule an autosave.
 var onGraphChanged: (() -> Void)? = nil
+
+/// Hands the node list to the overview panel and takes its requests. Nil when there is no panel.
+var overviewStore: GraphOverviewStore? = nil
 
     // Always-on automation runtime (needed for OSC triggers in Graph mode)
 @StateObject private var automationRuntime = GraphAutomationRuntime.shared
@@ -183,6 +187,8 @@ private var marqueeCurrent: CGPoint? {
 /// Caches decoded VistaPCORundownItem per packed string — avoids a new JSONDecoder + NSMutableDictionary
 /// allocation on every buildGroups call. Same pattern as stableUUIDByKey.
 @State private var rundownItemCache: [String: VistaPCORundownItem?] = [:]
+/// True while a rebuild of the overview panel's node list is queued for the next run loop.
+@State private var isOverviewPublishScheduled: Bool = false
 
 
 private struct AddNodeHelpContent: Equatable {
@@ -3909,7 +3915,7 @@ private func applyGraphLifecycle<Content: View>(
 
     // Trigger execution lives only in GraphAutomationRuntime (in Canvas and Automation view).
     // This view used to run triggers too, so actions could run twice here.
-    return lifecycleContent
+    return applyOverviewBridge(to: lifecycleContent, geoSize: geoSize)
     .onReceive(NotificationCenter.default.publisher(for: ActionNodeNotifications.proPresenterTriggerFailed)) { note in
         guard isWorkEnabled else { return }
         let ui = note.userInfo ?? [:]
@@ -6772,6 +6778,7 @@ var body: some View {
         }
         .onChange(of: tab.graph, initial: false) { _, _ in
             onGraphChanged?()
+            scheduleOverviewPublish()
         }
         .onReceive(NotificationCenter.default.publisher(for: .prodlinkGraphSendAllToConsoles)) { note in
             let installedNow = installSendAllListenerIfNeeded()
@@ -11900,3 +11907,226 @@ extension UIResponder {
     }
 }
 #endif
+
+// MARK: - Overview panel bridge
+
+/// Problems the graph shows on its nodes, as one value so a change to any of them
+/// rebuilds the overview panel's list.
+private struct GraphOverviewIssueKey: Equatable {
+    var proPresenter: [UUID: String]
+    var appControl: [UUID: String]
+    var smartLight: [UUID: String]
+    var condition: [UUID: String]
+    var console: [UUID: String]
+    var failedRuns: [UUID: String]
+}
+
+extension GraphDashboardView {
+    fileprivate var overviewIssueKey: GraphOverviewIssueKey {
+        GraphOverviewIssueKey(
+            proPresenter: proPresenterTriggerErrors,
+            appControl: appControlErrors,
+            smartLight: smartLightErrors,
+            condition: conditionMismatchErrors,
+            console: consoleActionErrors,
+            failedRuns: actionRunStatuses.compactMapValues { status in
+                if case .failed(let message) = status { return message }
+                return nil
+            }
+        )
+    }
+
+    fileprivate func applyOverviewBridge<Content: View>(to content: Content, geoSize: CGSize) -> some View {
+        let visibility: AnyPublisher<Bool, Never> = overviewStore?.$isNodeListVisible
+            .removeDuplicates()
+            .eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
+        let commands: AnyPublisher<GraphOverviewCommand, Never> = overviewStore?.commands
+            .eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
+        return content
+            .onChange(of: selectedGraphNodeIds, initial: true) { _, newValue in
+                overviewStore?.publishSelection(newValue)
+            }
+            .onChange(of: cachedModuleGroups, initial: false) { _, _ in
+                scheduleOverviewPublish()
+            }
+            .onChange(of: overviewIssueKey, initial: false) { _, _ in
+                scheduleOverviewPublish()
+            }
+            .onChange(of: externalDevicesSnapshot.map(\.id), initial: false) { _, _ in
+                scheduleOverviewPublish()
+            }
+            .onReceive(visibility) { isVisible in
+                if isVisible { scheduleOverviewPublish() }
+            }
+            .onReceive(commands) { command in
+                handleOverviewCommand(command, viewSize: geoSize)
+            }
+            .onDisappear {
+                // The graph unmounts when Canvas view takes over; its list goes with it.
+                // A tab switch mounts the next tab's graph first, so leave its list alone.
+                guard let store = overviewStore, store.snapshot?.tabId == tab.id else { return }
+                store.publish(nil)
+            }
+    }
+
+    /// Rebuilds the panel's node list on the next run loop, once for any burst of changes.
+    fileprivate func scheduleOverviewPublish() {
+        guard let store = overviewStore, store.isNodeListVisible, !isOverviewPublishScheduled else { return }
+        isOverviewPublishScheduled = true
+        DispatchQueue.main.async {
+            isOverviewPublishScheduled = false
+            guard store.isNodeListVisible else { return }
+            store.publish(buildOverviewSnapshot())
+        }
+    }
+
+    fileprivate func buildOverviewSnapshot() -> GraphNodeOverview.Snapshot {
+        guard tab.graph != nil else { return .empty(tabId: tab.id) }
+        let groups = computedModuleGroups()
+        let hidden = hiddenGraphNodeIds
+
+        // Same nodes as `allVisibleGraphNodeIds`, hidden ones included.
+        var keyById: [UUID: String] = [:]
+        var groupById: [UUID: ModuleGroup] = [:]
+        var orderedIds: [UUID] = []
+        for group in groups {
+            let id = groupNodeId(for: group.key)
+            keyById[id] = group.key
+            groupById[id] = group
+            orderedIds.append(id)
+        }
+        for instance in tab.graph?.moduleGroupNodeInstances ?? []
+        where isVistaIntegrationEnabled || instance.groupKey != "destination.vista" {
+            if keyById[instance.id] == nil { keyById[instance.id] = instance.groupKey }
+            orderedIds.append(instance.id)
+        }
+
+        // Canvas-backed groups and mirrored canvas Button triggers belong to the canvas,
+        // as in `deleteSelectedGraphNodes`.
+        let canvasBackedIds = Set(groups.filter(\.isCanvasBacked).map { groupNodeId(for: $0.key) })
+        let protectedIds = canvasBackedIds.union(
+            (tab.graph?.moduleGroupNodeInstances ?? [])
+                .filter { $0.groupKey == DashboardGraph.buttonTriggerGroupKey }
+                .map(\.id)
+        )
+
+        let nodes: [GraphNodeOverview.NodeInput] = orderedIds.map { id in
+            let key = keyById[id] ?? ""
+            let group = groupById[id]
+            let displayName = graphNodeDisplayName(id)
+            // A canvas-backed node's card shows its group's title unless the tile is named,
+            // as in the command palette's "go to node" items.
+            let name: String = {
+                guard let group, group.isCanvasBacked,
+                      canvasTriggerTileName(forGroupKey: group.key) == nil else { return displayName }
+                return group.title
+            }()
+            let kindTitle: String = {
+                if let group { return group.title }
+                if key.hasPrefix("action.") { return DashboardActionDescriptor.title(for: key) }
+                return groupTitle(for: key)
+            }()
+            return GraphNodeOverview.NodeInput(
+                id: id,
+                name: name,
+                kindTitle: kindTitle,
+                category: GraphNodeCategory(nodeKey: key),
+                role: linkNodeRole(for: id),
+                isHidden: hidden.contains(id),
+                isDeletable: !protectedIds.contains(id)
+            )
+        }
+
+        let links: [GraphNodeOverview.LinkInput] = (tab.graph?.links ?? []).map { link in
+            GraphNodeOverview.LinkInput(
+                id: link.id,
+                fromNodeId: nodeIdFromPortId(link.fromPortId) ?? link.fromTileId,
+                toNodeId: nodeIdFromPortId(link.toPortId) ?? link.toTileId,
+                isEnabled: link.isEnabled
+            )
+        }
+
+        return GraphNodeOverview.build(
+            tabId: tab.id,
+            nodes: nodes,
+            links: links,
+            errors: overviewNodeErrors(keyById: keyById)
+        )
+    }
+
+    /// The text each node's warning banner shows, in the same order of precedence.
+    fileprivate func overviewNodeErrors(keyById: [UUID: String]) -> [UUID: String] {
+        var errors: [UUID: String] = [:]
+        let issues = overviewIssueKey
+        for source in [issues.console, issues.condition, issues.failedRuns,
+                       issues.smartLight, issues.proPresenter, issues.appControl] {
+            // Later sources win, so App Control's error beats a failed run, as on the node.
+            errors.merge(source) { _, new in new }
+        }
+
+        let smartLightHasProfiles = !smartLightProfilesStore.enabledProfiles.isEmpty
+        lazy var proPresenterConfigured = !ProPresenterProfilesStore.loadProfilesCached().isEmpty
+            || ProPresenterGlobalConnectionSettings.hasValidHostAndPort()
+        for (id, key) in keyById where errors[id] == nil {
+            switch key {
+            case "action.proPresenterTrigger" where !proPresenterConfigured:
+                errors[id] = "No ProPresenter connections configured"
+            case "action.smartLightControl" where !smartLightHasProfiles:
+                errors[id] = "No Smart Light connections configured"
+            case "action.shureSend" where availableShureDestinationDevices.isEmpty:
+                errors[id] = "No Shure devices with control support configured"
+            case "action.sennheiserSend" where availableSennheiserDestinationDevices.isEmpty:
+                errors[id] = "No Sennheiser devices with control support configured"
+            default:
+                break
+            }
+        }
+        return errors
+    }
+
+    fileprivate func handleOverviewCommand(_ command: GraphOverviewCommand, viewSize: CGSize) {
+        guard command.tabId == tab.id, isWorkEnabled else { return }
+        switch command {
+        case .select(let nodeIds, let reveal, _):
+            interaction.setSelectedLinkId(nil)
+            selectedGraphNodeIds = nodeIds
+            guard reveal, nodeIds.count == 1, let nodeId = nodeIds.first,
+                  !hiddenGraphNodeIds.contains(nodeId) else { return }
+            // Centre on the node at the current zoom. Focus stays in the panel, so the
+            // arrow keys keep moving through its list.
+            let position = persistedNodePosition(for: nodeId)
+            let safeZoom = max(0.0001, zoom)
+            let target = CGSize(
+                width: viewSize.width / 2 - position.x * safeZoom,
+                height: viewSize.height / 2 - position.y * safeZoom
+            )
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+                pan = target
+            }
+        case .setHidden(let nodeIds, let hidden, _):
+            guard !nodeIds.isEmpty else { return }
+            if tab.graph == nil { tab.graph = DashboardGraph() }
+            var updated = hiddenGraphNodeIds
+            if hidden {
+                guard !nodeIds.isSubset(of: updated) else { return }
+                updated.formUnion(nodeIds)
+            } else {
+                guard !updated.isDisjoint(with: nodeIds) else { return }
+                updated.subtract(nodeIds)
+            }
+            registerGraphUndo(
+                actionName: hidden ? (nodeIds.count == 1 ? "Hide Node" : "Hide Nodes")
+                                   : (nodeIds.count == 1 ? "Show Node" : "Show Nodes"),
+                before: snapshotGraphForUndo()
+            )
+            if hidden { selectedGraphNodeIds.subtract(nodeIds) }
+            tab.graph?.hiddenNodeIds = Array(updated)
+            updateHiddenNodesFlag()
+        case .delete(let nodeIds, _):
+            guard !nodeIds.isEmpty, !isLiveMode else { return }
+            // The graph's own Delete path: it skips canvas-owned nodes and registers Undo.
+            selectedGraphNodeIds = nodeIds
+            deleteSelectedGraphNodes()
+        }
+    }
+}
