@@ -1347,6 +1347,7 @@ struct DashboardTopToolbarView: View {
                     .tutorialAnchor("root.moreMenu")
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("More")
             .popover(isPresented: $isCommandsPopoverPresented, arrowEdge: .top) {
                 commandsPopoverContent
             }
@@ -3335,6 +3336,7 @@ struct DashboardTopToolbarView: View {
                             .toolbarIconChrome(isActive: false)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Send All to Consoles")
                     .help("Send All to Consoles")
                 }
 

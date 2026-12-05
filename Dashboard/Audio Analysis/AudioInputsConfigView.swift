@@ -673,6 +673,7 @@ private struct TranscriptionInputDetailView: View {
                                 .foregroundStyle(.red.opacity(0.7))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Remove Filter")
                     }
                 }
                 Button {

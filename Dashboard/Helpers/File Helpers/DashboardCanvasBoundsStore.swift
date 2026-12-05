@@ -784,6 +784,7 @@ struct DashboardCanvasSizePromptView: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(.bordered)
+                .accessibilityLabel("Save Preset")
                 .popover(isPresented: $isSavingPreset, arrowEdge: .trailing) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Save Preset")

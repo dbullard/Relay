@@ -1895,6 +1895,7 @@ struct DashboardTutorialOverlay: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(TutorialIconButtonStyle())
+            .accessibilityLabel("Back")
                 .disabled(controller.stepIndex == 0)
             Button {
                 controller.next()
@@ -1904,6 +1905,7 @@ struct DashboardTutorialOverlay: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(TutorialIconButtonStyle(isPrimary: true, isAccent: isLastStep))
+            .accessibilityLabel(isLastStep ? "Done" : "Next")
                 .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 12)

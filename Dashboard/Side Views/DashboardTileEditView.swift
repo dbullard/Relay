@@ -2474,6 +2474,7 @@ extension DashboardTileEditView {
                             Image(systemName: "chevron.up")
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Move Module Up")
                         .disabled(sortedModules.first?.id == module.id)
 
                         Button {
@@ -2482,6 +2483,7 @@ extension DashboardTileEditView {
                             Image(systemName: "chevron.down")
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Move Module Down")
                         .disabled(sortedModules.last?.id == module.id)
                     }
                     .foregroundStyle(.secondary)
@@ -3151,6 +3153,7 @@ extension DashboardTileEditView {
             Image(systemName: "info.circle")
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Help")
 
         if isPad {
             helpButton

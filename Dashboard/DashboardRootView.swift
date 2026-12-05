@@ -3512,6 +3512,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                             .overlay(Circle().stroke(Color.yellow.opacity(0.45), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Automation Performance Mode")
                     .help("Automation performance mode")
                     .popover(isPresented: $showGraphPerformanceNoticeDetails, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 10) {
