@@ -248,6 +248,14 @@ struct RelayDashboardApp: App {
                             DashboardDocumentController.shared.openDocument()
                         }
                     },
+                    onStartSetupWizard: {
+                        launchScreenDismissed = true
+                        // Same as File > New from Setup Wizard…, once the home sheet has
+                        // finished dismissing (the wizard is a sheet of its own).
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                            NotificationCenter.default.post(name: .relayStartOnboardingWizard, object: nil)
+                        }
+                    },
                     onOpenSettings: {
                         settingsOpenedFromLaunch = true
                         launchScreenDismissed = true

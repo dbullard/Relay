@@ -3,9 +3,9 @@ import Foundation
 enum DashboardPlatformCopy {
     static var startupFileHint: String {
         #if os(iOS)
-        return "TIP: Touch and hold a file to set it as always-open on launch"
+        return "Touch and hold a dashboard to open it at launch."
         #else
-        return "TIP: Right-click a file to set it as always-open on launch"
+        return "Right-click a dashboard to open it at launch."
         #endif
     }
 

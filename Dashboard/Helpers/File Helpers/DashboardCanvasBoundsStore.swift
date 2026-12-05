@@ -447,49 +447,14 @@ private struct PresetCard: View {
     let isSelected: Bool
     let action: () -> Void
 
-    private var boxSize: CGSize {
-        let maxBox = CGSize(width: 70, height: 44)
-        guard let size else {
-            return CGSize(width: maxBox.width * 0.9, height: maxBox.height * 0.6)
-        }
-        let scale = min(maxBox.width / max(size.width, 1), maxBox.height / max(size.height, 1))
-        return CGSize(width: size.width * scale, height: size.height * scale)
-    }
-
     var body: some View {
+        // Same tile as Home's Blank canvas choices, so the two views read as one set.
         Button(action: action) {
-            VStack(alignment: .center, spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.white.opacity(0.06))
-                        .frame(width: 84, height: 52)
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(isSelected ? Color.accentColor : Color.white.opacity(0.2), lineWidth: isSelected ? 2 : 1)
-                        .frame(width: boxSize.width, height: boxSize.height)
-                    Text(detail.isEmpty ? title : detail)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Text(title)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(8)
-            .frame(minWidth: 108, alignment: .center)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(isSelected ? 0.12 : 0.06))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(isSelected ? Color.accentColor.opacity(0.9) : Color.white.opacity(0.12), lineWidth: 1)
-                    )
-            )
+            LaunchCanvasTileLabel(title: title, detail: detail, canvasSize: size, isSelected: isSelected)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LaunchTileButtonStyle(isSelected: isSelected))
+        .accessibilityLabel("\(title), \(detail)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -580,31 +545,51 @@ struct DashboardCanvasSizePromptView: View {
         return "\(Int(size.width)) × \(Int(size.height))"
     }
 
+    /// Card title and detail for a built-in preset. Bare resolutions lead with the size
+    /// and name the format underneath; named displays lead with the name (W2: no line
+    /// that repeats the other).
+    private func cardText(for preset: DashboardCanvasBoundsStore.BuiltinPreset) -> (title: String, detail: String) {
+        let size = displaySize(for: preset)
+        switch preset {
+        case .screen: return ("This Display", sizeLabel(size))
+        case .p1280x720: return (sizeLabel(size), "720p")
+        case .p1920x1080: return (sizeLabel(size), "HD")
+        case .p2560x1440: return (sizeLabel(size), "QHD")
+        case .p3840x2160: return (sizeLabel(size), "4K")
+        case .p1080x1920: return (sizeLabel(size), "Portrait")
+        default: return (preset.label, sizeLabel(size))
+        }
+    }
+
     @ViewBuilder
-    private func presetSection(
-        title: String,
+    private func presetGrid(
         presets: [DashboardCanvasBoundsStore.BuiltinPreset],
         selectedID: String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            LazyVGrid(columns: presetGridColumns, alignment: .leading, spacing: 12) {
-                ForEach(presets, id: \.id) { preset in
-                    let id = store.builtinPresetID(preset)
-                    let size = displaySize(for: preset)
-                    PresetCard(
-                        title: preset.label,
-                        detail: preset == .screen ? "Matches current display" : sizeLabel(size),
-                        size: size,
-                        isSelected: selectedID == id
-                    ) {
-                        store.promptPresetID = id
-                    }
+        LazyVGrid(columns: presetGridColumns, alignment: .leading, spacing: 12) {
+            ForEach(presets, id: \.id) { preset in
+                let id = store.builtinPresetID(preset)
+                let text = cardText(for: preset)
+                PresetCard(
+                    title: text.title,
+                    detail: text.detail,
+                    size: displaySize(for: preset),
+                    isSelected: selectedID == id
+                ) {
+                    store.promptPresetID = id
                 }
             }
         }
+    }
+
+    private var headerTitle: String {
+        purpose == .resizeCurrent ? "Change Dashboard Size" : "New Dashboard"
+    }
+
+    private var headerSubtitle: String {
+        purpose == .resizeCurrent
+            ? "Choose a new canvas size for this dashboard."
+            : "Choose the canvas size. You can change it later with Canvas Size…"
     }
 
     var body: some View {
@@ -614,14 +599,25 @@ struct DashboardCanvasSizePromptView: View {
         let hasSaved = userOptions.isEmpty == false
         let tabs = availableTabs(hasSaved: hasSaved)
 
-        VStack(alignment: .leading, spacing: 12) {
-            Text(purpose == .resizeCurrent ? "Change Dashboard Size" : "New Dashboard")
-                .font(.headline)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(headerTitle)
+                    .font(.title3.weight(.bold))
+                Text(headerSubtitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
 
             HStack(alignment: .top, spacing: 18) {
                 leftPresetPanel(tabs: tabs, hasSaved: hasSaved, userOptions: userOptions)
-                rightPresetPanel(selectedOption: selectedOption)
+                sizePanel(selectedOption: selectedOption)
             }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
+            .frame(maxHeight: .infinity, alignment: .top)
             .onAppear {
                 store.syncPromptFieldsToPresetIfNeeded()
                 if !hasSaved, selectedTab == .saved {
@@ -647,13 +643,12 @@ struct DashboardCanvasSizePromptView: View {
                 }
             }
 
-            if selectedOption?.isUserPreset == true, let userID = store.selectedUserPresetID() {
-                Button("Delete Preset", role: .destructive) {
-                    store.removeUserPreset(id: userID)
-                }
-            }
+            Divider()
+
+            footer
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
         }
-        .padding(16)
         #if os(macOS)
         .frame(minWidth: 880, minHeight: 520)
         #else
@@ -694,23 +689,25 @@ struct DashboardCanvasSizePromptView: View {
         hasSaved: Bool,
         userOptions: [DashboardCanvasBoundsStore.PresetOption]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             Picker("Presets", selection: $selectedTab) {
                 ForEach(tabs) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     switch selectedTab {
                     case .common:
-                        presetSection(title: "Common", presets: commonPresets, selectedID: store.promptPresetID)
+                        presetGrid(presets: commonPresets, selectedID: store.promptPresetID)
                     case .appleDisplays:
-                        presetSection(title: "Apple Displays", presets: macPresets, selectedID: store.promptPresetID)
+                        presetGrid(presets: macPresets, selectedID: store.promptPresetID)
                     case .ipad:
-                        presetSection(title: "iPad", presets: ipadPresets, selectedID: store.promptPresetID)
+                        presetGrid(presets: ipadPresets, selectedID: store.promptPresetID)
                     case .saved:
                         if hasSaved {
                             LazyVGrid(columns: presetGridColumns, alignment: .leading, spacing: 12) {
@@ -728,15 +725,15 @@ struct DashboardCanvasSizePromptView: View {
                             }
                         } else {
                             Text("No saved presets yet.")
-                                .font(.caption)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
                     case .custom:
                         LazyVGrid(columns: presetGridColumns, alignment: .leading, spacing: 12) {
                             PresetCard(
-                                title: "Custom…",
+                                title: "Custom",
                                 detail: "Set your own size",
-                                size: nil,
+                                size: CGSize(width: store.promptWidth, height: store.promptHeight),
                                 isSelected: store.promptPresetID == "custom"
                             ) {
                                 store.promptPresetID = "custom"
@@ -744,6 +741,8 @@ struct DashboardCanvasSizePromptView: View {
                         }
                     }
                 }
+                // Room for the selected card's ring, which draws on its edge.
+                .padding(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 360)
@@ -752,124 +751,121 @@ struct DashboardCanvasSizePromptView: View {
     }
 
     @ViewBuilder
-    private func rightPresetPanel(selectedOption: DashboardCanvasBoundsStore.PresetOption?) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Preset Details")
-                .font(.subheadline)
+    private func sizeField(_ label: String, value: Binding<Double>, field: Field) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.caption)
                 .foregroundStyle(.secondary)
+            TextField(label, value: value, format: .number)
+                .textFieldStyle(.roundedBorder)
+                .monospacedDigit()
+                .frame(width: 76)
+                .focused($focusedField, equals: field)
+        }
+    }
 
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Width")
-                        .font(.caption)
-                    TextField("Width", value: $store.promptWidth, format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 96)
-                        .focused($focusedField, equals: .width)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Height")
-                        .font(.caption)
-                    TextField("Height", value: $store.promptHeight, format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 96)
-                        .focused($focusedField, equals: .height)
-                }
-            }
+    @ViewBuilder
+    private func sizePanel(selectedOption: DashboardCanvasBoundsStore.PresetOption?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Size")
+                .font(.headline)
 
-            HStack(spacing: 8) {
-                Button {
-                    isSavingPreset = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityLabel("Save Preset")
-                .popover(isPresented: $isSavingPreset, arrowEdge: .trailing) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Save Preset")
-                            .font(.headline)
-                        TextField("Preset name", text: $newPresetName)
-                            .textFieldStyle(.roundedBorder)
-                        HStack {
-                            Button("Cancel") {
-                                isSavingPreset = false
-                            }
-                            Spacer()
-                            Button("Save") {
-                                let size = store.resolvedPromptCanvasSize()
-                                if let id = store.addUserPreset(name: newPresetName, width: size.width, height: size.height) {
-                                    store.selectUserPreset(id: id)
-                                    newPresetName = ""
-                                    isSavingPreset = false
-                                }
-                            }
-                            .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-                    .padding(12)
-                    .frame(width: 220)
-                }
+            HStack(alignment: .bottom, spacing: 6) {
+                sizeField("Width", value: $store.promptWidth, field: .width)
+                Text("×")
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+                    .accessibilityHidden(true)
+                sizeField("Height", value: $store.promptHeight, field: .height)
             }
 
             if store.promptPresetID != "custom" {
-                Text("Editing size switches to Custom.")
+                Text("Typing a size switches to Custom.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            let s: CGSize = {
-                if let option = selectedOption {
-                    if let builtin = store.builtinPreset(from: option.id), builtin == .screen {
-                        return store.currentScreenBoundsSize()
+            Button("Save as Preset…") {
+                isSavingPreset = true
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(Color.accentColor)
+            .popover(isPresented: $isSavingPreset, arrowEdge: .trailing) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Save Preset")
+                        .font(.headline)
+                    TextField("Preset name", text: $newPresetName)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Button("Cancel") {
+                            isSavingPreset = false
+                        }
+                        Spacer()
+                        Button("Save") {
+                            let size = store.resolvedPromptCanvasSize()
+                            if let id = store.addUserPreset(name: newPresetName, width: size.width, height: size.height) {
+                                store.selectUserPreset(id: id)
+                                newPresetName = ""
+                                isSavingPreset = false
+                            }
+                        }
+                        .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    if let size = option.size {
-                        return size
-                    }
                 }
-                return CGSize(width: store.promptWidth, height: store.promptHeight)
-            }()
+                .padding(12)
+                .frame(width: 220)
+            }
 
-            Text("Selected: \(Int(s.width)) × \(Int(s.height))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Spacer(minLength: 0)
-
-            HStack {
-                Button("Cancel", role: .cancel) {
-                    isPresented = false
+            if selectedOption?.isUserPreset == true, let userID = store.selectedUserPresetID() {
+                Button("Delete Preset", role: .destructive) {
+                    store.removeUserPreset(id: userID)
                 }
-                #if os(iOS)
-                .buttonStyle(.bordered)
-                #endif
-
-                Spacer()
-
-                if purpose == .resizeCurrent, let onReset = onResetToDocumentDefault {
-                    Button("Use Default") {
-                        onReset()
-                        isPresented = false
-                    }
-                    .foregroundStyle(.secondary)
-                }
-
-                Button(purpose == .resizeCurrent ? "Apply" : "Create") {
-                    let size = store.resolvedPromptCanvasSize()
-                    isPresented = false
-                    onApply(size)
-                }
-                .keyboardShortcut(.defaultAction)
-                #if os(iOS)
-                // The Mac draws the default button filled; plain blue text on iPad
-                // didn't read as the main action.
-                .buttonStyle(.borderedProminent)
-                #endif
+                .buttonStyle(.borderless)
             }
         }
-        .padding(12)
-        .frame(width: 220, alignment: .top)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+        .padding(14)
+        .frame(width: 220, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if purpose == .resizeCurrent, let onReset = onResetToDocumentDefault {
+                Button("Use Default") {
+                    onReset()
+                    isPresented = false
+                }
+            }
+
+            Spacer()
+
+            Button("Cancel", role: .cancel) {
+                isPresented = false
+            }
+            .keyboardShortcut(.cancelAction)
+            #if os(iOS)
+            .buttonStyle(.bordered)
+            #endif
+
+            Button(purpose == .resizeCurrent ? "Apply" : "Create") {
+                let size = store.resolvedPromptCanvasSize()
+                isPresented = false
+                onApply(size)
+            }
+            .keyboardShortcut(.defaultAction)
+            #if os(iOS)
+            // The Mac draws the default button filled; plain blue text on iPad
+            // didn't read as the main action.
+            .buttonStyle(.borderedProminent)
+            #endif
+        }
     }
 }

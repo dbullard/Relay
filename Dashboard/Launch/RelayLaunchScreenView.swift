@@ -14,6 +14,7 @@ struct RelayLaunchScreenView: View {
     let onOpenRecent: (URL) -> Void
     let onNewDashboard: (CGSize) -> Void
     let onOpenFile: () -> Void
+    var onStartSetupWizard: (() -> Void)? = nil
     var onOpenSettings: (() -> Void)? = nil
     var onQuit: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
@@ -34,6 +35,7 @@ struct RelayLaunchScreenView: View {
             sidebar
             Divider()
             mainArea
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         #if os(macOS)
         .frame(width: 860, height: 540)
@@ -84,7 +86,6 @@ struct RelayLaunchScreenView: View {
         .accessibilityLabel("Close Home")
     }
 
-
     // MARK: - Sidebar
 
     private var sidebar: some View {
@@ -92,61 +93,55 @@ struct RelayLaunchScreenView: View {
             sidebarLogo
                 .padding(.horizontal, 16)
                 .padding(.top, 20)
-                .padding(.bottom, 18)
+                .padding(.bottom, 16)
 
-            Button {
-                showingNewDashboardSheet = true
-            } label: {
-                Label("New Dashboard", systemImage: "plus")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(LaunchPrimaryButtonStyle())
-            .padding(.horizontal, 12)
+            VStack(spacing: 6) {
+                Button {
+                    showingNewDashboardSheet = true
+                } label: {
+                    Label("New Dashboard…", systemImage: "plus")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(LaunchSidebarButtonStyle(prominence: .primary))
 
-            Button(action: onOpenFile) {
-                Label("Open File…", systemImage: "arrow.up.doc")
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: onOpenFile) {
+                    Label("Open File…", systemImage: "arrow.up.doc")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(LaunchSidebarButtonStyle(prominence: .secondary))
             }
-            .buttonStyle(LaunchSecondaryButtonStyle())
             .padding(.horizontal, 12)
-            .padding(.top, 6)
 
             Divider().padding(.vertical, 14)
 
-            LaunchSidebarNavItem(label: "Home", icon: "house.fill", isActive: mainAreaContent == .recent) {
-                mainAreaContent = .recent
-            }
-            if !whatsNewStore.visibleReleases.isEmpty {
-                LaunchSidebarNavItem(label: "What's New", icon: "sparkles", isActive: mainAreaContent == .whatsNew, showsBadge: whatsNewStore.hasUnseenUpdates) {
-                    mainAreaContent = .whatsNew
+            VStack(spacing: 2) {
+                LaunchSidebarNavItem(label: "Home", icon: "house", isActive: mainAreaContent == .recent) {
+                    mainAreaContent = .recent
+                }
+                if !whatsNewStore.visibleReleases.isEmpty {
+                    LaunchSidebarNavItem(label: "What’s New", icon: "sparkles", isActive: mainAreaContent == .whatsNew, showsBadge: whatsNewStore.hasUnseenUpdates) {
+                        mainAreaContent = .whatsNew
+                    }
+                }
+                LaunchSidebarNavItem(label: "Settings", icon: "gearshape") {
+                    onOpenSettings?()
                 }
             }
-            LaunchSidebarNavItem(label: "Settings", icon: "gearshape") {
-                onOpenSettings?()
-            }
 
-
-
-            Spacer()
+            Spacer(minLength: 12)
 
 #if os(macOS)
             // Startup files are macOS-only (they need a security-scoped bookmark), so
             // iPad doesn't advertise them.
-            startupFileSection
-                .padding(.horizontal, 12)
-                .padding(.bottom, 16)
-#endif
+            if !startupFileName.isEmpty {
+                startupFileChip
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+            }
 
-#if os(macOS)
             if let onQuit {
-                Divider().padding(.vertical, 14)
-                Button(action: onQuit) {
-                    Label("Quit Relay", systemImage: "power")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(LaunchSecondaryButtonStyle())
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+                LaunchSidebarNavItem(label: "Quit Relay", icon: "power", isMuted: true, action: onQuit)
+                    .padding(.bottom, 12)
             }
 #endif
         }
@@ -159,135 +154,182 @@ struct RelayLaunchScreenView: View {
             Image("relay_icon_white copy")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 38, height: 38)
-            Text("Home")
-                .font(.headline)
+                .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
+            Text("Relay")
+                .font(.title3.weight(.semibold))
         }
     }
 
-    private var startupFileSection: some View {
-        Group {
-            if !startupFileName.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "pin.fill")
-                        .font(.caption2)
-                        .foregroundStyle(Color.accentColor)
-                    Text(startupFileName)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button {
-                        startupFileBookmarkData = Data()
-                        startupFileName = ""
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.tertiary)
-                            .frame(minWidth: 28, minHeight: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Remove startup file")
-                    .accessibilityLabel("Remove startup file \(startupFileName)")
-                }
-                .padding(.leading, 8)
-                .padding(.vertical, 2)
-                .background(.quaternary)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            } else {
-                Text(DashboardPlatformCopy.startupFileHint)
+    /// The dashboard that opens at launch, with a button to stop that.
+    private var startupFileChip: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "pin.fill")
+                .font(.caption2)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Opens at launch")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 4)
+                    .foregroundStyle(.secondary)
+                Text(startupFileName)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
+            Spacer(minLength: 0)
+            Button {
+                startupFileBookmarkData = Data()
+                startupFileName = ""
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 28, minHeight: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Don’t open a dashboard at launch")
+            .accessibilityLabel("Stop opening \(startupFileName) at launch")
         }
+        .padding(.leading, 8)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
     }
 
     // MARK: - Main area
 
+    @ViewBuilder
     private var mainArea: some View {
-        Group {
-            switch mainAreaContent {
-            case .recent:
+        switch mainAreaContent {
+        case .recent:
+            if recentDocs.recentDocumentURLs.isEmpty {
+                LaunchStartView(
+                    onCreate: { size in onNewDashboard(size) },
+                    onMoreSizes: { showingNewDashboardSheet = true },
+                    onStartSetupWizard: onStartSetupWizard
+                )
+                // The close button sits over the top-trailing corner.
+                .padding(.trailing, saveState.hasRealDocument ? Self.closeButtonReservedWidth : 0)
+            } else {
                 VStack(spacing: 0) {
                     recentToolbar
-                    Divider()
                     recentGrid
                 }
-            case .whatsNew:
-                WhatsNewFeedView(releases: whatsNewStore.visibleReleases)
             }
+        case .whatsNew:
+            WhatsNewFeedView(releases: whatsNewStore.visibleReleases)
         }
     }
 
     private var recentToolbar: some View {
         HStack(spacing: 10) {
-            Text("Recent")
-                .font(.title3.weight(.semibold))
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Recent")
+                    .font(.title3.weight(.bold))
+                Text("\(recentDocs.recentDocumentURLs.count)")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .accessibilityLabel("\(recentDocs.recentDocumentURLs.count) dashboards")
+            }
+
+            Spacer()
 
             Menu {
-                Button("Newest First") { sortNewest = true }
-                Button("Oldest First") { sortNewest = false }
+                Picker("Sort", selection: $sortNewest) {
+                    Text("Recently Opened").tag(true)
+                    Text("Least Recently Opened").tag(false)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
             } label: {
-                Label(sortNewest ? "Sort: Newest" : "Sort: Oldest",
-                      systemImage: "chevron.up.chevron.down")
+                Text(sortNewest ? "Recently Opened" : "Least Recently Opened")
                     .font(.subheadline)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .accessibilityLabel("Sort order")
 
-            Spacer()
-
-            TextField("Filter…", text: $filterText)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 160)
+            filterField
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 14)
+        .padding(.leading, 24)
+        .padding(.trailing, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
         // Leave room on the trailing edge for the close button overlaid on top of
         // this row when it's showing -- otherwise it collides with the filter field.
         .padding(.trailing, saveState.hasRealDocument ? Self.closeButtonReservedWidth : 0)
     }
 
+    private var filterField: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Filter", text: $filterText)
+                .textFieldStyle(.plain)
+                .font(.subheadline)
+                .accessibilityLabel("Filter recent dashboards")
+            if !filterText.isEmpty {
+                Button {
+                    filterText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear filter")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(width: 168, height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+        )
+    }
+
     private var recentGrid: some View {
         ScrollView {
             if filteredRecentURLs.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "doc.richtext")
-                        .font(.system(size: 48))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                    if filterText.isEmpty {
-                        Text("No recent files")
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button("New Dashboard") { showingNewDashboardSheet = true }
-                                .buttonStyle(.borderedProminent)
-                            Button("Open File…", action: onOpenFile)
-                                .buttonStyle(.bordered)
-                        }
-                    } else {
-                        Text("No recent files match “\(filterText)”")
-                            .foregroundStyle(.secondary)
-                        Button("Clear Filter") { filterText = "" }
-                            .buttonStyle(.bordered)
-                    }
+                VStack(spacing: 10) {
+                    Text("No dashboards match “\(filterText)”")
+                        .foregroundStyle(.secondary)
+                    Button("Clear Filter") { filterText = "" }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, 60)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 80)
             } else {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 160, maximum: 220), spacing: 16)],
-                    spacing: 16
-                ) {
-                    ForEach(filteredRecentURLs, id: \.self) { url in
-                        RecentFileCard(url: url, onTap: { onOpenRecent(url) })
+                VStack(alignment: .leading, spacing: 14) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 160, maximum: 220), spacing: 16, alignment: .top)],
+                        alignment: .leading,
+                        spacing: 16
+                    ) {
+                        ForEach(filteredRecentURLs, id: \.self) { url in
+                            RecentFileCard(url: url, onTap: { onOpenRecent(url) })
+                        }
                     }
+#if os(macOS)
+                    if startupFileName.isEmpty {
+                        Text(DashboardPlatformCopy.startupFileHint)
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+#endif
                 }
-                .padding(24)
+                .padding(.horizontal, 24)
+                .padding(.top, 6)
+                .padding(.bottom, 20)
             }
         }
     }
@@ -295,10 +337,11 @@ struct RelayLaunchScreenView: View {
     private var filteredRecentURLs: [URL] {
         var urls = recentDocs.recentDocumentURLs
         if !sortNewest { urls = urls.reversed() }
-        guard !filterText.isEmpty else { return urls }
+        let query = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return urls }
         return urls.filter {
             $0.deletingPathExtension().lastPathComponent
-                .localizedCaseInsensitiveContains(filterText)
+                .localizedCaseInsensitiveContains(query)
         }
     }
 }
@@ -310,54 +353,75 @@ private struct LaunchSidebarNavItem: View {
     let icon: String
     var isActive: Bool = false
     var showsBadge: Bool = false
+    var isMuted: Bool = false
     var action: (() -> Void)? = nil
+
+    @State private var isHovered = false
 
     var body: some View {
         Button {
             action?()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Label(label, systemImage: icon)
+                    .foregroundStyle(isMuted ? .secondary : .primary)
                 if showsBadge {
                     Circle()
                         .fill(Color.red)
                         .frame(width: 6, height: 6)
+                        .accessibilityLabel("New updates")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
             .padding(.horizontal, 8)
-            .background(isActive ? Color.primary.opacity(0.08) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(isActive ? 0.08 : (isHovered ? 0.04 : 0)))
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 12)
+        .onHover { isHovered = $0 }
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 
-private struct LaunchPrimaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.vertical, 8)
-            .padding(.horizontal, 12)
-            .background(Color.accentColor)
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-    }
-}
+/// The sidebar's two actions. Primary is the one filled control on Home (U14); both
+/// press with a small scale that Reduce Motion turns into an opacity change (M6, M13).
+private struct LaunchSidebarButtonStyle: ButtonStyle {
+    enum Prominence { case primary, secondary }
+    let prominence: Prominence
 
-private struct LaunchSecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline)
-            .foregroundStyle(.primary)
-            .padding(.vertical, 7)
-            .padding(.horizontal, 12)
-            .background(.quaternary)
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .opacity(configuration.isPressed ? 0.7 : 1.0)
+        StyledBody(configuration: configuration, prominence: prominence)
+    }
+
+    private struct StyledBody: View {
+        let configuration: ButtonStyleConfiguration
+        let prominence: Prominence
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var isHovered = false
+
+        var body: some View {
+            let isPrimary = prominence == .primary
+            configuration.label
+                .font(.subheadline.weight(isPrimary ? .semibold : .regular))
+                .foregroundStyle(isPrimary ? Color.white : Color.primary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isPrimary
+                              ? Color.accentColor.opacity(isHovered ? 0.9 : 1)
+                              : Color.primary.opacity(isHovered ? 0.12 : 0.08))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+                .opacity(configuration.isPressed && reduceMotion ? 0.75 : 1)
+                .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+                .onHover { isHovered = $0 }
+        }
     }
 }
 
@@ -372,10 +436,10 @@ private struct TileLayout {
 
 private struct RelayFileMetadata {
     var tabCount: Int = 0
-    var tabNames: [String] = []
     var canvasWidth: Double = 1920
     var canvasHeight: Double = 1080
     var tiles: [TileLayout] = []
+    var modified: Date?
 }
 
 // MARK: - Recent file card
@@ -385,10 +449,14 @@ private struct RecentFileCard: View {
     let onTap: () -> Void
 
     @AppStorage("relay_startup_file_name") private var startupFileName: String = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
     @State private var isLoading = false
     @State private var cachedThumbnail: Image? = nil
     @State private var metadata: RelayFileMetadata? = nil
+
+    private static let outerRadius: CGFloat = 12
+    private static let inset: CGFloat = 6
 
     private var fileName: String {
         url.deletingPathExtension().lastPathComponent
@@ -398,34 +466,42 @@ private struct RecentFileCard: View {
         !startupFileName.isEmpty && startupFileName == fileName
     }
 
-    private var modifiedDateString: String {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let date = attrs[.modificationDate] as? Date else { return "" }
-        return RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
+    private var detailLine: String {
+        var parts: [String] = []
+        if let modified = metadata?.modified {
+            parts.append("Edited " + RelativeDateTimeFormatter().localizedString(for: modified, relativeTo: Date()))
+        }
+        if let count = metadata?.tabCount, count > 0 {
+            parts.append("\(count) tab\(count == 1 ? "" : "s")")
+        }
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Self.outerRadius, style: .continuous)
         Button {
             isLoading = true
             onTap()
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
                 thumbnailArea
                 infoArea
             }
-            .frame(maxWidth: .infinity)
+            .padding(Self.inset)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Color.primary.opacity(isHovered ? 0.07 : 0.045)))
+            // Alpha ring for the edge (S2); hover lifts with a shadow, not an accent border (S6).
+            .overlay(shape.strokeBorder(Color.primary.opacity(isHovered ? 0.16 : 0.08), lineWidth: 1))
+            .shadow(color: .black.opacity(isHovered ? 0.22 : 0), radius: 10, y: 4)
+            .contentShape(shape)
         }
-        .buttonStyle(.plain)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    isHovered ? Color.accentColor : Color.primary.opacity(0.12),
-                    lineWidth: isHovered ? 1.5 : 1
-                )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
+        .buttonStyle(RecentCardPressStyle(reduceMotion: reduceMotion))
+        .animation(.easeOut(duration: 0.15), value: isHovered)
         .onHover { isHovered = $0 }
+        .accessibilityLabel(fileName)
+        .accessibilityValue(detailLine)
+        .accessibilityHint(isPinned ? "Opens at launch" : "")
         .task(id: url) {
             // Load thumbnail from app cache (~/Library/Caches/Relay/thumbnails/)
             if let thumbURL = DashboardRootView.thumbnailCacheURL(for: url),
@@ -449,12 +525,12 @@ private struct RecentFileCard: View {
             // Startup files rely on a security-scoped bookmark, which is macOS-only.
             Divider()
             if isPinned {
-                Button("Remove as Startup File") {
+                Button("Don’t Open at Launch") {
                     UserDefaults.standard.removeObject(forKey: "relay_startup_file_bookmark")
                     UserDefaults.standard.removeObject(forKey: "relay_startup_file_name")
                 }
             } else {
-                Button("Set as Startup File") {
+                Button("Open at Launch") {
                     if let data = try? url.bookmarkData(
                         options: .withSecurityScope,
                         includingResourceValuesForKeys: nil,
@@ -474,6 +550,8 @@ private struct RecentFileCard: View {
 
     @ViewBuilder
     private var thumbnailArea: some View {
+        // Concentric with the card: outer radius minus the inset (S1).
+        let shape = RoundedRectangle(cornerRadius: Self.outerRadius - Self.inset, style: .continuous)
         ZStack(alignment: .topLeading) {
             Color.primary.opacity(0.05)
             if let thumb = cachedThumbnail {
@@ -481,37 +559,24 @@ private struct RecentFileCard: View {
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .allowsHitTesting(false)
-            } else {
-                // Generic file icon until a real thumbnail is saved
-                Image(systemName: "doc.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(.tertiary)
-                    .overlay(alignment: .bottomLeading) {
-                        if let meta = metadata, meta.canvasWidth > 0 {
-                            Text("\(Int(meta.canvasWidth)) × \(Int(meta.canvasHeight))")
-                                .font(.system(size: 8, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                                .padding(.horizontal, 6)
-                                .padding(.bottom, 5)
-                        }
-                    }
+            } else if let meta = metadata {
+                // No saved thumbnail yet: draw the canvas and its tiles to scale from the file.
+                RecentFileSchematic(metadata: meta)
+                    .padding(10)
             }
 
-            // Pin badge — top-left when this file is the startup file
             if isPinned {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 10, weight: .semibold))
+                Label("Opens at Launch", systemImage: "pin.fill")
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(5)
-                    .background(Color.accentColor)
-                    .clipShape(Circle())
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.accentColor))
                     .padding(6)
             }
 
-            // Loading overlay
             if isLoading {
                 Color.black.opacity(0.35)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 ProgressView()
                     .progressViewStyle(.circular)
                     .tint(.white)
@@ -519,55 +584,71 @@ private struct RecentFileCard: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 110)
-        .clipped()
+        .frame(height: 104)
+        .clipShape(shape)
+        // Image outline (S7): pure black/white at low alpha, inset so layout doesn't move.
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
     }
 
     private var infoArea: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(fileName)
-                .font(.subheadline.weight(.medium))
+                .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
+                .truncationMode(.middle)
                 .foregroundStyle(.primary)
-            HStack(spacing: 4) {
-                if !modifiedDateString.isEmpty {
-                    Text(modifiedDateString)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                if let meta = metadata, meta.tabCount > 0 {
-                    Text("·")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                    Text("\(meta.tabCount) tab\(meta.tabCount == 1 ? "" : "s")")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            // Tab name pills
-            if let meta = metadata, !meta.tabNames.isEmpty {
-                HStack(spacing: 3) {
-                    ForEach(Array(meta.tabNames.prefix(3).enumerated()), id: \.offset) { idx, name in
-                        Text(name)
-                            .font(.system(size: 9, weight: .medium))
-                            .lineLimit(1)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(idx == 0 ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.08))
-                            .foregroundStyle(idx == 0 ? Color.accentColor : .secondary)
-                            .clipShape(Capsule())
-                    }
-                    if meta.tabCount > 3 {
-                        Text("+\(meta.tabCount - 3)")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
+            Text(detailLine.isEmpty ? " " : detailLine)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .background(.regularMaterial)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct RecentCardPressStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .opacity(configuration.isPressed && reduceMotion ? 0.8 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/// The selected tab's tiles drawn to scale inside the canvas outline.
+private struct RecentFileSchematic: View {
+    let metadata: RelayFileMetadata
+
+    var body: some View {
+        GeometryReader { proxy in
+            let canvas = CGSize(width: max(metadata.canvasWidth, 1), height: max(metadata.canvasHeight, 1))
+            let scale = min(proxy.size.width / canvas.width, proxy.size.height / canvas.height)
+            let fitted = CGSize(width: canvas.width * scale, height: canvas.height * scale)
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.22), lineWidth: 1)
+                ForEach(Array(metadata.tiles.enumerated()), id: \.offset) { _, tile in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(Color.primary.opacity(0.14))
+                        .frame(width: max(tile.width * scale, 2), height: max(tile.height * scale, 2))
+                        .offset(x: tile.offsetX * scale, y: tile.offsetY * scale)
+                }
+                if metadata.tiles.isEmpty {
+                    Text("\(Int(canvas.width)) × \(Int(canvas.height))")
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                        .frame(width: fitted.width, height: fitted.height)
+                }
+            }
+            .frame(width: fitted.width, height: fitted.height)
+            .clipped()
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -575,17 +656,23 @@ private struct RecentFileCard: View {
 
 private func loadMetadata(for url: URL) async -> RelayFileMetadata? {
     return await Task.detached(priority: .utility) { () -> RelayFileMetadata? in
+        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
         guard let data = try? Data(contentsOf: url),
               let payload = try? JSONDecoder().decode(DashboardDocument.Payload.self, from: data)
-        else { return nil }
+        else {
+            return modified.map { RelayFileMetadata(modified: $0) }
+        }
 
-        let canvasW = payload.canvasSize?.width ?? 1920
-        let canvasH = payload.canvasSize?.height ?? 1080
         let defaultTileW = 260.0
         let defaultTileH = 200.0
 
         // Use the selected tab's tiles (or first tab) for the layout schematic
         let tabIdx = max(0, min(payload.selectedTabIndex, payload.tabs.count - 1))
+        let canvas = (payload.tabs.isEmpty ? nil : payload.tabs[tabIdx].canvasSize)
+            ?? payload.canvasSize
+            ?? CGSize(width: 1920, height: 1080)
+        let canvasW = Double(canvas.width)
+        let canvasH = Double(canvas.height)
         let tiles: [TileLayout] = payload.tabs.isEmpty ? [] : payload.tabs[tabIdx].tiles.map { tile in
             TileLayout(
                 offsetX: Double(tile.offset.width),
@@ -597,10 +684,10 @@ private func loadMetadata(for url: URL) async -> RelayFileMetadata? {
 
         return RelayFileMetadata(
             tabCount: payload.tabs.count,
-            tabNames: payload.tabs.map { $0.name },
             canvasWidth: canvasW,
             canvasHeight: canvasH,
-            tiles: tiles
+            tiles: tiles,
+            modified: modified
         )
     }.value
 }
