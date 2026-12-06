@@ -115,3 +115,51 @@ nonisolated extension ResolumeComposition {
         (value as? NSNumber)?.int64Value
     }
 }
+
+// MARK: - Counter
+
+nonisolated extension ResolumeClipSlot {
+    /// Where the clip should be `elapsed` seconds after `positionMs` was read: advanced by its
+    /// speed unless paused, and kept within the clip. Nil when the position isn't known.
+    func estimatedPositionMs(sinceSample elapsed: TimeInterval) -> Double? {
+        guard let positionMs else { return nil }
+        let advanced = isPaused ? positionMs : positionMs + elapsed * 1000 * speed
+        guard let durationMs, durationMs > 0 else { return max(0, advanced) }
+        return min(max(0, advanced), durationMs)
+    }
+}
+
+/// What the tile shows for a playing clip. Only clips that play once get a countdown, so a
+/// countdown always means "this will end".
+nonisolated struct ResolumeCounter: Equatable {
+    var played: String
+    var length: String?
+    var timeLeft: String?
+    var isLooping: Bool
+    var progress: Double?
+
+    /// Nil when the clip has no length (a generator or still image): show no counter at all.
+    static func make(positionMs: Double?, durationMs: Double?, playsOnce: Bool) -> ResolumeCounter? {
+        guard let positionMs, let durationMs, durationMs > 0 else { return nil }
+        let position = min(max(0, positionMs), durationMs)
+        let remainingSeconds = ((durationMs - position) / 1000).rounded(.up)
+        return ResolumeCounter(
+            played: ResolumeTimeFormat.string(ms: position),
+            length: ResolumeTimeFormat.string(ms: durationMs),
+            timeLeft: playsOnce ? "-" + ResolumeTimeFormat.string(ms: remainingSeconds * 1000) : nil,
+            isLooping: !playsOnce,
+            progress: position / durationMs
+        )
+    }
+}
+
+nonisolated enum ResolumeTimeFormat {
+    /// `m:ss` under an hour, `h:mm:ss` from an hour. Rounds down to the whole second.
+    static func string(ms: Double) -> String {
+        let total = Int(max(0, ms) / 1000)
+        let hours = total / 3600, minutes = (total % 3600) / 60, seconds = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            : String(format: "%d:%02d", minutes, seconds)
+    }
+}
