@@ -657,6 +657,8 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.httpRequestActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "action.setVariable":
         tab.graph?.setVariableActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case "action.resolumeTrigger":
+        tab.graph?.resolumeTriggerActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "action.proPresenterTrigger":
         tab.graph?.proPresenterTriggerActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
         proPresenterTriggerErrors.removeValue(forKey: nodeId)
@@ -2371,6 +2373,14 @@ private var addableGroups: [AddableGroup] {
             systemImage: "play.rectangle.on.rectangle",
             category: "Destinations",
             subtitle: "Trigger a ProPresenter action",
+            isEnabled: true
+        ),
+        AddableGroup(
+            id: "action.resolumeTrigger",
+            title: "Resolume",
+            systemImage: "square.grid.3x3.square",
+            category: "Destinations",
+            subtitle: "Fire a Resolume clip or column",
             isEnabled: true
         ),
         AddableGroup(
@@ -4184,6 +4194,21 @@ private func setVariableActionConfigBinding(forNodeId nodeId: UUID) -> Binding<D
     )
 }
 
+private func resolumeTriggerActionConfigBinding(forNodeId nodeId: UUID) -> Binding<DashboardGraph.ResolumeTriggerActionConfig> {
+    Binding(
+        get: {
+            tab.graph?.resolumeTriggerActionConfigByNodeId[nodeId.uuidString]
+                ?? DashboardGraph.ResolumeTriggerActionConfig()
+        },
+        set: { newValue in
+            commitGraphEdit {
+                ensureGraphForActionConfig()
+                tab.graph?.resolumeTriggerActionConfigByNodeId[nodeId.uuidString] = newValue
+            }
+        }
+    )
+}
+
 private func proPresenterTriggerActionConfigBinding(forNodeId nodeId: UUID) -> Binding<DashboardGraph.ProPresenterTriggerActionConfig> {
     Binding(
         get: {
@@ -4585,6 +4610,9 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
     let sennheiserWarning = key == "action.sennheiserSend" && availableSennheiserDestinationDevices.isEmpty
         ? "No Sennheiser devices with control support configured"
         : nil
+    let resolumeWarning = key == "action.resolumeTrigger" && ResolumeProfilesStore.shared.profiles.isEmpty
+        ? "No Resolume connections configured"
+        : nil
 
     let warningText = appControlError
         ?? proPresenterError
@@ -4593,6 +4621,7 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
         ?? (showSmartLightWarning ? "No Smart Light connections configured" : nil)
         ?? shureWarning
         ?? sennheiserWarning
+        ?? resolumeWarning
     let warningStyle: ActionNodeWarningStyle = appControlError != nil || proPresenterError != nil || smartLightError != nil
         ? .error
         : .warning
@@ -4772,6 +4801,8 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
                     profiles: proPresenterProfiles,
                     showMissingProfilesWarning: showProPresenterWarning
                 )
+            } else if key == "action.resolumeTrigger" {
+                ResolumeTriggerActionSettingsView(config: resolumeTriggerActionConfigBinding(forNodeId: nodeId))
             } else if key == "action.shureSend" {
                 let cfg = shureSendActionConfigBinding(forNodeId: nodeId)
                 let devices = availableShureDestinationDevices
@@ -5843,6 +5874,12 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
             if key == "action.proPresenterTrigger" {
                 if tab.graph?.proPresenterTriggerActionConfigByNodeId[nodeId.uuidString] == nil {
                     tab.graph?.proPresenterTriggerActionConfigByNodeId[nodeId.uuidString] = DashboardGraph.ProPresenterTriggerActionConfig()
+                }
+            }
+
+            if key == "action.resolumeTrigger" {
+                if tab.graph?.resolumeTriggerActionConfigByNodeId[nodeId.uuidString] == nil {
+                    tab.graph?.resolumeTriggerActionConfigByNodeId[nodeId.uuidString] = DashboardGraph.ResolumeTriggerActionConfig()
                 }
             }
 
@@ -9040,7 +9077,8 @@ private func isActionNodeId(_ nodeId: UUID) -> Bool {
 private func isDestinationActionGroupKey(_ key: String) -> Bool {
     key == "action.shureSend" ||
     key == "action.sennheiserSend" ||
-    key == "action.proPresenterTrigger"
+    key == "action.proPresenterTrigger" ||
+    key == "action.resolumeTrigger"
 }
 
 private func isSmartLightNodeId(_ nodeId: UUID) -> Bool {
@@ -11633,7 +11671,7 @@ private func confirmIfLive(title: String, message: String, confirmLabel: String 
 private static let liveGuardedActionKeys: Set<String> = [
     "action.oscSend", "action.httpRequest", "action.midiSend", "action.shureSend",
     "action.sennheiserSend", "action.sendAllConsoles", "action.proPresenterTrigger",
-    "action.smartLightControl"
+    "action.resolumeTrigger", "action.smartLightControl"
 ]
 
 /// What a Run of this action node would write to, for the Live Mode confirmation.
@@ -11669,6 +11707,10 @@ private func liveRunTargetDescription(nodeId: UUID, key: String) -> String {
     case "action.proPresenterTrigger":
         if let cfg = graph?.proPresenterTriggerActionConfigByNodeId[id] {
             return "ProPresenter \(cfg.triggerPath)"
+        }
+    case "action.resolumeTrigger":
+        if let cfg = graph?.resolumeTriggerActionConfigByNodeId[id] {
+            return "Resolume \(ResolumeTriggerResolver.label(for: cfg))"
         }
     case "action.smartLightControl":
         return "the selected smart lights"
@@ -12046,6 +12088,8 @@ extension GraphDashboardView {
             switch key {
             case "action.proPresenterTrigger" where !proPresenterConfigured:
                 errors[id] = "No ProPresenter connections configured"
+            case "action.resolumeTrigger" where ResolumeProfilesStore.shared.profiles.isEmpty:
+                errors[id] = "No Resolume connections configured"
             case "action.smartLightControl" where !smartLightHasProfiles:
                 errors[id] = "No Smart Light connections configured"
             case "action.shureSend" where availableShureDestinationDevices.isEmpty:
