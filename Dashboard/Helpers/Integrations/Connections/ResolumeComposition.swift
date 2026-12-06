@@ -62,7 +62,7 @@ nonisolated extension ResolumeComposition {
         }
         let columnsJSON = json["columns"] as? [[String: Any]] ?? []
         let columns = columnsJSON.enumerated().map { offset, columnJSON in
-            ResolumeColumn(index: offset + 1, name: paramString(columnJSON["name"]) ?? "Column \(offset + 1)")
+            ResolumeColumn(index: offset + 1, name: displayName(paramString(columnJSON["name"]), index: offset + 1, fallback: "Column"))
         }
         let bpm = paramNumber((json["tempocontroller"] as? [String: Any])?["tempo"])
         return ResolumeComposition(name: paramString(json["name"]), bpm: bpm, layers: layers, columns: columns)
@@ -73,7 +73,7 @@ nonisolated extension ResolumeComposition {
         let clips = clipsJSON.enumerated().map { offset, clipJSON in
             parseClip(clipJSON, layerIndex: index, clipIndex: offset + 1)
         }
-        let name = paramString(json["name"]).flatMap { $0.isEmpty ? nil : $0 } ?? "Layer \(index)"
+        let name = displayName(paramString(json["name"]), index: index, fallback: "Layer")
         return ResolumeLayer(index: index, name: name, clips: clips, playingClip: clips.last(where: \.isPlaying))
     }
 
@@ -100,6 +100,13 @@ nonisolated extension ResolumeComposition {
             thumbnailLastUpdate: thumbnail?["last_update"] as? String,
             thumbnailIsDefault: thumbnail?["is_default"] as? Bool ?? false
         )
+    }
+
+    /// Resolume sends unnamed layers and columns as "Layer #" / "Column #" and shows the number
+    /// in place of "#"; do the same. Missing or blank names become "Layer 3" etc.
+    private static func displayName(_ raw: String?, index: Int, fallback: String) -> String {
+        guard let raw, !raw.trimmingCharacters(in: .whitespaces).isEmpty else { return "\(fallback) \(index)" }
+        return raw.replacingOccurrences(of: "#", with: "\(index)")
     }
 
     /// Resolume wraps values as `{"value": …}`.
@@ -134,15 +141,12 @@ nonisolated extension ResolumeClipSlot {
 }
 
 nonisolated extension ResolumeClipSlot {
-    /// Where to load the clip's thumbnail on the Resolume at `base`, as Resolume's REST docs give
-    /// it: by clip id, with the `last_update` stamp when known. Nil for empty slots, clips with
-    /// only the shared placeholder image, and clips without an id.
+    /// Where to load the clip's thumbnail on the Resolume at `base`: by clip id (checked against
+    /// Arena 7.29). Nil for empty slots, clips with only the shared placeholder image, and clips
+    /// without an id. The view reloads it when `thumbnailLastUpdate` changes.
     func thumbnailURL(base: URL?) -> URL? {
         guard !isEmpty, !thumbnailIsDefault, let base, let id else { return nil }
-        var path = "/api/v1/composition/clips/by-id/\(id)/thumbnail"
-        if let stamp = thumbnailLastUpdate?.trimmingCharacters(in: .whitespacesAndNewlines), !stamp.isEmpty {
-            path += "/" + stamp
-        }
+        let path = "/api/v1/composition/clips/by-id/\(id)/thumbnail"
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
         components?.path = path
         return components?.url

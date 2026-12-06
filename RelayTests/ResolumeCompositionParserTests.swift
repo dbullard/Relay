@@ -2,7 +2,8 @@ import XCTest
 @testable import Relay
 
 /// Resolume's `GET /api/v1/composition`, parsed into layers, clips and columns.
-/// The fixture follows Resolume's REST docs; confirm it against a real response before release.
+/// The fixture follows Resolume's REST docs; field shapes, units (milliseconds), play-mode and
+/// connected names were checked against Arena 7.29 on 2026-12-05.
 final class ResolumeCompositionParserTests: XCTestCase {
 
     static let fixtureText = """
@@ -111,6 +112,16 @@ final class ResolumeCompositionParserTests: XCTestCase {
             #"{"layers":[{"clips":[{"id":5,"connected":{"value":"Connected"},"thumbnail":{"size":10,"last_update":"0","is_default":true}}]}]}"#
         ))
         XCTAssertEqual(c.layers[0].playingClip?.thumbnailIsDefault, true)
+    }
+
+    func test_hashInDefaultNamesIsTheNumber() {
+        // Arena 7.29 sends unnamed layers and columns as "Layer #" / "Column #".
+        let c = ResolumeComposition.parse(Self.json("""
+        {"columns":[{"name":{"value":"Column #"}},{"name":{"value":"Column #"}}],
+         "layers":[{"name":{"value":"Layer #"}},{"name":{"value":"Countdown"}},{"name":{"value":"Layer #"}}]}
+        """))
+        XCTAssertEqual(c.layers.map(\.name), ["Layer 1", "Countdown", "Layer 3"])
+        XCTAssertEqual(c.columns.map(\.name), ["Column 1", "Column 2"])
     }
 
     func test_missingFieldsDoNotCrash() {

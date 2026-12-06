@@ -492,6 +492,8 @@ struct ResolumeModuleView: View {
                         shape.fill(Color.secondary.opacity(0.12))
                     }
                 }
+                // Same URL, new picture: reload when Resolume says the thumbnail changed.
+                .id(clip?.thumbnailLastUpdate)
             } else {
                 shape.fill(Color.secondary.opacity(0.08))
             }

@@ -1,9 +1,9 @@
 import XCTest
 @testable import Relay
 
-/// Where the tile loads a clip's thumbnail from. Matches Resolume's REST docs (7.23) and its
-/// example app: `/api/v1/composition/clips/by-id/<id>/thumbnail/<last_update>`, with nothing to
-/// load for clips that only have Resolume's shared default image.
+/// Where the tile loads a clip's thumbnail from: `/api/v1/composition/clips/by-id/<id>/thumbnail`,
+/// which Arena 7.29 answers with a PNG (the `/<last_update>` form 404'd there). Nothing to load
+/// for clips that only have Resolume's shared default image.
 final class ResolumeThumbnailURLTests: XCTestCase {
     private let base = URL(string: "http://192.0.2.20:8080")!
 
@@ -15,15 +15,10 @@ final class ResolumeThumbnailURLTests: XCTestCase {
         )
     }
 
-    func test_lastUpdateIsPartOfTheURL_soANewThumbnailIsFetched() {
+    func test_thumbnailLoadsByClipID_withoutTheStamp() {
         XCTAssertEqual(clip(lastUpdate: "1733400000000").thumbnailURL(base: base)?.absoluteString,
-                       "http://192.0.2.20:8080/api/v1/composition/clips/by-id/101/thumbnail/1733400000000")
-    }
-
-    func test_withoutLastUpdate_usesTheLatestThumbnail() {
-        XCTAssertEqual(clip().thumbnailURL(base: base)?.absoluteString,
                        "http://192.0.2.20:8080/api/v1/composition/clips/by-id/101/thumbnail")
-        XCTAssertEqual(clip(lastUpdate: " ").thumbnailURL(base: base)?.absoluteString,
+        XCTAssertEqual(clip().thumbnailURL(base: base)?.absoluteString,
                        "http://192.0.2.20:8080/api/v1/composition/clips/by-id/101/thumbnail")
     }
 
