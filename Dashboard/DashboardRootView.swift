@@ -10131,6 +10131,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
         tabs = [tab]
         selectedTabIndex = 0
+        // The shared ("All tabs") automation belongs to the document, like its tabs. Without
+        // this, a new dashboard ran the previous one's shared graph.
+        universalGraph = nil
         fitCanvasToViewport()
         lastSavedURL = nil
         restoredWorkingDocumentCandidate = nil
