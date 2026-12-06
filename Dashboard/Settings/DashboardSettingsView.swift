@@ -405,23 +405,18 @@ private struct SettingsSearchField: View {
 private struct SettingsSidebarStatus: View {
     let page: DashboardSettingsView.SettingsPage
 
-    @AppStorage("dashboard_pco_connected") private var pcoConnected = false
-    @AppStorage("dashboard_youtube_connected") private var youTubeConnected = false
-    @AppStorage("propresenter_host") private var proPresenterHost = ""
-    @AppStorage("lan_sharing_enabled") private var lanSharingEnabled = true
     @ObservedObject private var devicesStore = ExternalDevicesStore.shared
 
     var body: some View {
         switch page {
         case .planningCenter:
-            dot(isOn: pcoConnected, on: "Signed in", off: "Not signed in")
+            IntegrationStatusDot(integration: .planningCenter)
         case .liveStream:
-            dot(isOn: youTubeConnected, on: "Signed in", off: "Not signed in")
+            IntegrationStatusDot(integration: .liveStream)
         case .proPresenter:
-            dot(isOn: !proPresenterHost.trimmingCharacters(in: .whitespaces).isEmpty,
-                on: "Host set", off: "Not set up")
+            IntegrationStatusDot(integration: .proPresenter)
         case .lan:
-            dot(isOn: lanSharingEnabled, on: "LAN sharing on", off: "LAN sharing off")
+            IntegrationStatusDot(integration: .lanSharing)
         case .devices:
             let count = devicesStore.devices.count
             let needsAttention = devicesStore.devices.contains { $0.isEnabled && $0.needsNetworkAddress }
@@ -446,13 +441,53 @@ private struct SettingsSidebarStatus: View {
             EmptyView()
         }
     }
+}
 
-    private func dot(isOn: Bool, on: String, off: String) -> some View {
-        Circle()
-            .fill(isOn ? Color.green : Color.secondary.opacity(0.35))
-            .frame(width: 7, height: 7)
-            .help(isOn ? on : off)
-            .accessibilityLabel(isOn ? on : off)
+/// Whether an integration is set up, from stored state only (never probes the network).
+/// Shared by the Settings sidebar and the Setup Wizard's Services step.
+struct IntegrationStatusDot: View {
+    enum Integration {
+        case planningCenter, liveStream, proPresenter, lanSharing
+    }
+
+    let integration: Integration
+    /// Shows the state as a caption beside the dot, not only as a tooltip.
+    var showsLabel = false
+
+    @AppStorage("dashboard_pco_connected") private var pcoConnected = false
+    @AppStorage("dashboard_youtube_connected") private var youTubeConnected = false
+    @AppStorage("propresenter_host") private var proPresenterHost = ""
+    @AppStorage("lan_sharing_enabled") private var lanSharingEnabled = true
+
+    private var state: (isOn: Bool, on: String, off: String) {
+        switch integration {
+        case .planningCenter:
+            return (pcoConnected, "Signed in", "Not signed in")
+        case .liveStream:
+            return (youTubeConnected, "Signed in", "Not signed in")
+        case .proPresenter:
+            return (!proPresenterHost.trimmingCharacters(in: .whitespaces).isEmpty, "Host set", "Not set up")
+        case .lanSharing:
+            return (lanSharingEnabled, "LAN sharing on", "LAN sharing off")
+        }
+    }
+
+    var body: some View {
+        let state = state
+        let text = state.isOn ? state.on : state.off
+        HStack(spacing: 6) {
+            Circle()
+                .fill(state.isOn ? Color.green : Color.secondary.opacity(0.35))
+                .frame(width: 7, height: 7)
+            if showsLabel {
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .help(text)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
     }
 }
 

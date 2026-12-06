@@ -639,12 +639,7 @@ struct ExternalDevicesSettingsView: View {
 
     /// Devices the scan has no way to find, limited to the kinds this build can add.
     private var scanCannotFindNote: String {
-        let models = Set(AudioConsoleModel.selectionCases)
-        var consoles = ["DiGiCo"]
-        if models.contains(.avidVenueS6L) { consoles.append("Avid S6L") }
-        if RelayBuildConfig.isVistaIntegrationEnabled { consoles.append("Vista") }
-        let list = ListFormatter.localizedString(byJoining: consoles)
-        return "The scan can't find \(list) consoles, or Shure ANX4, ADTD and ADTQ. Add these by IP."
+        ExternalDeviceScanAdding.cannotFindNote
     }
 
     private var discoverySheet: some View {
@@ -707,7 +702,7 @@ struct ExternalDevicesSettingsView: View {
                     .controlSize(.small)
                 }
 
-                if discoveryService.statusText.contains("Local Network permission") {
+                if ExternalDeviceScanAdding.isLocalNetworkDenied(discoveryService) {
 #if os(macOS)
                     Button("Open Local Network Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
@@ -875,27 +870,13 @@ struct ExternalDevicesSettingsView: View {
     /// How a scan row relates to the saved devices: by SLP device ID, then IP, then (Shure)
     /// the device name read during the scan.
     private func scanMatch(for result: ExternalDeviceDiscoveryResult) -> ExternalDeviceScanMatch {
-        ExternalDeviceScanMatcher.match(
-            kind: result.kind,
-            host: result.storedHost,
-            shureCID: result.shureCID,
-            shureDeviceName: discoveryService.shureDeviceNames[result.storedHost],
-            in: store.devices
-        )
+        ExternalDeviceScanAdding.match(for: result, service: discoveryService, store: store)
     }
 
     /// The name the device reported (MIC3.101) when the scan read one; otherwise the
     /// advertised name, which for Shure is only the factory model string.
     private func scannedDisplayName(for result: ExternalDeviceDiscoveryResult) -> String {
-        switch result.kind {
-        case .shureWireless:
-            if let name = discoveryService.shureDeviceNames[result.storedHost] { return name }
-        case .sennheiserWireless:
-            if let name = discoveryService.sennheiserIdentities[result.storedHost]?.name { return name }
-        default:
-            break
-        }
-        return result.name
+        ExternalDeviceScanAdding.displayName(for: result, service: discoveryService)
     }
 
     private var selectableDiscoveryResults: [ExternalDeviceDiscoveryResult] {
@@ -915,17 +896,7 @@ struct ExternalDevicesSettingsView: View {
     /// later scan still recognises them after an IP change, and the device name when none
     /// is saved. Leaves values that are already set alone.
     private func backfillScanIdentities() {
-        for result in discoveryService.results where result.kind == .shureWireless {
-            guard case .alreadyAdded(let deviceID) = scanMatch(for: result),
-                  let device = store.devices.first(where: { $0.id == deviceID }) else { continue }
-            if device.shureDiscoveryCID == nil, let cid = result.shureCID {
-                store.updateDevice(id: deviceID) { $0.shureDiscoveryCID = cid }
-            }
-            let savedName = device.shureDeviceIDName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if savedName.isEmpty, let name = discoveryService.shureDeviceNames[result.storedHost] {
-                store.updateShureDeviceIDName(deviceID: deviceID, name: name)
-            }
-        }
+        ExternalDeviceScanAdding.backfillScanIdentities(service: discoveryService, store: store)
     }
 
     private var shureRefreshSheet: some View {
@@ -971,96 +942,23 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func discoveryKey(for result: ExternalDeviceDiscoveryResult) -> String {
-        "\(result.kind.rawValue)|\(result.storedHost)|\(resolvedDiscoveryPort(for: result))"
+        ExternalDeviceScanAdding.key(for: result)
     }
 
     private func resolvedDiscoveryPort(for result: ExternalDeviceDiscoveryResult) -> UInt16 {
-        if result.kind == .shureWireless {
-            return 2202
-        }
-        return result.port
+        ExternalDeviceScanAdding.port(for: result)
     }
 
     private func resolvedShureDeviceIDName(for result: ExternalDeviceDiscoveryResult) -> String? {
-        guard result.kind == .shureWireless else { return nil }
-
-        if let uacn = result.shureUacn, uacn.uppercased().contains("IEM") {
-            return uacn.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        if result.serviceType == "slp-udp-8427" {
-            if let model = normalizedShureModelName(result.model),
-               result.name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                == model.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
-                return nil
-            }
-            return result.name
-        }
-
-        let slpMatch = discoveryService.results.first {
-            $0.kind == .shureWireless &&
-            $0.serviceType == "slp-udp-8427" &&
-            $0.storedHost == result.storedHost
-        }
-
-        if let slpMatch {
-            if let uacn = slpMatch.shureUacn, uacn.uppercased().contains("IEM") {
-                return uacn.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            if let model = normalizedShureModelName(slpMatch.model),
-               slpMatch.name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                == model.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() {
-                return nil
-            }
-            return slpMatch.name
-        }
-
-        return nil
+        ExternalDeviceScanAdding.shureDeviceIDName(for: result, service: discoveryService)
     }
 
     private func resolvedShureModelIdentifier(for result: ExternalDeviceDiscoveryResult) -> String? {
-        guard result.kind == .shureWireless else { return result.model }
-
-        let slpMatch = discoveryService.results.first {
-            $0.kind == .shureWireless &&
-            $0.serviceType == "slp-udp-8427" &&
-            $0.storedHost == result.storedHost
-        }
-
-        if let model = ShureNetworkModel.mostSpecific(from: [
-            slpMatch?.model,
-            result.model,
-            slpMatch?.name,
-            result.name
-        ]) {
-            return model.rawValue
-        }
-
-        let raw = slpMatch?.model ?? result.model
-        return normalizedShureModelName(raw)
+        ExternalDeviceScanAdding.shureModelIdentifier(for: result, service: discoveryService)
     }
 
     private func normalizedShureModelName(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let upper = trimmed.uppercased()
-        if upper.contains("PSM1000") {
-            return "P10T"
-        }
-        if upper.contains("PSM900") {
-            return "P9T"
-        }
-        if upper.contains("MCR AD") || upper.contains("MCR_AD") {
-            return "ANX4"
-        }
-        if upper.hasSuffix("_RX") || upper.hasSuffix("-RX") {
-            return String(trimmed.dropLast(3))
-        }
-        if upper.hasSuffix("_TX") || upper.hasSuffix("-TX") {
-            return String(trimmed.dropLast(3))
-        }
-        return trimmed
+        ExternalDeviceScanAdding.normalizedShureModelName(raw)
     }
 
     private func startResyncDevices() {
@@ -1407,61 +1305,11 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func updateMovedDevice(_ deviceID: UUID, from previousHost: String, to result: ExternalDeviceDiscoveryResult) {
-        #if DEBUG
-        print("[ExternalDeviceScan] update host device=\(deviceID) from=\(previousHost) to=\(result.storedHost)")
-        #endif
-        if result.kind == .shureWireless, WirelessLoggingPreferences.shureMasterVerbose {
-            RelayDiagnosticsStore.shared.recordShureTrace(
-                "discovery update_host from=\(previousHost) to=\(result.storedHost) service=\(result.serviceType)"
-            )
-        }
-        store.updateDevice(id: deviceID) { device in
-            device.host = result.storedHost
-            if let cid = result.shureCID { device.shureDiscoveryCID = cid }
-            if device.shureSdtHost == previousHost || result.shureSdtHost != nil {
-                device.shureSdtHost = result.shureSdtHost ?? result.storedHost
-            }
-            if let port = result.shureSdtPort { device.shureSdtPort = port }
-            if device.psmSessionHost == previousHost {
-                device.psmSessionHost = result.shureSdtHost ?? result.storedHost
-            }
-        }
+        ExternalDeviceScanAdding.updateMovedDevice(deviceID, from: previousHost, to: result, store: store)
     }
 
     private func addDiscoveredDevice(_ result: ExternalDeviceDiscoveryResult) -> ExternalDeviceConfig {
-        let resolvedPort = resolvedDiscoveryPort(for: result)
-        let scannedName = discoveryService.shureDeviceNames[result.storedHost]
-        let shureDeviceIDName = scannedName ?? resolvedShureDeviceIDName(for: result)
-        let shureModelIdentifier = resolvedShureModelIdentifier(for: result)
-        #if DEBUG
-        print("[ExternalDeviceScan] add name=\(result.name) kind=\(result.kind.rawValue) host=\(result.storedHost) port=\(resolvedPort) service=\(result.serviceType)")
-        #endif
-        if result.kind == .shureWireless, WirelessLoggingPreferences.shureMasterVerbose {
-            let modelDescription = shureModelIdentifier ?? result.model ?? "unknown"
-            RelayDiagnosticsStore.shared.recordShureTrace(
-                "discovery add_device name=\(scannedDisplayName(for: result)) host=\(result.storedHost) port=\(resolvedPort) service=\(result.serviceType) model=\(modelDescription)"
-            )
-        }
-        return store.addDevice(
-            name: scannedDisplayName(for: result),
-            kind: result.kind,
-            host: result.storedHost,
-            port: resolvedPort,
-            consoleModelIdentifier: result.consoleModelIdentifier,
-            consoleSubmodelIdentifier: result.consoleSubmodelIdentifier,
-            shureModelIdentifier: shureModelIdentifier,
-            shureDeviceIDName: shureDeviceIDName,
-            psmSessionHost: result.shureSdtHost,
-            psmSessionPort: result.shureSdtPort,
-            shureDiscoveryCID: result.shureCID,
-            shureDiscoveryUACN: result.shureUacn,
-            shureDiscoveryFCTN: result.shureFctn,
-            shureSdtHost: result.shureSdtHost,
-            shureSdtPort: result.shureSdtPort,
-            shureDiscoveryDDLURL: result.shureDdlURL,
-            sennheiserModelIdentifier: discoveryService.sennheiserModel(for: result)?.rawValue,
-            consoleBaseMidiChannel: result.consoleBaseMidiChannel
-        )
+        ExternalDeviceScanAdding.add(result, service: discoveryService, store: store)
     }
 
     private var allDiscoverySelected: Bool {

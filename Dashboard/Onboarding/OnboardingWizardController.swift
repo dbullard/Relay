@@ -1,39 +1,88 @@
 import Foundation
 import Combine
+import CoreGraphics
 
-enum OnboardingStep {
-    case welcome
-    case connections
+enum OnboardingStep: CaseIterable {
+    case services
     case devices
-    case audioInputs
-    case starterTiles
-    case reviewAndCreate
+    case build
+
+    /// Short name for the numbered step row (also shown on Home's Guided card).
+    var shortTitle: String {
+        switch self {
+        case .services: return "Services"
+        case .devices: return "Devices"
+        case .build: return "Build"
+        }
+    }
 }
 
-/// Owns onboarding-wizard step navigation. Mirrors DashboardTutorialController's
-/// shape (isPresented + step + start/stop), kept as a @StateObject on
-/// DashboardRootView. Each step writes its own configuration directly to its
-/// real store (ExternalDevicesStore, AudioInputsConfigStore, etc.) as the user
-/// configures it — the controller only tracks *which step* is showing. The
-/// Review & Create step reads those stores directly, so candidacy always
-/// reflects actual current state rather than a wizard-session diff.
+/// The canvas sizes the Build step offers: the same three Home offers for a blank canvas.
+enum OnboardingCanvasChoice: String, CaseIterable, Identifiable {
+    case thisDisplay
+    case hd
+    case uhd
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .thisDisplay: return "This Display"
+        case .hd: return "HD"
+        case .uhd: return "4K"
+        }
+    }
+
+    func size(screen: CGSize) -> CGSize {
+        switch self {
+        case .thisDisplay: return screen
+        case .hd: return CGSize(width: 1920, height: 1080)
+        case .uhd: return CGSize(width: 3840, height: 2160)
+        }
+    }
+}
+
+/// Owns the Setup Wizard's step navigation and the Build step's choices, kept as a
+/// @StateObject on DashboardRootView.
 ///
-/// Connections come before Starter Tiles so users can configure Planning Center before
-/// choosing PCO starter tiles. `activeSteps` is computed once at `start()` and navigation
-/// moves by index within it rather than by the step enum's raw ordering.
+/// Services and Devices write straight to their real stores as the user works, so
+/// nothing there needs saving or is lost when the wizard closes. Build's choices (which
+/// tiles, the name, the canvas size) live here so they survive Back and Continue; they
+/// reset on every `start()`.
 final class OnboardingWizardController: ObservableObject {
     @Published var isPresented: Bool = false
-    @Published private(set) var step: OnboardingStep = .welcome
+    @Published private(set) var step: OnboardingStep = .services
     @Published private(set) var activeSteps: [OnboardingStep] = []
+    /// Which way the last step change went, so the content slides the matching way.
+    @Published private(set) var isMovingForward: Bool = true
 
-    /// Tiles the user picked in the Starter Tiles step. Reset on every `start()`;
-    /// written by OnboardingStarterTilesStepView, read by OnboardingReviewStepView.
-    @Published var starterTileSelections: [OnboardingTileCandidate] = []
+    /// Starter tiles the user checked, by catalog ID.
+    @Published var selectedStarterIDs: Set<String> = []
+    /// Tiles from the user's setup (devices, audio inputs) that they unchecked, by
+    /// `OnboardingTileCandidate.key`. Setup tiles start checked, so only exclusions are kept.
+    @Published var excludedSetupKeys: Set<String> = []
+    /// Name for the dashboard's first tab (the document itself stays Untitled until saved).
+    @Published var dashboardName: String = "Tab 1"
+    @Published var canvasChoice: OnboardingCanvasChoice = .thisDisplay
+    /// Whether Build has applied its starting picks yet this run.
+    @Published var hasSeededStarterTiles: Bool = false
+
+    var currentIndex: Int {
+        activeSteps.firstIndex(of: step) ?? 0
+    }
+
+    var isFirstStep: Bool { currentIndex == 0 }
+    var isLastStep: Bool { currentIndex == activeSteps.count - 1 }
 
     func start() {
-        activeSteps = [.welcome, .connections, .devices, .audioInputs, .starterTiles, .reviewAndCreate]
+        activeSteps = OnboardingStep.allCases
         step = activeSteps[0]
-        starterTileSelections = []
+        isMovingForward = true
+        selectedStarterIDs = []
+        excludedSetupKeys = []
+        dashboardName = "Tab 1"
+        canvasChoice = .thisDisplay
+        hasSeededStarterTiles = false
         isPresented = true
     }
 
@@ -41,28 +90,23 @@ final class OnboardingWizardController: ObservableObject {
         isPresented = false
     }
 
+    /// Moves to the next step. On the last step this does nothing: finishing is the
+    /// Build step's Create Dashboard, which also closes the wizard.
     func next() {
-        guard let idx = activeSteps.firstIndex(of: step), idx + 1 < activeSteps.count else {
-            stop()
-            return
-        }
+        guard let idx = activeSteps.firstIndex(of: step), idx + 1 < activeSteps.count else { return }
+        isMovingForward = true
         step = activeSteps[idx + 1]
     }
 
     func back() {
         guard let idx = activeSteps.firstIndex(of: step), idx > 0 else { return }
+        isMovingForward = false
         step = activeSteps[idx - 1]
-    }
-
-    /// Per-step skip is identical to Next — skipping just means "nothing to add
-    /// from this step."
-    func skip() {
-        next()
     }
 }
 
 extension Notification.Name {
-    /// Posted by the macOS File menu's and iOS ellipsis menu's "Setup Wizard…"
-    /// items to manually relaunch the onboarding wizard.
+    /// Posted by Home's Guided card, the macOS File menu's and iOS ellipsis menu's
+    /// "New from Setup Wizard…" items, and the first-run prompt, to open the wizard.
     static let relayStartOnboardingWizard = Notification.Name("Relay.StartOnboardingWizard")
 }

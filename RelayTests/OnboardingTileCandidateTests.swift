@@ -80,7 +80,7 @@ final class OnboardingTileCandidateTests: XCTestCase {
         let candidate = OnboardingTileCandidateFactory.candidate(for: device)
 
         XCTAssertEqual(candidate?.systemImage, "dot.radiowaves.left.and.right")
-        XCTAssertEqual(candidate?.subtitle, "Wireless mic + IEM status")
+        XCTAssertEqual(candidate?.subtitle, "Wireless mic and IEM status")
     }
 
     func test_candidateForAudioInput_setsWaveformIconAndSubtitle() {
