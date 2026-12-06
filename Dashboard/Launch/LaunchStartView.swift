@@ -103,10 +103,6 @@ struct LaunchStartView: View {
 
     // MARK: Guided
 
-    /// The wizard's real steps (`OnboardingWizardController.start()`), minus the
-    /// welcome and review pages that bracket them.
-    private static let wizardSteps = ["Connections", "Devices", "Audio inputs", "Starter tiles"]
-
     private func guidedSection(start: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionLabel("Guided")
@@ -140,24 +136,9 @@ struct LaunchStartView: View {
         }
     }
 
+    /// The wizard's own step list, so Home never names steps the wizard doesn't have.
     private var wizardStepsRow: some View {
-        HStack(spacing: 12) {
-                ForEach(Array(Self.wizardSteps.enumerated()), id: \.offset) { index, step in
-                    HStack(spacing: 5) {
-                        Text("\(index + 1)")
-                            .font(.caption2.weight(.semibold))
-                            .monospacedDigit()
-                            .frame(width: 16, height: 16)
-                            .background(Circle().fill(Color.primary.opacity(0.10)))
-                        Text(step)
-                            .font(.caption)
-                            .lineLimit(1)
-                    }
-                    .fixedSize()
-                }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Steps: \(Self.wizardSteps.joined(separator: ", "))")
+        OnboardingStepChips()
     }
 
     private func startSetupButton(_ start: @escaping () -> Void) -> some View {

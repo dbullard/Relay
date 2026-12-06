@@ -1682,6 +1682,8 @@ var body: some View {
                     controller: onboardingWizardController,
                     onCreateDashboard: handleOnboardingWizardCompletion
                 )
+                // Add by IP opens the External Devices editor, which reads LAN sharing.
+                .environmentObject(lanService)
             }
             .onReceive(NotificationCenter.default.publisher(for: .relayStartOnboardingWizard)) { _ in
                 onboardingWizardController.start()

@@ -1,57 +1,73 @@
 import SwiftUI
 
-/// Shared bordered/icon-chip row used across the wizard's checklist steps
-/// (Connections, Devices, Starter Tiles, Review). Mirrors WhatsNewFeatureRow's
-/// icon-chip treatment (icon in a colored rounded-rect, title + caption subtitle),
-/// with a caller-supplied trailing indicator (checkbox, PRO badge, chevron, status
-/// label) instead of WhatsNewFeatureRow's plain layout. Purely presentational —
-/// callers wrap it in whatever tap/navigation control fits their step (Button,
-/// NavigationLink), so this component makes no assumption about interaction.
+/// One row of an `OnboardingGroupedList`: a neutral icon chip, a title and subtitle, and a
+/// caller-supplied trailing view (status, Add button, checkbox, chevron). The chip stays
+/// quiet so rows don't all read as primary actions (U14). Purely presentational: callers
+/// wrap it in whatever control fits (Button for a checkbox row, plain for an Add row).
 struct OnboardingChecklistRow<Trailing: View>: View {
     let icon: String
-    let iconColor: Color
     let title: String
     let subtitle: String
     let trailing: () -> Trailing
 
     init(
         icon: String,
-        iconColor: Color = .accentColor,
         title: String,
         subtitle: String,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.icon = icon
-        self.iconColor = iconColor
         self.title = title
         self.subtitle = subtitle
         self.trailing = trailing
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(iconColor)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.07))
+                )
+                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.subheadline.weight(.medium))
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 8)
 
             trailing()
         }
-        .padding(11)
-        .onboardingCardStyle()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
+    }
+}
+
+/// A row's checkbox, drawn from the row's checked state.
+struct OnboardingCheckmark: View {
+    let isChecked: Bool
+
+    var body: some View {
+        Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+            .font(.system(size: 15))
+            .foregroundStyle(isChecked ? Color.accentColor : Color.secondary)
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityHidden(true)
     }
 }
 

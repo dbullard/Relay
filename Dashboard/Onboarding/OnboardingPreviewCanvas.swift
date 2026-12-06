@@ -1,69 +1,114 @@
 import SwiftUI
 
-/// Shared scaled preview canvas for the Starter Tiles and Review steps: a subtle
-/// dot-grid background (signaling "this is a canvas you're arranging") behind ghost
-/// tile outlines, framed as a bordered card per the wizard's shared card style.
-/// Replaces the flat Color.black.opacity(0.2) rectangle previously duplicated
-/// identically in both step views.
+/// The Build step's preview: the canvas at its real aspect ratio with a ghost tile for each
+/// pick, placed where Create will put it. Tiles are drawn at preview scale but their labels
+/// at a fixed readable size, so the preview names what's on it (W1). Shows an empty state
+/// when nothing is picked and a warning when the picks don't fit the canvas.
 struct OnboardingPreviewCanvas: View {
-    let candidates: [OnboardingTileCandidate]
-    let canvasSize: CGSize
+    let plan: OnboardingBuildPlan
 
-    private var includedCandidates: [OnboardingTileCandidate] {
-        candidates.filter(\.isIncluded)
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var previewFrames: [UUID: CGRect] {
-        OnboardingReviewLayout.layout(candidateIDs: includedCandidates.map(\.id), canvasSize: canvasSize)
+    private var canvasSize: CGSize {
+        plan.canvasSize.width > 0 && plan.canvasSize.height > 0 ? plan.canvasSize : CGSize(width: 16, height: 9)
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let scale = min(proxy.size.width / canvasSize.width, proxy.size.height / canvasSize.height)
-            ZStack {
-                gridBackground
-                OnboardingGhostPreviewLayer(
-                    frames: previewFrames,
-                    titlesByID: Dictionary(uniqueKeysWithValues: includedCandidates.map { ($0.id, $0.title) })
-                )
+        let included = plan.includedCandidates
+        let frames = plan.frames
+        Color.clear
+            .aspectRatio(canvasSize.width / canvasSize.height, contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: 230)
+            .overlay {
+                GeometryReader { proxy in
+                    let scale = min(proxy.size.width / canvasSize.width, proxy.size.height / canvasSize.height)
+                    ZStack(alignment: .topLeading) {
+                        ForEach(included, id: \.key) { candidate in
+                            if let rect = frames[candidate.id] {
+                                ghost(candidate)
+                                    .frame(
+                                        width: max(rect.width * scale - 4, 8),
+                                        height: max(rect.height * scale - 4, 8)
+                                    )
+                                    .offset(x: rect.minX * scale + 2, y: rect.minY * scale + 2)
+                                    .transition(.opacity)
+                            }
+                        }
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                }
+                .padding(4)
             }
-            .frame(width: canvasSize.width, height: canvasSize.height)
-            .scaleEffect(scale)
-            .frame(width: proxy.size.width, height: proxy.size.height)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onboardingCardStyle()
-        .padding(20)
+            .overlay { message(included: included) }
+            .background(grid)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .onboardingCardStyle(cornerRadius: 10)
+            .frame(maxWidth: .infinity)
+            .animation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0), value: included.map(\.key))
+            .animation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0), value: plan.canvasSize)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilitySummary(included: included))
     }
 
-    private var gridBackground: some View {
+    private func ghost(_ candidate: OnboardingTileCandidate) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return VStack(spacing: 3) {
+            Image(systemName: candidate.systemImage)
+                .font(.system(size: 12, weight: .medium))
+            Text(candidate.title)
+                .font(.caption2.weight(.medium))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(Color.accentColor)
+        .padding(4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(shape.fill(Color.accentColor.opacity(0.14)))
+        .overlay(shape.strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func message(included: [OnboardingTileCandidate]) -> some View {
+        if included.isEmpty {
+            Text("Pick tiles to see them here.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        } else if !plan.fits {
+            Label("Too many tiles for this canvas. Pick fewer, or a larger size.", systemImage: "exclamationmark.triangle.fill")
+                .font(.callout)
+                .foregroundStyle(.orange)
+                .multilineTextAlignment(.center)
+                .padding(10)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(12)
+        }
+    }
+
+    private var grid: some View {
         Canvas { context, size in
-            let spacing: CGFloat = 40
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color.primary.opacity(0.03)))
-            var x: CGFloat = 0
-            while x <= size.width {
-                context.stroke(
-                    Path { path in
-                        path.move(to: CGPoint(x: x, y: 0))
-                        path.addLine(to: CGPoint(x: x, y: size.height))
-                    },
-                    with: .color(Color.primary.opacity(0.06)),
-                    lineWidth: 1
-                )
+            let spacing: CGFloat = 14
+            var path = Path()
+            var x: CGFloat = spacing
+            while x < size.width {
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: size.height))
                 x += spacing
             }
-            var y: CGFloat = 0
-            while y <= size.height {
-                context.stroke(
-                    Path { path in
-                        path.move(to: CGPoint(x: 0, y: y))
-                        path.addLine(to: CGPoint(x: size.width, y: y))
-                    },
-                    with: .color(Color.primary.opacity(0.06)),
-                    lineWidth: 1
-                )
+            var y: CGFloat = spacing
+            while y < size.height {
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: size.width, y: y))
                 y += spacing
             }
+            context.stroke(path, with: .color(Color.primary.opacity(0.05)), lineWidth: 1)
         }
+    }
+
+    private func accessibilitySummary(included: [OnboardingTileCandidate]) -> String {
+        if included.isEmpty { return "Preview: no tiles picked" }
+        if !plan.fits { return "Preview: too many tiles for this canvas size" }
+        return "Preview: " + included.map(\.title).joined(separator: ", ")
     }
 }
