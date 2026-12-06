@@ -40,6 +40,29 @@ enum LiveModeChromeAutoHidePolicy {
     }
 }
 
+/// Sizes and gaps of the Live Mode bar, which runs on touch monitors and iPads.
+enum LiveModeChromeLayout {
+    /// Every control is at least this wide and tall: one finger (UI rule U2).
+    static let controlSize: CGFloat = 44
+    /// Gap between the tab controls and ⋯.
+    static let controlSpacing: CGFloat = 8
+    /// Wider clear gap between ⋯ and the Live pill, so a finger that lands a little off ⋯
+    /// can't exit Live Mode. SwiftUI matches touches by area, not by a single point.
+    static let moreToLiveGap: CGFloat = 20
+
+    /// Hit areas of ⋯ and the Live pill, laid out left to right from `originX`.
+    static func trailingHitRects(originX: CGFloat = 0, liveWidth: CGFloat) -> (more: CGRect, live: CGRect) {
+        let more = CGRect(x: originX, y: 0, width: controlSize, height: controlSize)
+        let live = CGRect(
+            x: more.maxX + moreToLiveGap,
+            y: 0,
+            width: max(liveWidth, controlSize),
+            height: controlSize
+        )
+        return (more, live)
+    }
+}
+
 // MARK: - Root Dashboard View
 
 struct DashboardRootView: View {
@@ -11166,10 +11189,12 @@ private struct DashboardLiveModeChromeView: View {
     let isGraphMode: Bool
     let onToggleGraphCanvas: () -> Void
 
+    @State private var isMorePopoverPresented = false
+
     private var iconScale: Image.Scale { .medium }
 
     /// Buttons are finger-sized everywhere: Live Mode runs on touch monitors and iPads (U2).
-    private let buttonSize: CGFloat = 44
+    private let buttonSize = LiveModeChromeLayout.controlSize
 
     private var barFont: Font {
         #if os(iOS)
@@ -11188,7 +11213,7 @@ private struct DashboardLiveModeChromeView: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: LiveModeChromeLayout.controlSpacing) {
             Button(action: interactionWrapped(onSelectPreviousTab)) {
                 Image(systemName: "chevron.left")
                     .imageScale(iconScale)
@@ -11250,49 +11275,103 @@ private struct DashboardLiveModeChromeView: View {
             .help(shortcutHelp("Next Tab", "⌘]"))
             .accessibilityLabel("Next Tab")
 
-            // Same items, names and icons as the edit toolbar's ⋯ menu, plus the view switch
-            // (rare during a live service, so it lives here rather than in the bar).
-            Menu {
-                Button(action: interactionWrapped(onToggleGraphCanvas)) {
-                    Label(
-                        isGraphMode ? "Switch to Canvas View" : "Switch to Automation View",
-                        systemImage: isGraphMode ? "square.grid.2x2" : "point.3.connected.trianglepath.dotted"
-                    )
-                }
-                Divider()
-                Button(action: interactionWrapped(onShowTabSettings)) {
-                    Label("Tab Settings…", systemImage: "slider.horizontal.below.rectangle")
-                }
-                Button(action: interactionWrapped(onShowRosters)) {
-                    Label("Rosters…", systemImage: DashboardSystemImage.name("list.dash.badge.ellipsis"))
-                }
-                Button(action: interactionWrapped(onShowSettings)) {
-                    Label("Settings…", systemImage: "gearshape")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .imageScale(iconScale)
-                    .frame(width: buttonSize, height: buttonSize)
-                    .liveModeToolbarIconChrome()
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .buttonStyle(.plain)
-            .accessibilityLabel("More")
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in onInteractionBegan() }
-                    .onEnded { _ in onInteractionEnded() }
-            )
+            moreButton
+                // Clear space (not hit area) so a finger that lands a little off ⋯ can't
+                // exit Live Mode.
+                .padding(.trailing, LiveModeChromeLayout.moreToLiveGap - LiveModeChromeLayout.controlSpacing)
 
             // The same Live pill that entered Live Mode, now lit: it shows you're on air
             // and pressing it exits.
-            LiveModePill(isLive: true, height: buttonSize, font: barFont, action: interactionWrapped(onToggleLiveMode))
+            LiveModePill(
+                isLive: true,
+                height: buttonSize,
+                minWidth: buttonSize,
+                font: barFont,
+                action: interactionWrapped(onToggleLiveMode)
+            )
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .liveModePillSurface()
         .frame(maxWidth: 520)
+    }
+
+    /// ⋯ with the occasional tasks. A Button + popover, not a Menu: on a touch screen the
+    /// Menu (with the drag gesture it needed to keep the bar up) often didn't open, and a
+    /// tap on it could land on the Live pill beside it and exit Live Mode. Both edit
+    /// toolbars moved off Menu for the same reason.
+    private var moreButton: some View {
+        Button {
+            isMorePopoverPresented.toggle()
+        } label: {
+            Image(systemName: "ellipsis")
+                .imageScale(iconScale)
+                .frame(width: buttonSize, height: buttonSize)
+                .liveModeToolbarIconChrome()
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("More")
+        .help("Tab Settings, Rosters, Settings and the view switch")
+        .popover(isPresented: $isMorePopoverPresented, arrowEdge: .top) {
+            morePopoverContent
+        }
+        // Keeps the bar from auto-hiding while the popover is open.
+        .onChange(of: isMorePopoverPresented) { _, isPresented in
+            if isPresented {
+                onInteractionBegan()
+            } else {
+                onInteractionEnded()
+            }
+        }
+    }
+
+    /// Same items, names and icons as the edit toolbar's ⋯ menu, plus the view switch
+    /// (rare during a live service, so it lives here rather than in the bar).
+    private var morePopoverContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ToolbarPopoverMenuRow(
+                title: isGraphMode ? "Switch to Canvas View" : "Switch to Automation View",
+                systemImage: isGraphMode ? "square.grid.2x2" : "point.3.connected.trianglepath.dotted",
+                minHeight: buttonSize
+            ) {
+                runFromMorePopover(onToggleGraphCanvas)
+            }
+            Divider()
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
+            ToolbarPopoverMenuRow(
+                title: "Tab Settings…",
+                systemImage: "slider.horizontal.below.rectangle",
+                minHeight: buttonSize
+            ) {
+                runFromMorePopover(onShowTabSettings)
+            }
+            ToolbarPopoverMenuRow(
+                title: "Rosters…",
+                systemImage: DashboardSystemImage.name("list.dash.badge.ellipsis"),
+                minHeight: buttonSize
+            ) {
+                runFromMorePopover(onShowRosters)
+            }
+            ToolbarPopoverMenuRow(
+                title: "Settings…",
+                systemImage: "gearshape",
+                minHeight: buttonSize
+            ) {
+                runFromMorePopover(onShowSettings)
+            }
+        }
+        .padding(6)
+        .frame(minWidth: 240)
+    }
+
+    /// Closes the popover first; the actions open sheets, which can't present while it's up.
+    private func runFromMorePopover(_ action: @escaping () -> Void) {
+        isMorePopoverPresented = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            interactionWrapped(action)()
+        }
     }
 
     private func interactionWrapped(_ action: @escaping () -> Void) -> () -> Void {
