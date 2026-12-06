@@ -752,3 +752,25 @@ extension RosterTeamAssignmentsModulePlugin: DashboardModulePlugin {
         AnyView(EmptyView())
     }
 }
+
+// MARK: - Tolerant decoding
+//
+// Missing keys take the property's default, so adding a field doesn't make modules saved by
+// an older Relay fail to load. Optional fields decode exactly as the synthesized decoder did;
+// encoding stays synthesized.
+
+extension RosterTeamAssignmentsConfig {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        selectedRosterID = try container.decodeIfPresent(UUID.self, forKey: .selectedRosterID)
+        nameColumnID = try container.decodeIfPresent(UUID.self, forKey: .nameColumnID)
+        positionColumnID = try container.decodeIfPresent(UUID.self, forKey: .positionColumnID)
+        teamColumnID = try container.decodeIfPresent(UUID.self, forKey: .teamColumnID)
+        notesColumnID = try container.decodeIfPresent(UUID.self, forKey: .notesColumnID)
+        sortMode = try container.decodeIfPresent(RosterTeamAssignmentSortMode.self, forKey: .sortMode) ?? sortMode
+        groupByTeam = try container.decodeIfPresent(Bool.self, forKey: .groupByTeam) ?? groupByTeam
+        showHeader = try container.decodeIfPresent(Bool.self, forKey: .showHeader) ?? showHeader
+        extras = try container.decodeIfPresent(RosterTeamAssignmentsExtras.self, forKey: .extras) ?? extras
+    }
+}

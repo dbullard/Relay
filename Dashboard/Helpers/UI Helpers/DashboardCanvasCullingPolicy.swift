@@ -64,7 +64,8 @@ enum DashboardCanvasCullingPolicy {
              .document,
              .separator,
              .time,
-             .button:
+             .button,
+             .unsupported:          // static placeholder for a module this build can't read
             return false
         }
     }

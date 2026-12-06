@@ -82,6 +82,8 @@ struct DashboardTileEditView: View {
             return 120
         case .spectrograph:
             return 120
+        case .unsupported:
+            return 72
         }
     }
 
@@ -2028,6 +2030,11 @@ extension DashboardTileEditView {
         case .liveTranscription: AnyView(moduleSettings_liveTranscription(module: module))
         case .rta: AnyView(moduleSettings_rta(module: module))
         case .spectrograph: AnyView(moduleSettings_spectrograph(module: module))
+        case .unsupported:
+            AnyView(UnavailableModuleView(
+                title: moduleLabel(for: module),
+                message: module.kind.unavailableInCurrentBuildMessage
+            ))
         }
     }
 
@@ -2422,6 +2429,7 @@ extension DashboardTileEditView {
         case .button: return "button"
         case .rta: return "rta"
         case .spectrograph: return "spectrograph"
+        case .unsupported: return "unsupported"
         }
     }
 
@@ -2609,6 +2617,8 @@ extension DashboardTileEditView {
             return "RTA"
         case .spectrograph:
             return "Spectrograph"
+        case .unsupported:
+            return "Unsupported module"
         }
     }
     var tileAppearanceSection: some View {
