@@ -128,21 +128,51 @@ public struct ResolumeModuleConfig: Codable, Equatable, Identifiable {
     /// Fallback endpoint used when profileID is nil or cannot be resolved.
     public var endpoint: ResolumeEndpoint
 
-    public var pollIntervalSeconds: Double = 0.5
-    public var displayMode: ResolumeDisplayMode = .finalOutput
+    /// How often the tile re-reads the composition (clips, names, lengths). Positions in
+    /// between come over the WebSocket. Use `clampedPollIntervalSeconds`.
+    public var pollIntervalSeconds: Double = 1.5
 
-    /// Only used when displayMode == .customPath
+    /// Old view modes. Still decoded and saved so older files round-trip; nothing reads them.
+    public var displayMode: ResolumeDisplayMode = .finalOutput
     public var customPath: String = "/api/v1/composition"
+    public var showDebugJSONPreview: Bool = false
 
     public var showTitle: Bool = true
-    public var showDebugJSONPreview: Bool = false
     public var showThumbnails: Bool = true
     public var thumbnailSize: Double = 44
+
+    /// Nil when the saved data has no layer choice (older files), so an old `layerID` can
+    /// still be honoured. Read and write `layerSelection`.
+    var storedLayerSelection: ResolumeLayerSelection? = nil
+
+    /// Which layer the tile shows: one layer, or all layers with something playing.
+    var layerSelection: ResolumeLayerSelection {
+        get { storedLayerSelection ?? .all }
+        set { storedLayerSelection = newValue }
+    }
+
+    var clampedPollIntervalSeconds: Double {
+        guard pollIntervalSeconds.isFinite else { return 1.5 }
+        return min(max(pollIntervalSeconds, 1), 10)
+    }
+
+    /// The layer choice, falling back to an old saved `ResolumeModuleModel.layerID`.
+    func resolvedLayerSelection(legacyLayerID: Int?) -> ResolumeLayerSelection {
+        if let storedLayerSelection { return storedLayerSelection }
+        if let legacyLayerID { return .layer(index: legacyLayerID, name: nil) }
+        return .all
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, profileID, endpoint, pollIntervalSeconds, displayMode, customPath
+        case showTitle, showDebugJSONPreview, showThumbnails, thumbnailSize
+        case storedLayerSelection = "layerSelection"
+    }
 
     public init(
         profileID: UUID? = nil,
         endpoint: ResolumeEndpoint = .init(host: "127.0.0.1", port: 8080),
-        pollIntervalSeconds: Double = 0.5,
+        pollIntervalSeconds: Double = 1.5,
         displayMode: ResolumeDisplayMode = .finalOutput,
         customPath: String = "/api/v1/composition",
         showTitle: Bool = true,
@@ -159,6 +189,50 @@ public struct ResolumeModuleConfig: Codable, Equatable, Identifiable {
         self.showDebugJSONPreview = showDebugJSONPreview
         self.showThumbnails = showThumbnails
         self.thumbnailSize = thumbnailSize
+    }
+}
+
+/// Which layer a Resolume tile shows. Layers are numbered from 1, as in Resolume; the name is
+/// the one seen when the layer was chosen, so the settings can say when it has gone.
+enum ResolumeLayerSelection: Codable, Equatable, Hashable {
+    case all
+    case layer(index: Int, name: String?)
+}
+
+extension ResolumeModuleConfig {
+    /// Every field is optional so older saved tiles keep loading.
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        profileID = try c.decodeIfPresent(UUID.self, forKey: .profileID)
+        endpoint = try c.decodeIfPresent(ResolumeEndpoint.self, forKey: .endpoint) ?? endpoint
+        pollIntervalSeconds = try c.decodeIfPresent(Double.self, forKey: .pollIntervalSeconds) ?? pollIntervalSeconds
+        displayMode = try c.decodeIfPresent(ResolumeDisplayMode.self, forKey: .displayMode) ?? displayMode
+        customPath = try c.decodeIfPresent(String.self, forKey: .customPath) ?? customPath
+        showTitle = try c.decodeIfPresent(Bool.self, forKey: .showTitle) ?? showTitle
+        showDebugJSONPreview = try c.decodeIfPresent(Bool.self, forKey: .showDebugJSONPreview) ?? showDebugJSONPreview
+        showThumbnails = try c.decodeIfPresent(Bool.self, forKey: .showThumbnails) ?? showThumbnails
+        thumbnailSize = try c.decodeIfPresent(Double.self, forKey: .thumbnailSize) ?? thumbnailSize
+        storedLayerSelection = try c.decodeIfPresent(ResolumeLayerSelection.self, forKey: .storedLayerSelection)
+    }
+}
+
+extension ResolumeModuleModel {
+    private enum CodingKeys: String, CodingKey {
+        case profileID, displayMode, deckID, layerID, clipID
+    }
+
+    /// Every field is optional so older saved tiles keep loading.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            profileID: try c.decodeIfPresent(UUID.self, forKey: .profileID),
+            displayMode: try c.decodeIfPresent(ResolumeDisplayMode.self, forKey: .displayMode) ?? .finalOutput,
+            deckID: try c.decodeIfPresent(Int.self, forKey: .deckID),
+            layerID: try c.decodeIfPresent(Int.self, forKey: .layerID),
+            clipID: try c.decodeIfPresent(Int.self, forKey: .clipID)
+        )
     }
 }
 
