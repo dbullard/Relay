@@ -330,7 +330,6 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     private let resolveTimeoutSeconds: TimeInterval = 5
     private let x32M32Service = X32M32DiscoveryService()
     private var x32M32Cancellable: AnyCancellable?
-    private var x32M32ActivityCancellable: AnyCancellable?
     private let dLiveService = DLiveDiscoveryService()
     private var dLiveCancellable: AnyCancellable?
     private var dLiveSweepCancellable: AnyCancellable?
@@ -342,14 +341,15 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     private var yamahaSweepCancellable: AnyCancellable?
     private let wingService = WingDiscoveryService()
     private var wingCancellable: AnyCancellable?
-    private var wingActivityCancellable: AnyCancellable?
     private var resolvedServiceKeys: [String: Date] = [:]
     private let resolveCooldownSeconds: TimeInterval = 30
     private var scanIdleTimeoutWorkItem: DispatchWorkItem?
     /// Ends the scan once nothing new has turned up for this long. Shure units advertise
     /// about every 4 s, so all of them appear well inside it; repeat adverts from devices
-    /// already listed don't extend it. The Qu, dLive and Yamaha TCP sweeps don't extend it either:
-    /// if it runs out while one is still probing, the scan ends when that sweep finishes.
+    /// already listed don't extend it. Only a newly listed device restarts it: the X32 and
+    /// Wing probes and replies don't (Wing re-broadcasts every 3 s, which kept it from ever
+    /// running out). The Qu, dLive and Yamaha TCP sweeps don't extend it either: if it runs
+    /// out while one is still probing, the scan ends when that sweep finishes.
     private let scanIdleTimeoutSeconds: TimeInterval = 15
     private var idleTimeoutElapsedDuringSweep = false
     private var scanStartedAt: Date?
@@ -393,14 +393,6 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] devices in
                     self?.handleX32M32Devices(devices)
-                }
-        }
-        if x32M32ActivityCancellable == nil {
-            x32M32ActivityCancellable = x32M32Service.$didActivity
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] didActivity in
-                    guard didActivity else { return }
-                    self?.scheduleIdleTimeout()
                 }
         }
         if quCancellable == nil {
@@ -450,14 +442,6 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] devices in
                     self?.handleWingDevices(devices)
-                }
-        }
-        if wingActivityCancellable == nil {
-            wingActivityCancellable = wingService.$didActivity
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] didActivity in
-                    guard didActivity else { return }
-                    self?.scheduleIdleTimeout()
                 }
         }
         #if DEBUG
