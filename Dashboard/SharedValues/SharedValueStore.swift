@@ -43,11 +43,21 @@ actor FileSharedValueStorage: SharedValueStorage {
             .contains { environment[$0] != nil }
     }
 
+    /// Whether this process was launched to record Learn Relay clips.
+    static func isTutorialCaptureRun(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+        arguments.contains("-RelayTutorialCapture")
+    }
+
     static func defaultFileURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
         // Unit tests run inside a copy of Relay, which would otherwise load and rewrite the
         // real values file every dashboard on this Mac shares. Each test process gets its own.
         if isTestHost(environment: environment) {
             return testRunFolder.appendingPathComponent("SharedValues-\(getpid()).json")
+        }
+        // Learn Relay clip capture runs (Tools/TutorialCapture) play on a sample dashboard and
+        // must not touch the values this Mac's real dashboards share.
+        if isTutorialCaptureRun() {
+            return testRunFolder.appendingPathComponent("SharedValues-capture-\(getpid()).json")
         }
         guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil

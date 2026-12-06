@@ -1722,6 +1722,7 @@ extension DashboardTileEditView {
                         .fill(.ultraThinMaterial)
                         .liquidGlassIfAvailable()
                 }
+                .tutorialAnchor("inspector.sections")
 
                 // Content for the selected tab
                 ScrollView(.vertical) {

@@ -478,7 +478,7 @@ struct RelayCommands: Commands {
 
             Divider()
 
-            Button("Start Tutorial…") {
+            Button("Learn Relay…") {
                 NotificationCenter.default.post(name: .prodlinkStartTutorial, object: nil)
             }
 
