@@ -15,12 +15,31 @@ struct TimecodeModuleView: View {
     @Environment(\.tileTextFormatting) private var tileTextFormatting
     @Environment(\.tileCornerRadius) private var tileCornerRadius
 
-    // Local mirror of the shared TimecodeService so we avoid wrapper/dynamicMember issues.
-    @State private var timecodeString: String = "--:--:--:--"
-    @State private var isTimecodeLocked: Bool = false
-    @State private var frameRateLabel: String = "Unknown"
-    /// Last MTC frame time, captured when lock drops (not every frame).
-    @State private var lastFrameAt: Date? = nil
+    var body: some View {
+        // The readout observes the stream for this module's chosen MIDI source; changing
+        // the source in settings swaps the stream.
+        TimecodeReadout(
+            channel: TimecodeService.shared.channel(forStoredSourceID: config.timecodeMIDISourceID),
+            showHeader: config.showHeader,
+            tileTextFormatting: tileTextFormatting,
+            tileCornerRadius: tileCornerRadius
+        )
+        .id(config.timecodeMIDISourceID)
+    }
+}
+
+/// The digits, frame rate and lock state for one timecode stream.
+private struct TimecodeReadout: View {
+    @ObservedObject var channel: TimecodeChannel
+    let showHeader: Bool
+    let tileTextFormatting: TileTextFormatting?
+    let tileCornerRadius: CGFloat
+
+    private var timecodeString: String { channel.timecodeString }
+    private var isTimecodeLocked: Bool { channel.isLocked }
+    private var frameRateLabel: String { channel.frameRateLabel }
+    /// Last MTC frame time; only shown once lock drops, so it doesn't redraw per frame.
+    private var lastFrameAt: Date? { channel.isLocked ? nil : channel.lastFrameAt }
 
     // MARK: - Text Formatting Helpers
 
@@ -95,7 +114,7 @@ struct TimecodeModuleView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if config.showHeader {
+            if showHeader {
                 HStack {
                     Text(applyCapitalization("Timecode"))
                         .font(sectionHeaderFont)
@@ -136,46 +155,6 @@ struct TimecodeModuleView: View {
             badgeFont: captionFont
         )
         .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
-        .onReceive(TimecodeService.shared.$timecodeString) { value in
-            timecodeString = value
-        }
-        .onReceive(TimecodeService.shared.$isLocked) { value in
-            isTimecodeLocked = value
-            if !value { lastFrameAt = TimecodeService.shared.lastFrameAt }
-        }
-        .onReceive(TimecodeService.shared.$frameRateLabel) { value in
-            frameRateLabel = value
-        }
-    }
-}
-
-private struct MIDISourceOption: Identifiable, Hashable {
-    let id: Int
-    let name: String
-}
-
-private enum MIDIInputDiscovery {
-    static func currentSources() -> [MIDISourceOption] {
-        let count = MIDIGetNumberOfSources()
-        var result: [MIDISourceOption] = []
-        result.reserveCapacity(Int(count))
-
-        for i in 0..<count {
-            let endpoint = MIDIGetSource(i)
-            guard endpoint != 0 else { continue }
-
-            var uniqueID: Int32 = 0
-            MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID)
-
-            var nameRef: Unmanaged<CFString>?
-            MIDIObjectGetStringProperty(endpoint, kMIDIPropertyName, &nameRef)
-            let name = (nameRef?.takeRetainedValue() as String?) ?? "MIDI Source \(i)"
-
-            result.append(MIDISourceOption(id: Int(uniqueID), name: name))
-        }
-
-        // Sort alphabetically for UX.
-        return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 }
 
@@ -183,7 +162,14 @@ private struct TimecodeSettingsView: View {
     @Binding var config: TimecodeModuleConfig
     let onPersist: () -> Void
 
-    @State private var sources: [MIDISourceOption] = MIDIInputDiscovery.currentSources()
+    @ObservedObject private var service = TimecodeService.shared
+
+    /// The stored source when it isn't plugged in right now, so the picker still names it.
+    private var missingStoredSourceID: Int? {
+        let stored = config.timecodeMIDISourceID
+        guard stored != -1 else { return nil }
+        return service.sources.contains { Int($0.id) == stored } ? nil : stored
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -195,41 +181,25 @@ private struct TimecodeSettingsView: View {
                 get: { config.timecodeMIDISourceID },
                 set: { newValue in
                     config.timecodeMIDISourceID = newValue
-
-                    let id32: Int32? = (newValue == -1) ? nil : Int32(newValue)
-                    TimecodeService.shared.preferredMIDISourceChanged(uniqueID: id32)
-
                     onPersist()
                 }
             )) {
-                Text("Automatic").tag(-1)
-                ForEach(sources) { src in
-                    Text(src.name).tag(src.id)
+                Text("Automatic (all sources)").tag(-1)
+                ForEach(service.sources) { src in
+                    Text(src.name).tag(Int(src.id))
+                }
+                if let missing = missingStoredSourceID {
+                    Text("Saved source (not connected)").tag(missing)
                 }
             }
 
             Button("Refresh MIDI devices") {
-                sources = MIDIInputDiscovery.currentSources()
+                service.refreshSources()
             }
             .dashboardLinkButtonStyle()
         }
         .padding(.top, 6)
     }
-}
-
-extension TimecodeService {
-    /// Hook called by the Timecode module settings UI when the preferred MIDI source changes.
-    /// Implement the actual switching logic inside `TimecodeService` (or observe the posted notification).
-    func preferredMIDISourceChanged(uniqueID: Int32?) {
-        NotificationCenter.default.post(
-            name: .timecodeModulePreferredMIDISourceChanged,
-            object: uniqueID
-        )
-    }
-}
-
-extension Notification.Name {
-    static let timecodeModulePreferredMIDISourceChanged = Notification.Name("timecode_module_preferred_midi_source_changed")
 }
 
 enum TimecodeModulePlugin: DashboardModulePlugin {
