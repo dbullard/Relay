@@ -7,9 +7,9 @@ import UIKit
 /// same add logic (`ExternalDeviceScanAdding`) as Settings › External Devices, so a device
 /// added here is saved exactly as one added there.
 ///
-/// States: scanning (results appear as they're found), found, nothing found, Local
-/// Network denied, and scan error. Devices the scan can't find are added by IP with the
-/// External Devices editor.
+/// States: scanning (placeholder rows until the first result, then results as they're
+/// found, grouped by kind), found, nothing found, Local Network denied, and scan error.
+/// Devices the scan can't find are added by IP with the External Devices editor.
 struct OnboardingDevicesStepView: View {
     @StateObject private var discoveryService = ExternalDeviceDiscoveryService()
     @ObservedObject private var store = ExternalDevicesStore.shared
@@ -58,6 +58,7 @@ struct OnboardingDevicesStepView: View {
                 }
                 if results.isEmpty {
                     if discoveryService.isScanning {
+                        OnboardingSkeletonList()
                         Spacer(minLength: 0)
                     } else {
                         emptyState
@@ -92,8 +93,9 @@ struct OnboardingDevicesStepView: View {
             if discoveryService.isScanning {
                 ProgressView()
                     .controlSize(.small)
-                Text("Scanning this network…")
+                Text(results.isEmpty ? "Scanning this network…" : "Scanning… found \(results.count) so far")
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
             } else if !results.isEmpty {
                 Text(results.count == 1 ? "Found 1 device" : "Found \(results.count) devices")
                     .foregroundStyle(.secondary)
@@ -114,13 +116,38 @@ struct OnboardingDevicesStepView: View {
 
     // MARK: Results
 
+    /// Results split into the groups people think in: consoles and wireless.
+    private var groups: [(title: String, results: [ExternalDeviceDiscoveryResult])] {
+        let consoles = results.filter { !OnboardingTint.isWireless($0.kind) }
+        let wireless = results.filter { OnboardingTint.isWireless($0.kind) }
+        return [("Consoles", consoles), ("Wireless", wireless)].filter { !$0.results.isEmpty }
+    }
+
     private var resultsList: some View {
         ScrollView {
-            OnboardingGroupedList {
-                ForEach(results, id: \.id) { result in
-                    resultRow(result)
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(Array(groups.enumerated()), id: \.element.title) { groupIndex, group in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            OnboardingSectionLabel(group.title)
+                            Text("\(group.results.count)")
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                        }
+                        OnboardingGroupedList {
+                            ForEach(group.results, id: \.id) { result in
+                                resultRow(result)
+                            }
+                        }
+                    }
+                    .onboardingStaggerIn(groupIndex)
                 }
             }
+            .padding(.bottom, 4)
         }
         .scrollBounceBehavior(.basedOnSize)
     }
@@ -131,14 +158,12 @@ struct OnboardingDevicesStepView: View {
         return OnboardingChecklistRow(
             icon: result.kind.systemImage,
             title: name,
-            subtitle: subtitle(for: result, match: match)
+            subtitle: subtitle(for: result, match: match),
+            tint: OnboardingTint.device(result.kind)
         ) {
             switch match {
             case .alreadyAdded:
-                Label("Added", systemImage: "checkmark.circle.fill")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.green)
-                    .labelStyle(.titleAndIcon)
+                OnboardingStatusPill(text: "Added", isDone: true)
                     .transition(.opacity)
             case .moved:
                 Button("Update IP") { add(result) }

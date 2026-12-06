@@ -12,7 +12,7 @@ import AuthenticationServices
 
 /// Planning Center OAuth settings (see docs/INTEGRATIONS.md). Community builds ship with no
 /// client ID; register your own Planning Center app and enter its client ID in
-/// Settings > Integrations (or set `PCO_OAUTH_CLIENT_ID` in `Config/Local.xcconfig`).
+/// Settings > Planning Center (or set `PCO_OAUTH_CLIENT_ID` in `Config/Local.xcconfig`).
 public enum PCOOAuthConfiguration {
     /// Redirect URI to register on your Planning Center app. Its scheme is declared in Info.plist.
     public static let redirectURI = "app.relay.pco://oauth/callback"
@@ -36,7 +36,7 @@ public final class OAuthService: NSObject {
         public var errorDescription: String? {
             switch self {
             case .notConfigured:
-                return "Planning Center sign-in is not configured. Enter your Planning Center client ID in Settings > Integrations (see docs/INTEGRATIONS.md)."
+                return "Planning Center sign-in needs your own Planning Center app. Add its client ID under App Registration in Settings > Planning Center."
             case .missingCode:
                 return "Planning Center did not return an authorization code."
             case .cancelled:

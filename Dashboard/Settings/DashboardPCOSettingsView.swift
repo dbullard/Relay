@@ -14,10 +14,15 @@ struct DashboardPCOSettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    /// Settings shows the app-registration fields under the sign-in controls;
-    /// onboarding leaves them out.
+    /// Settings always shows the app-registration fields under the sign-in controls.
+    /// Elsewhere (the setup wizard) they appear only when no client ID is set yet, so
+    /// sign-in is never a dead end that points somewhere the person can't reach.
     var showsCredentials = false
 
+    /// Whether a client ID is saved. Refreshed when the registration fields save.
+    @State private var hasClientID = PCOOAuthConfiguration.isConfigured
+    /// Captured when the page opens, so the fields stay put after an ID is saved.
+    @State private var needsRegistration = !PCOOAuthConfiguration.isConfigured
     @State private var isBusy = false
     @State private var errorMessage: String?
     @State private var isShowingHelp: Bool = false
@@ -102,8 +107,14 @@ struct DashboardPCOSettingsView: View {
                                 Label("Connect to Planning Center…", systemImage: "link.badge.plus")
                             }
                         }
-                        .disabled(isBusy)
-                        .padding(.bottom, 8)
+                        .disabled(isBusy || !hasClientID)
+                        .padding(.bottom, hasClientID ? 8 : 0)
+                        if !hasClientID {
+                            Text("Relay uses your own Planning Center app to sign in. Add its client ID under App Registration below, then connect.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
 #if os(iOS)
                         Text("Tip: the primary action is also available in the bottom bar.")
                             .font(.caption)
@@ -125,8 +136,11 @@ struct DashboardPCOSettingsView: View {
 
 
 
-                    if showsCredentials {
-                        ServiceCredentialsSection(service: .planningCenter)
+                    if showsRegistration {
+                        ServiceCredentialsSection(service: .planningCenter) {
+                            hasClientID = PCOOAuthConfiguration.isConfigured
+                            if hasClientID { errorMessage = nil }
+                        }
                     }
                 }
                 .padding(.bottom, 72)
@@ -159,7 +173,7 @@ struct DashboardPCOSettingsView: View {
                             Label("Connect…", systemImage: "link.badge.plus")
                         }
                     }
-                    .disabled(isBusy)
+                    .disabled(isBusy || !hasClientID)
                     .buttonStyle(.borderedProminent)
                 }
             }
@@ -176,12 +190,14 @@ struct DashboardPCOSettingsView: View {
             maxWidth: 640,
             minHeight: 220,
             idealHeight: 260,
-            maxHeight: showsCredentials ? .infinity : 320
+            maxHeight: showsRegistration ? .infinity : 320
         )
 #else
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 #endif
     }
+
+    private var showsRegistration: Bool { showsCredentials || needsRegistration }
 
     // MARK: - Actions
 

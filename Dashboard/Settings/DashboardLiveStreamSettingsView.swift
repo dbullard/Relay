@@ -4,10 +4,15 @@ struct DashboardLiveStreamSettingsView: View {
     @AppStorage("dashboard_youtube_connected") private var isConnected: Bool = false
     @AppStorage("dashboard_youtube_account_name") private var accountName: String = ""
 
-    /// Settings shows the app-registration fields under the sign-in controls;
-    /// onboarding leaves them out.
+    /// Settings always shows the app-registration fields under the sign-in controls.
+    /// Elsewhere (the setup wizard) they appear only when no client ID is set yet, so
+    /// sign-in is never a dead end that points somewhere the person can't reach.
     var showsCredentials = false
 
+    /// Captured when the page opens, so the fields stay put after an ID is saved.
+    @State private var needsRegistration = !YouTubeOAuthConfiguration.hasClientID
+    /// Bumped when the registration fields save, so the configuration check re-runs.
+    @State private var credentialsRevision = 0
     @State private var isBusy = false
     @State private var errorMessage: String?
     @State private var isShowingHelp = false
@@ -54,10 +59,17 @@ struct DashboardLiveStreamSettingsView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if let configurationError {
-                        Text(configurationError)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if showsRegistration, !YouTubeOAuthConfiguration.hasClientID {
+                            Text("Relay uses your own Google OAuth client to sign in to YouTube. Add its client ID under App Registration below, then connect.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(configurationError)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     } else {
                         HStack(spacing: 10) {
                             Circle()
@@ -113,8 +125,10 @@ struct DashboardLiveStreamSettingsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    if showsCredentials {
-                        ServiceCredentialsSection(service: .youTube)
+                    if showsRegistration {
+                        ServiceCredentialsSection(service: .youTube) {
+                            credentialsRevision += 1
+                        }
                     }
                 }
                 .padding(.bottom, 72)
@@ -164,7 +178,7 @@ struct DashboardLiveStreamSettingsView: View {
             maxWidth: 640,
             minHeight: 220,
             idealHeight: 280,
-            maxHeight: showsCredentials ? .infinity : 360
+            maxHeight: showsRegistration ? .infinity : 360
         )
 #else
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -178,7 +192,10 @@ struct DashboardLiveStreamSettingsView: View {
         tokenStore.loadTokens() != nil
     }
 
+    private var showsRegistration: Bool { showsCredentials || needsRegistration }
+
     private var configurationError: String? {
+        _ = credentialsRevision // re-evaluate after the registration fields save
         do {
             _ = try YouTubeOAuthConfiguration.load()
             return nil

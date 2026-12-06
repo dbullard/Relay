@@ -88,6 +88,25 @@ final class OnboardingWizardControllerTests: XCTestCase {
         XCTAssertEqual(controller.dashboardName, "Sunday")
     }
 
+    /// The step rail opens any step, and the slide direction follows the jump.
+    func test_goTo_jumpsEitherWay_andSetsDirection() {
+        let controller = OnboardingWizardController()
+        controller.start()
+
+        controller.go(to: .build)
+        XCTAssertEqual(controller.step, .build)
+        XCTAssertTrue(controller.isMovingForward)
+        XCTAssertTrue(controller.isLastStep)
+
+        controller.go(to: .services)
+        XCTAssertEqual(controller.step, .services)
+        XCTAssertFalse(controller.isMovingForward)
+
+        controller.go(to: .services)
+        XCTAssertEqual(controller.step, .services)
+        XCTAssertFalse(controller.isMovingForward, "Selecting the current step changes nothing")
+    }
+
     func test_stop_dismisses() {
         let controller = OnboardingWizardController()
         controller.start()

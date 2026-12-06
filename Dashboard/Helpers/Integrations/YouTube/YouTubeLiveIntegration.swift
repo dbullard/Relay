@@ -137,8 +137,8 @@ enum YouTubeConfigurationError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .missingClientID(let key):
-            return "YouTube OAuth is not configured. Enter your Google OAuth client ID in Settings > Integrations (or set \(key) in Config/Local.xcconfig)."
+        case .missingClientID:
+            return "YouTube sign-in needs your own Google OAuth client. Add its client ID under App Registration in Settings > Live Stream."
         case .invalidRedirectURI(let uri):
             return "The YouTube OAuth redirect URI is invalid: \(uri)"
         }
@@ -192,6 +192,19 @@ struct YouTubeOAuthConfiguration {
 
     var callbackScheme: String {
         URL(string: redirectURI)?.scheme ?? ""
+    }
+
+    /// Whether a client ID is set, without reading the Keychain (unlike `load()`).
+    static var hasClientID: Bool {
+        #if os(iOS)
+        let clientIDKey = "YOUTUBE_OAUTH_CLIENT_ID_IOS"
+        #else
+        let clientIDKey = "YOUTUBE_OAUTH_CLIENT_ID_MACOS"
+        #endif
+        return !ServiceCredentials.resolved(
+            defaultsKey: ServiceCredentials.Key.youTubeClientID,
+            plistKeys: [clientIDKey, "YOUTUBE_OAUTH_CLIENT_ID"]
+        ).isEmpty
     }
 
     static func load() throws -> YouTubeOAuthConfiguration {

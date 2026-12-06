@@ -50,8 +50,10 @@ struct OnboardingPreviewCanvas: View {
             .accessibilityLabel(accessibilitySummary(included: included))
     }
 
+    /// Each tile in its kind's colour, matching its card in the list.
     private func ghost(_ candidate: OnboardingTileCandidate) -> some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let tint = OnboardingTint.tile(candidate)
         return VStack(spacing: 3) {
             Image(systemName: candidate.systemImage)
                 .font(.system(size: 12, weight: .medium))
@@ -61,19 +63,24 @@ struct OnboardingPreviewCanvas: View {
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(Color.accentColor)
+        .foregroundStyle(tint)
         .padding(4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(shape.fill(Color.accentColor.opacity(0.14)))
-        .overlay(shape.strokeBorder(Color.accentColor.opacity(0.5), lineWidth: 1))
+        .background(shape.fill(tint.opacity(0.16)))
+        .overlay(shape.strokeBorder(tint.opacity(0.5), lineWidth: 1))
     }
 
     @ViewBuilder
     private func message(included: [OnboardingTileCandidate]) -> some View {
         if included.isEmpty {
-            Text("Pick tiles to see them here.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            VStack(spacing: 6) {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                Text("Pick tiles to see them here.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         } else if !plan.fits {
             Label("Too many tiles for this canvas. Pick fewer, or a larger size.", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout)
