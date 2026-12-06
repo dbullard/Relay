@@ -319,3 +319,20 @@ private struct SeparatorModuleTileHostView: View {
         SeparatorModuleView(model: model, moduleLayout: moduleLayout)
     }
 }
+
+// MARK: - Tolerant decoding
+//
+// Missing keys take the property's default, so adding a field doesn't make modules saved by
+// an older Relay fail to load. Optional fields decode exactly as the synthesized decoder did;
+// encoding stays synthesized.
+
+extension SeparatorModuleModel {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        thickness = try container.decodeIfPresent(Double.self, forKey: .thickness) ?? thickness
+        style = try container.decodeIfPresent(LineStyle.self, forKey: .style) ?? style
+        color = try container.decodeIfPresent(CodableColor.self, forKey: .color)
+    }
+}

@@ -265,6 +265,9 @@ enum ModuleGraphNodeCatalog {
         // No automation surface yet.
         case .dawTransport, .proPresenter, .rta, .spectrograph:
             return nil
+        // Unreadable here: kept for saving, nothing to automate.
+        case .unsupported:
+            return nil
         // Each Button module gets its own trigger node (`reconcileButtonTriggerNodes`).
         case .button:
             return nil

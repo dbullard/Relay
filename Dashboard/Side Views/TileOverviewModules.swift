@@ -61,6 +61,7 @@ enum TileOverviewModules {
         case .button: return "Button"
         case .rta: return "RTA"
         case .spectrograph: return "Spectrograph"
+        case .unsupported: return "Unsupported module"
         }
     }
 
@@ -91,6 +92,7 @@ enum TileOverviewModules {
         case .button: return "button.programmable"
         case .rta: return "waveform.badge.magnifyingglass"
         case .spectrograph: return "waveform"
+        case .unsupported: return "questionmark.square.dashed"
         }
     }
 

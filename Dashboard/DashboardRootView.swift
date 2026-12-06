@@ -6637,6 +6637,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                         case .button: moduleTypesSet.insert("button")
                         case .rta: moduleTypesSet.insert("rta")
                         case .spectrograph: moduleTypesSet.insert("spectrograph")
+                        case .unsupported: moduleTypesSet.insert("unsupported")
                         }
                     }
                 } else {
@@ -7066,6 +7067,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                         case .button: moduleTypesSet.insert("button")
                         case .rta: moduleTypesSet.insert("rta")
                         case .spectrograph: moduleTypesSet.insert("spectrograph")
+                        case .unsupported: moduleTypesSet.insert("unsupported")
                         }
                     }
                 } else {
@@ -7936,6 +7938,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                         return "RTA"
                     case .spectrograph:
                         return "Spectrograph"
+                    case .unsupported:
+                        return "Unsupported module"
                     }
                 }
                 return parts.joined(separator: ", ")

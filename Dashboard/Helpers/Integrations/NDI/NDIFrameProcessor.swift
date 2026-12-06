@@ -32,6 +32,8 @@ actor NDIFrameProcessor {
         case .connected(let info):
             snapshot.connectionInfo = info
             snapshot.state = .connected
+            // A successful connection ends the run of failures.
+            snapshot.retryCount = 0
             snapshot.revision &+= 1
 
         case .frame(let frame):
@@ -53,6 +55,7 @@ actor NDIFrameProcessor {
             snapshot.receivedFrameCount += 1
             snapshot.latestFrameNumber = frame.frameNumber
             snapshot.state = .connected
+            snapshot.retryCount = 0
             snapshot.revision &+= 1
 
         case .disconnected(let reason):

@@ -434,12 +434,13 @@ private let midiGlobalReadProc: MIDIReadProc = { pktList, readProcRefCon, srcCon
     manager.handlePacketList(pktList, sourceID: sourceID)
 }
 
-struct MIDITimecodeUpdate {
+nonisolated struct MIDITimecodeUpdate: Equatable {
     var formatted: String
     var frameRateLabel: String?
 }
 
-final class MIDITimecodeParser {
+/// Not thread-safe: callers feed one parser from one thread at a time.
+nonisolated final class MIDITimecodeParser {
     private var lastFrame: Int = 0
     private var lastSecond: Int = 0
     private var lastMinute: Int = 0
@@ -447,22 +448,15 @@ final class MIDITimecodeParser {
 
     var onUpdate: ((MIDITimecodeUpdate) -> Void)?
 
-    func handlePacketList(_ pktList: UnsafePointer<MIDIPacketList>) {
-        MIDIPacketListParser.forEachPacket(in: pktList) { packet in
-            let length = Int(packet.pointee.length)
-            if length > 0 {
-                let bytes = MIDIPacketListParser.extractBytes(packet: packet.pointee)
-                var index = 0
-                while index < bytes.count {
-                    let status = bytes[index]
-                    if status == 0xF1, index + 1 < bytes.count {
-                        let dataByte = bytes[index + 1]
-                        handleQuarterFrame(dataByte)
-                        index += 2
-                    } else {
-                        index += 1
-                    }
-                }
+    /// Reads MTC quarter frames (0xF1 nn) out of one packet's bytes.
+    func handle(bytes: [UInt8]) {
+        var index = 0
+        while index < bytes.count {
+            if bytes[index] == 0xF1, index + 1 < bytes.count {
+                handleQuarterFrame(bytes[index + 1])
+                index += 2
+            } else {
+                index += 1
             }
         }
     }
@@ -515,7 +509,7 @@ final class MIDITimecodeParser {
     }
 }
 
-enum MIDIPacketListParser {
+nonisolated enum MIDIPacketListParser {
     static func forEachPacket(in packetList: UnsafePointer<MIDIPacketList>, _ body: (UnsafeMutablePointer<MIDIPacket>) -> Void) {
         let packetCount = Int(packetList.pointee.numPackets)
         guard packetCount > 0 else { return }

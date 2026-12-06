@@ -113,6 +113,8 @@ enum DashboardTileModuleMetadata {
             return "RTA"
         case .spectrograph:
             return "Spectrograph"
+        case .unsupported:
+            return "Unsupported module"
         }
     }
 }

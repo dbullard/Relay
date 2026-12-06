@@ -1077,3 +1077,26 @@ enum DocumentModulePlugin: DashboardModulePlugin {
         AnyView(EmptyView())
     }
 }
+
+// MARK: - Tolerant decoding
+//
+// Missing keys take the property's default, so adding a field doesn't make modules saved by
+// an older Relay fail to load. Optional fields decode exactly as the synthesized decoder did;
+// encoding stays synthesized.
+
+extension DocumentModuleModel {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
+        fileBookmarkData = try container.decodeIfPresent(Data.self, forKey: .fileBookmarkData)
+        cachedFilePath = try container.decodeIfPresent(String.self, forKey: .cachedFilePath)
+        filePath = try container.decodeIfPresent(String.self, forKey: .filePath)
+        snapshotImageData = try container.decodeIfPresent(Data.self, forKey: .snapshotImageData)
+        snapshotPixelSize = try container.decodeIfPresent(Int.self, forKey: .snapshotPixelSize)
+        snapshotUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .snapshotUpdatedAt)
+        selectedPageIndex = try container.decodeIfPresent(Int.self, forKey: .selectedPageIndex) ?? selectedPageIndex
+        pdfPageCount = try container.decodeIfPresent(Int.self, forKey: .pdfPageCount)
+    }
+}

@@ -1248,6 +1248,8 @@ enum DashboardModuleRegistry {
             return RTAModulePlugin.self
         case .spectrograph:
             return SpectrogramModulePlugin.self
+        case .unsupported:
+            return nil
         }
     }
 }
@@ -1553,6 +1555,102 @@ enum DashboardModuleKind: Codable, Equatable {
     case button(ButtonModuleModel)
     case rta(RTAModuleModel)
     case spectrograph(SpectrogramModuleModel)
+    /// A module this build can't read: a kind from a newer Relay, or settings that no
+    /// longer decode. It shows as a placeholder and is saved back unchanged.
+    case unsupported(UnsupportedModulePayload)
+}
+
+/// The stored JSON of a module this build can't read, kept so saving doesn't lose it.
+struct UnsupportedModulePayload: Equatable {
+    /// The whole module object as it was read.
+    var rawModule: PreservedJSONValue
+
+    /// The module's `kind.type`, when there is one (e.g. a kind a newer Relay added).
+    var typeName: String? {
+        if case .string(let name)? = rawModule["kind"]?["type"] { return name }
+        return nil
+    }
+}
+
+/// A JSON value read and written back as-is, for data this build doesn't understand.
+/// Whole numbers stay integers so ids and counts survive the round trip exactly.
+indirect enum PreservedJSONValue: Codable, Equatable {
+    case object([String: PreservedJSONValue])
+    case array([PreservedJSONValue])
+    case string(String)
+    case integer(Int64)
+    case number(Double)
+    case bool(Bool)
+    case null
+
+    private struct Key: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        if let keyed = try? decoder.container(keyedBy: Key.self) {
+            var object: [String: PreservedJSONValue] = [:]
+            for key in keyed.allKeys {
+                object[key.stringValue] = try keyed.decode(PreservedJSONValue.self, forKey: key)
+            }
+            self = .object(object)
+        } else if var unkeyed = try? decoder.unkeyedContainer() {
+            var array: [PreservedJSONValue] = []
+            while !unkeyed.isAtEnd {
+                array.append(try unkeyed.decode(PreservedJSONValue.self))
+            }
+            self = .array(array)
+        } else {
+            let single = try decoder.singleValueContainer()
+            if single.decodeNil() {
+                self = .null
+            } else if let bool = try? single.decode(Bool.self) {
+                self = .bool(bool)
+            } else if let integer = try? single.decode(Int64.self) {
+                self = .integer(integer)
+            } else if let number = try? single.decode(Double.self) {
+                self = .number(number)
+            } else {
+                self = .string(try single.decode(String.self))
+            }
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        switch self {
+        case .object(let object):
+            var keyed = encoder.container(keyedBy: Key.self)
+            for (key, value) in object {
+                try keyed.encode(value, forKey: Key(stringValue: key))
+            }
+        case .array(let array):
+            var unkeyed = encoder.unkeyedContainer()
+            for value in array { try unkeyed.encode(value) }
+        case .string(let string):
+            var single = encoder.singleValueContainer()
+            try single.encode(string)
+        case .integer(let integer):
+            var single = encoder.singleValueContainer()
+            try single.encode(integer)
+        case .number(let number):
+            var single = encoder.singleValueContainer()
+            try single.encode(number)
+        case .bool(let bool):
+            var single = encoder.singleValueContainer()
+            try single.encode(bool)
+        case .null:
+            var single = encoder.singleValueContainer()
+            try single.encodeNil()
+        }
+    }
+
+    subscript(key: String) -> PreservedJSONValue? {
+        if case .object(let object) = self { return object[key] }
+        return nil
+    }
 }
 
 extension DashboardModuleKind {
@@ -1594,6 +1692,8 @@ extension DashboardModuleKind {
         switch self {
         case .shureOverview:
             return RelayBuildConfig.isPreviewEnabled
+        case .unsupported:
+            return false
         default:
             return true
         }
@@ -1603,6 +1703,9 @@ extension DashboardModuleKind {
         switch self {
         case .shureOverview:
             return "Shure Overview is a Preview feature. Turn on Settings > Preview Features and restart Relay to use it."
+        case .unsupported(let payload):
+            let what = payload.typeName.map { "This \"\($0)\" module" } ?? "This module"
+            return "\(what) was made with a newer version of Relay, or its settings can't be read. Relay keeps it unchanged and saves it as it is. Update Relay to use it."
         default:
             return "This module isn't available in this build."
         }
@@ -1762,9 +1865,15 @@ extension DashboardModuleKind {
     }
 
     func encode(to encoder: Encoder) throws {
+        if case .unsupported(let payload) = self {
+            try (payload.rawModule["kind"] ?? .null).encode(to: encoder)
+            return
+        }
         var container = encoder.container(keyedBy: CodingKeys.self)
 
         switch self {
+        case .unsupported:
+            return
         case .person(let model):
             try container.encode(KindType.person, forKey: .type)
             try container.encode(model, forKey: .person)
@@ -2017,11 +2126,50 @@ struct DashboardModuleModel: Identifiable, Codable, Equatable {
         self.moduleHeightPoints = moduleHeightPoints
     }
 
+    /// A module that won't decode (an unknown kind, or settings that no longer match) is kept
+    /// as `.unsupported` with its JSON, so it shows as a placeholder and saves unchanged. It
+    /// used to become a Time module, and the next save wrote the clock over it.
     init(from decoder: Decoder) throws {
+        do {
+            self = try DashboardModuleModel(strictlyFrom: decoder)
+        } catch {
+            let raw = try PreservedJSONValue(from: decoder)
+            guard case .object = raw else { throw error }
+            self.init(preservingUnreadable: raw)
+        }
+    }
+
+    /// The placeholder for a module this build can't read. Layout fields stay editable and are
+    /// written over the stored copy on save.
+    private init(preservingUnreadable raw: PreservedJSONValue) {
+        func number(_ key: String) -> CGFloat? {
+            switch raw[key] {
+            case .integer(let value)?: return CGFloat(value)
+            case .number(let value)?: return CGFloat(value)
+            default: return nil
+            }
+        }
+        let storedID: UUID? = {
+            if case .string(let text)? = raw["id"] { return UUID(uuidString: text) }
+            return nil
+        }()
+        self.init(
+            kind: .unsupported(UnsupportedModulePayload(rawModule: raw)),
+            order: number("order").map { Int($0) } ?? 0,
+            id: storedID ?? UUID(),
+            paddingTop: number("paddingTop") ?? 0,
+            paddingBottom: number("paddingBottom") ?? 0,
+            moduleScale: number("moduleScale"),
+            moduleHeightPoints: number("moduleHeightPoints")
+        )
+    }
+
+    private init(strictlyFrom decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
 
         self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        self.kind = (try? container.decode(DashboardModuleKind.self, forKey: .kind)) ?? .time
+        // No kind at all has always meant a Time module; a kind that fails to decode throws.
+        self.kind = try container.decodeIfPresent(DashboardModuleKind.self, forKey: .kind) ?? .time
         self.order = try container.decodeIfPresent(Int.self, forKey: .order) ?? 0
 
         self.pcoConfig = try container.decodeIfPresent(PCOModuleConfig.self, forKey: .pcoConfig)
@@ -2054,6 +2202,10 @@ struct DashboardModuleModel: Identifiable, Codable, Equatable {
     }
 
     func encode(to encoder: Encoder) throws {
+        if case .unsupported(let payload) = kind {
+            try encodePreserved(payload.rawModule, to: encoder)
+            return
+        }
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
         try container.encode(kind, forKey: .kind)
@@ -2072,6 +2224,22 @@ struct DashboardModuleModel: Identifiable, Codable, Equatable {
         try container.encode(paddingBottom, forKey: .paddingBottom)
         try container.encodeIfPresent(moduleScale, forKey: .moduleScale)
         try container.encodeIfPresent(moduleHeightPoints, forKey: .moduleHeightPoints)
+    }
+
+    /// Writes an unreadable module's stored JSON back, with the fields Relay lets you change
+    /// on it (position and size) taken from the model.
+    private func encodePreserved(_ raw: PreservedJSONValue, to encoder: Encoder) throws {
+        guard case .object(var object) = raw else {
+            try raw.encode(to: encoder)
+            return
+        }
+        object["id"] = .string(id.uuidString)
+        object["order"] = .integer(Int64(order))
+        object["paddingTop"] = .number(Double(paddingTop))
+        object["paddingBottom"] = .number(Double(paddingBottom))
+        object["moduleScale"] = moduleScale.map { .number(Double($0)) }
+        object["moduleHeightPoints"] = moduleHeightPoints.map { .number(Double($0)) }
+        try PreservedJSONValue.object(object).encode(to: encoder)
     }
 
     static func == (lhs: DashboardModuleModel, rhs: DashboardModuleModel) -> Bool {
@@ -2530,5 +2698,77 @@ extension DashboardTab {
             }
         }
         return ids
+    }
+}
+
+// MARK: - Tolerant decoding
+//
+// Missing keys take the property's default, so adding a field doesn't make modules saved by
+// an older Relay fail to load. Optional fields decode exactly as the synthesized decoder did;
+// encoding stays synthesized.
+
+extension ImageModuleModel {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
+        cachedFilePath = try container.decodeIfPresent(String.self, forKey: .cachedFilePath)
+        relayFileHash = try container.decodeIfPresent(String.self, forKey: .relayFileHash)
+        contentMode = try container.decodeIfPresent(ImageModuleContentMode.self, forKey: .contentMode) ?? contentMode
+        backgroundColor = try container.decodeIfPresent(CodableColor.self, forKey: .backgroundColor) ?? backgroundColor
+    }
+}
+
+extension WebpageModuleModel {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        urlString = try container.decodeIfPresent(String.self, forKey: .urlString) ?? urlString
+        refreshIntervalSeconds = try container.decodeIfPresent(Double.self, forKey: .refreshIntervalSeconds) ?? refreshIntervalSeconds
+        sessionMode = try container.decodeIfPresent(SessionMode.self, forKey: .sessionMode) ?? sessionMode
+        renderMode = try container.decodeIfPresent(RenderMode.self, forKey: .renderMode) ?? renderMode
+        allowInteractionInLiveMode = try container.decodeIfPresent(Bool.self, forKey: .allowInteractionInLiveMode) ?? allowInteractionInLiveMode
+    }
+}
+
+extension YouTubeStreamMonitorModuleModel {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        selectedBroadcastID = try container.decodeIfPresent(String.self, forKey: .selectedBroadcastID)
+        selectedBroadcastTitle = try container.decodeIfPresent(String.self, forKey: .selectedBroadcastTitle)
+        selectedStreamID = try container.decodeIfPresent(String.self, forKey: .selectedStreamID)
+        pollIntervalSeconds = try container.decodeIfPresent(Double.self, forKey: .pollIntervalSeconds) ?? pollIntervalSeconds
+        showHealthDetails = try container.decodeIfPresent(Bool.self, forKey: .showHealthDetails) ?? showHealthDetails
+        allowInteractionInLiveMode = try container.decodeIfPresent(Bool.self, forKey: .allowInteractionInLiveMode) ?? allowInteractionInLiveMode
+    }
+}
+
+extension RosterPickerModuleModel {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? id
+        selectedRosterID = try container.decodeIfPresent(UUID.self, forKey: .selectedRosterID)
+        cachedRosterColumns = try container.decodeIfPresent([DashboardRosterColumn].self, forKey: .cachedRosterColumns)
+        cachedRosterRows = try container.decodeIfPresent([DashboardRosterRow].self, forKey: .cachedRosterRows)
+        header = try container.decodeIfPresent(String.self, forKey: .header)
+        selectedColumnID = try container.decodeIfPresent(String.self, forKey: .selectedColumnID)
+        selectedRowID = try container.decodeIfPresent(UUID.self, forKey: .selectedRowID)
+        showsHeaderBackground = try container.decodeIfPresent(Bool.self, forKey: .showsHeaderBackground) ?? showsHeaderBackground
+        showsColumnName = try container.decodeIfPresent(Bool.self, forKey: .showsColumnName) ?? showsColumnName
+        showsRowNumber = try container.decodeIfPresent(Bool.self, forKey: .showsRowNumber) ?? showsRowNumber
+    }
+}
+
+extension TimecodeModuleConfig {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        timecodeMIDISourceID = try container.decodeIfPresent(Int.self, forKey: .timecodeMIDISourceID) ?? timecodeMIDISourceID
+        showHeader = try container.decodeIfPresent(Bool.self, forKey: .showHeader) ?? showHeader
     }
 }

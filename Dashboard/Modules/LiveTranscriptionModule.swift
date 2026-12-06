@@ -3360,3 +3360,26 @@ enum LiveTranscriptionModulePlugin: DashboardModulePlugin {
         AnyView(EmptyView())
     }
 }
+
+// MARK: - Tolerant decoding
+//
+// Missing keys take the property's default, so adding a field doesn't make modules saved by
+// an older Relay fail to load. Optional fields decode exactly as the synthesized decoder did;
+// encoding stays synthesized.
+
+extension LiveTranscriptionModuleModel {
+    init(from decoder: Decoder) throws {
+        self.init()
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? isEnabled
+        label = try container.decodeIfPresent(String.self, forKey: .label) ?? label
+        showsDiagnostics = try container.decodeIfPresent(Bool.self, forKey: .showsDiagnostics) ?? showsDiagnostics
+        sources = try container.decodeIfPresent([LiveTranscriptionSourceConfig].self, forKey: .sources) ?? sources
+        retention = try container.decodeIfPresent(LiveTranscriptionRetentionSettings.self, forKey: .retention) ?? retention
+        profanity = try container.decodeIfPresent(LiveTranscriptionProfanitySettings.self, forKey: .profanity) ?? profanity
+        quality = try container.decodeIfPresent(LiveTranscriptionQualityMode.self, forKey: .quality) ?? quality
+        includeTimestampsInExport = try container.decodeIfPresent(Bool.self, forKey: .includeTimestampsInExport) ?? includeTimestampsInExport
+        includeSourceNamesInExport = try container.decodeIfPresent(Bool.self, forKey: .includeSourceNamesInExport) ?? includeSourceNamesInExport
+        usesRelativeTimestamps = try container.decodeIfPresent(Bool.self, forKey: .usesRelativeTimestamps)
+    }
+}

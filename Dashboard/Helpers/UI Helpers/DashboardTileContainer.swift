@@ -168,6 +168,7 @@ struct DashboardTileContainer: View {
         case .button: return "button"
         case .rta: return "rta"
         case .spectrograph: return "spectrograph"
+        case .unsupported: return "unsupported"
         }
     }
 
@@ -2410,6 +2411,10 @@ struct DashboardTileContainer: View {
                     )
                 )
             }
+
+        case .unsupported:
+            // Drawn by the unavailable-module placeholder above; never reached.
+            EmptyView()
 
         case .rta, .spectrograph:
             if let plugin = DashboardModuleRegistry.plugin(for: module.kind) {
