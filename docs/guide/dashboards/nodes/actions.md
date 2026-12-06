@@ -33,6 +33,13 @@ Control your presentation software remotely.
 - **Setup:** Link the node to your configured ProPresenter connection.
 - **Features:** Trigger specific slides, clear layers (audio, video, props), or start/stop timers without leaving Relay.
 
+## Resolume `Preview`
+
+Fire a Resolume clip or column.
+
+- **Setup:** Choose a Resolume profile, then pick **Clip** or **Column** and choose it from the list read from Resolume.
+- **Features:** Each time the node runs it fires its one clip or column. If the clip has moved, the node finds it by name. See [Resolume](../../integrations/resolume.md).
+
 ## Protocol Sends
 
 Communicate with standard show control protocols.

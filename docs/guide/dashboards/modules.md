@@ -39,6 +39,7 @@ You can add more than one module to the same tile when the content belongs toget
 ### Video and presentation
 
 - ProPresenter
+- Resolume
 - NDI Feed
 
 ### Utility
@@ -59,7 +60,7 @@ Not every module is available in every build. Three things can apply:
 
 - **Preview:** **Shure Overview** and the **YouTube Live Stream Monitor** need Preview on; the YouTube monitor also needs your own Google OAuth client.
 - **Preview features:** Some related settings and device models appear only when Preview is on under `Relay > Settings` → **Preview Features**. See [Preview features](../app/preview-features.md).
-- **Preview badge:** **Sennheiser** and **NDI Feed** are available in every build but carry a Preview badge in the module picker. Test them on your own network before relying on them live.
+- **Preview badge:** **Sennheiser**, **Resolume** and **NDI Feed** are available in every build but carry a Preview badge in the module picker. Test them on your own network before relying on them live.
 
 The standalone **Shure** module and **Live Transcription** are stable, with no badge.
 

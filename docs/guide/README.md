@@ -31,6 +31,7 @@ These pages live in the repository so they can be improved with pull requests. F
 - [Overview](integrations/overview.md)
 - [Planning Center](integrations/planning-center.md) (needs your own OAuth app, see the [integrations guide](../INTEGRATIONS.md))
 - [ProPresenter](integrations/propresenter.md)
+- [Resolume](integrations/resolume.md) (Preview feature)
 - [Audio consoles](integrations/audio-consoles.md)
 - [Wireless devices](integrations/wireless-devices.md)
 - [NDI](integrations/ndi.md)

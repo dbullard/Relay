@@ -20,6 +20,10 @@ The ProPresenter module connects directly to your ProPresenter instance over the
 
 ---
 
+## Resolume `Preview`
+
+Show what each Resolume layer is playing, with a thumbnail and time left. See [Resolume](../../integrations/resolume.md) for setup and settings.
+
 ## NDI Feed `Preview`
 
 Monitor low-latency NDI® video sources on your network. See [NDI video](../../integrations/ndi.md) for setup, quality settings, and limits.
