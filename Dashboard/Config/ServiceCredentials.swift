@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// Credentials people supply for services Relay can't ship keys for (Planning Center,
-/// YouTube). Values entered in Settings > Integrations take priority over build-time
+/// YouTube). Values entered in Settings (Planning Center, Live Stream) take priority over build-time
 /// values from Info.plist / `Config/Local.xcconfig`. OAuth client IDs are not secret and live
 /// in UserDefaults; the YouTube client secret is kept in the Keychain.
 enum ServiceCredentials {

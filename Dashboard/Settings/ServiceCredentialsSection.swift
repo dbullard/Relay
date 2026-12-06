@@ -18,6 +18,9 @@ struct ServiceCredentialsSection: View {
     }
 
     let service: Service
+    /// Called after a changed value is written, so the page around it can refresh its
+    /// sign-in state (UserDefaults changes don't redraw it on their own).
+    var onSave: () -> Void = {}
 
     private enum Field: Hashable {
         case pcoClientID, youTubeClientID, youTubeClientSecret, youTubeRedirectURI
@@ -191,6 +194,7 @@ struct ServiceCredentialsSection: View {
         }
         saved = current
         savedMessage = "Saved"
+        onSave()
     }
 
     private func copy(_ text: String) {
