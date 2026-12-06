@@ -127,6 +127,8 @@ struct DashboardViewModeSwitch: View {
 struct LiveModePill: View {
     let isLive: Bool
     var height: CGFloat = 28
+    /// Lets the Live Mode bar guarantee a finger-sized target whatever the label's width.
+    var minWidth: CGFloat = 0
     var font: Font = .subheadline
     let action: () -> Void
 
@@ -149,6 +151,7 @@ struct LiveModePill: View {
                     .foregroundStyle(isLive ? Color.white : Color.primary)
             }
             .padding(.horizontal, 12)
+            .frame(minWidth: minWidth)
             .frame(height: height)
             .background {
                 if isLive {
@@ -190,6 +193,8 @@ struct ToolbarPopoverMenuRow: View {
     var systemImage: String? = nil
     var shortcut: String? = nil
     var isEnabled: Bool = true
+    /// Set for touch-first menus (Live Mode) so each row is a finger-sized target.
+    var minHeight: CGFloat? = nil
     let action: () -> Void
 
     @State private var isHovering = false
@@ -210,7 +215,7 @@ struct ToolbarPopoverMenuRow: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(isHovering && isEnabled ? Color.primary.opacity(0.08) : Color.clear)
