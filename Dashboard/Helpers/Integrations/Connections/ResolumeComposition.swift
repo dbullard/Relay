@@ -40,7 +40,10 @@ nonisolated struct ResolumeClipSlot: Equatable {
     var isPaused: Bool = false
     /// True for "play once" modes. Loop, bounce, random and unknown modes are treated as looping.
     var playsOnce: Bool = false
-    var thumbnailPath: String?
+    /// The thumbnail's `last_update` stamp; part of its URL so a changed thumbnail is refetched.
+    var thumbnailLastUpdate: String?
+    /// Resolume's shared placeholder, used for clips with no video or audio.
+    var thumbnailIsDefault: Bool = false
 }
 
 nonisolated struct ResolumeColumn: Equatable {
@@ -94,7 +97,8 @@ nonisolated extension ResolumeComposition {
             speed: paramNumber(controls?["speed"]) ?? 1,
             isPaused: paramString(controls?["playdirection"]) == "||",
             playsOnce: playMode.contains("once"),
-            thumbnailPath: thumbnail?["path"] as? String
+            thumbnailLastUpdate: thumbnail?["last_update"] as? String,
+            thumbnailIsDefault: thumbnail?["is_default"] as? Bool ?? false
         )
     }
 
@@ -130,21 +134,14 @@ nonisolated extension ResolumeClipSlot {
 }
 
 nonisolated extension ResolumeClipSlot {
-    /// Where to load the clip's thumbnail on the Resolume at `base`: the path Resolume gives
-    /// (under /api/v1 unless it already starts with /api/), else the clip's by-id thumbnail.
-    /// Nil for empty slots and Resolume's placeholder image.
+    /// Where to load the clip's thumbnail on the Resolume at `base`, as Resolume's REST docs give
+    /// it: by clip id, with the `last_update` stamp when known. Nil for empty slots, clips with
+    /// only the shared placeholder image, and clips without an id.
     func thumbnailURL(base: URL?) -> URL? {
-        guard !isEmpty, let base else { return nil }
-        let given = thumbnailPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let path: String
-        if !given.isEmpty {
-            if given.contains("thumbnail/dummy") { return nil }
-            let rooted = given.hasPrefix("/") ? given : "/" + given
-            path = rooted.hasPrefix("/api/") ? rooted : "/api/v1" + rooted
-        } else if let id {
-            path = "/api/v1/composition/clips/by-id/\(id)/thumbnail"
-        } else {
-            return nil
+        guard !isEmpty, !thumbnailIsDefault, let base, let id else { return nil }
+        var path = "/api/v1/composition/clips/by-id/\(id)/thumbnail"
+        if let stamp = thumbnailLastUpdate?.trimmingCharacters(in: .whitespacesAndNewlines), !stamp.isEmpty {
+            path += "/" + stamp
         }
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
         components?.path = path

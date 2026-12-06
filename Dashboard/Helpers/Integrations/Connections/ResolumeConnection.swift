@@ -724,11 +724,18 @@ final class ResolumePlaybackMonitor: ObservableObject {
         }
     }
 
+    /// Message types that carry a parameter's value: changes, and the reply to a subscribe.
+    static let parameterMessageTypes: Set<String> = ["parameter_update", "parameter_subscribed"]
+    /// Parameter messages are a few hundred bytes. Resolume also pushes the whole composition
+    /// over the socket when it changes; that is left to the poll rather than parsed here.
+    static let maxParameterMessageBytes = 4096
+
     func handleSocketMessage(_ text: String) {
         isSocketLive = true
         reconnectDelay = 1
-        guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
-              object["type"] as? String == "parameter_update",
+        guard text.utf8.count <= Self.maxParameterMessageBytes, text.contains("parameter_"),
+              let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              let type = object["type"] as? String, Self.parameterMessageTypes.contains(type),
               let id = (object["id"] as? NSNumber)?.int64Value,
               let value = (object["value"] as? NSNumber)?.doubleValue,
               subscribedParamIDs.contains(id) else { return }

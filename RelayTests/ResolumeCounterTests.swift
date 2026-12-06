@@ -9,7 +9,7 @@ final class ResolumeCounterTests: XCTestCase {
         ResolumeClipSlot(
             id: 1, layerIndex: 1, clipIndex: 1, name: "C", isEmpty: false, isPlaying: true,
             positionParamID: 9, positionMs: positionMs, durationMs: durationMs,
-            speed: speed, isPaused: paused, playsOnce: true, thumbnailPath: nil
+            speed: speed, isPaused: paused, playsOnce: true
         )
     }
 

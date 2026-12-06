@@ -68,6 +68,25 @@ final class ResolumePlaybackMonitorTests: XCTestCase {
         XCTAssertTrue(monitor.isSocketLive)
     }
 
+    func test_subscribedReplyCarriesTheCurrentPosition() async {
+        let monitor = makeMonitor()
+        monitor.prepare(endpoint: endpoint)
+        results = [.success(composition())]
+        await monitor.pollOnce()
+        monitor.handleSocketMessage(#"{"type":"parameter_subscribed","id":9001,"valuetype":"ParamRange","value":95000}"#)
+        XCTAssertEqual(monitor.positionMs(for: playingClip), 95_000)
+    }
+
+    func test_compositionStateMessageIsIgnored() async {
+        let monitor = makeMonitor()
+        monitor.prepare(endpoint: endpoint)
+        results = [.success(composition())]
+        await monitor.pollOnce()
+        monitor.handleSocketMessage(ResolumeCompositionParserTests.fixtureText)
+        XCTAssertEqual(monitor.positionMs(for: playingClip), 79_000)
+        XCTAssertTrue(monitor.isSocketLive, "any message shows the socket is up")
+    }
+
     func test_unknownParamIDIsIgnored() async {
         let monitor = makeMonitor()
         monitor.prepare(endpoint: endpoint)

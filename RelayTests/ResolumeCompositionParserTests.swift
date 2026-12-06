@@ -13,7 +13,7 @@ final class ResolumeCompositionParserTests: XCTestCase {
         {"id":101,"name":{"value":"Walk-in Loop"},"connected":{"value":"Connected"},
          "transport":{"position":{"id":9001,"value":79000,"min":0,"max":240000},
                       "controls":{"playmode":{"value":"Loop"},"playdirection":{"value":">"},"speed":{"value":1}}},
-         "thumbnail":{"path":"/composition/layers/1/clips/1/thumbnail"}},
+         "thumbnail":{"size":20480,"last_update":"1733400000000","is_default":false}},
         {"id":102,"name":{"value":""},"connected":{"value":"Empty"}}]},
       {"id":2,"name":{"value":"Countdown"},"clips":[
         {"id":201,"name":{"value":"Countdown 5"},"connected":{"value":"Previewing"},
@@ -59,7 +59,8 @@ final class ResolumeCompositionParserTests: XCTestCase {
         XCTAssertEqual(clip?.speed, 1)
         XCTAssertEqual(clip?.playsOnce, false)
         XCTAssertEqual(clip?.isPaused, false)
-        XCTAssertEqual(clip?.thumbnailPath, "/composition/layers/1/clips/1/thumbnail")
+        XCTAssertEqual(clip?.thumbnailLastUpdate, "1733400000000")
+        XCTAssertEqual(clip?.thumbnailIsDefault, false)
     }
 
     func test_previewingOnlyIsNotPlaying() {
@@ -103,6 +104,13 @@ final class ResolumeCompositionParserTests: XCTestCase {
             clip(id: 3, connected: "Connected")
         ]))
         XCTAssertEqual(c.layers[0].playingClip?.id, 3)
+    }
+
+    func test_defaultThumbnailIsMarked() {
+        let c = ResolumeComposition.parse(Self.json(
+            #"{"layers":[{"clips":[{"id":5,"connected":{"value":"Connected"},"thumbnail":{"size":10,"last_update":"0","is_default":true}}]}]}"#
+        ))
+        XCTAssertEqual(c.layers[0].playingClip?.thumbnailIsDefault, true)
     }
 
     func test_missingFieldsDoNotCrash() {
