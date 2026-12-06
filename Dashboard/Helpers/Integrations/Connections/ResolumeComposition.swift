@@ -40,7 +40,7 @@ nonisolated struct ResolumeClipSlot: Equatable {
     var isPaused: Bool = false
     /// True for "play once" modes. Loop, bounce, random and unknown modes are treated as looping.
     var playsOnce: Bool = false
-    /// The thumbnail's `last_update` stamp; part of its URL so a changed thumbnail is refetched.
+    /// The thumbnail's `last_update` stamp. The tile reloads the image when it changes.
     var thumbnailLastUpdate: String?
     /// Resolume's shared placeholder, used for clips with no video or audio.
     var thumbnailIsDefault: Bool = false
