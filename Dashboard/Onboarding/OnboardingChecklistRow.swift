@@ -1,42 +1,49 @@
 import SwiftUI
 
-/// One row of an `OnboardingGroupedList`: a neutral icon chip, a title and subtitle, and a
-/// caller-supplied trailing view (status, Add button, checkbox, chevron). The chip stays
-/// quiet so rows don't all read as primary actions (U14). Purely presentational: callers
-/// wrap it in whatever control fits (Button for a checkbox row, plain for an Add row).
+/// One row of an `OnboardingGroupedList`: an icon tile in the row's kind colour (or a
+/// neutral chip without one), a title and subtitle, and a caller-supplied trailing view
+/// (status, Add button, checkbox). Purely presentational: callers wrap it in whatever
+/// control fits (Button for a checkbox row, plain for an Add row).
 struct OnboardingChecklistRow<Trailing: View>: View {
     let icon: String
     let title: String
     let subtitle: String
+    let tint: Color?
     let trailing: () -> Trailing
 
     init(
         icon: String,
         title: String,
         subtitle: String,
+        tint: Color? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) {
         self.icon = icon
         self.title = title
         self.subtitle = subtitle
+        self.tint = tint
         self.trailing = trailing
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(0.07))
-                )
-                .accessibilityHidden(true)
+        HStack(spacing: 12) {
+            if let tint {
+                OnboardingIconTile(systemImage: icon, tint: tint, size: 30)
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(0.07))
+                    )
+                    .accessibilityHidden(true)
+            }
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.subheadline.weight(.medium))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if !subtitle.isEmpty {
@@ -51,9 +58,9 @@ struct OnboardingChecklistRow<Trailing: View>: View {
 
             trailing()
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .frame(minHeight: 44)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(minHeight: 48)
         .contentShape(Rectangle())
     }
 }

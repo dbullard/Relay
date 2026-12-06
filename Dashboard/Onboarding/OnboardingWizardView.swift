@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// The Setup Wizard sheet: three steps (Services, Devices, Build) in the same chrome as
-/// the New Dashboard sheet, a title and subtitle, the numbered step row from Home's Guided
-/// card, and buttons bottom-right behind a divider.
+/// The Setup Wizard sheet: three steps (Services, Devices, Build). Laid out like Home, with
+/// a 200pt rail on the left (the steps, each with a live summary of what's set up) and the
+/// current step on the right: a title and subtitle, the step's content, and buttons
+/// bottom-right behind a divider.
 ///
-/// One fixed size on macOS so the sheet never jumps between steps. Return continues (or
-/// creates on the last step), ⌘[ goes back, Esc closes. Steps slide in a short way in the
-/// direction of travel and cross-fade out (M5, M15); with Reduce Motion they only
-/// cross-fade (M13).
+/// One fixed size on macOS, Home's width, so the sheet never jumps between steps. Return
+/// continues (or creates on the last step), ⌘[ goes back, Esc closes, and the rail opens
+/// any step. Steps slide in a short way in the direction of travel and cross-fade out
+/// (M5, M15); with Reduce Motion they only cross-fade (M13).
 struct OnboardingWizardView: View {
     @ObservedObject var controller: OnboardingWizardController
     let onCreateDashboard: (_ candidates: [OnboardingTileCandidate], _ canvasSize: CGSize, _ name: String) -> Void
@@ -15,20 +16,29 @@ struct OnboardingWizardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var devicesStore = ExternalDevicesStore.shared
 
+    @AppStorage("dashboard_pco_connected") private var pcoConnected = false
+    @AppStorage("propresenter_host") private var proPresenterHost = ""
+    @AppStorage("dashboard_youtube_connected") private var youTubeConnected = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            ZStack(alignment: .topLeading) {
-                stepContent
-                    .id(controller.step)
-                    .transition(stepTransition)
+        HStack(spacing: 0) {
+            OnboardingStepRail(items: railItems, current: controller.step) { step in
+                withAnimation(stepAnimation) { controller.go(to: step) }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .clipped()
-            footer
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                ZStack(alignment: .topLeading) {
+                    stepContent
+                        .id(controller.step)
+                        .transition(stepTransition)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+                footer
+            }
         }
         #if os(macOS)
-        .frame(width: 760, height: 620)
+        .frame(width: 860, height: 620)
         #else
         .presentationSizing(.page)
         #endif
@@ -45,13 +55,42 @@ struct OnboardingWizardView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            OnboardingStepChips(steps: controller.activeSteps, current: controller.step)
-                .padding(.top, 6)
         }
         .padding(.horizontal, 24)
-        .padding(.top, 22)
-        .padding(.bottom, 14)
+        .padding(.top, 26)
+        .padding(.bottom, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: Rail
+
+    private var railItems: [OnboardingStepRail.Item] {
+        controller.activeSteps.map { OnboardingStepRail.Item(step: $0, summary: summary(for: $0)) }
+    }
+
+    /// What each step has set up so far, from the real stores (U25, U26).
+    private func summary(for step: OnboardingStep) -> String {
+        switch step {
+        case .services:
+            return OnboardingServiceStatus(
+                pcoConnected: pcoConnected,
+                proPresenterHost: proPresenterHost,
+                youTubeConnected: youTubeConnected
+            ).summary
+        case .devices:
+            switch devicesStore.devices.count {
+            case 0: return "Mixers and wireless receivers"
+            case 1: return "1 device added"
+            case let count: return "\(count) devices added"
+            }
+        case .build:
+            let count = currentPlan().includedCandidates.count
+            switch count {
+            case 0: return "Tiles and canvas size"
+            case 1: return "1 tile · \(controller.canvasChoice.title)"
+            default: return "\(count) tiles · \(controller.canvasChoice.title)"
+            }
+        }
     }
 
     private func title(for step: OnboardingStep) -> String {

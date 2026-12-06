@@ -13,7 +13,7 @@ struct OnboardingGroupedList<Content: View>: View {
             Group(subviews: content) { rows in
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     if index > 0 {
-                        Divider().padding(.leading, 46)
+                        Divider().padding(.leading, 54)
                     }
                     row
                 }

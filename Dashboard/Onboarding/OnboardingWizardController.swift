@@ -103,6 +103,15 @@ final class OnboardingWizardController: ObservableObject {
         isMovingForward = false
         step = activeSteps[idx - 1]
     }
+
+    /// Opens any active step directly (the step rail). Content slides the way of travel.
+    func go(to target: OnboardingStep) {
+        guard target != step,
+              let from = activeSteps.firstIndex(of: step),
+              let to = activeSteps.firstIndex(of: target) else { return }
+        isMovingForward = to > from
+        step = target
+    }
 }
 
 extension Notification.Name {

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Build step: one screen to pick tiles, name the first tab and choose the canvas size,
-/// with a live preview. Replaces the old Starter Tiles and Review steps, which were the
+/// with a live preview. Tiles from your setup are a checklist; starter tiles are a grid of
+/// cards, each in its kind's colour, with an accent ring and check when picked. Replaces the old Starter Tiles and Review steps, which were the
 /// same checklist-and-preview screen twice (U27).
 ///
 /// Tiles from the user's setup start checked; starter tiles start unchecked, except PCO
@@ -33,7 +34,7 @@ struct OnboardingBuildStepView: View {
         let plan = plan
         HStack(alignment: .top, spacing: 20) {
             tileList(plan)
-                .frame(width: 260)
+                .frame(width: 290)
             VStack(alignment: .leading, spacing: 14) {
                 nameField
                 OnboardingPreviewCanvas(plan: plan)
@@ -67,6 +68,7 @@ struct OnboardingBuildStepView: View {
                             toggleRow(candidate) { toggleSetup(candidate) }
                         }
                     }
+                    .onboardingStaggerIn(0)
                 }
                 if plan.devicesWithoutTiles > 0 {
                     Text(plan.devicesWithoutTiles == 1
@@ -83,9 +85,10 @@ struct OnboardingBuildStepView: View {
 
                 OnboardingSectionLabel("Starter tiles")
                     .padding(.top, 10)
-                OnboardingGroupedList {
-                    ForEach(plan.starterCandidates, id: \.key) { candidate in
-                        toggleRow(candidate) { toggleStarter(candidate) }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(Array(plan.starterCandidates.enumerated()), id: \.element.key) { index, candidate in
+                        starterCard(candidate) { toggleStarter(candidate) }
+                            .onboardingStaggerIn(index + 1)
                     }
                 }
             }
@@ -96,12 +99,54 @@ struct OnboardingBuildStepView: View {
 
     private func toggleRow(_ candidate: OnboardingTileCandidate, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            OnboardingChecklistRow(icon: candidate.systemImage, title: candidate.title, subtitle: candidate.subtitle) {
+            OnboardingChecklistRow(
+                icon: candidate.systemImage,
+                title: candidate.title,
+                subtitle: candidate.subtitle,
+                tint: OnboardingTint.tile(candidate)
+            ) {
                 OnboardingCheckmark(isChecked: candidate.isIncluded)
             }
         }
         .buttonStyle(OnboardingRowButtonStyle())
         .onboardingChecklistCheckedState(candidate.isIncluded)
+    }
+
+    /// A starter tile as a card: its icon in its colour, the name and one line about it.
+    /// Picked cards get the accent ring and a filled check (U14, I4).
+    private func starterCard(_ candidate: OnboardingTileCandidate, action: @escaping () -> Void) -> some View {
+        let isPicked = candidate.isIncluded
+        return Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
+                    OnboardingIconTile(systemImage: candidate.systemImage, tint: OnboardingTint.tile(candidate), size: 28)
+                    Spacer(minLength: 4)
+                    Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(isPicked ? Color.accentColor : Color.secondary.opacity(0.6))
+                        .contentTransition(.symbolEffect(.replace))
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(candidate.title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(candidate.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(10)
+            // Cards in a row share the taller one's height.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .buttonStyle(OnboardingCardButtonStyle(isSelected: isPicked, cornerRadius: 10))
+        .help(candidate.subtitle)
+        .accessibilityLabel(candidate.title)
+        .onboardingChecklistCheckedState(isPicked)
     }
 
     private func toggleSetup(_ candidate: OnboardingTileCandidate) {
