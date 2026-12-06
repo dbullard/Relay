@@ -491,3 +491,333 @@ public final class ResolumeConnection: ObservableObject {
     init(_ wrapped: Encodable) { self._encode = wrapped.encode }
     func encode(to encoder: Encoder) throws { try _encode(encoder) }
 }
+
+// MARK: - Effective profile (typed)
+
+extension ResolumeProfilesStore {
+    /// The profile with `id`; with no id, the first enabled profile; nil otherwise.
+    static func effectiveProfile(for id: UUID?, in profiles: [Profile]) -> Profile? {
+        guard let id else { return profiles.first(where: \.isEnabled) }
+        return profiles.first(where: { $0.id == id })
+    }
+
+    func effectiveEndpoint(for id: UUID?) -> ResolumeEndpoint? {
+        Self.effectiveProfile(for: id, in: profiles)?.endpoint
+    }
+
+    func effectiveProfileName(for id: UUID?) -> String? {
+        Self.effectiveProfile(for: id, in: profiles)?.name
+    }
+}
+
+// MARK: - WebSocket
+
+/// The WebSocket the playback monitor listens on. A protocol so tests can drive it.
+protocol ResolumeSocketing: AnyObject {
+    func connect(url: URL, onMessage: @escaping (String) -> Void, onClose: @escaping (Error?) -> Void)
+    func send(_ text: String)
+    func close()
+}
+
+/// `URLSessionWebSocketTask` behind `ResolumeSocketing`. Callbacks arrive on the main actor.
+final class URLSessionResolumeSocket: ResolumeSocketing {
+    private let session: URLSession
+    private var task: URLSessionWebSocketTask?
+    private var onMessage: ((String) -> Void)?
+    private var onClose: ((Error?) -> Void)?
+
+    init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    func connect(url: URL, onMessage: @escaping (String) -> Void, onClose: @escaping (Error?) -> Void) {
+        close()
+        self.onMessage = onMessage
+        self.onClose = onClose
+        let task = session.webSocketTask(with: url)
+        // Resolume sends the whole composition state when a client connects.
+        task.maximumMessageSize = 16 * 1024 * 1024
+        self.task = task
+        task.resume()
+        receive(on: task)
+    }
+
+    func send(_ text: String) {
+        task?.send(.string(text)) { _ in }
+    }
+
+    func close() {
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        onMessage = nil
+        onClose = nil
+    }
+
+    private func receive(on task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
+            Task { @MainActor [weak self] in
+                self?.handle(result, from: task)
+            }
+        }
+    }
+
+    private func handle(_ result: Result<URLSessionWebSocketTask.Message, Error>, from task: URLSessionWebSocketTask) {
+        guard task === self.task else { return }
+        switch result {
+        case .success(let message):
+            switch message {
+            case .string(let text): onMessage?(text)
+            case .data(let data): String(data: data, encoding: .utf8).map { onMessage?($0) }
+            @unknown default: break
+            }
+            receive(on: task)
+        case .failure(let error):
+            let onClose = self.onClose
+            self.task = nil
+            onClose?(error)
+        }
+    }
+
+    deinit {
+        task?.cancel(with: .goingAway, reason: nil)
+    }
+}
+
+// MARK: - Playback monitor
+
+enum ResolumeStaleness: Equatable {
+    case live
+    /// Polls are failing; the tile keeps showing what it last saw.
+    case stale(secondsAgo: Int)
+    /// Nothing from Resolume for 30 s.
+    case failed(String)
+}
+
+/// One Resolume tile's view of the composition. Polls the structure (layers, clips, what is
+/// playing) every few seconds and follows the playing clips' positions over the WebSocket.
+/// Without the socket the position is estimated from the last poll.
+@MainActor
+final class ResolumePlaybackMonitor: ObservableObject {
+    static let staleAfterFailures = 3
+    static let failAfterSeconds: TimeInterval = 30
+    static let socketPublishInterval: TimeInterval = 0.1
+    static let maxReconnectDelay: TimeInterval = 30
+
+    @Published private(set) var composition: ResolumeComposition?
+    @Published private(set) var lastSuccessAt: Date?
+    @Published private(set) var consecutiveFailures = 0
+    @Published private(set) var lastError: String?
+    @Published private(set) var isSocketLive = false
+
+    private(set) var subscribedParamIDs: Set<Int64> = []
+
+    private let fetchComposition: (ResolumeEndpoint) async throws -> [String: Any]
+    private let makeSocket: () -> ResolumeSocketing
+    private let now: () -> Date
+
+    private var endpoint: ResolumeEndpoint?
+    private var pollInterval: Double = 1.5
+    private var startedAt: Date?
+    private var pollTask: Task<Void, Never>?
+    private var socket: ResolumeSocketing?
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectDelay: TimeInterval = 1
+    /// Position values from the socket, by parameter id, with when they arrived.
+    private var socketSamples: [Int64: (value: Double, at: Date)] = [:]
+    private var lastSocketPublish: Date = .distantPast
+
+    init(
+        fetchComposition: @escaping (ResolumeEndpoint) async throws -> [String: Any],
+        makeSocket: @escaping () -> ResolumeSocketing,
+        now: @escaping () -> Date = Date.init
+    ) {
+        self.fetchComposition = fetchComposition
+        self.makeSocket = makeSocket
+        self.now = now
+    }
+
+    /// Talks to Resolume over HTTP and its WebSocket.
+    convenience init() {
+        let core = ResolumeConnectionCore()
+        self.init(
+            fetchComposition: { endpoint in
+                let data = try await core.requestData(endpoint: endpoint, path: "/api/v1/composition", timeout: 3)
+                return (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            },
+            makeSocket: { URLSessionResolumeSocket() }
+        )
+    }
+
+    var staleness: ResolumeStaleness {
+        let current = now()
+        let since = lastSuccessAt ?? startedAt ?? current
+        if current.timeIntervalSince(since) > Self.failAfterSeconds {
+            return .failed(lastError ?? "No answer from Resolume.")
+        }
+        if consecutiveFailures >= Self.staleAfterFailures {
+            return .stale(secondsAgo: Int(current.timeIntervalSince(since)))
+        }
+        return .live
+    }
+
+    /// Starts polling `endpoint`. Calling it again with the same endpoint and interval does nothing.
+    func start(endpoint: ResolumeEndpoint, pollInterval: Double) {
+        if endpoint == self.endpoint, pollInterval == self.pollInterval, pollTask != nil { return }
+        if endpoint != self.endpoint { prepare(endpoint: endpoint) }
+        self.pollInterval = pollInterval
+        startPolling()
+    }
+
+    func stop() {
+        pollTask?.cancel()
+        pollTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        socket?.close()
+        socket = nil
+        endpoint = nil
+        startedAt = nil
+        subscribedParamIDs = []
+        socketSamples = [:]
+        isSocketLive = false
+    }
+
+    /// Polls now and reopens the socket if it is down.
+    func retryNow() {
+        guard let endpoint else { return }
+        if !isSocketLive {
+            reconnectDelay = 1
+            openSocket(to: endpoint)
+        }
+        startPolling()
+    }
+
+    /// Points the monitor at `endpoint` and opens the socket, without the poll loop. `start`
+    /// uses it; tests call it and then `pollOnce()` themselves.
+    func prepare(endpoint: ResolumeEndpoint) {
+        stop()
+        self.endpoint = endpoint
+        startedAt = now()
+        composition = nil
+        lastSuccessAt = nil
+        consecutiveFailures = 0
+        lastError = nil
+        reconnectDelay = 1
+        openSocket(to: endpoint)
+    }
+
+    func pollOnce() async {
+        guard let endpoint else { return }
+        do {
+            let json = try await fetchComposition(endpoint)
+            guard endpoint == self.endpoint else { return }
+            let parsed = ResolumeComposition.parse(json)
+            composition = parsed
+            lastSuccessAt = now()
+            consecutiveFailures = 0
+            lastError = nil
+            updateSubscriptions(for: parsed)
+        } catch {
+            guard endpoint == self.endpoint, !(error is CancellationError) else { return }
+            consecutiveFailures += 1
+            lastError = error.localizedDescription
+        }
+    }
+
+    func handleSocketMessage(_ text: String) {
+        isSocketLive = true
+        reconnectDelay = 1
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              object["type"] as? String == "parameter_update",
+              let id = (object["id"] as? NSNumber)?.int64Value,
+              let value = (object["value"] as? NSNumber)?.doubleValue,
+              subscribedParamIDs.contains(id) else { return }
+        let current = now()
+        socketSamples[id] = (value, current)
+        if current.timeIntervalSince(lastSocketPublish) >= Self.socketPublishInterval {
+            lastSocketPublish = current
+            objectWillChange.send()
+        }
+    }
+
+    /// The clip's position now: from the newest sample (socket or poll), advanced since it was taken.
+    func positionMs(for clip: ResolumeClipSlot) -> Double? {
+        let current = now()
+        if let id = clip.positionParamID, let sample = socketSamples[id],
+           sample.at >= (lastSuccessAt ?? .distantPast) {
+            var fromSocket = clip
+            fromSocket.positionMs = sample.value
+            return fromSocket.estimatedPositionMs(sinceSample: current.timeIntervalSince(sample.at))
+        }
+        guard let lastSuccessAt else { return clip.positionMs }
+        return clip.estimatedPositionMs(sinceSample: current.timeIntervalSince(lastSuccessAt))
+    }
+
+    // MARK: Private
+
+    private func startPolling() {
+        pollTask?.cancel()
+        let interval = pollInterval
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.pollOnce()
+                try? await Task.sleep(nanoseconds: UInt64(max(0.25, interval) * 1_000_000_000))
+            }
+        }
+    }
+
+    private func openSocket(to endpoint: ResolumeEndpoint) {
+        socket?.close()
+        subscribedParamIDs = []
+        socketSamples = [:]
+        isSocketLive = false
+        guard let url = URL(string: "ws://\(endpoint.host):\(endpoint.port)/api/v1") else { return }
+        let socket = makeSocket()
+        self.socket = socket
+        socket.connect(
+            url: url,
+            onMessage: { [weak self, weak socket] text in
+                guard let self, let socket, socket === self.socket else { return }
+                self.handleSocketMessage(text)
+            },
+            onClose: { [weak self, weak socket] _ in
+                guard let self, let socket, socket === self.socket else { return }
+                self.socketClosed()
+            }
+        )
+        if let composition { updateSubscriptions(for: composition) }
+    }
+
+    private func socketClosed() {
+        socket = nil
+        subscribedParamIDs = []
+        socketSamples = [:]
+        isSocketLive = false
+        guard let endpoint else { return }
+        let delay = reconnectDelay
+        reconnectDelay = min(reconnectDelay * 2, Self.maxReconnectDelay)
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, endpoint == self.endpoint, self.socket == nil else { return }
+            self.openSocket(to: endpoint)
+        }
+    }
+
+    private func updateSubscriptions(for composition: ResolumeComposition) {
+        guard let socket else { return }
+        let wanted = Set(composition.layers.compactMap { $0.playingClip?.positionParamID })
+        for id in subscribedParamIDs.subtracting(wanted).sorted() {
+            socket.send(Self.message(action: "unsubscribe", paramID: id))
+            socketSamples[id] = nil
+        }
+        for id in wanted.subtracting(subscribedParamIDs).sorted() {
+            socket.send(Self.message(action: "subscribe", paramID: id))
+        }
+        subscribedParamIDs = wanted
+    }
+
+    private static func message(action: String, paramID: Int64) -> String {
+        #"{"action":"\#(action)","parameter":"/parameter/by-id/\#(paramID)"}"#
+    }
+}
