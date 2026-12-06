@@ -65,15 +65,19 @@ final class NDIReceiverController {
         }
     }
 
-    private nonisolated static func runConnectionLoop(
+    /// Connects, and reconnects with backoff after a failure or disconnect. The retry count
+    /// is cleared by the processor when a connection succeeds, never here: resetting it on
+    /// every attempt kept it at 1, so a dead source never reached "Source Unavailable".
+    /// `makeReceiver` and `initialBackoffSeconds` are for tests.
+    nonisolated static func runConnectionLoop(
         configuration: NDIReceiverConfiguration,
-        processor: NDIFrameProcessor
+        processor: NDIFrameProcessor,
+        makeReceiver: @escaping (NDIReceiverConfiguration) -> any NDISDKReceiving = { NDISDKFactory.makeReceiver(configuration: $0) },
+        initialBackoffSeconds: Double = 1.0
     ) async {
-        var backoff: Double = 1.0
+        var backoff: Double = initialBackoffSeconds
 
         while !Task.isCancelled {
-            await processor.resetRetry()
-
             // On each attempt, try to pick up a fresh URL from discovery —
             // the first attempt may have url=nil (source not yet discovered),
             // but subsequent retries can use the URL once discovery has run.
@@ -94,7 +98,7 @@ final class NDIReceiverController {
                   )
                 : configuration
 
-            let receiver = NDISDKFactory.makeReceiver(configuration: effectiveConfig)
+            let receiver = makeReceiver(effectiveConfig)
             receiver.start()
 
             var shouldRetry = false
