@@ -163,3 +163,149 @@ nonisolated enum ResolumeTimeFormat {
             : String(format: "%d:%02d", minutes, seconds)
     }
 }
+
+// MARK: - Firing a clip or column (automation node)
+
+enum ResolumeTriggerError: Error, Equatable {
+    case notChosen
+    /// The payload is what was looked for, e.g. "Clip ‘Walk-in’".
+    case notFound(String)
+    case ambiguous(String)
+
+    var message: String {
+        switch self {
+        case .notChosen: return "Choose a clip or column first."
+        case .notFound(let what): return "\(what) not found. Check the deck that's open in Resolume."
+        case .ambiguous(let what): return "\(what) is in more than one place."
+        }
+    }
+}
+
+nonisolated enum ResolumeTriggerResolver {
+    /// The `connect` path for the node's clip or column. The saved position is used when the
+    /// slot there still has the saved name (or no name was saved); otherwise the name is looked
+    /// up, and must be in exactly one place.
+    static func path(
+        for config: DashboardGraph.ResolumeTriggerActionConfig,
+        in composition: ResolumeComposition
+    ) -> Result<String, ResolumeTriggerError> {
+        switch config.target {
+        case .clip: return clipPath(for: config, in: composition)
+        case .column: return columnPath(for: config, in: composition)
+        }
+    }
+
+    /// "Clip ‘Name’" / "Column ‘Name’", or the position when no name was saved.
+    static func label(for config: DashboardGraph.ResolumeTriggerActionConfig) -> String {
+        switch config.target {
+        case .clip:
+            if !config.targetName.isEmpty { return "Clip ‘\(config.targetName)’" }
+            return "Layer \(config.layerIndex.map(String.init) ?? "?"), clip \(config.clipIndex.map(String.init) ?? "?")"
+        case .column:
+            if !config.targetName.isEmpty { return "Column ‘\(config.targetName)’" }
+            return "Column \(config.columnIndex.map(String.init) ?? "?")"
+        }
+    }
+
+    private static func clipPath(
+        for config: DashboardGraph.ResolumeTriggerActionConfig,
+        in composition: ResolumeComposition
+    ) -> Result<String, ResolumeTriggerError> {
+        let name = config.targetName
+        func path(_ layer: Int, _ clip: Int) -> String { "/api/v1/composition/layers/\(layer)/clips/\(clip)/connect" }
+
+        if let layerIndex = config.layerIndex, let clipIndex = config.clipIndex {
+            let slot = composition.layers.first(where: { $0.index == layerIndex })?
+                .clips.first(where: { $0.clipIndex == clipIndex })
+            if let slot, name.isEmpty || slot.name == name {
+                return .success(path(layerIndex, clipIndex))
+            }
+            if name.isEmpty { return .failure(.notFound(label(for: config))) }
+        } else if name.isEmpty {
+            return .failure(.notChosen)
+        }
+
+        let matches = composition.layers.flatMap(\.clips).filter { !$0.isEmpty && $0.name == name }
+        switch matches.count {
+        case 1: return .success(path(matches[0].layerIndex, matches[0].clipIndex))
+        case 0: return .failure(.notFound(label(for: config)))
+        default: return .failure(.ambiguous(label(for: config)))
+        }
+    }
+
+    private static func columnPath(
+        for config: DashboardGraph.ResolumeTriggerActionConfig,
+        in composition: ResolumeComposition
+    ) -> Result<String, ResolumeTriggerError> {
+        let name = config.targetName
+        func path(_ column: Int) -> String { "/api/v1/composition/columns/\(column)/connect" }
+
+        if let columnIndex = config.columnIndex {
+            if let column = composition.columns.first(where: { $0.index == columnIndex }),
+               name.isEmpty || column.name == name {
+                return .success(path(columnIndex))
+            }
+            if name.isEmpty { return .failure(.notFound(label(for: config))) }
+        } else if name.isEmpty {
+            return .failure(.notChosen)
+        }
+
+        let matches = composition.columns.filter { $0.name == name }
+        switch matches.count {
+        case 1: return .success(path(matches[0].index))
+        case 0: return .failure(.notFound(label(for: config)))
+        default: return .failure(.ambiguous(label(for: config)))
+        }
+    }
+}
+
+/// Fires the node's clip or column: reads the composition (reused for 1 s, so a burst of
+/// triggers reads it once), finds the target, and posts `connect`. 2 s timeouts, no retry.
+@MainActor
+enum ResolumeTriggerService {
+    static let compositionCacheSeconds: TimeInterval = 1
+    nonisolated static let timeout: TimeInterval = 2
+
+    private static var cache: [ResolumeEndpoint: (composition: ResolumeComposition, at: Date)] = [:]
+
+    static func fire(
+        config: DashboardGraph.ResolumeTriggerActionConfig,
+        endpoint: ResolumeEndpoint,
+        fetchComposition: (ResolumeEndpoint) async throws -> [String: Any] = defaultFetch,
+        send: (ResolumeEndpoint, String) async throws -> Void = defaultSend
+    ) async -> GraphActionRunStatus {
+        let composition: ResolumeComposition
+        if let cached = cache[endpoint], Date().timeIntervalSince(cached.at) < compositionCacheSeconds {
+            composition = cached.composition
+        } else {
+            do {
+                composition = ResolumeComposition.parse(try await fetchComposition(endpoint))
+                cache[endpoint] = (composition, Date())
+            } catch {
+                return .failed("Can't reach Resolume at \(endpoint.display).")
+            }
+        }
+
+        switch ResolumeTriggerResolver.path(for: config, in: composition) {
+        case .failure(let error):
+            return .failed(error.message)
+        case .success(let path):
+            do {
+                try await send(endpoint, path)
+                return .succeeded("Fired \(ResolumeTriggerResolver.label(for: config))")
+            } catch {
+                cache[endpoint] = nil
+                return .failed("Resolume didn't fire \(ResolumeTriggerResolver.label(for: config)): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    nonisolated static func defaultFetch(_ endpoint: ResolumeEndpoint) async throws -> [String: Any] {
+        let data = try await ResolumeConnectionCore().requestData(endpoint: endpoint, path: "/api/v1/composition", timeout: timeout)
+        return (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    nonisolated static func defaultSend(_ endpoint: ResolumeEndpoint, _ path: String) async throws {
+        _ = try await ResolumeConnectionCore().requestData(endpoint: endpoint, path: path, method: .POST, timeout: timeout)
+    }
+}

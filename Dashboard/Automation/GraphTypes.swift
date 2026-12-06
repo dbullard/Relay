@@ -822,6 +822,64 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         }
     }
 
+    /// Fires one Resolume clip or column. The name is saved with the position so the node can
+    /// still find the clip after it moves in the deck.
+    struct ResolumeTriggerActionConfig: Identifiable, Codable, Equatable {
+        enum Target: String, Codable, CaseIterable {
+            case clip
+            case column
+        }
+
+        var id: UUID = UUID()
+        var profileId: UUID?
+        var target: Target = .clip
+        /// 1-based, as Resolume numbers them.
+        var layerIndex: Int?
+        var clipIndex: Int?
+        var columnIndex: Int?
+        /// The clip's or column's name when it was chosen.
+        var targetName: String = ""
+        var layerName: String = ""
+
+        init(
+            id: UUID = UUID(),
+            profileId: UUID? = nil,
+            target: Target = .clip,
+            layerIndex: Int? = nil,
+            clipIndex: Int? = nil,
+            columnIndex: Int? = nil,
+            targetName: String = "",
+            layerName: String = ""
+        ) {
+            self.id = id
+            self.profileId = profileId
+            self.target = target
+            self.layerIndex = layerIndex
+            self.clipIndex = clipIndex
+            self.columnIndex = columnIndex
+            self.targetName = targetName
+            self.layerName = layerName
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, profileId, target, layerIndex, clipIndex, columnIndex, targetName, layerName
+        }
+
+        /// Every field is optional so a node saved by another version still loads.
+        init(from decoder: Decoder) throws {
+            self.init()
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? id
+            profileId = try c.decodeIfPresent(UUID.self, forKey: .profileId)
+            target = (try? c.decodeIfPresent(String.self, forKey: .target)).flatMap { $0.flatMap(Target.init(rawValue:)) } ?? .clip
+            layerIndex = try c.decodeIfPresent(Int.self, forKey: .layerIndex)
+            clipIndex = try c.decodeIfPresent(Int.self, forKey: .clipIndex)
+            columnIndex = try c.decodeIfPresent(Int.self, forKey: .columnIndex)
+            targetName = try c.decodeIfPresent(String.self, forKey: .targetName) ?? ""
+            layerName = try c.decodeIfPresent(String.self, forKey: .layerName) ?? ""
+        }
+    }
+
     struct ShureSendActionConfig: Identifiable, Codable, Equatable {
         enum CommandKind: String, Codable, CaseIterable {
             case setChannelName
