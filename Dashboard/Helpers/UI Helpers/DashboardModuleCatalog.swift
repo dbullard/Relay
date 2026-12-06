@@ -114,6 +114,7 @@ enum DashboardModuleCatalog {
             .init(id: "sennheiser", title: "Sennheiser", subtitle: "Wireless mics + IEMs", systemImage: "dot.radiowaves.left.and.right", category: .wireless, kind: .sennheiserWireless, isPreview: true),
 
             .init(id: "propresenter", title: "ProPresenter", subtitle: "Current slide + presentation status", systemImage: "play.rectangle.on.rectangle", category: .videoPlayback, kind: .proPresenter, isPreview: false),
+            .init(id: "resolume", title: "Resolume", subtitle: "What's playing on each layer, and time left", systemImage: "square.grid.3x3.square", category: .videoPlayback, kind: .resolume(ResolumeModuleModel()), isPreview: true),
 
             .init(id: "text", title: "Text", subtitle: "Custom note or label", systemImage: "text.alignleft", category: .utility, kind: .text(TextModuleModel(header: nil, content: defaultText)), isPreview: false),
             .init(id: "image", title: "Image", subtitle: "Custom logo or image, imported and downsized", systemImage: "photo", category: .utility, kind: .image(ImageModuleModel()), isPreview: false),

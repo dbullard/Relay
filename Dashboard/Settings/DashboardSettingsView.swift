@@ -59,6 +59,7 @@ struct DashboardSettingsView: View {
         case audio = "Audio"
         case planningCenter = "Planning Center"
         case proPresenter = "ProPresenter"
+        case resolume = "Resolume"
         case liveStream = "Live Stream"
         case smartLights = "Smart Lights"
         case devices = "External Devices"
@@ -73,7 +74,7 @@ struct DashboardSettingsView: View {
         var section: SettingsSection {
             switch self {
             case .general, .audio: return .general
-            case .planningCenter, .proPresenter, .liveStream, .smartLights, .devices, .controlInputs:
+            case .planningCenter, .proPresenter, .resolume, .liveStream, .smartLights, .devices, .controlInputs:
                 return .connections
             case .lan: return .network
             case .access, .preview, .help: return .advanced
@@ -86,6 +87,7 @@ struct DashboardSettingsView: View {
             case .audio: return "mic"
             case .planningCenter: return "calendar"
             case .proPresenter: return "play.rectangle.on.rectangle"
+            case .resolume: return "square.grid.3x3.square"
             case .liveStream: return "antenna.radiowaves.left.and.right"
             case .smartLights: return "lightbulb.2"
             case .devices: return "externaldrive.connected.to.line.below"
@@ -109,6 +111,7 @@ struct DashboardSettingsView: View {
             case .planningCenter:
                 return ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"]
             case .proPresenter: return ["slides", "presentation", "host", "port", "profiles"]
+            case .resolume: return ["resolume", "arena", "avenue", "clips", "layers", "vj"]
             case .liveStream: return ["youtube", "stream", "google", "client id", "credentials"]
             case .smartLights: return ["hue", "govee", "lights", "scenes"]
             case .devices:
@@ -203,6 +206,8 @@ struct DashboardSettingsView: View {
             DashboardPCOSettingsView(showsCredentials: true)
         case .proPresenter:
             DashboardProPresenterSettingsView()
+        case .resolume:
+            DashboardResolumeSettingsView()
         case .liveStream:
             DashboardLiveStreamSettingsView(showsCredentials: true)
         case .smartLights:
