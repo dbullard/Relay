@@ -1653,14 +1653,6 @@ enum PersonModulePlugin: DashboardModulePlugin {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         )
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        // Hosted by DashboardTileEditView via `PersonModuleSettingsHostView`.
-        AnyView(EmptyView())
-    }
 }
 private extension PersonTileModel {
     /// Safe default construction even when the type only exposes `init(from:)`.

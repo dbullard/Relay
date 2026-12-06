@@ -7227,32 +7227,6 @@ extension PCOModulePlugin: DashboardModulePlugin {
             )
         )
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        let cfg = Binding<PCOModuleConfig>(
-            get: {
-                var c = PCOModuleConfig.rundownDefault()
-                c.showHeader = showsHeader.wrappedValue
-                return c
-            },
-            set: { newValue in
-                showsHeader.wrappedValue = newValue.showHeader
-                onPersist()
-            }
-        )
-
-        return AnyView(
-            PCOModuleSettingsInspector(
-                config: cfg,
-                tab: DashboardTab(name: "", tiles: []),
-                onPersist: onPersist,
-                onOpenTabSettings: {}
-            )
-        )
-    }
 }
 
 extension PCOTileView {

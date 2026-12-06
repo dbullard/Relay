@@ -371,6 +371,22 @@ enum GraphActionExecutor {
                 userInfo: userInfo
             )
 
+        case "action.resolumeTrigger":
+            let cfg = graph.resolumeTriggerActionConfigByNodeId[nodeId.uuidString]
+                ?? DashboardGraph.ResolumeTriggerActionConfig()
+            let store = ResolumeProfilesStore.shared
+            if let endpoint = store.effectiveEndpoint(for: cfg.profileId) {
+                reportRunStatus(.running, nodeId: nodeId)
+                Task {
+                    let status = await ResolumeTriggerService.fire(config: cfg, endpoint: endpoint)
+                    reportRunStatus(status, nodeId: nodeId)
+                }
+            } else if cfg.profileId != nil, !store.profiles.isEmpty {
+                reportRunStatus(.failed("The chosen Resolume profile no longer exists. Pick one in the node's settings."), nodeId: nodeId)
+            } else {
+                reportRunStatus(.failed("Add a Resolume profile in Settings › Resolume."), nodeId: nodeId)
+            }
+
         case "action.proPresenterTrigger":
             let cfg = graph.proPresenterTriggerActionConfigByNodeId[nodeId.uuidString]
                 ?? DashboardGraph.ProPresenterTriggerActionConfig()
@@ -590,7 +606,7 @@ enum GraphActionExecutor {
             let unsupportedMessage = "\(device.name) doesn't support this command."
 
             let model = device.sennheiserNetworkModel
-            let channelCount = max(1, model?.channelCount ?? 1)
+            let channelCount = ExternalDevicesStore.shared.sennheiserChannelCount(for: device)
             let channel = min(max(1, cfg.channelIndex), channelCount)
 
             switch cfg.commandKind {

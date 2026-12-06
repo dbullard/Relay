@@ -137,6 +137,7 @@ enum GraphNodeCategory: String, CaseIterable {
         case "destination.console",
              "destination.vista",
              "action.proPresenterTrigger",
+             "action.resolumeTrigger",
              "action.shureSend",
              "action.sennheiserSend":
             self = .destinations
@@ -819,6 +820,64 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             self.id = id
             self.profileId = profileId
             self.triggerPath = triggerPath
+        }
+    }
+
+    /// Fires one Resolume clip or column. The name is saved with the position so the node can
+    /// still find the clip after it moves in the deck.
+    struct ResolumeTriggerActionConfig: Identifiable, Codable, Equatable {
+        enum Target: String, Codable, CaseIterable {
+            case clip
+            case column
+        }
+
+        var id: UUID = UUID()
+        var profileId: UUID?
+        var target: Target = .clip
+        /// 1-based, as Resolume numbers them.
+        var layerIndex: Int?
+        var clipIndex: Int?
+        var columnIndex: Int?
+        /// The clip's or column's name when it was chosen.
+        var targetName: String = ""
+        var layerName: String = ""
+
+        init(
+            id: UUID = UUID(),
+            profileId: UUID? = nil,
+            target: Target = .clip,
+            layerIndex: Int? = nil,
+            clipIndex: Int? = nil,
+            columnIndex: Int? = nil,
+            targetName: String = "",
+            layerName: String = ""
+        ) {
+            self.id = id
+            self.profileId = profileId
+            self.target = target
+            self.layerIndex = layerIndex
+            self.clipIndex = clipIndex
+            self.columnIndex = columnIndex
+            self.targetName = targetName
+            self.layerName = layerName
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, profileId, target, layerIndex, clipIndex, columnIndex, targetName, layerName
+        }
+
+        /// Every field is optional so a node saved by another version still loads.
+        init(from decoder: Decoder) throws {
+            self.init()
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? id
+            profileId = try c.decodeIfPresent(UUID.self, forKey: .profileId)
+            target = (try? c.decodeIfPresent(String.self, forKey: .target)).flatMap { $0.flatMap(Target.init(rawValue:)) } ?? .clip
+            layerIndex = try c.decodeIfPresent(Int.self, forKey: .layerIndex)
+            clipIndex = try c.decodeIfPresent(Int.self, forKey: .clipIndex)
+            columnIndex = try c.decodeIfPresent(Int.self, forKey: .columnIndex)
+            targetName = try c.decodeIfPresent(String.self, forKey: .targetName) ?? ""
+            layerName = try c.decodeIfPresent(String.self, forKey: .layerName) ?? ""
         }
     }
 
@@ -2270,6 +2329,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
 
     /// Per-node ProPresenter trigger action configuration, keyed by node UUID string.
     var proPresenterTriggerActionConfigByNodeId: [String: ProPresenterTriggerActionConfig] = [:]
+    var resolumeTriggerActionConfigByNodeId: [String: ResolumeTriggerActionConfig] = [:]
 
     /// Per-node Repeater configuration, keyed by node UUID string.
     var repeaterActionConfigByNodeId: [String: RepeaterActionConfig] = [:]
@@ -2434,6 +2494,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case appControlActionConfigByNodeId
         case midiSendActionConfigByNodeId
         case proPresenterTriggerActionConfigByNodeId
+        case resolumeTriggerActionConfigByNodeId
         case repeaterActionConfigByNodeId
         case delayActionConfigByNodeId
         case quConsoleActionsByNodeId
@@ -2491,6 +2552,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.appControlActionConfigByNodeId = try c.decodeIfPresent([String: AppControlActionConfig].self, forKey: .appControlActionConfigByNodeId) ?? [:]
         self.midiSendActionConfigByNodeId = try c.decodeIfPresent([String: MIDISendActionConfig].self, forKey: .midiSendActionConfigByNodeId) ?? [:]
         self.proPresenterTriggerActionConfigByNodeId = try c.decodeIfPresent([String: ProPresenterTriggerActionConfig].self, forKey: .proPresenterTriggerActionConfigByNodeId) ?? [:]
+        self.resolumeTriggerActionConfigByNodeId = try c.decodeIfPresent([String: ResolumeTriggerActionConfig].self, forKey: .resolumeTriggerActionConfigByNodeId) ?? [:]
         self.repeaterActionConfigByNodeId = try c.decodeIfPresent([String: RepeaterActionConfig].self, forKey: .repeaterActionConfigByNodeId) ?? [:]
         self.delayActionConfigByNodeId = try c.decodeIfPresent([String: DelayActionConfig].self, forKey: .delayActionConfigByNodeId) ?? [:]
         self.quConsoleActionsByNodeId = try c.decodeIfPresent([String: [QuConsoleAction]].self, forKey: .quConsoleActionsByNodeId) ?? [:]
@@ -2548,6 +2610,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(appControlActionConfigByNodeId, forKey: .appControlActionConfigByNodeId)
         try c.encode(midiSendActionConfigByNodeId, forKey: .midiSendActionConfigByNodeId)
         try c.encode(proPresenterTriggerActionConfigByNodeId, forKey: .proPresenterTriggerActionConfigByNodeId)
+        try c.encode(resolumeTriggerActionConfigByNodeId, forKey: .resolumeTriggerActionConfigByNodeId)
         try c.encode(repeaterActionConfigByNodeId, forKey: .repeaterActionConfigByNodeId)
         try c.encode(delayActionConfigByNodeId, forKey: .delayActionConfigByNodeId)
         try c.encode(quConsoleActionsByNodeId, forKey: .quConsoleActionsByNodeId)
@@ -2603,6 +2666,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         appControlActionConfigByNodeId: [String: AppControlActionConfig] = [:],
         midiSendActionConfigByNodeId: [String: MIDISendActionConfig] = [:],
         proPresenterTriggerActionConfigByNodeId: [String: ProPresenterTriggerActionConfig] = [:],
+        resolumeTriggerActionConfigByNodeId: [String: ResolumeTriggerActionConfig] = [:],
         repeaterActionConfigByNodeId: [String: RepeaterActionConfig] = [:],
         delayActionConfigByNodeId: [String: DelayActionConfig] = [:],
         quConsoleActionsByNodeId: [String: [QuConsoleAction]] = [:],
@@ -2656,6 +2720,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.appControlActionConfigByNodeId = appControlActionConfigByNodeId
         self.midiSendActionConfigByNodeId = midiSendActionConfigByNodeId
         self.proPresenterTriggerActionConfigByNodeId = proPresenterTriggerActionConfigByNodeId
+        self.resolumeTriggerActionConfigByNodeId = resolumeTriggerActionConfigByNodeId
         self.repeaterActionConfigByNodeId = repeaterActionConfigByNodeId
         self.delayActionConfigByNodeId = delayActionConfigByNodeId
         self.quConsoleActionsByNodeId = quConsoleActionsByNodeId

@@ -398,11 +398,4 @@ enum RosterPickerModulePlugin: DashboardModulePlugin {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         )
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        AnyView(EmptyView())
-    }
 }

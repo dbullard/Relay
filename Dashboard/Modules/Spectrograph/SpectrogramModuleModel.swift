@@ -9,10 +9,8 @@ struct SpectrogramModuleModel: Codable, Equatable {
     var scrollRate: Double
     var colorMap: SpectrogramColorMap
     var showFrequencyAxis: Bool
-    var showTimeAxis: Bool
     var opacity: Double
     var isEnabled: Bool
-    var isArmedByUser: Bool
     var showsTitle: Bool
     /// When true, follow the primary input source and dB range of the RTA module
     /// in this dashboard tab, instead of this module's own settings.
@@ -28,10 +26,8 @@ struct SpectrogramModuleModel: Codable, Equatable {
         scrollRate: Double = 24,
         colorMap: SpectrogramColorMap = .defaultFirePlasma,
         showFrequencyAxis: Bool = true,
-        showTimeAxis: Bool = false,
         opacity: Double = 1.0,
         isEnabled: Bool = true,
-        isArmedByUser: Bool = false,
         showsTitle: Bool = false,
         linkToRTA: Bool = false,
         levelScale: AudioLevelScale = .dbfs
@@ -44,17 +40,15 @@ struct SpectrogramModuleModel: Codable, Equatable {
         self.scrollRate = max(1, min(60, scrollRate))
         self.colorMap = colorMap
         self.showFrequencyAxis = showFrequencyAxis
-        self.showTimeAxis = showTimeAxis
         self.opacity = max(0.1, min(1.0, opacity))
         self.isEnabled = isEnabled
-        self.isArmedByUser = isArmedByUser
         self.showsTitle = showsTitle
         self.linkToRTA = linkToRTA
     }
 
     private enum CodingKeys: String, CodingKey {
         case inputID, frequencyScale, dBRangeLow, dBRangeHigh, scrollRate, colorMap,
-             showFrequencyAxis, showTimeAxis, opacity, isEnabled, isArmedByUser, showsTitle, linkToRTA,
+             showFrequencyAxis, opacity, isEnabled, showsTitle, linkToRTA,
              levelScale
     }
 
@@ -71,11 +65,9 @@ struct SpectrogramModuleModel: Codable, Equatable {
         scrollRate = max(1, min(60, decodedScrollRate))
         colorMap = try c.decodeIfPresent(SpectrogramColorMap.self, forKey: .colorMap) ?? .defaultFirePlasma
         showFrequencyAxis = try c.decodeIfPresent(Bool.self, forKey: .showFrequencyAxis) ?? true
-        showTimeAxis = try c.decodeIfPresent(Bool.self, forKey: .showTimeAxis) ?? false
         let decodedOpacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
         opacity = max(0.1, min(1.0, decodedOpacity))
         isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
-        isArmedByUser = try c.decodeIfPresent(Bool.self, forKey: .isArmedByUser) ?? false
         showsTitle = try c.decodeIfPresent(Bool.self, forKey: .showsTitle) ?? false
         linkToRTA = try c.decodeIfPresent(Bool.self, forKey: .linkToRTA) ?? false
         levelScale = try c.decodeIfPresent(AudioLevelScale.self, forKey: .levelScale) ?? .dbfs

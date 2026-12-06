@@ -868,7 +868,7 @@ struct GraphRuntime {
             }
 
         case .sennheiser:
-            let count = max(1, device.sennheiserNetworkModel?.channelCount ?? 1)
+            let count = ExternalDevicesStore.shared.sennheiserChannelCount(for: device)
             let channels = mode == .allChannels ? Array(1...count) : [channelIndex]
             return channels.compactMap { currentChannel in
                 if let cached = ExternalDevicesStore.shared.cachedSennheiserChannelName(deviceID: deviceId, channelIndex: currentChannel) {

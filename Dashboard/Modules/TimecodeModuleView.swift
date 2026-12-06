@@ -221,17 +221,6 @@ enum TimecodeModulePlugin: DashboardModulePlugin {
         )
         return AnyView(TimecodeModuleView(config: configBinding))
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        _ = showsHeader
-        return AnyView(TimecodeModuleSettingsHost(
-            config: .constant(TimecodeModuleConfig.default()),
-            onPersist: onPersist
-        ))
-    }
 }
 
 struct TimecodeModuleSettingsHost: View {

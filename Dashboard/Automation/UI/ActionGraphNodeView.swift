@@ -21,6 +21,7 @@ enum DashboardActionKind: String, CaseIterable {
     case appControl = "action.appControl"
     case midiSend = "action.midiSend"
     case proPresenterTrigger = "action.proPresenterTrigger"
+    case resolumeTrigger = "action.resolumeTrigger"
     case smartLightControl = "action.smartLightControl"
     case shureSend = "action.shureSend"
     case sennheiserSend = "action.sennheiserSend"
@@ -38,6 +39,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .appControl: return "In-App Action"
         case .midiSend: return "MIDI Send"
         case .proPresenterTrigger: return "ProPresenter Trigger"
+        case .resolumeTrigger: return "Resolume"
         case .smartLightControl: return "Smart Light Control"
         case .shureSend: return "Shure Wireless"
         case .sennheiserSend: return "Sennheiser Wireless"
@@ -53,6 +55,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .appControl: return "Control Relay UI and document actions"
         case .midiSend: return "Send MIDI note, CC, PC, or SysEx"
         case .proPresenterTrigger: return "Trigger a ProPresenter action"
+        case .resolumeTrigger: return "Fire a Resolume clip or column"
         case .smartLightControl: return "Control smart lights, plugs, and scenes"
         case .shureSend: return "Send control commands to a Shure receiver"
         case .sennheiserSend: return "Send control commands to a Sennheiser receiver"
@@ -68,6 +71,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .appControl: return "macwindow.on.rectangle"
         case .midiSend: return "pianokeys"
         case .proPresenterTrigger: return "play.rectangle.on.rectangle"
+        case .resolumeTrigger: return "square.grid.3x3.square"
         case .smartLightControl: return "lightbulb.2"
         case .shureSend: return "dot.radiowaves.left.and.right"
         case .sennheiserSend: return "dot.radiowaves.left.and.right"
@@ -1744,6 +1748,194 @@ struct ProPresenterTriggerActionSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.yellow)
             }
+        }
+    }
+}
+
+/// Settings for the Resolume node: which profile, and the one clip or column it fires.
+/// The list is read from Resolume once when shown (and on Refresh). If Resolume can't be
+/// reached the saved choice stays, with a note.
+struct ResolumeTriggerActionSettingsView: View {
+    @Binding var config: DashboardGraph.ResolumeTriggerActionConfig
+
+    @ObservedObject private var profilesStore = ResolumeProfilesStore.shared
+    @State private var composition: ResolumeComposition?
+    @State private var loadError: String?
+    @State private var isLoading = false
+
+    /// One entry in the clip/column list. Equal when it points at the same slot with the same
+    /// name; the layer's name is carried along but doesn't count.
+    private struct Choice: Hashable {
+        var layerIndex: Int?
+        var clipIndex: Int?
+        var columnIndex: Int?
+        var name: String
+        var layerName: String = ""
+        var label: String
+
+        static func == (a: Choice, b: Choice) -> Bool {
+            a.layerIndex == b.layerIndex && a.clipIndex == b.clipIndex
+                && a.columnIndex == b.columnIndex && a.name == b.name
+        }
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(layerIndex)
+            hasher.combine(clipIndex)
+            hasher.combine(columnIndex)
+            hasher.combine(name)
+        }
+    }
+
+    private var endpoint: ResolumeEndpoint? {
+        profilesStore.effectiveEndpoint(for: config.profileId)
+    }
+
+    private var choices: [Choice] {
+        guard let composition else { return [] }
+        switch config.target {
+        case .clip:
+            return composition.layers.flatMap { layer in
+                layer.clips.filter { !$0.isEmpty }.map { clip in
+                    let name = clip.name.isEmpty ? "Clip \(clip.clipIndex)" : clip.name
+                    return Choice(layerIndex: layer.index, clipIndex: clip.clipIndex, name: clip.name,
+                                  layerName: layer.name, label: "\(layer.name) › \(name)")
+                }
+            }
+        case .column:
+            return composition.columns.map {
+                Choice(columnIndex: $0.index, name: $0.name, label: "\($0.index) · \($0.name)")
+            }
+        }
+    }
+
+    /// The saved target as a list entry, or nil when nothing is chosen for this kind.
+    private var savedChoice: Choice? {
+        switch config.target {
+        case .clip:
+            guard config.layerIndex != nil || !config.targetName.isEmpty else { return nil }
+            return Choice(layerIndex: config.layerIndex, clipIndex: config.clipIndex, name: config.targetName,
+                          layerName: config.layerName, label: savedLabel)
+        case .column:
+            guard config.columnIndex != nil || !config.targetName.isEmpty else { return nil }
+            return Choice(columnIndex: config.columnIndex, name: config.targetName, label: savedLabel)
+        }
+    }
+
+    private var savedLabel: String {
+        let base: String
+        if config.target == .clip, !config.layerName.isEmpty, !config.targetName.isEmpty {
+            base = "\(config.layerName) › \(config.targetName)"
+        } else {
+            base = ResolumeTriggerResolver.label(for: config)
+        }
+        return composition == nil ? base : "\(base) (not found)"
+    }
+
+    private var selection: Binding<Choice?> {
+        Binding(
+            get: { savedChoice },
+            set: { choice in
+                var v = config
+                v.layerIndex = choice?.layerIndex
+                v.clipIndex = choice?.clipIndex
+                v.columnIndex = choice?.columnIndex
+                v.targetName = choice?.name ?? ""
+                v.layerName = choice?.layerName ?? ""
+                config = v
+            }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Resolume")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+            if profilesStore.profiles.isEmpty {
+                Label("Add a Resolume profile in Settings › Resolume.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.yellow)
+            } else {
+                row("Profile") {
+                    GraphPicker("Profile", selection: $config.profileId) {
+                        Text("First enabled").tag(UUID?.none)
+                        ForEach(profilesStore.profiles) { profile in
+                            Text(profile.name.isEmpty ? profile.displayHostPort : profile.name).tag(Optional(profile.id))
+                        }
+                    }
+                    .labelsHidden()
+                }
+
+                row("Fire") {
+                    GraphPicker("Fire", selection: $config.target) {
+                        Text("Clip").tag(DashboardGraph.ResolumeTriggerActionConfig.Target.clip)
+                        Text("Column").tag(DashboardGraph.ResolumeTriggerActionConfig.Target.column)
+                    }
+                    .graphPickerStyle(.segmented)
+                    .labelsHidden()
+                }
+
+                row(config.target == .clip ? "Clip" : "Column") {
+                    HStack(spacing: 6) {
+                        GraphPicker(config.target == .clip ? "Clip" : "Column", selection: selection) {
+                            Text("Choose…").tag(Choice?.none)
+                            ForEach(choices, id: \.self) { choice in
+                                Text(choice.label).tag(Optional(choice))
+                            }
+                            if let saved = savedChoice, !choices.contains(saved) {
+                                Text(saved.label).tag(Optional(saved))
+                            }
+                        }
+                        .labelsHidden()
+                        Button {
+                            Task { await load() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(isLoading || endpoint == nil)
+                        .help("Read clips and columns from Resolume again")
+                        .accessibilityLabel("Refresh clips and columns")
+                    }
+                }
+
+                if let loadError {
+                    Label(loadError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                }
+            }
+        }
+        .task(id: endpoint) { await load() }
+    }
+
+    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.caption)
+                .opacity(0.8)
+                .frame(width: 60, alignment: .leading)
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func load() async {
+        guard let endpoint else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let data = try await ResolumeConnectionCore().requestData(endpoint: endpoint, path: "/api/v1/composition", timeout: 3)
+            let json = (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            guard endpoint == self.endpoint else { return }
+            composition = ResolumeComposition.parse(json)
+            loadError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            guard endpoint == self.endpoint else { return }
+            loadError = "Can't reach Resolume at \(endpoint.display). The saved choice is kept."
         }
     }
 }

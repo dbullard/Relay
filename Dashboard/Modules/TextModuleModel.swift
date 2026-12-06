@@ -2277,14 +2277,6 @@ enum TextModulePlugin: DashboardModulePlugin {
         }
         return AnyView(ResolvedTextModuleTileView(tab: tab, model: model))
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        // NOTE: settings are hosted by DashboardTileEditView via TextModuleSettingsView
-        AnyView(EmptyView())
-    }
 }
 
 private struct ResolvedTextModuleTileView: View {

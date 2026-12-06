@@ -1731,7 +1731,7 @@ struct ModuleGroupNodeView: View {
                   let device = sennheiserDevices.first(where: { $0.id == deviceId }) else {
                 return 1
             }
-            return max(1, device.sennheiserNetworkModel?.channelCount ?? 1)
+            return ExternalDevicesStore.shared.sennheiserChannelCount(for: device)
         }
     }
 

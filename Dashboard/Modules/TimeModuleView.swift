@@ -930,17 +930,6 @@ enum TimeModulePlugin: DashboardModulePlugin {
             isLiveMode: isLiveMode
         ))
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        _ = showsHeader
-        return AnyView(TimeModuleSettingsHost(
-            config: .constant(TimeModuleConfig.default()),
-            onPersist: onPersist
-        ))
-    }
 }
 struct TimeModuleSettingsHost: View {
     @Binding var config: TimeModuleConfig

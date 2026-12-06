@@ -216,6 +216,7 @@
 				Helpers/Integrations/Connections/ProPresenterConnection.swift,
 				Helpers/Integrations/Connections/ProPresenterKeychainStore.swift,
 				Helpers/Integrations/Connections/ResolumeConnection.swift,
+				Helpers/Integrations/Connections/ResolumeComposition.swift,
 				Helpers/Integrations/Connections/SennheiserWirelessDestinationService.swift,
 				Helpers/Integrations/Connections/PrivateHostPolicy.swift,
 				Helpers/Integrations/Connections/ShureHTTPProbe.swift,

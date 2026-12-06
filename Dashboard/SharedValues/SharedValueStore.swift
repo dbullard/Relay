@@ -385,7 +385,9 @@ actor SharedValueRegistry {
         return value
     }
 
-    func syncSuggestedWirelessValues(devices: [ExternalDeviceConfig]) -> Bool {
+    /// `sennheiserChannelCounts` comes from the main actor (ExternalDevicesStore), since a
+    /// Spectera's count is only known from what it reported.
+    func syncSuggestedWirelessValues(devices: [ExternalDeviceConfig], sennheiserChannelCounts: [UUID: Int] = [:]) -> Bool {
         var didChange = false
         for device in devices {
             let channelCount: Int
@@ -395,7 +397,7 @@ actor SharedValueRegistry {
                 channelCount = device.effectiveShureChannelCount
                 makeBinding = { .shure(deviceID: device.id, channel: $0, field: $1) }
             case .sennheiserWireless:
-                channelCount = device.sennheiserNetworkModel?.channelCount ?? 1
+                channelCount = sennheiserChannelCounts[device.id] ?? device.sennheiserNetworkModel?.channelCount ?? 1
                 makeBinding = { .sennheiser(deviceID: device.id, channel: $0, field: $1) }
             default:
                 continue
@@ -808,7 +810,15 @@ final class SharedValueStore {
     }
 
     func syncSuggestedWirelessValues(devices: [ExternalDeviceConfig]) async {
-        guard await registry.syncSuggestedWirelessValues(devices: devices) else { return }
+        let sennheiserChannelCounts = Dictionary(
+            devices.filter { $0.kind == .sennheiserWireless }
+                .map { ($0.id, ExternalDevicesStore.shared.sennheiserChannelCount(for: $0)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard await registry.syncSuggestedWirelessValues(
+            devices: devices,
+            sennheiserChannelCounts: sennheiserChannelCounts
+        ) else { return }
         await registry.persistNow()
         await publishPendingChanges()
     }

@@ -39,14 +39,6 @@ struct SennheiserWirelessModulePlugin: DashboardModulePlugin {
             )
         )
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        // No standalone settings panel — everything lives in the inspector
-        AnyView(EmptyView())
-    }
 }
 // MARK: - Module Config
 
@@ -381,6 +373,9 @@ final class SennheiserWirelessService: ObservableObject {
 
     private func cacheChannelNames(deviceID: UUID, snapshots: [SennheiserChannelSnapshot]) {
         guard !snapshots.isEmpty else { return }
+        if let highest = snapshots.map(\.channelIndex).max() {
+            ExternalDevicesStore.shared.recordSennheiserReportedChannelCount(deviceID: deviceID, count: highest)
+        }
         var map = channelNamesByDevice[deviceID] ?? [:]
         for snap in snapshots {
             guard let name = snap.channelName, !name.isEmpty else { continue }
@@ -525,7 +520,8 @@ final class SennheiserWirelessService: ObservableObject {
 
 // MARK: - EW-DX (SSC v1 UDP) Client
 
-private final class SennheiserEWDXClient {
+/// Internal (not private) so the message parser can be unit tested.
+final class SennheiserEWDXClient {
     private struct ChannelState {
         var name: String?
         var frequencyMHz: Double?
@@ -720,7 +716,7 @@ private final class SennheiserEWDXClient {
         }
     }
 
-    private func handleMessage(_ json: [String: Any]) {
+    func handleMessage(_ json: [String: Any]) {
         let payload = SennheiserJSON.unwrapOSC(json)
 
         if let m = payload["m"] as? [String: Any] {
@@ -771,7 +767,8 @@ private final class SennheiserEWDXClient {
 
 // MARK: - Digital 6000 UDP Client (EM 6000)
 
-private final class SennheiserDigital6000Client {
+/// Internal (not private) so the message parser can be unit tested.
+final class SennheiserDigital6000Client {
     private struct ChannelState {
         var name: String?
         var frequencyMHz: Double?
@@ -1006,7 +1003,7 @@ private final class SennheiserDigital6000Client {
         }
     }
 
-    private func handleMessage(_ json: [String: Any]) {
+    func handleMessage(_ json: [String: Any]) {
         let payload = SennheiserJSON.unwrapOSC(json)
 
         if let mm = payload["mm"] as? [Any] {
@@ -1093,7 +1090,8 @@ private final class SennheiserDigital6000Client {
 
 // MARK: - MCP Client (EW 300/500 G4)
 
-private final class SennheiserMCPClient {
+/// Internal (not private) so the message parser can be unit tested.
+final class SennheiserMCPClient {
     private struct ChannelState {
         var name: String?
         var frequencyMHz: Double?
@@ -1271,7 +1269,7 @@ private final class SennheiserMCPClient {
         }
     }
 
-    private func handleMessage(_ text: String) {
+    func handleMessage(_ text: String) {
         let lines = text
             .replacingOccurrences(of: "\r", with: "\n")
             .split(separator: "\n")
@@ -2095,7 +2093,7 @@ struct SennheiserWirelessModuleInspector: View {
     private var channelOptions: [ChannelOption] {
         var out: [ChannelOption] = []
         for d in sennDevices {
-            let maxCh = max(1, inferredChannelCount(for: d))
+            let maxCh = ExternalDevicesStore.shared.sennheiserChannelCount(for: d)
             for ch in 1...maxCh {
                 out.append(ChannelOption(deviceID: d.id, channelIndex: ch))
             }
@@ -2130,21 +2128,6 @@ struct SennheiserWirelessModuleInspector: View {
         }
 
         return "\(deviceName) — CH \(option.channelIndex)"
-    }
-
-    private func inferredChannelCount(for device: ExternalDeviceConfig) -> Int {
-        guard let code = device.sennheiserModelIdentifier?.uppercased() else {
-            return 1
-        }
-
-        if code.contains("EW-DX") {
-            if code.contains("EM 4") { return 4 }
-            if code.contains("EM 2") { return 2 }
-        }
-        if code.contains("EM 6000") || code.contains("DIGITAL 6000") { return 2 }
-        if code.contains("IEM") { return 1 }
-
-        return 1
     }
 
     public var body: some View {

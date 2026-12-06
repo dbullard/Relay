@@ -1069,13 +1069,6 @@ enum DocumentModulePlugin: DashboardModulePlugin {
         }
         return AnyView(DocumentModuleView(model: model))
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        AnyView(EmptyView())
-    }
 }
 
 // MARK: - Tolerant decoding

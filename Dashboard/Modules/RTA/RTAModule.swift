@@ -11,8 +11,4 @@ struct RTAModulePlugin: DashboardModulePlugin {
     ) -> AnyView {
         AnyView(RTATileView(tab: tab, tile: tile, module: module, isLiveMode: isLiveMode))
     }
-
-    static func settingsView(showsHeader: Binding<Bool>, onPersist: @escaping () -> Void) -> AnyView {
-        AnyView(EmptyView())
-    }
 }
