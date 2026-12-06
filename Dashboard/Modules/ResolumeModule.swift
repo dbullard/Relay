@@ -484,7 +484,7 @@ struct ResolumeModuleView: View {
     private func thumbnail(for clip: ResolumeClipSlot?, size: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         return Group {
-            if let url = thumbnailURL(for: clip) {
+            if let url = clip?.thumbnailURL(base: endpoint.baseURL) {
                 AsyncImage(url: url) { phase in
                     if case .success(let image) = phase {
                         image.resizable().scaledToFill()
@@ -500,13 +500,6 @@ struct ResolumeModuleView: View {
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
         .accessibilityHidden(true)
-    }
-
-    private func thumbnailURL(for clip: ResolumeClipSlot?) -> URL? {
-        guard let path = clip?.thumbnailPath?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !path.isEmpty, !path.contains("thumbnail/dummy"),
-              let base = endpoint.baseURL else { return nil }
-        return base.appendingPathComponent(path.hasPrefix("/") ? String(path.dropFirst()) : path)
     }
 
     private func failedView(reason: String) -> some View {

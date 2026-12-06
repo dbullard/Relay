@@ -129,6 +129,29 @@ nonisolated extension ResolumeClipSlot {
     }
 }
 
+nonisolated extension ResolumeClipSlot {
+    /// Where to load the clip's thumbnail on the Resolume at `base`: the path Resolume gives
+    /// (under /api/v1 unless it already starts with /api/), else the clip's by-id thumbnail.
+    /// Nil for empty slots and Resolume's placeholder image.
+    func thumbnailURL(base: URL?) -> URL? {
+        guard !isEmpty, let base else { return nil }
+        let given = thumbnailPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let path: String
+        if !given.isEmpty {
+            if given.contains("thumbnail/dummy") { return nil }
+            let rooted = given.hasPrefix("/") ? given : "/" + given
+            path = rooted.hasPrefix("/api/") ? rooted : "/api/v1" + rooted
+        } else if let id {
+            path = "/api/v1/composition/clips/by-id/\(id)/thumbnail"
+        } else {
+            return nil
+        }
+        var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        components?.path = path
+        return components?.url
+    }
+}
+
 /// What the tile shows for a playing clip. Only clips that play once get a countdown, so a
 /// countdown always means "this will end".
 nonisolated struct ResolumeCounter: Equatable {
