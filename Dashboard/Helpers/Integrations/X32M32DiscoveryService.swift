@@ -32,7 +32,6 @@ struct X32M32DiscoveredConsole: Identifiable, Hashable {
 final class X32M32DiscoveryService: ObservableObject {
     @Published private(set) var devices: [X32M32DiscoveredConsole] = []
     @Published private(set) var isRunning: Bool = false
-    @Published private(set) var didActivity: Bool = false
     var debugLoggingEnabled: Bool = false
 
     private let port: UInt16 = 10023
@@ -55,12 +54,6 @@ final class X32M32DiscoveryService: ObservableObject {
         RelayDiagnosticsStore.shared.recordThrottledError(message, tag: "X32/M32", key: "x32m32_\(keySuffix)", minInterval: diagnosticsMinInterval)
     }
 
-    private func markActivity() {
-        DispatchQueue.main.async { [weak self] in
-            self?.didActivity = true
-            self?.didActivity = false
-        }
-    }
 
     func startScan() {
         guard !isRunning else { return }
@@ -165,13 +158,11 @@ final class X32M32DiscoveryService: ObservableObject {
 
         for broadcastIP in broadcastTargets(for: subnets) {
             probeCount += 1
-            markActivity()
             sendProbe(probe, to: broadcastIP)
         }
 
         for ip in targets {
             probeCount += 1
-            markActivity()
             sendProbe(probe, to: ip)
         }
         #endif
@@ -211,7 +202,6 @@ final class X32M32DiscoveryService: ObservableObject {
             let ip = ipString(from: addr)
             let payload = Data(buffer.prefix(received))
             counters.increment("replyPacket")
-            markActivity()
             let messages = OSCCodec.decode(packet: payload)
 
             for message in messages {

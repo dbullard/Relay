@@ -34,7 +34,6 @@ struct WingDiscoveredConsole: Identifiable, Hashable {
 final class WingDiscoveryService: ObservableObject {
     @Published private(set) var devices: [WingDiscoveredConsole] = []
     @Published private(set) var isRunning: Bool = false
-    @Published private(set) var didActivity: Bool = false
     var debugLoggingEnabled: Bool = false
 
     private let port: UInt16 = 2223
@@ -45,12 +44,6 @@ final class WingDiscoveryService: ObservableObject {
     private var probeTimer: DispatchSourceTimer?
     private var devicesByIP: [String: WingDiscoveredConsole] = [:]
 
-    private func markActivity() {
-        DispatchQueue.main.async { [weak self] in
-            self?.didActivity = true
-            self?.didActivity = false
-        }
-    }
 
     func startScan() {
         guard !isRunning else { return }
@@ -152,7 +145,6 @@ final class WingDiscoveryService: ObservableObject {
     private func sendProbeBroadcast() {
         #if canImport(Darwin)
         let probe = OSCCodec.encode(message: OSCMessage(address: "/?"))
-        markActivity()
         sendProbe(probe, to: "255.255.255.255")
         #endif
     }
@@ -190,7 +182,6 @@ final class WingDiscoveryService: ObservableObject {
 
             let ip = ipString(from: addr)
             let payload = Data(buffer.prefix(received))
-            markActivity()
             let messages = OSCCodec.decode(packet: payload)
 
             for message in messages {
