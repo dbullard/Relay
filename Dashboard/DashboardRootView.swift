@@ -11190,6 +11190,7 @@ private struct DashboardLiveModeChromeView: View {
     let onToggleGraphCanvas: () -> Void
 
     @State private var isMorePopoverPresented = false
+    @State private var isTabPickerPresented = false
 
     private var iconScale: Image.Scale { .medium }
 
@@ -11226,42 +11227,7 @@ private struct DashboardLiveModeChromeView: View {
             .help(shortcutHelp("Previous Tab", "⌘["))
             .accessibilityLabel("Previous Tab")
 
-            Menu {
-                ForEach(tabItems) { item in
-                    Button {
-                        interactionWrapped {
-                            onSelectTab(item)
-                        }()
-                    } label: {
-                        if item.id == selectedTabID {
-                            Label(item.title, systemImage: "checkmark")
-                        } else {
-                            Text(item.title)
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(selectedTitle)
-                        .font(barFont)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .imageScale(.small)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 14)
-                .frame(minWidth: 170, minHeight: buttonSize)
-                .background(Color.primary.opacity(0.08), in: Capsule(style: .continuous))
-                .contentShape(Capsule(style: .continuous))
-            }
-            .menuStyle(.borderlessButton)
-            .buttonStyle(.plain)
-            .accessibilityLabel("Tab, \(selectedTitle)")
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in onInteractionBegan() }
-                    .onEnded { _ in onInteractionEnded() }
-            )
+            tabPickerButton
 
             Button(action: interactionWrapped(onSelectNextTab)) {
                 Image(systemName: "chevron.right")
@@ -11294,6 +11260,69 @@ private struct DashboardLiveModeChromeView: View {
         .padding(.vertical, 8)
         .liveModePillSurface()
         .frame(maxWidth: 520)
+    }
+
+    /// The current tab's name; opens a list of tabs. A Button + popover rather than a Menu,
+    /// for the same touch-screen reasons as ⋯ below.
+    private var tabPickerButton: some View {
+        Button {
+            isTabPickerPresented.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Text(selectedTitle)
+                    .font(barFont)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .imageScale(.small)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .frame(minWidth: 170, minHeight: buttonSize)
+            .background(Color.primary.opacity(0.08), in: Capsule(style: .continuous))
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Tab, \(selectedTitle)")
+        .accessibilityHint("Shows the list of tabs")
+        .popover(isPresented: $isTabPickerPresented, arrowEdge: .top) {
+            tabPickerContent
+        }
+        // Keeps the bar from auto-hiding while the list is open.
+        .onChange(of: isTabPickerPresented) { _, isPresented in
+            if isPresented {
+                onInteractionBegan()
+            } else {
+                onInteractionEnded()
+            }
+        }
+    }
+
+    private var tabPickerContent: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(tabItems) { item in
+                        LiveModeTabPickerRow(
+                            title: item.title,
+                            isSelected: item.id == selectedTabID,
+                            minHeight: buttonSize
+                        ) {
+                            isTabPickerPresented = false
+                            interactionWrapped { onSelectTab(item) }()
+                        }
+                        .id(item.id)
+                    }
+                }
+                .padding(6)
+            }
+            .frame(minWidth: 240, maxHeight: 440)
+            .fixedSize(horizontal: false, vertical: true)
+            .onAppear {
+                if let selectedTabID {
+                    proxy.scrollTo(selectedTabID, anchor: .center)
+                }
+            }
+        }
     }
 
     /// ⋯ with the occasional tasks. A Button + popover, not a Menu: on a touch screen the
@@ -11380,6 +11409,41 @@ private struct DashboardLiveModeChromeView: View {
             action()
             onInteractionEnded()
         }
+    }
+}
+
+/// One tab in the Live Mode tab list: a finger-tall row with a checkmark on the current
+/// tab, and a hover highlight like a native menu item.
+private struct LiveModeTabPickerRow: View {
+    let title: String
+    let isSelected: Bool
+    let minHeight: CGFloat
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold))
+                    .opacity(isSelected ? 1 : 0)
+                    .frame(width: 18, alignment: .center)
+                Text(title)
+                    .lineLimit(1)
+                Spacer(minLength: 16)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isHovering ? Color.primary.opacity(0.08) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
