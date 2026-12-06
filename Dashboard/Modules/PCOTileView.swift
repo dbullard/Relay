@@ -253,6 +253,8 @@ struct PCOModuleConfig: Codable, Equatable {
     var rundownMyNotesColumnWidth: Double = PCORundownColumnWidthKey.myNotes.defaultWidth
     /// Leading SF Symbol on each item title showing its Planning Center item type.
     var showRundownItemTypeIcons: Bool = true
+    /// When false, the rundown tile shows only its title and summary line, without the item list.
+    var showRundownList: Bool = true
     var showSummaryLine: Bool
     var summaryLineOrder: [PCOSummaryField]
     var summaryLineHidden: [PCOSummaryField]
@@ -369,6 +371,7 @@ struct PCOModuleConfig: Codable, Equatable {
         case showRundownMyNotesColumn
         case rundownMyNotesColumnWidth
         case showRundownItemTypeIcons
+        case showRundownList
         case showSummaryLine
         case summaryLineOrder
         case summaryLineHidden
@@ -412,6 +415,7 @@ struct PCOModuleConfig: Codable, Equatable {
         showRundownMyNotesColumn: Bool = false,
         rundownMyNotesColumnWidth: Double = PCORundownColumnWidthKey.myNotes.defaultWidth,
         showRundownItemTypeIcons: Bool = true,
+        showRundownList: Bool = true,
         showSummaryLine: Bool,
         summaryLineOrder: [PCOSummaryField] = PCOSummaryField.defaultOrder,
         summaryLineHidden: [PCOSummaryField] = [],
@@ -453,6 +457,7 @@ struct PCOModuleConfig: Codable, Equatable {
         self.showRundownMyNotesColumn = showRundownMyNotesColumn
         self.rundownMyNotesColumnWidth = rundownMyNotesColumnWidth
         self.showRundownItemTypeIcons = showRundownItemTypeIcons
+        self.showRundownList = showRundownList
         self.showSummaryLine = showSummaryLine
         self.summaryLineOrder = summaryLineOrder
         self.summaryLineHidden = summaryLineHidden
@@ -501,6 +506,7 @@ struct PCOModuleConfig: Codable, Equatable {
         self.showRundownMyNotesColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownMyNotesColumn) ?? false
         self.rundownMyNotesColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownMyNotesColumnWidth) ?? PCORundownColumnWidthKey.myNotes.defaultWidth
         self.showRundownItemTypeIcons = try container.decodeIfPresent(Bool.self, forKey: .showRundownItemTypeIcons) ?? true
+        self.showRundownList = try container.decodeIfPresent(Bool.self, forKey: .showRundownList) ?? true
         self.showSummaryLine = try container.decodeIfPresent(Bool.self, forKey: .showSummaryLine) ?? true
         self.summaryLineOrder = try container.decodeIfPresent([PCOSummaryField].self, forKey: .summaryLineOrder) ?? PCOSummaryField.defaultOrder
         self.summaryLineHidden = try container.decodeIfPresent([PCOSummaryField].self, forKey: .summaryLineHidden) ?? []
@@ -545,6 +551,7 @@ struct PCOModuleConfig: Codable, Equatable {
         try container.encode(showRundownMyNotesColumn, forKey: .showRundownMyNotesColumn)
         try container.encode(rundownMyNotesColumnWidth, forKey: .rundownMyNotesColumnWidth)
         try container.encode(showRundownItemTypeIcons, forKey: .showRundownItemTypeIcons)
+        try container.encode(showRundownList, forKey: .showRundownList)
         try container.encode(showSummaryLine, forKey: .showSummaryLine)
         try container.encode(summaryLineOrder, forKey: .summaryLineOrder)
         try container.encode(summaryLineHidden, forKey: .summaryLineHidden)
@@ -1005,118 +1012,130 @@ struct PCOModuleSettingsInspector: View {
 
                     Divider()
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Rundown columns")
-                                .font(.headline)
-                            Spacer()
-                            Button("Reset widths") {
-                                config.rundownTimeColumnWidth = PCORundownColumnWidthKey.time.defaultWidth
-                                config.rundownKeyColumnWidth = PCORundownColumnWidthKey.key.defaultWidth
-                                config.rundownTypeColumnWidth = PCORundownColumnWidthKey.type.defaultWidth
-                                config.rundownLengthColumnWidth = PCORundownColumnWidthKey.length.defaultWidth
-                                config.rundownArrangementColumnWidth = PCORundownColumnWidthKey.arrangement.defaultWidth
-                                config.rundownBPMColumnWidth = PCORundownColumnWidthKey.bpm.defaultWidth
-                                config.rundownCCLIColumnWidth = PCORundownColumnWidthKey.ccli.defaultWidth
-                                config.rundownSequenceColumnWidth = PCORundownColumnWidthKey.sequence.defaultWidth
-                                config.rundownNotesColumnWidth = PCORundownColumnWidthKey.notes.defaultWidth
-                                config.rundownMyNotesColumnWidth = PCORundownColumnWidthKey.myNotes.defaultWidth
-                                onPersist()
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                        }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle("Show rundown list", isOn: persistedBinding(for: \.showRundownList))
 
-                        Text("Choose which columns this module renders. Drag a column edge in the rundown header to resize it.")
+                        Text(config.showRundownList
+                             ? "Shows the plan's items below the title."
+                             : "The tile shows only the title and summary line.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
 
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], alignment: .leading, spacing: 8) {
-                            optionChip("Icons", isSelected: config.showRundownItemTypeIcons) {
-                                toggleRundownColumn(\.showRundownItemTypeIcons)
-                            }
-                            optionChip("Service times", isSelected: config.showRundownServiceTimeColumn) {
-                                toggleRundownColumn(\.showRundownServiceTimeColumn)
-                            }
-                            optionChip("Key", isSelected: config.showRundownKeyColumn) {
-                                toggleRundownColumn(\.showRundownKeyColumn)
-                            }
-                            optionChip("Type", isSelected: config.showRundownTypeColumn) {
-                                toggleRundownColumn(\.showRundownTypeColumn)
-                            }
-                            optionChip("Length", isSelected: config.showRundownLengthColumn) {
-                                toggleRundownColumn(\.showRundownLengthColumn)
-                            }
-                            optionChip("Arrangement", isSelected: config.showRundownArrangementColumn) {
-                                toggleRundownColumn(\.showRundownArrangementColumn)
-                            }
-                            optionChip("BPM", isSelected: config.showRundownBPMColumn) {
-                                toggleRundownColumn(\.showRundownBPMColumn)
-                            }
-                            optionChip("CCLI", isSelected: config.showRundownCCLIColumn) {
-                                toggleRundownColumn(\.showRundownCCLIColumn)
-                            }
-                            optionChip("Sequence", isSelected: config.showRundownSequenceColumn) {
-                                toggleRundownColumn(\.showRundownSequenceColumn)
-                            }
-                            optionChip("Notes", isSelected: config.showRundownNotesColumn) {
-                                toggleRundownColumn(\.showRundownNotesColumn)
-                            }
-                            optionChip("My Notes", isSelected: config.showRundownMyNotesColumn) {
-                                toggleRundownColumn(\.showRundownMyNotesColumn)
-                            }
-                        }
-
-                        if config.showRundownNotesColumn {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text("Visible note categories")
-                                        .font(.headline)
-                                    Spacer()
-                                    if !usesDefaultRundownNoteCategorySelection {
-                                        Button("Show All") {
-                                            config.rundownVisibleNoteCategories = nil
-                                            onPersist()
-                                        }
-                                        .buttonStyle(.borderless)
-                                        .font(.caption)
-                                    }
+                    if config.showRundownList {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("Rundown columns")
+                                    .font(.headline)
+                                Spacer()
+                                Button("Reset widths") {
+                                    config.rundownTimeColumnWidth = PCORundownColumnWidthKey.time.defaultWidth
+                                    config.rundownKeyColumnWidth = PCORundownColumnWidthKey.key.defaultWidth
+                                    config.rundownTypeColumnWidth = PCORundownColumnWidthKey.type.defaultWidth
+                                    config.rundownLengthColumnWidth = PCORundownColumnWidthKey.length.defaultWidth
+                                    config.rundownArrangementColumnWidth = PCORundownColumnWidthKey.arrangement.defaultWidth
+                                    config.rundownBPMColumnWidth = PCORundownColumnWidthKey.bpm.defaultWidth
+                                    config.rundownCCLIColumnWidth = PCORundownColumnWidthKey.ccli.defaultWidth
+                                    config.rundownSequenceColumnWidth = PCORundownColumnWidthKey.sequence.defaultWidth
+                                    config.rundownNotesColumnWidth = PCORundownColumnWidthKey.notes.defaultWidth
+                                    config.rundownMyNotesColumnWidth = PCORundownColumnWidthKey.myNotes.defaultWidth
+                                    onPersist()
                                 }
+                                .buttonStyle(.borderless)
+                                .font(.caption)
+                            }
 
-                                if availableRundownNoteCategories.isEmpty {
-                                    Text("Refresh the rundown to load available note categories.")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    Text(usesDefaultRundownNoteCategorySelection
-                                         ? "All note categories are currently visible."
-                                         : "Only the selected note categories will appear in the Notes column. Clear all to show none.")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                            Text("Choose which columns this module renders. Drag a column edge in the rundown header to resize it.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
 
-                                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
-                                        ForEach(availableRundownNoteCategories, id: \.self) { category in
-                                            let isSelected = usesDefaultRundownNoteCategorySelection || selectedRundownNoteCategories.contains(category)
-                                            optionChip(category, isSelected: isSelected) {
-                                                var updated = selectedRundownNoteCategories
-                                                if usesDefaultRundownNoteCategorySelection {
-                                                    updated = Set(availableRundownNoteCategories)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], alignment: .leading, spacing: 8) {
+                                optionChip("Icons", isSelected: config.showRundownItemTypeIcons) {
+                                    toggleRundownColumn(\.showRundownItemTypeIcons)
+                                }
+                                optionChip("Service times", isSelected: config.showRundownServiceTimeColumn) {
+                                    toggleRundownColumn(\.showRundownServiceTimeColumn)
+                                }
+                                optionChip("Key", isSelected: config.showRundownKeyColumn) {
+                                    toggleRundownColumn(\.showRundownKeyColumn)
+                                }
+                                optionChip("Type", isSelected: config.showRundownTypeColumn) {
+                                    toggleRundownColumn(\.showRundownTypeColumn)
+                                }
+                                optionChip("Length", isSelected: config.showRundownLengthColumn) {
+                                    toggleRundownColumn(\.showRundownLengthColumn)
+                                }
+                                optionChip("Arrangement", isSelected: config.showRundownArrangementColumn) {
+                                    toggleRundownColumn(\.showRundownArrangementColumn)
+                                }
+                                optionChip("BPM", isSelected: config.showRundownBPMColumn) {
+                                    toggleRundownColumn(\.showRundownBPMColumn)
+                                }
+                                optionChip("CCLI", isSelected: config.showRundownCCLIColumn) {
+                                    toggleRundownColumn(\.showRundownCCLIColumn)
+                                }
+                                optionChip("Sequence", isSelected: config.showRundownSequenceColumn) {
+                                    toggleRundownColumn(\.showRundownSequenceColumn)
+                                }
+                                optionChip("Notes", isSelected: config.showRundownNotesColumn) {
+                                    toggleRundownColumn(\.showRundownNotesColumn)
+                                }
+                                optionChip("My Notes", isSelected: config.showRundownMyNotesColumn) {
+                                    toggleRundownColumn(\.showRundownMyNotesColumn)
+                                }
+                            }
+
+                            if config.showRundownNotesColumn {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text("Visible note categories")
+                                            .font(.headline)
+                                        Spacer()
+                                        if !usesDefaultRundownNoteCategorySelection {
+                                            Button("Show All") {
+                                                config.rundownVisibleNoteCategories = nil
+                                                onPersist()
+                                            }
+                                            .buttonStyle(.borderless)
+                                            .font(.caption)
+                                        }
+                                    }
+
+                                    if availableRundownNoteCategories.isEmpty {
+                                        Text("Refresh the rundown to load available note categories.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        Text(usesDefaultRundownNoteCategorySelection
+                                             ? "All note categories are currently visible."
+                                             : "Only the selected note categories will appear in the Notes column. Clear all to show none.")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+
+                                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
+                                            ForEach(availableRundownNoteCategories, id: \.self) { category in
+                                                let isSelected = usesDefaultRundownNoteCategorySelection || selectedRundownNoteCategories.contains(category)
+                                                optionChip(category, isSelected: isSelected) {
+                                                    var updated = selectedRundownNoteCategories
+                                                    if usesDefaultRundownNoteCategorySelection {
+                                                        updated = Set(availableRundownNoteCategories)
+                                                    }
+                                                    if updated.contains(category) {
+                                                        updated.remove(category)
+                                                    } else {
+                                                        updated.insert(category)
+                                                    }
+                                                    updateRundownNoteCategorySelection(updated)
                                                 }
-                                                if updated.contains(category) {
-                                                    updated.remove(category)
-                                                } else {
-                                                    updated.insert(category)
-                                                }
-                                                updateRundownNoteCategorySelection(updated)
                                             }
                                         }
                                     }
                                 }
+                                .padding(.top, 4)
                             }
-                            .padding(.top, 4)
                         }
+                        .padding(.top, 6)
                     }
-                    .padding(.top, 6)
 
                     Divider()
 
@@ -1881,6 +1900,18 @@ struct PCOTileView: View {
         effectiveConfig.showServiceRundown
     }
 
+    /// The rundown's item list is drawn (data is still fetched when it's hidden, so the
+    /// summary and shared values stay current).
+    private var showsRundownList: Bool {
+        showServiceRundown && effectiveConfig.showRundownList
+    }
+
+    /// Only the title and summary line fill the tile: the list is hidden and nothing else
+    /// (Services Live, legacy team assignments) is drawn below them.
+    private var showsRundownTitleOnly: Bool {
+        showServiceRundown && !effectiveConfig.showRundownList && !showLiveView && !showTeamAssignments
+    }
+
     private var showTeamAssignments: Bool {
         effectiveConfig.showTeamAssignments
     }
@@ -2382,7 +2413,7 @@ struct PCOTileView: View {
 
     /// Notes are edited only in Live mode, on a live (not LAN snapshot) tile with a plan.
     private var canEditRundownNotes: Bool {
-        isLiveMode && showRundownMyNotesColumn && !isLANSnapshotRendering && currentNotesPlanID != nil
+        isLiveMode && showsRundownList && showRundownMyNotesColumn && !isLANSnapshotRendering && currentNotesPlanID != nil
     }
 
     private var currentNotesPlanID: String? {
@@ -2951,21 +2982,56 @@ struct PCOTileView: View {
             return (name: name, rows: rows)
         }
     }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+
+    /// Title-only layout used when the rundown list is hidden: the title and summary line
+    /// sit centred vertically in the tile, the title at the tile's full font size, and both
+    /// shrink to fit a small tile instead of clipping.
+    private var rundownTitleOnlyContent: some View {
+        let summary = serviceSummary
+        return VStack(alignment: resolvedHorizontalAlignment.horizontal, spacing: baseFontSize * 0.25) {
             if effectiveShowsHeader {
                 Text(applyCapitalization("Planning Center"))
-                    .font(headerFont)
+                    .font(.system(size: baseFontSize, weight: primaryFontWeight))
                     .foregroundStyle(resolvedPrimaryColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
             }
 
-            let summary = serviceSummary
             if effectiveConfig.showSummaryLine, !summary.isEmpty {
                 Text(summary)
                     .font(summaryFont)
                     .foregroundStyle(resolvedSecondaryColor)
                     .multilineTextAlignment(resolvedTextAlignment)
-                    .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.6)
+            }
+        }
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: .infinity,
+            alignment: Alignment(horizontal: resolvedHorizontalAlignment.horizontal, vertical: .center)
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if showsRundownTitleOnly {
+                rundownTitleOnlyContent
+            } else {
+                if effectiveShowsHeader {
+                    Text(applyCapitalization("Planning Center"))
+                        .font(headerFont)
+                        .foregroundStyle(resolvedPrimaryColor)
+                }
+
+                let summary = serviceSummary
+                if effectiveConfig.showSummaryLine, !summary.isEmpty {
+                    Text(summary)
+                        .font(summaryFont)
+                        .foregroundStyle(resolvedSecondaryColor)
+                        .multilineTextAlignment(resolvedTextAlignment)
+                        .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
+                }
             }
 
             if showLiveView {
@@ -2989,7 +3055,7 @@ struct PCOTileView: View {
                         .font(captionFont)
                         .foregroundStyle(resolvedSecondaryColor)
                 }
-            } else if showServiceRundown {
+            } else if showsRundownList {
                 let showLoading = isLoadingRundown && dashboardViewMode == "canvas"
                 if !hasPlanningCenterLogin || !hasPlanningCenterTabConfiguration {
                     Text(applyCapitalization(planningCenterModuleGuidanceText))
@@ -3292,7 +3358,7 @@ struct PCOTileView: View {
                             // One sign-in button per tile: skip it if the rundown above already shows one.
                             pcoFetchErrorView(
                                 fetchError,
-                                showsSignInAction: !(showServiceRundown && displayedRundownRows.isEmpty)
+                                showsSignInAction: !(showsRundownList && displayedRundownRows.isEmpty)
                             )
                         } else {
                             Text(applyCapitalization("No team data loaded."))

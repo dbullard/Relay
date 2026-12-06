@@ -59,5 +59,42 @@ final class PCORundownConfigTests: XCTestCase {
         let config = PCOModuleConfig.rundownDefault()
         XCTAssertFalse(config.showRundownMyNotesColumn)
         XCTAssertTrue(config.showRundownItemTypeIcons)
+        XCTAssertTrue(config.showRundownList)
+    }
+
+    // MARK: - Show rundown list
+
+    func testConfigSavedBeforeShowRundownListKeepsTheListVisible() throws {
+        let data = try JSONEncoder().encode(PCOModuleConfig.rundownDefault())
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNotNil(object.removeValue(forKey: "showRundownList"))
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(PCOModuleConfig.self, from: legacy)
+
+        XCTAssertTrue(decoded.showRundownList)
+        XCTAssertEqual(decoded, PCOModuleConfig.rundownDefault())
+    }
+
+    func testShowRundownListOffIsSavedAndLoaded() throws {
+        var config = PCOModuleConfig.rundownDefault()
+        config.showRundownList = false
+
+        let data = try JSONEncoder().encode(config)
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["showRundownList"] as? Bool, false)
+
+        let decoded = try JSONDecoder().decode(PCOModuleConfig.self, from: data)
+        XCTAssertFalse(decoded.showRundownList)
+        XCTAssertEqual(decoded, config)
+    }
+
+    func testHiddenListStopsMyNotesFromTakingLiveModeClicks() {
+        var module = DashboardModuleModel(kind: .pcoRundown, order: 0)
+        var config = PCOModuleConfig.rundownDefault()
+        config.showRundownMyNotesColumn = true
+        config.showRundownList = false
+        module.pcoConfig = config
+        XCTAssertFalse(module.allowsInteractionLiveMode)
     }
 }

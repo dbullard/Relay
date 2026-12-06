@@ -1711,10 +1711,10 @@ extension DashboardModuleModel {
         case .liveTranscription, .dbReader, .time, .dawTransport, .shureOverview:
             return true
         case .pcoRundown:
-            // My Notes rows open their editor on click in Live Mode.
+            // My Notes rows open their editor on click in Live Mode (only while the list is shown).
             return pcoConfig?.showLiveView == true
                 || pcoConfig?.showTeamAssignments == true
-                || pcoConfig?.showRundownMyNotesColumn == true
+                || (pcoConfig?.showRundownMyNotesColumn == true && pcoConfig?.showRundownList != false)
         case .pcoTeamAssignments:
             return true
         case .rosterTeamAssignments:
