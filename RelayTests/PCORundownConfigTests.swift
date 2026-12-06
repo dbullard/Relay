@@ -97,4 +97,66 @@ final class PCORundownConfigTests: XCTestCase {
         module.pcoConfig = config
         XCTAssertFalse(module.allowsInteractionLiveMode)
     }
+
+    // MARK: - Service time cell style
+
+    func testConfigSavedBeforeCellStyleShowsTimesInEveryColumn() throws {
+        let data = try JSONEncoder().encode(PCOModuleConfig.rundownDefault())
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNotNil(object.removeValue(forKey: "rundownServiceTimeCellStyle"))
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(PCOModuleConfig.self, from: legacy)
+
+        XCTAssertEqual(decoded.rundownServiceTimeCellStyle, .timeInEveryColumn)
+        XCTAssertEqual(decoded, PCOModuleConfig.rundownDefault())
+    }
+
+    func testTimeFirstThenDotsIsSavedAndLoaded() throws {
+        var config = PCOModuleConfig.rundownDefault()
+        config.rundownServiceTimeCellStyle = .timeFirstThenDots
+
+        let data = try JSONEncoder().encode(config)
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["rundownServiceTimeCellStyle"] as? String, "timeFirstThenDots")
+
+        let decoded = try JSONDecoder().decode(PCOModuleConfig.self, from: data)
+        XCTAssertEqual(decoded.rundownServiceTimeCellStyle, .timeFirstThenDots)
+        XCTAssertEqual(decoded, config)
+    }
+
+    func testUnknownCellStyleFallsBackToTimesWithoutLosingTheModule() throws {
+        var config = PCOModuleConfig.rundownDefault()
+        config.showRundownKeyColumn = false
+        let data = try JSONEncoder().encode(config)
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["rundownServiceTimeCellStyle"] = "somethingFromANewerVersion"
+        let future = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(PCOModuleConfig.self, from: future)
+
+        XCTAssertEqual(decoded.rundownServiceTimeCellStyle, .timeInEveryColumn)
+        XCTAssertFalse(decoded.showRundownKeyColumn)
+    }
+
+    func testServiceTimeCells() {
+        let row = PCORundownRow(
+            id: "1", order: 1, title: "Communion", keyText: "", type: "item",
+            lengthText: "6:00", arrangementText: "", bpmText: "", ccliText: "",
+            sequenceText: "", notesText: "", noteTextsByCategory: [:],
+            timeTextsByLabel: ["9:00 AM": "9:47 AM", "10:30 AM": "11:24 AM"],
+            isHeader: false
+        )
+
+        // Times in every column (today's behaviour).
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 0, label: "9:00 AM", style: .timeInEveryColumn), .time("9:47 AM"))
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 1, label: "10:30 AM", style: .timeInEveryColumn), .time("11:24 AM"))
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 2, label: "12:00 PM", style: .timeInEveryColumn), .empty)
+
+        // Time first, then dots; blank where the item isn't in that service.
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 0, label: "9:00 AM", style: .timeFirstThenDots), .time("9:47 AM"))
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 1, label: "10:30 AM", style: .timeFirstThenDots), .dot)
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 2, label: "12:00 PM", style: .timeFirstThenDots), .empty)
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 0, label: "12:00 PM", style: .timeFirstThenDots), .empty)
+    }
 }

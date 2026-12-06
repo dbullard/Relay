@@ -204,9 +204,51 @@ private struct PCORundownResizeHandle: NSViewRepresentable {
 }
 #endif
 
-/// Per-module configuration for a PCO rundown module. This allows multiple
-/// PCO modules on the same dashboard tab to present the same plan/service
-/// in different ways (e.g., different teams, rundown vs team-only, etc.).
+/// What the rundown's service-time columns show in each item row.
+enum PCORundownServiceTimeCellStyle: String, Codable, CaseIterable, Identifiable {
+    /// Each service column shows the item's start time in that service.
+    case timeInEveryColumn
+    /// The first service column shows the start time; the others show a dot
+    /// where the item is in that service.
+    case timeFirstThenDots
+
+    static let defaultStyle: PCORundownServiceTimeCellStyle = .timeInEveryColumn
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .timeInEveryColumn: return "Times in every column"
+        case .timeFirstThenDots: return "Time first, then dots"
+        }
+    }
+}
+
+/// What one service-time cell of a rundown row draws.
+enum PCORundownServiceTimeCell: Equatable {
+    case time(String)
+    case dot
+    case empty
+}
+
+extension PCORundownRow {
+    /// The cell for the service-time column at `columnIndex`, labelled `label`.
+    /// An item that isn't in that service gets an empty cell in every style.
+    func serviceTimeCell(
+        columnIndex: Int,
+        label: String,
+        style: PCORundownServiceTimeCellStyle
+    ) -> PCORundownServiceTimeCell {
+        guard let text = timeTextsByLabel[label] else { return .empty }
+        switch style {
+        case .timeInEveryColumn:
+            return .time(text)
+        case .timeFirstThenDots:
+            return columnIndex == 0 ? .time(text) : .dot
+        }
+    }
+}
+
 /// Per-module configuration for a PCO rundown module. This allows multiple
 /// PCO modules on the same dashboard tab to present the same plan/service
 /// in different ways (e.g., different teams, rundown vs team-only, etc.).
@@ -229,6 +271,8 @@ struct PCOModuleConfig: Codable, Equatable {
     /// Column visibility options for the rundown view.
     /// When `showServiceRundown` is false, these flags are ignored.
     var showRundownServiceTimeColumn: Bool
+    /// What each service-time cell shows when there is more than one service column.
+    var rundownServiceTimeCellStyle: PCORundownServiceTimeCellStyle = .defaultStyle
     var showRundownKeyColumn: Bool
     var showRundownTypeColumn: Bool
     var showRundownLengthColumn: Bool
@@ -349,6 +393,7 @@ struct PCOModuleConfig: Codable, Equatable {
         case teamName
         case serviceTimeNames
         case showRundownServiceTimeColumn
+        case rundownServiceTimeCellStyle
         case showRundownKeyColumn
         case showRundownTypeColumn
         case showRundownLengthColumn
@@ -393,6 +438,7 @@ struct PCOModuleConfig: Codable, Equatable {
         teamName: String?,
         serviceTimeNames: String?,
         showRundownServiceTimeColumn: Bool,
+        rundownServiceTimeCellStyle: PCORundownServiceTimeCellStyle = .defaultStyle,
         showRundownKeyColumn: Bool,
         showRundownTypeColumn: Bool,
         showRundownLengthColumn: Bool,
@@ -435,6 +481,7 @@ struct PCOModuleConfig: Codable, Equatable {
         self.teamName = teamName
         self.serviceTimeNames = serviceTimeNames
         self.showRundownServiceTimeColumn = showRundownServiceTimeColumn
+        self.rundownServiceTimeCellStyle = rundownServiceTimeCellStyle
         self.showRundownKeyColumn = showRundownKeyColumn
         self.showRundownTypeColumn = showRundownTypeColumn
         self.showRundownLengthColumn = showRundownLengthColumn
@@ -484,6 +531,10 @@ struct PCOModuleConfig: Codable, Equatable {
 
         // Column flags default to `true` so existing saved configs behave as before.
         self.showRundownServiceTimeColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownServiceTimeColumn) ?? true
+        // Stored as its raw string; missing or unknown values fall back to showing times.
+        self.rundownServiceTimeCellStyle = (try? container.decodeIfPresent(String.self, forKey: .rundownServiceTimeCellStyle))
+            .flatMap { $0 }
+            .flatMap(PCORundownServiceTimeCellStyle.init(rawValue:)) ?? .defaultStyle
         self.showRundownKeyColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownKeyColumn) ?? true
         self.showRundownTypeColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownTypeColumn) ?? true
         self.showRundownLengthColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownLengthColumn) ?? true
@@ -529,6 +580,7 @@ struct PCOModuleConfig: Codable, Equatable {
         try container.encodeIfPresent(teamName, forKey: .teamName)
         try container.encodeIfPresent(serviceTimeNames, forKey: .serviceTimeNames)
         try container.encode(showRundownServiceTimeColumn, forKey: .showRundownServiceTimeColumn)
+        try container.encode(rundownServiceTimeCellStyle, forKey: .rundownServiceTimeCellStyle)
         try container.encode(showRundownKeyColumn, forKey: .showRundownKeyColumn)
         try container.encode(showRundownTypeColumn, forKey: .showRundownTypeColumn)
         try container.encode(showRundownLengthColumn, forKey: .showRundownLengthColumn)
@@ -1082,6 +1134,25 @@ struct PCOModuleSettingsInspector: View {
                                 }
                                 optionChip("My Notes", isSelected: config.showRundownMyNotesColumn) {
                                     toggleRundownColumn(\.showRundownMyNotesColumn)
+                                }
+                            }
+
+                            if config.showRundownServiceTimeColumn {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Picker("Service times", selection: persistedBinding(for: \.rundownServiceTimeCellStyle)) {
+                                        ForEach(PCORundownServiceTimeCellStyle.allCases) { style in
+                                            Text(style.title).tag(style)
+                                        }
+                                    }
+                                    .pickerStyle(.segmented)
+                                    .fixedSize()
+
+                                    Text(config.rundownServiceTimeCellStyle == .timeFirstThenDots
+                                         ? "The first service shows each item's start time. The other services show a dot where the item is in that service."
+                                         : "Each service column shows the item's start time in that service.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
 
@@ -2001,6 +2072,40 @@ struct PCOTileView: View {
 
     private var showRundownServiceTimeColumn: Bool {
         effectiveConfig.showRundownServiceTimeColumn
+    }
+
+    private var rundownServiceTimeCellStyle: PCORundownServiceTimeCellStyle {
+        effectiveConfig.rundownServiceTimeCellStyle
+    }
+
+    /// Dot columns centre their header so it sits over the dots.
+    private func serviceTimeColumnAlignment(columnIndex: Int) -> Alignment {
+        rundownServiceTimeCellStyle == .timeFirstThenDots && columnIndex > 0 ? .center : .leading
+    }
+
+    @ViewBuilder
+    private func rundownServiceTimeCell(for row: PCORundownRow, columnIndex: Int, label: String) -> some View {
+        Group {
+            switch row.serviceTimeCell(columnIndex: columnIndex, label: label, style: rundownServiceTimeCellStyle) {
+            case .time(let text):
+                Text(text)
+                    .font(numericFont)
+                    .lineLimit(1)
+            case .dot:
+                // Sized from the numeric font so it scales with the tile text and the rundown's shrink-to-fit.
+                Image(systemName: "circle.fill")
+                    .font(numericFont)
+                    .imageScale(.small)
+                    .accessibilityLabel("In \(label) service")
+            case .empty:
+                // Same as before this setting: an empty text keeps the row height unchanged.
+                Text("")
+                    .font(numericFont)
+                    .accessibilityHidden(true)
+            }
+        }
+        .foregroundStyle(resolvedSecondaryColor)
+        .frame(width: displayedTimeColumnWidth, alignment: serviceTimeColumnAlignment(columnIndex: columnIndex))
     }
 
     private var showRundownKeyColumn: Bool {
@@ -3090,11 +3195,11 @@ struct PCOTileView: View {
 
                             // Time column headers (one per selected service time)
                             if showRundownServiceTimeColumn, !serviceTimeLabelsForColumns.isEmpty {
-                                ForEach(Array(serviceTimeLabelsForColumns.enumerated()), id: \.offset) { _, label in
+                                ForEach(Array(serviceTimeLabelsForColumns.enumerated()), id: \.offset) { index, label in
                                     resizableRundownHeaderCell(
                                         label,
                                         width: displayedTimeColumnWidth,
-                                        alignment: .leading,
+                                        alignment: serviceTimeColumnAlignment(columnIndex: index),
                                         column: .time
                                     )
                                     rundownHeaderDivider(for: .time, title: label)
@@ -3177,12 +3282,8 @@ struct PCOTileView: View {
 
                                     // Time columns (one per selected service time)
                                     if showRundownServiceTimeColumn, !serviceTimeLabelsForColumns.isEmpty {
-                                        ForEach(Array(serviceTimeLabelsForColumns.enumerated()), id: \.offset) { _, label in
-                                            Text(row.timeTextsByLabel[label] ?? "")
-                                                .font(numericFont)
-                                                .foregroundStyle(resolvedSecondaryColor)
-                                                .frame(width: displayedTimeColumnWidth, alignment: .leading)
-                                                .lineLimit(1)
+                                        ForEach(Array(serviceTimeLabelsForColumns.enumerated()), id: \.offset) { index, label in
+                                            rundownServiceTimeCell(for: row, columnIndex: index, label: label)
                                             rundownColumnGap()
                                         }
                                     }
