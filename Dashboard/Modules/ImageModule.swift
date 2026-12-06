@@ -408,11 +408,4 @@ enum ImageModulePlugin: DashboardModulePlugin {
         }
         return AnyView(ImageModuleView(model: model, syncGroupID: tab.wrappedValue.syncGroupID))
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        AnyView(EmptyView())
-    }
 }

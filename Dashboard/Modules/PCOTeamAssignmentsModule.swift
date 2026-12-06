@@ -1208,33 +1208,6 @@ extension PCOTeamAssignmentsModulePlugin: DashboardModulePlugin {
             )
         )
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        let cfg = Binding<PCOModuleConfig>(
-            get: {
-                var c = PCOModuleConfig.teamAssignmentsDefault()
-                c.showHeader = showsHeader.wrappedValue
-                return c
-            },
-            set: { newValue in
-                showsHeader.wrappedValue = newValue.showHeader
-                onPersist()
-            }
-        )
-        return AnyView(
-            PCOTeamAssignmentsSettingsInspector(
-                config: cfg,
-                tab: DashboardTab(name: "", tiles: []),
-                sharedRosters: [],
-                cachedAssignments: [],
-                onPersist: onPersist,
-                onOpenTabSettings: {}
-            )
-        )
-    }
 }
 
 // MARK: - Settings inspector

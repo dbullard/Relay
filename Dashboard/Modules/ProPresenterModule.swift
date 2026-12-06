@@ -4340,21 +4340,6 @@ struct ProPresenterModulePlugin: DashboardModulePlugin {
         sharedService.setConfig(moduleID: module.wrappedValue.id, config: cfg)
         return AnyView(ProPresenterModuleView(moduleID: module.wrappedValue.id, config: cfgBinding, service: sharedService, isLiveMode: isLiveMode))
     }
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        AnyView(
-            VStack(alignment: .leading, spacing: 8) {
-                Text("ProPresenter")
-                    .font(.headline)
-                Text("Manage ProPresenter profiles in Settings → ProPresenter. Select a profile per module in the inspector.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding()
-        )
-    }
 }
 
 /// Decodes the saved ProPresenter profiles once per change of the stored blob instead of

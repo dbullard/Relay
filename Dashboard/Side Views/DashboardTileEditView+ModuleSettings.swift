@@ -1059,7 +1059,7 @@ extension DashboardTileEditView {
                 dbReader_caLimitsSection(currentModel: currentModel, updateModel: updateModel)
             }
             dbReader_advancedSection()
-            // Export options now live in the Export flow.
+            // Export and its column options are in the tile's ellipsis menu.
         }
         .onAppear {
             if dbReaderLimitWarningText.isEmpty {
@@ -1223,10 +1223,36 @@ extension DashboardTileEditView {
                 }
                 .pickerStyle(.segmented)
 
+                Picker("Smoothing", selection: Binding(
+                    get: { currentModel.timeSmoothing },
+                    set: { v in var u = currentModel; u.timeSmoothing = v; update(u) }
+                )) {
+                    Text("Fast").tag(RTATimeSmoothing.fast)
+                    Text("Slow").tag(RTATimeSmoothing.slow)
+                }
+                .pickerStyle(.segmented)
                 Toggle("Peak Hold", isOn: Binding(
                     get: { currentModel.showPeakHold },
                     set: { v in var u = currentModel; u.showPeakHold = v; update(u) }
                 ))
+                if currentModel.showPeakHold {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Peak Fall Rate")
+                            Spacer()
+                            Text("\(Int(currentModel.peakHoldDecayDbPerSec)) dB/s")
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { currentModel.peakHoldDecayDbPerSec },
+                                set: { v in var u = currentModel; u.peakHoldDecayDbPerSec = v.rounded(); update(u) }
+                            ),
+                            in: 2...60
+                        )
+                    }
+                }
                 Toggle("Frequency Axis", isOn: Binding(
                     get: { currentModel.showFrequencyAxis },
                     set: { v in var u = currentModel; u.showFrequencyAxis = v; update(u) }

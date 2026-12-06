@@ -9,8 +9,4 @@ struct SpectrogramModulePlugin: DashboardModulePlugin {
     ) -> AnyView {
         AnyView(SpectrogramTileView(tab: tab, tile: tile, module: module, isLiveMode: isLiveMode))
     }
-
-    static func settingsView(showsHeader: Binding<Bool>, onPersist: @escaping () -> Void) -> AnyView {
-        AnyView(EmptyView())
-    }
 }

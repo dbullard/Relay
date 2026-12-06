@@ -1524,12 +1524,6 @@ struct DashboardTileContainer: View {
                     )
                     .frame(maxWidth: .infinity, alignment: .topLeading)
 
-                } else {
-                    // fallback (should be rare)
-                    if case .person(let personModel) = module.kind {
-                        PersonTileView(model: tab.resolvedPersonModel(personModel), syncGroupID: tab.syncGroupID)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                 }
 
                 if isPCORefreshing {
@@ -1555,34 +1549,23 @@ struct DashboardTileContainer: View {
                 return maxHeight
             }()
             Group {
-                if DashboardModuleRegistry.plugin(for: module.kind) != nil {
-                    let moduleBinding = DashboardTileModuleBinding.binding(for: module, tile: tileBinding)
+                let moduleBinding = DashboardTileModuleBinding.binding(for: module, tile: tileBinding)
 
-                    PCOTileView(
-                        tab: tabBinding,
-                        moduleConfig: moduleBinding.wrappedValue.pcoConfig,
-                        moduleConfigBinding: Binding(
-                            get: { moduleBinding.wrappedValue.pcoConfig ?? PCOModuleConfig.rundownDefault() },
-                            set: { newValue in
-                                var updated = moduleBinding.wrappedValue
-                                updated.pcoConfig = newValue
-                                moduleBinding.wrappedValue = updated
-                            }
-                        ),
-                        onRundownColumnResizeActiveChanged: { isActive in
-                            isPCORundownColumnResizeActive = isActive
+                PCOTileView(
+                    tab: tabBinding,
+                    moduleConfig: moduleBinding.wrappedValue.pcoConfig,
+                    moduleConfigBinding: Binding(
+                        get: { moduleBinding.wrappedValue.pcoConfig ?? PCOModuleConfig.rundownDefault() },
+                        set: { newValue in
+                            var updated = moduleBinding.wrappedValue
+                            updated.pcoConfig = newValue
+                            moduleBinding.wrappedValue = updated
                         }
-                    )
-                } else {
-                    // Fallback: render directly if plugin registry can't be resolved.
-                    PCOTileView(
-                        tab: tabBinding,
-                        moduleConfig: module.pcoConfig,
-                        onRundownColumnResizeActiveChanged: { isActive in
-                            isPCORundownColumnResizeActive = isActive
-                        }
-                    )
-                }
+                    ),
+                    onRundownColumnResizeActiveChanged: { isActive in
+                        isPCORundownColumnResizeActive = isActive
+                    }
+                )
             }
             .frame(
                 maxWidth: .infinity,
@@ -1617,9 +1600,6 @@ struct DashboardTileContainer: View {
                         module: moduleBinding,
                         isLiveMode: isLiveMode
                     )
-                } else {
-                    Text("PCO Team Assignments unavailable")
-                        .foregroundStyle(.secondary)
                 }
             }
             .frame(
@@ -1866,26 +1846,6 @@ struct DashboardTileContainer: View {
                     )
                 )
 
-            } else {
-                // Fallback: render with the module config so demo mode still works.
-                let cfg = module.sennheiserConfig ?? SennheiserWirelessModuleConfig()
-                SennheiserWirelessTileView(
-                    config: cfg,
-                    isLiveMode: isLiveMode,
-                    showsHeader: tile.showsTitle
-                )
-                .frame(
-                    maxWidth: .infinity,
-                    maxHeight: maxHeight ?? .infinity,
-                    alignment: .topLeading
-                )
-                .modifier(
-                    ModuleCornerClip(
-                        radius: tileCornerRadius,
-                        style: style,
-                        enabled: shouldClipForStack
-                    )
-                )
             }
         case .proPresenter:
             if let plugin = DashboardModuleRegistry.plugin(for: module.kind) {
@@ -1906,73 +1866,6 @@ struct DashboardTileContainer: View {
                     )
                 )
 
-            } else {
-                // Fallback: best-effort render directly if plugin registry can't be resolved.
-                // Ensure config exists and keep config.id aligned with module.id.
-                let cfg: ProPresenterModuleConfig = {
-                    if let modules = tile.modules,
-                       let idx = modules.firstIndex(where: { $0.id == module.id }) {
-                        var updated = tile
-                        var didMutate = false
-                        if updated.modules?[idx].proPresenterConfig == nil {
-                            var c = ProPresenterModuleConfig()
-                            c.id = module.id
-                            updated.modules?[idx].proPresenterConfig = c
-                            didMutate = true
-                        } else if updated.modules?[idx].proPresenterConfig?.id != module.id {
-                            updated.modules?[idx].proPresenterConfig?.id = module.id
-                            didMutate = true
-                        }
-                        if didMutate {
-                            actions.setTile(tabID: tab.id, tileID: tile.id, to: updated)
-                        }
-                        return updated.modules?[idx].proPresenterConfig ?? ProPresenterModuleConfig()
-                    }
-                    var c = ProPresenterModuleConfig()
-                    c.id = module.id
-                    return c
-                }()
-
-                let cfgBinding = Binding<ProPresenterModuleConfig>(
-                    get: {
-                        // Always return the stored per-module config when possible.
-                        if let mods = tile.modules,
-                           let i = mods.firstIndex(where: { $0.id == module.id }),
-                           let stored = mods[i].proPresenterConfig {
-                            return stored
-                        }
-                        // Fallback to the computed cfg (already has id aligned).
-                        return cfg
-                    },
-                    set: { newValue in
-                        // Persist back into the module's stored config.
-                        guard var mods = tile.modules,
-                              let i = mods.firstIndex(where: { $0.id == module.id }) else {
-                            return
-                        }
-                        var v = newValue
-                        v.id = module.id
-                        mods[i].proPresenterConfig = v
-                        var updated = tile
-                        updated.modules = mods
-                        actions.setTile(tabID: tab.id, tileID: tile.id, to: updated)
-                    }
-                )
-
-                ProPresenterModuleView(
-                    moduleID: module.id,
-                    config: cfgBinding,
-                    service: ProPresenterModulePlugin.sharedService,
-                    isLiveMode: isLiveMode
-                )
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .modifier(
-                    ModuleCornerClip(
-                        radius: tileCornerRadius,
-                        style: style,
-                        enabled: shouldClipForStack
-                    )
-                )
             }
 
         case .resolume:
@@ -1985,22 +1878,6 @@ struct DashboardTileContainer: View {
                     module: moduleBinding,
                     isLiveMode: isLiveMode
                 )
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .modifier(
-                    ModuleCornerClip(
-                        radius: tileCornerRadius,
-                        style: style,
-                        enabled: true
-                    )
-                )
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    DashboardSymbolLabel("Resolume", preferred: "sparkles.tv")
-                        .font(.headline)
-                    Text("No Resolume data")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
@@ -2029,22 +1906,6 @@ struct DashboardTileContainer: View {
                         enabled: shouldClipForStack
                     )
                 )
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("SPL Meter", systemImage: "speaker.wave.2.fill")
-                        .font(.headline)
-                    Text("No meter data")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .modifier(
-                    ModuleCornerClip(
-                        radius: tileCornerRadius,
-                        style: style,
-                        enabled: shouldClipForStack
-                    )
-                )
             }
 
         case .button:
@@ -2057,22 +1918,6 @@ struct DashboardTileContainer: View {
                     module: moduleBinding,
                     isLiveMode: isLiveMode
                 )
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .modifier(
-                    ModuleCornerClip(
-                        radius: tileCornerRadius,
-                        style: style,
-                        enabled: shouldClipForStack
-                    )
-                )
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    DashboardSymbolLabel("Button", preferred: "button.programmable")
-                        .font(.headline)
-                    Text("No button configured")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
@@ -2101,22 +1946,6 @@ struct DashboardTileContainer: View {
                         enabled: shouldClipForStack
                     )
                 )
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Live Transcription", systemImage: "waveform")
-                        .font(.headline)
-                    Text("No transcription data")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .modifier(
-                    ModuleCornerClip(
-                        radius: tileCornerRadius,
-                        style: style,
-                        enabled: shouldClipForStack
-                    )
-                )
             }
 
         case .time, .timecode, .dawTransport:
@@ -2137,21 +1966,6 @@ struct DashboardTileContainer: View {
                         enabled: shouldClipForStack
                     )
                 )
-            } else {
-                // Fallback if plugin registry isn't set up yet
-                TimeModuleView(
-                    config: .constant(TimeModuleConfig.default()),
-                    moduleID: module.id,
-                    isLiveMode: isLiveMode
-                )
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .modifier(
-                        ModuleCornerClip(
-                            radius: tileCornerRadius,
-                            style: style,
-                            enabled: shouldClipForStack
-                        )
-                    )
             }
 
         case .rosterPicker:
@@ -2172,23 +1986,6 @@ struct DashboardTileContainer: View {
                         enabled: shouldClipForStack
                     )
                 )
-            } else {
-                let model: RosterPickerModuleModel = {
-                    if case .rosterPicker(let m) = module.kind {
-                        return m
-                    }
-                    return RosterPickerModuleModel()
-                }()
-
-                RosterPickerModuleView(model: model, tab: tab, sharedRosters: sharedRosters)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .modifier(
-                        ModuleCornerClip(
-                            radius: tileCornerRadius,
-                            style: style,
-                            enabled: shouldClipForStack
-                        )
-                    )
             }
 
         case .text:
@@ -2221,30 +2018,6 @@ struct DashboardTileContainer: View {
                     )
                 )
 
-            } else {
-                // Fallback: best-effort render if registry/plugin can't be resolved
-                let model: TextModuleModel = {
-                    if case .text(let m) = module.kind {
-                        return m
-                    } else {
-                        return TextModuleModel()
-                    }
-                }()
-                TextModuleView(model: model)
-                    .frame(
-                        maxWidth: .infinity,
-                        maxHeight: constrainedMaxHeight ?? .infinity,
-                        alignment: .topLeading
-                    )
-                    .clipped()
-                    .overlay(bottomFadeOverlay(maxHeight: constrainedMaxHeight))
-                    .modifier(
-                        ModuleCornerClip(
-                            radius: tileCornerRadius,
-                            style: style,
-                            enabled: shouldClipForStack
-                        )
-                    )
             }
 //                .frame(
 //                    maxWidth: .infinity,
@@ -2279,23 +2052,6 @@ struct DashboardTileContainer: View {
                         enabled: shouldClipForStack
                     )
                 )
-            } else {
-                let model: DocumentModuleModel = {
-                    if case .document(let m) = module.kind {
-                        return m
-                    } else {
-                        return DocumentModuleModel()
-                    }
-                }()
-                DocumentModuleView(model: model)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .modifier(
-                        ModuleCornerClip(
-                            radius: tileCornerRadius,
-                            style: style,
-                            enabled: shouldClipForStack
-                        )
-                    )
             }
 
         case .image:
@@ -2316,23 +2072,6 @@ struct DashboardTileContainer: View {
                         enabled: shouldClipForStack
                     )
                 )
-            } else {
-                let model: ImageModuleModel = {
-                    if case .image(let m) = module.kind {
-                        return m
-                    } else {
-                        return ImageModuleModel()
-                    }
-                }()
-                ImageModuleView(model: model)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .modifier(
-                        ModuleCornerClip(
-                            radius: tileCornerRadius,
-                            style: style,
-                            enabled: shouldClipForStack
-                        )
-                    )
             }
 
         case .ndi:
@@ -2373,23 +2112,6 @@ struct DashboardTileContainer: View {
                         enabled: shouldClipForStack
                     )
                 )
-            } else {
-                let model: WebpageModuleModel = {
-                    if case .webpage(let m) = module.kind {
-                        return m
-                    }
-                    return WebpageModuleModel()
-                }()
-
-                WebpageModuleView(model: .constant(model), isLiveMode: isLiveMode)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .modifier(
-                        ModuleCornerClip(
-                            radius: tileCornerRadius,
-                            style: style,
-                            enabled: shouldClipForStack
-                        )
-                    )
             }
 
         case .youtubeStreamMonitor:
@@ -2453,24 +2175,6 @@ struct DashboardTileContainer: View {
                         enabled: shouldClipForStack
                     )
                 )
-            } else {
-                // Fallback: still read from the live binding so style/thickness changes redraw.
-                let model: SeparatorModuleModel = {
-                    if case .separator(let m) = moduleBinding.wrappedValue.kind {
-                        return m
-                    }
-                    return SeparatorModuleModel()
-                }()
-
-                SeparatorModuleView(model: model, moduleLayout: tile.moduleLayout)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .modifier(
-                        ModuleCornerClip(
-                            radius: tileCornerRadius,
-                            style: style,
-                            enabled: shouldClipForStack
-                        )
-                    )
             }
 
         }

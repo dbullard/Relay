@@ -100,7 +100,6 @@ struct RTAModuleModel: Codable, Equatable {
     var showDBAxis: Bool
     var opacity: Double
     var isEnabled: Bool
-    var isArmedByUser: Bool
     var showsTitle: Bool
     /// dBFS, or calibrated dB SPL using each input's calibration offset.
     var levelScale: AudioLevelScale
@@ -130,7 +129,6 @@ struct RTAModuleModel: Codable, Equatable {
         showDBAxis: Bool = true,
         opacity: Double = 1.0,
         isEnabled: Bool = true,
-        isArmedByUser: Bool = false,
         showsTitle: Bool = false,
         levelScale: AudioLevelScale = .dbfs,
         weighting: DbWeighting = .z
@@ -159,7 +157,6 @@ struct RTAModuleModel: Codable, Equatable {
         self.showDBAxis = showDBAxis
         self.opacity = max(0.1, min(1.0, opacity))
         self.isEnabled = isEnabled
-        self.isArmedByUser = isArmedByUser
         self.showsTitle = showsTitle
     }
 
@@ -168,7 +165,7 @@ struct RTAModuleModel: Codable, Equatable {
              timeSmoothing, frequencyRangeLow, frequencyRangeHigh, dBRangeLow, dBRangeHigh,
              limitColorEnabled, limitColorNormal, limitColorWarning, limitColorAlert,
              limitWarningDb, limitAlertDb, showFrequencyAxis, showDBAxis, opacity,
-             isEnabled, isArmedByUser, showsTitle, levelScale, weighting
+             isEnabled, showsTitle, levelScale, weighting
     }
 
     /// Decodes leniently with defaults for any field, so documents saved before a field
@@ -199,7 +196,6 @@ struct RTAModuleModel: Codable, Equatable {
         let decodedOpacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
         opacity = max(0.1, min(1.0, decodedOpacity))
         isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
-        isArmedByUser = try c.decodeIfPresent(Bool.self, forKey: .isArmedByUser) ?? false
         showsTitle = try c.decodeIfPresent(Bool.self, forKey: .showsTitle) ?? false
         levelScale = try c.decodeIfPresent(AudioLevelScale.self, forKey: .levelScale) ?? .dbfs
         let decodedWeighting = try c.decodeIfPresent(DbWeighting.self, forKey: .weighting) ?? .z

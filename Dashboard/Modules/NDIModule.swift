@@ -141,6 +141,19 @@ struct NDIModuleView: View {
         // Single computed key so one atomic model update (e.g. quality changing
         // both qualityTier + fpsCap) fires exactly one reattach, not two.
         .onChange(of: streamConfigKey, initial: false) { _, _ in reattachStream() }
+        // Remember the last resolution seen, so the tile can show it before video arrives
+        // next time. Written only when it changes, not per frame.
+        .onChange(of: liveResolutionText) { _, latest in
+            guard !latest.isEmpty, latest != model.lastKnownResolution else { return }
+            model.lastKnownResolution = latest
+        }
+        .onChange(of: model.sourceID) { _, _ in
+            if !model.lastKnownResolution.isEmpty { model.lastKnownResolution = "" }
+        }
+    }
+
+    private var liveResolutionText: String {
+        activeStream?.pipeline.latestResolutionText ?? ""
     }
 
     private var displayTitle: String {
@@ -891,14 +904,5 @@ enum NDIModulePlugin: DashboardModulePlugin {
                 isLiveMode: isLiveMode
             )
         )
-    }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        _ = showsHeader
-        _ = onPersist
-        return AnyView(EmptyView())
     }
 }

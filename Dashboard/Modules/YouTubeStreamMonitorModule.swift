@@ -590,13 +590,4 @@ enum YouTubeStreamMonitorModulePlugin: DashboardModulePlugin {
 
         return AnyView(YouTubeStreamMonitorModuleView(model: modelBinding, isLiveMode: isLiveMode))
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        _ = showsHeader
-        _ = onPersist
-        return AnyView(EmptyView())
-    }
 }

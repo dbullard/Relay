@@ -1573,6 +1573,24 @@ final class ExternalDevicesStore: ObservableObject {
     /// Lightweight and persisted only in memory.
     @Published private(set) var sennheiserChannelNameCache: [UUID: [Int: String]] = [:]
 
+    /// Highest channel number each Sennheiser device has reported over the network.
+    /// Spectera has no fixed channel count, so this is the only way to know how many it has.
+    /// Kept in memory only.
+    @Published private(set) var sennheiserReportedChannelCount: [UUID: Int] = [:]
+
+    func recordSennheiserReportedChannelCount(deviceID: UUID, count: Int) {
+        guard count > 0, sennheiserReportedChannelCount[deviceID] != count else { return }
+        sennheiserReportedChannelCount[deviceID] = count
+    }
+
+    /// The number of channels to offer for a Sennheiser device: the model's fixed count, or
+    /// for models without one (Spectera) the count the device last reported. Never below 1.
+    func sennheiserChannelCount(for device: ExternalDeviceConfig) -> Int {
+        let fixed = device.sennheiserNetworkModel?.channelCount ?? 1
+        if fixed > 0 { return fixed }
+        return max(1, sennheiserReportedChannelCount[device.id] ?? 1)
+    }
+
     /// Store a channel name discovered from the Shure protocol.
     func cacheShureChannelName(deviceID: UUID, channelIndex: Int, name: String) {
         let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)

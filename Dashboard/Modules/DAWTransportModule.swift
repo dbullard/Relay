@@ -3021,17 +3021,4 @@ enum DAWTransportModulePlugin: DashboardModulePlugin {
             isLiveMode: isLiveMode
         ))
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        _ = showsHeader
-        return AnyView(
-            DAWTransportModuleSettingsHost(
-                config: .constant(DAWTransportModuleConfiguration.default()),
-                onPersist: onPersist
-            )
-        )
-    }
 }

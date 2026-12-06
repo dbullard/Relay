@@ -293,14 +293,6 @@ enum SeparatorModulePlugin: DashboardModulePlugin {
                 .frame(maxWidth: .infinity, alignment: .center)
         )
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        // Hosted by DashboardTileEditView via `SeparatorModuleSettingsView` binding.
-        AnyView(EmptyView())
-    }
 }
 /// Binding-backed host so style/thickness changes propagate reliably.
 private struct SeparatorModuleTileHostView: View {

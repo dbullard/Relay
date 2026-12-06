@@ -26,7 +26,7 @@ final class TolerantModuleDecodingTests: XCTestCase {
         ))
         try roundTrip(YouTubeStreamMonitorModuleModel(
             selectedBroadcastID: "b1", selectedBroadcastTitle: "Sunday", selectedStreamID: "s1",
-            pollIntervalSeconds: 30, showHealthDetails: false, allowInteractionInLiveMode: true
+            pollIntervalSeconds: 30, showHealthDetails: false
         ))
         try roundTrip(RosterPickerModuleModel(
             selectedRosterID: UUID(), header: nil, selectedColumnID: "c", selectedRowID: UUID(),

@@ -2755,6 +2755,14 @@ struct LiveTranscriptionTileView: View {
             Menu {
                 Button("Export Transcript (.txt)") { exportTranscript(model: model) }
                 Button("Copy Transcript") { copyTranscript(model: model) }
+                Toggle("Include Timestamps", isOn: Binding(
+                    get: { model.includeTimestampsInExport },
+                    set: { var u = model; u.includeTimestampsInExport = $0; updateModuleModel(u) }
+                ))
+                Toggle("Include Source Names", isOn: Binding(
+                    get: { model.includeSourceNamesInExport },
+                    set: { var u = model; u.includeSourceNamesInExport = $0; updateModuleModel(u) }
+                ))
                 Divider()
                 if controller.canUndoClear {
                     Button("Undo Clear") {
@@ -3351,13 +3359,6 @@ enum LiveTranscriptionModulePlugin: DashboardModulePlugin {
         isLiveMode: Bool
     ) -> AnyView {
         AnyView(LiveTranscriptionTileView(tab: tab, tile: tile, module: module, isLiveMode: isLiveMode))
-    }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        AnyView(EmptyView())
     }
 }
 

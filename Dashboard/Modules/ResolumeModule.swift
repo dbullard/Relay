@@ -117,41 +117,6 @@ struct ResolumeModulePlugin: DashboardModulePlugin {
                 .padding(10)
         )
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        AnyView(
-            VStack(alignment: .leading, spacing: 10) {
-                if showsHeader.wrappedValue {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles.tv")
-                        Text("Resolume")
-                            .font(.headline)
-                        Spacer()
-                    }
-                }
-
-                Text("Resolume connections are configured in Settings → Resolume.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                Text("Per-tile module display options (mode, polling interval, etc.) are configured from the tile Edit View.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                HStack {
-                    Spacer()
-                    Button("Done") {
-                        onPersist()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-            }
-            .padding(12)
-        )
-    }
 }
 
 public struct ResolumeModuleConfig: Codable, Equatable, Identifiable {

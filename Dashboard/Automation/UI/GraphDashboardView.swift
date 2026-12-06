@@ -5010,7 +5010,7 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
                 let devices = availableSennheiserDestinationDevices
                 let selectedDevice = devices.first(where: { $0.id == cfg.wrappedValue.deviceId })
                 let selectedModel = selectedDevice?.sennheiserNetworkModel
-                let channelCount = max(1, selectedModel?.channelCount ?? 1)
+                let channelCount = selectedDevice.map { ExternalDevicesStore.shared.sennheiserChannelCount(for: $0) } ?? 1
                 let supportsActions = selectedModel?.supportsSscV1Control ?? false
                 let linkedSourceNames = linkedPatchSourceTexts(forDestinationNodeId: nodeId)
                 let linkedSourceName = linkedSourceNames.first

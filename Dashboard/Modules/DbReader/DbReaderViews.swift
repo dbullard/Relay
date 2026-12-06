@@ -593,6 +593,16 @@ struct DbReaderTileView: View {
 
             VStack(alignment: .trailing, spacing: 6) {
                 Menu {
+                    Button("Export Readings (.csv)…") { exportCSV(model: model) }
+                    Toggle("Include Raw dBFS", isOn: Binding(
+                        get: { model.exportIncludeRawDbFS },
+                        set: { var u = model; u.exportIncludeRawDbFS = $0; updateModuleModel(u) }
+                    ))
+                    Toggle("Include Peak", isOn: Binding(
+                        get: { model.exportIncludePeak },
+                        set: { var u = model; u.exportIncludePeak = $0; updateModuleModel(u) }
+                    ))
+                    Divider()
                     Button("Reset") { resetDisplay(keepHistoryAll: false) }
                 } label: {
                     Image(systemName: "ellipsis.circle")

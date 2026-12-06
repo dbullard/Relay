@@ -2914,11 +2914,4 @@ enum ButtonModulePlugin: DashboardModulePlugin {
             .id(module.wrappedValue.id)
         )
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        AnyView(EmptyView())
-    }
 }

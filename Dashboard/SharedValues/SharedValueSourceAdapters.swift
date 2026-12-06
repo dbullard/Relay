@@ -285,6 +285,7 @@ final class SharedValueSourceCoordinator {
     private var oscCancellable: AnyCancellable?
     private var triggerCancellable: AnyCancellable?
     private var deviceCancellable: AnyCancellable?
+    private var sennheiserChannelCountCancellable: AnyCancellable?
     private var transcriptionCancellable: AnyCancellable?
     private var tabs: [DashboardTab] = []
     var syncedTabIDs: Set<UUID> { Set(tabs.filter { $0.syncGroupID != nil && !$0.syncIsOwner }.map(\.id)) }
@@ -407,6 +408,14 @@ final class SharedValueSourceCoordinator {
             .sink { [weak self] devices in
                 self?.shureServicesByDeviceID.removeAll()
                 Task { await store.syncSuggestedWirelessValues(devices: devices) }
+            }
+        // A Spectera's channel count is only known once it reports, so re-sync then too.
+        sennheiserChannelCountCancellable = ExternalDevicesStore.shared.$sennheiserReportedChannelCount
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { _ in
+                Task { await store.syncSuggestedWirelessValues(devices: ExternalDevicesStore.shared.devices) }
             }
         let adapter = SharedValueWirelessAdapter(
             shureSnapshot: { [weak self] deviceID, channel in

@@ -742,15 +742,6 @@ extension RosterTeamAssignmentsModulePlugin: DashboardModulePlugin {
             )
         )
     }
-
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        // The real inspector is wired in DashboardTileEditView with full
-        // tab + roster context. Plugin-level settings stay empty.
-        AnyView(EmptyView())
-    }
 }
 
 // MARK: - Tolerant decoding

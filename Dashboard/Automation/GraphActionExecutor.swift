@@ -590,7 +590,7 @@ enum GraphActionExecutor {
             let unsupportedMessage = "\(device.name) doesn't support this command."
 
             let model = device.sennheiserNetworkModel
-            let channelCount = max(1, model?.channelCount ?? 1)
+            let channelCount = ExternalDevicesStore.shared.sennheiserChannelCount(for: device)
             let channel = min(max(1, cfg.channelIndex), channelCount)
 
             switch cfg.commandKind {

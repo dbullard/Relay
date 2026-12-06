@@ -9944,25 +9944,6 @@ enum ShureWirelessModulePlugin: DashboardModulePlugin {
             .id(isLiveMode)
         )
     }
-
-    /// The shared plugin protocol currently only provides a `showsHeader` binding for settings.
-    /// We bridge this into the module so the header toggle stays module-owned.
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView {
-        AnyView(
-            VStack(alignment: .leading, spacing: 12) {
-                GroupBox("Shure Wireless") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Toggle("Show title", isOn: showsHeader)
-                            .onChange(of: showsHeader.wrappedValue, initial: false) { _, _ in onPersist() }
-                    }
-                    .toggleStyle(.switch)
-                }
-            }
-        )
-    }
 }
 
 // MARK: - Shure Module Settings Inspector

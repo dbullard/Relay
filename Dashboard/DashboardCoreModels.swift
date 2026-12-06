@@ -164,7 +164,6 @@ struct YouTubeStreamMonitorModuleModel: Identifiable, Equatable, Codable {
     var selectedStreamID: String? = nil
     var pollIntervalSeconds: Double = 15
     var showHealthDetails: Bool = true
-    var allowInteractionInLiveMode: Bool = false
 
     var clampedPollIntervalSeconds: Double {
         let interval = pollIntervalSeconds.isFinite ? pollIntervalSeconds : 15
@@ -1185,12 +1184,6 @@ protocol DashboardModulePlugin {
         module: Binding<DashboardModuleModel>,
         isLiveMode: Bool
     ) -> AnyView
-
-    // Settings rendering (EditView can provide this)
-    static func settingsView(
-        showsHeader: Binding<Bool>,
-        onPersist: @escaping () -> Void
-    ) -> AnyView
 }
 
 /// Central registry to resolve a module kind -> plugin implementation.
@@ -1727,8 +1720,6 @@ extension DashboardModuleModel {
         case .rosterTeamAssignments:
             return true
         case .webpage(let model):
-            return model.allowInteractionInLiveMode
-        case .youtubeStreamMonitor(let model):
             return model.allowInteractionInLiveMode
         case .button:
             return true
@@ -2743,7 +2734,6 @@ extension YouTubeStreamMonitorModuleModel {
         selectedStreamID = try container.decodeIfPresent(String.self, forKey: .selectedStreamID)
         pollIntervalSeconds = try container.decodeIfPresent(Double.self, forKey: .pollIntervalSeconds) ?? pollIntervalSeconds
         showHealthDetails = try container.decodeIfPresent(Bool.self, forKey: .showHealthDetails) ?? showHealthDetails
-        allowInteractionInLiveMode = try container.decodeIfPresent(Bool.self, forKey: .allowInteractionInLiveMode) ?? allowInteractionInLiveMode
     }
 }
 
