@@ -303,6 +303,7 @@ struct DashboardModuleCatalogModalView: View {
             hasSelectedAnyModule = true
             onSelect(entry)
         }
+        .tutorialAnchor("catalog.\(entry.id)")
         .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
         .listRowBackground(Color.clear)
     }

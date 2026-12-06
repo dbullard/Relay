@@ -86,6 +86,7 @@ struct SelectionActionToolbarView: View {
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Distribute Horizontally")
+                    .tutorialAnchor("layoutBar.distributeHorizontally")
                     .help(canDistributeHorizontally ? "Distribute Horizontally" : "Too many tiles to fit at minimum size")
                     .disabled(!canDistributeHorizontally)
 

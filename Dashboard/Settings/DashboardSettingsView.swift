@@ -20,10 +20,26 @@ enum DashboardSettingsInitialSelection {
     case audio(AudioInputsConfigView.Tab)
     /// The Planning Center page (sign-in and app credentials).
     case planningCenter
+    /// The External Devices page.
+    case externalDevices
+    /// The Sync & Mirror page.
+    case lan
 
     /// `userInfo` key on `.openSettingsRequested` naming the page to open.
     static let notificationPageKey = "page"
     static let planningCenterPageValue = "planningCenter"
+    static let externalDevicesPageValue = "externalDevices"
+    static let lanPageValue = "lan"
+
+    /// The page a `.openSettingsRequested` page value names, if it names one.
+    init?(notificationPageValue value: String?) {
+        switch value {
+        case Self.planningCenterPageValue: self = .planningCenter
+        case Self.externalDevicesPageValue: self = .externalDevices
+        case Self.lanPageValue: self = .lan
+        default: return nil
+        }
+    }
 }
 
 /// High-level settings container for the Relay Dashboard.
@@ -157,6 +173,12 @@ struct DashboardSettingsView: View {
             _initialAudioTab = State(initialValue: tab)
         case .planningCenter:
             _selection = State(initialValue: .planningCenter)
+            _initialAudioTab = State(initialValue: .measurement)
+        case .externalDevices:
+            _selection = State(initialValue: .devices)
+            _initialAudioTab = State(initialValue: .measurement)
+        case .lan:
+            _selection = State(initialValue: .lan)
             _initialAudioTab = State(initialValue: .measurement)
         }
     }

@@ -1763,7 +1763,7 @@ struct DashboardTopToolbarView: View {
                 commandsMenuSectionDivider()
 
                 commandsMenuSectionHeader("Help", disabledColor: menuDisabledColor)
-                commandsMenuRow("Start Tutorial…", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
+                commandsMenuRow("Learn Relay…", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
                     NotificationCenter.default.post(name: .prodlinkStartTutorial, object: nil)
                     resumeAfterMenuSelection()
                 }

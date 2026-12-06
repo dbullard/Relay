@@ -123,8 +123,16 @@ struct DashboardRootView: View {
     /// stable reference across re-renders, which `@State` already guarantees for a
     /// reference type. Its closures are reassigned every render via `configureCanvasActions`.
     @State private var canvasActions = DashboardCanvasActionCoordinator()
-    @AppStorage("dashboard_tutorial_seen") private var tutorialSeen: Bool = false
-    @AppStorage("dashboard_automation_tutorial_seen") private var automationTutorialSeen: Bool = false
+    // These keys predate Learn Relay (they marked the old guided tours as seen). Keeping them
+    // means people who already took a tour aren't offered the hint cards again.
+    @AppStorage("dashboard_tutorial_seen") private var learnWelcomeHintSeen: Bool = false
+    @AppStorage("dashboard_automation_tutorial_seen") private var learnAutomationHintSeen: Bool = false
+    @State private var learnProgress = LearnRelayProgress()
+    @State private var showingLearnRelay = false
+    @State private var learnInitialLessonID: String? = nil
+    /// Set by a lesson's Show Me button; acted on once the Learn Relay sheet has gone.
+    @State private var pendingLearnShowMe: PendingLearnShowMe? = nil
+    @State private var learnHint: LearnRelayHint? = nil
     @EnvironmentObject var saveState: DashboardSaveState
     @State private var tabs: [DashboardTab]
     @State private var universalGraph: DashboardGraph? = nil
@@ -686,16 +694,26 @@ var body: some View {
                 guard let index = tabs.firstIndex(where: { $0.syncGroupID == groupID }) else { return }
                 stopSyncingTab(at: index)
             })
-            .environment(\.tutorialAnchorsEnabled, tutorialController.isPresented)
+            .environment(\.tutorialAnchorsEnabled, tutorialController.isPresented || isTutorialCaptureActive)
             .coordinateSpace(.named("tutorialRoot"))
+            .overlay(alignment: .bottomLeading) { learnHintOverlay }
             .allowsHitTesting(!tutorialController.isPresented)
             .overlayPreferenceValue(TutorialAnchorPreferenceKey.self) { anchors in
                 DashboardTutorialOverlay(
                     controller: tutorialController,
                     anchors: anchors,
-                    lanSharingEnabled: lanHostingAllowed,
-                    onOnboardingWizardRequested: { onboardingWizardController.start() }
+                    onBackToLesson: { lessonID in openLearnRelay(lessonID: lessonID) }
                 )
+#if os(macOS) && DEBUG
+                .overlay {
+                    if isTutorialCaptureActive {
+                        TutorialCaptureRootReader()
+                            .onChange(of: anchors, initial: true) { _, latest in
+                                TutorialCaptureStage.shared.anchors = latest
+                            }
+                    }
+                }
+#endif
             }
             .alert("Connection Lost", isPresented: $showLostLANAlert) {
                 Button("OK", role: .cancel) { }
@@ -706,6 +724,9 @@ var body: some View {
 #if os(macOS)
     .background(
         HostingWindowReader { window in
+#if DEBUG
+            if let window { TutorialCaptureSession.shared.attach(window: window) }
+#endif
             liveModeMenuBarController.setWindow(window)
             // Also covers launching straight into Live Mode with a restored full-screen window.
             liveModeMenuBarController.update(isLiveMode: isLiveMode)
@@ -727,14 +748,15 @@ var body: some View {
         handleDocumentControllerRequest(request)
     }
     .onReceive(NotificationCenter.default.publisher(for: .prodlinkStartTutorial)) { _ in
-        if layoutMode == .graph {
-            tutorialController.start(kind: .automation)
-            automationTutorialSeen = true
-        } else {
-            tutorialController.start(kind: .canvas)
-            tutorialSeen = true
-        }
+        // From Automation, open on the Automation lesson; elsewhere, where they left off.
+        openLearnRelay(lessonID: layoutMode == .graph ? "automation-basics" : nil)
     }
+#if os(macOS) && DEBUG
+.onReceive(NotificationCenter.default.publisher(for: .tutorialCaptureCommand)) { note in
+    guard let command = note.object as? TutorialCaptureCommand else { return }
+    handleTutorialCaptureCommand(command)
+}
+#endif
 #if os(macOS)
 .onExitCommand {
     if tutorialController.isPresented {
@@ -1643,6 +1665,25 @@ var body: some View {
             }
             .sheet(isPresented: $showingKeyboardShortcuts) {
                 DashboardKeyboardShortcutsView()
+            }
+            .sheet(isPresented: $showingLearnRelay, onDismiss: {
+                learnInitialLessonID = nil
+                // Show Me runs after the sheet has gone, so a Settings sheet or spotlight can
+                // present cleanly.
+                if let pending = pendingLearnShowMe {
+                    pendingLearnShowMe = nil
+                    performLearnShowMe(pending)
+                }
+            }) {
+                LearnRelayView(
+                    progress: learnProgress,
+                    initialLessonID: learnInitialLessonID,
+                    onShowMe: { lesson, showMe in
+                        pendingLearnShowMe = PendingLearnShowMe(lessonID: lesson.id, showMe: showMe)
+                        showingLearnRelay = false
+                    },
+                    onClose: { showingLearnRelay = false }
+                )
             }
             .sheet(
                 isPresented: $showExternalDevicesSettingsSheet,
@@ -4026,10 +4067,11 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                     }
                 }
 
-                if !automationTutorialSeen {
+                if !learnAutomationHintSeen && !isTutorialCaptureActive {
+                    learnAutomationHintSeen = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        tutorialController.start(kind: .automation)
-                        automationTutorialSeen = true
+                        guard layoutMode == .graph else { return }
+                        showLearnHint(.automation)
                     }
                 }
             }
@@ -4810,7 +4852,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         items.append(.init(id: "help.shortcuts", title: "Keyboard Shortcuts…", section: .commands, systemImage: "keyboard") {
             post(.prodLinkShowKeyboardShortcuts)
         })
-        items.append(.init(id: "help.tutorial", title: "Start Tutorial…", section: .commands, systemImage: "graduationcap", keywords: ["help", "learn"]) {
+        items.append(.init(id: "help.learnRelay", title: "Learn Relay…", section: .commands, systemImage: "graduationcap", keywords: ["help", "learn", "tutorial", "lessons"]) {
             post(.prodlinkStartTutorial)
         })
         return items
@@ -5835,9 +5877,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 bringAllTilesIntoCanvas()
             }
             .onReceive(NotificationCenter.default.publisher(for: .openSettingsRequested)) { note in
-                if note.userInfo?[DashboardSettingsInitialSelection.notificationPageKey] as? String
-                    == DashboardSettingsInitialSelection.planningCenterPageValue {
-                    settingsInitialSelection = .planningCenter
+                if let page = DashboardSettingsInitialSelection(
+                    notificationPageValue: note.userInfo?[DashboardSettingsInitialSelection.notificationPageKey] as? String
+                ) {
+                    settingsInitialSelection = page
                 }
                 showingSettings = true
             }
@@ -9019,12 +9062,156 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
     }
 
-    private func showCanvasTutorialIfNeeded() {
-        guard !tutorialSeen else { return }
-        tutorialSeen = true
-        // Delay lets any dismissing sheet (home screen) finish before we present.
+    /// Whether this launch is recording Learn Relay clips (DEBUG builds on macOS only).
+    private var isTutorialCaptureActive: Bool {
+#if os(macOS) && DEBUG
+        TutorialCaptureStage.shared.isActive
+#else
+        false
+#endif
+    }
+
+#if os(macOS) && DEBUG
+    private var captureSelectedTab: DashboardTab? {
+        tabs.indices.contains(selectedTabIndex) ? tabs[selectedTabIndex] : nil
+    }
+
+    /// Applies a capture director command: see `TutorialCaptureSession`.
+    private func handleTutorialCaptureCommand(_ command: TutorialCaptureCommand) {
+        let stage = TutorialCaptureStage.shared
+        switch command {
+        case .loadDemo(let demoTabs, let pan):
+            guard let first = demoTabs.first else { return }
+            resetDocumentForNewDashboard(tab: first)
+            tabs = demoTabs
+            selectedTabIndex = 0
+            canvasViewportPan = pan
+            canvasViewportZoom = 1
+        case .reportTileFrames:
+            guard let canvas = stage.anchors["root.canvas"], let tab = captureSelectedTab else { return }
+            var frames: [UUID: CGRect] = [:]
+            for tile in tab.tiles {
+                let size = effectiveSize(for: tile)
+                frames[tile.id] = CGRect(
+                    x: canvas.minX + tile.offset.width * canvasViewportZoom + canvasViewportPan.width,
+                    y: canvas.minY + tile.offset.height * canvasViewportZoom + canvasViewportPan.height,
+                    width: size.width * canvasViewportZoom,
+                    height: size.height * canvasViewportZoom
+                )
+            }
+            stage.tileFrames = frames
+        }
+    }
+#endif
+
+    /// On a person's first dashboard, offer Learn Relay (and the Setup Wizard) in a small card
+    /// that leaves the canvas usable, instead of starting a tour they didn't ask for (U24).
+    private func showWelcomeHintIfNeeded() {
+        guard !learnWelcomeHintSeen, !isTutorialCaptureActive else { return }
+        learnWelcomeHintSeen = true
+        // Delay lets any dismissing sheet (Home) finish first.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            tutorialController.start(kind: .canvas)
+            showLearnHint(.welcome)
+        }
+    }
+
+    private func showLearnHint(_ hint: LearnRelayHint) {
+        guard !showingLearnRelay else { return }
+        withAnimation(learnHintAnimation) { learnHint = hint }
+    }
+
+    private func dismissLearnHint() {
+        guard learnHint != nil else { return }
+        withAnimation(reduceMotionForLearnHint ? nil : .easeOut(duration: 0.15)) { learnHint = nil }
+    }
+
+    private var learnHintAnimation: Animation? {
+        reduceMotionForLearnHint ? .easeOut(duration: 0.2) : .spring(duration: 0.3, bounce: 0)
+    }
+
+    private var reduceMotionForLearnHint: Bool {
+#if os(macOS)
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+#else
+        UIAccessibility.isReduceMotionEnabled
+#endif
+    }
+
+    @ViewBuilder
+    private var learnHintOverlay: some View {
+        if let hint = learnHint, !isLiveMode, hint != .automation || layoutMode == .graph {
+            learnHintCard(hint)
+                .padding(.leading, 20)
+                .padding(.bottom, 20)
+                .transition(LearnRelayHintTransition.transition(reduceMotion: reduceMotionForLearnHint))
+                .id(hint)
+        }
+    }
+
+    private func learnHintCard(_ hint: LearnRelayHint) -> LearnRelayHintCard {
+        switch hint {
+        case .welcome:
+            return LearnRelayHintCard(
+                systemImage: "graduationcap",
+                title: "New to Relay?",
+                message: "Short lessons with clips of the app show how tiles, Live mode and automation fit together.",
+                primary: .init(title: "Learn Relay") { openLearnRelay(lessonID: nil) },
+                secondary: .init(title: "Set Up with Wizard") {
+                    dismissLearnHint()
+                    NotificationCenter.default.post(name: .relayStartOnboardingWizard, object: nil)
+                },
+                onDismiss: { dismissLearnHint() }
+            )
+        case .automation:
+            return LearnRelayHintCard(
+                systemImage: "point.3.connected.trianglepath.dotted",
+                title: "This is Automation",
+                message: "Wire triggers to actions so Relay does things for you during a service.",
+                primary: .init(title: "Watch the Lesson") { openLearnRelay(lessonID: "automation-basics") },
+                secondary: nil,
+                onDismiss: { dismissLearnHint() }
+            )
+        }
+    }
+
+    /// Opens the Learn Relay window, on `lessonID` or else where the person left off.
+    private func openLearnRelay(lessonID: String?) {
+        dismissLearnHint()
+        if tutorialController.isPresented { tutorialController.stop() }
+        learnInitialLessonID = lessonID
+        showingLearnRelay = true
+    }
+
+    private func performLearnShowMe(_ pending: PendingLearnShowMe) {
+        switch pending.showMe {
+        case let .spotlight(anchorID, view, title, message):
+            let needsSwitch: Bool
+            switch view {
+            case .automation:
+                needsSwitch = layoutMode != .graph
+                if needsSwitch { NotificationCenter.default.post(name: .dashboardAutomationViewRequested, object: nil) }
+            case .canvas:
+                needsSwitch = layoutMode == .graph
+                if needsSwitch { NotificationCenter.default.post(name: .dashboardCanvasViewRequested, object: nil) }
+            }
+            if isLiveMode && anchorID != "root.liveMode" {
+                NotificationCenter.default.post(name: Notification.Name("Relay.ToggleLiveModeRequested"), object: nil)
+            }
+            // Let the view flip settle so the anchor is measured where it ends up.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (needsSwitch ? 0.45 : 0.1)) {
+                tutorialController.show(TutorialSpotlight(
+                    anchorID: anchorID, title: title, message: message, lessonID: pending.lessonID
+                ))
+            }
+        case .settings(let page):
+            switch page {
+            case .general: settingsInitialSelection = .general
+            case .externalDevices: settingsInitialSelection = .externalDevices
+            case .lan: settingsInitialSelection = .lan
+            }
+            showingSettings = true
+        case .variables:
+            NotificationCenter.default.post(name: .relayShowSharedValues, object: nil)
         }
     }
 
@@ -9511,7 +9698,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 DispatchQueue.main.async {
                     adoptImportedPayload(payload, from: url)
                     showAutosaveAnnouncementIfNeeded()
-                    showCanvasTutorialIfNeeded()
+                    showWelcomeHintIfNeeded()
                     print("✅ Dashboard imported successfully")
                     logDashboardSummary(tabs, context: "Import success")
                     isLoadingDashboardFile = false
@@ -10164,7 +10351,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     /// clearing guides and selection, and persisting a fresh empty dashboard.
     private func handleNewDashboardRequested() {
         resetDocumentForNewDashboard(tab: DashboardTab(name: "Dashboard 1", tiles: []))
-        showCanvasTutorialIfNeeded()
+        showWelcomeHintIfNeeded()
 
         // New Dashboard deliberately leaves app-wide settings alone: the Planning Center
         // login and External Devices belong to this Mac, not to the document. People

@@ -118,6 +118,7 @@ struct FloatingAddMenuView: View {
                     menuRow(title: "Add Tile", systemImage: "square.grid.2x2", trailingSystemImage: "plus")
                 }
                 .buttonStyle(FloatingMenuPrimaryRowStyle())
+                .tutorialAnchor("addMenu.addTile")
 
                 Divider()
                     .overlay(Color.white.opacity(0.12))
@@ -146,6 +147,7 @@ struct FloatingAddMenuView: View {
                     menuRow(title: "Add Node", systemImage: "point.3.connected.trianglepath.dotted", trailingSystemImage: "plus")
                 }
                 .buttonStyle(FloatingMenuPrimaryRowStyle())
+                .tutorialAnchor("addMenu.addNode")
             }
         }
         .font(.system(size: 12, weight: .medium))
@@ -339,6 +341,7 @@ struct FloatingAddMenuView: View {
             .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isPlusPressed)
         }
         .buttonStyle(.plain)
+        .tutorialAnchor("root.addButton")
         .accessibilityLabel(isAddMenuOpen ? "Close add menu" : "Open add menu")
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)

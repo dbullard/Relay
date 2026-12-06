@@ -230,7 +230,9 @@ struct GraphNodePositioner: ViewModifier {
     let store: GraphInteractionStore
 
     func body(content: Content) -> some View {
-        content.position(store.dragPositions[nodeId] ?? persistedPosition)
+        content
+            .tutorialAnchor("graphNode.\(nodeId.uuidString)")
+            .position(store.dragPositions[nodeId] ?? persistedPosition)
     }
 }
 
