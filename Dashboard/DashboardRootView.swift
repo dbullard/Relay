@@ -6660,6 +6660,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                         case .button: moduleTypesSet.insert("button")
                         case .rta: moduleTypesSet.insert("rta")
                         case .spectrograph: moduleTypesSet.insert("spectrograph")
+                        case .consoleMeters: moduleTypesSet.insert("consoleMeters")
                         case .unsupported: moduleTypesSet.insert("unsupported")
                         }
                     }
@@ -7090,6 +7091,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                         case .button: moduleTypesSet.insert("button")
                         case .rta: moduleTypesSet.insert("rta")
                         case .spectrograph: moduleTypesSet.insert("spectrograph")
+                        case .consoleMeters: moduleTypesSet.insert("consoleMeters")
                         case .unsupported: moduleTypesSet.insert("unsupported")
                         }
                     }
@@ -7961,6 +7963,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                         return "RTA"
                     case .spectrograph:
                         return "Spectrograph"
+                    case .consoleMeters:
+                        return "Console Meters"
                     case .unsupported:
                         return "Unsupported module"
                     }

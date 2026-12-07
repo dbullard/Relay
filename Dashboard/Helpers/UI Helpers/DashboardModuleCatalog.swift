@@ -127,6 +127,7 @@ enum DashboardModuleCatalog {
             .init(id: "dbReader", title: "SPL Meter", subtitle: "SPL-style meter with A/C/Z weighting", systemImage: "speaker.wave.2.fill", category: .audio, kind: .dbReader(DbReaderModuleModel()), isPreview: false),
             .init(id: "rta", title: "RTA", subtitle: "Real-time octave-band frequency analyzer (1-oct to 1/48-oct)", systemImage: "waveform.badge.magnifyingglass", category: .audio, kind: .rta(RTAModuleModel()), isPreview: false),
             .init(id: "spectrograph", title: "Spectrograph", subtitle: "Scrolling waterfall frequency display", systemImage: "waveform", category: .audio, kind: .spectrograph(SpectrogramModuleModel()), isPreview: false),
+            .init(id: "consoleMeters", title: "Console Meters", subtitle: "Live input meters from an X32 or M32", systemImage: "slider.vertical.3", category: .audio, kind: .consoleMeters(ConsoleMetersModuleModel()), isPreview: true),
             .init(id: "dawTransport", title: "DAW Transport", subtitle: "Pro Tools HUI and generic HUI transport control", systemImage: "playpause", category: .audio, kind: .dawTransport, isPreview: false),
             .init(id: "timecode", title: "Timecode", subtitle: "MIDI timecode display", systemImage: "timer", category: .utility, kind: .timecode, isPreview: false),
             .init(id: "transcription", title: "Live Transcription", subtitle: "Single-input speech-to-text with triggers", systemImage: "text.bubble.fill", category: .audio, kind: .liveTranscription(LiveTranscriptionModuleModel()), isPreview: false)

@@ -546,6 +546,8 @@ final class RelayDiagnosticsStore: ObservableObject {
             return "RTA"
         case .spectrograph:
             return "Spectrograph"
+        case .consoleMeters:
+            return "Console Meters"
         case .unsupported:
             return "Unsupported module"
         }

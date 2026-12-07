@@ -264,7 +264,7 @@ enum ModuleGraphNodeCatalog {
              .rosterTeamAssignments, .rosterPicker:
             return nil
         // No automation surface yet.
-        case .dawTransport, .proPresenter, .rta, .spectrograph:
+        case .dawTransport, .proPresenter, .rta, .spectrograph, .consoleMeters:
             return nil
         // Unreadable here: kept for saving, nothing to automate.
         case .unsupported:

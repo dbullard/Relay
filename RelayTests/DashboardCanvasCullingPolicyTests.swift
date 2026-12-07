@@ -34,6 +34,10 @@ final class DashboardCanvasCullingPolicyTests: XCTestCase {
         XCTAssertTrue(DashboardCanvasCullingPolicy.holdsLiveResource(.spectrograph(SpectrogramModuleModel())))
     }
 
+    func testConsoleMetersHoldsLiveResource() {
+        XCTAssertTrue(DashboardCanvasCullingPolicy.holdsLiveResource(.consoleMeters(ConsoleMetersModuleModel())))
+    }
+
     func testDAWTransportHoldsLiveResource() {
         XCTAssertTrue(DashboardCanvasCullingPolicy.holdsLiveResource(.dawTransport))
     }
