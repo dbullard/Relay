@@ -212,6 +212,11 @@ struct RelayDashboardApp: App {
 
                 _ = YamahaConsoleServiceRegistry.shared
 
+                #if os(macOS)
+                // Relays a DiGiCo iPad through this Mac for consoles that have sharing on.
+                DiGiCoIPadShareController.shared.start()
+                #endif
+
                 advanceLaunchGateIfNeeded()
             }
 

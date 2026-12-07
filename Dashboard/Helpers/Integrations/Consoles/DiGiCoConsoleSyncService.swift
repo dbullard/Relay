@@ -58,9 +58,14 @@ final class DiGiCoConsoleSyncService: ObservableObject {
 
         let host = device.host
         // device.port is the DiGiCo OSC receive port (what we send TO — default 9000).
-        // device.digicoReceivePort is our local receive port (owned by the [OSC] stack — default 8000).
+        // The console replies to the send port set for this Mac on the console, which is
+        // the device's Receive Port (default 8000). Keep a listener open there while syncing,
+        // even if the app-wide OSC listener is off or on another port.
         let consolePort = device.port > 0 ? device.port : 9000
-        let localPort = device.digicoLocalListenPort ?? 8000
+        let localPort = Self.consoleReplyPort(for: device)
+        let listenerOwner = "digico-sync-\(deviceId.uuidString)"
+        OSCManager.shared.setAuxiliaryListeningPorts([localPort], owner: listenerOwner)
+        defer { OSCManager.shared.setAuxiliaryListeningPorts([], owner: listenerOwner) }
         log.info("Sync start: host=\(host) consolePort=\(consolePort) localPort=\(localPort)")
 
         // Step 1: Bind UDP
@@ -77,6 +82,9 @@ final class DiGiCoConsoleSyncService: ObservableObject {
             state = .failed(message: "Network error: \(error.localizedDescription)")
             return
         }
+
+        // Give a newly opened listener a moment to bind before the first reply comes back.
+        try? await Task.sleep(nanoseconds: 200_000_000)
 
         guard !Task.isCancelled else { state = .idle; return }
 
@@ -237,6 +245,13 @@ final class DiGiCoConsoleSyncService: ObservableObject {
     }
 
     // MARK: - Pure Static Helpers (testable)
+
+    /// The UDP port the console sends replies to: the device's Receive Port, which must
+    /// match the Send port set for this Mac on the console (default 8000).
+    static func consoleReplyPort(for device: ExternalDeviceConfig) -> UInt16 {
+        if let port = device.digicoReceivePort, port > 0 { return port }
+        return 8000
+    }
 
     nonisolated static func firstEarlyStopIndex(
         scanned: [Int],
