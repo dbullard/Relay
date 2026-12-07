@@ -40,6 +40,9 @@ struct ExternalDevicesSettingsView: View {
     @State private var selectedDeviceIDs: Set<ExternalDeviceConfig.ID> = []
     /// The device whose settings page is open in place of the list. Edits save as they're made.
     @State private var detailDeviceID: ExternalDeviceConfig.ID?
+    /// The device whose page shows the Device Type picker: one just added, or one whose
+    /// type someone chose to change from the page's More Actions menu.
+    @State private var deviceTypePickerID: ExternalDeviceConfig.ID?
     @State private var showsDiscoverySheet: Bool = false
     /// Set by the scan sheet's "Add by IP" button; the editor opens once the sheet is gone.
     @State private var addsDeviceAfterScanSheet: Bool = false
@@ -146,6 +149,7 @@ struct ExternalDevicesSettingsView: View {
             await Task.yield()
             selectedDeviceID = id
             selectedDeviceIDs = [id]
+            deviceTypePickerID = nil
             detailDeviceID = id
         }
     }
@@ -1173,6 +1177,7 @@ struct ExternalDevicesSettingsView: View {
         guard let last = store.devices.last else { return }
         selectedDeviceID = last.id
         selectedDeviceIDs = [last.id]
+        deviceTypePickerID = last.id
         detailDeviceID = last.id
     }
 
@@ -1410,6 +1415,7 @@ struct ExternalDevicesSettingsView: View {
     private func openDevicePage(_ id: ExternalDeviceConfig.ID) {
         selectedDeviceID = id
         selectedDeviceIDs = [id]
+        deviceTypePickerID = nil
         detailDeviceID = id
     }
 
@@ -1461,6 +1467,13 @@ struct ExternalDevicesSettingsView: View {
                 Spacer()
 
                 Menu {
+                    Button("Change Device Type\u{2026}") {
+                        deviceTypePickerID = device.id
+                    }
+                    .disabled(deviceTypePickerID == device.id)
+
+                    Divider()
+
                     Button("Remove Device\u{2026}", role: .destructive) {
                         pendingDeleteDevice = device
                     }
@@ -1486,7 +1499,7 @@ struct ExternalDevicesSettingsView: View {
                     .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            ExternalDeviceDetailEditor(device: binding) {
+            ExternalDeviceDetailEditor(device: binding, showsDeviceTypePicker: deviceTypePickerID == device.id) {
                 store.updateDevice(binding.wrappedValue)
             }
         }
@@ -1799,6 +1812,9 @@ private struct ExternalDeviceDetailEditor: View {
     }
 
     @Binding var device: ExternalDeviceConfig
+    /// The type is chosen when a device is added; afterwards it only shows when asked for
+    /// from the page's More Actions menu.
+    var showsDeviceTypePicker: Bool = false
     let onChange: () -> Void
 
     @StateObject private var shureService = ShureConnectionService()
@@ -1806,6 +1822,9 @@ private struct ExternalDeviceDetailEditor: View {
     @StateObject private var quTestService = QuConnectionTestService()
     @StateObject private var digicoSyncService = DiGiCoConsoleSyncService()
     @State private var localAnx4Mode: ShureAnx4Mode = .axient
+    @State private var isReadingShureNames = false
+    @StateObject private var statusCheck = DeviceStatusCheck()
+    @State private var quStatusToken: UUID?
     private let visibleKinds: [ExternalDeviceKind] = ExternalDeviceKind.sortedByDisplayName(
         ExternalDeviceKind.allCases.filter { kind in
             if kind == .sennheiserWireless && !sennheiserEnabled {
@@ -1820,21 +1839,8 @@ private struct ExternalDeviceDetailEditor: View {
 
     private func capabilityIndicatorSection(device: ExternalDeviceConfig) -> some View {
         let capabilities = device.consoleCapabilities
-        let transports = orderedUniqueTransports(capabilities.transports)
         let sceneSupport = consolidatedSceneSupport(capabilities)
         return VStack(alignment: .leading, spacing: 6) {
-            Text("What Relay can do")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if !transports.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(transports, id: \.self) { transport in
-                        transportPill(transport)
-                    }
-                }
-            }
-
             HStack(spacing: 12) {
                 capabilityIndicator(label: "Channel Names", support: capabilities.channelNameChange)
                 capabilityIndicator(label: "Scenes/Snapshots", support: sceneSupport)
@@ -1887,25 +1893,8 @@ private struct ExternalDeviceDetailEditor: View {
             Image(systemName: systemImage)
                 .foregroundStyle(color)
             Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.callout)
         }
-    }
-
-    private func transportPill(_ transport: ConsoleTransport) -> some View {
-        let label: String
-        switch transport {
-        case .osc: label = "OSC"
-        case .tcp: label = "TCP"
-        case .midi: label = "MIDI"
-        case .unknown: label = "Unknown"
-        }
-        return Text(label)
-            .font(.caption2)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(Color.secondary.opacity(0.15))
-            .clipShape(Capsule())
     }
 
 #if os(macOS)
@@ -2024,6 +2013,19 @@ private struct ExternalDeviceDetailEditor: View {
         if dLiveTargetSelection != normalized {
             dLiveTargetSelection = normalized
         }
+    }
+
+    /// "Keep the first N snapshots": 0 turns the offset off, any other number turns it on.
+    private var keptSnapshotCountBinding: Binding<Int> {
+        Binding(
+            get: { device.consoleExistingSnapshots ? device.consoleExistingSnapshotCount : 0 },
+            set: { newValue in
+                let count = max(0, newValue)
+                device.consoleExistingSnapshotCount = count
+                device.consoleExistingSnapshots = count > 0
+                onChange()
+            }
+        )
     }
 
     private var showsRundownSnapshotSettings: Bool {
@@ -2328,31 +2330,6 @@ private struct ExternalDeviceDetailEditor: View {
         device.effectiveShureChannelCount
     }
 
-    private func applyP10TAutoChannelNamesIfNeeded() {
-        guard resolvedShureModel == .p10t else { return }
-
-        let names = device.shureChannelNames
-        var didChange = false
-
-        if let name = names[1]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !name.isEmpty,
-           (device.psmChannel1Name ?? "").isEmpty {
-            device.psmChannel1Name = name
-            didChange = true
-        }
-
-        if let name = names[2]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !name.isEmpty,
-           (device.psmChannel2Name ?? "").isEmpty {
-            device.psmChannel2Name = name
-            didChange = true
-        }
-
-        if didChange {
-            onChange()
-        }
-    }
-
     /// Resolve the effective Sennheiser model for this device, preferring an explicit
     /// selection in this editor session, then a persisted identifier, then an
     /// inference from the device name.
@@ -2376,7 +2353,7 @@ private struct ExternalDeviceDetailEditor: View {
         GroupBox("Yamaha MIDI") {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Select MIDI input for scene recall feedback and MIDI output for Program Change recall (CL/QL).")
-                    .font(.caption2)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
 
 #if os(macOS)
@@ -2417,7 +2394,7 @@ private struct ExternalDeviceDetailEditor: View {
                 .dashboardLinkButtonStyle()
 #else
                 Text("MIDI device selection is available on macOS.")
-                    .font(.caption2)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
 #endif
             }
@@ -2430,12 +2407,12 @@ private struct ExternalDeviceDetailEditor: View {
         GroupBox("Scene Recall Mapping") {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Map MIDI Program Change values to Yamaha scene numbers (format: 4.00).")
-                    .font(.caption2)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
 
                 if device.yamahaProgramChangeMappings.isEmpty {
                     Text("No mappings yet.")
-                        .font(.caption2)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
 
@@ -2539,11 +2516,12 @@ private struct ExternalDeviceDetailEditor: View {
     }
 
     private var basicsSection: some View {
-        GroupBox("Device") {
-            VStack(alignment: .leading, spacing: 8) {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
                 TextField("Name", text: $device.name)
                     .onChange(of: device.name) { _, _ in onChange() }
 
+                if showsDeviceTypePicker {
                 Picker("Device Type", selection: $device.kind) {
                     ForEach(visibleKinds) { kind in
                         Label(kind.displayName, systemImage: kind.systemImage)
@@ -2569,24 +2547,29 @@ private struct ExternalDeviceDetailEditor: View {
                     }
                     onChange()
                 }
+                }
 
-                // Global enable toggle for all devices
-                Toggle("Enabled", isOn: $device.isEnabled)
-                    .toggleStyle(.switch)
-                    .onChange(of: device.isEnabled) { _, _ in onChange() }
+                // Only consoles check this before sending, so other devices don't show it.
+                if device.kind == .audioConsole {
+                    Toggle("Relay can send to this console", isOn: $device.isEnabled)
+                        .toggleStyle(.switch)
+                        .onChange(of: device.isEnabled) { _, _ in onChange() }
+                }
             }
+        } label: {
+            Label("Device", systemImage: "info.circle")
         }
     }
 
     @ViewBuilder
     private var networkSection: some View {
         if shouldShowNetworkSection(for: device) {
-            GroupBox("Network") {
+            GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
                     // For Shure Wireless devices, hide IP/Port when configured as PSM 900 placeholder.
                     if device.kind == .shureWireless, resolvedShureModel == .psm900 {
                         Text("Network settings are not used for PSM 900 placeholders. No IP address or port is required for this device.")
-                            .font(.caption2)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     } else {
                         Group {
@@ -2660,38 +2643,16 @@ private struct ExternalDeviceDetailEditor: View {
                                 }
                             }()
 
-                            HStack(spacing: 8) {
-                                TextField("Host / IP Address", text: $device.host)
-                                    .onChange(of: device.host) { _, _ in onChange() }
-                                    .onSubmit {
-                                        guard isQuConsole, device.isEnabled else { return }
-                                        let trimmed = device.host.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        guard !trimmed.isEmpty else { return }
-                                        quTestService.test(host: trimmed, port: device.port)
-                                    }
-
-                                if isQuConsole {
-                                    if quTestService.isTesting {
-                                        ProgressView()
-                                            .controlSize(.small)
-                                    } else if let result = quTestService.lastResult {
-                                        Image(systemName: result ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                            .foregroundStyle(result ? Color.green : Color.red)
-                                    } else {
-                                        Image(systemName: "questionmark.circle")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-
-                            if device.kind == .shureWireless {
-                                Text("Relay uses the receiver host for Shure devices and manages the command transport automatically.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .onAppear {
+                            TextField("Host / IP Address", text: $device.host)
+                                .onChange(of: device.host) { _, _ in onChange() }
+                                .onSubmit { runStatusCheck() }
+                                .onAppear {
+                                    if device.kind == .shureWireless {
                                         syncPrimaryShurePortIfNeeded()
                                     }
+                                }
+
+                            if device.kind == .shureWireless {
                                 if shouldShowShureUdpTelemetryControls {
                                     Picker(
                                         "Transport",
@@ -2707,7 +2668,7 @@ private struct ExternalDeviceDetailEditor: View {
                                     .pickerStyle(.menu)
 
                                     Text(effectiveShureTransportMode.helpText)
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
 
@@ -2742,7 +2703,7 @@ private struct ExternalDeviceDetailEditor: View {
                                                 }
 
                                                 Text("TCP 2202 stays enabled for control and detailed device data. This endpoint is only the UDP meter source override.")
-                                                    .font(.caption2)
+                                                    .font(.footnote)
                                                     .foregroundStyle(.secondary)
                                                     .fixedSize(horizontal: false, vertical: true)
                                             }
@@ -2840,9 +2801,10 @@ private struct ExternalDeviceDetailEditor: View {
                                     }
                                 }
                             }
-                            Text(portHint)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            let fixedPort: UInt16? = isQuConsole ? 51325 : (fixedAllenHeathPort ?? fixedSennheiserPort ?? fixedOSCPort)
+                            if let hint = portHint(fixedPort: fixedPort) {
+                                DeviceCardNote(hint)
+                            }
 
                             if device.kind == .audioConsole,
                                let modelId = device.consoleModelIdentifier,
@@ -2855,9 +2817,11 @@ private struct ExternalDeviceDetailEditor: View {
                                 .buttonStyle(.borderless)
                             }
                         }
-                        .disabled(!device.isEnabled)
+                        .disabled(isTurnedOff)
                     }
                 }
+            } label: {
+                Label("Network", systemImage: "network")
             }
         }
     }
@@ -2868,16 +2832,7 @@ private struct ExternalDeviceDetailEditor: View {
                 if device.kind == .audioConsole {
                     GroupBox {
                         VStack(alignment: .leading, spacing: 10) {
-                            // Console model selection
-                            HStack(spacing: 8) {
-                                Text("Console")
-                                    .font(.subheadline)
-                                if device.audioConsoleModel?.isPreview == true {
-                                    PreviewBadgeView(fontSize: 9)
-                                }
-                                Spacer()
-                            }
-                            Picker("Console", selection: $device.consoleModelIdentifier) {
+                            Picker("Model", selection: $device.consoleModelIdentifier) {
                                 Text("Not Set").tag(String?.none)
                                 ForEach(AudioConsoleModel.selectionCases) { model in
                                     HStack(spacing: 6) {
@@ -2964,10 +2919,9 @@ private struct ExternalDeviceDetailEditor: View {
                                 onChange()
                             }
 
-                            Text("Choose the closest console model. It decides which commands Relay can send and how it reaches the console.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            if device.consoleModelIdentifier == nil {
+                                DeviceCardNote("Choose the closest model. It decides which commands Relay can send.")
+                            }
 
                             if let modelCode = device.consoleModelIdentifier,
                                let model = AudioConsoleModel.from(identifier: modelCode) {
@@ -3031,7 +2985,7 @@ private struct ExternalDeviceDetailEditor: View {
 
                                         if !device.digicoInputChannels.isEmpty {
                                             Text("\(device.digicoInputChannels.count) channels")
-                                                .font(.caption2)
+                                                .font(.footnote)
                                                 .foregroundStyle(.secondary)
                                         }
                                     }
@@ -3039,17 +2993,17 @@ private struct ExternalDeviceDetailEditor: View {
                                     if let fileName = device.digicoRTFFileName {
                                         let ts = device.digicoRTFImportedAt
                                         Text(ts != nil ? "Imported: \(fileName) • \(ts!.formatted(date: .abbreviated, time: .shortened))" : "Imported: \(fileName)")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     } else {
                                         Text("Import a DiGiCo show RTF to populate available input channels for mapping.")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     }
 
                                     if let err = digicoRTFImportError {
                                         Text(err)
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.red)
                                     }
 
@@ -3058,31 +3012,31 @@ private struct ExternalDeviceDetailEditor: View {
                                         case .idle:
                                             if device.digicoInputChannels.isEmpty && device.digicoDiscoveredChannels.isEmpty {
                                                 Text("Import an RTF or sync from a live console to populate channel names.")
-                                                    .font(.caption2)
+                                                    .font(.footnote)
                                                     .foregroundStyle(.secondary)
                                             }
                                         case .syncing(let progress):
                                             HStack(spacing: 8) {
                                                 ProgressView().controlSize(.small)
-                                                Text(progress).font(.caption2).foregroundStyle(.secondary)
+                                                Text(progress).font(.footnote).foregroundStyle(.secondary)
                                                 Spacer()
                                                 if digicoSyncService.isCancellable {
                                                     Button("Cancel") { digicoSyncService.cancel() }
-                                                        .font(.caption2).buttonStyle(.borderless).foregroundStyle(.red)
+                                                        .font(.footnote).buttonStyle(.borderless).foregroundStyle(.red)
                                                 }
                                             }
                                         case .succeeded(let inputs, let other, let date):
                                             Text("Synced \(date.formatted(date: .abbreviated, time: .shortened)) · \(inputs) inputs, \(other) aux/group/matrix/CG")
-                                                .font(.caption2).foregroundStyle(.secondary)
+                                                .font(.footnote).foregroundStyle(.secondary)
                                         case .noChannelsFound:
                                             Text("No channels found. Verify console IP and that DiGiCo OSC is enabled (Setup → OSC).")
-                                                .font(.caption2).foregroundStyle(.orange)
+                                                .font(.footnote).foregroundStyle(.orange)
                                         case .portUnavailable(let port):
                                             Text("Port \(port) is already in use. Change the Receive Port or quit the other app holding it.")
-                                                .font(.caption2).foregroundStyle(.red)
+                                                .font(.footnote).foregroundStyle(.red)
                                         case .consoleNotResponding:
                                             VStack(alignment: .leading, spacing: 2) {
-                                                Text("Console not responding. Check:").font(.caption2).foregroundStyle(.red)
+                                                Text("Console not responding. Check:").font(.footnote).foregroundStyle(.red)
                                                 ForEach([
                                                     "Console IP address is correct",
                                                     "DiGiCo OSC is enabled (Setup → OSC)",
@@ -3090,21 +3044,21 @@ private struct ExternalDeviceDetailEditor: View {
                                                     "Receive Port matches the console's OSC send port (default 8000)",
                                                     "Relay has Local Network permission (System Settings → Privacy → Local Network)",
                                                 ], id: \.self) { line in
-                                                    Text("• \(line)").font(.caption2).foregroundStyle(.secondary)
+                                                    Text("• \(line)").font(.footnote).foregroundStyle(.secondary)
                                                 }
                                             }
                                         case .networkPermissionDenied:
                                             Text("Relay needs Local Network access. Enable it in System Settings → Privacy → Local Network.")
-                                                .font(.caption2).foregroundStyle(.red)
+                                                .font(.footnote).foregroundStyle(.red)
                                         case .failed(let msg):
                                             VStack(alignment: .leading, spacing: 2) {
-                                                Text(msg).font(.caption2).foregroundStyle(.red)
+                                                Text(msg).font(.footnote).foregroundStyle(.red)
                                                 ForEach([
                                                     "Verify Console IP, Send Port, and Receive Port",
                                                     "Check Local Network permission in System Settings → Privacy",
                                                     "Make sure no other app holds the local listen port",
                                                 ], id: \.self) { line in
-                                                    Text("• \(line)").font(.caption2).foregroundStyle(.secondary)
+                                                    Text("• \(line)").font(.footnote).foregroundStyle(.secondary)
                                                 }
                                             }
                                         }
@@ -3144,14 +3098,14 @@ private struct ExternalDeviceDetailEditor: View {
                                                         device.digicoMaxScanCounts = model.maxScanCounts
                                                         onChange()
                                                     }
-                                                    .font(.caption2)
+                                                    .font(.footnote)
                                                     .buttonStyle(.borderless)
                                                     .foregroundStyle(.blue)
                                                 }
                                             }
                                             ForEach(DashboardGraph.DiGiCoChannelType.allCases, id: \.self) { type in
                                                 HStack {
-                                                    Text(type.displayName).font(.caption2)
+                                                    Text(type.displayName).font(.footnote)
                                                     Spacer()
                                                     Stepper(
                                                         value: Binding(
@@ -3161,14 +3115,14 @@ private struct ExternalDeviceDetailEditor: View {
                                                         in: 1...512, step: 8
                                                     ) {
                                                         Text("\(device.digicoMaxScanCounts[type.rawValue] ?? type.defaultMaxScanCount)")
-                                                            .font(.caption2).monospacedDigit()
+                                                            .font(.footnote).monospacedDigit()
                                                     }
                                                     .controlSize(.mini)
                                                 }
                                             }
                                         }
                                     }
-                                    .font(.caption2)
+                                    .font(.footnote)
 
                                 case .allenHeathQu:
                                     Divider().padding(.vertical, 4)
@@ -3184,97 +3138,29 @@ private struct ExternalDeviceDetailEditor: View {
 
                                     HStack {
                                         Text("MIDI Channel")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        Stepper("", value: quMidiChannelBinding, in: 1...16)
-                                            .labelsHidden()
-                                            .disabled(!device.isEnabled)
-
+                                        Spacer()
                                         Text("\(quMidiChannelBinding.wrappedValue)")
-                                            .font(.caption)
-                                    }
-
-                                    Text("Qu series uses MIDI over TCP/IP (port 51325). Use the network settings below to reach the mixer. Relay's Qu actions follow the Qu-5/6/7 MIDI protocol; Qu-16, Qu-24 and Qu-32 use a different protocol and aren't supported yet.")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-
-                                    GroupBox("Qu Connection Test") {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            HStack(spacing: 10) {
-                                                Button(quTestService.isTesting ? "Testing…" : "Test Connection") {
-                                                    quTestService.test(host: device.host, port: device.port)
-                                                }
-                                                .buttonStyle(.borderedProminent)
-                                                .disabled(!device.isEnabled || quTestService.isTesting)
-
-                                                if quTestService.isTesting {
-                                                    ProgressView()
-                                                        .controlSize(.small)
-                                                }
-
-                                                Spacer()
-
-                                                if let result = quTestService.lastResult {
-                                                    Image(systemName: result ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                                                        .foregroundStyle(result ? Color.green : Color.red)
-                                                    Text(result ? "Response received" : "No response")
-                                                        .foregroundStyle(result ? Color.green : Color.secondary)
-                                                } else {
-                                                    Image(systemName: "questionmark.circle")
-                                                        .foregroundStyle(.secondary)
-                                                    Text("Not tested")
-                                                        .foregroundStyle(.secondary)
-                                                }
-                                            }
-
-                                            if let last = quTestService.lastResponseAt {
-                                                Text("Last response: \(last.formatted(date: .omitted, time: .standard))")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.secondary)
-                                            }
-
-                                            if let error = quTestService.lastError {
-                                                Text("Error: \(error)")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.red)
-                                            }
-                                            if let debugLog = quTestService.lastDebugLog, !debugLog.isEmpty {
-                                                DisclosureGroup("Details") {
-                                                    Text(debugLog)
-                                                        .font(.caption2.monospaced())
-                                                        .foregroundStyle(.secondary)
-                                                        .textSelection(.enabled)
-                                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                                }
-                                                .font(.caption2)
-                                            }
-
-                                            Text("Uses MIDI over TCP/IP and sends a MIDI NRPN ‘get’ request, waiting for any response bytes.")
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                        }
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                        Stepper("MIDI Channel", value: quMidiChannelBinding, in: 1...16)
+                                            .labelsHidden()
                                     }
                                     .disabled(!device.isEnabled)
 
+                                    DeviceCardNote("Works with Qu-5, Qu-6 and Qu-7. Qu-16, Qu-24 and Qu-32 aren't supported yet. Match the MIDI channel set on the console.")
+
+
                                 case .behringerX32, .midasM32:
-                                    Text("X32 / M32 network configuration.")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-
-                                    Divider().padding(.vertical, 4)
-
-                                    GroupBox("Show Control") {
+                                    GroupBox("Rundown") {
                                         VStack(alignment: .leading, spacing: 8) {
-                                            Text("Choose whether Relay creates/renames Cues or Snippets when sending the rundown to this console.")
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-
-                                            Picker("Send As", selection: $x32ShowSendMode) {
+                                            Picker("Send the rundown as", selection: $x32ShowSendMode) {
                                                 ForEach(X32ShowSendMode.allCases) { mode in
                                                     Text(mode.displayName).tag(mode)
                                                 }
                                             }
                                             .pickerStyle(.segmented)
+                                            .fixedSize()
+                                            DeviceCardNote("Relay creates or renames these on the console when you send the rundown.")
                                             // The two-value form passes (old, new): persist the new one.
                                             .onChange(of: x32ShowSendMode) { _, newValue in
                                                 persistX32ShowSendMode(newValue)
@@ -3287,13 +3173,13 @@ private struct ExternalDeviceDetailEditor: View {
                                     }
                                     .disabled(!device.isEnabled)
 
-                                    GroupBox("Sync (Channel Names)") {
-                                        VStack(alignment: .leading, spacing: 10) {
+                                    GroupBox {
+                                        VStack(alignment: .leading, spacing: 12) {
                                             HStack(spacing: 10) {
                                                 Button {
                                                     runX32Sync(deviceId: device.id)
                                                 } label: {
-                                                    Label(isSyncingX32 ? "Syncing…" : "Sync From Console", systemImage: "arrow.triangle.2.circlepath")
+                                                    Label(isSyncingX32 ? "Reading…" : "Read Names", systemImage: "arrow.down.circle")
                                                 }
                                                 .buttonStyle(.borderedProminent)
                                                 .disabled(!device.isEnabled || isSyncingX32)
@@ -3306,65 +3192,37 @@ private struct ExternalDeviceDetailEditor: View {
                                                 Spacer()
 
                                                 if let ts = x32LastSyncAt {
-                                                    Text("Last sync: \(ts.formatted(date: .abbreviated, time: .shortened))")
-                                                        .font(.caption2)
+                                                    Text("Read \(DeviceReadTime.string(ts))")
+                                                        .font(.footnote)
                                                         .foregroundStyle(.secondary)
+                                                }
+                                            }
 
-                                                    Button(role: .destructive) {
+                                            if let err = x32SyncError {
+                                                Label(err, systemImage: "exclamationmark.triangle.fill")
+                                                    .font(.footnote)
+                                                    .foregroundStyle(.orange)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+
+                                            if !x32SyncedChannels.isEmpty {
+                                                ChannelNameGrid(names: x32SyncedChannels.map { (channel: $0.ch, name: $0.name) })
+
+                                                HStack {
+                                                    Spacer()
+                                                    Button("Clear Names", role: .destructive) {
                                                         x32LastSyncAt = nil
                                                         device.lastChannelSyncAt = nil
                                                         x32SyncedChannels = []
                                                         x32SyncError = nil
                                                         clearPersistedX32Sync()
                                                         onChange()
-                                                    } label: {
-                                                        Text("Clear")
                                                     }
                                                     .buttonStyle(.borderless)
-                                                    .font(.caption2)
-                                                }
-                                            }
-
-                                            if let err = x32SyncError {
-                                                Text(err)
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.red)
-                                            }
-
-                                            if !x32SyncedChannels.isEmpty {
-                                                HStack {
-                                                    Text("Synced \(x32SyncedChannels.count) channels")
-                                                        .font(.caption2)
-                                                        .foregroundStyle(.secondary)
-                                                    Spacer()
-                                                    Button(showsX32SyncedChannels ? "Hide Channel List" : "Show Channel List") {
-                                                        withAnimation(.easeInOut(duration: 0.15)) {
-                                                            showsX32SyncedChannels.toggle()
-                                                        }
-                                                    }
-                                                    .buttonStyle(.plain)
-                                                    .foregroundStyle(.tint)
-                                                    .font(.caption2)
-                                                }
-
-                                                if showsX32SyncedChannels {
-                                                    ScrollView {
-                                                        VStack(alignment: .leading, spacing: 4) {
-                                                            ForEach(x32SyncedChannels, id: \.ch) { row in
-                                                                Text(String(format: "CH %02d  —  %@", row.ch, row.name))
-                                                                    .font(.caption2)
-                                                                    .foregroundStyle(.secondary)
-                                                            }
-                                                        }
-                                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                                    }
-                                                    .frame(maxHeight: 220)
-                                                    .padding(.top, 4)
+                                                    .font(.footnote)
                                                 }
                                             } else {
-                                                Text("No synced channel names yet.")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.secondary)
+                                                DeviceCardNote("No names read yet. Relay uses them to label people and channels.")
                                             }
                                         }
                                         .onAppear {
@@ -3377,7 +3235,8 @@ private struct ExternalDeviceDetailEditor: View {
                                                 }
                                             }
                                         }
-                                        .padding(.top, 4)
+                                    } label: {
+                                        Label("Channel Names", systemImage: "character.textbox")
                                     }
                                     .disabled(!device.isEnabled)
 
@@ -3428,13 +3287,13 @@ private struct ExternalDeviceDetailEditor: View {
                                         }
 
                                         Text("Use MixRack for channel-name sync and scene recall. Surface uses ports 51328/51329, which aren't in Allen & Heath's document, so check it on your system before relying on it.")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     } else {
                                         Text(model == .allenHeathAvantis
                                              ? "Avantis uses Allen & Heath TCP external control."
                                              : "SQ uses Allen & Heath TCP external control.")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     }
 
@@ -3484,7 +3343,7 @@ private struct ExternalDeviceDetailEditor: View {
                                         .disabled(!device.isEnabled || !device.consoleUseTLS)
 
                                         Text("Relay uses dLive TLS profile 1 unless you choose another profile. Leave the password blank if that dLive user profile has no password.")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
 
                                         if device.consoleUseTLS {
@@ -3504,13 +3363,13 @@ private struct ExternalDeviceDetailEditor: View {
                                                     .controlSize(.small)
                                                     .disabled(!device.isEnabled)
                                                     Text("Relay only accepts this certificate. If the console was replaced or reset, forget it and Relay will trust the next one it sees.")
-                                                        .font(.caption2)
+                                                        .font(.footnote)
                                                         .foregroundStyle(.secondary)
                                                         .fixedSize(horizontal: false, vertical: true)
                                                 }
                                             } else {
                                                 Text("Relay will trust the console's certificate the first time it connects over TLS, then refuse any other certificate.")
-                                                    .font(.caption2)
+                                                    .font(.footnote)
                                                     .foregroundStyle(.secondary)
                                                     .fixedSize(horizontal: false, vertical: true)
                                             }
@@ -3528,24 +3387,24 @@ private struct ExternalDeviceDetailEditor: View {
 
                                     HStack {
                                         Text("MIDI Channel")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        Stepper("", value: midiChannelBinding, in: 1...16)
-                                            .labelsHidden()
-                                            .disabled(!device.isEnabled)
+                                        Spacer()
                                         Text("\(midiChannelBinding.wrappedValue)")
-                                            .font(.caption)
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                        Stepper("MIDI Channel", value: midiChannelBinding, in: 1...16)
+                                            .labelsHidden()
                                     }
+                                    .disabled(!device.isEnabled)
 
                                     // SQ has no channel-name message, so there's nothing to sync.
                                     if model == .allenHeathDlive || model == .allenHeathAvantis {
-                                        GroupBox("Sync (Channel Names)") {
-                                            VStack(alignment: .leading, spacing: 10) {
+                                        GroupBox {
+                                            VStack(alignment: .leading, spacing: 12) {
                                                 HStack(spacing: 10) {
                                                     Button {
                                                         runDLiveSync(deviceId: device.id)
                                                     } label: {
-                                                        Label(isSyncingDLive ? "Syncing…" : "Sync From Console", systemImage: "arrow.triangle.2.circlepath")
+                                                        Label(isSyncingDLive ? "Reading…" : "Read Names", systemImage: "arrow.down.circle")
                                                     }
                                                     .buttonStyle(.borderedProminent)
                                                     .disabled(!device.isEnabled || isSyncingDLive)
@@ -3558,65 +3417,37 @@ private struct ExternalDeviceDetailEditor: View {
                                                     Spacer()
 
                                                     if let ts = dLiveLastSyncAt {
-                                                        Text("Last sync: \(ts.formatted(date: .abbreviated, time: .shortened))")
-                                                            .font(.caption2)
+                                                        Text("Read \(DeviceReadTime.string(ts))")
+                                                            .font(.footnote)
                                                             .foregroundStyle(.secondary)
+                                                    }
+                                                }
 
-                                                        Button(role: .destructive) {
+                                                if let err = dLiveSyncError {
+                                                    Label(err, systemImage: "exclamationmark.triangle.fill")
+                                                        .font(.footnote)
+                                                        .foregroundStyle(.orange)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                }
+
+                                                if !dLiveSyncedChannels.isEmpty {
+                                                    ChannelNameGrid(names: dLiveSyncedChannels.map { (channel: $0.ch, name: $0.name) })
+
+                                                    HStack {
+                                                        Spacer()
+                                                        Button("Clear Names", role: .destructive) {
                                                             dLiveLastSyncAt = nil
                                                             device.lastChannelSyncAt = nil
                                                             dLiveSyncedChannels = []
                                                             dLiveSyncError = nil
                                                             clearPersistedDLiveSync()
                                                             onChange()
-                                                        } label: {
-                                                            Text("Clear")
                                                         }
                                                         .buttonStyle(.borderless)
-                                                        .font(.caption2)
-                                                    }
-                                                }
-
-                                                if let err = dLiveSyncError {
-                                                    Text(err)
-                                                        .font(.caption2)
-                                                        .foregroundStyle(.red)
-                                                }
-
-                                                if !dLiveSyncedChannels.isEmpty {
-                                                    HStack {
-                                                        Text("Synced \(dLiveSyncedChannels.count) channels")
-                                                            .font(.caption2)
-                                                            .foregroundStyle(.secondary)
-                                                        Spacer()
-                                                        Button(showsDLiveSyncedChannels ? "Hide Channel List" : "Show Channel List") {
-                                                            withAnimation(.easeInOut(duration: 0.15)) {
-                                                                showsDLiveSyncedChannels.toggle()
-                                                            }
-                                                        }
-                                                        .buttonStyle(.plain)
-                                                        .foregroundStyle(.tint)
-                                                        .font(.caption2)
-                                                    }
-
-                                                    if showsDLiveSyncedChannels {
-                                                        ScrollView {
-                                                            VStack(alignment: .leading, spacing: 4) {
-                                                                ForEach(dLiveSyncedChannels, id: \.ch) { row in
-                                                                    Text(String(format: "CH %03d  —  %@", row.ch, row.name))
-                                                                        .font(.caption2)
-                                                                        .foregroundStyle(.secondary)
-                                                                }
-                                                            }
-                                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                                        }
-                                                        .frame(maxHeight: 220)
-                                                        .padding(.top, 4)
+                                                        .font(.footnote)
                                                     }
                                                 } else {
-                                                    Text("No synced channel names yet.")
-                                                        .font(.caption2)
-                                                        .foregroundStyle(.secondary)
+                                                    DeviceCardNote("No names read yet. Relay uses them to label people and channels.")
                                                 }
                                             }
                                             .onAppear {
@@ -3628,7 +3459,8 @@ private struct ExternalDeviceDetailEditor: View {
                                                     }
                                                 }
                                             }
-                                            .padding(.top, 4)
+                                        } label: {
+                                            Label("Channel Names", systemImage: "character.textbox")
                                         }
                                         .disabled(!device.isEnabled)
                                     }
@@ -3651,7 +3483,7 @@ private struct ExternalDeviceDetailEditor: View {
 
                                 case .yamahaClQl:
                                     Text("MIDI-only Yamaha console. Scene recall uses Program Change mapping.")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
 
                                     yamahaMidiSection
@@ -3659,12 +3491,12 @@ private struct ExternalDeviceDetailEditor: View {
 
                                 case .behringerWing:
                                     Text("OSC-based console (UDP port 2223). Channel mute, level, pan, and scene recall are available via Standard Console Actions once linked to a trigger.")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
 
                                 case .avidVenueS6L:
                                     Text("VENUE's OSC (software 8.2+) is routed through its own Events system — there's no fixed address scheme. Enter the address template each action should send; it must match an Event you've configured on the console (Control → OSC). Use {channel} for mute/level/pan and {scene} for scene recall.")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
 
@@ -3685,7 +3517,7 @@ private struct ExternalDeviceDetailEditor: View {
                                     .pickerStyle(.menu)
 
                                     Text((device.venueTransportMode ?? .tcp).helpText)
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
 
@@ -3707,13 +3539,13 @@ private struct ExternalDeviceDetailEditor: View {
                                         .pickerStyle(.menu)
 
                                         Text("Match the OSC version set for this slot on the S6L (1.1, or 1.0/Auto).")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
 
                                     Text("Mute sends true or false, for a Boolean trigger. Level sends whole dB (for example -10) and pan sends -100 (left) to 100 (right), for an Integer trigger. Scene recall sends true, for a Message Received trigger.")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
 
@@ -3771,43 +3603,34 @@ private struct ExternalDeviceDetailEditor: View {
                                     // Shared snapshot-offset controls (legacy parity)
                                     Divider().padding(.vertical, 4)
 
-                                    Toggle(isOn: $device.consoleExistingSnapshots) {
-                                        Text("Existing Snapshots")
-                                    }
-                                    .toggleStyle(.switch)
-                                    .disabled(!device.isEnabled)
-                                    .onChange(of: device.consoleExistingSnapshots) { _, _ in onChange() }
-
                                     HStack {
-                                        Text("Existing Count")
+                                        Text("Keep snapshots already on the console")
                                         Spacer()
-                                        DeferredNumberField("0", value: $device.consoleExistingSnapshotCount, formatter: Self.portFormatter)
-                                            .frame(width: 90)
-                                            .disabled(!device.isEnabled || !device.consoleExistingSnapshots)
-                                            .onChange(of: device.consoleExistingSnapshotCount) { _, _ in onChange() }
+                                        DeferredNumberField("0", value: keptSnapshotCountBinding, formatter: Self.portFormatter)
+                                            .frame(width: 64)
+                                        Stepper("", value: keptSnapshotCountBinding, in: 0...999)
+                                            .labelsHidden()
                                     }
+                                    .disabled(!device.isEnabled)
 
-                                    Text("Turn this on to keep snapshots already on the console: Relay starts writing rundown snapshots after that many, instead of from the first one.")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                    DeviceCardNote(device.consoleExistingSnapshotCount > 0 && device.consoleExistingSnapshots
+                                        ? "Relay writes rundown snapshots after the first \(device.consoleExistingSnapshotCount)."
+                                        : "Relay writes rundown snapshots from the first one. Raise this to keep snapshots you've already made.")
                                 }
 
-                            } else {
-                                Text("Select a console model to configure its settings.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
                             }
 
                             if consoleTakesAutomationActions {
                                 Label("To control it, add this console to an Automation tab, link a Trigger node to it, then add actions.", systemImage: "point.3.connected.trianglepath.dotted")
-                                    .font(.caption2)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     } label: {
-                        Text("Audio Console")
+                        HStack(spacing: 8) {
+                            Label("Console", systemImage: "slider.horizontal.3")
+                        }
                     }
                 }
     }
@@ -3864,7 +3687,7 @@ private struct ExternalDeviceDetailEditor: View {
                     )
 
                     Text("Enable Vista OSC in Preferences > OSC, set the receive port to match this device, and use the External IO Reference target name shown in braces, such as EX1.")
-                        .font(.caption2)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -3889,7 +3712,7 @@ private struct ExternalDeviceDetailEditor: View {
             .font(.caption)
 
             Text("Current commands supported in Relay: Play, Back, Skip Forward, Skip Back, and GM Fader.")
-                .font(.caption2)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .padding(16)
@@ -3941,7 +3764,7 @@ private struct ExternalDeviceDetailEditor: View {
                     if let resolved = resolvedSennheiserModel {
                         if resolved == .specteraBaseStation {
                             Text("Uses the Spectera SSCv2 API over HTTPS on port 443. Enter the password configured in LinkDesk or the Spectera WebUI.")
-                                .font(.caption2)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                             SecureField("Spectera password", text: $specteraPassword)
                                 .textFieldStyle(.roundedBorder)
@@ -3954,12 +3777,12 @@ private struct ExternalDeviceDetailEditor: View {
                         } else {
                             let typeLabel = resolved.category == .iem ? "IEM" : "Mic"
                             Text("Selected type: \(typeLabel). Exposes \(resolved.channelCount) channel(s). \(resolved.supportsNetwork ? "Network monitoring supported." : "Network monitoring may not be available; selection can be used for module assignment.")")
-                                .font(.caption2)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                     } else {
                         Text("Select the closest Sennheiser family. The selected model is used to determine how many channels this device exposes and whether the module should treat it as a Mic or IEM.")
-                            .font(.caption2)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -3990,19 +3813,19 @@ private struct ExternalDeviceDetailEditor: View {
                             }
 
                             Text("Tests the Spectera SSCv2 API over HTTPS using the password above.")
-                                .font(.caption2)
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
 
                             if let error = specteraConnectionError {
                                 Text("Error: \(error)")
-                                    .font(.caption2)
+                                    .font(.footnote)
                                     .foregroundStyle(.red)
                             }
 
                             if let fingerprint = specteraCertificateFingerprint {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("Spectera uses a self-signed certificate. Verify this fingerprint with the Base Station owner before trusting it. You will need to trust a new certificate after a factory reset or Base Station replacement.")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                     Text(fingerprint)
                                         .font(.system(.caption2, design: .monospaced))
@@ -4032,16 +3855,16 @@ private struct ExternalDeviceDetailEditor: View {
 
                             if let last = sennheiserService.lastHeardAt {
                                 Text("Last activity: \(last.formatted(date: .omitted, time: .standard))")
-                                    .font(.caption2)
+                                    .font(.footnote)
                             } else {
                                 Text("Last activity: —")
-                                    .font(.caption2)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
 
                             if let error = sennheiserService.lastError {
                                 Text("Error: \(error)")
-                                    .font(.caption2)
+                                    .font(.footnote)
                                     .foregroundStyle(.red)
                             }
                         }
@@ -4053,7 +3876,17 @@ private struct ExternalDeviceDetailEditor: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                if statusProbe != nil || isTurnedOff {
+                    DeviceStatusCard(
+                        check: statusCheck,
+                        address: statusAddress,
+                        namesSummary: statusNamesSummary,
+                        isTurnedOff: isTurnedOff,
+                        onCheck: runStatusCheck
+                    )
+                }
+
                 basicsSection
 
                 audioConsoleSection
@@ -4064,7 +3897,7 @@ private struct ExternalDeviceDetailEditor: View {
 
                 // Shure-specific configuration and connection controls
                 if device.kind == .shureWireless {
-                    GroupBox("Shure Model") {
+                    GroupBox {
                         VStack(alignment: .leading, spacing: 8) {
                             if resolvedShureModel?.isPreviewOnly == true {
                                 PreviewBadgeView(fontSize: 9)
@@ -4103,10 +3936,12 @@ private struct ExternalDeviceDetailEditor: View {
                             }
                             .pickerStyle(.menu)
 
-                            Text("Network-capable Shure receivers (and PSM 900 as an offline placeholder) are listed here. The selected model is used to determine how many channels this device exposes. PSM 900 will not create a network connection; it is used only for module assignment.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            DeviceCardNote(resolvedShureModel == .psm900
+                                ? "A PSM 900 isn't on the network. Relay uses it only so a tile can show its channel name."
+                                : "Sets how many channels Relay shows for this device.")
                         }
+                    } label: {
+                        Label("Model", systemImage: "dot.radiowaves.left.and.right")
                     }
 
                     if let model = resolvedShureModel,
@@ -4162,7 +3997,7 @@ private struct ExternalDeviceDetailEditor: View {
                                 .pickerStyle(.menu)
 
                                 Text("Use the licensed channel count for \(model.rawValue). This controls how many channels Relay shows and which channel names are editable.")
-                                    .font(.caption2)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
 
                                 HStack {
@@ -4176,30 +4011,30 @@ private struct ExternalDeviceDetailEditor: View {
 
                                     if device.shureChannelCountOverride != nil {
                                         Text("Manual override in effect — detection is skipped.")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     } else if let detected = device.shureDetectedChannelCount, detected > 0 {
                                         Text("Auto-detected \(detected) licensed channels.")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     } else {
                                         Text("Not yet detected.")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     }
                                 }
 
                                 if effectiveShureTransportMode == .udpPreferred {
                                     Text("Switch off \"UDP Preferred\" below to enable channel detection (requires TCP command strings enabled on the device).")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }
                             }
                         }
                     }
 
-                        if resolvedShureModel?.supportsNetwork ?? true {
-                        GroupBox("Shure Connection") {
+                    if isManualShureModel {
+                        GroupBox("Connection Test") {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Button(shureService.isConnected ? "Disconnect" : "Connect") {
@@ -4230,22 +4065,22 @@ private struct ExternalDeviceDetailEditor: View {
 
                                 if let last = shureService.lastHeardAt {
                                     Text("Last activity: \(last.formatted(date: .omitted, time: .standard))")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                 } else {
                                     Text("Last activity: —")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }
 
                                 if let lastConnected = shureService.lastConnectedAt {
                                     Text("Last successful connection: \(lastConnected.formatted(date: .abbreviated, time: .standard))")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }
 
                                 if let error = shureService.lastError {
                                     Text("Error: \(error)")
-                                        .font(.caption2)
+                                        .font(.footnote)
                                         .foregroundStyle(.red)
                                 }
 
@@ -4262,14 +4097,14 @@ private struct ExternalDeviceDetailEditor: View {
 
                                         if let lastCommand = shureService.lastTestCommand {
                                             Text("Last: \(lastCommand)")
-                                                .font(.caption2)
+                                                .font(.footnote)
                                                 .foregroundStyle(.secondary)
                                         }
                                     }
 
                                     if let packet = shureService.lastRawPacket, !packet.isEmpty {
                                         Text("Last response: \(packet)")
-                                            .font(.caption2)
+                                            .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     }
                                 }
@@ -4280,136 +4115,52 @@ private struct ExternalDeviceDetailEditor: View {
                         }
                     }
 
-                    if resolvedShureModel != .p10t {
-                        let isManual = resolvedShureModel == .anx4 || resolvedShureModel == .adtd || resolvedShureModel == .adtq
-                        GroupBox(isManual ? "Shure Channel Names" : "Shure Channel Names (Discovered)") {
-                            let names = device.shureChannelNames
-                            let manualCount = effectiveShureChannelCount
-                            if isManual {
-                                if manualCount == 0 {
-                                    Text("Set a channel count to enable manual channel names.")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ForEach(1...manualCount, id: \.self) { channel in
-                                            let nameBinding = Binding<String>(
-                                                get: { device.shureChannelNames[channel] ?? "" },
-                                                set: { newValue in
-                                                    let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                                    device.shureChannelNames[channel] = trimmed.isEmpty ? nil : trimmed
-                                                    onChange()
-                                                }
-                                            )
-                                            HStack {
-                                                Text("CH \(channel)")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                    .frame(width: 52, alignment: .leading)
-                                                TextField("Channel Name", text: nameBinding)
-                                                Spacer()
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                if names.isEmpty {
-                                    Text("No channel names discovered yet. Use “Refresh Shure Channel Names” or connect to this device to fetch them.")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                } else {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ForEach(names.keys.sorted(), id: \.self) { channel in
-                                            let nameBinding = Binding<String>(
-                                                get: { device.shureChannelNames[channel] ?? "" },
-                                                set: { newValue in
-                                                    let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                                    device.shureChannelNames[channel] = trimmed.isEmpty ? nil : trimmed
-                                                    onChange()
-                                                }
-                                            )
-                                            HStack {
-                                                Text("CH \(channel)")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                    .frame(width: 52, alignment: .leading)
-                                                TextField("Channel Name", text: nameBinding)
-                                                Spacer()
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if resolvedShureModel == .p10t {
-                        GroupBox("PSM 1000 Channel Names") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("These names are used for the two in-ear channels on this PSM 1000. They will override live channel names in the Shure module when available.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-
-
-                                TextField("Channel 1 Name", text: Binding(
-                                    get: { device.psmChannel1Name ?? "" },
-                                    set: { newValue in
-                                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        device.psmChannel1Name = trimmed.isEmpty ? nil : trimmed
-                                        onChange()
-                                    }
-                                ))
-
-                                TextField("Channel 2 Name", text: Binding(
-                                    get: { device.psmChannel2Name ?? "" },
-                                    set: { newValue in
-                                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        device.psmChannel2Name = trimmed.isEmpty ? nil : trimmed
-                                        onChange()
-                                    }
-                                ))
-                            }
-                        }
-                        .onAppear { applyP10TAutoChannelNamesIfNeeded() }
-                        .onChange(of: device.shureChannelNames) { _, _ in
-                            applyP10TAutoChannelNamesIfNeeded()
-                        }
-                    }
-
-                    if resolvedShureModel == .psm900 {
-                        GroupBox("PSM 900 Channel Name") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("This name is used for the single in-ear channel on this PSM 900. It will override the live channel name in the Shure module when available.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-
-                                TextField("Channel Name", text: Binding(
-                                    get: { device.psmChannel1Name ?? "" },
-                                    set: { newValue in
-                                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        device.psmChannel1Name = trimmed.isEmpty ? nil : trimmed
-                                        onChange()
-                                    }
-                                ))
-                            }
-                        }
-                    }
+                    shureChannelNamesSection
                 }
 
                 if hasSelectedModel {
                     networkSection
 
-                    GroupBox("Notes") {
-                    TextEditor(text: Binding(
-                        get: { device.notes ?? "" },
-                        set: { device.notes = $0.isEmpty ? nil : $0 }
-                    ))
-                    .frame(minHeight: 80)
-                    .onChange(of: device.notes) { _, _ in onChange() }
-                }
+                    GroupBox {
+                        TextEditor(text: Binding(
+                            get: { device.notes ?? "" },
+                            set: { device.notes = $0.isEmpty ? nil : $0 }
+                        ))
+                        .font(.callout)
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .frame(minHeight: 80)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                        .onChange(of: device.notes) { _, _ in onChange() }
+                    } label: {
+                        Label("Notes", systemImage: "note.text")
+                    }
                 }
             }
             .padding(.vertical)
+            .groupBoxStyle(DeviceCardGroupBoxStyle())
+        }
+        // Check the device when the page opens, and again once the address stops changing.
+        // The Qu-5/6/7 serves one client at a time, so it's only checked on request.
+        .task(id: statusKey) {
+            statusCheck.show(rememberedFor: statusKey)
+            guard let probe = statusProbe, !isTurnedOff else { return }
+            if case .quTest = probe { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            runStatusCheck()
+        }
+        .onChange(of: quTestService.isTesting) { _, isTesting in
+            guard !isTesting, let token = quStatusToken else { return }
+            quStatusToken = nil
+            let details = [quTestService.lastError.map { "Error: \($0)" }, quTestService.lastDebugLog]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n\n")
+            statusCheck.finish(online: quTestService.lastResult == true, details: details, token: token)
         }
         .onDisappear {
             // Ensure we drop any test connections when the editor is closed.
@@ -4514,7 +4265,11 @@ private struct ExternalDeviceDetailEditor: View {
         }
     }
 
-    private var portHint: String {
+    private func portHint(fixedPort: UInt16?) -> String? {
+        if let fixedPort {
+            let what = device.kind == .audioConsole ? "this console" : "this device"
+            return "Relay always uses port \(Self.plainNumberString(fixedPort)) for \(what)."
+        }
         switch device.kind {
         case .audioConsole:
             return "Use the console's OSC or remote control port."
@@ -4526,7 +4281,7 @@ private struct ExternalDeviceDetailEditor: View {
             } else if shouldShowShureUdpTelemetryControls {
                 return "Relay keeps Shure command/control on TCP and can use UDP fast telemetry for supported ULX-D and AD4 receivers based on the selected transport mode."
             } else {
-                return "Relay manages the Shure command transport automatically for this receiver."
+                return nil
             }
         case .sennheiserWireless:
             return "Use the host/IP and control port for your Sennheiser monitoring/control endpoint (e.g., Control Cockpit or receiver API)."
@@ -4581,6 +4336,242 @@ private struct ExternalDeviceDetailEditor: View {
         }
         specteraCertificateFingerprint = nil
         testSpecteraConnection()
+    }
+
+    // MARK: Status card
+
+    private enum StatusProbe: Equatable {
+        case tcp(host: String, port: UInt16)
+        case osc(host: String, port: UInt16)
+        case quTest(host: String, port: UInt16)
+    }
+
+    private var trimmedHost: String {
+        device.host.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// How to tell whether this device is answering, or nil when Relay has no safe way to ask.
+    private var statusProbe: StatusProbe? {
+        let host = trimmedHost
+        guard !host.isEmpty, hasSelectedModel else { return nil }
+        switch device.kind {
+        case .shureWireless:
+            guard !isManualShureModel, resolvedShureModel?.supportsNetwork ?? true else { return nil }
+            return .tcp(host: host, port: 2202)
+        case .audioConsole:
+            switch device.audioConsoleModel {
+            case .behringerX32, .midasM32:
+                return .osc(host: host, port: 10023)
+            case .allenHeathDlive, .allenHeathAvantis, .allenHeathSq:
+                return .tcp(host: host, port: device.port)
+            case .allenHeathQu:
+                return .quTest(host: host, port: 51325)
+            default:
+                return nil
+            }
+        default:
+            return nil
+        }
+    }
+
+    private var statusAddress: String {
+        switch statusProbe {
+        case .tcp(let host, let port), .osc(let host, let port), .quTest(let host, let port):
+            return "\(host) · port \(port)"
+        case nil:
+            return trimmedHost
+        }
+    }
+
+    private var statusKey: String {
+        "\(device.id.uuidString)|\(statusAddress)"
+    }
+
+    /// Only consoles honour the Enabled switch, so only they can be turned off.
+    private var isTurnedOff: Bool {
+        device.kind == .audioConsole && !device.isEnabled
+    }
+
+    private var statusNamesSummary: String? {
+        func summary(_ count: Int, _ at: Date?) -> String? {
+            guard count > 0 else { return nil }
+            let channels = count == 1 ? "1 channel" : "\(count) channels"
+            guard let at else { return "Names for \(channels) read" }
+            return "Names for \(channels) read \(DeviceReadTime.string(at))"
+        }
+        switch device.kind {
+        case .shureWireless:
+            guard !isManualShureModel else { return nil }
+            let count = device.shureChannelNames.values
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .count
+            return summary(count, device.lastChannelSyncAt)
+        case .audioConsole:
+            switch device.audioConsoleModel {
+            case .behringerX32, .midasM32:
+                return summary(x32SyncedChannels.count, x32LastSyncAt)
+            case .allenHeathDlive, .allenHeathAvantis:
+                return summary(dLiveSyncedChannels.count, dLiveLastSyncAt)
+            case .allenHeathQu:
+                return "Qu consoles talk to one app at a time, so Relay only checks when you ask."
+            default:
+                return nil
+            }
+        default:
+            return nil
+        }
+    }
+
+    private func runStatusCheck() {
+        guard let probe = statusProbe, !isTurnedOff else { return }
+        statusCheck.show(rememberedFor: statusKey)
+        switch probe {
+        case .tcp(let host, let port):
+            statusCheck.checkTCP(host: host, port: port)
+        case .osc(let host, let port):
+            statusCheck.checkOSC(host: host, port: port, address: "/xinfo")
+        case .quTest(let host, let port):
+            quStatusToken = statusCheck.begin()
+            quTestService.test(host: host, port: port)
+        }
+    }
+
+    // MARK: Shure channel names
+
+    /// ANX4/ADTD/ADTQ don't report channel names (and may answer on UDP only), so their
+    /// names are typed in and they keep a manual connection test instead of a status card.
+    private var isManualShureModel: Bool {
+        switch resolvedShureModel {
+        case .anx4, .adtd, .adtq: return true
+        default: return false
+        }
+    }
+
+    /// PSM 1000 (P10T) and PSM 900 names are overrides: blank means "use the transmitter's name".
+    private var usesShureNameOverrides: Bool {
+        resolvedShureModel == .p10t || resolvedShureModel == .psm900
+    }
+
+    private var shureNameChannelCount: Int {
+        switch resolvedShureModel {
+        case .psm900: return 1
+        case .p10t: return 2
+        default:
+            if isManualShureModel { return effectiveShureChannelCount }
+            return max(effectiveShureChannelCount, device.shureChannelNames.keys.max() ?? 0)
+        }
+    }
+
+    private func readShureName(_ channel: Int) -> String? {
+        let name = device.shureChannelNames[channel]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? nil : name
+    }
+
+    private func shureNameOverrideBinding(channel: Int) -> Binding<String> {
+        Binding(
+            get: { (channel == 1 ? device.psmChannel1Name : device.psmChannel2Name) ?? "" },
+            set: { newValue in
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if channel == 1 {
+                    device.psmChannel1Name = trimmed.isEmpty ? nil : trimmed
+                } else {
+                    device.psmChannel2Name = trimmed.isEmpty ? nil : trimmed
+                }
+                onChange()
+            }
+        )
+    }
+
+    private func manualShureNameBinding(channel: Int) -> Binding<String> {
+        Binding(
+            get: { device.shureChannelNames[channel] ?? "" },
+            set: { newValue in
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                device.shureChannelNames[channel] = trimmed.isEmpty ? nil : trimmed
+                onChange()
+            }
+        )
+    }
+
+    private func readShureNamesNow() {
+        isReadingShureNames = true
+        ExternalDevicesStore.shared.refreshShureChannelNames(for: device)
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            isReadingShureNames = false
+        }
+    }
+
+    private static let channelFieldColumns = [GridItem(.adaptive(minimum: 200), spacing: 8)]
+
+    /// One card for every Shure model: names read from the receiver, overrides for PSM
+    /// transmitters, typed names for receivers that don't report them.
+    @ViewBuilder
+    private var shureChannelNamesSection: some View {
+        let count = shureNameChannelCount
+        let canRead = !isManualShureModel && (resolvedShureModel?.supportsNetwork ?? true)
+        GroupBox {
+            VStack(alignment: .leading, spacing: 12) {
+                if canRead {
+                    HStack(spacing: 10) {
+                        Button(action: readShureNamesNow) {
+                            Label(isReadingShureNames ? "Reading…" : "Read Names", systemImage: "arrow.down.circle")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isReadingShureNames || device.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        if isReadingShureNames {
+                            ProgressView().controlSize(.small)
+                        }
+
+                        Spacer()
+
+                        if let at = device.lastChannelSyncAt {
+                            Text("Read \(DeviceReadTime.string(at))")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                if usesShureNameOverrides {
+                    LazyVGrid(columns: Self.channelFieldColumns, alignment: .leading, spacing: 8) {
+                        ForEach(1...max(1, count), id: \.self) { channel in
+                            ChannelNameField(
+                                channel: channel,
+                                text: shureNameOverrideBinding(channel: channel),
+                                prompt: readShureName(channel) ?? "Channel \(channel)"
+                            )
+                        }
+                    }
+                    DeviceCardNote(resolvedShureModel == .psm900
+                        ? "A PSM 900 isn't on the network, so type its channel name here."
+                        : "Leave a name blank to use the one on the transmitter. A name you type replaces it everywhere in Relay.")
+                } else if isManualShureModel {
+                    if count == 0 {
+                        DeviceCardNote("Choose a channel count above, then name the channels here.")
+                    } else {
+                        LazyVGrid(columns: Self.channelFieldColumns, alignment: .leading, spacing: 8) {
+                            ForEach(1...count, id: \.self) { channel in
+                                ChannelNameField(
+                                    channel: channel,
+                                    text: manualShureNameBinding(channel: channel),
+                                    prompt: "Channel \(channel)"
+                                )
+                            }
+                        }
+                        DeviceCardNote("This receiver doesn't report channel names, so type them here.")
+                    }
+                } else if device.shureChannelNames.isEmpty {
+                    DeviceCardNote("No names read yet. Relay reads them when it connects, or press Read Names.")
+                } else {
+                    ChannelNameGrid(names: (1...max(1, count)).map { (channel: $0, name: readShureName($0) ?? "") })
+                    DeviceCardNote("Names come from the receiver. To rename a channel, rename it on the receiver, then read the names again.")
+                }
+            }
+        } label: {
+            Label("Channel Names", systemImage: "character.textbox")
+        }
     }
 
     private var hasSelectedModel: Bool {
