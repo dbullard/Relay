@@ -549,12 +549,36 @@ private struct LinkTimecodeShareSettings: View {
 
     @ObservedObject private var hub = LinkTimecodeHub.shared
     @ObservedObject private var timecode = TimecodeService.shared
+    #if os(macOS)
+    @ObservedObject private var ltcInputs = LTCInputService.shared
+    #endif
 
+    /// Tags are the stored values, except an LTC input is "ltcdev:<device UID>" (the channel
+    /// has its own picker).
     private var selection: Binding<String> {
         Binding(
-            get: { hub.shareSelection.storedValue },
-            set: { hub.setShareSelection(TimecodeShareSelection(storedValue: $0)) }
+            get: {
+                if case .ltc(let ref) = hub.shareSelection { return "ltcdev:\(ref.deviceUID)" }
+                return hub.shareSelection.storedValue
+            },
+            set: { tag in
+                if tag.hasPrefix("ltcdev:") {
+                    let uid = String(tag.dropFirst("ltcdev:".count))
+                    if case .ltc(let current) = hub.shareSelection, current.deviceUID == uid { return }
+                    hub.setShareSelection(.ltc(LTCInputRef(deviceUID: uid, channel: 0, deviceName: ltcDeviceName(uid))))
+                } else {
+                    hub.setShareSelection(TimecodeShareSelection(storedValue: tag))
+                }
+            }
         )
+    }
+
+    private func ltcDeviceName(_ uid: String) -> String? {
+        #if os(macOS)
+        return ltcInputs.devices.first { $0.uid == uid }?.name
+        #else
+        return nil
+        #endif
     }
 
     /// A shared MIDI source that isn't plugged in right now, so the picker still names it.
@@ -563,19 +587,49 @@ private struct LinkTimecodeShareSettings: View {
         return timecode.sources.contains { $0.id == id } ? nil : id
     }
 
+    /// A shared LTC input that isn't plugged in right now.
+    private var missingLTCDeviceUID: String? {
+        guard case .ltc(let ref) = hub.shareSelection else { return nil }
+        return ltcDeviceName(ref.deviceUID) == nil ? ref.deviceUID : nil
+    }
+
     var body: some View {
         GroupBox("Timecode") {
             VStack(alignment: .leading, spacing: 8) {
                 Picker("Share timecode", selection: selection) {
                     Text("Off").tag("off")
-                    Text("Automatic (all MIDI sources)").tag("auto")
-                    ForEach(timecode.sources) { source in
-                        Text(source.name).tag(TimecodeShareSelection.midi(source.id).storedValue)
+                    Section("MIDI") {
+                        Text("Automatic (all MIDI sources)").tag("auto")
+                        ForEach(timecode.sources) { source in
+                            Text(source.name).tag(TimecodeShareSelection.midi(source.id).storedValue)
+                        }
+                        if let missing = missingSharedSourceID {
+                            Text("Saved source (not connected)").tag(TimecodeShareSelection.midi(missing).storedValue)
+                        }
                     }
-                    if let missing = missingSharedSourceID {
-                        Text("Saved source (not connected)").tag(TimecodeShareSelection.midi(missing).storedValue)
+                    #if os(macOS)
+                    Section("Audio (LTC)") {
+                        ForEach(ltcInputs.devices) { device in
+                            Text(device.name).tag("ltcdev:\(device.uid)")
+                        }
+                        if let missing = missingLTCDeviceUID {
+                            Text("Saved input (not connected)").tag("ltcdev:\(missing)")
+                        }
                     }
+                    #endif
                 }
+                #if os(macOS)
+                if case .ltc(let ref) = hub.shareSelection {
+                    LTCChannelPicker(deviceUID: ref.deviceUID, channel: Binding(
+                        get: { ref.channel },
+                        set: { channel in
+                            var updated = ref
+                            updated.channel = channel
+                            hub.setShareSelection(.ltc(updated))
+                        }
+                    ))
+                }
+                #endif
                 Text(caption)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -583,11 +637,18 @@ private struct LinkTimecodeShareSettings: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        #if os(macOS)
+        .onAppear { ltcInputs.refreshDevices() }
+        #endif
     }
 
     private var caption: String {
         if hub.shareSelection == .off {
+            #if os(macOS)
+            return "Paired devices can follow this device's MIDI or LTC timecode in a Timecode tile, without a Network MIDI session."
+            #else
             return "Paired devices can follow this device's MIDI timecode in a Timecode tile, without a Network MIDI session."
+            #endif
         }
         if !relaySharingEnabled {
             return "Turn on Enable LAN sharing below so paired devices can see this device's timecode."

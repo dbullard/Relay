@@ -17,12 +17,16 @@ nonisolated enum TimecodeShareSelection: Equatable, Hashable, Sendable {
     /// Every MIDI source, merged (the Timecode tile's Automatic).
     case automaticMIDI
     case midi(Int32)
+    /// LTC on an audio input (macOS).
+    case ltc(LTCInputRef)
 
     init(storedValue: String?) {
         switch storedValue {
         case "auto": self = .automaticMIDI
         case let value? where value.hasPrefix("midi:"):
             if let id = Int32(value.dropFirst("midi:".count)) { self = .midi(id) } else { self = .off }
+        case let value? where value.hasPrefix("ltc:"):
+            if let ref = LTCInputRef(storedValue: value) { self = .ltc(ref) } else { self = .off }
         default: self = .off
         }
     }
@@ -32,16 +36,88 @@ nonisolated enum TimecodeShareSelection: Equatable, Hashable, Sendable {
         case .off: return "off"
         case .automaticMIDI: return "auto"
         case .midi(let id): return "midi:\(id)"
+        case .ltc(let ref): return ref.storedValue
         }
     }
 
-    /// True when packets from `sourceID` feed the shared anchor.
+    var isMIDI: Bool {
+        switch self {
+        case .automaticMIDI, .midi: return true
+        case .off, .ltc: return false
+        }
+    }
+
+    /// True when MIDI packets from `sourceID` feed the shared anchor.
     func includes(sourceID: Int32?) -> Bool {
         switch self {
-        case .off: return false
+        case .off, .ltc: return false
         case .automaticMIDI: return true
         case .midi(let id): return sourceID == id
         }
+    }
+}
+
+/// One channel of one audio input carrying LTC. Two refs are the same input when the device
+/// and channel match; the name is only for display.
+nonisolated struct LTCInputRef: Hashable, Sendable {
+    var deviceUID: String
+    /// Zero-based.
+    var channel: Int
+    var deviceName: String?
+
+    init(deviceUID: String, channel: Int, deviceName: String? = nil) {
+        self.deviceUID = deviceUID
+        self.channel = max(0, channel)
+        self.deviceName = deviceName
+    }
+
+    /// `ltc:<channel>:<device UID>` (the UID may contain colons).
+    init?(storedValue: String) {
+        let parts = storedValue.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "ltc", let channel = Int(parts[1]), channel >= 0, !parts[2].isEmpty else { return nil }
+        self.init(deviceUID: String(parts[2]), channel: channel)
+    }
+
+    var storedValue: String { "ltc:\(channel):\(deviceUID)" }
+
+    var displayName: String { "\(deviceName ?? "Audio input") · Ch \(channel + 1)" }
+
+    static func == (lhs: LTCInputRef, rhs: LTCInputRef) -> Bool {
+        lhs.deviceUID == rhs.deviceUID && lhs.channel == rhs.channel
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(deviceUID)
+        hasher.combine(channel)
+    }
+}
+
+/// A non-MIDI input feeding the shared anchor (an LTC capture).
+protocol TimecodeShareInput: AnyObject, Sendable {
+    /// Called from the share source's queue.
+    func shareAnchor(nowNs: UInt64) -> (anchor: TimecodeAnchor?, changed: Bool)
+    func stopSharing()
+}
+
+/// Opens an LTC input for sharing; `onEvent` runs when it starts, jumps, changes rate or stops.
+typealias LTCShareOpener = (_ ref: LTCInputRef, _ onEvent: @escaping @Sendable () -> Void) -> TimecodeShareInput?
+
+/// The share source's anchor provider, switchable between inputs while sharing.
+nonisolated private final class ShareAnchorFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var provider: LinkTimecodeSource.AnchorProvider?
+
+    func set(_ provider: LinkTimecodeSource.AnchorProvider?) {
+        lock.lock()
+        self.provider = provider
+        lock.unlock()
+    }
+
+    func anchor(nowNs: UInt64) -> (anchor: TimecodeAnchor?, changed: Bool) {
+        lock.lock()
+        let provider = self.provider
+        lock.unlock()
+        return provider?(nowNs) ?? (nil, false)
     }
 }
 
@@ -83,14 +159,19 @@ final class LinkTimecodeHub: ObservableObject {
     private lazy var router: TimecodeSourceRouter = routerOverride ?? TimecodeService.shared.router
     private let routerOverride: TimecodeSourceRouter?
     private let defaults: UserDefaults
+    private let openLTC: LTCShareOpener
     private var source: LinkTimecodeSource?
+    private let feed = ShareAnchorFeed()
+    private var routerSharing = false
+    private var ltcShare: (ref: LTCInputRef, input: TimecodeShareInput)?
     private var followChannels: [String: LinkTimecodeFollowChannel] = [:]
 
     var isSharing: Bool { sharePort != nil }
 
-    init(router: TimecodeSourceRouter? = nil, defaults: UserDefaults = .standard) {
+    init(router: TimecodeSourceRouter? = nil, defaults: UserDefaults = .standard, openLTC: LTCShareOpener? = nil) {
         self.routerOverride = router
         self.defaults = defaults
+        self.openLTC = openLTC ?? Self.defaultLTCOpener
         self.shareSelection = TimecodeShareSelection(storedValue: defaults.string(forKey: Self.shareDefaultsKey))
         applyShareSelection()
     }
@@ -104,9 +185,18 @@ final class LinkTimecodeHub: ObservableObject {
         applyShareSelection()
     }
 
+    private static var defaultLTCOpener: LTCShareOpener {
+        #if os(macOS)
+        return { ref, onEvent in LTCInputService.shared.openShare(ref, onEvent: onEvent) }
+        #else
+        return { _, _ in nil }
+        #endif
+    }
+
     private func applyShareSelection() {
         guard shareSelection != .off else {
-            if source != nil { router.setShare(.off, onEvent: nil) }
+            detachInputs(keeping: nil)
+            feed.set(nil)
             source?.stop()
             source = nil
             if sharePort != nil {
@@ -115,10 +205,13 @@ final class LinkTimecodeHub: ObservableObject {
             }
             return
         }
-        let router = self.router
-        let source = self.source ?? LinkTimecodeSource { now in router.shareAnchor(nowNs: now) }
-        router.setShare(shareSelection) { [weak source] in source?.anchorChanged() }
-        guard self.source == nil else { return }
+        let feed = self.feed
+        let source = self.source ?? LinkTimecodeSource { now in feed.anchor(nowNs: now) }
+        attachInput(for: shareSelection, source: source)
+        guard self.source == nil else {
+            source.anchorChanged()
+            return
+        }
         self.source = source
         let hub = WeakMainActorRef(self)
         source.start { port in
@@ -129,6 +222,42 @@ final class LinkTimecodeHub: ObservableObject {
                     self.link?.timecodeSharingChanged()
                 }
             }
+        }
+    }
+
+    /// Points the feed at the selected input and lets go of the others.
+    private func attachInput(for selection: TimecodeShareSelection, source: LinkTimecodeSource) {
+        detachInputs(keeping: selection)
+        let onEvent: @Sendable () -> Void = { [weak source] in source?.anchorChanged() }
+        switch selection {
+        case .off:
+            feed.set(nil)
+        case .automaticMIDI, .midi:
+            let router = self.router
+            router.setShare(selection, onEvent: onEvent)
+            routerSharing = true
+            feed.set { now in router.shareAnchor(nowNs: now) }
+        case .ltc(let ref):
+            if ltcShare?.ref != ref, let input = openLTC(ref, onEvent) {
+                ltcShare = (ref, input)
+            }
+            if let input = ltcShare?.input {
+                feed.set { now in input.shareAnchor(nowNs: now) }
+            } else {
+                feed.set(nil)
+            }
+        }
+    }
+
+    private func detachInputs(keeping selection: TimecodeShareSelection?) {
+        if routerSharing, selection?.isMIDI != true {
+            router.setShare(.off, onEvent: nil)
+            routerSharing = false
+        }
+        if let share = ltcShare {
+            if case .ltc(let ref)? = selection, ref == share.ref { return }
+            share.input.stopSharing()
+            ltcShare = nil
         }
     }
 
@@ -164,31 +293,33 @@ final class LinkTimecodeHub: ObservableObject {
     }
 }
 
-/// One source device's follower, retry loop and display timer, feeding a `TimecodeChannel`.
+/// One source device's follower and retry loop, shown through a `TimecodeChannelDriver`.
 private final class LinkTimecodeFollowChannel {
     /// How often a missing, lost or ended subscription is retried.
     static let retryInterval: Duration = .seconds(5)
 
     let deviceID: String
-    var sourceName: String
-    let channel = TimecodeChannel()
+    var sourceName: String {
+        get { driver.sourceName }
+        set { driver.sourceName = newValue }
+    }
+    var channel: TimecodeChannel { driver.channel }
 
+    private let driver: TimecodeChannelDriver
     private weak var hub: LinkTimecodeHub?
     private var follower: LinkTimecodeFollower?
     private var followerStartedAt: Date?
     private var retryTask: Task<Void, Never>?
-    private var displayTimer: Timer?
-    private var displayInterval: TimeInterval?
 
     init(deviceID: String, sourceName: String, hub: LinkTimecodeHub) {
         self.deviceID = deviceID
-        self.sourceName = sourceName
         self.hub = hub
-        channel.onVisibilityChange = { [weak self] in self?.refresh() }
+        driver = TimecodeChannelDriver(kind: .link, sourceName: sourceName) { nil }
+        driver.readingProvider = { [weak self] in self?.follower?.reading() }
     }
 
     func start() {
-        refresh()
+        driver.refresh()
         retryTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.subscribeIfNeeded()
@@ -211,7 +342,7 @@ private final class LinkTimecodeFollowChannel {
             self.follower = nil
         }
         guard let subscription = await hub?.subscribe(to: deviceID) else {
-            refresh()
+            driver.refresh()
             return
         }
         let follower = LinkTimecodeFollower(
@@ -219,7 +350,7 @@ private final class LinkTimecodeFollowChannel {
             port: subscription.port,
             sessionID: subscription.sessionID,
             key: subscription.key
-        ) { [owner = WeakMainActorRef(self)] in
+        ) { [owner = WeakMainActorRef(driver)] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { owner.value?.refresh() }
             }
@@ -227,82 +358,7 @@ private final class LinkTimecodeFollowChannel {
         self.follower = follower
         followerStartedAt = Date()
         follower.start()
-        refresh()
-    }
-
-    /// Pushes the current reading into the channel and sets the redraw rate: every frame
-    /// while running and on screen, twice a second for status changes when on screen,
-    /// nothing when off screen.
-    func refresh() {
-        let reading = follower?.reading()
-        apply(reading)
-
-        let wanted: TimeInterval?
-        if channel.visibleCount == 0 {
-            wanted = nil
-        } else if let reading, reading.status == .locked || reading.status == .freewheel {
-            wanted = 1 / (reading.rate?.framesPerSecond ?? 30)
-        } else {
-            wanted = 0.5
-        }
-        guard wanted != displayInterval else { return }
-        displayInterval = wanted
-        displayTimer?.invalidate()
-        displayTimer = nil
-        if let wanted {
-            let timer = Timer(timeInterval: wanted, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
-            }
-            timer.tolerance = wanted * 0.1
-            RunLoop.main.add(timer, forMode: .common)
-            displayTimer = timer
-        }
-    }
-
-    private var lastStatus: LinkTimecodeFollowerClock.Status?
-
-    private func tick() {
-        let reading = follower?.reading()
-        apply(reading)
-        // Status changes that come from time passing (freewheel, lost) change the redraw rate.
-        if reading?.status != lastStatus { refresh() }
-    }
-
-    private func apply(_ reading: LinkTimecodeFollowerClock.Reading?) {
-        lastStatus = reading?.status
-        let placeholder = "--:--:--:--"
-        guard let reading else {
-            channel.applyLink(text: channel.timecodeString, isLocked: false, rateLabel: nil, note: nil,
-                              unlockedReason: "Waiting for \(sourceName)", lastFrameAt: nil)
-            return
-        }
-        let text = reading.frame.flatMap { frame in
-            reading.rate.map { TimecodeMath.format(frame: frame, rate: $0) }
-        } ?? (reading.status == .waiting || reading.status == .noSignal ? placeholder : channel.timecodeString)
-        let rateLabel = reading.rate?.label
-        switch reading.status {
-        case .locked:
-            channel.applyLink(text: text, isLocked: true, rateLabel: rateLabel, note: nil,
-                              unlockedReason: nil, lastFrameAt: Date())
-        case .freewheel:
-            channel.applyLink(text: text, isLocked: true, rateLabel: rateLabel, note: "Freewheel",
-                              unlockedReason: nil, lastFrameAt: nil)
-        case .stopped:
-            channel.applyLink(text: text, isLocked: true, rateLabel: rateLabel, note: "Stopped",
-                              unlockedReason: nil, lastFrameAt: Date())
-        case .waiting:
-            channel.applyLink(text: text, isLocked: false, rateLabel: nil, note: nil,
-                              unlockedReason: "Connecting to \(sourceName)", lastFrameAt: nil)
-        case .noSignal:
-            channel.applyLink(text: text, isLocked: false, rateLabel: nil, note: nil,
-                              unlockedReason: "No timecode at \(sourceName)", lastFrameAt: nil)
-        case .lost:
-            channel.applyLink(text: text, isLocked: false, rateLabel: rateLabel, note: nil,
-                              unlockedReason: "Link lost · \(sourceName)", lastFrameAt: nil)
-        case .ended:
-            channel.applyLink(text: text, isLocked: false, rateLabel: rateLabel, note: nil,
-                              unlockedReason: "\(sourceName) stopped sharing", lastFrameAt: nil)
-        }
+        driver.refresh()
     }
 }
 

@@ -2019,6 +2019,19 @@ struct TimecodeModuleConfig: Codable, Equatable {
     var linkSourceDeviceID: String? = nil
     /// That device's name when it was chosen, so the tile can name it while it's away.
     var linkSourceName: String? = nil
+    /// Set when the tile reads LTC from an audio input on this Mac (unless it follows a
+    /// Relay device); the MIDI choice is then ignored (and kept for switching back).
+    var ltcDeviceUID: String? = nil
+    /// Zero-based input channel carrying LTC.
+    var ltcChannel: Int? = nil
+    /// The input's name when it was chosen, so the tile can name it while it's unplugged.
+    var ltcDeviceName: String? = nil
+
+    /// The LTC input this tile reads, if any.
+    var ltcInput: LTCInputRef? {
+        guard let uid = ltcDeviceUID, !uid.isEmpty else { return nil }
+        return LTCInputRef(deviceUID: uid, channel: ltcChannel ?? 0, deviceName: ltcDeviceName)
+    }
 
     static func `default`() -> TimecodeModuleConfig {
         var config = TimecodeModuleConfig()
@@ -2767,5 +2780,8 @@ extension TimecodeModuleConfig {
         showHeader = try container.decodeIfPresent(Bool.self, forKey: .showHeader) ?? showHeader
         linkSourceDeviceID = try container.decodeIfPresent(String.self, forKey: .linkSourceDeviceID)
         linkSourceName = try container.decodeIfPresent(String.self, forKey: .linkSourceName)
+        ltcDeviceUID = try container.decodeIfPresent(String.self, forKey: .ltcDeviceUID)
+        ltcChannel = try container.decodeIfPresent(Int.self, forKey: .ltcChannel)
+        ltcDeviceName = try container.decodeIfPresent(String.self, forKey: .ltcDeviceName)
     }
 }

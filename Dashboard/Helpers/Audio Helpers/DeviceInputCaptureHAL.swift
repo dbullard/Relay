@@ -110,6 +110,9 @@ nonisolated final class DeviceInputCaptureHAL: @unchecked Sendable {
 
     var channelIndex: Int = 0
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
+    /// Like `onBuffer`, plus the host time (`TimecodeHostClock` nanoseconds) of the buffer's
+    /// first sample as the HAL stamped it. For LTC, which needs frame-accurate timing.
+    var onTimedBuffer: ((AVAudioPCMBuffer, UInt64) -> Void)?
 
     init(deviceId: AudioDeviceID) {
         self.deviceId = deviceId
@@ -636,9 +639,15 @@ nonisolated final class DeviceInputCaptureHAL: @unchecked Sendable {
         #endif
 
         let onBuffer = self.onBuffer
+        let onTimedBuffer = self.onTimedBuffer
+        let stamp = timeStamp.pointee
+        let hostTimeNs = stamp.mFlags.contains(.hostTimeValid)
+            ? TimecodeHostClock.nanoseconds(fromMachTicks: stamp.mHostTime)
+            : TimecodeHostClock.nowNs()
         buffersInFlight.wrappingAdd(1, ordering: .relaxed)
         queue.async { [self] in
             onBuffer?(monoBuffer)
+            onTimedBuffer?(monoBuffer, hostTimeNs)
             buffersInFlight.wrappingSubtract(1, ordering: .releasing)
         }
 
