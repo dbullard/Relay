@@ -398,6 +398,32 @@ final class DiGiCoIPadRelayTests: XCTestCase {
         XCTAssertNil(controller.desiredConfiguration(for: digico), "sharing off")
     }
 
+    func testQuitWarningOnlyWhileARelayRuns() throws {
+        let suite = "DiGiCoIPadRelayTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = DiGiCoIPadShareController(defaults: defaults)
+        var digico = ExternalDeviceConfig(name: "SD12", kind: .audioConsole, host: "192.0.2.10", port: 9000)
+        digico.consoleModelIdentifier = AudioConsoleModel.digico.rawValue
+
+        // Not started, so no relay runs and quitting needs no warning.
+        XCTAssertEqual(controller.relayingConsoleNames(devices: [digico]), [])
+        XCTAssertNil(DiGiCoIPadShareController.quitWarning(consoleNames: []))
+    }
+
+    func testQuitWarningNamesTheConsoles() throws {
+        let one = try XCTUnwrap(DiGiCoIPadShareController.quitWarning(consoleNames: ["Q338"]))
+        XCTAssertEqual(one.title, "Quit Relay while sharing Q338 with a DiGiCo iPad?")
+        XCTAssertTrue(one.message.hasPrefix("The DiGiCo iPad connects"))
+
+        let two = try XCTUnwrap(DiGiCoIPadShareController.quitWarning(consoleNames: ["FOH", "Monitors"]))
+        XCTAssertEqual(two.title, "Quit Relay while sharing FOH and Monitors with a DiGiCo iPad?")
+        XCTAssertTrue(two.message.hasPrefix("Each DiGiCo iPad connects"))
+
+        let three = try XCTUnwrap(DiGiCoIPadShareController.quitWarning(consoleNames: ["A", "B", "C"]))
+        XCTAssertEqual(three.title, "Quit Relay while sharing A, B, and C with a DiGiCo iPad?")
+    }
+
     func testConsoleReplyPortFollowsReceivePort() {
         var device = ExternalDeviceConfig(name: "SD12", kind: .audioConsole, host: "192.0.2.10", port: 9000)
         XCTAssertEqual(DiGiCoConsoleSyncService.consoleReplyPort(for: device), 8000)

@@ -772,6 +772,14 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
             return .terminateNow
         }
 
+        // Asked once whichever way the quit started: Relay's own Quit reaches here after the
+        // document flow, a Dock or logout quit reaches here first (and the document flow then
+        // replies without coming back).
+        if !confirmQuitWhileSharingIPad() {
+            AppTerminationCoordinator.shared.clear()
+            return .terminateCancel
+        }
+
         if AppTerminationCoordinator.shared.shouldAllowImmediateTermination {
             AppTerminationCoordinator.shared.clear()
             return .terminateNow
@@ -793,6 +801,22 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         return .terminateNow
+    }
+
+    /// Warns before quitting cuts off a DiGiCo iPad that reaches its console through this
+    /// Mac. True to go on quitting.
+    private func confirmQuitWhileSharingIPad() -> Bool {
+        let names = DiGiCoIPadShareController.shared.relayingConsoleNames()
+        guard let warning = DiGiCoIPadShareController.quitWarning(consoleNames: names) else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = warning.title
+        alert.informativeText = warning.message
+        alert.addButton(withTitle: "Cancel")
+        let quit = alert.addButton(withTitle: "Quit Anyway")
+        quit.hasDestructiveAction = true
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     func applicationWillTerminate(_ notification: Notification) {
