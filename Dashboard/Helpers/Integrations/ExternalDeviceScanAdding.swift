@@ -7,12 +7,27 @@ import Foundation
 enum ExternalDeviceScanAdding {
     /// The devices the scan can't find, for the note under every scan list.
     static var cannotFindNote: String {
+        "\(cannotFindSentence) Add these by IP."
+    }
+
+    /// The text under "Don't see a device?" at the end of a scan list: the usual reasons a
+    /// device is missing, and which ones the scan can never find.
+    static var missingDeviceHint: String {
+        #if os(macOS)
+        let thisDevice = "Mac"
+        #else
+        let thisDevice = "iPad"
+        #endif
+        return "Check that it's turned on and on the same network as this \(thisDevice), or add it by IP. \(cannotFindSentence)"
+    }
+
+    private static var cannotFindSentence: String {
         let models = Set(AudioConsoleModel.selectionCases)
         var consoles = ["DiGiCo"]
         if models.contains(.avidVenueS6L) { consoles.append("Avid S6L") }
         if RelayBuildConfig.isVistaIntegrationEnabled { consoles.append("Vista") }
         let list = ListFormatter.localizedString(byJoining: consoles)
-        return "The scan can't find \(list) consoles, or Shure ANX4, ADTD and ADTQ. Add these by IP."
+        return "The scan can't find \(list) consoles, or Shure ANX4, ADTD and ADTQ."
     }
 
     /// Whether the scan stopped because Relay may not use the local network.

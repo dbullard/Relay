@@ -637,11 +637,6 @@ struct ExternalDevicesSettingsView: View {
         }
     }
 
-    /// Devices the scan has no way to find, limited to the kinds this build can add.
-    private var scanCannotFindNote: String {
-        ExternalDeviceScanAdding.cannotFindNote
-    }
-
     private var discoverySheet: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
@@ -687,21 +682,6 @@ struct ExternalDevicesSettingsView: View {
                         .foregroundStyle(.orange)
                 }
 
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(scanCannotFindNote)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button("Add by IP…") {
-                        selectedDiscoveryKeys.removeAll()
-                        discoveryService.stopScan()
-                        addsDeviceAfterScanSheet = true
-                        showsDiscoverySheet = false
-                    }
-                    .controlSize(.small)
-                }
-
                 if ExternalDeviceScanAdding.isLocalNetworkDenied(discoveryService) {
 #if os(macOS)
                     Button("Open Local Network Settings") {
@@ -738,6 +718,7 @@ struct ExternalDevicesSettingsView: View {
 #else
             .listStyle(.inset)
 #endif
+            missingDeviceHintRow
             HStack {
                 Button("Cancel") {
                     selectedDiscoveryKeys.removeAll()
@@ -794,6 +775,33 @@ struct ExternalDevicesSettingsView: View {
         .frame(minWidth: 520, minHeight: 520)
     }
 
+    }
+
+    /// Pinned under the scan list (not in it), so it stays in view however long the list gets.
+    private var missingDeviceHintRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "questionmark.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Don't see a device?")
+                    .font(.callout.weight(.medium))
+                Text(ExternalDeviceScanAdding.missingDeviceHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button("Add by IP…") {
+                selectedDiscoveryKeys.removeAll()
+                discoveryService.stopScan()
+                addsDeviceAfterScanSheet = true
+                showsDiscoverySheet = false
+            }
+            .controlSize(.small)
+        }
+        .padding(.vertical, 2)
     }
 
     private func discoveryRow(_ result: ExternalDeviceDiscoveryResult) -> some View {
