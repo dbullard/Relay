@@ -246,34 +246,96 @@ enum SharedValueWirelessUsage {
 /// file only grows (thousands of values, almost all stale), and every pass over the
 /// values pays for them.
 ///
-/// The values file is shared by every dashboard while only the open one is known here,
-/// so nothing is removed for belonging to a tab or tile that isn't in the open
-/// dashboard: it may be in another one. Age is the test, and a removed value comes
-/// back, under the same name, the next time its source reports it.
+/// The values file is shared by every dashboard while only the open one is known here.
+/// Whether a value is used can only be judged against the document that owns it, so the
+/// automatic prune only considers values whose key names a tab, tile, module or device
+/// in the open document. Everything else (another dashboard's Planning Center tab, say)
+/// is left for a Relay that has that dashboard open. Among the values it may judge, age
+/// is the test, and a removed value comes back, under the same name, the next time its
+/// source reports it.
 enum SharedValuePruning {
     /// A value that hasn't updated in this long is removed (if nothing uses it).
     static let maxStaleAge: TimeInterval = 14 * 24 * 60 * 60
 
+    /// What `SharedValueSourceCoordinator` removes, given the open document. Empty until
+    /// tabs have loaded, so an empty document can never make every value look unused.
+    ///
+    /// `onlyOwnedByOpenDocument` limits removal to values whose owner (see `ownerID(ofKey:)`)
+    /// appears in the open document. The automatic prune always passes true.
+    static func removableIDs(
+        values: [SharedValue],
+        openTabs tabs: [DashboardTab],
+        universalGraph: DashboardGraph?,
+        now: Date,
+        ignoringAge: Bool = false,
+        onlyOwnedByOpenDocument: Bool = true
+    ) -> [UUID] {
+        guard !tabs.isEmpty else { return [] }
+        let text = SharedValueWirelessUsage.referenceText(tabs: tabs, universalGraph: universalGraph, values: values)
+        return removableIDs(
+            values: values,
+            referencedNames: SharedValueWirelessUsage.referencedNames(in: text),
+            ownerIDsInOpenDocument: onlyOwnedByOpenDocument ? uuids(in: text) : nil,
+            now: now,
+            ignoringAge: ignoringAge
+        )
+    }
+
     /// Values to remove: ones Relay suggested (never ones the user made), from the system
     /// catalog, currently stale, not mentioned by name in `referencedNames` (the open
     /// dashboard's tiles, automations and computed values), and not updated for
-    /// `maxStaleAge`. Pass `ignoringAge` to drop the age test (the manual "Remove Stale
-    /// Variables" action).
+    /// `maxStaleAge`. When `ownerIDsInOpenDocument` is given, a value must also be owned
+    /// by one of those ids: one owned by something else may be used by another dashboard,
+    /// which this process can't see. Pass `ignoringAge` to drop the age test (the manual
+    /// "Remove Stale Variables" action).
     static func removableIDs(
         values: [SharedValue],
         referencedNames: Set<String>,
+        ownerIDsInOpenDocument: Set<UUID>? = nil,
         now: Date,
         ignoringAge: Bool = false
     ) -> [UUID] {
         values.compactMap { value -> UUID? in
             guard value.isSuggested, value.status == .stale,
-                  case .system = value.binding,
+                  case let .system(key) = value.binding,
                   !referencedNames.contains(value.name) else { return nil }
+            if let ownerIDsInOpenDocument {
+                guard let owner = ownerID(ofKey: key), ownerIDsInOpenDocument.contains(owner) else { return nil }
+            }
             if ignoringAge { return value.id }
             guard let updated = value.lastUpdatedAt,
                   now.timeIntervalSince(updated) >= maxStaleAge else { return nil }
             return value.id
         }
+    }
+
+    /// The tab, tile, module, device or sync group a catalog key belongs to: its second
+    /// segment (`planningcenter:<tab>:…`, `roster:<tab>:…`, `propresenter:<module>:…`,
+    /// `transcription:<tile>:…`, `console:<device>:…`). Nil for keys with no owner, such as
+    /// `clock:time`.
+    static func ownerID(ofKey key: String) -> UUID? {
+        let parts = key.split(separator: ":", maxSplits: 2)
+        guard parts.count > 1 else { return nil }
+        return UUID(uuidString: String(parts[1]))
+    }
+
+    /// Every UUID written in `text` (the open document's JSON), in either case.
+    static func uuids(in text: String) -> Set<UUID> {
+        var result = Set<UUID>()
+        var token = ""
+        func flush() {
+            if token.utf8.count == 36, let id = UUID(uuidString: token) { result.insert(id) }
+            token = ""
+        }
+        for character in text {
+            if character == "-" || character.isHexDigit {
+                token.append(character)
+            } else {
+                flush()
+            }
+        }
+        flush()
+        return result
     }
 }
 
@@ -545,14 +607,14 @@ final class SharedValueSourceCoordinator {
     /// Stale values `SharedValuePruning` would remove now. Empty until tabs have loaded,
     /// so an empty document can never make every value look unused.
     func removableStaleValueIDs(ignoringAge: Bool = false, now: Date = Date()) -> [UUID] {
-        guard !tabs.isEmpty else { return [] }
-        let values = SharedValueStore.shared.snapshot.values
-        let text = SharedValueWirelessUsage.referenceText(tabs: tabs, universalGraph: universalGraph, values: values)
-        return SharedValuePruning.removableIDs(
-            values: values,
-            referencedNames: SharedValueWirelessUsage.referencedNames(in: text),
+        SharedValuePruning.removableIDs(
+            values: SharedValueStore.shared.snapshot.values,
+            openTabs: tabs,
+            universalGraph: universalGraph,
             now: now,
-            ignoringAge: ignoringAge
+            ignoringAge: ignoringAge,
+            // The manual action is confirmed by the user and lists what it will remove.
+            onlyOwnedByOpenDocument: !ignoringAge
         )
     }
 
