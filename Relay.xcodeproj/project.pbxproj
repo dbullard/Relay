@@ -484,6 +484,7 @@
 				Settings/DashboardRostersManagerView.swift,
 				Settings/DashboardSettingsView.swift,
 				Settings/DashboardTabSettingsView.swift,
+				Settings/ExternalDeviceEditorComponents.swift,
 				Settings/ExternalDevicesSettingsView.swift,
 				Settings/MIDISettingsView.swift,
 				Settings/RosterImportSupport.swift,

@@ -832,6 +832,24 @@ extension ExternalDeviceConfig {
         !supportedStandardActionKinds.isEmpty
     }
 
+    /// Older builds copied a P10T's names from the transmitter into its override fields
+    /// whenever its settings page opened, which froze them: a channel renamed on the
+    /// transmitter kept its old name in Relay. An override that only repeats the
+    /// transmitter's name changes nothing, so it's dropped and the live name shows again.
+    mutating func dropPSMNamesCopiedFromReceiver() {
+        guard kind == .shureWireless, shureNetworkModel == .p10t else { return }
+        func isCopy(_ override: String?, channel: Int) -> Bool {
+            guard let override = override?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !override.isEmpty,
+                  let readName = shureChannelNames[channel]?.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                return false
+            }
+            return override == readName
+        }
+        if isCopy(psmChannel1Name, channel: 1) { psmChannel1Name = nil }
+        if isCopy(psmChannel2Name, channel: 2) { psmChannel2Name = nil }
+    }
+
     var shureNetworkModel: ShureNetworkModel? {
         ShureNetworkModel.mostSpecific(from: [
             shureModelIdentifier,
@@ -2134,7 +2152,11 @@ final class ExternalDevicesStore: ObservableObject {
         let decoder = JSONDecoder()
         do {
             let state = try decoder.decode(Snapshot.self, from: data)
-            devices = state.devices
+            devices = state.devices.map { device in
+                var device = device
+                device.dropPSMNamesCopiedFromReceiver()
+                return device
+            }
             shureSelectedChannel = state.shureSelectedChannel
         } catch {
             // Snapshot decoding already tries legacy, so landing here means total failure.
