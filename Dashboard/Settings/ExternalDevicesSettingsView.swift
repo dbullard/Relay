@@ -4121,6 +4121,12 @@ private struct ExternalDeviceDetailEditor: View {
                 if hasSelectedModel {
                     networkSection
 
+                    #if os(macOS)
+                    if DiGiCoIPadShareController.isDiGiCoConsole(device) {
+                        DiGiCoIPadShareCard(device: device)
+                    }
+                    #endif
+
                     GroupBox {
                         TextEditor(text: Binding(
                             get: { device.notes ?? "" },
@@ -4600,6 +4606,12 @@ private struct DigicoPadHelpView: View {
         "Load the command set that matches your console model and save."
     ]
 
+    private let fallbackSteps: [String] = [
+        "On the console, open Setup > External Control.",
+        "Disable the Relay device and enable \"iPad direct\".",
+        "In the DiGiCo app, change the console IP from the Mac's address to the console's. The ports stay the same."
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("DiGiCo Pad Setup")
@@ -4621,10 +4633,28 @@ private struct DigicoPadHelpView: View {
                         }
                     }
 
-                    Text("Tip: Only one DiGiCo Pad device can be active at a time on some console firmware. Disable other devices if the connection fails.")
+                    Text("Tip: The console enables only one DiGiCo Pad device at a time. To use a DiGiCo iPad alongside Relay, turn on DiGiCo iPad Sharing on this console's page in Relay on a Mac, and connect the iPad to that Mac instead of the console.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(.top, 4)
+
+                    Text("If Relay stops while the iPad is shared")
+                        .font(.headline)
+                        .padding(.top, 8)
+
+                    Text("Before the service, add a second DiGiCo Pad device on the console named \"iPad direct\": the iPad's IP address, with Rcv set to the port the iPad sends to and Send set to the port it listens on (the ports shown under DiGiCo iPad Sharing). Leave it disabled.")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    ForEach(Array(fallbackSteps.enumerated()), id: \.offset) { index, step in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("\(index + 1).")
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, alignment: .leading)
+                            Text(step)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
                 }
             }
 

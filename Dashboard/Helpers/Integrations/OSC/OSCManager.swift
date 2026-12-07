@@ -9,6 +9,55 @@ extension Notification.Name {
     // any non-main-actor isolation domain.
     nonisolated static let oscReceivePacketDidArrive = Notification.Name("oscReceivePacketDidArrive")
 }
+
+// MARK: - Raw packet taps
+
+/// Hooks that see every inbound OSC datagram byte for byte, before decoding, on the OSC
+/// receive queue (never the main thread).
+///
+/// The DiGiCo iPad relay forwards console packets unchanged through one of these, and the
+/// DiGiCo client reads multi-argument replies (layout banks) and bundles from one. The
+/// `.oscReceivePacketDidArrive` notification can't do either: it carries only the first
+/// value as text and is posted on the main thread.
+///
+/// Handlers must return quickly; they run inline on the receive path.
+nonisolated final class OSCRawPacketTaps: @unchecked Sendable {
+    static let shared = OSCRawPacketTaps()
+
+    typealias Handler = @Sendable (_ data: Data, _ remoteHost: String, _ remotePort: UInt16, _ localPort: UInt16) -> Void
+
+    private let lock = NSLock()
+    private var handlers: [UUID: Handler] = [:]
+
+    @discardableResult
+    func add(_ handler: @escaping Handler) -> UUID {
+        let id = UUID()
+        lock.withLock { handlers[id] = handler }
+        return id
+    }
+
+    func remove(_ id: UUID) {
+        _ = lock.withLock { handlers.removeValue(forKey: id) }
+    }
+
+    func deliver(_ data: Data, remoteHost: String, remotePort: UInt16, localPort: UInt16) {
+        let current = lock.withLock { Array(handlers.values) }
+        for handler in current {
+            handler(data, remoteHost, remotePort, localPort)
+        }
+    }
+
+    /// Host strings as Network.framework prints them can carry an IPv4-mapped prefix
+    /// (`::ffff:`), brackets or an interface scope (`%en0`). Strip those so a received
+    /// packet's host compares equal to the address typed in settings.
+    static func normalizedHost(_ host: String) -> String {
+        var h = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if h.hasPrefix("[") && h.hasSuffix("]") { h = String(h.dropFirst().dropLast()) }
+        if let scope = h.firstIndex(of: "%") { h = String(h[..<scope]) }
+        if h.hasPrefix("::ffff:") { h = String(h.dropFirst(7)) }
+        return h
+    }
+}
 //
 //  OSCEndpoint.swift
 //  Relay
@@ -211,6 +260,10 @@ public final class OSCManager: ObservableObject {
     private var listener: NWListener?
     private var customListeners: [UInt16: NWListener] = [:]
     private var customListeningPorts: Set<UInt16> = []
+    /// Ports other features need open, keyed by owner (for example the DiGiCo sync and the
+    /// DiGiCo iPad relay, which need the console's send port open even when the global
+    /// listener is off or on another port). Only touched on `receiveQueue`.
+    private var auxiliaryListeningPorts: [String: Set<UInt16>] = [:]
     private var pendingListenPort: UInt16? = nil
     private var isRestartingListener: Bool = false
     private var receiveQueue = DispatchQueue(label: "com.prodlink.osc.receive", qos: .userInitiated)
@@ -316,6 +369,22 @@ public final class OSCManager: ObservableObject {
         receiveQueue.async { [weak self] in
             guard let self else { return }
             self.customListeningPorts = sanitized
+            self.syncCustomListenersLocked()
+        }
+    }
+
+    /// Keep listeners open on `ports` for `owner`, alongside the graph's custom ports.
+    /// Pass an empty set to release them. Packets on these ports go through the normal
+    /// receive path (notifications and raw taps), like any other listener's.
+    public func setAuxiliaryListeningPorts(_ ports: Set<UInt16>, owner: String) {
+        let sanitized = Set(ports.filter { $0 != 0 })
+        receiveQueue.async { [weak self] in
+            guard let self else { return }
+            if sanitized.isEmpty {
+                self.auxiliaryListeningPorts.removeValue(forKey: owner)
+            } else {
+                self.auxiliaryListeningPorts[owner] = sanitized
+            }
             self.syncCustomListenersLocked()
         }
     }
@@ -470,7 +539,8 @@ public final class OSCManager: ObservableObject {
 
     private func syncCustomListenersLocked() {
         let reservedGlobalPort: UInt16? = globalListeningEnabled ? globalListeningPort : nil
-        let desiredPorts = customListeningPorts.filter { $0 != reservedGlobalPort }
+        let auxiliaryPorts = auxiliaryListeningPorts.values.reduce(into: Set<UInt16>()) { $0.formUnion($1) }
+        let desiredPorts = customListeningPorts.union(auxiliaryPorts).filter { $0 != reservedGlobalPort }
 
         for port in customListeners.keys where !desiredPorts.contains(port) {
             customListeners[port]?.cancel()
@@ -720,6 +790,8 @@ public final class OSCManager: ObservableObject {
                 if shouldLogDetail {
                     self.emit("[OSC] UDP packet received \(data.count) bytes from \(srcHost):\(srcPort)")
                 }
+
+                OSCRawPacketTaps.shared.deliver(data, remoteHost: srcHost, remotePort: srcPort, localPort: localPort)
 
                 let messages = OSCCodec.decode(packet: data)
                 if messages.isEmpty {

@@ -19,7 +19,7 @@ enum DiGiCoOSCError: Error, LocalizedError {
 }
 
 /// Actor owning all mutable OSC client state: the UDP `NWConnection`, ready flag, console host,
-/// pending response/raw-packet handlers, and the piggybacked NotificationCenter observer.
+/// pending response/raw-packet handlers, and the raw packet tap on the app's OSC listener.
 ///
 /// This replaces a prior design where the same state lived on a plain `final class` marked
 /// `@unchecked Sendable`, guarded only by a private serial `DispatchQueue` that every method
@@ -68,18 +68,20 @@ actor DiGiCoOSCClient {
     private var responseHandlers: [String: [(String) -> Void]] = [:]
     // Raw packet handlers (layout bank collection).
     private var rawHandlers: [UUID: (String, Data) -> Void] = [:]
-    // NotificationCenter observer for piggybacking the existing [OSC] listener on port 8000.
-    private var notificationObserver: NSObjectProtocol?
+    // Raw tap on the app's OSC listener (the console's send port), filtered to the console.
+    private var rawTapID: UUID?
 
     init() {}
 
     // MARK: - Configuration
 
     /// Set up a send-only UDP connection to the console (OS assigns ephemeral local port).
-    /// Responses are received via the existing app OSC listener + NotificationCenter,
-    /// avoiding any conflict with the OSC stack already bound to port 8000.
+    /// The console replies to the IP and send port configured for this Mac on the console,
+    /// not to our source port, so replies are read from the app's OSC listener through a raw
+    /// packet tap. The caller makes sure a listener is open on that port
+    /// (`OSCManager.setAuxiliaryListeningPorts`).
     ///
-    /// `localPort` is accepted for API compatibility but is no longer used to bind a socket.
+    /// `localPort` is accepted for API compatibility but is not used to bind a socket.
     func configure(consoleHost: String, consolePort: UInt16, localPort: UInt16) async throws {
         let trimmed = consoleHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw DiGiCoOSCError.invalidHost }
@@ -90,18 +92,15 @@ actor DiGiCoOSCClient {
         self.consoleHost = trimmed
         responseHandlers.removeAll()
         rawHandlers.removeAll()
-        if let obs = notificationObserver {
-            NotificationCenter.default.removeObserver(obs)
-            notificationObserver = nil
-        }
+        removeRawTap()
 
         guard let remotePort = NWEndpoint.Port(rawValue: consolePort) else {
             throw DiGiCoOSCError.invalidHost
         }
 
         // Send-only: no requiredLocalEndpoint, so the OS assigns an ephemeral port.
-        // DiGiCo responds to the app's configured remote address (port 8000) which is
-        // owned by the existing [OSC] stack. We receive via NotificationCenter instead.
+        // DiGiCo responds to the address configured on the console (port 8000 by default),
+        // which the app's OSC listener owns. We read those packets through a raw tap.
         let params = NWParameters.udp
         let conn = NWConnection(
             host: NWEndpoint.Host(trimmed),
@@ -151,10 +150,10 @@ actor DiGiCoOSCClient {
     ) {
         isReady = true
         if gate.tryFire() { continuation.resume(returning: ()) }
-        // Best-effort raw receive (fires if DiGiCo responds to our sender port).
+        // Best-effort receive (fires only if DiGiCo replies to our sender port).
         startReceiveLoop()
-        // Primary receive: piggyback the existing [OSC] listener via notifications.
-        startNotificationObserver(consoleHost: host)
+        // Primary receive: raw packets from the app's OSC listener.
+        startRawTap(consoleHost: host)
     }
 
     // MARK: - Sending
@@ -249,10 +248,7 @@ actor DiGiCoOSCClient {
         isReady = false
         responseHandlers.removeAll()
         rawHandlers.removeAll()
-        if let obs = notificationObserver {
-            NotificationCenter.default.removeObserver(obs)
-            notificationObserver = nil
-        }
+        removeRawTap()
     }
 
     // MARK: - OSC Parsing (static, testable)
@@ -263,6 +259,23 @@ actor DiGiCoOSCClient {
             if case .string(let s) = arg { return (parsed.address, s) }
         }
         return nil
+    }
+
+    /// Split a datagram into its OSC messages. A plain message comes back as is; a
+    /// `#bundle` is unpacked (nested bundles too). Malformed bundle elements are skipped.
+    nonisolated static func splitOSCPacket(_ data: Data) -> [Data] {
+        let bundleHeader = Data("#bundle".utf8) + Data([0])
+        guard data.count >= 16, data.prefix(8) == bundleHeader else { return [data] }
+        var out: [Data] = []
+        var offset = data.startIndex + 16  // header (8) + time tag (8)
+        while offset + 4 <= data.endIndex {
+            let size = data[offset..<(offset + 4)].reduce(0) { ($0 << 8) | Int($1) }
+            offset += 4
+            guard size > 0, offset + size <= data.endIndex else { break }
+            out.append(contentsOf: splitOSCPacket(Data(data[offset..<(offset + size)])))
+            offset += size
+        }
+        return out
     }
 
     nonisolated static func parseOSCArguments(_ data: Data) -> (address: String, args: [OSCValue])? {
@@ -304,37 +317,40 @@ actor DiGiCoOSCClient {
 
     // MARK: - Private
 
-    /// Primary receive path: subscribe to the existing [OSC] listener's parsed-packet notifications.
-    /// This avoids any conflict with the OSC stack already bound to port 8000.
-    private func startNotificationObserver(consoleHost: String) {
-        let obs = NotificationCenter.default.addObserver(
-            forName: .oscReceivePacketDidArrive,
-            object: nil,
-            queue: nil
-        ) { [weak self] notification in
-            guard let address = notification.userInfo?["address"] as? String,
-                  let payloadText = notification.userInfo?["payloadText"] as? String,
-                  let remoteHost = notification.userInfo?["remoteHost"] as? String,
-                  remoteHost == consoleHost
-            else { return }
-            Task { await self?.handleNotificationResponse(address: address, payloadText: payloadText) }
+    /// Primary receive path: raw packets from the app's OSC listener, from the console only.
+    /// Unlike the old notification path this sees every argument (layout banks need them)
+    /// and bundles, and it never goes through the main thread.
+    private func startRawTap(consoleHost: String) {
+        removeRawTap()
+        let target = OSCRawPacketTaps.normalizedHost(consoleHost)
+        rawTapID = OSCRawPacketTaps.shared.add { [weak self] data, remoteHost, _, _ in
+            guard OSCRawPacketTaps.normalizedHost(remoteHost) == target else { return }
+            Task { await self?.handleTappedPacket(data) }
         }
-        notificationObserver = obs
     }
 
-    private func handleNotificationResponse(address: String, payloadText: String) {
-        log.debug("← \(address) = \"\(payloadText)\" (notification)")
-        dispatchResponse(address: address, value: payloadText)
+    private func removeRawTap() {
+        if let id = rawTapID {
+            OSCRawPacketTaps.shared.remove(id)
+            rawTapID = nil
+        }
+    }
+
+    private func handleTappedPacket(_ data: Data) {
+        for message in Self.splitOSCPacket(data) {
+            handleRawPacket(message, driveRawHandlers: true)
+        }
     }
 
     /// Best-effort fallback receive path via NWConnection.receiveMessage.
-    /// Fires only if DiGiCo routes its reply to our ephemeral sender port rather than to port 8000.
-    /// Also drives `rawHandlers` for layout bank collection (multi-arg OSC packets).
+    /// Fires only if DiGiCo routes its reply to our ephemeral sender port rather than to the
+    /// configured send port. String replies only: `rawHandlers` are driven by the raw tap, so
+    /// a packet that somehow arrived both ways isn't collected twice.
     private func startReceiveLoop() {
         guard let conn = connection else { return }
         conn.receiveMessage { [weak self] data, _, _, error in
             if let data, !data.isEmpty {
-                Task { await self?.handleRawPacket(data) }
+                Task { await self?.handleRawPacket(data, driveRawHandlers: false) }
             }
             if error == nil {
                 Task { await self?.startReceiveLoop() }
@@ -342,17 +358,17 @@ actor DiGiCoOSCClient {
         }
     }
 
-    /// Handle a raw UDP packet received on our ephemeral NWConnection.
-    private func handleRawPacket(_ data: Data) {
+    /// Handle one OSC message from the console.
+    private func handleRawPacket(_ data: Data, driveRawHandlers: Bool) {
         // Dispatch to raw handlers (layout bank collection needs all OSC args).
-        if let parsed = Self.parseOSCArguments(data) {
+        if driveRawHandlers, let parsed = Self.parseOSCArguments(data) {
             for handler in rawHandlers.values {
                 handler(parsed.address, data)
             }
         }
-        // Also route string responses (belt-and-suspenders with notification path).
+        // Route string responses to waiting queries.
         if let (address, value) = Self.parseOSCResponse(data) {
-            log.debug("← \(address) = \"\(value)\" (raw socket)")
+            log.debug("← \(address) = \"\(value)\"")
             dispatchResponse(address: address, value: value)
         }
     }
