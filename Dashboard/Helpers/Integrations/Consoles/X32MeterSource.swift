@@ -106,11 +106,7 @@ nonisolated enum X32MeterProtocol {
 /// a few `/xremote` clients). Packets are parsed on its own queue; the newest frame
 /// overwrites the last one, and `ConsoleMeterHub` reads it at display rate.
 nonisolated final class X32MeterSource: @unchecked Sendable {
-    struct Frame: Equatable, Sendable {
-        /// Input channel levels in dBFS, channel 1 first.
-        var levelsDB: [Float]
-        var receivedAt: Date
-    }
+    typealias Frame = ConsoleMeterFrame
 
     let host: String
 
@@ -213,4 +209,10 @@ nonisolated final class X32MeterSource: @unchecked Sendable {
             }
         }
     }
+}
+
+extension X32MeterSource: ConsoleMeterSource {
+    var staleAfter: TimeInterval { ConsoleMeterDisplay.staleAfter }
+    /// `/meters/1` always carries all 32 inputs.
+    func setChannels(_ channels: [Int]) {}
 }

@@ -154,8 +154,24 @@ final class ConsoleMeterHubTests: XCTestCase {
             UUID(): .init(deviceID: consoleA, host: "192.0.2.10"),
             UUID(): .init(deviceID: consoleB, host: "192.0.2.11"),
         ])
-        XCTAssertEqual(wanted, [consoleA: "192.0.2.10", consoleB: "192.0.2.11"])
+        XCTAssertEqual(wanted, [
+            consoleA: .init(endpoint: .x32(host: "192.0.2.10"), channels: Array(1...32)),
+            consoleB: .init(endpoint: .x32(host: "192.0.2.11"), channels: Array(1...32)),
+        ])
         XCTAssertEqual(ConsoleMeterHub.wantedSources(consumers: [:]), [:])
+    }
+
+    func testDiGiCoChannelsAreTheUnionOfBridgesOnTheSameAddress() {
+        let console = UUID()
+        let endpoint = ConsoleMeterEndpoint.digico(host: "192.0.2.20", port: 9010, replyPort: 8010)
+        let wanted = ConsoleMeterHub.wantedSources(consumers: [
+            UUID(uuidString: "00000000-0000-0000-0000-000000000001")!: .init(deviceID: console, endpoint: endpoint, channels: 70...72),
+            UUID(uuidString: "00000000-0000-0000-0000-000000000002")!: .init(deviceID: console, endpoint: endpoint, channels: 1...2),
+            // Same console, stale address: loses to the first and adds nothing.
+            UUID(uuidString: "00000000-0000-0000-0000-000000000003")!: .init(
+                deviceID: console, endpoint: .digico(host: "192.0.2.99", port: 9010, replyPort: 8010), channels: 40...41),
+        ])
+        XCTAssertEqual(wanted, [console: .init(endpoint: endpoint, channels: [1, 2, 70, 71, 72])])
     }
 
     @MainActor
@@ -183,9 +199,50 @@ final class ConsoleMetersModuleModelTests: XCTestCase {
     }
 
     func testClampsChannelRange() {
-        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 30, channelCount: 16).channels, 30...32)
         XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 0, channelCount: 0).channels, 1...1)
-        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 99, channelCount: 4).channels, 32...32)
+        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 70, channelCount: 99).channels, 70...101)
+        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 300, channelCount: 4).channels, 256...256)
+        var x32 = ConsoleMetersModuleModel(firstChannel: 30, channelCount: 16)
+        x32.clamp(maxChannel: 32)
+        XCTAssertEqual(x32.channels, 30...32)
+    }
+
+    func testChannelsAreCutToWhatTheConsoleHas() {
+        func console(_ id: String) -> ExternalDeviceConfig {
+            var d = ExternalDeviceConfig(name: id, kind: .audioConsole, host: "192.0.2.1", port: 9000)
+            d.consoleModelIdentifier = id
+            return d
+        }
+        let model = ConsoleMetersModuleModel(firstChannel: 70, channelCount: 8)
+        XCTAssertEqual(model.channels(on: console("DiGiCo")), 70...77)
+        XCTAssertEqual(model.channels(on: console("Behringer_X32")), 32...32)
+        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 25, channelCount: 16).channels(on: console("Midas_M32")), 25...32)
+    }
+
+    func testMeterEndpoints() {
+        var digico = ExternalDeviceConfig(name: "Q338", kind: .audioConsole, host: " 192.0.2.2 ", port: 9010)
+        digico.consoleModelIdentifier = "DiGiCo"
+        digico.digicoReceivePort = 8010
+        XCTAssertEqual(ConsoleMetersModuleModel.meterEndpoint(for: digico), .digico(host: "192.0.2.2", port: 9010, replyPort: 8010))
+        digico.digicoReceivePort = nil
+        digico.port = 0
+        XCTAssertEqual(ConsoleMetersModuleModel.meterEndpoint(for: digico), .digico(host: "192.0.2.2", port: 9000, replyPort: 8000))
+        digico.host = ""
+        XCTAssertNil(ConsoleMetersModuleModel.meterEndpoint(for: digico))
+
+        var x32 = ExternalDeviceConfig(name: "X32", kind: .audioConsole, host: "192.0.2.3", port: 10023)
+        x32.consoleModelIdentifier = "Behringer_X32"
+        XCTAssertEqual(ConsoleMetersModuleModel.meterEndpoint(for: x32), .x32(host: "192.0.2.3"))
+    }
+
+    func testDiGiCoNamesComeFromItsInputList() {
+        var digico = ExternalDeviceConfig(name: "Q338", kind: .audioConsole, host: "192.0.2.2", port: 9010)
+        digico.consoleModelIdentifier = "DiGiCo"
+        digico.digicoInputChannels = [
+            .init(channel: 1, stereo: false, name: "KICK IN"),
+            .init(channel: 76, stereo: true, name: "TRACKS"),
+        ]
+        XCTAssertEqual(ConsoleMetersModuleModel.channelNames(for: digico), [1: "KICK IN", 76: "TRACKS"])
     }
 
     func testModuleKindRoundTrips() throws {
@@ -203,14 +260,15 @@ final class ConsoleMetersModuleModelTests: XCTestCase {
             return d
         }
         let x32 = console("Behringer_X32"), m32 = console("Midas_M32"), digico = console("DiGiCo")
-        XCTAssertEqual(ConsoleMetersModuleModel().resolvedDeviceID(in: [x32, digico]), x32.id)
+        XCTAssertNil(ConsoleMetersModuleModel().resolvedDeviceID(in: [x32, digico]))
+        XCTAssertEqual(ConsoleMetersModuleModel().resolvedDeviceID(in: [digico]), digico.id)
         XCTAssertNil(ConsoleMetersModuleModel().resolvedDeviceID(in: [x32, m32]))
         XCTAssertEqual(ConsoleMetersModuleModel(deviceID: m32.id).resolvedDeviceID(in: [x32, m32]), m32.id)
         // A picked console that was removed doesn't fall back to another one.
         XCTAssertNil(ConsoleMetersModuleModel(deviceID: m32.id).resolvedDeviceID(in: [x32]))
     }
 
-    func testOnlyX32AndM32AreSupported() {
+    func testX32M32AndDiGiCoAreSupported() {
         func console(_ id: String?) -> ExternalDeviceConfig {
             var d = ExternalDeviceConfig(name: "Desk", kind: .audioConsole, host: "192.0.2.1", port: 10023)
             d.consoleModelIdentifier = id
@@ -219,7 +277,87 @@ final class ConsoleMetersModuleModelTests: XCTestCase {
         XCTAssertTrue(ConsoleMetersModuleModel.isSupportedConsole(console("Behringer_X32")))
         XCTAssertTrue(ConsoleMetersModuleModel.isSupportedConsole(console("Midas_M32")))
         XCTAssertTrue(ConsoleMetersModuleModel.isSupportedConsole(console("X32")))
-        XCTAssertFalse(ConsoleMetersModuleModel.isSupportedConsole(console("DiGiCo")))
+        XCTAssertTrue(ConsoleMetersModuleModel.isSupportedConsole(console("DiGiCo")))
+        XCTAssertFalse(ConsoleMetersModuleModel.isSupportedConsole(console("Allen_Heath_dLive")))
         XCTAssertFalse(ConsoleMetersModuleModel.isSupportedConsole(console(nil)))
+    }
+}
+
+final class DiGiCoMeterTests: XCTestCase {
+    private func values(_ pairs: [(Int32, UInt32)]) -> Data {
+        DiGiCoMeterOSC.encodeValues(pairs.map { .init(slot: $0.0, valueTag: UInt8(ascii: "i"), valueBits: $0.1) })
+    }
+
+    func testMeterAddress() {
+        XCTAssertEqual(DiGiCoMeterProtocol.meterAddress(channel: 76), "/Input_Channels/76/Channel_Input/post_meter/left")
+    }
+
+    func testRawValueToDBFS() {
+        let floor = X32MeterProtocol.floorDB
+        // Seen on the Q338: high half 24 (peak), low half 36 (level).
+        XCTAssertEqual(DiGiCoMeterProtocol.dbfs(fromRaw: Double(0x0018_0024)), -36)
+        XCTAssertEqual(DiGiCoMeterProtocol.dbfs(fromRaw: Double(0x007E_003C)), -60)
+        XCTAssertEqual(DiGiCoMeterProtocol.dbfs(fromRaw: Double(0x007E_007E)), floor)
+        XCTAssertEqual(DiGiCoMeterProtocol.dbfs(fromRaw: 24), -24)
+        XCTAssertEqual(DiGiCoMeterProtocol.dbfs(fromRaw: -1), floor)
+        XCTAssertEqual(DiGiCoMeterProtocol.dbfs(fromRaw: .nan), floor)
+    }
+
+    func testDirectModeReadsItsSlotsFromTheConsoleOnly() throws {
+        let store = DiGiCoMeterStore(host: "192.0.2.2", replyPort: 8010)
+        let subs = store.setChannels([3, 76])
+        XCTAssertEqual(subs.map(\.slot), [32, 33])
+        XCTAssertEqual(subs.map(\.address), [DiGiCoMeterProtocol.meterAddress(channel: 3), DiGiCoMeterProtocol.meterAddress(channel: 76)])
+        XCTAssertNil(store.frame)
+
+        let packet = values([(33, 0x0018_0024), (5, 0x0018_0018), (32, 0x007E_007E)])
+        store.ingest(packet, remoteHost: "192.0.2.9", localPort: 8010)   // another host
+        store.ingest(packet, remoteHost: "192.0.2.2", localPort: 8000)   // another port
+        XCTAssertNil(store.frame)
+
+        let t = Date()
+        store.ingest(packet, remoteHost: "::ffff:192.0.2.2", localPort: 8010, now: t)
+        let frame = try XCTUnwrap(store.frame)
+        XCTAssertEqual(frame.receivedAt, t)
+        XCTAssertEqual(frame.levelsDB.count, 76)
+        XCTAssertEqual(frame.levelsDB[75], -36)
+        XCTAssertEqual(frame.levelsDB[2], X32MeterProtocol.floorDB)
+        XCTAssertEqual(frame.levelsDB[4], X32MeterProtocol.floorDB)  // slot 5 isn't ours
+    }
+
+    func testChangesOnlyKeepLastLevelsAndAnyPacketKeepsItAlive() throws {
+        let store = DiGiCoMeterStore(host: "192.0.2.2", replyPort: 8010)
+        store.setChannels([1, 2])
+        store.ingest(values([(32, 30), (33, 45)]), remoteHost: "192.0.2.2", localPort: 8010)
+        store.ingest(values([(33, 51)]), remoteHost: "192.0.2.2", localPort: 8010)
+        let later = Date().addingTimeInterval(1)
+        // The session-filename heartbeat isn't meter data but proves the console is there.
+        store.ingest(DiGiCoMeterOSC.paddedString("/Console/Session/Filename") + DiGiCoMeterOSC.paddedString(",s")
+                     + DiGiCoMeterOSC.paddedString("show.ses"), remoteHost: "192.0.2.2", localPort: 8010, now: later)
+        let frame = try XCTUnwrap(store.frame)
+        XCTAssertEqual(frame.levelsDB, [-30, -51])
+        XCTAssertEqual(frame.receivedAt, later)
+
+        // Dropping channel 1 keeps channel 2's level and moves it to the first slot.
+        let subs = store.setChannels([2])
+        XCTAssertEqual(subs.first?.slot, 32)
+        XCTAssertEqual(store.frame?.levelsDB, [X32MeterProtocol.floorDB, -51])
+    }
+
+    func testThroughTheRelayValuesComeByAddress() throws {
+        let store = DiGiCoMeterStore(host: "192.0.2.2", replyPort: 8010)
+        store.setChannels([4])
+        store.setReadsRawValues(false)
+        // Raw values only mark it alive; the relay may have given slot 32 to the iPad.
+        store.ingest(values([(32, 24)]), remoteHost: "192.0.2.2", localPort: 8010)
+        XCTAssertEqual(try XCTUnwrap(store.frame).levelsDB, [X32MeterProtocol.floorDB, X32MeterProtocol.floorDB, X32MeterProtocol.floorDB, X32MeterProtocol.floorDB])
+
+        let device = UUID()
+        DiGiCoMeterRouter.shared.set(store, for: device)
+        defer { DiGiCoMeterRouter.shared.set(nil, for: device) }
+        DiGiCoMeterRouter.shared.deliver([DiGiCoMeterProtocol.meterAddress(channel: 4): Double(0x0018_001B),
+                                          DiGiCoMeterProtocol.meterAddress(channel: 9): 24], for: device)
+        DiGiCoMeterRouter.shared.deliver([DiGiCoMeterProtocol.meterAddress(channel: 4): 3], for: UUID())  // another console
+        XCTAssertEqual(store.frame?.levelsDB.last, -27)
     }
 }

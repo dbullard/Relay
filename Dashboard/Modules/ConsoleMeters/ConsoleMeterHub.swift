@@ -2,6 +2,40 @@ import Combine
 import Foundation
 import Observation
 
+// MARK: - Source interface
+
+/// The newest input levels from one console.
+nonisolated struct ConsoleMeterFrame: Equatable, Sendable {
+    /// Input channel levels in dBFS, channel 1 first.
+    var levelsDB: [Float]
+    /// When the console was last heard from.
+    var receivedAt: Date
+}
+
+/// Where a console's meters come from, and how to reach it.
+nonisolated enum ConsoleMeterEndpoint: Hashable, Sendable {
+    case x32(host: String)
+    /// `port` is the console's receive port; `replyPort` is the port on this Mac the console
+    /// sends to (its DiGiCo Pad entry's Send port).
+    case digico(host: String, port: UInt16, replyPort: UInt16)
+}
+
+/// One console's meter reader. The hub creates, configures and reads these on the main
+/// actor; each source parses packets off the main thread and keeps only its newest frame.
+@MainActor
+protocol ConsoleMeterSource: AnyObject {
+    var latestFrame: ConsoleMeterFrame? { get }
+    /// Why the source can't read meters, or nil.
+    var failureReason: String? { get }
+    /// No new frame for this long and the meters read stale.
+    var staleAfter: TimeInterval { get }
+    func start()
+    func stop()
+    /// The input channels (1-based) something on screen shows. Sources that always read
+    /// every channel can ignore this.
+    func setChannels(_ channels: [Int])
+}
+
 /// What a meter bridge shows for one console: levels, peak holds and connection status.
 ///
 /// Views observe this object only, so the rest of the tile never redraws at meter rate.
@@ -36,7 +70,8 @@ final class ConsoleMeterDisplay {
     /// Fall rate after a peak, in dB per second.
     nonisolated static let releaseDBPerSecond: Float = 24
     nonisolated static let peakHoldSeconds: TimeInterval = 1.5
-    /// No new frame for this long: meters drop and the status reads stale.
+    /// No new frame for this long: meters drop and the status reads stale (the default;
+    /// each source can set its own).
     nonisolated static let staleAfter: TimeInterval = 1.5
     /// Nothing at all for this long after starting: the status reads "no data".
     nonisolated static let noDataAfter: TimeInterval = 4
@@ -56,9 +91,12 @@ final class ConsoleMeterDisplay {
     /// Applies the newest frame (or its absence) for one display tick of `elapsed` seconds.
     /// Returns whether anything is still moving, so the hub knows if it can idle.
     @discardableResult
-    func apply(frame: X32MeterSource.Frame?, failure: String?, now: Date, elapsed: TimeInterval) -> Bool {
+    func apply(
+        frame: ConsoleMeterFrame?, failure: String?, now: Date, elapsed: TimeInterval,
+        staleAfter: TimeInterval = ConsoleMeterDisplay.staleAfter
+    ) -> Bool {
         let isFresh: Bool
-        if let frame, now.timeIntervalSince(frame.receivedAt) <= Self.staleAfter {
+        if let frame, now.timeIntervalSince(frame.receivedAt) <= staleAfter {
             isFresh = true
             lastFrameAt = frame.receivedAt
         } else {
@@ -131,22 +169,41 @@ final class ConsoleMeterDisplay {
 /// Runs console meter sources for the meter bridges on screen.
 ///
 /// A bridge registers with its console while it's mounted and allowed to work; the hub runs
-/// one source per console that something wants, and stops it when the last bridge goes. One
-/// ~30 Hz main-thread timer copies each source's newest frame into its display, whatever the
-/// console's packet rate. Today only X32/M32 consoles have a source.
+/// one source per console that something wants, tells it which channels are on screen, and
+/// stops it when the last bridge goes. One ~30 Hz main-thread timer copies each source's
+/// newest frame into its display, whatever the console's packet rate.
 @MainActor
 final class ConsoleMeterHub {
     static let shared = ConsoleMeterHub()
 
     struct Consumer: Equatable {
         var deviceID: UUID
-        var host: String
+        var endpoint: ConsoleMeterEndpoint
+        var channels: ClosedRange<Int>
+
+        init(deviceID: UUID, endpoint: ConsoleMeterEndpoint, channels: ClosedRange<Int>) {
+            self.deviceID = deviceID
+            self.endpoint = endpoint
+            self.channels = channels
+        }
+
+        /// An X32/M32 bridge (it reads all 32 inputs whatever is shown).
+        init(deviceID: UUID, host: String) {
+            self.init(deviceID: deviceID, endpoint: .x32(host: host), channels: 1...X32MeterProtocol.inputChannelCount)
+        }
+    }
+
+    /// What one console's source should read.
+    struct Wanted: Equatable {
+        var endpoint: ConsoleMeterEndpoint
+        /// Every channel any bridge on this console shows, ascending.
+        var channels: [Int]
     }
 
     nonisolated static let tickInterval: TimeInterval = 1.0 / 30.0
 
     private var consumers: [UUID: Consumer] = [:]
-    private var sources: [UUID: X32MeterSource] = [:]
+    private var sources: [UUID: (endpoint: ConsoleMeterEndpoint, source: any ConsoleMeterSource)] = [:]
     private var displays: [UUID: ConsoleMeterDisplay] = [:]
     private var timer: Timer?
     private var lastTickAt = Date()
@@ -161,11 +218,14 @@ final class ConsoleMeterHub {
         return display
     }
 
-    func register(_ consumerID: UUID, deviceID: UUID, host: String) {
-        let consumer = Consumer(deviceID: deviceID, host: host.trimmingCharacters(in: .whitespacesAndNewlines))
+    func register(_ consumerID: UUID, _ consumer: Consumer) {
         guard consumers[consumerID] != consumer else { return }
         consumers[consumerID] = consumer
         reconcile()
+    }
+
+    func register(_ consumerID: UUID, deviceID: UUID, host: String) {
+        register(consumerID, Consumer(deviceID: deviceID, host: host.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
     func unregister(_ consumerID: UUID) {
@@ -173,13 +233,21 @@ final class ConsoleMeterHub {
         reconcile()
     }
 
-    /// The console (and its address) each wanted source should read. If two bridges name the
-    /// same console with different addresses, the first by consumer id wins.
-    nonisolated static func wantedSources(consumers: [UUID: Consumer]) -> [UUID: String] {
-        var wanted: [UUID: String] = [:]
-        for (_, consumer) in consumers.sorted(by: { $0.key.uuidString < $1.key.uuidString })
-        where wanted[consumer.deviceID] == nil {
-            wanted[consumer.deviceID] = consumer.host
+    /// The endpoint and channels each wanted source should read. If two bridges name the
+    /// same console with different addresses, the first by consumer id wins, and only the
+    /// bridges using that address add channels.
+    nonisolated static func wantedSources(consumers: [UUID: Consumer]) -> [UUID: Wanted] {
+        var endpoints: [UUID: ConsoleMeterEndpoint] = [:]
+        var channels: [UUID: Set<Int>] = [:]
+        for (_, consumer) in consumers.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+            let endpoint = endpoints[consumer.deviceID] ?? consumer.endpoint
+            endpoints[consumer.deviceID] = endpoint
+            guard endpoint == consumer.endpoint else { continue }
+            channels[consumer.deviceID, default: []].formUnion(consumer.channels)
+        }
+        var wanted: [UUID: Wanted] = [:]
+        for (deviceID, endpoint) in endpoints {
+            wanted[deviceID] = Wanted(endpoint: endpoint, channels: (channels[deviceID] ?? []).sorted())
         }
         return wanted
     }
@@ -189,14 +257,19 @@ final class ConsoleMeterHub {
     private func reconcile() {
         let wanted = Self.wantedSources(consumers: consumers)
 
-        for (deviceID, source) in sources where wanted[deviceID] != source.host {
-            source.stop()
+        for (deviceID, running) in sources where wanted[deviceID]?.endpoint != running.endpoint {
+            running.source.stop()
             sources.removeValue(forKey: deviceID)
         }
-        for (deviceID, host) in wanted where sources[deviceID] == nil {
-            let source = X32MeterSource(host: host)
-            sources[deviceID] = source
+        for (deviceID, want) in wanted {
+            if let running = sources[deviceID] {
+                running.source.setChannels(want.channels)
+                continue
+            }
+            let source = Self.makeSource(deviceID: deviceID, endpoint: want.endpoint)
+            sources[deviceID] = (want.endpoint, source)
             display(for: deviceID).reset()
+            source.setChannels(want.channels)
             source.start()
         }
 
@@ -213,17 +286,43 @@ final class ConsoleMeterHub {
         }
     }
 
+    private static func makeSource(deviceID: UUID, endpoint: ConsoleMeterEndpoint) -> any ConsoleMeterSource {
+        switch endpoint {
+        case .x32(let host):
+            return X32MeterSource(host: host)
+        case .digico(let host, let port, let replyPort):
+            #if os(macOS)
+            return DiGiCoMeterSource(deviceID: deviceID, host: host, port: port, replyPort: replyPort)
+            #else
+            return UnavailableMeterSource(reason: "DiGiCo meters work in Relay on the Mac.")
+            #endif
+        }
+    }
+
     private func tick() {
         let now = Date()
         let elapsed = min(0.25, now.timeIntervalSince(lastTickAt))
         lastTickAt = now
-        for (deviceID, source) in sources {
+        for (deviceID, running) in sources {
             display(for: deviceID).apply(
-                frame: source.latestFrame,
-                failure: source.failureReason,
+                frame: running.source.latestFrame,
+                failure: running.source.failureReason,
                 now: now,
-                elapsed: elapsed
+                elapsed: elapsed,
+                staleAfter: running.source.staleAfter
             )
         }
     }
+}
+
+/// A source for a console this build can't read; it only reports why.
+@MainActor
+final class UnavailableMeterSource: ConsoleMeterSource {
+    let failureReason: String?
+    init(reason: String) { failureReason = reason }
+    var latestFrame: ConsoleMeterFrame? { nil }
+    var staleAfter: TimeInterval { ConsoleMeterDisplay.staleAfter }
+    func start() {}
+    func stop() {}
+    func setChannels(_ channels: [Int]) {}
 }

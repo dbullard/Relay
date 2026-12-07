@@ -2013,18 +2013,24 @@ extension DashboardTileEditView {
             if case .consoleMeters(let m) = module.kind { return m }
             return ConsoleMetersModuleModel()
         }()
+        let consoles = ExternalDevicesStore.shared.devices.filter(ConsoleMetersModuleModel.isSupportedConsole)
+        let selectedConsole: ExternalDeviceConfig? = currentModel
+            .resolvedDeviceID(in: ExternalDevicesStore.shared.devices)
+            .flatMap { id in consoles.first { $0.id == id } }
+        let maxChannel = selectedConsole.map(ConsoleMetersModuleModel.maxChannel(for:)) ?? ConsoleMetersModuleModel.maxChannel
         let update: (ConsoleMetersModuleModel) -> Void = { updated in
             var clamped = updated
-            clamped.clamp()
+            let console = updated.resolvedDeviceID(in: ExternalDevicesStore.shared.devices)
+                .flatMap { id in consoles.first { $0.id == id } }
+            clamped.clamp(maxChannel: console.map(ConsoleMetersModuleModel.maxChannel(for:)) ?? ConsoleMetersModuleModel.maxChannel)
             commitModuleEdit(moduleID, settingsName: "Console Meters") { $0.kind = .consoleMeters(clamped) }
             persistChanges()
         }
-        let consoles = ExternalDevicesStore.shared.devices.filter(ConsoleMetersModuleModel.isSupportedConsole)
 
         VStack(alignment: .leading, spacing: 12) {
             settingsSection("Console") {
                 if consoles.isEmpty {
-                    Text("Add an X32 or M32 in Settings > Devices first. Other consoles don't send meters Relay can read yet.")
+                    Text("Add an X32, M32 or DiGiCo in Settings > Devices first. Other consoles don't send meters Relay can read yet.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -2040,6 +2046,11 @@ extension DashboardTileEditView {
                     Text("Relay asks the console for meters only while this module is on screen. Nothing on the console changes.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    if let selectedConsole, ConsoleMetersModuleModel.isDiGiCo(selectedConsole) {
+                        Text("DiGiCo meters come through this Mac's DiGiCo Pad entry on the console. If a DiGiCo iPad is shared through Relay, it keeps its own meters.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             settingsSection("Channels") {
@@ -2049,7 +2060,7 @@ extension DashboardTileEditView {
                         get: { currentModel.firstChannel },
                         set: { v in var u = currentModel; u.firstChannel = v; update(u) }
                     ),
-                    in: 1...ConsoleMetersModuleModel.maxChannel
+                    in: 1...maxChannel
                 )
                 Stepper(
                     "Number of channels: \(currentModel.channelCount)",
@@ -2057,7 +2068,7 @@ extension DashboardTileEditView {
                         get: { currentModel.channelCount },
                         set: { v in var u = currentModel; u.channelCount = v; update(u) }
                     ),
-                    in: 1...(ConsoleMetersModuleModel.maxChannel - currentModel.firstChannel + 1)
+                    in: 1...max(1, min(ConsoleMetersModuleModel.maxChannelCount, maxChannel - currentModel.firstChannel + 1))
                 )
                 Toggle("Show channel names", isOn: Binding(
                     get: { currentModel.showChannelNames },

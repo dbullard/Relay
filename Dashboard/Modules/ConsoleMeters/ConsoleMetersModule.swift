@@ -11,7 +11,12 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
     var channelCount: Int
     var showChannelNames: Bool
 
-    static let maxChannel = X32MeterProtocol.inputChannelCount
+    /// Most meters one bridge shows.
+    static let maxChannelCount = 32
+    /// Highest channel any supported console has (DiGiCo); X32/M32 stop at 32.
+    static let maxChannel = digicoMaxChannel
+    /// Highest DiGiCo input channel Relay asks for meters on.
+    nonisolated static let digicoMaxChannel = 256
 
     init(deviceID: UUID? = nil, firstChannel: Int = 1, channelCount: Int = 16, showChannelNames: Bool = true) {
         self.deviceID = deviceID
@@ -37,9 +42,18 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
     /// Channel numbers shown, 1-based.
     var channels: ClosedRange<Int> { firstChannel...(firstChannel + channelCount - 1) }
 
-    mutating func clamp() {
-        firstChannel = min(max(1, firstChannel), Self.maxChannel)
-        channelCount = min(max(1, channelCount), Self.maxChannel - firstChannel + 1)
+    /// Keep the range inside 1...`maxChannel` and at most `maxChannelCount` wide.
+    mutating func clamp(maxChannel: Int = ConsoleMetersModuleModel.maxChannel) {
+        let maxChannel = max(1, maxChannel)
+        firstChannel = min(max(1, firstChannel), maxChannel)
+        channelCount = min(max(1, channelCount), Self.maxChannelCount, maxChannel - firstChannel + 1)
+    }
+
+    /// The channels shown on `device`, cut to the channels it has.
+    func channels(on device: ExternalDeviceConfig) -> ClosedRange<Int> {
+        var limited = self
+        limited.clamp(maxChannel: Self.maxChannel(for: device))
+        return limited.channels
     }
 
     /// The console this module reads: the one picked, or, when none is picked and exactly one
@@ -50,12 +64,49 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         return consoles.count == 1 ? consoles[0].id : nil
     }
 
-    /// Consoles that can feed this module: enabled or not, X32 and M32 only for now.
+    /// Consoles that can feed this module, enabled or not: X32, M32 and DiGiCo.
     static func isSupportedConsole(_ device: ExternalDeviceConfig) -> Bool {
-        guard device.kind == .audioConsole,
-              let id = device.consoleModelIdentifier,
-              let model = AudioConsoleModel.from(identifier: id) else { return false }
-        return model == .behringerX32 || model == .midasM32
+        guard let model = consoleModel(of: device) else { return false }
+        return model == .behringerX32 || model == .midasM32 || model == .digico
+    }
+
+    static func isDiGiCo(_ device: ExternalDeviceConfig) -> Bool {
+        consoleModel(of: device) == .digico
+    }
+
+    /// Highest input channel the console has.
+    static func maxChannel(for device: ExternalDeviceConfig) -> Int {
+        isDiGiCo(device) ? digicoMaxChannel : X32MeterProtocol.inputChannelCount
+    }
+
+    /// Where to read `device`'s meters, or nil when it has no address.
+    static func meterEndpoint(for device: ExternalDeviceConfig) -> ConsoleMeterEndpoint? {
+        let host = device.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, isSupportedConsole(device) else { return nil }
+        if isDiGiCo(device) {
+            return .digico(
+                host: host,
+                port: device.port > 0 ? device.port : 9000,
+                replyPort: device.digicoReceivePort.flatMap { $0 > 0 ? $0 : nil } ?? 8000
+            )
+        }
+        return .x32(host: host)
+    }
+
+    /// Channel names from the console's last sync.
+    static func channelNames(for device: ExternalDeviceConfig) -> [Int: String] {
+        if isDiGiCo(device) {
+            return Dictionary(
+                device.digicoInputChannels.map { ($0.channel, $0.name) },
+                uniquingKeysWith: { first, _ in first }
+            )
+        }
+        return ConsoleDeviceDataAdapter.syncedChannelNamesByChannel(deviceId: device.id)
+    }
+
+    private static func consoleModel(of device: ExternalDeviceConfig) -> AudioConsoleModel? {
+        guard device.kind == .audioConsole, let id = device.consoleModelIdentifier else { return nil }
+        return AudioConsoleModel.from(identifier: id)
     }
 }
 
@@ -96,40 +147,37 @@ struct ConsoleMetersTileView: View {
 
     /// The console to read, when this tile should be reading one.
     private var registration: ConsoleMeterHub.Consumer? {
-        guard isWorkEnabled, !isLANSnapshotRendering, let device, device.isEnabled else { return nil }
-        let host = device.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !host.isEmpty else { return nil }
-        return ConsoleMeterHub.Consumer(deviceID: device.id, host: host)
+        guard isWorkEnabled, !isLANSnapshotRendering, let device, device.isEnabled,
+              let endpoint = ConsoleMetersModuleModel.meterEndpoint(for: device) else { return nil }
+        return ConsoleMeterHub.Consumer(deviceID: device.id, endpoint: endpoint, channels: model.channels(on: device))
     }
 
     var body: some View {
         let model = model
         Group {
             if let device {
-                let names = model.showChannelNames
-                    ? ConsoleDeviceDataAdapter.syncedChannelNamesByChannel(deviceId: device.id)
-                    : [:]
+                let names = model.showChannelNames ? ConsoleMetersModuleModel.channelNames(for: device) : [:]
                 if device.isEnabled {
                     ConsoleMeterBridgeView(
                         display: ConsoleMeterHub.shared.display(for: device.id),
                         consoleName: device.name,
                         host: device.host,
-                        channels: model.channels,
+                        channels: model.channels(on: device),
                         channelNames: names
                     )
                 } else {
                     placeholder("\(device.name) is turned off in Settings > Devices.", systemImage: "power")
                 }
             } else if model.deviceID != nil {
-                placeholder("This console was removed. Pick another X32 or M32 in the module settings.", systemImage: "exclamationmark.triangle")
+                placeholder("This console was removed. Pick another console in the module settings.", systemImage: "exclamationmark.triangle")
             } else {
-                placeholder("Pick an X32 or M32 console in the module settings.", systemImage: "slider.vertical.3")
+                placeholder("Pick an X32, M32 or DiGiCo console in the module settings.", systemImage: "slider.vertical.3")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: registration, initial: true) { _, newValue in
             if let newValue {
-                ConsoleMeterHub.shared.register(consumerID, deviceID: newValue.deviceID, host: newValue.host)
+                ConsoleMeterHub.shared.register(consumerID, newValue)
             } else {
                 ConsoleMeterHub.shared.unregister(consumerID)
             }
