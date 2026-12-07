@@ -36,6 +36,8 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
     /// dB number at the end of each row (rows only).
     var showDBValues: Bool
     var showPeakHold: Bool
+    /// Compressor gain reduction and gate state per channel (DiGiCo only).
+    var showDynamics: Bool
 
     /// Most meters one tile shows.
     static let maxChannelCount = 32
@@ -46,7 +48,8 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
 
     init(
         deviceID: UUID? = nil, firstChannel: Int = 1, channelCount: Int = 16, pickedChannels: [Int]? = nil,
-        showChannelNames: Bool = true, style: Style = .automatic, showDBValues: Bool = true, showPeakHold: Bool = true
+        showChannelNames: Bool = true, style: Style = .automatic, showDBValues: Bool = true, showPeakHold: Bool = true,
+        showDynamics: Bool = true
     ) {
         self.deviceID = deviceID
         self.firstChannel = firstChannel
@@ -56,11 +59,13 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         self.style = style
         self.showDBValues = showDBValues
         self.showPeakHold = showPeakHold
+        self.showDynamics = showDynamics
         clamp()
     }
 
     private enum CodingKeys: String, CodingKey {
         case deviceID, firstChannel, channelCount, pickedChannels, showChannelNames, style, showDBValues, showPeakHold
+        case showDynamics
     }
 
     init(from decoder: Decoder) throws {
@@ -73,6 +78,7 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         style = (try? c.decodeIfPresent(Style.self, forKey: .style)) ?? .automatic
         showDBValues = try c.decodeIfPresent(Bool.self, forKey: .showDBValues) ?? true
         showPeakHold = try c.decodeIfPresent(Bool.self, forKey: .showPeakHold) ?? true
+        showDynamics = try c.decodeIfPresent(Bool.self, forKey: .showDynamics) ?? true
         clamp()
     }
 
@@ -158,6 +164,16 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         consoleModel(of: device) == .digico
     }
 
+    /// Whether Relay can read compressor and gate activity from `device` (DiGiCo only for now).
+    static func readsDynamics(from device: ExternalDeviceConfig) -> Bool {
+        isDiGiCo(device)
+    }
+
+    /// Whether this module shows compressor and gate activity for `device`.
+    func showsDynamics(on device: ExternalDeviceConfig) -> Bool {
+        showDynamics && Self.readsDynamics(from: device)
+    }
+
     /// Highest input channel the console has.
     static func maxChannel(for device: ExternalDeviceConfig) -> Int {
         isDiGiCo(device) ? digicoMaxChannel : X32MeterProtocol.inputChannelCount
@@ -241,7 +257,10 @@ struct ConsoleMetersTileView: View {
     private var registration: ConsoleMeterHub.Consumer? {
         guard isWorkEnabled, !isLANSnapshotRendering, let device, device.isEnabled,
               let endpoint = ConsoleMetersModuleModel.meterEndpoint(for: device) else { return nil }
-        return ConsoleMeterHub.Consumer(deviceID: device.id, endpoint: endpoint, channels: model.channels(on: device))
+        return ConsoleMeterHub.Consumer(
+            deviceID: device.id, endpoint: endpoint, channels: model.channels(on: device),
+            showsDynamics: model.showsDynamics(on: device)
+        )
     }
 
     var body: some View {
@@ -258,7 +277,8 @@ struct ConsoleMetersTileView: View {
                         channelNames: names,
                         style: model.style,
                         showDBValues: model.showDBValues,
-                        showPeakHold: model.showPeakHold
+                        showPeakHold: model.showPeakHold,
+                        showDynamics: model.showsDynamics(on: device)
                     )
                 } else {
                     placeholder("\(device.name) is turned off in Settings > Devices.", systemImage: "power")
@@ -312,6 +332,8 @@ struct ConsoleMeterBridgeView: View {
     var style: ConsoleMetersModuleModel.Style = .automatic
     var showDBValues = true
     var showPeakHold = true
+    /// Compressor gain reduction and gate state beside each meter.
+    var showDynamics = false
 
     /// Top and bottom of the scale, in dBFS.
     static let topDB: Float = 0
@@ -326,6 +348,8 @@ struct ConsoleMeterBridgeView: View {
 
     static let bridgeScaleWidth: CGFloat = 24
     static let rowsScaleHeight: CGFloat = 12
+    /// Gain reduction drawn as a full meter, in dB (the console's own GR meter stops at 18).
+    static let gainReductionFullScaleDB: Float = 18
 
     var body: some View {
         let status = display.status
@@ -428,7 +452,7 @@ struct ConsoleMeterBridgeView: View {
 
         return VStack(spacing: 2) {
             ConsoleBridgeMeters(
-                display: display, channels: channels, showPeakHold: showPeakHold,
+                display: display, channels: channels, showPeakHold: showPeakHold, showDynamics: showDynamics,
                 accessibilityLabel: accessibilityLabel, channelNames: channelNames
             )
             .frame(height: meterHeight)
@@ -501,7 +525,7 @@ struct ConsoleMeterBridgeView: View {
             }
             ConsoleRowMeters(
                 display: display, channels: channels, showPeakHold: showPeakHold,
-                showDBValues: showDBValues, valueFontSize: min(12, fontSize),
+                showDBValues: showDBValues, showDynamics: showDynamics, valueFontSize: min(12, fontSize),
                 accessibilityLabel: accessibilityLabel, channelNames: channelNames
             )
         }
@@ -530,6 +554,23 @@ enum ConsoleMeterDrawing {
 
     static func tickLabel(_ db: Float) -> String { "\(Int(db))" }
 
+    static func dynamics(_ values: [ConsoleChannelDynamics], _ channel: Int) -> ConsoleChannelDynamics {
+        channel >= 1 && channel - 1 < values.count ? values[channel - 1] : .none
+    }
+
+    /// How much of a gain reduction meter `db` fills.
+    static func gainReductionFraction(_ db: Float) -> CGFloat {
+        CGFloat(min(1, max(0, db / ConsoleMeterBridgeView.gainReductionFullScaleDB)))
+    }
+
+    static let gainReductionColor = Color.orange
+
+    /// Gate light: green open, yellow while closing or partly shut, red shut.
+    static func gateColor(_ attenuationDB: Float) -> Color {
+        if attenuationDB == ConsoleChannelDynamics.gateShut { return .red }
+        return attenuationDB < 3 ? .green : .yellow
+    }
+
     /// The scale marks to label along `length` points: from 0 dB down, skipping any whose
     /// label would sit closer than `minGap` to one already kept, but always keeping the
     /// bottom mark.
@@ -550,39 +591,64 @@ enum ConsoleMeterDrawing {
         return kept
     }
 
-    /// "Loudest: channel 3 Snare at -12 dB full scale", or "No signal".
-    static func accessibilityValue(levels: [Float], channels: [Int], names: [Int: String]) -> String {
+    /// "Loudest: channel 3 Snare at -12 dB full scale", or "No signal", then the channel with
+    /// the most gain reduction when any compressor is working.
+    static func accessibilityValue(
+        levels: [Float], channels: [Int], names: [Int: String], dynamics: [ConsoleChannelDynamics] = []
+    ) -> String {
         var loudest: (channel: Int, db: Float)?
+        var squeezed: (channel: Int, db: Float)?
         for channel in channels {
             let db = level(levels, channel)
             if db > ConsoleMeterDisplay.floorDB, db > (loudest?.db ?? -.infinity) { loudest = (channel, db) }
+            if let gr = self.dynamics(dynamics, channel).gainReductionDB, gr >= 1, gr > (squeezed?.db ?? 0) {
+                squeezed = (channel, gr)
+            }
         }
-        guard let loudest else { return "No signal" }
-        let name = names[loudest.channel].map { " \($0)" } ?? ""
-        return "Loudest: channel \(loudest.channel)\(name) at \(Int(loudest.db.rounded())) dB full scale"
+        var text = "No signal"
+        if let loudest {
+            let name = names[loudest.channel].map { " \($0)" } ?? ""
+            text = "Loudest: channel \(loudest.channel)\(name) at \(Int(loudest.db.rounded())) dB full scale"
+        }
+        if let squeezed {
+            let name = names[squeezed.channel].map { " \($0)" } ?? ""
+            text += ". Most gain reduction: channel \(squeezed.channel)\(name), \(Int(squeezed.db.rounded())) dB"
+        }
+        return text
     }
 }
 
 /// Vertical segmented meters with a dB scale on the left and a clip light over each meter.
+/// With dynamics on, each meter shares its slot with a thin gain reduction meter that fills
+/// down from the top, with the gate light above it.
 struct ConsoleBridgeMeters: View {
     let display: ConsoleMeterDisplay
     let channels: [Int]
     let showPeakHold: Bool
+    var showDynamics = false
     let accessibilityLabel: String
     let channelNames: [Int: String]
+
+    /// Narrowest meter slot that still gets a gain reduction meter beside it.
+    static let minDynamicsBarWidth: CGFloat = 9
 
     var body: some View {
         let levels = display.levelsDB
         let peaks = display.peaksDB
+        let dynamics = showDynamics ? display.dynamics : []
         Canvas { context, size in
-            draw(in: &context, size: size, levels: levels, peaks: peaks)
+            draw(in: &context, size: size, levels: levels, peaks: peaks, dynamics: dynamics)
         }
         .accessibilityElement()
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(ConsoleMeterDrawing.accessibilityValue(levels: levels, channels: channels, names: channelNames))
+        .accessibilityValue(ConsoleMeterDrawing.accessibilityValue(
+            levels: levels, channels: channels, names: channelNames, dynamics: dynamics
+        ))
     }
 
-    private func draw(in context: inout GraphicsContext, size: CGSize, levels: [Float], peaks: [Float]) {
+    private func draw(
+        in context: inout GraphicsContext, size: CGSize, levels: [Float], peaks: [Float], dynamics: [ConsoleChannelDynamics]
+    ) {
         let count = channels.count
         let scaleWidth = ConsoleMeterBridgeView.bridgeScaleWidth
         guard count > 0, size.width > scaleWidth, size.height > 12 else { return }
@@ -591,7 +657,12 @@ struct ConsoleBridgeMeters: View {
         let trackHeight = size.height - trackTop
         let slot = (size.width - scaleWidth) / CGFloat(count)
         let gap = min(4, slot * 0.2)
-        let barWidth = max(1, slot - gap)
+        let slotBarWidth = max(1, slot - gap)
+        // With dynamics: the level meter keeps about two thirds, the GR meter takes the rest.
+        let drawsDynamics = showDynamics && slotBarWidth >= Self.minDynamicsBarWidth
+        let dynamicsGap: CGFloat = drawsDynamics ? 1.5 : 0
+        let barWidth = drawsDynamics ? (slotBarWidth * 0.66).rounded() : slotBarWidth
+        let dynamicsWidth = slotBarWidth - barWidth - dynamicsGap
 
         // Scale: labels on the left, faint lines across the meters.
         let labeled = Set(ConsoleMeterDrawing.labeledTicks(length: trackHeight, minGap: 11))
@@ -649,6 +720,26 @@ struct ConsoleBridgeMeters: View {
                 context.fill(Path(CGRect(x: x, y: max(trackTop, y - 1), width: barWidth, height: 2)),
                              with: .color(ConsoleMeterDrawing.color(for: peak)))
             }
+
+            if drawsDynamics {
+                let dynamicsX = x + barWidth + dynamicsGap
+                let channelDynamics = ConsoleMeterDrawing.dynamics(dynamics, channel)
+                if let attenuation = channelDynamics.gateAttenuationDB {
+                    let light = CGRect(x: dynamicsX, y: 0, width: dynamicsWidth, height: clipHeight)
+                    context.fill(Path(roundedRect: light, cornerRadius: 1.5),
+                                 with: .color(ConsoleMeterDrawing.gateColor(attenuation)))
+                }
+                if let gainReduction = channelDynamics.gainReductionDB {
+                    let track = CGRect(x: dynamicsX, y: trackTop, width: dynamicsWidth, height: trackHeight)
+                    context.fill(Path(roundedRect: track, cornerRadius: 1.5), with: .color(.primary.opacity(0.06)))
+                    let height = trackHeight * ConsoleMeterDrawing.gainReductionFraction(gainReduction)
+                    if height > 0 {
+                        let bar = CGRect(x: dynamicsX, y: trackTop, width: dynamicsWidth, height: height)
+                        context.fill(Path(roundedRect: bar, cornerRadius: 1.5),
+                                     with: .color(ConsoleMeterDrawing.gainReductionColor.opacity(0.9)))
+                    }
+                }
+            }
         }
         if segmented {
             context.fill(green, with: .color(.green.opacity(0.9)))
@@ -659,34 +750,49 @@ struct ConsoleBridgeMeters: View {
 }
 
 /// One horizontal meter per row, with an optional dB number at the end of each and a dB
-/// scale underneath.
+/// scale underneath. With dynamics on, each row also gets a gate light and a short gain
+/// reduction meter between its level meter and the number.
 struct ConsoleRowMeters: View {
     let display: ConsoleMeterDisplay
     let channels: [Int]
     let showPeakHold: Bool
     let showDBValues: Bool
+    var showDynamics = false
     let valueFontSize: CGFloat
     let accessibilityLabel: String
     let channelNames: [Int: String]
 
+    /// Narrowest canvas that still gets the dynamics column.
+    static let minDynamicsWidth: CGFloat = 160
+    static let gateLightSize: CGFloat = 6
+    static let gainReductionWidth: CGFloat = 32
+
     var body: some View {
         let levels = display.levelsDB
         let peaks = display.peaksDB
+        let dynamics = showDynamics ? display.dynamics : []
         Canvas { context, size in
-            draw(in: &context, size: size, levels: levels, peaks: peaks)
+            draw(in: &context, size: size, levels: levels, peaks: peaks, dynamics: dynamics)
         }
         .accessibilityElement()
         .accessibilityLabel(accessibilityLabel)
-        .accessibilityValue(ConsoleMeterDrawing.accessibilityValue(levels: levels, channels: channels, names: channelNames))
+        .accessibilityValue(ConsoleMeterDrawing.accessibilityValue(
+            levels: levels, channels: channels, names: channelNames, dynamics: dynamics
+        ))
     }
 
-    private func draw(in context: inout GraphicsContext, size: CGSize, levels: [Float], peaks: [Float]) {
+    private func draw(
+        in context: inout GraphicsContext, size: CGSize, levels: [Float], peaks: [Float], dynamics: [ConsoleChannelDynamics]
+    ) {
         let count = channels.count
         let scaleHeight = ConsoleMeterBridgeView.rowsScaleHeight
         guard count > 0, size.width > 20, size.height > scaleHeight else { return }
         let rowHeight = (size.height - scaleHeight) / CGFloat(count)
         let valueWidth: CGFloat = showDBValues ? max(26, valueFontSize * 2.6) : 0
-        let barsWidth = max(1, size.width - valueWidth - (showDBValues ? 6 : 0))
+        let drawsDynamics = showDynamics && size.width >= Self.minDynamicsWidth
+        // Gate light, a gap, then the GR meter, with a gap on each side of the column.
+        let dynamicsWidth: CGFloat = drawsDynamics ? 6 + Self.gateLightSize + 4 + Self.gainReductionWidth : 0
+        let barsWidth = max(1, size.width - valueWidth - (showDBValues ? 6 : 0) - dynamicsWidth)
         let barHeight = min(12, max(3, rowHeight * 0.45))
         let yellowX = barsWidth * ConsoleMeterDrawing.fraction(ConsoleMeterBridgeView.yellowFromDB)
         let redX = barsWidth * ConsoleMeterDrawing.fraction(ConsoleMeterBridgeView.redFromDB)
@@ -703,6 +809,13 @@ struct ConsoleRowMeters: View {
             context.draw(
                 Text(ConsoleMeterDrawing.tickLabel(tick)).font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary),
                 at: CGPoint(x: x, y: size.height - scaleHeight / 2), anchor: anchor
+            )
+        }
+
+        if drawsDynamics {
+            context.draw(
+                Text("GR").font(.system(size: 9)).foregroundStyle(.secondary),
+                at: CGPoint(x: barsWidth + 6 + Self.gateLightSize + 4, y: size.height - scaleHeight / 2), anchor: .leading
             )
         }
 
@@ -732,6 +845,26 @@ struct ConsoleRowMeters: View {
                 let x = barsWidth * ConsoleMeterDrawing.fraction(peak)
                 context.fill(Path(CGRect(x: max(0, x - 1), y: top, width: 2, height: barHeight)),
                              with: .color(ConsoleMeterDrawing.color(for: peak)))
+            }
+
+            if drawsDynamics {
+                let channelDynamics = ConsoleMeterDrawing.dynamics(dynamics, channel)
+                let lightX = barsWidth + 6
+                if let attenuation = channelDynamics.gateAttenuationDB {
+                    let light = CGRect(x: lightX, y: centerY - Self.gateLightSize / 2,
+                                       width: Self.gateLightSize, height: Self.gateLightSize)
+                    context.fill(Path(ellipseIn: light), with: .color(ConsoleMeterDrawing.gateColor(attenuation)))
+                }
+                if let gainReduction = channelDynamics.gainReductionDB {
+                    let grTrack = CGRect(x: lightX + Self.gateLightSize + 4, y: top,
+                                         width: Self.gainReductionWidth, height: barHeight)
+                    context.fill(Path(roundedRect: grTrack, cornerRadius: 2), with: .color(.primary.opacity(0.06)))
+                    let width = grTrack.width * ConsoleMeterDrawing.gainReductionFraction(gainReduction)
+                    if width > 0 {
+                        context.fill(Path(roundedRect: CGRect(x: grTrack.minX, y: top, width: width, height: barHeight), cornerRadius: 2),
+                                     with: .color(ConsoleMeterDrawing.gainReductionColor.opacity(0.9)))
+                    }
+                }
             }
 
             if showDBValues {

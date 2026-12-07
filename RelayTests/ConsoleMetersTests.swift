@@ -144,6 +144,27 @@ final class ConsoleMeterDisplayTests: XCTestCase {
         display.apply(frame: nil, failure: "Couldn't reach 192.0.2.1", now: t0.addingTimeInterval(8), elapsed: 0.03)
         XCTAssertEqual(display.status, .failed("Couldn't reach 192.0.2.1"))
     }
+
+    @MainActor
+    func testDynamicsShowAsSentWhileFreshAndClearWhenStale() {
+        let display = ConsoleMeterDisplay()
+        let t0 = Date()
+        display.reset(now: t0)
+        let dynamics = [ConsoleChannelDynamics(gainReductionDB: 12, gateAttenuationDB: 0), .none]
+        let frame = ConsoleMeterFrame(levelsDB: [-20, floor], receivedAt: t0, dynamics: dynamics)
+        display.apply(frame: frame, failure: nil, now: t0.addingTimeInterval(0.1), elapsed: 0.1)
+        XCTAssertEqual(display.dynamics, dynamics)
+
+        // No release on gain reduction: the console already applies its own.
+        let eased = [ConsoleChannelDynamics(gainReductionDB: 2, gateAttenuationDB: ConsoleChannelDynamics.gateShut), .none]
+        display.apply(frame: ConsoleMeterFrame(levelsDB: [-20, floor], receivedAt: t0.addingTimeInterval(0.2), dynamics: eased),
+                      failure: nil, now: t0.addingTimeInterval(0.2), elapsed: 0.03)
+        XCTAssertEqual(display.dynamics, eased)
+
+        display.apply(frame: frame, failure: nil, now: t0.addingTimeInterval(10), elapsed: 0.1)
+        XCTAssertEqual(display.status, .stale)
+        XCTAssertEqual(display.dynamics, [])
+    }
 }
 
 final class ConsoleMeterHubTests: XCTestCase {
@@ -174,6 +195,18 @@ final class ConsoleMeterHubTests: XCTestCase {
         XCTAssertEqual(wanted, [console: .init(endpoint: endpoint, channels: [1, 2, 70, 71, 72])])
     }
 
+    func testDynamicsAreReadWhenAnyBridgeOnTheConsoleShowsThem() {
+        let console = UUID(), other = UUID()
+        let endpoint = ConsoleMeterEndpoint.digico(host: "192.0.2.20", port: 9010, replyPort: 8010)
+        let wanted = ConsoleMeterHub.wantedSources(consumers: [
+            UUID(): .init(deviceID: console, endpoint: endpoint, channels: [1], showsDynamics: false),
+            UUID(): .init(deviceID: console, endpoint: endpoint, channels: [2], showsDynamics: true),
+            UUID(): .init(deviceID: other, endpoint: .x32(host: "192.0.2.10"), channels: [1]),
+        ])
+        XCTAssertEqual(wanted[console], .init(endpoint: endpoint, channels: [1, 2], dynamics: true))
+        XCTAssertEqual(wanted[other]?.dynamics, false)
+    }
+
     @MainActor
     func testRegisterAndUnregisterStartAndStopSources() {
         let hub = ConsoleMeterHub()
@@ -199,6 +232,7 @@ final class ConsoleMetersModuleModelTests: XCTestCase {
         XCTAssertEqual(model.style, .automatic)
         XCTAssertTrue(model.showDBValues)
         XCTAssertTrue(model.showPeakHold)
+        XCTAssertTrue(model.showDynamics)
         XCTAssertNil(model.pickedChannels)
     }
 
@@ -418,5 +452,101 @@ final class DiGiCoMeterTests: XCTestCase {
                                           DiGiCoMeterProtocol.meterAddress(channel: 9): 24], for: device)
         DiGiCoMeterRouter.shared.deliver([DiGiCoMeterProtocol.meterAddress(channel: 4): 3], for: UUID())  // another console
         XCTAssertEqual(store.frame?.levelsDB.last, -27)
+    }
+
+    // MARK: Compressor and gate
+
+    private func switchMessage(_ address: String, tag: Character = "f", value: Double) -> Data {
+        var data = DiGiCoMeterOSC.paddedString(address) + DiGiCoMeterOSC.paddedString(",\(tag)")
+        var bits = (tag == "f" ? Float(value).bitPattern : UInt32(bitPattern: Int32(value))).bigEndian
+        data.append(Data(bytes: &bits, count: 4))
+        return data
+    }
+
+    func testDynamicsRawValues() {
+        // Measured on the Q338: GR in 1 dB steps; gate in 3 dB steps with 126 = shut.
+        XCTAssertEqual(DiGiCoMeterProtocol.gainReductionDB(fromRaw: Double(0x007E_000C)), 12)
+        XCTAssertEqual(DiGiCoMeterProtocol.gainReductionDB(fromRaw: 0), 0)
+        XCTAssertEqual(DiGiCoMeterProtocol.gainReductionDB(fromRaw: -1), 0)
+        XCTAssertEqual(DiGiCoMeterProtocol.gateAttenuationDB(fromRaw: Double(0x007E_0000)), 0)
+        XCTAssertEqual(DiGiCoMeterProtocol.gateAttenuationDB(fromRaw: 21), 21)
+        XCTAssertEqual(DiGiCoMeterProtocol.gateAttenuationDB(fromRaw: Double(0x007E_007E)), ConsoleChannelDynamics.gateShut)
+        XCTAssertEqual(DiGiCoMeterProtocol.meterAddress(channel: 32, meter: .gainReduction), "/Input_Channels/32/Dynamics/GR_meter_1")
+        XCTAssertEqual(DiGiCoMeterProtocol.meterAddress(channel: 32, meter: .gate), "/Input_Channels/32/Dynamics/gate_meter")
+    }
+
+    func testSwitchMessagesAndQueries() throws {
+        let off = try XCTUnwrap(DiGiCoMeterProtocol.parseSwitch(switchMessage("/Input_Channels/32/Dynamics/comp_in", value: 0)))
+        XCTAssertEqual(off.channel, 32)
+        XCTAssertEqual(off.section, .compressor)
+        XCTAssertFalse(off.isIn)
+        let on = try XCTUnwrap(DiGiCoMeterProtocol.parseSwitch(switchMessage("/Input_Channels/7/Dynamics/gate_in", tag: "i", value: 1)))
+        XCTAssertEqual(on.channel, 7)
+        XCTAssertEqual(on.section, .gate)
+        XCTAssertTrue(on.isIn)
+        XCTAssertNil(DiGiCoMeterProtocol.parseSwitch(switchMessage("/Input_Channels/7/Dynamics/threshold", value: -30)))
+        XCTAssertNil(DiGiCoMeterProtocol.parseSwitch(switchMessage("/Input_Channels/7/Channel_Input/comp_in", value: 1)))
+        XCTAssertNil(DiGiCoMeterProtocol.parseSwitch(DiGiCoMeterOSC.paddedString("/Input_Channels/7/Dynamics/comp_in")))
+
+        XCTAssertEqual(DiGiCoMeterProtocol.encodeQuery("/Input_Channels/32/Dynamics/comp_in"),
+                       DiGiCoMeterOSC.paddedString("/Input_Channels/32/Dynamics/comp_in/?") + DiGiCoMeterOSC.paddedString(","))
+    }
+
+    func testStoreShowsACompressorOrGateOnlyWhileItIsIn() throws {
+        let console = "192.0.2.2"
+        let store = DiGiCoMeterStore(host: console, replyPort: 8010)
+        let subs = store.setChannels([31, 32], dynamics: true)
+        // Levels keep the first slots; compressors, then gates, follow.
+        XCTAssertEqual(subs.map(\.slot), Array(32...37))
+        XCTAssertEqual(subs.map(\.address), [
+            DiGiCoMeterProtocol.meterAddress(channel: 31), DiGiCoMeterProtocol.meterAddress(channel: 32),
+            DiGiCoMeterProtocol.meterAddress(channel: 31, meter: .gainReduction), DiGiCoMeterProtocol.meterAddress(channel: 32, meter: .gainReduction),
+            DiGiCoMeterProtocol.meterAddress(channel: 31, meter: .gate), DiGiCoMeterProtocol.meterAddress(channel: 32, meter: .gate),
+        ])
+        XCTAssertEqual(store.switchQueries(onlyUnknown: true).count, 4)
+
+        store.ingest(values([(33, 21), (35, 12), (37, 0x007E_007E)]), remoteHost: console, localPort: 8010)
+        // Switch states unknown: a frozen meter might be stale, so nothing shows yet.
+        XCTAssertEqual(try XCTUnwrap(store.frame).dynamics.last, ConsoleChannelDynamics.none)
+
+        store.ingest(switchMessage("/Input_Channels/32/Dynamics/comp_in", value: 1), remoteHost: console, localPort: 8010)
+        store.ingest(switchMessage("/Input_Channels/32/Dynamics/gate_in", value: 1), remoteHost: console, localPort: 8010)
+        store.ingest(switchMessage("/Input_Channels/31/Dynamics/comp_in", value: 0), remoteHost: console, localPort: 8010)
+        store.ingest(switchMessage("/Input_Channels/5/Dynamics/comp_in", value: 1), remoteHost: console, localPort: 8010)  // not shown
+        var frame = try XCTUnwrap(store.frame)
+        XCTAssertEqual(frame.levelsDB.last, -21)
+        XCTAssertEqual(frame.dynamics.count, 32)
+        XCTAssertEqual(frame.dynamics[31], ConsoleChannelDynamics(gainReductionDB: 12, gateAttenuationDB: ConsoleChannelDynamics.gateShut))
+        XCTAssertEqual(frame.dynamics[30], ConsoleChannelDynamics.none)
+        XCTAssertEqual(store.switchQueries(onlyUnknown: true), [DiGiCoMeterProtocol.switchAddress(channel: 31, section: .gate)])
+
+        // Switched out: its meter freezes on the console, so the frame drops it.
+        store.ingest(switchMessage("/Input_Channels/32/Dynamics/comp_in", value: 0), remoteHost: console, localPort: 8010)
+        frame = try XCTUnwrap(store.frame)
+        XCTAssertNil(frame.dynamics[31].gainReductionDB)
+        XCTAssertEqual(frame.dynamics[31].gateAttenuationDB, ConsoleChannelDynamics.gateShut)
+
+        // Through the relay, values come by address.
+        store.setReadsRawValues(false)
+        store.ingest(switchMessage("/Input_Channels/32/Dynamics/comp_in", value: 1), remoteHost: console, localPort: 8010)
+        store.ingestRelayValues([DiGiCoMeterProtocol.meterAddress(channel: 32, meter: .gainReduction): 7])
+        XCTAssertEqual(store.frame?.dynamics[31].gainReductionDB, 7)
+
+        // Several messages in one bundle, as the console sometimes sends them.
+        store.setReadsRawValues(true)
+        var bundle = DiGiCoMeterOSC.paddedString("#bundle") + Data(count: 8)
+        for element in [switchMessage("/Input_Channels/32/Dynamics/comp_in", value: 0), values([(37, 0)])] {
+            var size = UInt32(element.count).bigEndian
+            bundle.append(Data(bytes: &size, count: 4))
+            bundle.append(element)
+        }
+        store.ingest(bundle, remoteHost: console, localPort: 8010)
+        XCTAssertNil(store.frame?.dynamics[31].gainReductionDB)
+        XCTAssertEqual(store.frame?.dynamics[31].gateAttenuationDB, 0)
+
+        // Dynamics off: level slots only, no dynamics in the frame, nothing to ask.
+        XCTAssertEqual(store.setChannels([31, 32]).count, 2)
+        XCTAssertEqual(store.frame?.dynamics, [])
+        XCTAssertEqual(store.switchQueries(onlyUnknown: false), [])
     }
 }

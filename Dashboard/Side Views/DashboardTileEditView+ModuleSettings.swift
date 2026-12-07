@@ -2090,6 +2090,16 @@ extension DashboardTileEditView {
                     get: { currentModel.showPeakHold },
                     set: { v in var u = currentModel; u.showPeakHold = v; update(u) }
                 ))
+                if let selectedConsole, ConsoleMetersModuleModel.readsDynamics(from: selectedConsole) {
+                    Toggle("Compressor and gate", isOn: Binding(
+                        get: { currentModel.showDynamics },
+                        set: { v in var u = currentModel; u.showDynamics = v; update(u) }
+                    ))
+                    Text("Orange shows gain reduction, up to 18 dB. The gate light is green when open, yellow while closing and red when shut. Each one shows only while it's switched in.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
