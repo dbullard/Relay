@@ -617,6 +617,16 @@ nonisolated final class DiGiCoOSCHub: @unchecked Sendable {
         return local.sin_addr
     }
 
+    /// The IPv4 address this Mac uses to reach `host`, as text. On a Mac with both wired and
+    /// Wi-Fi on the same network this is the one the route picks, not just the first interface.
+    /// `nil` when `host` isn't an IPv4 literal or isn't reachable.
+    static func localIPv4String(toward host: String) -> String? {
+        guard let destination = ipv4Address(host: host, port: beaconPort),
+              let local = localAddress(toward: destination) else { return nil }
+        let text = string(for: local)
+        return text.isEmpty ? nil : text
+    }
+
     private func receive(_ fd: Int32, from: inout sockaddr_in) -> Data? {
         var fromLength = socklen_t(MemoryLayout<sockaddr_in>.size)
         let count = receiveBuffer.withUnsafeMutableBytes { buffer in

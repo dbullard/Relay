@@ -444,6 +444,12 @@ final class DiGiCoIPadRelayTests: XCTestCase {
         while bytes.count % 4 != 0 { bytes.append(0) }
         return Data(bytes)
     }
+
+    func testLocalAddressTowardHostUsesTheRoutedInterface() {
+        XCTAssertEqual(DiGiCoOSCHub.localIPv4String(toward: "127.0.0.1"), "127.0.0.1")
+        XCTAssertNil(DiGiCoOSCHub.localIPv4String(toward: "console.local"))
+        XCTAssertNil(DiGiCoOSCHub.localIPv4String(toward: ""))
+    }
 }
 
 private final class LockedBox<T>: @unchecked Sendable {

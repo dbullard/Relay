@@ -21,7 +21,18 @@ struct DiGiCoIPadShareCard: View {
 
     private var replyPort: UInt16 { DiGiCoConsoleSyncService.consoleReplyPort(for: device) }
     private var problem: String? { settings.problem(consoleReplyPort: replyPort) }
-    private var macIP: String { NetworkUtils.currentIPv4() ?? "this Mac's IP address" }
+    /// Wired and Wi-Fi can both be on the show network, so each side gets the address this Mac
+    /// actually uses to reach it.
+    private var macIPForIPad: String {
+        DiGiCoOSCHub.localIPv4String(toward: settings.ipadHost)
+            ?? NetworkUtils.currentIPv4()
+            ?? "this Mac's IP address"
+    }
+    private var macIPForConsole: String {
+        DiGiCoOSCHub.localIPv4String(toward: device.host)
+            ?? NetworkUtils.currentIPv4()
+            ?? "this Mac's IP address"
+    }
 
     var body: some View {
         GroupBox {
@@ -68,10 +79,11 @@ struct DiGiCoIPadShareCard: View {
                     } else {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("In the DiGiCo app on the iPad, connect to this Mac instead of the console:")
-                            Text("•  Console IP: \(macIP)")
+                            Text("•  Console IP: \(macIPForIPad)")
                             Text("•  Port the app sends to: \(String(settings.relayListenPort))")
                             Text("•  Port the app listens on: \(String(settings.ipadListenPort))")
-                            Text("Nothing changes on the console.")
+                            Text("On the console, the DiGiCo Pad entry points at this Mac (\(macIPForConsole)). It receives on port \(String(device.port)) and sends to port \(String(replyPort)), the Send Port and Receive Port above. Use that entry's ports here, which can differ from the console's other OSC entries.")
+                                .padding(.top, 4)
                         }
                         .font(.footnote)
                         .foregroundStyle(.secondary)
