@@ -10789,7 +10789,7 @@ private static func describeModuleForGroupingStatic(module: DashboardModuleModel
     case .liveTranscription:
         return ModuleDescription(key: key, title: "Word Trigger", memberTitle: tileName)
     case .rosterTeamAssignments, .rosterPicker, .text, .image, .document, .ndi, .webpage, .separator,
-         .dawTransport, .proPresenter, .button, .rta, .spectrograph, .unsupported:
+         .dawTransport, .proPresenter, .button, .rta, .spectrograph, .consoleMeters, .unsupported:
         // The catalog gives these no node, so the guard above has already returned.
         return ModuleDescription(key: "", title: "", memberTitle: "")
     }

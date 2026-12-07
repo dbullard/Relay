@@ -1241,6 +1241,8 @@ enum DashboardModuleRegistry {
             return RTAModulePlugin.self
         case .spectrograph:
             return SpectrogramModulePlugin.self
+        case .consoleMeters:
+            return ConsoleMetersModulePlugin.self
         case .unsupported:
             return nil
         }
@@ -1548,6 +1550,7 @@ enum DashboardModuleKind: Codable, Equatable {
     case button(ButtonModuleModel)
     case rta(RTAModuleModel)
     case spectrograph(SpectrogramModuleModel)
+    case consoleMeters(ConsoleMetersModuleModel)
     /// A module this build can't read: a kind from a newer Relay, or settings that no
     /// longer decode. It shows as a placeholder and is saved back unchanged.
     case unsupported(UnsupportedModulePayload)
@@ -1751,6 +1754,7 @@ extension DashboardModuleKind {
         case button
         case rta
         case spectrograph
+        case consoleMeters
     }
 
     private enum KindType: String, Codable {
@@ -1780,6 +1784,7 @@ extension DashboardModuleKind {
         case button
         case rta
         case spectrograph
+        case consoleMeters
     }
 
     init(from decoder: Decoder) throws {
@@ -1852,6 +1857,9 @@ extension DashboardModuleKind {
         case .spectrograph:
             let model = try container.decode(SpectrogramModuleModel.self, forKey: .spectrograph)
             self = .spectrograph(model)
+        case .consoleMeters:
+            let model = try container.decode(ConsoleMetersModuleModel.self, forKey: .consoleMeters)
+            self = .consoleMeters(model)
         }
     }
 
@@ -1930,6 +1938,9 @@ extension DashboardModuleKind {
         case .spectrograph(let model):
             try container.encode(KindType.spectrograph, forKey: .type)
             try container.encode(model, forKey: .spectrograph)
+        case .consoleMeters(let model):
+            try container.encode(KindType.consoleMeters, forKey: .type)
+            try container.encode(model, forKey: .consoleMeters)
         }
     }
 }

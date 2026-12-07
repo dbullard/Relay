@@ -168,6 +168,7 @@ struct DashboardTileContainer: View {
         case .button: return "button"
         case .rta: return "rta"
         case .spectrograph: return "spectrograph"
+        case .consoleMeters: return "consoleMeters"
         case .unsupported: return "unsupported"
         }
     }
@@ -2138,7 +2139,7 @@ struct DashboardTileContainer: View {
             // Drawn by the unavailable-module placeholder above; never reached.
             EmptyView()
 
-        case .rta, .spectrograph:
+        case .rta, .spectrograph, .consoleMeters:
             if let plugin = DashboardModuleRegistry.plugin(for: module.kind) {
                 let moduleBinding = DashboardTileModuleBinding.binding(for: module, tile: tileBinding)
                 plugin.tileView(

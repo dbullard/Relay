@@ -82,6 +82,8 @@ struct DashboardTileEditView: View {
             return 120
         case .spectrograph:
             return 120
+        case .consoleMeters:
+            return 140
         case .unsupported:
             return 72
         }
@@ -2030,6 +2032,7 @@ extension DashboardTileEditView {
         case .liveTranscription: AnyView(moduleSettings_liveTranscription(module: module))
         case .rta: AnyView(moduleSettings_rta(module: module))
         case .spectrograph: AnyView(moduleSettings_spectrograph(module: module))
+        case .consoleMeters: AnyView(moduleSettings_consoleMeters(module: module))
         case .unsupported:
             AnyView(UnavailableModuleView(
                 title: moduleLabel(for: module),
@@ -2305,6 +2308,8 @@ extension DashboardTileEditView {
             onAddModule(.rta(RTAModuleModel()))
         case "spectrograph":
             onAddModule(.spectrograph(SpectrogramModuleModel()))
+        case "consoleMeters":
+            onAddModule(.consoleMeters(ConsoleMetersModuleModel()))
         case "transcription":
 #if os(iOS)
             let transcriptionBlocked = tabHasLiveTranscription()
@@ -2429,6 +2434,7 @@ extension DashboardTileEditView {
         case .button: return "button"
         case .rta: return "rta"
         case .spectrograph: return "spectrograph"
+        case .consoleMeters: return "consoleMeters"
         case .unsupported: return "unsupported"
         }
     }
@@ -2617,6 +2623,8 @@ extension DashboardTileEditView {
             return "RTA"
         case .spectrograph:
             return "Spectrograph"
+        case .consoleMeters:
+            return "Console Meters"
         case .unsupported:
             return "Unsupported module"
         }

@@ -2002,4 +2002,71 @@ extension DashboardTileEditView {
         }
         .buttonStyle(.plain)
     }
+
+    // MARK: - Console Meters Module Settings
+
+    @ViewBuilder func moduleSettings_consoleMeters(module: DashboardModuleModel) -> some View {
+        let moduleID = module.id
+        let currentModel: ConsoleMetersModuleModel = {
+            if let latest = editableModules.first(where: { $0.id == moduleID }),
+               case .consoleMeters(let m) = latest.kind { return m }
+            if case .consoleMeters(let m) = module.kind { return m }
+            return ConsoleMetersModuleModel()
+        }()
+        let update: (ConsoleMetersModuleModel) -> Void = { updated in
+            var clamped = updated
+            clamped.clamp()
+            commitModuleEdit(moduleID, settingsName: "Console Meters") { $0.kind = .consoleMeters(clamped) }
+            persistChanges()
+        }
+        let consoles = ExternalDevicesStore.shared.devices.filter(ConsoleMetersModuleModel.isSupportedConsole)
+
+        VStack(alignment: .leading, spacing: 12) {
+            settingsSection("Console") {
+                if consoles.isEmpty {
+                    Text("Add an X32 or M32 in Settings > Devices first. Other consoles don't send meters Relay can read yet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Console", selection: Binding<UUID?>(
+                        get: { currentModel.resolvedDeviceID(in: ExternalDevicesStore.shared.devices) },
+                        set: { v in var u = currentModel; u.deviceID = v; update(u) }
+                    )) {
+                        Text("None").tag(UUID?.none)
+                        ForEach(consoles) { device in
+                            Text(device.host.isEmpty ? device.name : "\(device.name) (\(device.host))").tag(UUID?.some(device.id))
+                        }
+                    }
+                    Text("Relay asks the console for meters only while this module is on screen. Nothing on the console changes.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            settingsSection("Channels") {
+                Stepper(
+                    "First channel: \(currentModel.firstChannel)",
+                    value: Binding(
+                        get: { currentModel.firstChannel },
+                        set: { v in var u = currentModel; u.firstChannel = v; update(u) }
+                    ),
+                    in: 1...ConsoleMetersModuleModel.maxChannel
+                )
+                Stepper(
+                    "Number of channels: \(currentModel.channelCount)",
+                    value: Binding(
+                        get: { currentModel.channelCount },
+                        set: { v in var u = currentModel; u.channelCount = v; update(u) }
+                    ),
+                    in: 1...(ConsoleMetersModuleModel.maxChannel - currentModel.firstChannel + 1)
+                )
+                Toggle("Show channel names", isOn: Binding(
+                    get: { currentModel.showChannelNames },
+                    set: { v in var u = currentModel; u.showChannelNames = v; update(u) }
+                ))
+                Text("Names come from the console's last channel-name sync.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
 }

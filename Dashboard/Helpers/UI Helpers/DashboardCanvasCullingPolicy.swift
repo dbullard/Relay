@@ -42,6 +42,7 @@ enum DashboardCanvasCullingPolicy {
              .liveTranscription,    // microphone/audio-source tap + recognizer session
              .rta,                  // audio analysis tap
              .spectrograph,         // audio analysis tap
+             .consoleMeters,        // console meter subscription (UDP)
              .dawTransport,         // MIDI/OSC transport link
              .timecode,             // live timecode reader (LTC/MTC/etc.)
              .proPresenter,         // live ProPresenter connection
