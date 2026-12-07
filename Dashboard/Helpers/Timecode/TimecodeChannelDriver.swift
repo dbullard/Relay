@@ -15,6 +15,8 @@ final class TimecodeChannelDriver {
         case link
         /// An LTC audio input on this device.
         case ltc
+        /// MIDI timecode from one MIDI input, or any (Automatic).
+        case midi
     }
 
     let kind: Kind
@@ -89,8 +91,13 @@ final class TimecodeChannelDriver {
         lastStatus = reading?.status
         let placeholder = "--:--:--:--"
         guard let reading else {
-            let reason = unavailableReason?()
-                ?? (kind == .link ? "Waiting for \(sourceName)" : "\(sourceName) unavailable")
+            let reason = unavailableReason?() ?? {
+                switch kind {
+                case .link: return "Waiting for \(sourceName)"
+                case .ltc: return "\(sourceName) unavailable"
+                case .midi: return "No timecode on \(sourceName)"
+                }
+            }()
             channel.applyLink(text: channel.timecodeString, isLocked: false, rateLabel: nil, note: nil,
                               unlockedReason: reason, lastFrameAt: nil)
             return
@@ -110,11 +117,16 @@ final class TimecodeChannelDriver {
             channel.applyLink(text: text, isLocked: true, rateLabel: rateLabel, note: "Stopped",
                               unlockedReason: nil, lastFrameAt: Date())
         case .waiting:
-            let reason = kind == .link ? "Connecting to \(sourceName)" : "Starting \(sourceName)"
+            let reason = kind == .link ? "Connecting to \(sourceName)" : kind == .ltc ? "Starting \(sourceName)" : "Waiting for \(sourceName)"
             channel.applyLink(text: text, isLocked: false, rateLabel: nil, note: nil,
                               unlockedReason: reason, lastFrameAt: nil)
         case .noSignal:
-            let reason = kind == .link ? "No timecode at \(sourceName)" : "No LTC on \(sourceName)"
+            let reason: String
+            switch kind {
+            case .link: reason = "No timecode at \(sourceName)"
+            case .ltc: reason = "No LTC on \(sourceName)"
+            case .midi: reason = "No timecode on \(sourceName)"
+            }
             channel.applyLink(text: text, isLocked: false, rateLabel: nil, note: nil,
                               unlockedReason: reason, lastFrameAt: nil)
         case .lost:

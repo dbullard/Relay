@@ -264,7 +264,7 @@ final class MTCAnchorTrackerTests: XCTestCase {
     }
 
     func test_routerFeedsOnlyTheSharedSource() {
-        let router = TimecodeSourceRouter { _, _ in }
+        let router = TimecodeSourceRouter()
         router.setShare(.midi(7), onEvent: nil)
         for qf in sequence(frame: 100, rate: .fps30, rateBits: 3, start: 1e12) {
             router.handle(bytes: qf.bytes, sourceID: 8, hostTimeNs: qf.timeNs)
