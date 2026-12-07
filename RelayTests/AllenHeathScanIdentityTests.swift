@@ -11,14 +11,21 @@ final class AllenHeathScanIdentityTests: XCTestCase {
     private func classify(_ bytes: [UInt8],
                           controlPort: Bool = true,
                           graceElapsed: Bool = false,
-                          sqProbeSent: Bool = false) -> AllenHeathScanIdentity.Console? {
+                          sqProbeSent: Bool = false,
+                          input48WaitElapsed: Bool = false) -> AllenHeathScanIdentity.Console? {
         AllenHeathScanIdentity.classify(
             Data(bytes),
             isControlPort: controlPort,
             avantisGraceElapsed: graceElapsed,
-            sqProbeSent: sqProbeSent
+            sqProbeSent: sqProbeSent,
+            input48WaitElapsed: input48WaitElapsed
         )
     }
+
+    /// What the console sends back for a get of Input 1's mute (00/00): unmuted, on channel 1.
+    private let input1MuteReply: [UInt8] = [0xB0, 0x63, 0x00, 0xB0, 0x62, 0x00, 0xB0, 0x06, 0x00, 0xB0, 0x26, 0x00]
+    /// An SQ's answer to the Input 48 mute get (00/2F).
+    private let input48MuteReply: [UInt8] = [0xB0, 0x63, 0x00, 0xB0, 0x62, 0x2F, 0xB0, 0x06, 0x00, 0xB0, 0x26, 0x00]
 
     // MARK: - Probes
 
@@ -40,6 +47,11 @@ final class AllenHeathScanIdentityTests: XCTestCase {
             // 60 7F is "get"; 60 00 would toggle Input 1's mute.
             XCTAssertEqual(chunk, [status, 0x63, 0x00, status, 0x62, 0x00, status, 0x60, 0x7F])
         }
+    }
+
+    func testInput48ProbeIsAGetOnTheChannelThatAnswered() {
+        XCTAssertEqual([UInt8](AllenHeathScanIdentity.input48Probe(channel: 3)),
+                       [0xB3, 0x63, 0x00, 0xB3, 0x62, 0x2F, 0xB3, 0x60, 0x7F])
     }
 
     // MARK: - dLive and Avantis
@@ -86,14 +98,38 @@ final class AllenHeathScanIdentityTests: XCTestCase {
 
     // MARK: - SQ
 
-    func testSQReplyToTheGet() {
-        let reply: [UInt8] = [0xB0, 0x63, 0x00, 0xB0, 0x62, 0x00, 0xB0, 0x06, 0x00, 0xB0, 0x26, 0x01]
-        XCTAssertEqual(classify(reply, sqProbeSent: true), .sq)
+    func testAnInput48AnswerMakesItAnSQ() {
+        XCTAssertEqual(classify(input1MuteReply + input48MuteReply, sqProbeSent: true), .sq)
     }
 
     func testSQReplyWithRunningStatusOnAnotherChannel() {
-        let reply: [UInt8] = [0xB3, 0x63, 0x00, 0x62, 0x00, 0x06, 0x00, 0x26, 0x00]
+        let reply: [UInt8] = [0xB3, 0x63, 0x00, 0x62, 0x00, 0x06, 0x00, 0x26, 0x00,
+                              0x63, 0x00, 0x62, 0x2F, 0x06, 0x01, 0x26, 0x00]
         XCTAssertEqual(classify(reply, sqProbeSent: true), .sq)
+    }
+
+    func testAnInput1AnswerAloneWaitsForTheInput48Answer() {
+        XCTAssertNil(classify(input1MuteReply, sqProbeSent: true))
+    }
+
+    // MARK: - Qu-5/6/7
+
+    func testNoInput48AnswerMakesItAQu567() {
+        // The bytes a Qu-5D sent back for the get of Input 1's mute.
+        XCTAssertEqual(classify(input1MuteReply, sqProbeSent: true, input48WaitElapsed: true), .qu)
+    }
+
+    func testALateInput48AnswerStillMakesItAnSQ() {
+        XCTAssertEqual(classify(input1MuteReply + input48MuteReply, sqProbeSent: true, input48WaitElapsed: true), .sq)
+    }
+
+    func testAnInput48AnswerWithoutTheInput1AnswerIsNothing() {
+        XCTAssertNil(classify(input48MuteReply, sqProbeSent: true, input48WaitElapsed: true))
+    }
+
+    func testQu567KeepsTheChannelItAnsweredOn() {
+        let reply: [UInt8] = [0xB4, 0x63, 0x00, 0xB4, 0x62, 0x00, 0xB4, 0x06, 0x00, 0xB4, 0x26, 0x00]
+        XCTAssertEqual(AllenHeathScanIdentity.baseMidiChannel(in: Data(reply), console: .qu), 0x04)
     }
 
     func testNRPNBeforeTheGetWentOutDoesNotCount() {
@@ -114,7 +150,7 @@ final class AllenHeathScanIdentityTests: XCTestCase {
     }
 
     func testSQIsOnlyReadOnTheControlPort() {
-        let reply: [UInt8] = [0xB0, 0x63, 0x00, 0xB0, 0x62, 0x00, 0xB0, 0x06, 0x00]
-        XCTAssertNil(classify(reply, controlPort: false, sqProbeSent: true))
+        XCTAssertNil(classify(input1MuteReply + input48MuteReply, controlPort: false, sqProbeSent: true))
+        XCTAssertNil(classify(input1MuteReply, controlPort: false, sqProbeSent: true, input48WaitElapsed: true))
     }
 }
