@@ -16,15 +16,22 @@ struct TimecodeModuleView: View {
     @Environment(\.tileCornerRadius) private var tileCornerRadius
 
     var body: some View {
-        // The readout observes the stream for this module's chosen MIDI source; changing
-        // the source in settings swaps the stream.
+        // The readout observes the stream for this module's chosen source (a MIDI input or
+        // another Relay device); changing the source in settings swaps the stream.
         TimecodeReadout(
-            channel: TimecodeService.shared.channel(forStoredSourceID: config.timecodeMIDISourceID),
+            channel: channel,
             showHeader: config.showHeader,
             tileTextFormatting: tileTextFormatting,
             tileCornerRadius: tileCornerRadius
         )
-        .id(config.timecodeMIDISourceID)
+        .id(config.linkSourceDeviceID.map { "link:\($0)" } ?? "midi:\(config.timecodeMIDISourceID)")
+    }
+
+    private var channel: TimecodeChannel {
+        if let deviceID = config.linkSourceDeviceID {
+            return LinkTimecodeHub.shared.channel(forDeviceID: deviceID, name: config.linkSourceName)
+        }
+        return TimecodeService.shared.channel(forStoredSourceID: config.timecodeMIDISourceID)
     }
 }
 
@@ -135,9 +142,12 @@ private struct TimecodeReadout: View {
                     .foregroundStyle(resolvedPrimaryColor)
             }
 
-            // Show detected frame rate when we know it and have lock.
-            if isTimecodeLocked && frameRateLabel != "Unknown" {
-                Text("\(frameRateLabel) fps")
+            // Show detected frame rate when we know it and have lock, plus a link source's
+            // state ("Freewheel", "Stopped").
+            if isTimecodeLocked && (frameRateLabel != "Unknown" || channel.statusNote != nil) {
+                Text([frameRateLabel != "Unknown" ? "\(frameRateLabel) fps" : nil, channel.statusNote]
+                        .compactMap { $0 }
+                        .joined(separator: " · "))
                     .font(captionFont)
                     .foregroundStyle(resolvedSecondaryColor)
             }
@@ -151,10 +161,13 @@ private struct TimecodeReadout: View {
             isConnected: isTimecodeLocked,
             lastUpdate: isTimecodeLocked ? nil : lastFrameAt,
             staleAfter: nil,
-            reason: isTimecodeLocked ? nil : "No timecode lock",
+            reason: isTimecodeLocked ? nil : channel.unlockedReason,
             badgeFont: captionFont
         )
         .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
+        // A Relay-link channel only redraws while a tile shows it.
+        .onAppear { channel.displayAppeared() }
+        .onDisappear { channel.displayDisappeared() }
     }
 }
 
@@ -163,6 +176,7 @@ private struct TimecodeSettingsView: View {
     let onPersist: () -> Void
 
     @ObservedObject private var service = TimecodeService.shared
+    @ObservedObject private var hub = LinkTimecodeHub.shared
 
     /// The stored source when it isn't plugged in right now, so the picker still names it.
     private var missingStoredSourceID: Int? {
@@ -171,26 +185,68 @@ private struct TimecodeSettingsView: View {
         return service.sources.contains { Int($0.id) == stored } ? nil : stored
     }
 
+    /// The followed Relay device when it isn't sharing right now.
+    private var missingLinkSourceID: String? {
+        guard let id = config.linkSourceDeviceID else { return nil }
+        return hub.availableSources.contains { $0.deviceID == id } ? nil : id
+    }
+
+    /// Picker tags: "midi:<id>" (-1 = Automatic) or "link:<deviceID>".
+    private var selection: Binding<String> {
+        Binding(
+            get: {
+                if let id = config.linkSourceDeviceID { return "link:\(id)" }
+                return "midi:\(config.timecodeMIDISourceID)"
+            },
+            set: { tag in
+                if tag.hasPrefix("link:") {
+                    let id = String(tag.dropFirst("link:".count))
+                    config.linkSourceDeviceID = id
+                    config.linkSourceName = hub.availableSources.first { $0.deviceID == id }?.name
+                        ?? config.linkSourceName
+                } else if let midi = Int(tag.dropFirst("midi:".count)) {
+                    config.linkSourceDeviceID = nil
+                    config.linkSourceName = nil
+                    config.timecodeMIDISourceID = midi
+                }
+                onPersist()
+            }
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Timecode")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            Picker("MIDI input", selection: Binding(
-                get: { config.timecodeMIDISourceID },
-                set: { newValue in
-                    config.timecodeMIDISourceID = newValue
-                    onPersist()
+            Picker("Source", selection: selection) {
+                Section("MIDI") {
+                    Text("Automatic (all sources)").tag("midi:-1")
+                    ForEach(service.sources) { src in
+                        Text(src.name).tag("midi:\(src.id)")
+                    }
+                    if let missing = missingStoredSourceID {
+                        Text("Saved source (not connected)").tag("midi:\(missing)")
+                    }
                 }
-            )) {
-                Text("Automatic (all sources)").tag(-1)
-                ForEach(service.sources) { src in
-                    Text(src.name).tag(Int(src.id))
+                if !hub.availableSources.isEmpty || missingLinkSourceID != nil {
+                    Section("Relay link") {
+                        ForEach(hub.availableSources) { source in
+                            Text(source.name).tag("link:\(source.deviceID)")
+                        }
+                        if let missing = missingLinkSourceID {
+                            Text("\(config.linkSourceName ?? "Saved device") (not sharing)").tag("link:\(missing)")
+                        }
+                    }
                 }
-                if let missing = missingStoredSourceID {
-                    Text("Saved source (not connected)").tag(missing)
-                }
+            }
+
+            if hub.availableSources.isEmpty && config.linkSourceDeviceID == nil {
+                Text("To follow another Relay device's timecode, turn on Share timecode in its Sync & Mirror settings.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Button("Refresh MIDI devices") {

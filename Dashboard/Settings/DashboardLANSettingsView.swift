@@ -219,6 +219,8 @@ struct DashboardLANSettingsView: View {
                     .padding(.top, 2)
                 }
 
+                LinkTimecodeShareSettings(relaySharingEnabled: sharingEnabled)
+
                 GroupBox("Devices") {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle(isOn: $sharingEnabled) {
@@ -538,5 +540,61 @@ enum BrowserPortValidation {
         guard trimmed.allSatisfy({ $0.isASCII && $0.isNumber }) else { return .failure(.notANumber) }
         guard let port = Int(trimmed), range.contains(port) else { return .failure(.outOfRange) }
         return .success(port)
+    }
+}
+
+/// Which timecode input this device shares with paired devices over the Relay link.
+private struct LinkTimecodeShareSettings: View {
+    let relaySharingEnabled: Bool
+
+    @ObservedObject private var hub = LinkTimecodeHub.shared
+    @ObservedObject private var timecode = TimecodeService.shared
+
+    private var selection: Binding<String> {
+        Binding(
+            get: { hub.shareSelection.storedValue },
+            set: { hub.setShareSelection(TimecodeShareSelection(storedValue: $0)) }
+        )
+    }
+
+    /// A shared MIDI source that isn't plugged in right now, so the picker still names it.
+    private var missingSharedSourceID: Int32? {
+        guard case .midi(let id) = hub.shareSelection else { return nil }
+        return timecode.sources.contains { $0.id == id } ? nil : id
+    }
+
+    var body: some View {
+        GroupBox("Timecode") {
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Share timecode", selection: selection) {
+                    Text("Off").tag("off")
+                    Text("Automatic (all MIDI sources)").tag("auto")
+                    ForEach(timecode.sources) { source in
+                        Text(source.name).tag(TimecodeShareSelection.midi(source.id).storedValue)
+                    }
+                    if let missing = missingSharedSourceID {
+                        Text("Saved source (not connected)").tag(TimecodeShareSelection.midi(missing).storedValue)
+                    }
+                }
+                Text(caption)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var caption: String {
+        if hub.shareSelection == .off {
+            return "Paired devices can follow this device's MIDI timecode in a Timecode tile, without a Network MIDI session."
+        }
+        if !relaySharingEnabled {
+            return "Turn on Enable LAN sharing below so paired devices can see this device's timecode."
+        }
+        if !hub.isSharing {
+            return "Starting timecode sharing…"
+        }
+        return "Sharing with paired devices. In their Timecode tile, choose this device under Relay link."
     }
 }
