@@ -244,6 +244,11 @@ final class TimecodeService: ObservableObject {
         for index in 0..<MIDIGetNumberOfSources() {
             let endpoint = MIDIGetSource(index)
             guard endpoint != 0 else { continue }
+            // Relay's own MTC out port: reading it back could loop timecode between devices.
+            var isOwnOutput: Int32 = 0
+            if MIDIObjectGetIntegerProperty(endpoint, relayTimecodeOutputProperty, &isOwnOutput) == noErr, isOwnOutput != 0 {
+                continue
+            }
             var uniqueID: Int32 = 0
             MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID)
             var nameRef: Unmanaged<CFString>?

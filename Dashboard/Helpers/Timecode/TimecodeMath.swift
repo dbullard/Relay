@@ -53,6 +53,17 @@ nonisolated enum TimecodeRate: UInt8, Codable, CaseIterable, Sendable {
 
     /// The rate an MTC quarter frame or full frame names. MTC can't tell 23.976 from 24 or
     /// 29.97 NDF from 30; `MTCAnchorTracker` measures the real speed to settle those.
+    /// MTC's two rate bits. MTC has no 23.976 or 29.97 non-drop: those send as 24 and 30
+    /// and the receiver measures the speed.
+    var mtcRateBits: Int {
+        switch self {
+        case .fps24, .fps23976: return 0
+        case .fps25: return 1
+        case .fps2997DF: return 2
+        case .fps30, .fps2997NDF: return 3
+        }
+    }
+
     static func fromMTCRateBits(_ bits: Int) -> TimecodeRate {
         switch bits & 0x3 {
         case 0: return .fps24
@@ -154,5 +165,12 @@ nonisolated enum TimecodeHostClock {
         guard info.denom != 0 else { return ticks }
         if info.numer == info.denom { return ticks }
         return UInt64((Double(ticks) * Double(info.numer) / Double(info.denom)).rounded())
+    }
+
+    /// The other way, for scheduling CoreMIDI sends.
+    static func machTicks(fromNanoseconds ns: UInt64) -> UInt64 {
+        let info = timebase
+        guard info.numer != 0, info.numer != info.denom else { return ns }
+        return UInt64((Double(ns) * Double(info.denom) / Double(info.numer)).rounded())
     }
 }

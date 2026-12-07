@@ -64,6 +64,9 @@ nonisolated struct LinkTimecodeFollowerClock: Sendable {
         var frame: Int?
         var rate: TimecodeRate?
         var status: Status
+        /// The exact position (frames, with the fraction) behind `frame`, for outputs that
+        /// need sub-frame timing (MTC out).
+        var position: Double? = nil
     }
 
     /// No packet for this long while running → freewheel.
@@ -110,9 +113,11 @@ nonisolated struct LinkTimecodeFollowerClock: Sendable {
         switch anchor.state {
         case .running:
             let status: Status = age >= Self.freewheelAfterNs ? .freewheel : .locked
-            return Reading(frame: frame(at: now), rate: anchor.rate, status: status)
+            let position = displayedFrames(atLocalNs: now)
+            return Reading(frame: position.map { Int($0.rounded(.down)) }, rate: anchor.rate, status: status, position: position)
         case .stopped:
-            return Reading(frame: frame(at: now), rate: anchor.rate, status: .stopped)
+            let position = displayedFrames(atLocalNs: now)
+            return Reading(frame: position.map { Int($0.rounded(.down)) }, rate: anchor.rate, status: .stopped, position: position)
         case .noSignal:
             return Reading(frame: nil, rate: anchor.rate, status: .noSignal)
         }

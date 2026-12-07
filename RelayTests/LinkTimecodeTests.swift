@@ -165,7 +165,7 @@ final class LinkTimecodeClockTests: XCTestCase {
 
         let t1 = t0 + 30_000_000_000
         clock.receive(anchor: TimecodeAnchor(state: .stopped, rate: .fps25, frameCount: 400, hostTimeNs: source(t1)), atLocalNs: t1)
-        XCTAssertEqual(clock.reading(atLocalNs: t1 + 1_000_000_000), .init(frame: 400, rate: .fps25, status: .stopped))
+        XCTAssertEqual(clock.reading(atLocalNs: t1 + 1_000_000_000), .init(frame: 400, rate: .fps25, status: .stopped, position: 400))
 
         clock.receiveBye(atLocalNs: t1 + 2_000_000_000)
         XCTAssertEqual(clock.reading(atLocalNs: t1 + 3_000_000_000).status, .ended)

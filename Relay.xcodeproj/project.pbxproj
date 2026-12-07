@@ -293,6 +293,8 @@
 				Helpers/Timecode/LinkTimecodeProtocol.swift,
 				Helpers/Timecode/LinkTimecodeSource.swift,
 				Helpers/Timecode/MTCAnchorTracker.swift,
+				Helpers/Timecode/MTCGenerator.swift,
+				Helpers/Timecode/MTCOutputService.swift,
 				Helpers/Timecode/TimecodeChannelDriver.swift,
 				Helpers/Timecode/TimecodeMath.swift,
 				Helpers/Timecode/TimecodeRunTracker.swift,

@@ -1405,6 +1405,10 @@ public func start() {
     isStarted = true
     LinkTimecodeHub.shared.link = self
     publishTimecodeSources()
+    #if os(macOS)
+    // A saved MTC out setting starts sending once the link can reach its source.
+    _ = MTCOutputService.shared
+    #endif
     // Load cached settings once at startup (prevents CFPreferences churn).
     refreshSettingsCache(force: true)
 

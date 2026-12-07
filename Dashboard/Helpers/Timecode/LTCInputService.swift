@@ -103,10 +103,12 @@ nonisolated final class LTCCapture: @unchecked Sendable {
         }
         switch anchor.state {
         case .running:
-            let frame = Int(anchor.frames(atHostTimeNs: nowNs).rounded(.down))
-            return LinkTimecodeFollowerClock.Reading(frame: frame, rate: anchor.rate, status: .locked)
+            let position = anchor.frames(atHostTimeNs: nowNs)
+            return LinkTimecodeFollowerClock.Reading(frame: Int(position.rounded(.down)), rate: anchor.rate,
+                                                     status: .locked, position: position)
         case .stopped:
-            return LinkTimecodeFollowerClock.Reading(frame: Int(anchor.frameCount.rounded(.down)), rate: anchor.rate, status: .stopped)
+            return LinkTimecodeFollowerClock.Reading(frame: Int(anchor.frameCount.rounded(.down)), rate: anchor.rate,
+                                                     status: .stopped, position: anchor.frameCount)
         case .noSignal:
             return LinkTimecodeFollowerClock.Reading(frame: nil, rate: nil, status: .noSignal)
         }

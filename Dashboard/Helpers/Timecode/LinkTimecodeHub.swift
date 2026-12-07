@@ -287,6 +287,14 @@ final class LinkTimecodeHub: ObservableObject {
         return follow.channel
     }
 
+    /// A thread-safe reading of a sharing device, for MTC out. Subscribes like a tile does and
+    /// keeps following whether or not a tile is on screen.
+    func outputReader(forDeviceID deviceID: String, name: String?) -> @Sendable (UInt64) -> LinkTimecodeFollowerClock.Reading? {
+        _ = channel(forDeviceID: deviceID, name: name)
+        guard let box = followChannels[deviceID]?.followerBox else { return { _ in nil } }
+        return { now in box.follower?.reading(atLocalNs: now) }
+    }
+
     fileprivate func subscribe(to deviceID: String) async -> LinkTimecodeSubscription? {
         guard availableSources.contains(where: { $0.deviceID == deviceID }), let link else { return nil }
         return await link.subscribeToTimecode(deviceID: deviceID)
@@ -305,9 +313,14 @@ private final class LinkTimecodeFollowChannel {
     }
     var channel: TimecodeChannel { driver.channel }
 
+    /// The current follower, readable from any thread (MTC out).
+    let followerBox = LinkTimecodeFollowerBox()
+
     private let driver: TimecodeChannelDriver
     private weak var hub: LinkTimecodeHub?
-    private var follower: LinkTimecodeFollower?
+    private var follower: LinkTimecodeFollower? {
+        didSet { followerBox.follower = follower }
+    }
     private var followerStartedAt: Date?
     private var retryTask: Task<Void, Never>?
 
@@ -359,6 +372,24 @@ private final class LinkTimecodeFollowChannel {
         followerStartedAt = Date()
         follower.start()
         driver.refresh()
+    }
+}
+
+nonisolated final class LinkTimecodeFollowerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: LinkTimecodeFollower?
+
+    var follower: LinkTimecodeFollower? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return current
+        }
+        set {
+            lock.lock()
+            current = newValue
+            lock.unlock()
+        }
     }
 }
 
