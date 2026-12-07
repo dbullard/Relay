@@ -3,31 +3,64 @@ import SwiftUI
 
 // MARK: - Model
 
-/// Settings for a "Console Meters" module: which console, which input channels, and whether
-/// to show channel names.
+/// Settings for a "Console Meters" module: which console, which input channels, and how to
+/// draw them.
 struct ConsoleMetersModuleModel: Codable, Equatable {
+    /// How the tile draws its meters.
+    enum Style: String, Codable, CaseIterable {
+        /// Bridge for wide tiles, rows for tall ones.
+        case automatic
+        /// Vertical meters side by side, like the console.
+        case bridge
+        /// One horizontal meter per row, with the full name.
+        case rows
+
+        var title: String {
+            switch self {
+            case .automatic: return "Automatic"
+            case .bridge: return "Bridge"
+            case .rows: return "Rows"
+            }
+        }
+    }
+
     var deviceID: UUID?
+    /// The range shown when `pickedChannels` is nil.
     var firstChannel: Int
     var channelCount: Int
+    /// Channels picked one by one, ascending. Nil means the range. A pick that turns out to
+    /// be a plain range is stored as the range.
+    var pickedChannels: [Int]?
     var showChannelNames: Bool
+    var style: Style
+    /// dB number at the end of each row (rows only).
+    var showDBValues: Bool
+    var showPeakHold: Bool
 
-    /// Most meters one bridge shows.
+    /// Most meters one tile shows.
     static let maxChannelCount = 32
     /// Highest channel any supported console has (DiGiCo); X32/M32 stop at 32.
     static let maxChannel = digicoMaxChannel
     /// Highest DiGiCo input channel Relay asks for meters on.
     nonisolated static let digicoMaxChannel = 256
 
-    init(deviceID: UUID? = nil, firstChannel: Int = 1, channelCount: Int = 16, showChannelNames: Bool = true) {
+    init(
+        deviceID: UUID? = nil, firstChannel: Int = 1, channelCount: Int = 16, pickedChannels: [Int]? = nil,
+        showChannelNames: Bool = true, style: Style = .automatic, showDBValues: Bool = true, showPeakHold: Bool = true
+    ) {
         self.deviceID = deviceID
         self.firstChannel = firstChannel
         self.channelCount = channelCount
+        self.pickedChannels = pickedChannels
         self.showChannelNames = showChannelNames
+        self.style = style
+        self.showDBValues = showDBValues
+        self.showPeakHold = showPeakHold
         clamp()
     }
 
     private enum CodingKeys: String, CodingKey {
-        case deviceID, firstChannel, channelCount, showChannelNames
+        case deviceID, firstChannel, channelCount, pickedChannels, showChannelNames, style, showDBValues, showPeakHold
     }
 
     init(from decoder: Decoder) throws {
@@ -35,25 +68,76 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         deviceID = try c.decodeIfPresent(UUID.self, forKey: .deviceID)
         firstChannel = try c.decodeIfPresent(Int.self, forKey: .firstChannel) ?? 1
         channelCount = try c.decodeIfPresent(Int.self, forKey: .channelCount) ?? 16
+        pickedChannels = try c.decodeIfPresent([Int].self, forKey: .pickedChannels)
         showChannelNames = try c.decodeIfPresent(Bool.self, forKey: .showChannelNames) ?? true
+        style = (try? c.decodeIfPresent(Style.self, forKey: .style)) ?? .automatic
+        showDBValues = try c.decodeIfPresent(Bool.self, forKey: .showDBValues) ?? true
+        showPeakHold = try c.decodeIfPresent(Bool.self, forKey: .showPeakHold) ?? true
         clamp()
     }
 
-    /// Channel numbers shown, 1-based.
-    var channels: ClosedRange<Int> { firstChannel...(firstChannel + channelCount - 1) }
+    /// Channel numbers shown, 1-based and ascending.
+    var channels: [Int] { pickedChannels ?? Array(firstChannel...(firstChannel + channelCount - 1)) }
 
-    /// Keep the range inside 1...`maxChannel` and at most `maxChannelCount` wide.
+    /// Keep the channels inside 1...`maxChannel` and at most `maxChannelCount` of them.
     mutating func clamp(maxChannel: Int = ConsoleMetersModuleModel.maxChannel) {
         let maxChannel = max(1, maxChannel)
         firstChannel = min(max(1, firstChannel), maxChannel)
         channelCount = min(max(1, channelCount), Self.maxChannelCount, maxChannel - firstChannel + 1)
+        guard let picked = pickedChannels else { return }
+        let kept = Array(Set(picked.filter { (1...maxChannel).contains($0) }).sorted().prefix(Self.maxChannelCount))
+        guard let first = kept.first, let last = kept.last else {
+            pickedChannels = nil
+            return
+        }
+        if last - first + 1 == kept.count {
+            // A plain range: store it as one, so the range fields and banks show it.
+            firstChannel = first
+            channelCount = kept.count
+            pickedChannels = nil
+        } else {
+            pickedChannels = kept
+        }
+    }
+
+    /// Show `first` through `last` (either order), cut to the console and to `maxChannelCount`.
+    mutating func setRange(_ first: Int, _ last: Int, maxChannel: Int) {
+        firstChannel = min(first, last)
+        channelCount = abs(last - first) + 1
+        pickedChannels = nil
+        clamp(maxChannel: maxChannel)
+    }
+
+    /// Adds or removes one channel. The last channel can't be removed, and nothing is added
+    /// past `maxChannelCount`.
+    mutating func toggle(channel: Int, maxChannel: Int) {
+        var limited = self
+        limited.clamp(maxChannel: maxChannel)
+        var shown = limited.channels
+        if let index = shown.firstIndex(of: channel) {
+            guard shown.count > 1 else { return }
+            shown.remove(at: index)
+        } else {
+            guard shown.count < Self.maxChannelCount else { return }
+            shown.append(channel)
+        }
+        pickedChannels = shown
+        clamp(maxChannel: maxChannel)
     }
 
     /// The channels shown on `device`, cut to the channels it has.
-    func channels(on device: ExternalDeviceConfig) -> ClosedRange<Int> {
+    func channels(on device: ExternalDeviceConfig) -> [Int] {
         var limited = self
         limited.clamp(maxChannel: Self.maxChannel(for: device))
         return limited.channels
+    }
+
+    /// "Ch 5", "Ch 1–12" or "6 channels".
+    static func summary(of channels: [Int]) -> String {
+        guard let first = channels.first, let last = channels.last else { return "" }
+        if channels.count == 1 { return "Ch \(first)" }
+        if last - first + 1 == channels.count { return "Ch \(first)–\(last)" }
+        return "\(channels.count) channels"
     }
 
     /// The console this module reads: the one picked, or, when none is picked and exactly one
@@ -77,6 +161,14 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
     /// Highest input channel the console has.
     static func maxChannel(for device: ExternalDeviceConfig) -> Int {
         isDiGiCo(device) ? digicoMaxChannel : X32MeterProtocol.inputChannelCount
+    }
+
+    /// Channels worth listing for `device`: all 32 on an X32/M32; on a DiGiCo, up to the
+    /// highest channel its last sync named (all 256 when it has never synced).
+    static func listedChannelCount(for device: ExternalDeviceConfig) -> Int {
+        guard isDiGiCo(device) else { return X32MeterProtocol.inputChannelCount }
+        let highest = device.digicoInputChannels.map(\.channel).max() ?? digicoMaxChannel
+        return min(digicoMaxChannel, max(1, highest))
     }
 
     /// Where to read `device`'s meters, or nil when it has no address.
@@ -163,7 +255,10 @@ struct ConsoleMetersTileView: View {
                         consoleName: device.name,
                         host: device.host,
                         channels: model.channels(on: device),
-                        channelNames: names
+                        channelNames: names,
+                        style: model.style,
+                        showDBValues: model.showDBValues,
+                        showPeakHold: model.showPeakHold
                     )
                 } else {
                     placeholder("\(device.name) is turned off in Settings > Devices.", systemImage: "power")
@@ -203,27 +298,49 @@ struct ConsoleMetersTileView: View {
 
 // MARK: - Bridge
 
-/// A row of vertical input meters drawn in one Canvas. It observes only `display`, so it
-/// redraws when a visible level or the status changes, and not otherwise.
+/// A console's input meters: a header with the console's status, then either vertical
+/// meters side by side ("bridge") or one horizontal meter per row ("rows").
+///
+/// This view reads only `display.status`. The meter canvases read the levels, so at meter
+/// rate only they redraw; names, numbers and layout don't.
 struct ConsoleMeterBridgeView: View {
     let display: ConsoleMeterDisplay
     let consoleName: String
     let host: String
-    let channels: ClosedRange<Int>
+    let channels: [Int]
     let channelNames: [Int: String]
+    var style: ConsoleMetersModuleModel.Style = .automatic
+    var showDBValues = true
+    var showPeakHold = true
 
     /// Top and bottom of the scale, in dBFS.
     static let topDB: Float = 0
     static let bottomDB: Float = -60
+    /// Scale marks, in dBFS.
+    static let ticksDB: [Float] = [0, -6, -12, -24, -40, -60]
+    /// Colour changes, in dBFS.
+    static let yellowFromDB: Float = -12
+    static let redFromDB: Float = -3
+    /// The clip light comes on when the peak reaches this.
+    static let clipDB: Float = -0.5
+
+    static let bridgeScaleWidth: CGFloat = 24
+    static let rowsScaleHeight: CGFloat = 12
 
     var body: some View {
-        let levels = display.levelsDB
-        let peaks = display.peaksDB
         let status = display.status
-        VStack(spacing: 4) {
-            Canvas { context, size in
-                draw(in: &context, size: size, levels: levels, peaks: peaks, dimmed: status != .live)
+        VStack(alignment: .leading, spacing: 6) {
+            header(status: status)
+            GeometryReader { geometry in
+                let size = geometry.size
+                switch Self.resolvedStyle(style, size: size, count: channels.count) {
+                case .rows:
+                    rows(size: size)
+                case .bridge, .automatic:
+                    bridge(size: size)
+                }
             }
+            .opacity(status == .live ? 1 : 0.45)
             .overlay {
                 if let message = statusMessage(status) {
                     Text(message)
@@ -236,10 +353,48 @@ struct ConsoleMeterBridgeView: View {
                 }
             }
         }
-        .padding(6)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(consoleName) input meters, channels \(channels.lowerBound) to \(channels.upperBound)")
-        .accessibilityValue(accessibilityValue(levels: levels, status: status))
+        .padding(8)
+    }
+
+    /// Bridge or rows for `style` in a meter area of `size`. Automatic picks rows when the
+    /// area is about as tall as it is wide (or taller) and each row gets room for its name,
+    /// and the bridge otherwise, unless bridge meters would be thinner than a row would be.
+    static func resolvedStyle(_ style: ConsoleMetersModuleModel.Style, size: CGSize, count: Int) -> ConsoleMetersModuleModel.Style {
+        guard style == .automatic else { return style }
+        let count = CGFloat(max(1, count))
+        let rowHeight = (size.height - rowsScaleHeight) / count
+        let slotWidth = (size.width - bridgeScaleWidth) / count
+        if size.width <= size.height * 1.3, rowHeight >= 16 { return .rows }
+        if slotWidth >= 14 { return .bridge }
+        return rowHeight >= 12 ? .rows : .bridge
+    }
+
+    // MARK: Header
+
+    private func header(status: ConsoleMeterDisplay.Status) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(statusColor(status))
+                .frame(width: 7, height: 7)
+            Text(consoleName)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text(ConsoleMetersModuleModel.summary(of: channels))
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func statusColor(_ status: ConsoleMeterDisplay.Status) -> Color {
+        switch status {
+        case .live: return .green
+        case .connecting: return .secondary
+        case .stale, .noData: return .orange
+        case .failed: return .red
+        }
     }
 
     private func statusMessage(_ status: ConsoleMeterDisplay.Status) -> String? {
@@ -252,72 +407,341 @@ struct ConsoleMeterBridgeView: View {
         }
     }
 
-    private func accessibilityValue(levels: [Float], status: ConsoleMeterDisplay.Status) -> String {
-        if let message = statusMessage(status) { return message }
-        var loudest: (channel: Int, db: Float)?
-        for channel in channels where channel - 1 < levels.count {
-            let db = levels[channel - 1]
-            if db > ConsoleMeterDisplay.floorDB, db > (loudest?.db ?? -.infinity) { loudest = (channel, db) }
+    private var hasNames: Bool {
+        channels.contains { !(channelNames[$0] ?? "").isEmpty }
+    }
+
+    private var accessibilityLabel: String {
+        "\(consoleName) input meters, \(ConsoleMetersModuleModel.summary(of: channels))"
+    }
+
+    // MARK: Bridge layout
+
+    private func bridge(size: CGSize) -> some View {
+        let count = CGFloat(max(1, channels.count))
+        let slot = max(1, (size.width - Self.bridgeScaleWidth) / count)
+        let showNames = hasNames && slot >= 14
+        let nameHeight: CGFloat = showNames ? 14 : 0
+        let numberHeight: CGFloat = 12
+        let meterHeight = max(1, size.height - nameHeight - numberHeight - 4)
+        let labelSize = min(11, max(8, slot * 0.5))
+
+        return VStack(spacing: 2) {
+            ConsoleBridgeMeters(
+                display: display, channels: channels, showPeakHold: showPeakHold,
+                accessibilityLabel: accessibilityLabel, channelNames: channelNames
+            )
+            .frame(height: meterHeight)
+            if showNames {
+                labelRow(slot: slot, height: nameHeight) { channel in
+                    Text(channelNames[channel] ?? "")
+                        .font(.system(size: labelSize, weight: .medium))
+                        .foregroundStyle(.primary)
+                }
+            }
+            labelRow(slot: slot, height: numberHeight) { channel in
+                Text("\(channel)")
+                    .font(.system(size: min(10, labelSize)))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
         }
-        guard let loudest else { return "No signal" }
-        let name = channelNames[loudest.channel].map { " \($0)" } ?? ""
-        return "Loudest: channel \(loudest.channel)\(name) at \(Int(loudest.db.rounded())) dB full scale"
     }
 
-    private func fraction(_ db: Float) -> CGFloat {
-        CGFloat((min(Self.topDB, max(Self.bottomDB, db)) - Self.bottomDB) / (Self.topDB - Self.bottomDB))
+    private func labelRow<Label: View>(slot: CGFloat, height: CGFloat, @ViewBuilder label: @escaping (Int) -> Label) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: Self.bridgeScaleWidth)
+            ForEach(channels, id: \.self) { channel in
+                label(channel)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, 1)
+                    .frame(width: slot, height: height)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityHidden(true)
     }
 
-    private static func color(for db: Float) -> Color {
-        if db >= -3 { return .red }
-        if db >= -12 { return .yellow }
+    // MARK: Rows layout
+
+    private func rows(size: CGSize) -> some View {
+        let count = CGFloat(max(1, channels.count))
+        let rowHeight = max(1, (size.height - Self.rowsScaleHeight) / count)
+        let fontSize = min(15, max(9, rowHeight * 0.55))
+        let showNames = hasNames
+        let nameWidth = min(150, max(56, size.width * 0.3))
+
+        return HStack(spacing: 6) {
+            VStack(spacing: 0) {
+                ForEach(channels, id: \.self) { channel in
+                    Text("\(channel)")
+                        .font(.system(size: max(9, fontSize - 2)))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(height: rowHeight)
+                }
+                Spacer(minLength: Self.rowsScaleHeight)
+            }
+            .frame(minWidth: 18, alignment: .trailing)
+            if showNames {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(channels, id: \.self) { channel in
+                        Text(channelNames[channel] ?? "")
+                            .font(.system(size: fontSize, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(height: rowHeight)
+                    }
+                    Spacer(minLength: Self.rowsScaleHeight)
+                }
+                .frame(width: nameWidth)
+            }
+            ConsoleRowMeters(
+                display: display, channels: channels, showPeakHold: showPeakHold,
+                showDBValues: showDBValues, valueFontSize: min(12, fontSize),
+                accessibilityLabel: accessibilityLabel, channelNames: channelNames
+            )
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+// MARK: - Meter drawing
+
+/// Shared pieces of the two meter canvases.
+enum ConsoleMeterDrawing {
+    static func fraction(_ db: Float) -> CGFloat {
+        let top = ConsoleMeterBridgeView.topDB, bottom = ConsoleMeterBridgeView.bottomDB
+        return CGFloat((min(top, max(bottom, db)) - bottom) / (top - bottom))
+    }
+
+    static func color(for db: Float) -> Color {
+        if db >= ConsoleMeterBridgeView.redFromDB { return .red }
+        if db >= ConsoleMeterBridgeView.yellowFromDB { return .yellow }
         return .green
     }
 
-    private func draw(in context: inout GraphicsContext, size: CGSize, levels: [Float], peaks: [Float], dimmed: Bool) {
+    static func level(_ values: [Float], _ channel: Int) -> Float {
+        channel >= 1 && channel - 1 < values.count ? values[channel - 1] : ConsoleMeterDisplay.floorDB
+    }
+
+    static func tickLabel(_ db: Float) -> String { "\(Int(db))" }
+
+    /// The scale marks to label along `length` points: from 0 dB down, skipping any whose
+    /// label would sit closer than `minGap` to one already kept, but always keeping the
+    /// bottom mark.
+    static func labeledTicks(length: CGFloat, minGap: CGFloat) -> [Float] {
+        let ticks = ConsoleMeterBridgeView.ticksDB.sorted(by: >)
+        var kept: [Float] = []
+        var lastPosition: CGFloat?
+        for (index, tick) in ticks.enumerated() {
+            let position = length * fraction(tick)
+            let isBottom = index == ticks.count - 1
+            if let lastPosition, abs(lastPosition - position) < minGap {
+                guard isBottom else { continue }
+                kept.removeLast()
+            }
+            kept.append(tick)
+            lastPosition = position
+        }
+        return kept
+    }
+
+    /// "Loudest: channel 3 Snare at -12 dB full scale", or "No signal".
+    static func accessibilityValue(levels: [Float], channels: [Int], names: [Int: String]) -> String {
+        var loudest: (channel: Int, db: Float)?
+        for channel in channels {
+            let db = level(levels, channel)
+            if db > ConsoleMeterDisplay.floorDB, db > (loudest?.db ?? -.infinity) { loudest = (channel, db) }
+        }
+        guard let loudest else { return "No signal" }
+        let name = names[loudest.channel].map { " \($0)" } ?? ""
+        return "Loudest: channel \(loudest.channel)\(name) at \(Int(loudest.db.rounded())) dB full scale"
+    }
+}
+
+/// Vertical segmented meters with a dB scale on the left and a clip light over each meter.
+struct ConsoleBridgeMeters: View {
+    let display: ConsoleMeterDisplay
+    let channels: [Int]
+    let showPeakHold: Bool
+    let accessibilityLabel: String
+    let channelNames: [Int: String]
+
+    var body: some View {
+        let levels = display.levelsDB
+        let peaks = display.peaksDB
+        Canvas { context, size in
+            draw(in: &context, size: size, levels: levels, peaks: peaks)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(ConsoleMeterDrawing.accessibilityValue(levels: levels, channels: channels, names: channelNames))
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize, levels: [Float], peaks: [Float]) {
         let count = channels.count
-        guard count > 0, size.width > 0, size.height > 0 else { return }
-        let labelHeight: CGFloat = 14
-        let meterHeight = max(1, size.height - labelHeight - 2)
-        let slot = size.width / CGFloat(count)
+        let scaleWidth = ConsoleMeterBridgeView.bridgeScaleWidth
+        guard count > 0, size.width > scaleWidth, size.height > 12 else { return }
+        let clipHeight: CGFloat = 5
+        let trackTop = clipHeight + 3
+        let trackHeight = size.height - trackTop
+        let slot = (size.width - scaleWidth) / CGFloat(count)
         let gap = min(4, slot * 0.2)
         let barWidth = max(1, slot - gap)
 
+        // Scale: labels on the left, faint lines across the meters.
+        let labeled = Set(ConsoleMeterDrawing.labeledTicks(length: trackHeight, minGap: 11))
+        for tick in ConsoleMeterBridgeView.ticksDB {
+            let y = trackTop + trackHeight * (1 - ConsoleMeterDrawing.fraction(tick))
+            context.fill(Path(CGRect(x: scaleWidth, y: y - 0.5, width: size.width - scaleWidth, height: 1)),
+                         with: .color(.primary.opacity(0.06)))
+            guard labeled.contains(tick) else { continue }
+            context.draw(
+                Text(ConsoleMeterDrawing.tickLabel(tick)).font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary),
+                at: CGPoint(x: scaleWidth - 4, y: min(max(y, 5), size.height - 5)), anchor: .trailing
+            )
+        }
+
+        // Segments 3 pt tall with 1 pt gaps; a plain bar when there's no room for them.
+        let segmentPitch: CGFloat = 4
+        let segmentCount = Int(trackHeight / segmentPitch)
+        let segmented = segmentCount >= 10
+        var green = Path(), yellow = Path(), red = Path()
+
         for (index, channel) in channels.enumerated() {
-            let x = CGFloat(index) * slot + gap / 2
-            let track = CGRect(x: x, y: 0, width: barWidth, height: meterHeight)
-            context.fill(Path(roundedRect: track, cornerRadius: 2), with: .color(.primary.opacity(0.08)))
+            let x = scaleWidth + CGFloat(index) * slot + gap / 2
+            let level = ConsoleMeterDrawing.level(levels, channel)
+            let peak = ConsoleMeterDrawing.level(peaks, channel)
 
-            let level = channel - 1 < levels.count ? levels[channel - 1] : ConsoleMeterDisplay.floorDB
-            let height = meterHeight * fraction(level)
-            if height > 0 {
-                let bar = CGRect(x: x, y: meterHeight - height, width: barWidth, height: height)
-                context.fill(Path(roundedRect: bar, cornerRadius: 2),
-                             with: .color(Self.color(for: level).opacity(dimmed ? 0.35 : 0.9)))
+            let clip = CGRect(x: x, y: 0, width: barWidth, height: clipHeight)
+            context.fill(Path(roundedRect: clip, cornerRadius: 1.5),
+                         with: .color(peak >= ConsoleMeterBridgeView.clipDB ? .red : .primary.opacity(0.08)))
+
+            let track = CGRect(x: x, y: trackTop, width: barWidth, height: trackHeight)
+            context.fill(Path(roundedRect: track, cornerRadius: 2), with: .color(.primary.opacity(0.06)))
+
+            let levelFraction = ConsoleMeterDrawing.fraction(level)
+            if segmented {
+                for segment in 0..<segmentCount {
+                    let top = CGFloat(segment + 1) / CGFloat(segmentCount)
+                    guard levelFraction >= top - 0.5 / CGFloat(segmentCount) else { break }
+                    let y = trackTop + trackHeight - CGFloat(segment + 1) * trackHeight / CGFloat(segmentCount)
+                    let rect = CGRect(x: x, y: y + 1, width: barWidth, height: trackHeight / CGFloat(segmentCount) - 1)
+                    let db = ConsoleMeterBridgeView.bottomDB + Float(top) * (ConsoleMeterBridgeView.topDB - ConsoleMeterBridgeView.bottomDB)
+                    switch ConsoleMeterDrawing.color(for: db) {
+                    case .red: red.addRect(rect)
+                    case .yellow: yellow.addRect(rect)
+                    default: green.addRect(rect)
+                    }
+                }
+            } else if levelFraction > 0 {
+                let height = trackHeight * levelFraction
+                let bar = CGRect(x: x, y: trackTop + trackHeight - height, width: barWidth, height: height)
+                context.fill(Path(roundedRect: bar, cornerRadius: 2), with: .color(ConsoleMeterDrawing.color(for: level).opacity(0.9)))
             }
 
-            let peak = channel - 1 < peaks.count ? peaks[channel - 1] : ConsoleMeterDisplay.floorDB
-            if peak > Self.bottomDB {
-                let y = meterHeight * (1 - fraction(peak))
-                context.fill(Path(CGRect(x: x, y: max(0, y - 1), width: barWidth, height: 2)),
-                             with: .color(Self.color(for: peak)))
+            if showPeakHold, peak > ConsoleMeterBridgeView.bottomDB {
+                let y = trackTop + trackHeight * (1 - ConsoleMeterDrawing.fraction(peak))
+                context.fill(Path(CGRect(x: x, y: max(trackTop, y - 1), width: barWidth, height: 2)),
+                             with: .color(ConsoleMeterDrawing.color(for: peak)))
+            }
+        }
+        if segmented {
+            context.fill(green, with: .color(.green.opacity(0.9)))
+            context.fill(yellow, with: .color(.yellow.opacity(0.9)))
+            context.fill(red, with: .color(.red.opacity(0.9)))
+        }
+    }
+}
+
+/// One horizontal meter per row, with an optional dB number at the end of each and a dB
+/// scale underneath.
+struct ConsoleRowMeters: View {
+    let display: ConsoleMeterDisplay
+    let channels: [Int]
+    let showPeakHold: Bool
+    let showDBValues: Bool
+    let valueFontSize: CGFloat
+    let accessibilityLabel: String
+    let channelNames: [Int: String]
+
+    var body: some View {
+        let levels = display.levelsDB
+        let peaks = display.peaksDB
+        Canvas { context, size in
+            draw(in: &context, size: size, levels: levels, peaks: peaks)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(ConsoleMeterDrawing.accessibilityValue(levels: levels, channels: channels, names: channelNames))
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize, levels: [Float], peaks: [Float]) {
+        let count = channels.count
+        let scaleHeight = ConsoleMeterBridgeView.rowsScaleHeight
+        guard count > 0, size.width > 20, size.height > scaleHeight else { return }
+        let rowHeight = (size.height - scaleHeight) / CGFloat(count)
+        let valueWidth: CGFloat = showDBValues ? max(26, valueFontSize * 2.6) : 0
+        let barsWidth = max(1, size.width - valueWidth - (showDBValues ? 6 : 0))
+        let barHeight = min(12, max(3, rowHeight * 0.45))
+        let yellowX = barsWidth * ConsoleMeterDrawing.fraction(ConsoleMeterBridgeView.yellowFromDB)
+        let redX = barsWidth * ConsoleMeterDrawing.fraction(ConsoleMeterBridgeView.redFromDB)
+
+        // Scale: faint lines down through the rows, labels underneath.
+        let ticks = ConsoleMeterBridgeView.ticksDB
+        let labeled = Set(ConsoleMeterDrawing.labeledTicks(length: barsWidth, minGap: 24))
+        for tick in ticks {
+            let x = barsWidth * ConsoleMeterDrawing.fraction(tick)
+            context.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: rowHeight * CGFloat(count))),
+                         with: .color(.primary.opacity(0.05)))
+            guard labeled.contains(tick) else { continue }
+            let anchor: UnitPoint = tick == ticks.min() ? .leading : (tick == ticks.max() ? .trailing : .center)
+            context.draw(
+                Text(ConsoleMeterDrawing.tickLabel(tick)).font(.system(size: 9)).monospacedDigit().foregroundStyle(.secondary),
+                at: CGPoint(x: x, y: size.height - scaleHeight / 2), anchor: anchor
+            )
+        }
+
+        for (index, channel) in channels.enumerated() {
+            let centerY = rowHeight * (CGFloat(index) + 0.5)
+            let top = centerY - barHeight / 2
+            let level = ConsoleMeterDrawing.level(levels, channel)
+            let peak = ConsoleMeterDrawing.level(peaks, channel)
+
+            let track = CGRect(x: 0, y: top, width: barsWidth, height: barHeight)
+            context.fill(Path(roundedRect: track, cornerRadius: 2), with: .color(.primary.opacity(0.06)))
+
+            let levelX = barsWidth * ConsoleMeterDrawing.fraction(level)
+            if levelX > 0 {
+                var row = context
+                row.clip(to: Path(roundedRect: track, cornerRadius: 2))
+                row.fill(Path(CGRect(x: 0, y: top, width: min(levelX, yellowX), height: barHeight)), with: .color(.green.opacity(0.9)))
+                if levelX > yellowX {
+                    row.fill(Path(CGRect(x: yellowX, y: top, width: min(levelX, redX) - yellowX, height: barHeight)), with: .color(.yellow.opacity(0.9)))
+                }
+                if levelX > redX {
+                    row.fill(Path(CGRect(x: redX, y: top, width: levelX - redX, height: barHeight)), with: .color(.red.opacity(0.9)))
+                }
             }
 
-            if let name = channelNames[channel], !name.isEmpty, barWidth >= 10 {
-                var nameContext = context
-                nameContext.translateBy(x: x + barWidth / 2, y: meterHeight - 4)
-                nameContext.rotate(by: .degrees(-90))
-                nameContext.draw(
-                    Text(name).font(.system(size: min(11, barWidth * 0.7), weight: .medium)).foregroundStyle(.primary.opacity(0.85)),
-                    at: .zero, anchor: .leading
+            if showPeakHold, peak > ConsoleMeterBridgeView.bottomDB {
+                let x = barsWidth * ConsoleMeterDrawing.fraction(peak)
+                context.fill(Path(CGRect(x: max(0, x - 1), y: top, width: 2, height: barHeight)),
+                             with: .color(ConsoleMeterDrawing.color(for: peak)))
+            }
+
+            if showDBValues {
+                // Below the bottom of the scale the bar is empty, so the number is too.
+                let text = level >= ConsoleMeterBridgeView.bottomDB ? "\(Int(level.rounded()))" : "–"
+                context.draw(
+                    Text(text).font(.system(size: valueFontSize)).monospacedDigit().foregroundStyle(.secondary),
+                    at: CGPoint(x: size.width, y: centerY), anchor: .trailing
                 )
             }
-
-            context.draw(
-                Text("\(channel)").font(.system(size: min(10, max(7, slot * 0.45))).monospacedDigit()).foregroundStyle(.secondary),
-                at: CGPoint(x: x + barWidth / 2, y: meterHeight + 2 + labelHeight / 2),
-                anchor: .center
-            )
         }
     }
 }

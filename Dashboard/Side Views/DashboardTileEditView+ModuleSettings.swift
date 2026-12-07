@@ -2030,7 +2030,7 @@ extension DashboardTileEditView {
         VStack(alignment: .leading, spacing: 12) {
             settingsSection("Console") {
                 if consoles.isEmpty {
-                    Text("Add an X32, M32 or DiGiCo in Settings > Devices first. Other consoles don't send meters Relay can read yet.")
+                    Text("Add an X32, M32 or DiGiCo in Settings > Devices.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -2040,43 +2040,56 @@ extension DashboardTileEditView {
                     )) {
                         Text("None").tag(UUID?.none)
                         ForEach(consoles) { device in
-                            Text(device.host.isEmpty ? device.name : "\(device.name) (\(device.host))").tag(UUID?.some(device.id))
+                            Text(device.name).tag(UUID?.some(device.id))
                         }
                     }
-                    Text("Relay asks the console for meters only while this module is on screen. Nothing on the console changes.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    if let selectedConsole, ConsoleMetersModuleModel.isDiGiCo(selectedConsole) {
-                        Text("DiGiCo meters come through this Mac's DiGiCo Pad entry on the console. If a DiGiCo iPad is shared through Relay, it keeps its own meters.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                    if let selectedConsole {
+                        ConsoleMeterStatusLine(
+                            device: selectedConsole,
+                            display: ConsoleMeterHub.shared.display(for: selectedConsole.id)
+                        )
+                        if case .digico(_, let port, let replyPort)? = ConsoleMetersModuleModel.meterEndpoint(for: selectedConsole) {
+                            Text("Uses this Mac's DiGiCo Pad entry: console port \(String(port)), reply port \(String(replyPort)).")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
             settingsSection("Channels") {
-                Stepper(
-                    "First channel: \(currentModel.firstChannel)",
-                    value: Binding(
-                        get: { currentModel.firstChannel },
-                        set: { v in var u = currentModel; u.firstChannel = v; update(u) }
-                    ),
-                    in: 1...maxChannel
+                ConsoleMeterChannelsEditor(
+                    model: currentModel,
+                    maxChannel: maxChannel,
+                    listedCount: selectedConsole.map(ConsoleMetersModuleModel.listedChannelCount(for:)) ?? X32MeterProtocol.inputChannelCount,
+                    names: selectedConsole.map(ConsoleMetersModuleModel.channelNames(for:)) ?? [:],
+                    onChange: update
                 )
-                Stepper(
-                    "Number of channels: \(currentModel.channelCount)",
-                    value: Binding(
-                        get: { currentModel.channelCount },
-                        set: { v in var u = currentModel; u.channelCount = v; update(u) }
-                    ),
-                    in: 1...max(1, min(ConsoleMetersModuleModel.maxChannelCount, maxChannel - currentModel.firstChannel + 1))
-                )
-                Toggle("Show channel names", isOn: Binding(
+            }
+            settingsSection("Display") {
+                Picker("Style", selection: Binding(
+                    get: { currentModel.style },
+                    set: { v in var u = currentModel; u.style = v; update(u) }
+                )) {
+                    ForEach(ConsoleMetersModuleModel.Style.allCases, id: \.self) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Toggle("Channel names", isOn: Binding(
                     get: { currentModel.showChannelNames },
                     set: { v in var u = currentModel; u.showChannelNames = v; update(u) }
                 ))
-                Text("Names come from the console's last channel-name sync.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                if currentModel.style != .bridge {
+                    Toggle("dB numbers on rows", isOn: Binding(
+                        get: { currentModel.showDBValues },
+                        set: { v in var u = currentModel; u.showDBValues = v; update(u) }
+                    ))
+                }
+                Toggle("Peak hold", isOn: Binding(
+                    get: { currentModel.showPeakHold },
+                    set: { v in var u = currentModel; u.showPeakHold = v; update(u) }
+                ))
             }
         }
     }

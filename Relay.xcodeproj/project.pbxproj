@@ -404,6 +404,7 @@
 				Modules/ButtonModule.swift,
 				Modules/ConsoleMeters/ConsoleMeterHub.swift,
 				Modules/ConsoleMeters/ConsoleMetersModule.swift,
+				Modules/ConsoleMeters/ConsoleMetersSettingsViews.swift,
 				Modules/DAWTransportModule.swift,
 				Modules/DAWTransportViewModelStore.swift,
 				Modules/DbReader/DbReaderController.swift,

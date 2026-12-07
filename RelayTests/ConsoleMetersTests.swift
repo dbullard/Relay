@@ -165,11 +165,11 @@ final class ConsoleMeterHubTests: XCTestCase {
         let console = UUID()
         let endpoint = ConsoleMeterEndpoint.digico(host: "192.0.2.20", port: 9010, replyPort: 8010)
         let wanted = ConsoleMeterHub.wantedSources(consumers: [
-            UUID(uuidString: "00000000-0000-0000-0000-000000000001")!: .init(deviceID: console, endpoint: endpoint, channels: 70...72),
-            UUID(uuidString: "00000000-0000-0000-0000-000000000002")!: .init(deviceID: console, endpoint: endpoint, channels: 1...2),
+            UUID(uuidString: "00000000-0000-0000-0000-000000000001")!: .init(deviceID: console, endpoint: endpoint, channels: Array(70...72)),
+            UUID(uuidString: "00000000-0000-0000-0000-000000000002")!: .init(deviceID: console, endpoint: endpoint, channels: [1, 2]),
             // Same console, stale address: loses to the first and adds nothing.
             UUID(uuidString: "00000000-0000-0000-0000-000000000003")!: .init(
-                deviceID: console, endpoint: .digico(host: "192.0.2.99", port: 9010, replyPort: 8010), channels: 40...41),
+                deviceID: console, endpoint: .digico(host: "192.0.2.99", port: 9010, replyPort: 8010), channels: [40, 41]),
         ])
         XCTAssertEqual(wanted, [console: .init(endpoint: endpoint, channels: [1, 2, 70, 71, 72])])
     }
@@ -194,17 +194,76 @@ final class ConsoleMetersModuleModelTests: XCTestCase {
     func testDecodesMissingFieldsWithDefaults() throws {
         let model = try JSONDecoder().decode(ConsoleMetersModuleModel.self, from: Data("{}".utf8))
         XCTAssertNil(model.deviceID)
-        XCTAssertEqual(model.channels, 1...16)
+        XCTAssertEqual(model.channels, Array(1...16))
         XCTAssertTrue(model.showChannelNames)
+        XCTAssertEqual(model.style, .automatic)
+        XCTAssertTrue(model.showDBValues)
+        XCTAssertTrue(model.showPeakHold)
+        XCTAssertNil(model.pickedChannels)
     }
 
     func testClampsChannelRange() {
-        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 0, channelCount: 0).channels, 1...1)
-        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 70, channelCount: 99).channels, 70...101)
-        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 300, channelCount: 4).channels, 256...256)
+        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 0, channelCount: 0).channels, [1])
+        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 70, channelCount: 99).channels, Array(70...101))
+        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 300, channelCount: 4).channels, [256])
         var x32 = ConsoleMetersModuleModel(firstChannel: 30, channelCount: 16)
         x32.clamp(maxChannel: 32)
-        XCTAssertEqual(x32.channels, 30...32)
+        XCTAssertEqual(x32.channels, [30, 31, 32])
+    }
+
+    func testPickingChannelsOneByOne() {
+        var model = ConsoleMetersModuleModel(firstChannel: 1, channelCount: 4)
+        model.toggle(channel: 70, maxChannel: 256)
+        XCTAssertEqual(model.channels, [1, 2, 3, 4, 70])
+        XCTAssertEqual(model.pickedChannels, [1, 2, 3, 4, 70])
+        // Taking the odd one out leaves a plain range again.
+        model.toggle(channel: 70, maxChannel: 256)
+        XCTAssertNil(model.pickedChannels)
+        XCTAssertEqual(model.channels, [1, 2, 3, 4])
+        // The last channel stays.
+        var one = ConsoleMetersModuleModel(firstChannel: 9, channelCount: 1)
+        one.toggle(channel: 9, maxChannel: 256)
+        XCTAssertEqual(one.channels, [9])
+        // No more than 32.
+        var full = ConsoleMetersModuleModel(firstChannel: 1, channelCount: 32)
+        full.toggle(channel: 40, maxChannel: 256)
+        XCTAssertEqual(full.channels, Array(1...32))
+        // A range replaces a pick.
+        model.toggle(channel: 9, maxChannel: 256)
+        model.setRange(20, 17, maxChannel: 256)
+        XCTAssertNil(model.pickedChannels)
+        XCTAssertEqual(model.channels, [17, 18, 19, 20])
+    }
+
+    func testPicksAreCutToTheConsoleAndSurviveCoding() throws {
+        let model = ConsoleMetersModuleModel(pickedChannels: [70, 3, 3, 1, 300], style: .rows, showDBValues: false)
+        XCTAssertEqual(model.channels, [1, 3, 70])
+        var x32 = model
+        x32.clamp(maxChannel: 32)
+        XCTAssertEqual(x32.channels, [1, 3])
+        let decoded = try JSONDecoder().decode(ConsoleMetersModuleModel.self, from: JSONEncoder().encode(model))
+        XCTAssertEqual(decoded, model)
+    }
+
+    func testChannelSummary() {
+        XCTAssertEqual(ConsoleMetersModuleModel.summary(of: [5]), "Ch 5")
+        XCTAssertEqual(ConsoleMetersModuleModel.summary(of: Array(1...12)), "Ch 1–12")
+        XCTAssertEqual(ConsoleMetersModuleModel.summary(of: [1, 2, 9]), "3 channels")
+    }
+
+    func testScaleLabelsDropWhenCrowded() {
+        XCTAssertEqual(ConsoleMeterDrawing.labeledTicks(length: 600, minGap: 24), [0, -6, -12, -24, -40, -60])
+        XCTAssertEqual(ConsoleMeterDrawing.labeledTicks(length: 130, minGap: 24), [0, -12, -24, -40, -60])
+        XCTAssertEqual(ConsoleMeterDrawing.labeledTicks(length: 20, minGap: 24), [-60])
+    }
+
+    func testAutomaticStylePicksRowsForTallTilesAndBridgeForWide() {
+        typealias View = ConsoleMeterBridgeView
+        XCTAssertEqual(View.resolvedStyle(.automatic, size: CGSize(width: 240, height: 300), count: 8), .rows)
+        XCTAssertEqual(View.resolvedStyle(.automatic, size: CGSize(width: 600, height: 200), count: 16), .bridge)
+        // Too many channels for rows to fit: the bridge.
+        XCTAssertEqual(View.resolvedStyle(.automatic, size: CGSize(width: 240, height: 300), count: 32), .bridge)
+        XCTAssertEqual(View.resolvedStyle(.rows, size: CGSize(width: 600, height: 100), count: 32), .rows)
     }
 
     func testChannelsAreCutToWhatTheConsoleHas() {
@@ -214,9 +273,9 @@ final class ConsoleMetersModuleModelTests: XCTestCase {
             return d
         }
         let model = ConsoleMetersModuleModel(firstChannel: 70, channelCount: 8)
-        XCTAssertEqual(model.channels(on: console("DiGiCo")), 70...77)
-        XCTAssertEqual(model.channels(on: console("Behringer_X32")), 32...32)
-        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 25, channelCount: 16).channels(on: console("Midas_M32")), 25...32)
+        XCTAssertEqual(model.channels(on: console("DiGiCo")), Array(70...77))
+        XCTAssertEqual(model.channels(on: console("Behringer_X32")), [32])
+        XCTAssertEqual(ConsoleMetersModuleModel(firstChannel: 25, channelCount: 16).channels(on: console("Midas_M32")), Array(25...32))
     }
 
     func testMeterEndpoints() {
