@@ -135,6 +135,34 @@ final class DeviceStatusCheck: ObservableObject {
         }
     }
 
+    /// Asks a DiGiCo console for its name. The console replies to the port set for this Mac
+    /// under External Control, not to the sending socket, so a listener is held open on
+    /// `replyPort` for the length of the check.
+    func checkDiGiCo(host: String, consolePort: UInt16, replyPort: UInt16, listenerOwner: String) {
+        let token = begin()
+        Task {
+            let client = DiGiCoOSCClient()
+            OSCManager.shared.setAuxiliaryListeningPorts([replyPort], owner: listenerOwner)
+            var consoleName: String?
+            var failure: String?
+            do {
+                try await client.configure(consoleHost: host, consolePort: consolePort, localPort: replyPort)
+                // Give a newly opened listener a moment to bind before the reply comes back.
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                consoleName = await client.query(address: "/Console/Name/?", timeout: 2.0)
+            } catch {
+                failure = error.localizedDescription
+            }
+            client.disconnect()
+            OSCManager.shared.setAuxiliaryListeningPorts([], owner: listenerOwner)
+            finish(
+                online: consoleName != nil,
+                details: failure ?? "The console only answers a computer set up under External Control. Check that this Mac is listed there with Send set to \(replyPort).",
+                token: token
+            )
+        }
+    }
+
     private nonisolated static let probeQueue = DispatchQueue(label: "Relay.DeviceStatusCheck")
 
     /// True when a TCP connection opens within the timeout. The connection is closed at once.

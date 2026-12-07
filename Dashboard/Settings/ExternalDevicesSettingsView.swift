@@ -2043,20 +2043,6 @@ private struct ExternalDeviceDetailEditor: View {
     @State private var midiDestinations: [MIDIDeviceOption] = MIDIEndpointDiscovery.currentDestinations()
 #endif
 
-    /// Builds the pill label text for DiGiCo synced channels (e.g. "86 in · 19 aux · 15 grp · 24 mtx · 24 CG").
-    /// Returns empty string if nothing has been synced yet.
-    private func digicoChannelCountPill(device: ExternalDeviceConfig) -> String {
-        guard !device.digicoInputChannels.isEmpty || !device.digicoDiscoveredChannels.isEmpty else { return "" }
-        let grouped = Dictionary(grouping: device.digicoDiscoveredChannels, by: \.channelType)
-        return [
-            device.digicoInputChannels.count > 0 ? "\(device.digicoInputChannels.count) in" : nil,
-            (grouped[.auxOutput]?.count   ?? 0) > 0 ? "\(grouped[.auxOutput]!.count) aux"   : nil,
-            (grouped[.groupOutput]?.count ?? 0) > 0 ? "\(grouped[.groupOutput]!.count) grp"  : nil,
-            (grouped[.matrixOutput]?.count ?? 0) > 0 ? "\(grouped[.matrixOutput]!.count) mtx" : nil,
-            (grouped[.controlGroup]?.count ?? 0) > 0 ? "\(grouped[.controlGroup]!.count) CG"  : nil,
-        ].compactMap { $0 }.joined(separator: " · ")
-    }
-
     /// Helper to convert a stored map into the preview array.
     private func setSyncedPreview(from map: [Int: String]) {
         x32SyncedChannels = map.keys.sorted().map { ch in (ch: ch, name: map[ch] ?? "") }
@@ -2777,7 +2763,8 @@ private struct ExternalDeviceDetailEditor: View {
                                 }
                             } else {
                                 HStack {
-                                    Text(isDigiCoConsole ? "Send Port" : "Port")
+                                    Text(isDigiCoConsole ? "Relay sends to port" : "Port")
+                                    Spacer()
                                     DeferredNumberField("Port", value: Binding<Int>(
                                         get: { Int(device.port) },
                                         set: { device.port = UInt16(max(0, min(65535, $0))) }
@@ -2787,7 +2774,8 @@ private struct ExternalDeviceDetailEditor: View {
                                 }
                                 if isDigiCoConsole {
                                     HStack {
-                                        Text("Receive Port")
+                                        Text("Relay listens on port")
+                                        Spacer()
                                         TextField(
                                             "8000",
                                             value: Binding(
@@ -2931,19 +2919,11 @@ private struct ExternalDeviceDetailEditor: View {
                                 // Model-specific controls
                                 switch model {
                                 case .digico:
-                                    Divider().padding(.vertical, 4)
-
-                                    // Console model (SD12, Q338, etc.) — below brand picker
-                                    HStack(spacing: 8) {
-                                        Text("Model")
-                                            .font(.subheadline)
-                                        Spacer()
-                                    }
-                                    Picker("Model", selection: Binding(
+                                    Picker("DiGiCo model", selection: Binding(
                                         get: { device.digicoConsoleModel },
                                         set: { newModel in
                                             device.digicoConsoleModel = newModel
-                                            // Auto-fill scan counts when a model is chosen
+                                            // Fill the scan limits in when a model is first chosen.
                                             if let m = newModel, device.digicoMaxScanCounts.isEmpty {
                                                 device.digicoMaxScanCounts = m.maxScanCounts
                                             }
@@ -2956,173 +2936,11 @@ private struct ExternalDeviceDetailEditor: View {
                                         }
                                     }
                                     .pickerStyle(.menu)
+                                    .fixedSize()
 
+                                    digicoChannelNamesCard
 
-
-                                    HStack {
-                                        Button("Import Show RTF…") {
-                                            showingDiGiCoRTFImporter = true
-                                        }
-                                        .disabled(!device.isEnabled)
-
-                                        Button(role: .destructive) {
-                                            device.digicoRTFFileName = nil
-                                            device.digicoRTFImportedAt = nil
-                                            device.digicoInputChannels = []
-                                            digicoRTFImportError = nil
-                                            onChange()
-                                        } label: {
-                                            Text("Clear")
-                                        }
-                                        .disabled(device.digicoInputChannels.isEmpty)
-
-                                        Button("Sync from DiGiCo") {
-                                            digicoSyncService.sync(deviceId: device.id)
-                                        }
-                                        .disabled(!device.isEnabled || device.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || digicoSyncService.isCancellable)
-
-                                        Spacer()
-
-                                        if !device.digicoInputChannels.isEmpty {
-                                            Text("\(device.digicoInputChannels.count) channels")
-                                                .font(.footnote)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-
-                                    if let fileName = device.digicoRTFFileName {
-                                        let ts = device.digicoRTFImportedAt
-                                        Text(ts != nil ? "Imported: \(fileName) • \(ts!.formatted(date: .abbreviated, time: .shortened))" : "Imported: \(fileName)")
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                    } else {
-                                        Text("Import a DiGiCo show RTF to populate available input channels for mapping.")
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                    }
-
-                                    if let err = digicoRTFImportError {
-                                        Text(err)
-                                            .font(.footnote)
-                                            .foregroundStyle(.red)
-                                    }
-
-                                    Group {
-                                        switch digicoSyncService.state {
-                                        case .idle:
-                                            if device.digicoInputChannels.isEmpty && device.digicoDiscoveredChannels.isEmpty {
-                                                Text("Import an RTF or sync from a live console to populate channel names.")
-                                                    .font(.footnote)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        case .syncing(let progress):
-                                            HStack(spacing: 8) {
-                                                ProgressView().controlSize(.small)
-                                                Text(progress).font(.footnote).foregroundStyle(.secondary)
-                                                Spacer()
-                                                if digicoSyncService.isCancellable {
-                                                    Button("Cancel") { digicoSyncService.cancel() }
-                                                        .font(.footnote).buttonStyle(.borderless).foregroundStyle(.red)
-                                                }
-                                            }
-                                        case .succeeded(let inputs, let other, let date):
-                                            Text("Synced \(date.formatted(date: .abbreviated, time: .shortened)) · \(inputs) inputs, \(other) aux/group/matrix/CG")
-                                                .font(.footnote).foregroundStyle(.secondary)
-                                        case .noChannelsFound:
-                                            Text("No channels found. Verify console IP and that DiGiCo OSC is enabled (Setup → OSC).")
-                                                .font(.footnote).foregroundStyle(.orange)
-                                        case .portUnavailable(let port):
-                                            Text("Port \(port) is already in use. Change the Receive Port or quit the other app holding it.")
-                                                .font(.footnote).foregroundStyle(.red)
-                                        case .consoleNotResponding:
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("Console not responding. Check:").font(.footnote).foregroundStyle(.red)
-                                                ForEach([
-                                                    "Console IP address is correct",
-                                                    "DiGiCo OSC is enabled (Setup → OSC)",
-                                                    "Console Receive Port matches console setting (default 9000)",
-                                                    "Receive Port matches the console's OSC send port (default 8000)",
-                                                    "Relay has Local Network permission (System Settings → Privacy → Local Network)",
-                                                ], id: \.self) { line in
-                                                    Text("• \(line)").font(.footnote).foregroundStyle(.secondary)
-                                                }
-                                            }
-                                        case .networkPermissionDenied:
-                                            Text("Relay needs Local Network access. Enable it in System Settings → Privacy → Local Network.")
-                                                .font(.footnote).foregroundStyle(.red)
-                                        case .failed(let msg):
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(msg).font(.footnote).foregroundStyle(.red)
-                                                ForEach([
-                                                    "Verify Console IP, Send Port, and Receive Port",
-                                                    "Check Local Network permission in System Settings → Privacy",
-                                                    "Make sure no other app holds the local listen port",
-                                                ], id: \.self) { line in
-                                                    Text("• \(line)").font(.footnote).foregroundStyle(.secondary)
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // Channel count pill — tap to view full synced channel list
-                                    let digicoSyncPillText = digicoChannelCountPill(device: device)
-                                    if !digicoSyncPillText.isEmpty {
-                                        Button {
-                                            showingDiGiCoSyncedChannels = true
-                                        } label: {
-                                            HStack(spacing: 6) {
-                                                Image(systemName: "waveform")
-                                                    .imageScale(.small)
-                                                Text(digicoSyncPillText)
-                                            }
-                                            .font(.caption)
-                                            .foregroundStyle(.primary)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 5)
-                                            .background(.secondary.opacity(0.15), in: Capsule())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .sheet(isPresented: $showingDiGiCoSyncedChannels) {
-                                            DiGiCoSyncedChannelsSheet(device: device)
-                                        }
-                                    }
-
-                                    DisclosureGroup("Advanced") {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            HStack {
-                                                Text("Max scan count per type")
-                                                    .font(.caption).foregroundStyle(.secondary)
-                                                Spacer()
-                                                if let model = device.digicoConsoleModel {
-                                                    Button("Reset to \(model.rawValue) defaults") {
-                                                        device.digicoMaxScanCounts = model.maxScanCounts
-                                                        onChange()
-                                                    }
-                                                    .font(.footnote)
-                                                    .buttonStyle(.borderless)
-                                                    .foregroundStyle(.blue)
-                                                }
-                                            }
-                                            ForEach(DashboardGraph.DiGiCoChannelType.allCases, id: \.self) { type in
-                                                HStack {
-                                                    Text(type.displayName).font(.footnote)
-                                                    Spacer()
-                                                    Stepper(
-                                                        value: Binding(
-                                                            get: { device.digicoMaxScanCounts[type.rawValue] ?? type.defaultMaxScanCount },
-                                                            set: { device.digicoMaxScanCounts[type.rawValue] = $0; onChange() }
-                                                        ),
-                                                        in: 1...512, step: 8
-                                                    ) {
-                                                        Text("\(device.digicoMaxScanCounts[type.rawValue] ?? type.defaultMaxScanCount)")
-                                                            .font(.footnote).monospacedDigit()
-                                                    }
-                                                    .controlSize(.mini)
-                                                }
-                                            }
-                                        }
-                                    }
-                                    .font(.footnote)
+                                    digicoScanLimits
 
                                 case .allenHeathQu:
                                     Divider().padding(.vertical, 4)
@@ -4272,6 +4090,9 @@ private struct ExternalDeviceDetailEditor: View {
     }
 
     private func portHint(fixedPort: UInt16?) -> String? {
+        if device.kind == .audioConsole, device.audioConsoleModel == .digico {
+            return "On the console, under External Control, set this Mac's Rcv to \(digicoConsolePort) and Send to \(DiGiCoConsoleSyncService.consoleReplyPort(for: device))."
+        }
         if let fixedPort {
             let what = device.kind == .audioConsole ? "this console" : "this device"
             return "Relay always uses port \(Self.plainNumberString(fixedPort)) for \(what)."
@@ -4350,6 +4171,12 @@ private struct ExternalDeviceDetailEditor: View {
         case tcp(host: String, port: UInt16)
         case osc(host: String, port: UInt16)
         case quTest(host: String, port: UInt16)
+        case digico(host: String, port: UInt16, replyPort: UInt16)
+    }
+
+    /// The port the DiGiCo console receives on (its Rcv port for this Mac).
+    private var digicoConsolePort: UInt16 {
+        device.port > 0 ? device.port : 9000
     }
 
     private var trimmedHost: String {
@@ -4372,6 +4199,12 @@ private struct ExternalDeviceDetailEditor: View {
                 return .tcp(host: host, port: device.port)
             case .allenHeathQu:
                 return .quTest(host: host, port: 51325)
+            case .digico:
+                return .digico(
+                    host: host,
+                    port: digicoConsolePort,
+                    replyPort: DiGiCoConsoleSyncService.consoleReplyPort(for: device)
+                )
             default:
                 return nil
             }
@@ -4382,7 +4215,8 @@ private struct ExternalDeviceDetailEditor: View {
 
     private var statusAddress: String {
         switch statusProbe {
-        case .tcp(let host, let port), .osc(let host, let port), .quTest(let host, let port):
+        case .tcp(let host, let port), .osc(let host, let port), .quTest(let host, let port),
+             .digico(let host, let port, _):
             return "\(host) · port \(port)"
         case nil:
             return trimmedHost
@@ -4420,6 +4254,8 @@ private struct ExternalDeviceDetailEditor: View {
                 return summary(dLiveSyncedChannels.count, dLiveLastSyncAt)
             case .allenHeathQu:
                 return "Qu consoles talk to one app at a time, so Relay only checks when you ask."
+            case .digico:
+                return summary(device.digicoInputChannels.count, device.digicoOSCSyncedAt ?? device.digicoRTFImportedAt)
             default:
                 return nil
             }
@@ -4439,6 +4275,200 @@ private struct ExternalDeviceDetailEditor: View {
         case .quTest(let host, let port):
             quStatusToken = statusCheck.begin()
             quTestService.test(host: host, port: port)
+        case .digico(let host, let port, let replyPort):
+            statusCheck.checkDiGiCo(
+                host: host,
+                consolePort: port,
+                replyPort: replyPort,
+                listenerOwner: "digico-status-\(device.id.uuidString)"
+            )
+        }
+    }
+
+    // MARK: DiGiCo channel names
+
+    /// Aux, group, matrix and control-group counts from the last read, e.g. "19 aux · 15 grp".
+    private var digicoOtherChannelsText: String {
+        let grouped = Dictionary(grouping: device.digicoDiscoveredChannels, by: \.channelType)
+        let parts: [(DashboardGraph.DiGiCoChannelType, String)] = [
+            (.auxOutput, "aux"), (.groupOutput, "grp"), (.matrixOutput, "mtx"), (.controlGroup, "CG"),
+        ]
+        return parts.compactMap { type, label in
+            let count = grouped[type]?.count ?? 0
+            return count > 0 ? "\(count) \(label)" : nil
+        }
+        .joined(separator: " · ")
+    }
+
+    private struct DiGiCoReadProblem {
+        let message: String
+        var checks: [String] = []
+    }
+
+    private var digicoReadProblem: DiGiCoReadProblem? {
+        let replyPort = DiGiCoConsoleSyncService.consoleReplyPort(for: device)
+        switch digicoSyncService.state {
+        case .noChannelsFound:
+            return DiGiCoReadProblem(message: "The console answered but listed no channels.")
+        case .portUnavailable(let port):
+            return DiGiCoReadProblem(message: "Another app is using port \(port). Quit it, or change the port Relay listens on.")
+        case .consoleNotResponding:
+            return DiGiCoReadProblem(message: "The console didn't answer.", checks: [
+                "The console's IP address is right.",
+                "This Mac is set up under External Control on the console, with Rcv \(digicoConsolePort) and Send \(replyPort).",
+                "Relay has Local Network access (System Settings → Privacy & Security → Local Network).",
+            ])
+        case .networkPermissionDenied:
+            return DiGiCoReadProblem(message: "Relay needs Local Network access. Turn it on in System Settings → Privacy & Security → Local Network.")
+        case .failed(let message):
+            return DiGiCoReadProblem(message: message, checks: [
+                "The console's IP address and ports are right.",
+                "No other app is using port \(replyPort).",
+            ])
+        case .idle, .syncing, .succeeded:
+            return nil
+        }
+    }
+
+    private func clearDiGiCoNames() {
+        device.digicoInputChannels = []
+        device.digicoDiscoveredChannels = []
+        device.digicoRTFFileName = nil
+        device.digicoRTFImportedAt = nil
+        device.digicoOSCSyncedAt = nil
+        device.lastChannelSyncAt = nil
+        digicoRTFImportError = nil
+        onChange()
+    }
+
+    private var digicoChannelNamesCard: some View {
+        let isReading = digicoSyncService.isCancellable
+        let otherChannels = digicoOtherChannelsText
+        return GroupBox {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Button {
+                        digicoSyncService.sync(deviceId: device.id)
+                    } label: {
+                        Label(isReading ? "Reading…" : "Read Names", systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!device.isEnabled || trimmedHost.isEmpty || isReading)
+
+                    if case .syncing(let progress) = digicoSyncService.state {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(progress)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Button("Cancel") { digicoSyncService.cancel() }
+                            .buttonStyle(.borderless)
+                            .font(.footnote)
+                    }
+
+                    Spacer()
+
+                    if !isReading, let readAt = device.digicoOSCSyncedAt {
+                        Text("Read \(DeviceReadTime.string(readAt))")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let problem = digicoReadProblem {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(problem.message, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        ForEach(problem.checks, id: \.self) { check in
+                            Text("• \(check)")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let error = digicoRTFImportError {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if device.digicoInputChannels.isEmpty {
+                    DeviceCardNote("No names yet. Read them from the console, or import a show file exported from it (RTF).")
+                } else {
+                    ChannelNameGrid(names: device.digicoInputChannels.map { (channel: $0.channel, name: $0.name) })
+                }
+
+                HStack(spacing: 16) {
+                    if !otherChannels.isEmpty {
+                        Button {
+                            showingDiGiCoSyncedChannels = true
+                        } label: {
+                            Label(otherChannels, systemImage: "list.bullet")
+                        }
+                        .help("Show aux, group, matrix and control group names")
+                    }
+
+                    Button("Import Show File…") {
+                        showingDiGiCoRTFImporter = true
+                    }
+                    .disabled(!device.isEnabled)
+
+                    Spacer()
+
+                    if !device.digicoInputChannels.isEmpty || !device.digicoDiscoveredChannels.isEmpty {
+                        Button("Clear Names", role: .destructive) {
+                            clearDiGiCoNames()
+                        }
+                    }
+                }
+                .buttonStyle(.borderless)
+                .font(.footnote)
+
+                if let fileName = device.digicoRTFFileName {
+                    let imported = device.digicoRTFImportedAt.map { ", imported \(DeviceReadTime.string($0))" } ?? ""
+                    DeviceCardNote("Names from \(fileName)\(imported).")
+                }
+            }
+        } label: {
+            Label("Channel Names", systemImage: "character.textbox")
+        }
+        .sheet(isPresented: $showingDiGiCoSyncedChannels) {
+            DiGiCoSyncedChannelsSheet(device: device)
+        }
+    }
+
+    private var digicoScanLimits: some View {
+        DisclosureGroup("Scan limits") {
+            VStack(alignment: .leading, spacing: 8) {
+                DeviceCardNote("How many of each channel type Relay asks the console about when it reads names.")
+                ForEach(DashboardGraph.DiGiCoChannelType.allCases, id: \.self) { type in
+                    let count = Binding(
+                        get: { device.digicoMaxScanCounts[type.rawValue] ?? type.defaultMaxScanCount },
+                        set: { device.digicoMaxScanCounts[type.rawValue] = $0; onChange() }
+                    )
+                    HStack {
+                        Text(type.displayName)
+                        Spacer()
+                        Text("\(count.wrappedValue)")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Stepper(type.displayName, value: count, in: 1...512, step: 8)
+                            .labelsHidden()
+                    }
+                }
+                if let model = device.digicoConsoleModel {
+                    Button("Reset to \(model.rawValue) Defaults") {
+                        device.digicoMaxScanCounts = model.maxScanCounts
+                        onChange()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.footnote)
+                }
+            }
+            .padding(.top, 6)
         }
     }
 
