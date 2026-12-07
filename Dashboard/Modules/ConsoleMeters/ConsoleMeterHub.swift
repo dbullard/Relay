@@ -4,12 +4,28 @@ import Observation
 
 // MARK: - Source interface
 
+/// One input channel's compressor and gate, as the console reports them.
+nonisolated struct ConsoleChannelDynamics: Equatable, Sendable {
+    /// dB of compressor gain reduction (0 = none). Nil when the compressor is switched out or
+    /// its state isn't known yet: the console stops updating the meter while it's out.
+    var gainReductionDB: Float?
+    /// dB the gate is turning the signal down (0 = open, `gateShut` = shut). Nil when the gate
+    /// is switched out or its state isn't known yet.
+    var gateAttenuationDB: Float?
+
+    /// The gate is fully shut, at its range.
+    static let gateShut = Float.infinity
+    static let none = ConsoleChannelDynamics()
+}
+
 /// The newest input levels from one console.
 nonisolated struct ConsoleMeterFrame: Equatable, Sendable {
     /// Input channel levels in dBFS, channel 1 first.
     var levelsDB: [Float]
     /// When the console was last heard from.
     var receivedAt: Date
+    /// Compressor and gate per channel, channel 1 first. Empty when not read.
+    var dynamics: [ConsoleChannelDynamics] = []
 }
 
 /// Where a console's meters come from, and how to reach it.
@@ -34,6 +50,13 @@ protocol ConsoleMeterSource: AnyObject {
     /// The input channels (1-based) something on screen shows. Sources that always read
     /// every channel can ignore this.
     func setChannels(_ channels: [Int])
+    /// Whether something on screen shows compressor and gate activity. Sources that can't
+    /// read it ignore this.
+    func setReadsDynamics(_ readsDynamics: Bool)
+}
+
+extension ConsoleMeterSource {
+    func setReadsDynamics(_ readsDynamics: Bool) {}
 }
 
 /// What a meter bridge shows for one console: levels, peak holds and connection status.
@@ -61,6 +84,8 @@ final class ConsoleMeterDisplay {
     private(set) var levelsDB: [Float] = []
     /// Peak hold per channel, in dBFS.
     private(set) var peaksDB: [Float] = []
+    /// Compressor and gate per channel (channel 1 first); empty when not read or not live.
+    private(set) var dynamics: [ConsoleChannelDynamics] = []
 
     @ObservationIgnored private var peakSetAt: [Date] = []
     @ObservationIgnored private var startedAt = Date()
@@ -85,6 +110,7 @@ final class ConsoleMeterDisplay {
         if status != .connecting { status = .connecting }
         if !levelsDB.isEmpty { levelsDB = [] }
         if !peaksDB.isEmpty { peaksDB = [] }
+        if !dynamics.isEmpty { dynamics = [] }
         peakSetAt = []
     }
 
@@ -124,6 +150,9 @@ final class ConsoleMeterDisplay {
         )
         if nextLevels != levelsDB { levelsDB = nextLevels }
         if nextPeaks != peaksDB { peaksDB = nextPeaks }
+        // The console applies its own attack and release to these, so they're shown as sent.
+        let nextDynamics = isFresh ? (frame?.dynamics ?? []) : []
+        if nextDynamics != dynamics { dynamics = nextDynamics }
         return moving
     }
 
@@ -181,11 +210,14 @@ final class ConsoleMeterHub {
         var endpoint: ConsoleMeterEndpoint
         /// Input channels this bridge shows, 1-based.
         var channels: [Int]
+        /// Whether this bridge shows compressor and gate activity.
+        var showsDynamics: Bool
 
-        init(deviceID: UUID, endpoint: ConsoleMeterEndpoint, channels: [Int]) {
+        init(deviceID: UUID, endpoint: ConsoleMeterEndpoint, channels: [Int], showsDynamics: Bool = false) {
             self.deviceID = deviceID
             self.endpoint = endpoint
             self.channels = channels
+            self.showsDynamics = showsDynamics
         }
 
         /// An X32/M32 bridge (it reads all 32 inputs whatever is shown).
@@ -199,6 +231,8 @@ final class ConsoleMeterHub {
         var endpoint: ConsoleMeterEndpoint
         /// Every channel any bridge on this console shows, ascending.
         var channels: [Int]
+        /// Whether any of those bridges shows compressor and gate activity.
+        var dynamics: Bool = false
     }
 
     nonisolated static let tickInterval: TimeInterval = 1.0 / 30.0
@@ -240,15 +274,19 @@ final class ConsoleMeterHub {
     nonisolated static func wantedSources(consumers: [UUID: Consumer]) -> [UUID: Wanted] {
         var endpoints: [UUID: ConsoleMeterEndpoint] = [:]
         var channels: [UUID: Set<Int>] = [:]
+        var dynamics: Set<UUID> = []
         for (_, consumer) in consumers.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
             let endpoint = endpoints[consumer.deviceID] ?? consumer.endpoint
             endpoints[consumer.deviceID] = endpoint
             guard endpoint == consumer.endpoint else { continue }
             channels[consumer.deviceID, default: []].formUnion(consumer.channels)
+            if consumer.showsDynamics { dynamics.insert(consumer.deviceID) }
         }
         var wanted: [UUID: Wanted] = [:]
         for (deviceID, endpoint) in endpoints {
-            wanted[deviceID] = Wanted(endpoint: endpoint, channels: (channels[deviceID] ?? []).sorted())
+            wanted[deviceID] = Wanted(
+                endpoint: endpoint, channels: (channels[deviceID] ?? []).sorted(), dynamics: dynamics.contains(deviceID)
+            )
         }
         return wanted
     }
@@ -264,12 +302,14 @@ final class ConsoleMeterHub {
         }
         for (deviceID, want) in wanted {
             if let running = sources[deviceID] {
+                running.source.setReadsDynamics(want.dynamics)
                 running.source.setChannels(want.channels)
                 continue
             }
             let source = Self.makeSource(deviceID: deviceID, endpoint: want.endpoint)
             sources[deviceID] = (want.endpoint, source)
             display(for: deviceID).reset()
+            source.setReadsDynamics(want.dynamics)
             source.setChannels(want.channels)
             source.start()
         }
