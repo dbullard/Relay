@@ -102,7 +102,7 @@ struct OnboardingDevicesStepView: View {
             }
             Spacer(minLength: 8)
             if !discoveryService.isScanning, addableResults.count > 1 {
-                Button("Add All") { addableResults.forEach(add) }
+                Button("Add All") { add(addableResults) }
             }
             if !results.isEmpty || discoveryService.isScanning {
                 Button("Scan Again") { discoveryService.startScan() }
@@ -256,16 +256,30 @@ struct OnboardingDevicesStepView: View {
     }
 
     private func add(_ result: ExternalDeviceDiscoveryResult) {
+        add([result])
+    }
+
+    /// Adds or moves each device, then reads their details (channel names, Shure names) as
+    /// one batch, so Add All refreshes Shure devices a few at a time rather than all at once.
+    private func add(_ results: [ExternalDeviceDiscoveryResult]) {
+        var added: [ExternalDeviceConfig] = []
+        var moved: [ExternalDeviceConfig] = []
         withAnimation(.easeOut(duration: 0.15)) {
-            switch match(result) {
-            case .alreadyAdded:
-                break
-            case .moved(let deviceID, let previousHost):
-                ExternalDeviceScanAdding.updateMovedDevice(deviceID, from: previousHost, to: result, store: store)
-            case .new:
-                ExternalDeviceScanAdding.add(result, service: discoveryService, store: store)
+            for result in results {
+                switch match(result) {
+                case .alreadyAdded:
+                    break
+                case .moved(let deviceID, let previousHost):
+                    ExternalDeviceScanAdding.updateMovedDevice(deviceID, from: previousHost, to: result, store: store)
+                    if let device = store.devices.first(where: { $0.id == deviceID }) {
+                        moved.append(device)
+                    }
+                case .new:
+                    added.append(ExternalDeviceScanAdding.add(result, service: discoveryService, store: store))
+                }
             }
         }
+        ExternalDeviceScanAdding.readDetailsAfterAdding(added: added, moved: moved)
     }
 
     /// Adds a device with no address and opens the External Devices editor on it.

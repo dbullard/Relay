@@ -48,8 +48,6 @@ struct ExternalDevicesSettingsView: View {
     @State private var isRefreshingShureInBackground: Bool = false
     @State private var shureRefreshStatus: String = "Refreshing Shure device names…"
     @State private var shureRefreshToken: UUID = UUID()
-    @State private var isRefreshingX32AfterScan: Bool = false
-    @State private var x32RefreshToken: UUID = UUID()
 #if os(iOS)
     @State private var editMode: EditMode = .inactive
 #else
@@ -85,70 +83,6 @@ struct ExternalDevicesSettingsView: View {
 
     private func isX32FamilyModel(_ modelIdentifier: String?) -> Bool {
         X32ModelIdentifier.matches(modelIdentifier)
-    }
-
-    private func autoSyncX32AfterDiscovery(_ devices: [ExternalDeviceConfig]) {
-        let x32Devices = devices.filter { device in
-            device.kind == .audioConsole && device.isEnabled && isX32FamilyModel(device.consoleModelIdentifier)
-        }
-        guard !x32Devices.isEmpty else { return }
-
-        let token = UUID()
-        x32RefreshToken = token
-        isRefreshingX32AfterScan = true
-
-        Task.detached(priority: .utility) {
-            for device in x32Devices {
-                let shouldContinue = await MainActor.run {
-                    isRefreshingX32AfterScan && x32RefreshToken == token
-                }
-                guard shouldContinue else { break }
-
-                let map = await ConsoleConnectorRegistry.shared
-                    .syncX32ChannelNames(externalDeviceId: device.id, channelCount: 32, timeout: 2.0)
-
-                if !map.isEmpty {
-                    let defaultsKey = "prodlink.x32sync.map.\(device.id.uuidString)"
-                    let tsKey = "prodlink.x32sync.ts.\(device.id.uuidString)"
-                    if let data = try? JSONEncoder().encode(map) {
-                        UserDefaults.standard.set(data, forKey: defaultsKey)
-                        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: tsKey)
-                    }
-                }
-
-                try? await Task.sleep(nanoseconds: 150_000_000)
-            }
-
-            await MainActor.run {
-                if x32RefreshToken == token {
-                    isRefreshingX32AfterScan = false
-                }
-            }
-        }
-    }
-
-    private func autoSyncDLiveAfterDiscovery(_ devices: [ExternalDeviceConfig]) {
-        let dLiveDevices = devices.filter { device in
-            device.kind == .audioConsole && device.isEnabled && device.audioConsoleModel == .allenHeathDlive
-        }
-        guard !dLiveDevices.isEmpty else { return }
-
-        Task.detached(priority: .utility) {
-            for device in dLiveDevices {
-                let map = await ConsoleConnectorRegistry.shared
-                    .syncAllenHeathChannelNames(externalDeviceId: device.id, channelCount: 128, timeout: 1.0)
-
-                guard !map.isEmpty else { continue }
-
-                await MainActor.run {
-                    store.updateDevice(id: device.id) { device in
-                        device.lastChannelSyncAt = Date()
-                    }
-                    persistDLiveSync(map: map, at: Date(), deviceID: device.id)
-                }
-                try? await Task.sleep(nanoseconds: 150_000_000)
-            }
-        }
     }
 
     init(initialDeviceID: ExternalDeviceConfig.ID? = nil, entryMode: EntryMode = .full) {
@@ -223,26 +157,6 @@ struct ExternalDevicesSettingsView: View {
         }
         let upper = device.name.uppercased()
         return upper.contains("PSM 900") || upper.contains("PSM900")
-    }
-
-    private static nonisolated func isP10TDevice(_ device: ExternalDeviceConfig) -> Bool {
-        let model = device.shureModelIdentifier?.uppercased() ?? ""
-        let name = device.name.uppercased()
-        if model.contains("P10T") || model.contains("PSM1000") {
-            return true
-        }
-        if name.contains("P10T") || name.contains("PSM 1000") || name.contains("PSM1000") {
-            return true
-        }
-        if let uacn = device.shureDiscoveryUACN?.uppercased(),
-           uacn.contains("P10T") || uacn.contains("PSM1000") {
-            return true
-        }
-        if let fctn = device.shureDiscoveryFCTN?.uppercased(),
-           fctn.contains("P10T") || fctn.contains("PSM1000") {
-            return true
-        }
-        return false
     }
 
     private func isPSM1000Name(_ name: String) -> Bool {
@@ -742,8 +656,7 @@ struct ExternalDevicesSettingsView: View {
                 Button(action: {
                     backfillScanIdentities()
                     let outcome = applySelectedDiscoveryResults()
-                    autoSyncX32AfterDiscovery(outcome.added)
-                    autoSyncDLiveAfterDiscovery(outcome.added)
+                    ExternalDeviceScanAdding.syncConsoleChannelNames(outcome.added)
                     selectedDiscoveryKeys.removeAll()
                     discoveryService.stopScan()
                     showsDiscoverySheet = false
@@ -1051,138 +964,11 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func runShureRefresh(devices: [ExternalDeviceConfig], refreshToken: UUID) async {
-        let p10tDevices = devices.filter { Self.isP10TDevice($0) }
-        let nonP10tDevices = devices.filter { !Self.isP10TDevice($0) }
-#if DEBUG
-        print("[ExternalDevices] Shure refresh classification p10t=\(p10tDevices.count) nonP10t=\(nonP10tDevices.count)")
-        for device in p10tDevices {
-            let model = device.shureModelIdentifier ?? ""
-            let uacn = device.shureDiscoveryUACN ?? ""
-            let fctn = device.shureDiscoveryFCTN ?? ""
-            print("[ExternalDevices] Shure refresh P10T device=\(device.name) host=\(device.host):\(device.port) model=\(model) uacn=\(uacn) fctn=\(fctn)")
-        }
-#endif
-        let p10tSnapshot = p10tDevices
-        let nonP10tSnapshot = nonP10tDevices
-
-        async let nonP10tRefresh: Void = {
-            let total = nonP10tSnapshot.count
-            var completedCount = 0
-            var timeoutCount = 0
-            let maxConcurrent = 4
-            var iterator = Array(nonP10tSnapshot.enumerated()).makeIterator()
-
-            await withTaskGroup(of: (Int, Bool, ExternalDeviceConfig).self) { group in
-                func submitNext() {
-                    guard let next = iterator.next() else { return }
-                    let (index, device) = next
-                    group.addTask {
-                        let shouldContinue = await MainActor.run {
-                            isShureRefreshCurrent(refreshToken)
-                        }
-                        guard shouldContinue else { return (index, false, device) }
-                        let label = "(\(index + 1)/\(total)) \(device.name) \(device.host)"
-                        await MainActor.run {
-                            shureRefreshStatus = "Refreshing \(label)…"
-                        }
-                        let completed = await Self.refreshShureAfterScanWithTimeout(device)
-                        if completed {
-                            await MainActor.run {
-                                store.updateDevice(id: device.id) { device in
-                                    device.lastChannelSyncAt = Date()
-                                }
-                            }
-                        }
-                        return (index, completed, device)
-                    }
-                }
-
-                if total > 0 {
-                    for _ in 0..<min(maxConcurrent, total) {
-                        submitNext()
-                    }
-
-                    while let (_, completed, device) = await group.next() {
-                        if completed {
-                            completedCount += 1
-                        } else {
-                            timeoutCount += 1
-                            let label = "\(device.name) \(device.host)"
-                            await MainActor.run {
-                                shureRefreshStatus = "Timed out \(label)"
-                            }
-#if DEBUG
-                            print("[ExternalDevices] Shure refresh timed out device=\(device.name) host=\(device.host):\(device.port)")
-#endif
-                        }
-                        submitNext()
-                    }
-                }
-            }
-#if DEBUG
-            if completedCount < total {
-                print("[ExternalDevices] Shure refresh incomplete completed=\(completedCount) total=\(total) timeouts=\(timeoutCount)")
-            } else {
-                print("[ExternalDevices] Shure refresh complete completed=\(completedCount) total=\(total)")
-            }
-#endif
-        }()
-
-        if !p10tSnapshot.isEmpty {
-#if DEBUG
-            print("[ExternalDevices] Shure P10T post-refresh start count=\(p10tSnapshot.count)")
-#endif
-            for (index, device) in p10tSnapshot.enumerated() {
-#if DEBUG
-                let existing = device.shureDeviceIDName ?? ""
-                print("[ExternalDevices] Shure P10T device ID refresh start device=\(device.name) host=\(device.host):\(device.port) existing=\(existing)")
-#endif
-                let label = "(\(index + 1)/\(p10tSnapshot.count)) \(device.name) \(device.host)"
-                await MainActor.run {
-                    shureRefreshStatus = "Refreshing \(label) names…"
-                }
-                _ = await ShureWirelessService.refreshDeviceIDNameSync(
-                    for: device,
-                    allowP10T: true,
-                    forceRefresh: true,
-                    timeoutSeconds: 8.0
-                )
-                await MainActor.run {
-                    shureRefreshStatus = "Refreshing \(label) channel names…"
-                }
-                _ = await ShureWirelessService.refreshChannelNamesSync(
-                    for: device,
-                    timeoutSeconds: 3.0
-                )
-                await MainActor.run {
-                    store.updateDevice(id: device.id) { device in
-                        device.lastChannelSyncAt = Date()
-                    }
-                }
-            }
-#if DEBUG
-            print("[ExternalDevices] Shure P10T post-refresh done")
-#endif
-        }
-
-        _ = await nonP10tRefresh
-        Task.detached(priority: .utility) {
-#if DEBUG
-            print("[ExternalDevices] Shure device ID post-refresh start count=\(devices.count)")
-#endif
-
-            for device in nonP10tSnapshot {
-                await ShureWirelessService.refreshDeviceIDName(for: device)
-            }
-
-#if DEBUG
-            print("[ExternalDevices] Shure device ID post-refresh done")
-#endif
-        }
-
-#if DEBUG
-        print("[ExternalDevices] Shure refresh main loop complete")
-#endif
+        await ExternalDeviceScanAdding.refreshShureDevices(
+            devices,
+            status: { message in await MainActor.run { shureRefreshStatus = message } },
+            shouldContinue: { await MainActor.run { isShureRefreshCurrent(refreshToken) } }
+        )
     }
 
     private func runX32Resync(devices: [ExternalDeviceConfig], refreshToken: UUID) async {
@@ -1220,66 +1006,7 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func persistX32Sync(map: [Int: String], at: Date, deviceID: UUID) {
-        let mapKey = "prodlink.x32sync.map.\(deviceID.uuidString)"
-        let tsKey = "prodlink.x32sync.ts.\(deviceID.uuidString)"
-        do {
-            let data = try JSONEncoder().encode(map)
-            UserDefaults.standard.set(data, forKey: mapKey)
-        } catch {
-            UserDefaults.standard.removeObject(forKey: mapKey)
-        }
-        UserDefaults.standard.set(at.timeIntervalSince1970, forKey: tsKey)
-    }
-
-    private func persistDLiveSync(map: [Int: String], at: Date, deviceID: UUID) {
-        let mapKey = "prodlink.ah.sync.map.\(deviceID.uuidString)"
-        let tsKey = "prodlink.ah.sync.ts.\(deviceID.uuidString)"
-        do {
-            let data = try JSONEncoder().encode(map)
-            UserDefaults.standard.set(data, forKey: mapKey)
-        } catch {
-            UserDefaults.standard.removeObject(forKey: mapKey)
-        }
-        UserDefaults.standard.set(at.timeIntervalSince1970, forKey: tsKey)
-        UserDefaults.standard.removeObject(forKey: "prodlink.dlive.sync.map.\(deviceID.uuidString)")
-        UserDefaults.standard.removeObject(forKey: "prodlink.dlive.sync.ts.\(deviceID.uuidString)")
-    }
-
-    private static nonisolated func refreshShureAfterScanWithTimeout(_ device: ExternalDeviceConfig) async -> Bool {
-        let isP10T = Self.isP10TDevice(device)
-
-#if DEBUG
-        print("[ExternalDevices] Shure refresh task start device=\(device.name) host=\(device.host):\(device.port)")
-#endif
-
-        if isP10T {
-            // Skip P10T during the concurrent phase; a sequential pass runs later.
-            return true
-        }
-
-        let timeout: TimeInterval = 18.0
-        return await withTaskGroup(of: (Bool, Bool)?.self) { group in
-            group.addTask {
-                let result = await ShureWirelessService.refreshShureAfterScan(for: device)
-                return result
-            }
-            group.addTask {
-                let nanos = UInt64(max(0, timeout) * 1_000_000_000)
-                try? await Task.sleep(nanoseconds: nanos)
-                return nil
-            }
-            let resultTuple = await group.next() ?? nil
-            group.cancelAll()
-            let result = resultTuple.map { $0.0 || $0.1 } ?? false
-#if DEBUG
-            if let resultTuple {
-                print("[ExternalDevices] Shure refresh task done device=\(device.name) idOK=\(resultTuple.0) channelOK=\(resultTuple.1)")
-            } else {
-                print("[ExternalDevices] Shure refresh task timeout device=\(device.name)")
-            }
-#endif
-            return result
-        }
+        ExternalDeviceScanAdding.persistX32ChannelNames(map, at: at, deviceID: deviceID)
     }
 
     private func toggleDiscoverySelection(_ result: ExternalDeviceDiscoveryResult) {
