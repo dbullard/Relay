@@ -336,6 +336,10 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     private let quService = QuDiscoveryService()
     private var quCancellable: AnyCancellable?
     private var quSweepCancellable: AnyCancellable?
+    /// The Qu sweep waits for the dLive sweep: both use TCP 51325, and a Qu-5/6/7 serves one
+    /// client at a time, so running them together let the Qu search take the only connection
+    /// with a request that console ignores, and the dLive search's (which reads it) was reset.
+    private var quSweepPending = false
     private let yamahaService = YamahaDiscoveryService()
     private var yamahaCancellable: AnyCancellable?
     private var yamahaSweepCancellable: AnyCancellable?
@@ -420,6 +424,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             dLiveSweepCancellable = dLiveService.$isSweeping
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
+                    self?.startQuSweepIfReady()
                     self?.consoleSweepChanged()
                 }
         }
@@ -461,7 +466,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         )
         x32M32Service.startScan()
         dLiveService.startScan()
-        quService.startScan()
+        quSweepPending = true
         if Self.isYamahaScanEnabled {
             yamahaService.startScan()
         }
@@ -541,6 +546,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             shureSLPService.stop()
         }
         x32M32Service.stopScan()
+        quSweepPending = false
         dLiveService.stopScan()
         quService.stopScan()
         yamahaService.stopScan()
@@ -1250,7 +1256,16 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     }
 
     private var isConsoleSweepRunning: Bool {
-        quService.isSweeping || dLiveService.isSweeping || yamahaService.isSweeping
+        quSweepPending || quService.isSweeping || dLiveService.isSweeping || yamahaService.isSweeping
+    }
+
+    /// Starts the legacy Qu sweep once the dLive sweep has finished, leaving out the hosts
+    /// it already identified.
+    private func startQuSweepIfReady() {
+        guard isScanning, quSweepPending, !dLiveService.isSweeping else { return }
+        quSweepPending = false
+        quService.skippedHosts = Set(dLiveService.devices.map(\.ipAddress))
+        quService.startScan()
     }
 
     private func idleTimeoutElapsed() {
@@ -1311,12 +1326,16 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
 /// dLive and Avantis share one SysEx header and channel-name request; they differ in input
 /// count (dLive 128, Avantis 96), so asking for Input 97's name answers only on a dLive.
 /// SQ ignores that SysEx and is read with an NRPN "get" instead (SQ MIDI Protocol, 3.7).
+/// A Qu-5/6/7 answers the same get, so a second get of Input 48's mute tells them apart:
+/// an SQ has 48 inputs and answers it, a Qu-5/6/7 has no such channel and stays silent.
 nonisolated enum AllenHeathScanIdentity {
     enum Console: Equatable {
         /// `reportedName` is the name the console gave for Input 97, when it gave one.
         case dLive(reportedName: String?)
         case avantis
         case sq
+        /// Qu-5, Qu-6 or Qu-7 (the SQ-style Qu protocol, not the legacy Qu-16/24/32 SysEx).
+        case qu
     }
 
     struct NameReply: Equatable {
@@ -1330,6 +1349,8 @@ nonisolated enum AllenHeathScanIdentity {
     static let sysExHeader: [UInt8] = [0xF0, 0x00, 0x00, 0x1A, 0x50, 0x10, 0x01, 0x00]
     static let input97Note: UInt8 = 0x60
     static let input1Note: UInt8 = 0x00
+    /// NRPN parameter LSB of Input 48's mute (MSB 00). Only an SQ has that input.
+    static let input48MuteLSB: UInt8 = 0x2F
 
     /// Name requests for Input 97 on every possible base MIDI channel (0–11), then the same
     /// for Input 1. The Input 97 requests go first, so a dLive answers them first.
@@ -1354,6 +1375,17 @@ nonisolated enum AllenHeathScanIdentity {
         return Data(bytes)
     }()
 
+    /// A read-only get of one mute parameter on one MIDI channel (0-15).
+    static func muteGet(channel: UInt8, lsb: UInt8) -> Data {
+        let status = 0xB0 | (channel & 0x0F)
+        return Data([status, 0x63, 0x00, status, 0x62, lsb, status, 0x60, 0x7F])
+    }
+
+    /// The get that tells an SQ from a Qu-5/6/7, sent on the channel that answered `sqGetProbe`.
+    static func input48Probe(channel: UInt8) -> Data {
+        muteGet(channel: channel, lsb: input48MuteLSB)
+    }
+
     /// Channel-name replies (`header, 0N, 02, CH, name…, F7`) found in `data`.
     static func nameReplies(in data: Data) -> [NameReply] {
         sysExMessages(in: data).compactMap { message in
@@ -1373,7 +1405,12 @@ nonisolated enum AllenHeathScanIdentity {
     ///   - isControlPort: the reply came on 51325 (a dLive Surface answers on 51328 instead).
     ///   - avantisGraceElapsed: an Input 1 reply has waited long enough for an Input 97 reply.
     ///   - sqProbeSent: the SQ get went out, so an NRPN reply to it counts.
-    static func classify(_ data: Data, isControlPort: Bool, avantisGraceElapsed: Bool, sqProbeSent: Bool) -> Console? {
+    ///   - input48WaitElapsed: `input48Probe` went out and has waited long enough for an answer.
+    static func classify(_ data: Data,
+                         isControlPort: Bool,
+                         avantisGraceElapsed: Bool,
+                         sqProbeSent: Bool,
+                         input48WaitElapsed: Bool = false) -> Console? {
         let replies = nameReplies(in: data)
         if let input97 = replies.first(where: { $0.channelNote == input97Note }) {
             return .dLive(reportedName: input97.name)
@@ -1383,14 +1420,15 @@ nonisolated enum AllenHeathScanIdentity {
             return avantisGraceElapsed ? .avantis : nil
         }
         if sqProbeSent, isControlPort, containsSQGetReply(data) {
-            return .sq
+            if muteReplyChannel(data, lsb: input48MuteLSB) != nil { return .sq }
+            return input48WaitElapsed ? .qu : nil
         }
         return nil
     }
 
     /// The base MIDI channel (0-15) the console answered on, so it can be saved with the
     /// device instead of falling back to a default. dLive and Avantis: the `0N` byte of the
-    /// name reply. SQ: the channel of its NRPN answer to `sqGetProbe`.
+    /// name reply. SQ and Qu-5/6/7: the channel of the NRPN answer to `sqGetProbe`.
     static func baseMidiChannel(in data: Data, console: Console) -> UInt8? {
         switch console {
         case .dLive:
@@ -1398,7 +1436,7 @@ nonisolated enum AllenHeathScanIdentity {
             return (replies.first(where: { $0.channelNote == input97Note }) ?? replies.first)?.baseChannel
         case .avantis:
             return nameReplies(in: data).first(where: { $0.channelNote == input1Note })?.baseChannel
-        case .sq:
+        case .sq, .qu:
             return sqGetReplyChannel(data)
         }
     }
@@ -1411,6 +1449,12 @@ nonisolated enum AllenHeathScanIdentity {
 
     /// The MIDI channel (0-15) of the SQ's answer to `sqGetProbe`, if `data` holds one.
     static func sqGetReplyChannel(_ data: Data) -> UInt8? {
+        muteReplyChannel(data, lsb: 0x00)
+    }
+
+    /// The MIDI channel (0-15) of an NRPN value for mute parameter 00/`lsb` in `data`, if
+    /// there is one. Handles running status and skips SysEx and real-time bytes.
+    static func muteReplyChannel(_ data: Data, lsb: UInt8) -> UInt8? {
         var status: UInt8?
         var dataBytes: [UInt8] = []
         var inSysEx = false
@@ -1447,7 +1491,7 @@ nonisolated enum AllenHeathScanIdentity {
             case 0x62:
                 if let msb = selected[channel]?.msb { selected[channel] = (msb: msb, lsb: dataBytes[1]) }
             case 0x06:
-                if let parameter = selected[channel], parameter.msb == 0x00, parameter.lsb == 0x00 {
+                if let parameter = selected[channel], parameter.msb == 0x00, parameter.lsb == lsb {
                     return channel
                 }
             default:
@@ -1490,6 +1534,8 @@ private nonisolated final class AllenHeathProbeState: @unchecked Sendable {
         var sqProbeSent = false
         var avantisGraceStarted = false
         var avantisGraceElapsed = false
+        var input48ProbeSent = false
+        var input48WaitElapsed = false
     }
 
     private let lock = NSLock()
@@ -1558,6 +1604,16 @@ final class DLiveDiscoveryService: ObservableObject {
     private let sqProbeDelay: TimeInterval = 0.8
     /// How long an Input 1 reply waits for an Input 97 reply before the console counts as Avantis.
     private let avantisGrace: TimeInterval = 0.4
+    /// How long a console that answered the SQ get has to answer `input48Probe` before it
+    /// counts as a Qu-5/6/7 rather than an SQ.
+    private let input48Wait: TimeInterval = 0.6
+
+    /// What a probe does next when the replies so far don't settle it.
+    private enum ProbeFollowUp {
+        case none
+        case startAvantisGrace
+        case askInput48(channel: UInt8)
+    }
 
     private var devicesByEndpoint: [String: DLiveDiscoveredConsole] = [:]
     private var activeConnections: [String: NWConnection] = [:]
@@ -1741,7 +1797,7 @@ final class DLiveDiscoveryService: ObservableObject {
 
                 if let data, !data.isEmpty {
                     state.update { $0.buffer.append(data) }
-                    if self.evaluateProbe(state, ip: ip, endpoint: endpoint, completion: completion) {
+                    if self.evaluateProbe(state, connection: connection, ip: ip, endpoint: endpoint, completion: completion) {
                         return
                     }
                 }
@@ -1779,32 +1835,50 @@ final class DLiveDiscoveryService: ObservableObject {
     /// Settles the probe once the replies identify the console. Returns true when it did.
     @discardableResult
     private func evaluateProbe(_ state: AllenHeathProbeState,
+                               connection: NWConnection,
                                ip: String,
                                endpoint: ProbeEndpoint,
                                completion: @escaping () -> Void) -> Bool {
         let isControlPort = endpoint.port == AllenHeathScanIdentity.controlPort
-        let (console, startsAvantisGrace) = state.update { fields -> (AllenHeathScanIdentity.Console?, Bool) in
-            guard !fields.settled else { return (nil, false) }
+        let (console, followUp) = state.update { fields -> (AllenHeathScanIdentity.Console?, ProbeFollowUp) in
+            guard !fields.settled else { return (nil, .none) }
             if let console = AllenHeathScanIdentity.classify(
                 fields.buffer,
                 isControlPort: isControlPort,
                 avantisGraceElapsed: fields.avantisGraceElapsed,
-                sqProbeSent: fields.sqProbeSent
+                sqProbeSent: fields.sqProbeSent,
+                input48WaitElapsed: fields.input48WaitElapsed
             ) {
                 fields.settled = true
-                return (console, false)
+                return (console, .none)
+            }
+            if isControlPort, fields.sqProbeSent, !fields.input48ProbeSent,
+               let channel = AllenHeathScanIdentity.sqGetReplyChannel(fields.buffer) {
+                fields.input48ProbeSent = true
+                return (nil, .askInput48(channel: channel))
             }
             let hasInput1Reply = AllenHeathScanIdentity.nameReplies(in: fields.buffer)
                 .contains { $0.channelNote == AllenHeathScanIdentity.input1Note }
-            guard hasInput1Reply, !fields.avantisGraceStarted else { return (nil, false) }
+            guard hasInput1Reply, !fields.avantisGraceStarted else { return (nil, .none) }
             fields.avantisGraceStarted = true
-            return (nil, true)
+            return (nil, .startAvantisGrace)
         }
 
-        if startsAvantisGrace {
-            queue.asyncAfter(deadline: .now() + avantisGrace) { [weak self] in
+        switch followUp {
+        case .none:
+            break
+        case .startAvantisGrace:
+            queue.asyncAfter(deadline: .now() + avantisGrace) { [weak self, weak connection] in
                 state.update { $0.avantisGraceElapsed = true }
-                self?.evaluateProbe(state, ip: ip, endpoint: endpoint, completion: completion)
+                guard let connection else { return }
+                self?.evaluateProbe(state, connection: connection, ip: ip, endpoint: endpoint, completion: completion)
+            }
+        case .askInput48(let channel):
+            connection.send(content: AllenHeathScanIdentity.input48Probe(channel: channel), completion: .contentProcessed({ _ in }))
+            queue.asyncAfter(deadline: .now() + input48Wait) { [weak self, weak connection] in
+                state.update { $0.input48WaitElapsed = true }
+                guard let connection else { return }
+                self?.evaluateProbe(state, connection: connection, ip: ip, endpoint: endpoint, completion: completion)
             }
         }
         guard let console else { return false }
@@ -1836,8 +1910,13 @@ final class DLiveDiscoveryService: ObservableObject {
                 port: endpoint.port,
                 baseMidiChannel: baseMidiChannel
             )
-        case .avantis, .sq:
-            let model: AudioConsoleModel = console == .sq ? .allenHeathSq : .allenHeathAvantis
+        case .avantis, .sq, .qu:
+            let model: AudioConsoleModel
+            switch console {
+            case .sq: model = .allenHeathSq
+            case .qu: model = .allenHeathQu
+            default: model = .allenHeathAvantis
+            }
             return DLiveDiscoveredConsole(
                 ipAddress: ip,
                 name: model.displayName,

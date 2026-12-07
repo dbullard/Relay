@@ -37,6 +37,10 @@ final class QuDiscoveryService: ObservableObject {
     @Published private(set) var isSweeping: Bool = false
     var debugLoggingEnabled: Bool = false
     var preferredTargetIP: String? = nil
+    /// Hosts the subnet sweep leaves out, because another search already identified them.
+    /// A Qu-5/6/7 serves one TCP client at a time, so probing it again would only hold
+    /// that connection for nothing.
+    var skippedHosts: Set<String> = []
 
     private let port: UInt16 = 51325
     private let queue = DispatchQueue(label: "QuDiscovery.queue", qos: .utility, attributes: .concurrent)
@@ -508,7 +512,7 @@ final class QuDiscoveryService: ObservableObject {
             return []
         }
 
-        let targets = subnet.sweepHosts().map(LocalSubnets.string(from:))
+        let targets = subnet.sweepHosts().map(LocalSubnets.string(from:)).filter { !skippedHosts.contains($0) }
         log("target count=\(targets.count) interface=\(subnet.interfaceName) address=\(LocalSubnets.string(from: subnet.address)) netmask=\(LocalSubnets.string(from: subnet.netmask))")
         return targets
     }
