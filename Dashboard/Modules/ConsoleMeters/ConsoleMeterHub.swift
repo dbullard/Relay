@@ -179,9 +179,10 @@ final class ConsoleMeterHub {
     struct Consumer: Equatable {
         var deviceID: UUID
         var endpoint: ConsoleMeterEndpoint
-        var channels: ClosedRange<Int>
+        /// Input channels this bridge shows, 1-based.
+        var channels: [Int]
 
-        init(deviceID: UUID, endpoint: ConsoleMeterEndpoint, channels: ClosedRange<Int>) {
+        init(deviceID: UUID, endpoint: ConsoleMeterEndpoint, channels: [Int]) {
             self.deviceID = deviceID
             self.endpoint = endpoint
             self.channels = channels
@@ -189,7 +190,7 @@ final class ConsoleMeterHub {
 
         /// An X32/M32 bridge (it reads all 32 inputs whatever is shown).
         init(deviceID: UUID, host: String) {
-            self.init(deviceID: deviceID, endpoint: .x32(host: host), channels: 1...X32MeterProtocol.inputChannelCount)
+            self.init(deviceID: deviceID, endpoint: .x32(host: host), channels: Array(1...X32MeterProtocol.inputChannelCount))
         }
     }
 
