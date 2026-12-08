@@ -239,4 +239,100 @@ final class GraphBoardTabsTests: XCTestCase {
 
         XCTAssertNil(tab.graph)
     }
+
+    // MARK: - Duplicate Tab
+
+    private func canvasId(_ tabId: UUID, _ key: String) -> UUID {
+        ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: tabId, groupKey: key)
+    }
+
+    private func link(_ from: UUID, _ fromPort: String? = nil, to: UUID) -> GraphLink {
+        GraphLink(id: UUID(), fromTileId: from, fromPortId: fromPort ?? "node:\(from.uuidString)",
+                  toTileId: to, toPortId: "node:\(to.uuidString)", kind: .patch)
+    }
+
+    func testCopysTranscriptionNodeGetsTheOriginalsRulesAndLinks() {
+        let oldTab = UUID(), newTab = UUID()
+        let oldNode = canvasId(oldTab, "moduleGroup.transcription")
+        let newNode = canvasId(newTab, "moduleGroup.transcription")
+        let rule = DashboardGraph.WordTriggerRule(phrase: "amen")
+        let osc = DashboardGraph.ModuleGroupNodeInstance(id: UUID(), groupKey: "action.oscSend")
+        var graph = DashboardGraph()
+        graph.moduleGroupNodeInstances = [osc]
+        graph.wordTriggerConfigByNodeId[oldNode.uuidString] = .init(rules: [rule])
+        let oldPort = GraphAutomationTraversal.wordTriggerRulePortId(nodeId: oldNode, ruleId: rule.id)
+        graph.nodeIdByPortId[oldPort] = oldNode
+        graph.links = [link(oldNode, oldPort, to: osc.id)]
+
+        let copied = try! XCTUnwrap(GraphBoardTabs.copyingTabAutomation(
+            from: oldTab, to: newTab, tileIdMap: [:], moduleIdMap: [:], in: graph))
+
+        let newPort = GraphAutomationTraversal.wordTriggerRulePortId(nodeId: newNode, ruleId: rule.id)
+        XCTAssertEqual(copied.wordTriggerConfigByNodeId[newNode.uuidString]?.rules.map(\.phrase), ["amen"])
+        XCTAssertEqual(copied.nodeIdByPortId[newPort], newNode)
+        XCTAssertTrue(copied.links.contains { $0.fromTileId == newNode && $0.fromPortId == newPort && $0.toTileId == osc.id },
+                      "the copy fires the same action")
+        XCTAssertTrue(copied.links.contains { $0.fromTileId == oldNode && $0.toTileId == osc.id }, "the original keeps its link")
+        XCTAssertEqual(copied.moduleGroupNodeInstances, [osc], "actions aren't copied")
+        XCTAssertEqual(Set(copied.links.map(\.id)).count, copied.links.count)
+    }
+
+    func testCopysButtonTriggerGetsTheOriginalsLinks() {
+        let oldButton = UUID(), newButton = UUID()
+        let osc = DashboardGraph.ModuleGroupNodeInstance(id: UUID(), groupKey: "action.oscSend")
+        var graph = DashboardGraph()
+        graph.moduleGroupNodeInstances = [.init(id: oldButton, groupKey: DashboardGraph.buttonTriggerGroupKey), osc]
+        graph.links = [link(oldButton, to: osc.id)]
+
+        let copied = try! XCTUnwrap(GraphBoardTabs.copyingTabAutomation(
+            from: UUID(), to: UUID(), tileIdMap: [:], moduleIdMap: [oldButton: newButton], in: graph))
+
+        XCTAssertTrue(copied.moduleGroupNodeInstances.contains { $0.id == newButton && $0.groupKey == DashboardGraph.buttonTriggerGroupKey })
+        XCTAssertTrue(copied.links.contains { $0.fromTileId == newButton && $0.fromPortId == "node:\(newButton.uuidString)" && $0.toTileId == osc.id })
+        XCTAssertEqual(copied.links.count, 2)
+    }
+
+    func testLinkBetweenTwoOfTheTabsNodesJoinsTheirCopies() {
+        let oldTab = UUID(), newTab = UUID(), oldTile = UUID(), newTile = UUID()
+        let oldNode = canvasId(oldTab, "moduleGroup.dbThreshold")
+        var graph = DashboardGraph()
+        graph.links = [link(oldTile, to: oldNode)]
+
+        let copied = try! XCTUnwrap(GraphBoardTabs.copyingTabAutomation(
+            from: oldTab, to: newTab, tileIdMap: [oldTile: newTile], moduleIdMap: [:], in: graph))
+
+        XCTAssertTrue(copied.links.contains { $0.fromTileId == newTile && $0.toTileId == canvasId(newTab, "moduleGroup.dbThreshold") })
+    }
+
+    func testOtherTabsNodesAreLeftAlone() {
+        let oldTab = UUID(), otherTab = UUID()
+        let otherNode = canvasId(otherTab, "moduleGroup.time")
+        let osc = DashboardGraph.ModuleGroupNodeInstance(id: UUID(), groupKey: "action.oscSend")
+        var graph = DashboardGraph()
+        graph.moduleGroupNodeInstances = [osc]
+        graph.links = [link(otherNode, to: osc.id)]
+        graph.tileLayouts[otherNode] = TileGraphLayout(position: CGPoint(x: 0, y: 0))
+
+        XCTAssertNil(GraphBoardTabs.copyingTabAutomation(from: oldTab, to: UUID(), tileIdMap: [:], moduleIdMap: [:], in: graph))
+    }
+
+    func testCopiesSitBelowTheBoardInTheOriginalsArrangement() {
+        let oldTab = UUID(), newTab = UUID()
+        let time = canvasId(oldTab, "moduleGroup.time"), people = canvasId(oldTab, "moduleGroup.person")
+        let other = UUID()
+        var graph = DashboardGraph()
+        graph.tileLayouts[time] = TileGraphLayout(position: CGPoint(x: 100, y: 0))
+        graph.tileLayouts[people] = TileGraphLayout(position: CGPoint(x: 300, y: 50))
+        graph.tileLayouts[other] = TileGraphLayout(position: CGPoint(x: 0, y: 900))
+
+        let copied = try! XCTUnwrap(GraphBoardTabs.copyingTabAutomation(
+            from: oldTab, to: newTab, tileIdMap: [:], moduleIdMap: [:], in: graph))
+
+        let newTime = try! XCTUnwrap(copied.tileLayouts[canvasId(newTab, "moduleGroup.time")]?.position)
+        let newPeople = try! XCTUnwrap(copied.tileLayouts[canvasId(newTab, "moduleGroup.person")]?.position)
+        XCTAssertGreaterThan(newTime.y, 900)
+        XCTAssertEqual(newTime.x, 100)
+        XCTAssertEqual(newPeople.y - newTime.y, 50)
+        XCTAssertEqual(copied.tileLayouts[time]?.position.y, 0, "originals stay put")
+    }
 }

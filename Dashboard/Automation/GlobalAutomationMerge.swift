@@ -9,8 +9,10 @@ import Foundation
 /// add the same nodes over and over.
 enum GlobalAutomationMerge {
 
-    /// Space left between the shared graph's lowest node and the nodes a tab brings in.
-    static let mergedNodeGap: Double = 160
+    /// Space between the position of the shared graph's lowest node and the nodes a tab
+    /// brings in. Saved positions don't include a node's height, so this leaves room for a
+    /// tall node (Planning Center, People) above them.
+    static let mergedNodeGap: Double = 600
 
     static func merged(
         tabs: [DashboardTab],
