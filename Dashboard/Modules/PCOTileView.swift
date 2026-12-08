@@ -59,6 +59,7 @@ enum PCOTeamAssignmentSortMode: String, CaseIterable, Codable, Identifiable {
 private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
     case time
     case item
+    case leader
     case key
     case type
     case length
@@ -73,6 +74,7 @@ private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
         switch self {
         case .time: return 80
         case .item: return 320
+        case .leader: return 140
         case .key: return 50
         case .type: return 70
         case .length: return 60
@@ -89,6 +91,7 @@ private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
         switch self {
         case .time: return 56
         case .item: return 160
+        case .leader: return 80
         case .key: return 40
         case .type: return 54
         case .length: return 50
@@ -105,6 +108,7 @@ private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
         switch self {
         case .time: return 180
         case .item: return 700
+        case .leader: return 320
         case .key: return 120
         case .type: return 160
         case .length: return 120
@@ -121,6 +125,7 @@ private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
         switch self {
         case .time: return 40
         case .item: return 120
+        case .leader: return 56
         case .key: return 28
         case .type: return 40
         case .length: return 36
@@ -295,6 +300,9 @@ struct PCOModuleConfig: Codable, Equatable {
     /// Operator-only notes column (notes are stored on the tab, see `PCOItemNotesStore`).
     var showRundownMyNotesColumn: Bool = false
     var rundownMyNotesColumnWidth: Double = PCORundownColumnWidthKey.myNotes.defaultWidth
+    /// Item leaders (Planning Center's "Song leader") beside each item title.
+    var showRundownLeaderColumn: Bool = false
+    var rundownLeaderColumnWidth: Double = PCORundownColumnWidthKey.leader.defaultWidth
     /// Leading SF Symbol on each item title showing its Planning Center item type.
     var showRundownItemTypeIcons: Bool = true
     /// When false, the rundown tile shows only its title and summary line, without the item list.
@@ -415,6 +423,8 @@ struct PCOModuleConfig: Codable, Equatable {
         case rundownNotesColumnWidth
         case showRundownMyNotesColumn
         case rundownMyNotesColumnWidth
+        case showRundownLeaderColumn
+        case rundownLeaderColumnWidth
         case showRundownItemTypeIcons
         case showRundownList
         case showSummaryLine
@@ -460,6 +470,8 @@ struct PCOModuleConfig: Codable, Equatable {
         rundownNotesColumnWidth: Double,
         showRundownMyNotesColumn: Bool = false,
         rundownMyNotesColumnWidth: Double = PCORundownColumnWidthKey.myNotes.defaultWidth,
+        showRundownLeaderColumn: Bool = false,
+        rundownLeaderColumnWidth: Double = PCORundownColumnWidthKey.leader.defaultWidth,
         showRundownItemTypeIcons: Bool = true,
         showRundownList: Bool = true,
         showSummaryLine: Bool,
@@ -503,6 +515,8 @@ struct PCOModuleConfig: Codable, Equatable {
         self.rundownNotesColumnWidth = rundownNotesColumnWidth
         self.showRundownMyNotesColumn = showRundownMyNotesColumn
         self.rundownMyNotesColumnWidth = rundownMyNotesColumnWidth
+        self.showRundownLeaderColumn = showRundownLeaderColumn
+        self.rundownLeaderColumnWidth = rundownLeaderColumnWidth
         self.showRundownItemTypeIcons = showRundownItemTypeIcons
         self.showRundownList = showRundownList
         self.showSummaryLine = showSummaryLine
@@ -556,6 +570,8 @@ struct PCOModuleConfig: Codable, Equatable {
         self.rundownNotesColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownNotesColumnWidth) ?? PCORundownColumnWidthKey.notes.defaultWidth
         self.showRundownMyNotesColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownMyNotesColumn) ?? false
         self.rundownMyNotesColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownMyNotesColumnWidth) ?? PCORundownColumnWidthKey.myNotes.defaultWidth
+        self.showRundownLeaderColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownLeaderColumn) ?? false
+        self.rundownLeaderColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownLeaderColumnWidth) ?? PCORundownColumnWidthKey.leader.defaultWidth
         self.showRundownItemTypeIcons = try container.decodeIfPresent(Bool.self, forKey: .showRundownItemTypeIcons) ?? true
         self.showRundownList = try container.decodeIfPresent(Bool.self, forKey: .showRundownList) ?? true
         self.showSummaryLine = try container.decodeIfPresent(Bool.self, forKey: .showSummaryLine) ?? true
@@ -602,6 +618,8 @@ struct PCOModuleConfig: Codable, Equatable {
         try container.encode(rundownNotesColumnWidth, forKey: .rundownNotesColumnWidth)
         try container.encode(showRundownMyNotesColumn, forKey: .showRundownMyNotesColumn)
         try container.encode(rundownMyNotesColumnWidth, forKey: .rundownMyNotesColumnWidth)
+        try container.encode(showRundownLeaderColumn, forKey: .showRundownLeaderColumn)
+        try container.encode(rundownLeaderColumnWidth, forKey: .rundownLeaderColumnWidth)
         try container.encode(showRundownItemTypeIcons, forKey: .showRundownItemTypeIcons)
         try container.encode(showRundownList, forKey: .showRundownList)
         try container.encode(showSummaryLine, forKey: .showSummaryLine)
@@ -639,6 +657,9 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
     /// typically have an empty dictionary here.
     let timeTextsByLabel: [String: String]
     let isHeader: Bool
+    /// Item leaders from Planning Center ("Song leader"), joined with ", ".
+    /// A leader position nobody is scheduled for shows the position's name.
+    let leaderText: String
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -655,6 +676,7 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         case noteTextsByCategory
         case timeTextsByLabel
         case isHeader
+        case leaderText
     }
 
     init(
@@ -671,7 +693,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         notesText: String,
         noteTextsByCategory: [String: [String]],
         timeTextsByLabel: [String: String],
-        isHeader: Bool
+        isHeader: Bool,
+        leaderText: String = ""
     ) {
         self.id = id
         self.order = order
@@ -687,6 +710,7 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         self.noteTextsByCategory = noteTextsByCategory
         self.timeTextsByLabel = timeTextsByLabel
         self.isHeader = isHeader
+        self.leaderText = leaderText
     }
 
     init(from decoder: Decoder) throws {
@@ -705,6 +729,7 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         noteTextsByCategory = try container.decodeIfPresent([String: [String]].self, forKey: .noteTextsByCategory) ?? [:]
         timeTextsByLabel = try container.decodeIfPresent([String: String].self, forKey: .timeTextsByLabel) ?? [:]
         isHeader = try container.decodeIfPresent(Bool.self, forKey: .isHeader) ?? false
+        leaderText = try container.decodeIfPresent(String.self, forKey: .leaderText) ?? ""
     }
 
     func filteredNotesText(visibleCategories: Set<String>?) -> String {
@@ -1091,6 +1116,7 @@ struct PCOModuleSettingsInspector: View {
                                     config.rundownSequenceColumnWidth = PCORundownColumnWidthKey.sequence.defaultWidth
                                     config.rundownNotesColumnWidth = PCORundownColumnWidthKey.notes.defaultWidth
                                     config.rundownMyNotesColumnWidth = PCORundownColumnWidthKey.myNotes.defaultWidth
+                                    config.rundownLeaderColumnWidth = PCORundownColumnWidthKey.leader.defaultWidth
                                     onPersist()
                                 }
                                 .buttonStyle(.borderless)
@@ -1107,6 +1133,9 @@ struct PCOModuleSettingsInspector: View {
                                 }
                                 optionChip("Service times", isSelected: config.showRundownServiceTimeColumn) {
                                     toggleRundownColumn(\.showRundownServiceTimeColumn)
+                                }
+                                optionChip("Leader", isSelected: config.showRundownLeaderColumn) {
+                                    toggleRundownColumn(\.showRundownLeaderColumn)
                                 }
                                 optionChip("Key", isSelected: config.showRundownKeyColumn) {
                                     toggleRundownColumn(\.showRundownKeyColumn)
@@ -2108,6 +2137,10 @@ struct PCOTileView: View {
         .frame(width: displayedTimeColumnWidth, alignment: serviceTimeColumnAlignment(columnIndex: columnIndex))
     }
 
+    private var showRundownLeaderColumn: Bool {
+        effectiveConfig.showRundownLeaderColumn
+    }
+
     private var showRundownKeyColumn: Bool {
         effectiveConfig.showRundownKeyColumn
     }
@@ -2156,6 +2189,10 @@ struct PCOTileView: View {
         CGFloat(effectiveConfig.rundownItemColumnWidth)
     }
 
+    private var leaderColumnWidth: CGFloat {
+        CGFloat(effectiveConfig.rundownLeaderColumnWidth)
+    }
+
     private var keyColumnWidth: CGFloat {
         CGFloat(effectiveConfig.rundownKeyColumnWidth)
     }
@@ -2194,6 +2231,7 @@ struct PCOTileView: View {
 
     private var visibleRundownTrailingColumns: [PCORundownColumnWidthKey] {
         var columns: [PCORundownColumnWidthKey] = []
+        if showRundownLeaderColumn { columns.append(.leader) }
         if showRundownKeyColumn { columns.append(.key) }
         if showRundownTypeColumn { columns.append(.type) }
         if showRundownLengthColumn { columns.append(.length) }
@@ -2310,6 +2348,7 @@ struct PCOTileView: View {
 
     private var displayedTimeColumnWidth: CGFloat { resolvedRundownWidths[.time] ?? timeColumnWidth }
     private var displayedItemColumnWidth: CGFloat { resolvedRundownWidths[.item] ?? itemColumnWidth }
+    private var displayedLeaderColumnWidth: CGFloat { resolvedRundownWidths[.leader] ?? leaderColumnWidth }
     private var displayedKeyColumnWidth: CGFloat { resolvedRundownWidths[.key] ?? keyColumnWidth }
     private var displayedTypeColumnWidth: CGFloat { resolvedRundownWidths[.type] ?? typeColumnWidth }
     private var displayedLengthColumnWidth: CGFloat { resolvedRundownWidths[.length] ?? lengthColumnWidth }
@@ -2331,6 +2370,7 @@ struct PCOTileView: View {
         switch column {
         case .time: return timeColumnWidth
         case .item: return itemColumnWidth
+        case .leader: return leaderColumnWidth
         case .key: return keyColumnWidth
         case .type: return typeColumnWidth
         case .length: return lengthColumnWidth
@@ -2349,6 +2389,7 @@ struct PCOTileView: View {
             switch column {
             case .time: config.rundownTimeColumnWidth = Double(clamped)
             case .item: config.rundownItemColumnWidth = Double(clamped)
+            case .leader: config.rundownLeaderColumnWidth = Double(clamped)
             case .key: config.rundownKeyColumnWidth = Double(clamped)
             case .type: config.rundownTypeColumnWidth = Double(clamped)
             case .length: config.rundownLengthColumnWidth = Double(clamped)
@@ -2375,6 +2416,7 @@ struct PCOTileView: View {
             config.rundownSequenceColumnWidth = PCORundownColumnWidthKey.sequence.defaultWidth
             config.rundownNotesColumnWidth = PCORundownColumnWidthKey.notes.defaultWidth
             config.rundownMyNotesColumnWidth = PCORundownColumnWidthKey.myNotes.defaultWidth
+            config.rundownLeaderColumnWidth = PCORundownColumnWidthKey.leader.defaultWidth
         }
     }
 
@@ -3216,6 +3258,11 @@ struct PCOTileView: View {
                                 rundownHeaderDivider(for: .item, title: "Item")
                             }
 
+                            if showRundownLeaderColumn {
+                                resizableRundownHeaderCell("Leader", width: displayedLeaderColumnWidth, alignment: .leading, column: .leader)
+                                rundownHeaderDivider(for: .leader, title: "Leader")
+                            }
+
                             // Key header (only when key column is enabled)
                             if showRundownKeyColumn {
                                 resizableRundownHeaderCell("Key", width: displayedKeyColumnWidth, alignment: .center, column: .key)
@@ -3304,6 +3351,17 @@ struct PCOTileView: View {
                                     .font(contentFont)
                                     .frame(width: displayedItemColumnWidth, alignment: resolvedHorizontalAlignment)
                                     if hasVisibleRundownTrailingColumns {
+                                        rundownColumnGap()
+                                    }
+
+                                    // Item leaders (Planning Center's "Song leader").
+                                    if showRundownLeaderColumn {
+                                        Text(row.leaderText)
+                                            .font(captionFont)
+                                            .foregroundStyle(resolvedSecondaryColor)
+                                            .frame(width: displayedLeaderColumnWidth, alignment: .leading)
+                                            .lineLimit(1)
+                                            .help(row.leaderText)
                                         rundownColumnGap()
                                     }
 
@@ -4534,9 +4592,16 @@ struct PCOTileView: View {
                 teamNames: teamNames
             )
 
+            let leaderTexts = await client.fetchItemLeaderTexts(
+                serviceTypeID: serviceTypeID,
+                itemsAndTimes: context.itemsAndTimes,
+                members: members,
+                rawSelectedLabels: selectedTimeLabel
+            )
             let cachedRundownRows = Self.makeTabSnapshotRundownRows(
                 itemsAndTimes: context.itemsAndTimes,
-                rawSelectedLabels: selectedTimeLabel
+                rawSelectedLabels: selectedTimeLabel,
+                leaderTextsByItemID: leaderTexts
             )
             let serviceWindows = Self.makeTabServiceWindows(
                 itemsAndTimes: context.itemsAndTimes,
@@ -5106,7 +5171,8 @@ struct PCOTileView: View {
 
     static func makeTabSnapshotRundownRows(
         itemsAndTimes: PCOClient.ItemsAndTimes,
-        rawSelectedLabels: String?
+        rawSelectedLabels: String?,
+        leaderTextsByItemID: [String: String] = [:]
     ) -> [PCORundownRow] {
         let selectedLabels = (rawSelectedLabels ?? "")
             .components(separatedBy: "||")
@@ -5200,7 +5266,8 @@ struct PCOTileView: View {
                     notesText: supplemental.notesText,
                     noteTextsByCategory: supplemental.noteTextsByCategory,
                     timeTextsByLabel: timeTextsByLabel,
-                    isHeader: isHeader
+                    isHeader: isHeader,
+                    leaderText: isHeader ? "" : (leaderTextsByItemID[item.id] ?? "")
                 )
             )
         }
@@ -6397,9 +6464,16 @@ struct PCOTabServiceConfigView: View {
                 teamNames: teamNames
             )
 
+            let leaderTexts = await client.fetchItemLeaderTexts(
+                serviceTypeID: serviceTypeID,
+                itemsAndTimes: itemsAndTimes,
+                members: members,
+                rawSelectedLabels: tab.serviceTimeName
+            )
             let cachedRundownRows = PCOTileView.makeTabSnapshotRundownRows(
                 itemsAndTimes: itemsAndTimes,
-                rawSelectedLabels: tab.serviceTimeName
+                rawSelectedLabels: tab.serviceTimeName,
+                leaderTextsByItemID: leaderTexts
             )
             let serviceWindows = PCOTileView.makeTabServiceWindows(
                 itemsAndTimes: itemsAndTimes,

@@ -263,6 +263,7 @@
 				Helpers/Integrations/PCO/OAuthService.swift,
 				Helpers/Integrations/PCO/PCOAutoAdvanceCoordinator.swift,
 				Helpers/Integrations/PCO/PCOClient.swift,
+				Helpers/Integrations/PCO/PCOItemLeaders.swift,
 				Helpers/Integrations/PCO/PCOItemNotes.swift,
 				Helpers/Integrations/PCO/PCOLiveWebView.swift,
 				Helpers/Integrations/PCO/PCOServiceWindows.swift,

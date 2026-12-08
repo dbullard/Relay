@@ -336,6 +336,7 @@ enum SharedValueCatalog {
             add(key + "type", label + "_type", row.type)
             add(key + "length", label + "_length", row.lengthText)
             add(key + "arrangement", label + "_arrangement", row.arrangementText)
+            add(key + "leader", label + "_leader", row.leaderText)
             add(key + "bpm", label + "_bpm", row.bpmText)
             add(key + "ccli", label + "_ccli", row.ccliText)
             add(key + "sequence", label + "_sequence", row.sequenceText)
