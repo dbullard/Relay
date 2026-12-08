@@ -18,9 +18,51 @@ Use `View > Automation View` or `Command-2`.
 - **Actions and destinations** that do something — see [Action & Destination Nodes](nodes/actions.md)
 - **Utilities** like delays, repeaters, variables, branching, toggles, counters, sequences, latches, and merges — see [Utility Nodes](nodes/utilities.md)
 
-## Universal Automation
+## One board for the whole dashboard
 
-Automation graphs aren't locked to a single tab. Promote any graph to **Universal** using the mode picker in the Automation View toolbar, and it runs across every tab that needs it instead of only the tab it was built on. Scope controls in the same toolbar let you narrow which tabs a Universal graph actually applies to. This is useful for automations that shouldn't depend on which tab happens to be active, such as a console-linked trigger that should fire the same way no matter what an operator is looking at.
+A dashboard has one automation board, shared by all its tabs. It runs whichever tab is showing.
+
+- **Triggers that don't come from a tile** fire once, from any tab. These are OSC, MIDI, keyboard shortcuts, Canvas Buttons and Time.
+- **Triggers that come from a tile** belong to that tile's tab. MAIN's Word Trigger hears only MAIN's Live Transcription tile, and a tab's dB Threshold hears only that tab's meters.
+- **Tab badges:** when more than one tab has tile nodes, each of those nodes shows its tab's name.
+- **Tiles on other tabs keep working:** Live Transcription follows its own "Listen outside Live mode" setting. In Live mode, dB Reader meters and ProPresenter keeps polling on every tab. Hidden tiles don't run.
+- **Older dashboards** are combined when they open. Each tab's own automation moves onto the board. A variable whose name is already taken gets the tab's name added, for example "Song (Christmas Week 1)", and that tab's text follows the new name.
+
+## Outside Live mode
+
+Automations keep running while you edit. Variables, counters, toggles, conditions and notices update as usual. Actions that send to another device wait instead, and the node shows **Held — Live mode is off**. Those actions include consoles, OSC, MIDI, HTTP, ProPresenter, wireless and lights. A **Held** badge next to Live shows while sends wait.
+
+These still send outside Live mode, because you press them on purpose:
+
+- a trigger's **Fire** button
+- Button tiles
+- Enter and Exit Live Mode triggers
+
+To send all the time, set **Settings → General → Live Mode → Actions** to **Always Send**.
+
+dB Reader and ProPresenter tiles only read their sources in Live mode, on every tab, so triggers that depend on them wait for Live mode too.
+
+## The same dashboard on two computers
+
+When the same dashboard is open on two computers on one network, only one of them sends.
+
+- The computer that was running first keeps running and shows **Also on** with the other computer's name.
+- The other one holds its sends. Its toolbar shows **Held**, and its nodes say which computer runs automations. Press **Run Automations Here** to take over.
+- A held computer takes over by itself when the running one leaves the network.
+- Just after a dashboard opens, Relay holds its sends while it looks for other computers. This lasts up to 10 seconds. **Run Automations Here** skips the wait.
+
+## Known limits
+
+- **The same phrase can fire twice.** If two tabs each have a Live Transcription tile listening for the same phrase, each tab's Word Trigger fires.
+- **Duplicates are only caught when they match exactly.** When tabs are combined, a chain of nodes is left out only if the board already has an exact copy: same nodes, same settings, same links. A copy you've since changed comes in as well, and both copies fire. Chains linked to tiles are always kept, because each tab's copy reacts to its own tile.
+- **Renamed variables only update inside the dashboard.** When a combined tab's variable is renamed, that tab's text and node settings follow the new name. Anything outside the dashboard that used the old name doesn't: other dashboards, and other apps or devices that send to it.
+- **Tabs joined from an older Relay keep their own automation.** A tab synced from a computer running an older Relay arrives with its own automation, and the board leaves it alone. Its timers, words and shortcuts don't run here. Fire and Button presses on that tab still do.
+- **Synced tabs don't carry automation.** Each computer runs its own dashboard's board. A tab synced to another computer brings its tiles, not its automations.
+- **Standalone Word Trigger nodes use one tab's rules.** Word Trigger nodes added on the board itself share the rules of the first tab that has a Live Transcription tile. Without such a tile they don't fire, and the node says which tab needs one.
+- **Time triggers check once a second.** An interval shorter than a second still fires at most once a second. An "at time" trigger fires during its minute. If Relay isn't checking during that minute, that day's trigger is skipped, for example while the Mac is asleep or the canvas size window is open. Interval timers also pause while the canvas size window is open.
+- **Values an automation changes are saved within 5 seconds.** While an automation keeps changing values, Relay saves at most every 5 seconds, so a crash can lose the last few seconds of counter or variable changes.
+- **On iPad,** tiles on other tabs stop when Relay goes to the background.
+- **Two-computer hand-off is less tested.** Holding has been checked with two copies of Relay on one Mac. Taking over between two real computers hasn't been tested yet.
 
 ## Variables in automations
 
