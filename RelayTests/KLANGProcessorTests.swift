@@ -79,10 +79,11 @@ final class KLANGProtocolTests: XCTestCase {
 
         guard case .inputMeters(let inputs) = events[2] else { return XCTFail("\(events[2])") }
         XCTAssertEqual(inputs.count, 64)
-        XCTAssertEqual(Array(inputs.prefix(5)), [27, 42, 80, 80, 80])
+        // The fixture packs [27, 42, 80, 80] most significant first, so it reads back reversed.
+        XCTAssertEqual(Array(inputs.prefix(4)), [80, 80, 42, 27])
         guard case .outputMeters(let outputs) = events[3] else { return XCTFail("\(events[3])") }
         XCTAssertEqual(outputs.count, 24)
-        XCTAssertEqual(Array(outputs.prefix(4)), [33, 35, 57, 80])
+        XCTAssertEqual(Array(outputs.prefix(4)), [80, 57, 35, 33])
     }
 
     func testMeterBytesToDB() {
@@ -99,7 +100,17 @@ final class KLANGProtocolTests: XCTestCase {
     func testMeterBytesRejectShortMessages() {
         XCTAssertNil(KLANGProtocol.meterBytes([.int(8), .int(0x50505050)]))
         XCTAssertNil(KLANGProtocol.meterBytes([.string("x")]))
-        XCTAssertEqual(KLANGProtocol.meterBytes([.int(3), .int(0x01020304)]), [1, 2, 3])
+        XCTAssertEqual(KLANGProtocol.meterBytes([.int(3), .int(0x01020304)]), [4, 3, 2])
+    }
+
+    /// Live 2026-12-08: KLANG:app's meter page showed MARK at −45/−45 dB and LEAD at −30/−30.
+    /// The first packed int carries mix 1 L/R then mix 2 L/R, least significant byte first.
+    func testMeterBytesMatchKLANGAppOrder() {
+        let bytes = KLANGProtocol.meterBytes([.int(4), .int(0x1E1E_2D2D)])
+        XCTAssertEqual(bytes, [45, 45, 30, 30])
+        var meters = KLANGMeters()
+        meters.outputsDB = (bytes ?? []).map { KLANGProtocol.levelDB(meterByte: $0) }
+        XCTAssertEqual(meters.mixLevelsDB, [-45, -30])
     }
 
     func testVersionMismatchIsReported() {
@@ -314,6 +325,40 @@ final class KLANGRelayIntegrationTests: XCTestCase {
         XCTAssertEqual(offlineValues["klang:\(id):connected"]?.payload, .boolean(false))
         XCTAssertEqual(offlineValues["klang:\(id):mix:1:name"]?.status, .disconnected)
         XCTAssertNil(offlineValues["klang:\(id):mix:1:meter_db"])
+    }
+
+    func testChannelSharedValuesForAProcessor() {
+        var snapshot = KLANGProcessorClient.Snapshot()
+        snapshot.phase = .online
+        snapshot.state.apply(.stateSegment(KLANGStateSegment(mixName: "DRUMS", isLastSegment: true, channels: [
+            KLANGChannel(input: 1, name: "KICK", colorARGB: nil, isVisible: true, gainDB: -12.345, isMuted: true,
+                         isSoloed: false, linkedStereoChannel: nil, groupID: nil),
+            KLANGChannel(input: 2, name: "SNR", colorARGB: nil, isVisible: true, gainDB: -3, isMuted: false,
+                         isSoloed: false, linkedStereoChannel: nil, groupID: nil),
+            KLANGChannel(input: 3, name: "SPARE", colorARGB: nil, isVisible: false, gainDB: 0, isMuted: true,
+                         isSoloed: false, linkedStereoChannel: nil, groupID: nil),
+        ])), followedMix: 1, now: Date())
+        let id = UUID()
+        let source = KLANGSharedValueSource(deviceID: id, deviceName: "IEM", snapshot: snapshot)
+        let input = KLANGChannelValuesInput(source)
+        let values = Dictionary(uniqueKeysWithValues: SharedValueCatalog.klangChannelObservations(input).map { ($0.key, $0) })
+
+        XCTAssertEqual(values["klang:\(id):mix:1:muted_count"]?.payload, .number(2))
+        XCTAssertEqual(values["klang:\(id):mix:1:input:1:gain_db"]?.payload, .number(-12.3))
+        XCTAssertEqual(values["klang:\(id):mix:1:input:1:muted"]?.payload, .boolean(true))
+        XCTAssertEqual(values["klang:\(id):mix:1:input:2:muted"]?.payload, .boolean(false))
+        XCTAssertNil(values["klang:\(id):mix:1:input:3:gain_db"], "Hidden channels get no values")
+        XCTAssertEqual(values["klang:\(id):mix:1:input:1:gain_db"]?.name, "klang_IEM_mix_1_input_1_gain_db")
+
+        // A re-read changes the read time but not the input, so the stable values aren't rebuilt.
+        var reread = snapshot
+        reread.state.apply(.stateSegment(KLANGStateSegment(isLastSegment: true)), followedMix: 1, now: Date().addingTimeInterval(5))
+        XCTAssertEqual(KLANGChannelValuesInput(KLANGSharedValueSource(deviceID: id, deviceName: "IEM", snapshot: reread)), input)
+
+        var offline = source
+        offline.snapshot.phase = .notAnswering
+        let offlineValues = SharedValueCatalog.klangChannelObservations(KLANGChannelValuesInput(offline))
+        XCTAssertTrue(offlineValues.allSatisfy { $0.status == .disconnected })
     }
 
     func testKindRoundTripsThroughCodable() throws {

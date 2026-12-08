@@ -62,7 +62,8 @@ nonisolated enum KLANGProtocol {
     // MARK: Meters
 
     /// The bytes of a byte-packed meter message (`,i i i …`: a count, then one byte per meter
-    /// packed four to an int, most significant first).
+    /// packed four to an int, least significant first). Checked live against KLANG:app's
+    /// meter page: read most significant first, neighbouring mixes come out swapped.
     static func meterBytes(_ arguments: [KLANGOSCArgument]) -> [UInt8]? {
         guard case .int(let count)? = arguments.first, count >= 0, count <= 1024 else { return nil }
         var bytes: [UInt8] = []
@@ -70,17 +71,17 @@ nonisolated enum KLANGProtocol {
         for argument in arguments.dropFirst() {
             guard case .int(let packed) = argument else { return nil }
             let value = UInt32(bitPattern: packed)
-            bytes.append(UInt8(truncatingIfNeeded: value >> 24))
-            bytes.append(UInt8(truncatingIfNeeded: value >> 16))
-            bytes.append(UInt8(truncatingIfNeeded: value >> 8))
             bytes.append(UInt8(truncatingIfNeeded: value))
+            bytes.append(UInt8(truncatingIfNeeded: value >> 8))
+            bytes.append(UInt8(truncatingIfNeeded: value >> 16))
+            bytes.append(UInt8(truncatingIfNeeded: value >> 24))
         }
         guard bytes.count >= Int(count) else { return nil }
         return Array(bytes.prefix(Int(count)))
     }
 
-    /// One meter byte in dBFS. The byte reads as dB below full scale (27–62 seen live); the
-    /// absolute calibration isn't confirmed.
+    /// One meter byte in dBFS: the byte is dB below full scale (27–62 seen live), matching
+    /// the numbers KLANG:app shows above its meters.
     static func levelDB(meterByte byte: UInt8, floorDB: Float = X32MeterProtocol.floorDB) -> Float {
         guard byte < silentMeterByte else { return floorDB }
         return max(floorDB, -Float(byte))
