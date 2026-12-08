@@ -66,15 +66,44 @@ final class GraphAutomationRuntime: ObservableObject {
         tabSnapshotLock.unlock()
     }
 
+    /// Why this computer isn't running this dashboard's automations right now, such as another
+    /// computer running them (`AutomationRunnerCoordinator`). Read under `tabSnapshotLock`.
+    private var runnerHold: String?
+
+    func setRunnerHold(_ reason: String?) {
+        tabSnapshotLock.lock()
+        runnerHold = reason
+        tabSnapshotLock.unlock()
+    }
+
     /// Whether a trigger fire with this `userInfo` may send outside this computer.
     func allowsOutsideSends(userInfo: [AnyHashable: Any]) -> Bool {
+        outsideSendHold(userInfo: userInfo) == nil
+    }
+
+    /// Why a trigger fire with this `userInfo` may not send outside this computer, shown on
+    /// the nodes it holds; nil when it may. Fire and Button presses always send.
+    func outsideSendHold(userInfo: [AnyHashable: Any]) -> GraphActionRunStatus? {
+        let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
+        guard !isDeliberate else { return nil }
         tabSnapshotLock.lock()
         let isLive = isLiveModeOn
+        let runnerHold = runnerHold
         tabSnapshotLock.unlock()
-        return outsideActionPolicy().sendsOutside(
-            isLiveMode: isLive,
-            isDeliberate: OutsideActionPolicy.isDeliberate(userInfo: userInfo)
-        )
+        if let runnerHold {
+            return .held(runnerHold)
+        }
+        return outsideActionPolicy().sendsOutside(isLiveMode: isLive, isDeliberate: false)
+            ? nil
+            : .heldOutsideLiveMode
+    }
+
+    /// Whether a flow on `tab` runs on this computer. A tab joined from another computer that
+    /// keeps its own automation runs it there; only presses here (Fire, Button tiles) run it
+    /// here, since a press happens on one computer and can't run twice.
+    static func runsHere(_ tab: DashboardTab, isDeliberate: Bool) -> Bool {
+        guard tab.automationMode == .perTab, tab.syncGroupID != nil, !tab.syncIsOwner else { return true }
+        return isDeliberate
     }
 
     func setUniversalGraph(_ graph: DashboardGraph?) {
@@ -1761,8 +1790,9 @@ final class GraphAutomationRuntime: ObservableObject {
         recordRuntimeCounter("runtime.downstreamActions.started")
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else { return }
-        let sendsOutside = allowsOutsideSends(userInfo: userInfo)
-        for tab in tabs {
+        let hold = outsideSendHold(userInfo: userInfo)
+        let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
+        for tab in tabs where Self.runsHere(tab, isDeliberate: isDeliberate) {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
 
@@ -1772,7 +1802,8 @@ final class GraphAutomationRuntime: ObservableObject {
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
-                context.sendsOutside = sendsOutside
+                context.sendsOutside = hold == nil
+                if let hold { context.holdStatus = hold }
                 await executeGraphFlow(
                     from: triggerNodeId,
                     payload: payload,
@@ -1820,8 +1851,9 @@ final class GraphAutomationRuntime: ObservableObject {
         recordRuntimeCounter("runtime.downstreamActions.started")
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else { return }
-        let sendsOutside = allowsOutsideSends(userInfo: userInfo)
-        for tab in tabs {
+        let hold = outsideSendHold(userInfo: userInfo)
+        let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
+        for tab in tabs where Self.runsHere(tab, isDeliberate: isDeliberate) {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
             Task { @MainActor in
@@ -1829,7 +1861,8 @@ final class GraphAutomationRuntime: ObservableObject {
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
-                context.sendsOutside = sendsOutside
+                context.sendsOutside = hold == nil
+                if let hold { context.holdStatus = hold }
                 await executeGraphFlow(
                     from: triggerNodeId,
                     sourcePortId: sourcePortId,
@@ -1930,7 +1963,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 .map(\.id))
             for nodeId in linkedNodeIds
             where consoleNodeIds.contains(nodeId) || externalDeviceIdForConsoleNode(graph: graph, nodeId: nodeId) != nil {
-                GraphActionExecutor.reportRunStatus(.heldOutsideLiveMode, nodeId: nodeId)
+                GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: nodeId)
             }
         }
         for consoleNodeId in linkedNodeIds where context.sendsOutside {
@@ -1984,7 +2017,7 @@ final class GraphAutomationRuntime: ObservableObject {
 
             if key.hasPrefix("action.") {
                 if !context.sendsOutside, OutsideActionPolicy.leavesThisComputer(actionKey: key) {
-                    GraphActionExecutor.reportRunStatus(.heldOutsideLiveMode, nodeId: connection.targetNodeId)
+                    GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: connection.targetNodeId)
                     continue
                 }
                 executeActionNode(
@@ -1998,7 +2031,7 @@ final class GraphAutomationRuntime: ObservableObject {
 
             if key == "destination.vista" {
                 guard context.sendsOutside else {
-                    GraphActionExecutor.reportRunStatus(.heldOutsideLiveMode, nodeId: connection.targetNodeId)
+                    GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: connection.targetNodeId)
                     continue
                 }
                 executeVistaDestinationNode(

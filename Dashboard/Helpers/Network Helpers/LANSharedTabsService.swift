@@ -1145,6 +1145,10 @@ public struct Peer: Identifiable, Hashable {
     public let lastSeen: Date
     /// Advertises timecode sharing (TXT `tc=1`).
     public var sharesTimecode: Bool = false
+    /// The dashboard it has open, when that dashboard has automations (`AutomationRunnerTXT`).
+    public var automationDashboardID: String? = nil
+    /// Its claim to run that dashboard's automations; nil while it holds its sends.
+    var automationClaim: AutomationRunnerClaim? = nil
 
     /// True when a persisted peer reference (e.g. a Notify node's target) points at this peer.
     /// Accepts the display name too: builds that browsed without TXT records stored the
@@ -1260,6 +1264,8 @@ private func recordLiveSubscriber(deviceId: String, groupID: String) {
 }
 
 // What tile this device is currently editing and which tiles are selected (set via setLocalPresence).
+private var automationDashboardID: String? = nil
+private var automationClaim: AutomationRunnerClaim? = nil
 private var localPresenceTileID: String? = nil
 private var localPresenceGroupID: String? = nil
 private var localPresenceSelectedTileIDs: [String] = []
@@ -1579,6 +1585,17 @@ public func setSyncedTabs(
 /// Updates which tile this device is editing and which tiles are currently selected.
 /// Call whenever editingTileID, selectedTileIDs, or the active tab changes.
 /// Pass `nil`/empty when inspector closes or tab switches.
+/// The dashboard open here and this computer's claim to run its automations, advertised so
+/// another Relay with the same dashboard open can hold its sends (`AutomationRunnerCoordinator`).
+func setAutomationAnnouncement(dashboardID: String?, claim: AutomationRunnerClaim?) {
+    guard dashboardID != automationDashboardID || claim != automationClaim else { return }
+    automationDashboardID = dashboardID
+    automationClaim = claim
+    // Before `start()` there is nothing to update: starting advertises the current values.
+    guard isStarted else { return }
+    updateServerState()
+}
+
 public func setLocalPresence(tileID: UUID?, groupID: String?, selectedTileIDs: [UUID] = []) {
     localPresenceTileID = tileID?.uuidString
     localPresenceGroupID = groupID
@@ -2389,6 +2406,12 @@ private func makeTXTRecord() -> NWTXTRecord {
     record[LANKeys.pairing] = "1"
     record[LANKeys.enabled] = fullRelaySharingEnabled ? "1" : "0"
     record[LANKeys.timecode] = (fullRelaySharingEnabled && LinkTimecodeHub.shared.isSharing) ? "1" : "0"
+    if let automationDashboardID {
+        record[AutomationRunnerTXT.dashboardKey] = automationDashboardID
+        if let automationClaim {
+            record[AutomationRunnerTXT.claimKey] = AutomationRunnerTXT.encode(automationClaim)
+        }
+    }
 
     return record
 }
@@ -3547,6 +3570,8 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
         var txtDeviceKind: LANDeviceKind? = nil
         var txtPairingRequired: Bool? = nil
         var txtSharesTimecode = false
+        var txtAutomationDashboardID: String? = nil
+        var txtAutomationClaim: AutomationRunnerClaim? = nil
 
         switch r.metadata {
         case .bonjour(let bonjour):
@@ -3563,6 +3588,8 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
                 txtDeviceKind = LANDeviceKind(rawValue: raw)
             }
             txtSharesTimecode = bonjour[LANKeys.timecode] == "1"
+            txtAutomationDashboardID = bonjour[AutomationRunnerTXT.dashboardKey].flatMap { $0.isEmpty ? nil : $0 }
+            txtAutomationClaim = AutomationRunnerTXT.decodeClaim(bonjour[AutomationRunnerTXT.claimKey])
         default:
             break
         }
@@ -3607,7 +3634,9 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
                             host: host,
                             port: port,
                             lastSeen: Date(),
-                            sharesTimecode: txtSharesTimecode
+                            sharesTimecode: txtSharesTimecode,
+                            automationDashboardID: txtAutomationDashboardID,
+                            automationClaim: txtAutomationClaim
                         )
                         self.mergePeer(peer)
                     }
