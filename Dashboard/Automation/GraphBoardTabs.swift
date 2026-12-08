@@ -46,6 +46,10 @@ enum GraphBoardTabs {
     /// Transcription tile, when it's unset or its tab has left the board. A pinned tab keeps
     /// the pin after its transcription tile is removed, so its rules aren't lost. Nil when
     /// nothing needs to change.
+    ///
+    /// Rules saved while no tab had a transcription tile (kept on the selected tab's node), or
+    /// on a pinned tab that's gone, move onto the new pin's node, so they fire from its tile
+    /// straight away. Tabs with a transcription tile keep their own rules.
     static func pinningWordTriggerTab(tabs: [DashboardTab], universalGraph: DashboardGraph?) -> DashboardGraph? {
         if validPin(universalGraph?.wordTriggerConfigTabId, in: tabs) != nil { return nil }
         let pin = firstTranscriptionTabId(in: tabs)
@@ -53,6 +57,15 @@ enum GraphBoardTabs {
         if pin == nil && universalGraph == nil { return nil }
         var graph = universalGraph ?? DashboardGraph()
         graph.wordTriggerConfigTabId = pin
+        if let pin {
+            let key = "moduleGroup.transcription"
+            let listening = tabs
+                .filter { isOnSharedBoard($0) && hasTranscriptionTile($0.tiles) }
+                .map { ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: $0.id, groupKey: key) }
+            graph.mergeOrphanedWordTriggerConfigs(
+                into: ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: pin, groupKey: key),
+                keeping: Set(listening))
+        }
         return graph
     }
 
@@ -254,6 +267,7 @@ extension DashboardGraph {
                     links[index].fromPortId = newPortId
                 }
                 nodeIdByPortId.removeValue(forKey: oldPortId)
+                nodeIdByPortId[newPortId] = canonicalNodeId
             }
         }
 

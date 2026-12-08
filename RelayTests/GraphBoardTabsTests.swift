@@ -117,6 +117,43 @@ final class GraphBoardTabsTests: XCTestCase {
         XCTAssertEqual(GraphBoardTabs.pinningWordTriggerTab(tabs: [other], universalGraph: graph)?.wordTriggerConfigTabId, other.id)
     }
 
+    func testRulesSavedBeforeAnyTranscriptionTileMoveToTheFirstTabThatGetsOne() {
+        let main = DashboardTab(name: "MAIN", tiles: [])
+        let other = DashboardTab(name: "Tab 2", tiles: [transcriptionTile()])
+        let mainNode = ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: main.id, groupKey: "moduleGroup.transcription")
+        let otherNode = ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: other.id, groupKey: "moduleGroup.transcription")
+        let rule = DashboardGraph.WordTriggerRule(phrase: "amen")
+        let target = UUID()
+        let oldPort = GraphAutomationTraversal.wordTriggerRulePortId(nodeId: mainNode, ruleId: rule.id)
+        var graph = DashboardGraph()
+        graph.wordTriggerConfigByNodeId[mainNode.uuidString] = .init(rules: [rule])
+        graph.nodeIdByPortId[oldPort] = mainNode
+        graph.links = [GraphLink(id: UUID(), fromTileId: mainNode, fromPortId: oldPort, toTileId: target,
+                                 toPortId: "node:\(target.uuidString)", kind: .patch)]
+
+        let pinned = try! XCTUnwrap(GraphBoardTabs.pinningWordTriggerTab(tabs: [main, other], universalGraph: graph))
+
+        let newPort = GraphAutomationTraversal.wordTriggerRulePortId(nodeId: otherNode, ruleId: rule.id)
+        XCTAssertEqual(pinned.wordTriggerConfigTabId, other.id)
+        XCTAssertNil(pinned.wordTriggerConfigByNodeId[mainNode.uuidString])
+        XCTAssertEqual(pinned.wordTriggerConfigByNodeId[otherNode.uuidString]?.rules.map(\.phrase), ["amen"])
+        XCTAssertEqual(pinned.links.first?.fromPortId, newPort)
+        XCTAssertEqual(pinned.nodeIdByPortId[newPort], otherNode, "the rule fires before the Automation view is opened")
+    }
+
+    func testAnotherTranscriptionTabKeepsItsOwnRulesWhenThePinIsSet() {
+        let main = DashboardTab(name: "MAIN", tiles: [transcriptionTile()])
+        let other = DashboardTab(name: "Tab 2", tiles: [transcriptionTile()])
+        let otherNode = ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: other.id, groupKey: "moduleGroup.transcription")
+        var graph = DashboardGraph()
+        graph.wordTriggerConfigByNodeId[otherNode.uuidString] = .init(rules: [.init(phrase: "hello")])
+
+        let pinned = try! XCTUnwrap(GraphBoardTabs.pinningWordTriggerTab(tabs: [main, other], universalGraph: graph))
+
+        XCTAssertEqual(pinned.wordTriggerConfigTabId, main.id)
+        XCTAssertEqual(pinned.wordTriggerConfigByNodeId[otherNode.uuidString]?.rules.map(\.phrase), ["hello"])
+    }
+
     func testNoPinWithoutATranscriptionTile() {
         XCTAssertNil(GraphBoardTabs.pinningWordTriggerTab(tabs: [DashboardTab(name: "MAIN", tiles: [])], universalGraph: nil))
     }
