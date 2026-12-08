@@ -62,7 +62,7 @@ final class PCOItemLeadersTests: XCTestCase {
           "attributes": { "assignable_type": "Person" },
           "relationships": {
             "item": { "data": { "type": "Item", "id": "1" } },
-            "assignable": { "data": { "type": "Person", "id": "p-mark" } }
+            "assignable": { "data": { "type": "Person", "id": "p-jordan" } }
           }
         },
         {
@@ -102,7 +102,7 @@ final class PCOItemLeadersTests: XCTestCase {
           "attributes": { "assignable_type": "Person" },
           "relationships": {
             "item": { "data": { "type": "Item", "id": "6" } },
-            "assignable": { "data": { "type": "Person", "id": "p-mark" } }
+            "assignable": { "data": { "type": "Person", "id": "p-jordan" } }
           }
         },
         {
@@ -118,8 +118,8 @@ final class PCOItemLeadersTests: XCTestCase {
     """
 
     private let members: [PCOClient.TeamMemberSummary] = [
-        .init(id: "tm1", status: "confirmed", positionName: "Acoustic Guitar", personName: "Mark Maier",
-              teamName: "Band", planTimeID: "pt-9", planTimeIDs: ["pt-9"], personID: "p-mark"),
+        .init(id: "tm1", status: "confirmed", positionName: "Acoustic Guitar", personName: "Jordan Hale",
+              teamName: "Band", planTimeID: "pt-9", planTimeIDs: ["pt-9"], personID: "p-jordan"),
         .init(id: "tm2", status: "confirmed", positionName: "Worship Leader", personName: "Dana Reyes",
               teamName: "Band", planTimeID: "pt-9", planTimeIDs: ["pt-9"], personID: "p-dana"),
         .init(id: "tm3", status: "declined", positionName: "Worship Leader", personName: "Sam Ortiz",
@@ -140,12 +140,12 @@ final class PCOItemLeadersTests: XCTestCase {
     func testAssignmentsDecodeInOrderPerItem() throws {
         let assignments = PCOItemLeaders.assignmentsByItemID(from: try decodeItems())
 
-        XCTAssertEqual(assignments["1"], [.init(kind: .person, id: "p-mark")])
+        XCTAssertEqual(assignments["1"], [.init(kind: .person, id: "p-jordan")])
         XCTAssertEqual(assignments["2"], [.init(kind: .teamPosition, id: "tp-lead")])
         XCTAssertEqual(assignments["3"], [.init(kind: .teamPosition, id: "tp-host")])
         XCTAssertNil(assignments["4"])
         XCTAssertEqual(assignments["5"], [.init(kind: .person, id: "p-guest"), .init(kind: .teamPosition, id: "tp-lead")])
-        XCTAssertEqual(assignments["6"], [.init(kind: .person, id: "p-mark")], "Falls back to the assignment's item relationship")
+        XCTAssertEqual(assignments["6"], [.init(kind: .person, id: "p-jordan")], "Falls back to the assignment's item relationship")
     }
 
     func testLeaderTextsResolvePeopleFilledAndUnfilledPositions() throws {
@@ -158,12 +158,12 @@ final class PCOItemLeadersTests: XCTestCase {
             personNamesByID: ["p-guest": "Guest Speaker"]
         )
 
-        XCTAssertEqual(texts["1"], "Mark Maier", "Person leader resolves through the plan's team members")
+        XCTAssertEqual(texts["1"], "Jordan Hale", "Person leader resolves through the plan's team members")
         XCTAssertEqual(texts["2"], "Dana Reyes", "Filled position shows who is scheduled, skipping declined and other times")
         XCTAssertEqual(texts["3"], "Host", "Unfilled position shows the position name")
         XCTAssertNil(texts["4"])
         XCTAssertEqual(texts["5"], "Guest Speaker, Dana Reyes")
-        XCTAssertEqual(texts["6"], "Mark Maier")
+        XCTAssertEqual(texts["6"], "Jordan Hale")
     }
 
     func testFilledPositionListsEveryoneWhenAllTimesShown() throws {
@@ -185,13 +185,46 @@ final class PCOItemLeadersTests: XCTestCase {
         tab.pcoCachedRundownRows = [PCORundownRow(
             id: "item-1", order: 1, title: "Angels (Glory To God)", keyText: "G", type: "song",
             lengthText: "", arrangementText: "", bpmText: "", ccliText: "", sequenceText: "", notesText: "",
-            noteTextsByCategory: [:], timeTextsByLabel: [:], isHeader: false, leaderText: "Mark Maier"
+            noteTextsByCategory: [:], timeTextsByLabel: [:], isHeader: false, leaderText: "Jordan Hale"
         )]
         let values = SharedValueCatalog.observations(now: Date(), tabs: [tab])
         XCTAssertEqual(
             values.first { $0.key == "planningcenter:\(tab.id):rundown:item-1:leader" }?.payload,
-            .text("Mark Maier")
+            .text("Jordan Hale")
         )
+    }
+
+    /// Shaped like the live Services response (checked 2026-12-08): the item lists its
+    /// assignments, and each included assignment carries only `assignable`, no `item` link.
+    func testLiveShapedResponseResolvesThroughTeamMembers() throws {
+        let json = """
+        {
+          "data": [
+            { "type": "Item", "id": "10", "attributes": { "title": "Angels (Glory To God)", "item_type": "song" },
+              "relationships": { "song": { "data": { "type": "Song", "id": "s1" } }, "item_assignments": { "data": [ { "type": "ItemAssignment", "id": "900" } ] } } },
+            { "type": "Item", "id": "11", "attributes": { "title": "Away In A Manger", "item_type": "song" },
+              "relationships": { "item_assignments": { "data": [ { "type": "ItemAssignment", "id": "901" }, { "type": "ItemAssignment", "id": "902" } ] } } },
+            { "type": "Item", "id": "12", "attributes": { "title": "Message", "item_type": "item" },
+              "relationships": { "item_assignments": { "data": [] } } }
+          ],
+          "included": [
+            { "type": "ItemAssignment", "id": "900", "attributes": { "assignable_type": "Person" },
+              "relationships": { "assignable": { "data": { "type": "Person", "id": "p-jordan" } } } },
+            { "type": "ItemAssignment", "id": "901", "attributes": { "assignable_type": "Person" },
+              "relationships": { "assignable": { "data": { "type": "Person", "id": "p-dana" } } } },
+            { "type": "ItemAssignment", "id": "902", "attributes": { "assignable_type": "Person" },
+              "relationships": { "assignable": { "data": { "type": "Person", "id": "p-jordan" } } } }
+          ]
+        }
+        """
+        let items = try JSONDecoder().decode(PCOCollection<ItemAttr>.self, from: Data(json.utf8))
+        let assignments = PCOItemLeaders.assignmentsByItemID(from: items)
+        XCTAssertTrue(PCOItemLeaders.unknownPersonIDs(in: assignments, members: members).isEmpty)
+
+        let texts = PCOItemLeaders.leaderTextsByItemID(assignmentsByItemID: assignments, members: members)
+        XCTAssertEqual(texts["10"], "Jordan Hale")
+        XCTAssertEqual(texts["11"], "Dana Reyes, Jordan Hale")
+        XCTAssertNil(texts["12"])
     }
 
     func testUnknownPersonIDsSkipTeamMembers() throws {
@@ -209,9 +242,9 @@ final class PCOItemLeadersTests: XCTestCase {
         let rows = PCOTileView.makeTabSnapshotRundownRows(
             itemsAndTimes: PCOClient.ItemsAndTimes(items: items, planTimes: planTimes),
             rawSelectedLabels: nil,
-            leaderTextsByItemID: ["1": "Mark Maier"]
+            leaderTextsByItemID: ["1": "Jordan Hale"]
         )
-        XCTAssertEqual(rows.first { $0.id == "1" }?.leaderText, "Mark Maier")
+        XCTAssertEqual(rows.first { $0.id == "1" }?.leaderText, "Jordan Hale")
         XCTAssertEqual(rows.first { $0.id == "4" }?.leaderText, "")
     }
 
@@ -223,9 +256,9 @@ final class PCOItemLeadersTests: XCTestCase {
         let withLeader = PCORundownRow(
             id: "i2", order: 1, title: "Song", keyText: "", type: "song", lengthText: "",
             arrangementText: "", bpmText: "", ccliText: "", sequenceText: "", notesText: "",
-            noteTextsByCategory: [:], timeTextsByLabel: [:], isHeader: false, leaderText: "Mark Maier"
+            noteTextsByCategory: [:], timeTextsByLabel: [:], isHeader: false, leaderText: "Jordan Hale"
         )
         let roundTripped = try JSONDecoder().decode(PCORundownRow.self, from: JSONEncoder().encode(withLeader))
-        XCTAssertEqual(roundTripped.leaderText, "Mark Maier")
+        XCTAssertEqual(roundTripped.leaderText, "Jordan Hale")
     }
 }

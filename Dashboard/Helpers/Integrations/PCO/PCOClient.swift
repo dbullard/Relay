@@ -638,6 +638,8 @@ public final class PCOClient {
         struct TeamMemberAttrs: Decodable, Hashable {
             let status: String?
             let team_position_name: String?
+            /// The scheduled person's display name, kept on the plan person itself.
+            let name: String?
         }
         typealias Page = PCOCollection<TeamMemberAttrs>
 
@@ -675,6 +677,22 @@ public final class PCOClient {
                let inc = included["Person|\(ref.id)"],
                case let .string(name)? = (inc.attributes["name"] ?? inc.attributes["full_name"] ?? inc.attributes["display_name"] ?? inc.attributes["preferred_name"]) {
                 personName = name
+            }
+            if personName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true,
+               let personID, let inc = included["Person|\(personID)"] {
+                var parts: [String] = []
+                for key in ["first_name", "last_name"] {
+                    if case let .string(part)? = inc.attributes[key] {
+                        let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { parts.append(trimmed) }
+                    }
+                }
+                if !parts.isEmpty { personName = parts.joined(separator: " ") }
+            }
+            if personName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true,
+               let planPersonName = tm.attributes.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !planPersonName.isEmpty {
+                personName = planPersonName
             }
 
             var planTimeIDs: [String] = []
