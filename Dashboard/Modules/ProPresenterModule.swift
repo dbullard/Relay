@@ -3978,7 +3978,12 @@ struct ProPresenterModuleView: View {
         }
         .onDisappear {
             guard !isLANSnapshotRendering else { return }
-            service.stopPolling(moduleID: moduleID, ownerID: pollingOwnerID)
+            // In Live mode polling carries on while the tile is off screen (another tab is
+            // showing): ProPresenter triggers and shared values depend on it. The dashboard
+            // stops it when Live mode ends or the module is deleted.
+            if !effectiveLiveMode {
+                service.stopPolling(moduleID: moduleID, ownerID: pollingOwnerID)
+            }
             cancelProbe()
         }
         .onAppear {

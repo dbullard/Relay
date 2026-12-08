@@ -128,6 +128,28 @@ final class GlobalAutomationRuntimeTests: XCTestCase {
         XCTAssertFalse(fired.contains(otherNode))
     }
 
+    // MARK: - Which graphs run
+
+    func testSharedGraphKeepsRunningWhileASyncedTabWithItsOwnAutomationIsShowing() {
+        var follower = DashboardTab(name: "Synced", tiles: [], automationMode: .perTab)
+        follower.graph = DashboardGraph()
+        follower.syncGroupID = "group"
+        let main = DashboardTab(name: "MAIN", tiles: [])
+        let runtime = runtime(tabs: [follower, main], showing: follower, graph: DashboardGraph())
+
+        let ids = runtime.tabsToProcess().map(\.id)
+
+        XCTAssertEqual(ids, [follower.id, main.id])
+    }
+
+    func testOnlyTheShowingTabRunsWhenItIsShared() {
+        let main = DashboardTab(name: "MAIN", tiles: [])
+        let other = DashboardTab(name: "Tab 2", tiles: [])
+        let runtime = runtime(tabs: [main, other], showing: other, graph: DashboardGraph())
+
+        XCTAssertEqual(runtime.tabsToProcess().map(\.id), [other.id], "the shared graph runs once")
+    }
+
     // MARK: - Values from tiles on other tabs
 
     func testLinkedValueFromATileOnAnotherTabResolves() {

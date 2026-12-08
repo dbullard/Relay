@@ -150,7 +150,19 @@ final class GraphAutomationRuntime: ObservableObject {
         return nil
     }
 
-    private func tabsToProcess() -> [DashboardTab] {
+    /// The showing tab, whose graph is the shared graph that runs every tab. A tab synced from
+    /// an older Relay may still bring its own automation, which runs while it is showing; the
+    /// shared graph keeps running then too. Internal (not private) so tests can check it.
+    func tabsToProcess() -> [DashboardTab] {
+        let showing = showingTabs()
+        guard !showing.contains(where: { $0.automationMode == .universal }),
+              let sharedTab = readActiveTabs().first(where: { $0.automationMode == .universal }) else {
+            return showing
+        }
+        return showing + [sharedTab]
+    }
+
+    private func showingTabs() -> [DashboardTab] {
         if Thread.isMainThread, let tab = currentTabFromProvider() {
             return [tab]
         }

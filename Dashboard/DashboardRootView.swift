@@ -194,6 +194,9 @@ struct DashboardRootView: View {
     @State private var liveModeMenuBarController = LiveModeMenuBarController()
 #endif
     @State private var liveModeReloadToken: UUID = UUID()
+    /// Runs Live Transcription, dB Reader and ProPresenter tiles on tabs that aren't showing.
+    @State private var offTabTileKeeper = OffTabTileKeeper()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var isLiveModeChromeVisible: Bool = false
     @State private var isHoveringLiveModeChrome: Bool = false
     @State private var isLiveModeChromeInteracting: Bool = false
@@ -760,13 +763,20 @@ var body: some View {
         applyRestoredDocumentStateIfNeeded()
         reconcileJoinedSyncGroupIDs()
         centerInitialTileIfNeeded()
+        updateOffTabTiles()
     }
     .onDisappear {
         tileNudgeResetTask?.cancel()
+        offTabTileKeeper.shutDown()
 #if os(macOS)
         liveModeMenuBarController.reset()
 #endif
     }
+#if os(iOS)
+    .onChange(of: scenePhase) { _, _ in
+        updateOffTabTiles()
+    }
+#endif
     .onReceive(documentController.$pendingRequest.compactMap { $0 }) { request in
         handleDocumentControllerRequest(request)
     }
@@ -1458,6 +1468,10 @@ var body: some View {
                     object: nil,
                     userInfo: ["isLiveMode": newValue]
                 )
+                if newValue {
+                    armDbReadersForLiveMode()
+                }
+                updateOffTabTiles()
 #if os(macOS)
                 // Takes effect immediately when already full screen, otherwise once the
                 // (animated) full-screen transition for Live Mode finishes. The controller
@@ -6536,6 +6550,37 @@ private func recomputeLANMirrorScale() {
             }
         }
     }
+    /// Starts, updates or stops the tiles that keep running while their tab isn't showing.
+    private func updateOffTabTiles(tabs: [DashboardTab]? = nil) {
+#if os(iOS)
+        let isSceneActive = scenePhase == .active
+#else
+        // A Mac window that isn't key reports `.inactive`; keep running there.
+        let isSceneActive = true
+#endif
+        offTabTileKeeper.update(tabs: tabs ?? self.tabs, isLiveMode: isLiveMode, isSceneActive: isSceneActive)
+    }
+
+    /// A dB Reader meters in Live mode once armed; its tile arms it when Live mode starts
+    /// while it is on screen. Arm every tab's meters so the ones on other tabs run too.
+    private func armDbReadersForLiveMode() {
+        var updated = tabs
+        var changed = false
+        for tabIndex in updated.indices where updated[tabIndex].syncGroupID == nil || updated[tabIndex].syncIsOwner {
+            for tileIndex in updated[tabIndex].tiles.indices {
+                guard var modules = updated[tabIndex].tiles[tileIndex].modules else { continue }
+                for moduleIndex in modules.indices {
+                    guard case .dbReader(var model) = modules[moduleIndex].kind, !model.isArmedByUser else { continue }
+                    model.isArmedByUser = true
+                    modules[moduleIndex].kind = .dbReader(model)
+                    changed = true
+                }
+                updated[tabIndex].tiles[tileIndex].modules = modules
+            }
+        }
+        if changed { tabs = updated }
+    }
+
     /// SPL meter controllers outlive their views in Live Mode, so a tile deleted while live
     /// would otherwise keep its microphone running. Only modules that were in *this*
     /// document and are now gone are evicted, so other open documents are unaffected.
@@ -6829,6 +6874,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         updateShureModulePresence()
         refreshOSCListeningConfiguration()
         evictRemovedDbReaderControllers(oldTabs: previousTabs, newTabs: currentTabs)
+        updateOffTabTiles(tabs: currentTabs)
 
         updateSyncedTabs()
         RelayDiagnosticsStore.shared.update(tabs: currentTabs)

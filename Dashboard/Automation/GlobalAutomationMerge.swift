@@ -3,6 +3,10 @@ import Foundation
 /// A dashboard has one automation graph, shared by all its tabs, and it runs whichever tab is
 /// showing. Dashboards saved while tabs could keep their own automation are folded into the
 /// shared graph when they open: every tab becomes shared and its own graph moves in.
+///
+/// A tab synced from another computer is left as it is: that computer's next sync replaces it
+/// (an older Relay sends it with its own automation again), and merging each copy would
+/// add the same nodes over and over.
 enum GlobalAutomationMerge {
 
     /// Space left between the shared graph's lowest node and the nodes a tab brings in.
@@ -12,10 +16,13 @@ enum GlobalAutomationMerge {
         tabs: [DashboardTab],
         universalGraph: DashboardGraph?
     ) -> (tabs: [DashboardTab], universalGraph: DashboardGraph?) {
-        guard tabs.contains(where: { $0.automationMode == .perTab }) else { return (tabs, universalGraph) }
+        func isMergeable(_ tab: DashboardTab) -> Bool {
+            tab.automationMode == .perTab && (tab.syncGroupID == nil || tab.syncIsOwner)
+        }
+        guard tabs.contains(where: isMergeable) else { return (tabs, universalGraph) }
         var shared = universalGraph
         var mergedTabs = tabs
-        for index in mergedTabs.indices where mergedTabs[index].automationMode == .perTab {
+        for index in mergedTabs.indices where isMergeable(mergedTabs[index]) {
             if let tabGraph = mergedTabs[index].graph {
                 if let base = shared {
                     shared = merging(tabGraph, fromTabNamed: mergedTabs[index].name, into: base)

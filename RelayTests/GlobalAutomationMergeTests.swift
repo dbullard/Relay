@@ -82,6 +82,19 @@ final class GlobalAutomationMergeTests: XCTestCase {
         XCTAssertNil(result.universalGraph)
     }
 
+    func testTabSyncedFromAnotherComputerKeepsItsOwnAutomation() {
+        var tabGraph = DashboardGraph()
+        tabGraph.moduleGroupNodeInstances = [node()]
+        var follower = perTabTab("Synced", graph: tabGraph)
+        follower.syncGroupID = "group"
+        follower.syncIsOwner = false
+
+        let result = GlobalAutomationMerge.merged(tabs: [follower], universalGraph: nil)
+
+        XCTAssertEqual(result.tabs, [follower], "the owning computer's next sync would bring it back anyway")
+        XCTAssertNil(result.universalGraph)
+    }
+
     // MARK: - Clashing ids
 
     func testNodeIdAlreadyInTheSharedGraphIsRenamedEverywhereInTheTabGraph() {
