@@ -185,24 +185,43 @@ struct HeldActionsBadge: View {
     let openSettings: () -> Void
 
     @AppStorage(OutsideActionPolicy.storageKey) private var policyRaw: String = OutsideActionPolicy.holdOutsideLiveMode.rawValue
+    @ObservedObject private var runner = AutomationRunnerCoordinator.shared
     @State private var showingExplanation = false
 
-    private var isHolding: Bool {
-        !isLive && (OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode) == .holdOutsideLiveMode
+    private enum Reason: Equatable {
+        /// Another computer runs this dashboard's automations.
+        case otherComputerRuns(String)
+        /// Live mode is off and the Actions setting holds sends.
+        case editing
+        /// This computer runs them; these computers have the dashboard open and are holding.
+        case alsoOpenOn([String])
+    }
+
+    private var reason: Reason? {
+        switch runner.decision {
+        case .heldBy(let name):
+            return .otherComputerRuns(name)
+        case .runs(let others):
+            if !isLive && (OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode) == .holdOutsideLiveMode {
+                return .editing
+            }
+            return others.isEmpty ? nil : .alsoOpenOn(others)
+        }
     }
 
     var body: some View {
-        if isHolding {
+        if let reason {
             Button {
                 showingExplanation = true
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "pause.circle.fill")
+                    Image(systemName: icon(for: reason))
                         .imageScale(.small)
-                        .foregroundStyle(Color.orange)
-                    Text("Held")
+                        .foregroundStyle(iconColor(for: reason))
+                    Text(title(for: reason))
                         .font(font.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 8)
                 .frame(height: height)
@@ -210,26 +229,85 @@ struct HeldActionsBadge: View {
                 .fixedSize()
             }
             .buttonStyle(.plain)
-            .help("Automations are running; sends to consoles and other devices wait for Live Mode")
-            .accessibilityLabel("Automation sends held until Live Mode")
+            .help(help(for: reason))
+            .accessibilityLabel(help(for: reason))
             .popover(isPresented: $showingExplanation, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Sends Wait for Live Mode")
-                        .font(.headline)
-                    Text("Automations are running, but sends to consoles, wireless, OSC, MIDI, lights and other apps are held while you edit. Fire buttons and Button tiles still send.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Spacer()
-                        Button("Change in Settings\u{2026}") {
-                            showingExplanation = false
-                            openSettings()
-                        }
+                explanation(for: reason)
+                    .padding(14)
+                    .frame(width: 300)
+            }
+        }
+    }
+
+    private func icon(for reason: Reason) -> String {
+        if case .alsoOpenOn = reason { return "desktopcomputer" }
+        return "pause.circle.fill"
+    }
+
+    private func iconColor(for reason: Reason) -> Color {
+        if case .alsoOpenOn = reason { return .secondary }
+        return .orange
+    }
+
+    private func title(for reason: Reason) -> String {
+        switch reason {
+        case .otherComputerRuns, .editing: return "Held"
+        case .alsoOpenOn(let names): return "Also on \(names[0])"
+        }
+    }
+
+    private func help(for reason: Reason) -> String {
+        switch reason {
+        case .otherComputerRuns(let name):
+            return "\(name) runs this dashboard\u{2019}s automations; sends from here are held"
+        case .editing:
+            return "Automation sends held until Live Mode"
+        case .alsoOpenOn(let names):
+            return "Also open on \(ListFormatter.localizedString(byJoining: names)), which holds its sends"
+        }
+    }
+
+    @ViewBuilder
+    private func explanation(for reason: Reason) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch reason {
+            case .otherComputerRuns(let name):
+                Text("\(name) Runs the Automations")
+                    .font(.headline)
+                Text("This dashboard is also open on \(name), which runs its automations. Sends to consoles and other devices from this computer are held so they don\u{2019}t go out twice. Fire buttons and Button tiles still send.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Run Automations Here") {
+                        showingExplanation = false
+                        runner.runHere()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            case .editing:
+                Text("Sends Wait for Live Mode")
+                    .font(.headline)
+                Text("Automations are running, but sends to consoles, wireless, OSC, MIDI, lights and other apps are held while you edit. Fire buttons and Button tiles still send.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Change in Settings\u{2026}") {
+                        showingExplanation = false
+                        openSettings()
                     }
                 }
-                .padding(14)
-                .frame(width: 300)
+            case .alsoOpenOn(let names):
+                let list = ListFormatter.localizedString(byJoining: names)
+                Text("Also Open on \(list)")
+                    .font(.headline)
+                Text("This computer runs the dashboard\u{2019}s automations. \(list) \(names.count == 1 ? "has" : "have") it open and \(names.count == 1 ? "holds its" : "hold their") sends, so nothing goes out twice. To run them there instead, choose Run Automations Here on that computer.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

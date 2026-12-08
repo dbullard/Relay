@@ -1587,6 +1587,10 @@ var body: some View {
             .onChange(of: universalGraph, initial: false) { _, newGraph in
                 graphAutomationRuntime.setUniversalGraph(newGraph)
                 SharedValueSourceCoordinator.shared.updateUniversalGraph(newGraph)
+                syncAutomationRunner(graph: newGraph)
+            }
+            .onReceive(lanService.$peers) { peers in
+                syncAutomationRunner(peers: peers)
             }
             .onReceive(SharedSecondTicker.shared.publisher) { _ in
                 SharedValueSourceCoordinator.shared.updateTabs(
@@ -1597,6 +1601,7 @@ var body: some View {
             }
             .onAppear {
                 SharedValueSourceCoordinator.shared.updateUniversalGraph(universalGraph)
+                syncAutomationRunner()
                 configurePCOAutoAdvanceCoordinator()
                 evaluateTabSchedule()
             }
@@ -1878,6 +1883,32 @@ var body: some View {
         if tabIndex == selectedTabIndex {
             startPCORefreshAnimation()
         }
+    }
+
+    /// Tells `AutomationRunnerCoordinator` which dashboard is open here and what the other
+    /// Relays on the network say, so only one computer runs a dashboard's automations.
+    /// `peers` and `graph` come from their change handlers, which run before the new value is
+    /// stored.
+    private func syncAutomationRunner(peers: [LANSharedTabsService.Peer]? = nil, graph: DashboardGraph?? = nil) {
+        let coordinator = AutomationRunnerCoordinator.shared
+        if coordinator.announce == nil {
+            let service = lanService
+            coordinator.announce = { [weak service] dashboardID, claim in
+                service?.setAutomationAnnouncement(dashboardID: dashboardID, claim: claim)
+            }
+        }
+        let openGraph = graph ?? universalGraph
+        let dashboardID = openGraph.flatMap { $0.links.isEmpty ? nil : $0.id.uuidString }
+        let announcements = (peers ?? lanService.peers).compactMap { peer -> AutomationPeerAnnouncement? in
+            guard let id = peer.automationDashboardID else { return nil }
+            return AutomationPeerAnnouncement(
+                deviceID: peer.deviceId,
+                deviceName: peer.deviceName ?? peer.deviceId,
+                dashboardID: id,
+                claim: peer.automationClaim
+            )
+        }
+        coordinator.update(deviceID: lanService.localDeviceID, dashboardID: dashboardID, peers: announcements)
     }
 
     /// The effective automation graph for a tab: shared `universalGraph` in universal mode,

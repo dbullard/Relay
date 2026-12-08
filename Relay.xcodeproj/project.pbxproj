@@ -155,6 +155,7 @@
 				"Audio Analysis/SPLMeterDSP.swift",
 				"Audio Analysis/TranscriptionInputConfig.swift",
 				"Audio Analysis/TranscriptionInputsConfigStore.swift",
+				Automation/AutomationRunnerClaim.swift,
 				Automation/AutomationScopeResolver.swift,
 				Automation/GlobalAutomationMerge.swift,
 				Automation/GraphActionExecutor.swift,

@@ -70,7 +70,7 @@ enum GraphActionRunStatus: Equatable {
     case succeeded(String)
     /// The message is shown on the node as-is.
     case failed(String)
-    /// Not sent because Live mode is off (`OutsideActionPolicy`); the detail says why.
+    /// Not sent: Live mode is off, or another computer runs the dashboard. The detail says why.
     case held(String)
 
     var isRunning: Bool {
@@ -201,9 +201,12 @@ enum GraphActionExecutor {
         /// Optional logger.
         var log: (String) -> Void = { _ in }
 
-        /// False while a flow may not send outside this computer (Live mode is off and the
-        /// fire wasn't on purpose; see `OutsideActionPolicy`). The runtime holds those sends.
+        /// False while a flow may not send outside this computer (Live mode is off, or another
+        /// computer runs the dashboard, and the fire wasn't on purpose; see `OutsideActionPolicy`).
+        /// The runtime holds those sends.
         var sendsOutside: Bool = true
+        /// Shown on the nodes a held flow skips.
+        var holdStatus: GraphActionRunStatus = .heldOutsideLiveMode
 
         public init(
             consoleExternalDeviceIds: [UUID],
