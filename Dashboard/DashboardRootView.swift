@@ -459,11 +459,7 @@ struct DashboardRootView: View {
     @State private var isDocumentWriteInProgress: Bool = false
     
     @AppStorage("autosave_announcement_shown_v1") private var autosaveAnnouncementShown: Bool = false
-    @AppStorage("automationScopePrimerShown") private var automationScopePrimerShown: Bool = false
     @State private var showingAutosaveAnnouncement: Bool = false
-    @State private var showSwitchToUniversalConfirmation: Bool = false
-    @State private var pendingSharedSwitchTabID: UUID? = nil
-    @State private var pendingSharedSwitchHasExistingShared: Bool = false
     @State private var showingOpenUnsavedAlert: Bool = false
     @State private var showingBookmarkRestoreFailedBanner: Bool = false
     @State private var showingCloseUnsavedAlert: Bool = false
@@ -559,6 +555,8 @@ struct DashboardRootView: View {
 
     // MARK: - Graph Snapshots
     @State private var graphTilesSnapshot: [DashboardTileModel] = []
+    /// The other tabs sharing the automation board, frozen with `graphTilesSnapshot`.
+    @State private var graphOtherBoardTabs: [GraphBoardTab] = []
     @State private var rundownTitlesSnapshot: [String] = []
     
     // MARK: - Persistence Storage Key
@@ -1882,12 +1880,6 @@ var body: some View {
         }
     }
 
-    private func applyAutomationMode(_ mode: DashboardTab.AutomationMode) {
-        guard tabs.indices.contains(selectedTabIndex) else { return }
-        tabs[selectedTabIndex].automationMode = mode
-        scheduleTabsSaveDebounced()
-    }
-
     /// The effective automation graph for a tab: shared `universalGraph` in universal mode,
     /// the tab's own graph in per-tab mode.
     private func effectiveGraphForTab(at idx: Int) -> DashboardGraph? {
@@ -1911,59 +1903,6 @@ var body: some View {
         }
     }
 
-    /// Tapping a scope segment for the *selected* tab.
-    private func requestAutomationModeChange(to mode: DashboardTab.AutomationMode) {
-        guard tabs.indices.contains(selectedTabIndex) else { return }
-        let tab = tabs[selectedTabIndex]
-        guard tab.automationMode != mode else { return }
-        if mode == .perTab {
-            // Shared -> private: seed a one-time fork from the current shared graph.
-            if tabs[selectedTabIndex].graph == nil || tabs[selectedTabIndex].graph?.hasAutomationContent != true {
-                tabs[selectedTabIndex].graph = universalGraph
-            }
-            applyAutomationMode(.perTab)
-            return
-        }
-        // Private -> shared.
-        switch AutomationScopeResolver.switchToShared(tab: tab, universalGraph: universalGraph) {
-        case .switchImmediately:
-            applyAutomationMode(.universal)
-        case .confirmPromoteOrAdopt(let hasExistingShared):
-            pendingSharedSwitchTabID = nil
-            pendingSharedSwitchHasExistingShared = hasExistingShared
-            showSwitchToUniversalConfirmation = true
-        }
-    }
-
-    /// Promote the pending (or selected) tab's graph to become the shared graph, then set it shared.
-    private func promoteSelectedOrPendingTabToShared() {
-        let idx: Int
-        if let id = pendingSharedSwitchTabID, let i = tabs.firstIndex(where: { $0.id == id }) {
-            idx = i
-        } else {
-            idx = selectedTabIndex
-        }
-        guard tabs.indices.contains(idx), let graph = tabs[idx].graph else { return }
-        universalGraph = graph
-        tabs[idx].automationMode = .universal
-        pendingSharedSwitchTabID = nil
-        scheduleTabsSaveDebounced()
-    }
-
-    /// Discard the pending tab's private graph view and adopt the existing shared graph.
-    private func adoptSharedForPendingTab() {
-        guard universalGraph != nil else { return }
-        let idx: Int
-        if let id = pendingSharedSwitchTabID, let i = tabs.firstIndex(where: { $0.id == id }) {
-            idx = i
-        } else {
-            idx = selectedTabIndex
-        }
-        guard tabs.indices.contains(idx) else { return }
-        tabs[idx].automationMode = .universal
-        pendingSharedSwitchTabID = nil
-        scheduleTabsSaveDebounced()
-    }
 
     private func withLayoutModeHandlers<Content: View>(_ content: Content) -> some View {
         content
@@ -1983,15 +1922,10 @@ var body: some View {
 
                 isAddMenuOpen = false
                 if isGraph {
-                    if tabs.indices.contains(selectedTabIndex) {
-                        graphTilesSnapshot = tabs[selectedTabIndex].tiles
-                        rundownTitlesSnapshot = snapshotRundownTitles(for: tabs[selectedTabIndex])
-                    } else {
-                        graphTilesSnapshot = []
-                        rundownTitlesSnapshot = []
-                    }
+                    syncGraphSnapshotsForSelectedTab()
                 } else {
                     graphTilesSnapshot = []
+                    graphOtherBoardTabs = []
                     rundownTitlesSnapshot = []
                 }
 
@@ -2067,11 +2001,13 @@ var body: some View {
     private func syncGraphSnapshotsForSelectedTab() {
         guard tabs.indices.contains(selectedTabIndex) else {
             graphTilesSnapshot = []
+            graphOtherBoardTabs = []
             rundownTitlesSnapshot = []
             return
         }
 
         graphTilesSnapshot = tabs[selectedTabIndex].tiles
+        graphOtherBoardTabs = GraphBoardTabs.others(in: tabs, selectedTabId: tabs[selectedTabIndex].id)
         rundownTitlesSnapshot = snapshotRundownTitles(for: tabs[selectedTabIndex])
     }
     
@@ -3454,6 +3390,11 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                     lanNotificationsEnabled: true,
                     externalDevicesSnapshot: ExternalDevicesStore.shared.currentSnapshot().devices,
                     tilesSnapshot: graphTilesSnapshot,
+                    otherBoardTabs: graphOtherBoardTabs,
+                    wordTriggerConfigTabId: GraphBoardTabs.wordTriggerConfigTabId(
+                        in: tabs,
+                        selectedTabId: tabBinding.wrappedValue.id
+                    ),
                     pcoRundownSnapshotTitles: rundownTitlesSnapshot,
                     onGraphChanged: {
                         saveState.hasUnsavedChanges = true
@@ -3602,27 +3543,6 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                         unhideAllTilesOnCurrentTab()
                     }
                 )
-                .alert(
-                    pendingSharedSwitchHasExistingShared ? "Replace shared automation?" : "Share with all tabs?",
-                    isPresented: $showSwitchToUniversalConfirmation
-                ) {
-                    Button(pendingSharedSwitchHasExistingShared ? "Replace" : "Share with all tabs",
-                           role: pendingSharedSwitchHasExistingShared ? .destructive : nil) {
-                        promoteSelectedOrPendingTabToShared()
-                    }
-                    if pendingSharedSwitchHasExistingShared {
-                        Button("Use shared instead") {
-                            adoptSharedForPendingTab()
-                        }
-                    }
-                    Button("Cancel", role: .cancel) {
-                        pendingSharedSwitchTabID = nil
-                    }
-                } message: {
-                    Text(pendingSharedSwitchHasExistingShared
-                         ? "This tab's automation will replace the shared graph used by all shared tabs."
-                         : "This tab's automation will become the shared graph used by all tabs set to \u{201C}All tabs\u{201D}.")
-                }
                 .tutorialAnchor("root.addMenu")
 
                 if showGraphPerformanceNotice {
@@ -6860,6 +6780,13 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         let previousTabs = lastDerivedStateTabs
 
         // Steps that write back to `tabs` go first, so the rest see the final value.
+        // A tab with automation of its own (imported, or no longer synced from another
+        // computer) joins the dashboard's shared automation, as tabs do when a file opens.
+        let merged = GlobalAutomationMerge.merged(tabs: tabs, universalGraph: universalGraph)
+        if merged.tabs != tabs {
+            universalGraph = merged.universalGraph
+            tabs = merged.tabs
+        }
         // Rosters before revisions, so a roster-driven change still bumps the sync revision.
         reconcileJoinedSyncGroupIDs()
         let rosterSyncedTabs = Self.syncLegacyRosterFields(tabs: tabs, rosters: sharedRosters)
@@ -7349,10 +7276,6 @@ private func topToolbar() -> some View {
         },
         lanSharingEnabled: lanHostingAllowed,
         isGraphMode: layoutMode == .graph,
-        automationScopePrimerShown: $automationScopePrimerShown,
-        onSetAutomationMode: { newMode in
-            requestAutomationModeChange(to: newMode)
-        },
         isTileOverviewVisible: $isTileOverviewVisible,
         isInspectorVisible: $isInspectorVisible,
         editingTileID: $editingTileID,
@@ -7453,10 +7376,6 @@ private func topToolbar() -> some View {
         },
         lanSharingEnabled: lanHostingAllowed,
         isGraphMode: layoutMode == .graph,
-        automationScopePrimerShown: $automationScopePrimerShown,
-        onSetAutomationMode: { newMode in
-            requestAutomationModeChange(to: newMode)
-        },
         isTileOverviewVisible: $isTileOverviewVisible,
         isInspectorVisible: $isInspectorVisible,
         editingTileID: $editingTileID,
@@ -9885,6 +9804,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
         tabs = tabsWithCorrectedOwnership
         universalGraph = payload.universalGraph
+        pendingButtonTriggerReconcile = true
         sharedRosters = migratedRosters.rosters
         if !payload.canvasGuides.isEmpty,
            tabs.indices.contains(payload.selectedTabIndex),
@@ -9949,6 +9869,10 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             if reconciled[i].reconcileButtonTriggerNodes() { changed = true }
         }
         if changed { tabs = reconciled }
+        // Buttons on tabs that share the automation are triggers in the shared graph.
+        if let graph = GraphBoardTabs.reconciledButtonTriggers(tabs: tabs, universalGraph: universalGraph) {
+            universalGraph = graph
+        }
     }
 
     private func saveTabs() {

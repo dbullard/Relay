@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Opens from the Automation view's tab pill ("Sunday AM · All tabs ⌄"): sets the current
-/// tab's automation scope and switches to another tab.
+/// Opens from the Automation view's tab pill ("Sunday AM ⌄"): switches to another tab. The
+/// automation board is shared by every tab; tabs synced from another computer keep that
+/// computer's automation and are marked "Synced".
 struct AutomationScopePopover: View {
     struct TabRow: Identifiable {
         let id: UUID
@@ -11,88 +12,24 @@ struct AutomationScopePopover: View {
     }
 
     let currentTabName: String
-    let currentMode: DashboardTab.AutomationMode
+    let currentTabHasOwnAutomation: Bool
     let rows: [TabRow]
-    let showPrimer: Bool
-    let onSetMode: (DashboardTab.AutomationMode) -> Void
     let onSelectTab: (UUID) -> Void
-
-    @State private var primerVisible: Bool
-
-    init(
-        currentTabName: String,
-        currentMode: DashboardTab.AutomationMode,
-        rows: [TabRow],
-        showPrimer: Bool,
-        onSetMode: @escaping (DashboardTab.AutomationMode) -> Void,
-        onSelectTab: @escaping (UUID) -> Void
-    ) {
-        self.currentTabName = currentTabName
-        self.currentMode = currentMode
-        self.rows = rows
-        self.showPrimer = showPrimer
-        self.onSetMode = onSetMode
-        self.onSelectTab = onSelectTab
-        _primerVisible = State(initialValue: showPrimer)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if primerVisible {
-                Text("Automation can be shared across all tabs, or kept private to one tab.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Divider()
-            }
-
-            header
+            Text(currentTabHasOwnAutomation
+                 ? "\u{201C}\(currentTabName)\u{201D} is synced from another computer and runs that computer\u{2019}s automation."
+                 : "One automation board runs on every tab. Nodes from tiles show which tab they\u{2019}re on.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Divider()
             tabList
         }
         .frame(width: 320)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Automation for \u{201C}\(currentTabName)\u{201D}")
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        primerVisible.toggle()
-                    }
-                } label: {
-                    Image(systemName: primerVisible ? "questionmark.circle.fill" : "questionmark.circle")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(primerVisible ? "Hide explanation" : "What does this mean?")
-            }
-
-            Picker("Scope", selection: Binding(
-                get: { currentMode },
-                set: { onSetMode($0) }
-            )) {
-                Text("All tabs").tag(DashboardTab.AutomationMode.universal)
-                Text("This tab").tag(DashboardTab.AutomationMode.perTab)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            Text(currentMode == .universal
-                 ? "Every tab runs this same automation. Edits here change it everywhere."
-                 : "Only this tab runs this automation. Other tabs are unaffected.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
     }
 
     private var tabList: some View {
@@ -115,13 +52,12 @@ struct AutomationScopePopover: View {
                             .font(.system(size: 13, weight: row.isCurrent ? .medium : .regular))
                             .lineLimit(1)
                         Spacer()
-                        Label(
-                            row.mode == .universal ? "Shared" : "This tab",
-                            systemImage: row.mode == .universal ? "link" : "lock"
-                        )
-                        .labelStyle(.titleAndIcon)
-                        .font(.system(size: 11))
-                        .foregroundStyle(row.mode == .universal ? Color.accentColor : Color.orange)
+                        if row.mode == .perTab {
+                            Label("Synced", systemImage: "lock")
+                                .labelStyle(.titleAndIcon)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.orange)
+                        }
                     }
                     .padding(.horizontal, 12)
                     .frame(minHeight: 28)

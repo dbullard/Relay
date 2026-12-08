@@ -451,3 +451,24 @@ private struct GraphNodeConnectActionList: View {
         }
     }
 }
+
+/// Names the tab a node's tiles are on, above the node's top-left corner. The automation
+/// board is shared by every tab, so nodes that come from tiles say which tab they're from.
+struct GraphNodeTabBadge: View {
+    let tabName: String
+
+    var body: some View {
+        Label(tabName, systemImage: "square.on.square")
+            .labelStyle(.titleAndIcon)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.75))
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(Color.white.opacity(0.10)))
+            .fixedSize()
+            .offset(x: 6, y: -26)
+            .allowsHitTesting(false)
+            .accessibilityLabel("On tab \(tabName)")
+    }
+}

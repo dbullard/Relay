@@ -1,0 +1,164 @@
+import XCTest
+@testable import Relay
+
+/// A dashboard has one automation board. Nodes that come from tiles appear for every tab,
+/// each labelled with its tab, and canvas Buttons on any tab are triggers in the shared graph.
+final class GraphBoardTabsTests: XCTestCase {
+
+    // MARK: - Helpers
+
+    private func tile(_ kind: DashboardModuleKind, name: String = "Tile") -> DashboardTileModel {
+        DashboardTileModel(id: UUID(), name: name, kind: .empty, modules: [DashboardModuleModel(kind: kind, order: 0)], offset: .zero)
+    }
+
+    private func buttonTile() -> (tile: DashboardTileModel, buttonId: UUID) {
+        let model = ButtonModuleModel(buttons: [ButtonConfig()])
+        return (tile(.button(model)), model.id)
+    }
+
+    private func transcriptionTile() -> DashboardTileModel {
+        tile(.liveTranscription(LiveTranscriptionModuleModel()), name: "Pastor")
+    }
+
+    private func follower(_ name: String, tiles: [DashboardTileModel] = []) -> DashboardTab {
+        var tab = DashboardTab(name: name, tiles: tiles)
+        tab.syncGroupID = "group"
+        tab.syncIsOwner = false
+        return tab
+    }
+
+    // MARK: - Which tabs share the board
+
+    func testOtherTabsAreEveryOtherTabInOrder() {
+        let main = DashboardTab(name: "MAIN", tiles: [transcriptionTile()])
+        let second = DashboardTab(name: "Tab 2", tiles: [])
+        let third = DashboardTab(name: "Tab 3", tiles: [])
+
+        let others = GraphBoardTabs.others(in: [main, second, third], selectedTabId: second.id)
+
+        XCTAssertEqual(others.map(\.name), ["MAIN", "Tab 3"])
+        XCTAssertEqual(others.first?.tiles, main.tiles)
+    }
+
+    func testTabsSyncedFromAnotherComputerAndMirroredTabsAreLeftOff() {
+        let main = DashboardTab(name: "MAIN", tiles: [])
+        var mirrored = DashboardTab(name: "Mirror", tiles: [])
+        mirrored.lanMirrorShareId = "share"
+
+        let others = GraphBoardTabs.others(in: [main, follower("Synced"), mirrored], selectedTabId: main.id)
+
+        XCTAssertTrue(others.isEmpty)
+    }
+
+    func testSyncedTabWithItsOwnAutomationShowsOnlyItself() {
+        var synced = follower("Synced")
+        synced.automationMode = .perTab
+        let main = DashboardTab(name: "MAIN", tiles: [])
+
+        XCTAssertTrue(GraphBoardTabs.others(in: [main, synced], selectedTabId: synced.id).isEmpty)
+    }
+
+    // MARK: - Standalone Word Trigger nodes
+
+    func testWordTriggerRulesLiveOnTheFirstTabWithATranscriptionTile() {
+        let empty = DashboardTab(name: "Lobby", tiles: [])
+        let main = DashboardTab(name: "MAIN", tiles: [transcriptionTile()])
+        let other = DashboardTab(name: "Tab 3", tiles: [transcriptionTile()])
+
+        let id = GraphBoardTabs.wordTriggerConfigTabId(in: [empty, main, other], selectedTabId: other.id)
+
+        XCTAssertEqual(id, main.id, "the same node on every tab, whichever tab is selected")
+    }
+
+    func testWordTriggerRulesLiveOnTheSelectedTabWhenNoTabHasTranscription() {
+        let main = DashboardTab(name: "MAIN", tiles: [])
+        let other = DashboardTab(name: "Tab 2", tiles: [])
+
+        XCTAssertEqual(GraphBoardTabs.wordTriggerConfigTabId(in: [main, other], selectedTabId: other.id), other.id)
+    }
+
+    // MARK: - Nodes from other tabs
+
+    func testOtherTabNodesCarryTheirTabAndNodeId() {
+        let main = DashboardTab(name: "MAIN", tiles: [transcriptionTile(), tile(.time)])
+        let board = GraphBoardTabs.others(in: [main, DashboardTab(name: "Tab 2", tiles: [])], selectedTabId: UUID())
+
+        let groups = GraphDashboardView.otherTabModuleGroups(board.filter { $0.id == main.id })
+
+        let transcription = try! XCTUnwrap(groups.first { $0.key == "moduleGroup.transcription" })
+        XCTAssertEqual(transcription.tabName, "MAIN")
+        XCTAssertEqual(transcription.tabId, main.id)
+        XCTAssertEqual(transcription.nodeId,
+                       ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: main.id, groupKey: "moduleGroup.transcription"))
+        XCTAssertTrue(groups.allSatisfy(\.isCanvasBacked))
+        XCTAssertEqual(Set(groups.map(\.id)).count, groups.count)
+    }
+
+    func testTheSameKindOnTwoTabsGivesTwoNodes() {
+        let main = DashboardTab(name: "MAIN", tiles: [transcriptionTile()])
+        let other = DashboardTab(name: "Tab 3", tiles: [transcriptionTile()])
+        let board = GraphBoardTabs.others(in: [main, other], selectedTabId: UUID())
+
+        let groups = GraphDashboardView.otherTabModuleGroups(board).filter { $0.key == "moduleGroup.transcription" }
+
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertNotEqual(groups[0].id, groups[1].id)
+        XCTAssertNotEqual(groups[0].nodeId, groups[1].nodeId)
+    }
+
+    // MARK: - Canvas Buttons
+
+    func testButtonsOnEveryTabBecomeTriggersInTheSharedGraph() {
+        let first = buttonTile()
+        let second = buttonTile()
+        let tabs = [DashboardTab(name: "MAIN", tiles: [first.tile]), DashboardTab(name: "Tab 2", tiles: [second.tile])]
+
+        let graph = try! XCTUnwrap(GraphBoardTabs.reconciledButtonTriggers(tabs: tabs, universalGraph: nil))
+
+        let buttonNodes = graph.moduleGroupNodeInstances.filter { $0.groupKey == DashboardGraph.buttonTriggerGroupKey }
+        XCTAssertEqual(Set(buttonNodes.map(\.id)), [first.buttonId, second.buttonId])
+        XCTAssertNotNil(graph.tileLayouts[first.buttonId])
+    }
+
+    func testDeletedButtonsTriggerIsRemovedFromTheSharedGraph() {
+        let kept = buttonTile()
+        var shared = DashboardGraph()
+        let goneId = UUID()
+        shared.moduleGroupNodeInstances = [
+            .init(id: kept.buttonId, groupKey: DashboardGraph.buttonTriggerGroupKey),
+            .init(id: goneId, groupKey: DashboardGraph.buttonTriggerGroupKey),
+            .init(id: UUID(), groupKey: "trigger.word")
+        ]
+
+        let graph = try! XCTUnwrap(GraphBoardTabs.reconciledButtonTriggers(
+            tabs: [DashboardTab(name: "MAIN", tiles: [kept.tile])], universalGraph: shared))
+
+        XCTAssertFalse(graph.moduleGroupNodeInstances.contains { $0.id == goneId })
+        XCTAssertTrue(graph.moduleGroupNodeInstances.contains { $0.id == kept.buttonId })
+        XCTAssertEqual(graph.moduleGroupNodeInstances.count, 2)
+    }
+
+    func testButtonTriggersAlreadyInPlaceChangeNothing() {
+        let button = buttonTile()
+        let tabs = [DashboardTab(name: "MAIN", tiles: [button.tile])]
+        let once = GraphBoardTabs.reconciledButtonTriggers(tabs: tabs, universalGraph: nil)
+
+        XCTAssertNil(GraphBoardTabs.reconciledButtonTriggers(tabs: tabs, universalGraph: once))
+    }
+
+    func testButtonsOnASyncedTabWithItsOwnAutomationStayOutOfTheSharedGraph() {
+        let button = buttonTile()
+        var synced = follower("Synced", tiles: [button.tile])
+        synced.automationMode = .perTab
+
+        XCTAssertNil(GraphBoardTabs.reconciledButtonTriggers(tabs: [synced], universalGraph: nil))
+    }
+
+    func testSharedTabDoesNotGrowAGraphOfItsOwnForButtons() {
+        var tab = DashboardTab(name: "MAIN", tiles: [buttonTile().tile])
+
+        tab.reconcileButtonTriggerNodes()
+
+        XCTAssertNil(tab.graph)
+    }
+}
