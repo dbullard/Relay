@@ -257,6 +257,7 @@ struct DashboardRootView: View {
 #endif
     /// Debounced work item for saving tabs to persistent storage.
     @State private var pendingTabsSaveWorkItem: DispatchWorkItem?
+    @State private var automationResultSaveThrottle = AutomationResultSaveThrottle()
     @State private var autosaveEditGeneration: Int = 0
     /// Set when a save was scheduled for a tile/module composition change; the Button
     /// trigger-node reconcile then runs once, right before the save, not on every edit.
@@ -3446,6 +3447,9 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                         saveState.hasUnsavedChanges = true
                         scheduleTabsSaveDebounced(reconcileGraphNodes: false)
                     },
+                    onAutomationResultChanged: {
+                        noteAutomationResultChanged()
+                    },
                     overviewStore: graphOverviewStore
                 )
                 // Force recreation per tab so stale @State (positions, selections)
@@ -5568,10 +5572,30 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         graphAutomationRuntime.setActiveTabGraphUpdater { tabId, graph in
             guard let index = DashboardTabIdentityMutation.index(of: tabId, in: tabs) else { return }
             if tabs[index].automationMode == .universal {
-                if graph != universalGraph { universalGraph = graph }
-            } else if tabs[index].graph != graph {
+                guard graph != universalGraph else { return }
+                universalGraph = graph
+            } else {
+                guard tabs[index].graph != graph else { return }
                 tabs[index].graph = graph
             }
+            noteAutomationResultChanged()
+        }
+    }
+
+    /// A running automation changed a result on the dashboard (a Counter, Toggle, Latch,
+    /// Sequence or variable value). Marks the document edited and saves it within a few
+    /// seconds (`AutomationResultSaveThrottle`); before, results on the shared automation board
+    /// weren't marked at all and others waited for the next edit, so a quit lost them.
+    private func noteAutomationResultChanged() {
+        guard !isReplacingDocumentState, Date() >= suppressUnsavedChangesUntil else { return }
+        saveState.hasUnsavedChanges = true
+        // A save already under way doesn't include this result, so it mustn't mark the
+        // document saved when it finishes.
+        autosaveEditGeneration &+= 1
+        guard let delay = automationResultSaveThrottle.resultChanged() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            automationResultSaveThrottle.saveRan()
+            saveTabs()
         }
     }
 
