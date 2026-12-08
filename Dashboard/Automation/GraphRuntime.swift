@@ -37,6 +37,15 @@ enum GraphTriggerPoller {
         lastTriggerFireAtByNode[nodeKey] = now
     }
 
+    /// How long after its last fire an interval timer is due. Timers are checked on a
+    /// once-a-second tick, and a tick can land a few milliseconds short of the interval; without
+    /// some slack that tick misses and a 1-second timer fires every 2 seconds. The slack is a
+    /// quarter of the interval, at most a quarter second.
+    static func intervalDue(_ intervalSeconds: Double) -> TimeInterval {
+        let interval = max(0.1, intervalSeconds)
+        return interval - min(0.25, interval * 0.25)
+    }
+
     static func poll(graph: DashboardGraph, now: Date = Date()) -> GraphTriggerPollResult {
         var out: [TriggerEvent] = []
         var metrics: [GraphTriggerPollFamilyMetric] = []
@@ -50,7 +59,7 @@ enum GraphTriggerPoller {
                 switch cfg.mode {
                 case .interval:
                     if let last = lastTriggerFireAtByNode[nodeKey] {
-                        return now.timeIntervalSince(last) >= max(0.1, cfg.intervalSeconds)
+                        return now.timeIntervalSince(last) >= intervalDue(cfg.intervalSeconds)
                     }
                     return true
 
