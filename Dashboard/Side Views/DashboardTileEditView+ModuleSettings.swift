@@ -2057,7 +2057,7 @@ extension DashboardTileEditView {
         VStack(alignment: .leading, spacing: 12) {
             settingsSection("Console") {
                 if consoles.isEmpty {
-                    Text("Add an X32, M32 or DiGiCo in Settings > Devices.")
+                    Text("Add an X32, M32, DiGiCo or KLANG processor in Settings > Devices.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
@@ -2079,11 +2079,15 @@ extension DashboardTileEditView {
                             Text("Uses this Mac's DiGiCo Pad entry: console port \(String(port)), reply port \(String(replyPort)).")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                        } else if ConsoleMetersModuleModel.isKLANG(selectedConsole) {
+                            Text("One meter per in-ear mix: the louder side of its output.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
             }
-            settingsSection("Channels") {
+            settingsSection(selectedConsole?.kind == .klangProcessor ? "Mixes" : "Channels") {
                 ConsoleMeterChannelsEditor(
                     model: currentModel,
                     maxChannel: maxChannel,

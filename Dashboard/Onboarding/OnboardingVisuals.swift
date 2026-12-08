@@ -25,7 +25,7 @@ enum OnboardingTint {
     static func isWireless(_ kind: ExternalDeviceKind) -> Bool {
         switch kind {
         case .shureWireless, .sennheiserWireless: return true
-        case .audioConsole, .vistaConsole, .lightingConsole, .genericOsc: return false
+        case .audioConsole, .vistaConsole, .klangProcessor, .lightingConsole, .genericOsc: return false
         }
     }
 

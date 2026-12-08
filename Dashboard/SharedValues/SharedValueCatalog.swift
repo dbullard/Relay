@@ -31,6 +31,15 @@ enum ClockFormatPreferences {
     }
 }
 
+/// What the catalog reports for one KLANG processor.
+struct KLANGSharedValueSource: Equatable {
+    var deviceID: UUID
+    var deviceName: String
+    var snapshot: KLANGProcessorClient.Snapshot
+    /// Live level per mix (louder side), mix 1 first, or empty.
+    var mixLevelsDB: [Float] = []
+}
+
 struct SharedValueCatalogObservation: Equatable {
     let key: String
     let name: String
@@ -57,21 +66,24 @@ enum SharedValueCatalog {
         devices: [ExternalDeviceConfig] = [],
         proPresenterStatuses: [UUID: ProPresenterSlideStatus] = [:],
         disconnectedGroupIDs: Set<String> = [],
-        transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:]
+        transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:],
+        klangSources: [KLANGSharedValueSource] = []
     ) -> [SharedValueCatalogObservation] {
         liveObservations(
             now: now, timeZone: timeZone, clockFormats: clockFormats,
-            proPresenterStatuses: proPresenterStatuses, transcriptionPayloads: transcriptionPayloads
+            proPresenterStatuses: proPresenterStatuses, transcriptionPayloads: transcriptionPayloads,
+            klangSources: klangSources
         ) + stableObservations(tabs: tabs, devices: devices, disconnectedGroupIDs: disconnectedGroupIDs)
     }
 
-    /// Values that change from pass to pass: clocks, ProPresenter and transcription.
+    /// Values that change from pass to pass: clocks, ProPresenter, transcription and KLANG.
     static func liveObservations(
         now: Date,
         timeZone: TimeZone = .current,
         clockFormats: [String: ClockFormatPreference] = [:],
         proPresenterStatuses: [UUID: ProPresenterSlideStatus] = [:],
-        transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:]
+        transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:],
+        klangSources: [KLANGSharedValueSource] = []
     ) -> [SharedValueCatalogObservation] {
         var result: [SharedValueCatalogObservation] = []
         let dateFormatter = posixFormatter("yyyy-MM-dd", timeZone: timeZone)
@@ -115,6 +127,49 @@ enum SharedValueCatalog {
                 result.append(.init(key: "transcription:\(tileID):final", name: prefix + "_is_final", payload: .boolean(entry.isFinal)))
             }
             result.append(.init(key: "transcription:\(tileID):input_level", name: prefix + "_input_level", payload: .number(payload.inputLevel)))
+        }
+
+        for source in klangSources {
+            result.append(contentsOf: klangObservations(source))
+        }
+        return result
+    }
+
+    /// A KLANG processor's connection, unit, mixes and input names. Keys use the device id
+    /// and mix/input numbers, so renaming a mix keeps the same value.
+    static func klangObservations(_ source: KLANGSharedValueSource) -> [SharedValueCatalogObservation] {
+        var result: [SharedValueCatalogObservation] = []
+        let key = "klang:\(source.deviceID):"
+        let name = "klang_\(source.deviceName)"
+        let snapshot = source.snapshot
+        let isOnline = snapshot.phase == .online
+        let status: SharedValueStatus = isOnline ? .live : .disconnected
+        result.append(.init(key: key + "connected", name: name + "_connected", payload: .boolean(isOnline)))
+        if let unit = snapshot.state.unit {
+            if !unit.unitName.isEmpty {
+                result.append(.init(key: key + "unit_name", name: name + "_unit_name", payload: .text(unit.unitName), status: status))
+            }
+            if !unit.kos.isEmpty {
+                result.append(.init(key: key + "kos", name: name + "_kos", payload: .text(unit.kos), status: status))
+            }
+        }
+        for mix in snapshot.state.sortedMixes {
+            let mixKey = key + "mix:\(mix.number):"
+            let mixName = name + "_mix_\(mix.number)"
+            if !mix.name.isEmpty {
+                result.append(.init(key: mixKey + "name", name: mixName + "_name", payload: .text(mix.name), status: status))
+            }
+            if let level = mix.outputLevelDB {
+                result.append(.init(key: mixKey + "output_level_db", name: mixName + "_output_level_db", payload: .number(level), status: status))
+            }
+            let index = mix.number - 1
+            if isOnline, index >= 0, index < source.mixLevelsDB.count {
+                let level = (Double(source.mixLevelsDB[index]) * 10).rounded() / 10
+                result.append(.init(key: mixKey + "meter_db", name: mixName + "_meter_db", payload: .number(level)))
+            }
+        }
+        for (input, inputName) in snapshot.state.inputNames.sorted(by: { $0.key < $1.key }) {
+            result.append(.init(key: key + "input:\(input):name", name: name + "_input_\(input)_name", payload: .text(inputName), status: status))
         }
         return result
     }

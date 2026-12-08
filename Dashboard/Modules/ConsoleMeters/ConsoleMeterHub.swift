@@ -35,6 +35,8 @@ nonisolated enum ConsoleMeterEndpoint: Hashable, Sendable {
     /// sends to (its DiGiCo Pad entry's Send port).
     case digico(host: String, port: UInt16, replyPort: UInt16)
     case wing(host: String)
+    /// A KLANG processor: one level per in-ear mix, read through `KLANGProcessorHub`.
+    case klang(host: String)
 }
 
 /// One console's meter reader. The hub creates, configures and reads these on the main
@@ -340,6 +342,8 @@ final class ConsoleMeterHub {
             #endif
         case .wing(let host):
             return WingMeterSource(host: host)
+        case .klang:
+            return KLANGMeterSource(deviceID: deviceID)
         }
     }
 

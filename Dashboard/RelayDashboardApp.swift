@@ -217,6 +217,9 @@ struct RelayDashboardApp: App {
                 DiGiCoIPadShareController.shared.start()
                 #endif
 
+                // Reads KLANG processors set up in Settings > Devices (read only).
+                KLANGProcessorHub.shared.start()
+
                 advanceLaunchGateIfNeeded()
             }
 
