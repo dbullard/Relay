@@ -236,7 +236,7 @@ final class NodeFlowFixesTests: XCTestCase {
         let json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(graph)) as? [String: Any]
         )
-        let optionalAndAbsentWhenNil: Set<String> = ["name"]
+        let optionalAndAbsentWhenNil: Set<String> = ["name", "wordTriggerConfigTabId"]
         let stored = Mirror(reflecting: graph).children.compactMap(\.label)
         XCTAssertFalse(stored.isEmpty)
         for label in stored where !optionalAndAbsentWhenNil.contains(label) {

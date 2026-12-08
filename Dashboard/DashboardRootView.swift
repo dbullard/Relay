@@ -3393,7 +3393,8 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                     otherBoardTabs: graphOtherBoardTabs,
                     wordTriggerConfigTabId: GraphBoardTabs.wordTriggerConfigTabId(
                         in: tabs,
-                        selectedTabId: tabBinding.wrappedValue.id
+                        selectedTabId: tabBinding.wrappedValue.id,
+                        universalGraph: universalGraph
                     ),
                     pcoRundownSnapshotTitles: rundownTitlesSnapshot,
                     onGraphChanged: {
@@ -6786,6 +6787,10 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         if merged.tabs != tabs {
             universalGraph = merged.universalGraph
             tabs = merged.tabs
+        }
+        // Standalone Word Trigger nodes keep the same tab's rules when tabs are reordered.
+        if let pinned = GraphBoardTabs.pinningWordTriggerTab(tabs: tabs, universalGraph: universalGraph) {
+            universalGraph = pinned
         }
         // Rosters before revisions, so a roster-driven change still bumps the sync revision.
         reconcileJoinedSyncGroupIDs()

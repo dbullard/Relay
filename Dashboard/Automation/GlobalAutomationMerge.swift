@@ -25,7 +25,9 @@ enum GlobalAutomationMerge {
         for index in mergedTabs.indices where isMergeable(mergedTabs[index]) {
             if let tabGraph = mergedTabs[index].graph {
                 if let base = shared {
-                    shared = merging(tabGraph, fromTabNamed: mergedTabs[index].name, into: base)
+                    let result = mergingReportingRenames(tabGraph, fromTabNamed: mergedTabs[index].name, into: base)
+                    shared = result.graph
+                    mergedTabs[index].tiles = rewritingVariableReferences(in: mergedTabs[index].tiles, renames: result.renames)
                 } else {
                     shared = tabGraph
                 }
@@ -36,18 +38,74 @@ enum GlobalAutomationMerge {
         return (mergedTabs, shared)
     }
 
+    /// A graph variable renamed because the shared graph already had its name.
+    struct VariableRename: Equatable {
+        let from: String
+        let to: String
+    }
+
     /// `incoming` added to `base`. Graph-only nodes and links whose ids `base` already uses get
-    /// new ids; tile and canvas-backed node ids are kept, since they name real tiles.
+    /// new ids; tile and canvas-backed node ids are kept, since they name real tiles. Chains
+    /// `base` already has an exact copy of are left out, so a duplicated tab's automation
+    /// doesn't run twice.
     static func merging(_ incoming: DashboardGraph, fromTabNamed tabName: String, into base: DashboardGraph) -> DashboardGraph {
-        var incoming = renamingClashingIds(in: incoming, against: base)
-        renameClashingVariables(in: &incoming, against: base, tabName: tabName)
+        mergingReportingRenames(incoming, fromTabNamed: tabName, into: base).graph
+    }
+
+    /// `merging`, also giving the variables it renamed, so the tab's tiles can follow them.
+    static func mergingReportingRenames(
+        _ incoming: DashboardGraph,
+        fromTabNamed tabName: String,
+        into base: DashboardGraph
+    ) -> (graph: DashboardGraph, renames: [VariableRename]) {
+        var incoming = GraphChainCopies.droppingChains(of: incoming, alreadyIn: base)
+        incoming = renamingClashingIds(in: incoming, against: base)
+        let renames = renameClashingVariables(in: &incoming, against: base, tabName: tabName)
+        incoming = rewritingVariableReferences(in: incoming, renames: renames)
         moveBelow(base, &incoming)
 
-        guard var merged = mergedSavedForms(base, incoming) else { return base }
+        guard var merged = mergedSavedForms(base, incoming) else { return (base, []) }
         merged.id = base.id
         merged.name = base.name
         merged.tileLayouts = base.tileLayouts.merging(incoming.tileLayouts) { _, fromTab in fromTab }
-        return merged
+        return (merged, renames)
+    }
+
+    /// `value` with references to each renamed variable (`#{Song}`, `#Song`, `{graph:Song}`,
+    /// any case) pointing at its new name. Works on the saved form, so it reaches text tiles
+    /// and every node setting. Unchanged when nothing refers to them.
+    static func rewritingVariableReferences<Value: Codable>(in value: Value, renames: [VariableRename]) -> Value {
+        guard !renames.isEmpty,
+              let data = try? JSONEncoder().encode(value),
+              let original = String(data: data, encoding: .utf8) else { return value }
+        var text = original
+        for rename in renames {
+            guard let from = jsonFragment(rename.from), let to = jsonFragment(rename.to) else { continue }
+            let name = NSRegularExpression.escapedPattern(for: from)
+            let newName = NSRegularExpression.escapedTemplate(for: to)
+            var rules = [
+                (#"#\{\s*"# + name + #"\s*\}"#, "#{" + newName + "}"),
+                (#"\{graph:\s*"# + name + #"\s*\}"#, "{graph:" + newName + "}")
+            ]
+            if rename.from.range(of: #"^[A-Za-z0-9_]+$"#, options: .regularExpression) != nil {
+                rules.append(("#" + name + "(?![A-Za-z0-9_])", "#{" + newName + "}"))
+            }
+            for (pattern, template) in rules {
+                guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { continue }
+                text = regex.stringByReplacingMatches(
+                    in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: template)
+            }
+        }
+        guard text != original,
+              let rewritten = try? JSONDecoder().decode(Value.self, from: Data(text.utf8)) else { return value }
+        return rewritten
+    }
+
+    /// `string` as it appears inside a saved JSON string, without the quotes.
+    private static func jsonFragment(_ string: String) -> String? {
+        guard let data = try? JSONEncoder().encode(string),
+              let quoted = String(data: data, encoding: .utf8), quoted.count >= 2 else { return nil }
+        return String(quoted.dropFirst().dropLast())
     }
 
     // MARK: - Steps
@@ -66,15 +124,23 @@ enum GlobalAutomationMerge {
         return incoming.replacingIds(idMap)
     }
 
-    private static func renameClashingVariables(in incoming: inout DashboardGraph, against base: DashboardGraph, tabName: String) {
+    private static func renameClashingVariables(
+        in incoming: inout DashboardGraph,
+        against base: DashboardGraph,
+        tabName: String
+    ) -> [VariableRename] {
         let taken = Set(base.variableNodeConfigByNodeId.values.map { normalizeGraphVariableName($0.name) })
+        var renames: [VariableRename] = []
         for (key, config) in incoming.variableNodeConfigByNodeId {
             let normalized = normalizeGraphVariableName(config.name)
             guard !normalized.isEmpty, taken.contains(normalized) else { continue }
             var renamed = config
             renamed.name = "\(config.name) (\(tabName))"
             incoming.variableNodeConfigByNodeId[key] = renamed
+            let rename = VariableRename(from: config.name.trimmingCharacters(in: .whitespacesAndNewlines), to: renamed.name)
+            if !renames.contains(rename) { renames.append(rename) }
         }
+        return renames
     }
 
     /// Shifts the incoming layout down so it sits under the shared graph's nodes, keeping

@@ -77,6 +77,84 @@ final class GraphBoardTabsTests: XCTestCase {
         XCTAssertEqual(GraphBoardTabs.wordTriggerConfigTabId(in: [main, other], selectedTabId: other.id), other.id)
     }
 
+    func testWordTriggerRulesStayOnThePinnedTabWhenTabsAreReordered() {
+        let main = DashboardTab(name: "MAIN", tiles: [transcriptionTile()])
+        let other = DashboardTab(name: "Tab 3", tiles: [transcriptionTile()])
+        var graph = DashboardGraph()
+        graph.wordTriggerConfigTabId = main.id
+
+        let id = GraphBoardTabs.wordTriggerConfigTabId(in: [other, main], selectedTabId: other.id, universalGraph: graph)
+
+        XCTAssertEqual(id, main.id)
+    }
+
+    func testPinnedTabThatIsGoneFallsBackToTheFirstTabWithTranscription() {
+        let main = DashboardTab(name: "MAIN", tiles: [transcriptionTile()])
+        var graph = DashboardGraph()
+        graph.wordTriggerConfigTabId = UUID()
+
+        XCTAssertEqual(GraphBoardTabs.wordTriggerConfigTabId(in: [main], selectedTabId: main.id, universalGraph: graph), main.id)
+    }
+
+    func testWordTriggerTabIsPinnedInTheSharedGraph() {
+        let lobby = DashboardTab(name: "Lobby", tiles: [])
+        let main = DashboardTab(name: "MAIN", tiles: [transcriptionTile()])
+
+        let graph = try! XCTUnwrap(GraphBoardTabs.pinningWordTriggerTab(tabs: [lobby, main], universalGraph: nil))
+
+        XCTAssertEqual(graph.wordTriggerConfigTabId, main.id)
+        XCTAssertNil(GraphBoardTabs.pinningWordTriggerTab(tabs: [main, lobby], universalGraph: graph), "already pinned")
+    }
+
+    func testPinMovesOnlyWhenItsTabLeavesTheBoard() {
+        let main = DashboardTab(name: "MAIN", tiles: [])
+        let other = DashboardTab(name: "Tab 3", tiles: [transcriptionTile()])
+        var graph = DashboardGraph()
+        graph.wordTriggerConfigTabId = main.id
+
+        XCTAssertNil(GraphBoardTabs.pinningWordTriggerTab(tabs: [main, other], universalGraph: graph),
+                     "MAIN keeps the rules even after its transcription tile is removed")
+        XCTAssertEqual(GraphBoardTabs.pinningWordTriggerTab(tabs: [other], universalGraph: graph)?.wordTriggerConfigTabId, other.id)
+    }
+
+    func testNoPinWithoutATranscriptionTile() {
+        XCTAssertNil(GraphBoardTabs.pinningWordTriggerTab(tabs: [DashboardTab(name: "MAIN", tiles: [])], universalGraph: nil))
+    }
+
+    // MARK: - Word rules left behind
+
+    func testEachTabsTranscriptionRulesAreKeptWhenTheBoardTidiesWordRules() {
+        let mainNode = UUID(), otherNode = UUID(), standalone = UUID()
+        var graph = DashboardGraph()
+        graph.moduleGroupNodeInstances = [.init(id: standalone, groupKey: "moduleGroup.wordTrigger")]
+        graph.wordTriggerConfigByNodeId[mainNode.uuidString] = .init(rules: [.init(phrase: "amen")])
+        graph.wordTriggerConfigByNodeId[otherNode.uuidString] = .init(rules: [.init(phrase: "hello")])
+        graph.wordTriggerConfigByNodeId[standalone.uuidString] = .init(rules: [.init(phrase: "pray")])
+
+        graph.mergeOrphanedWordTriggerConfigs(into: mainNode, keeping: [otherNode])
+
+        XCTAssertEqual(graph.wordTriggerConfigByNodeId[mainNode.uuidString]?.rules.map(\.phrase), ["amen"])
+        XCTAssertEqual(graph.wordTriggerConfigByNodeId[otherNode.uuidString]?.rules.map(\.phrase), ["hello"])
+        XCTAssertEqual(graph.wordTriggerConfigByNodeId[standalone.uuidString]?.rules.map(\.phrase), ["pray"])
+    }
+
+    func testLeftoverWordRulesMoveOntoTheNodeAndKeepTheirLinks() {
+        let canonical = UUID(), gone = UUID(), target = UUID()
+        let rule = DashboardGraph.WordTriggerRule(phrase: "amen")
+        var graph = DashboardGraph()
+        graph.wordTriggerConfigByNodeId[gone.uuidString] = .init(rules: [rule])
+        let oldPort = GraphAutomationTraversal.wordTriggerRulePortId(nodeId: gone, ruleId: rule.id)
+        graph.links = [GraphLink(id: UUID(), fromTileId: gone, fromPortId: oldPort, toTileId: target,
+                                 toPortId: "node:\(target.uuidString)", kind: .patch)]
+
+        graph.mergeOrphanedWordTriggerConfigs(into: canonical, keeping: [])
+
+        XCTAssertNil(graph.wordTriggerConfigByNodeId[gone.uuidString])
+        XCTAssertEqual(graph.wordTriggerConfigByNodeId[canonical.uuidString]?.rules.map(\.phrase), ["amen"])
+        XCTAssertEqual(graph.links.first?.fromPortId,
+                       GraphAutomationTraversal.wordTriggerRulePortId(nodeId: canonical, ruleId: rule.id))
+    }
+
     // MARK: - Nodes from other tabs
 
     func testOtherTabNodesCarryTheirTabAndNodeId() {
