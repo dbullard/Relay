@@ -606,8 +606,8 @@ final class GraphAutomationRuntime: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Wireless + time trigger polling.
-        SharedSecondTicker.shared.publisher
+        // Wireless + time trigger polling. Not paused with the view ticks.
+        SharedSecondTicker.shared.automationPublisher
             .receive(on: queue)
             .sink { [weak self] now in
                 self?.recordRuntimeCounter("runtime.event.secondTicker.received")
