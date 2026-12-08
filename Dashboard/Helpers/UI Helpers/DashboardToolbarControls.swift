@@ -188,29 +188,14 @@ struct HeldActionsBadge: View {
     @ObservedObject private var runner = AutomationRunnerCoordinator.shared
     @State private var showingExplanation = false
 
-    private enum Reason: Equatable {
-        /// Another computer runs this dashboard's automations.
-        case otherComputerRuns(String)
-        /// Just opened: checking whether another computer runs them.
-        case looking
-        /// Live mode is off and the Actions setting holds sends.
-        case editing
-        /// This computer runs them; these computers have the dashboard open and are holding.
-        case alsoOpenOn([String])
-    }
+    private typealias Reason = HeldActionsBadgeReason
 
     private var reason: Reason? {
-        switch runner.decision {
-        case .heldBy(let name):
-            return .otherComputerRuns(name)
-        case .looking:
-            return .looking
-        case .runs(let others):
-            if !isLive && (OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode) == .holdOutsideLiveMode {
-                return .editing
-            }
-            return others.isEmpty ? nil : .alsoOpenOn(others)
-        }
+        Reason.make(
+            decision: runner.decision,
+            isLive: isLive,
+            policy: OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode
+        )
     }
 
     var body: some View {
@@ -261,16 +246,7 @@ struct HeldActionsBadge: View {
     }
 
     private func help(for reason: Reason) -> String {
-        switch reason {
-        case .otherComputerRuns(let name):
-            return "\(name) runs this dashboard\u{2019}s automations; sends from here are held"
-        case .looking:
-            return "Checking whether another computer runs this dashboard\u{2019}s automations"
-        case .editing:
-            return "Automation sends held until Live Mode"
-        case .alsoOpenOn(let names):
-            return "Also open on \(ListFormatter.localizedString(byJoining: names)), which holds its sends"
-        }
+        reason.help
     }
 
     @ViewBuilder
@@ -306,13 +282,24 @@ struct HeldActionsBadge: View {
                         runner.runHere()
                     }
                 }
-            case .editing:
+            case .editing(let others):
                 Text("Sends Wait for Live Mode")
                     .font(.headline)
                 Text("Automations are running, but sends to consoles, wireless, OSC, MIDI, lights and other apps are held while you edit. Fire buttons and Button tiles still send.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if !others.isEmpty {
+                    Label {
+                        Text(HeldActionsBadgeReason.alsoOpenSentence(others))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "desktopcomputer")
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 HStack {
                     Spacer()
                     Button("Change in Settings\u{2026}") {
@@ -330,6 +317,55 @@ struct HeldActionsBadge: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// What `HeldActionsBadge` says, from who runs the dashboard's automations and whether sends
+/// wait for Live mode.
+enum HeldActionsBadgeReason: Equatable {
+    /// Another computer runs this dashboard's automations.
+    case otherComputerRuns(String)
+    /// Just opened: checking whether another computer runs them.
+    case looking
+    /// Live mode is off and the Actions setting holds sends. This computer runs the
+    /// automations; the computers named also have the dashboard open and are holding.
+    case editing(alsoOpenOn: [String])
+    /// This computer runs them; these computers have the dashboard open and are holding.
+    case alsoOpenOn([String])
+
+    static func make(decision: AutomationRunnerDecision, isLive: Bool, policy: OutsideActionPolicy) -> HeldActionsBadgeReason? {
+        switch decision {
+        case .heldBy(let name):
+            return .otherComputerRuns(name)
+        case .looking:
+            return .looking
+        case .runs(let others):
+            if !isLive && policy == .holdOutsideLiveMode {
+                return .editing(alsoOpenOn: others)
+            }
+            return others.isEmpty ? nil : .alsoOpenOn(others)
+        }
+    }
+
+    /// The badge's tooltip and accessibility label.
+    var help: String {
+        switch self {
+        case .otherComputerRuns(let name):
+            return "\(name) runs this dashboard\u{2019}s automations; sends from here are held"
+        case .looking:
+            return "Checking whether another computer runs this dashboard\u{2019}s automations"
+        case .editing(let others):
+            if others.isEmpty { return "Automation sends held until Live Mode" }
+            return "Automation sends held until Live Mode; also open on \(ListFormatter.localizedString(byJoining: others)), which \(others.count == 1 ? "holds its" : "hold their") sends"
+        case .alsoOpenOn(let names):
+            return "Also open on \(ListFormatter.localizedString(byJoining: names)), which holds its sends"
+        }
+    }
+
+    /// The editing explanation's note that other computers have the dashboard open.
+    static func alsoOpenSentence(_ names: [String]) -> String {
+        let list = ListFormatter.localizedString(byJoining: names)
+        return "Also open on \(list), which \(names.count == 1 ? "holds its" : "hold their") sends. This computer runs the automations."
     }
 }
 
