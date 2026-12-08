@@ -132,12 +132,13 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         return limited.channels
     }
 
-    /// "Ch 5", "Ch 1–12" or "6 channels".
-    static func summary(of channels: [Int]) -> String {
+    /// "Ch 5", "Ch 1–12" or "6 channels" ("Mix 5", "Mix 1–12" or "6 mixes" on a KLANG processor).
+    static func summary(of channels: [Int], mixes: Bool = false) -> String {
         guard let first = channels.first, let last = channels.last else { return "" }
-        if channels.count == 1 { return "Ch \(first)" }
-        if last - first + 1 == channels.count { return "Ch \(first)–\(last)" }
-        return "\(channels.count) channels"
+        let prefix = mixes ? "Mix" : "Ch"
+        if channels.count == 1 { return "\(prefix) \(first)" }
+        if last - first + 1 == channels.count { return "\(prefix) \(first)–\(last)" }
+        return "\(channels.count) \(mixes ? "mixes" : "channels")"
     }
 
     /// The console this module reads: the one picked, or, when none is picked and exactly one
@@ -170,20 +171,23 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
 
     /// Highest input channel the console has (on a KLANG processor, its highest mix).
     static func maxChannel(for device: ExternalDeviceConfig) -> Int {
-        if isKLANG(device) { return klangMaxMix }
+        if isKLANG(device) { return klangMixCount(for: device) ?? klangMaxMix }
         return isDiGiCo(device) ? digicoMaxChannel : X32MeterProtocol.inputChannelCount
     }
 
     /// Channels worth listing for `device`: all 32 on an X32/M32; on a DiGiCo, up to the
     /// highest channel its last sync named (all 256 when it has never synced).
     static func listedChannelCount(for device: ExternalDeviceConfig) -> Int {
-        if isKLANG(device) {
-            let count = KLANGProcessorHub.shared.snapshot(for: device.id)?.state.mixCount ?? 0
-            return min(klangMaxMix, count > 0 ? count : 12)
-        }
+        if isKLANG(device) { return klangMixCount(for: device) ?? 12 }
         guard isDiGiCo(device) else { return X32MeterProtocol.inputChannelCount }
         let highest = device.digicoInputChannels.map(\.channel).max() ?? digicoMaxChannel
         return min(digicoMaxChannel, max(1, highest))
+    }
+
+    /// How many mixes the KLANG processor said it has, or nil before Relay has heard from it.
+    static func klangMixCount(for device: ExternalDeviceConfig) -> Int? {
+        let count = KLANGProcessorHub.shared.snapshot(for: device.id)?.state.mixCount ?? 0
+        return count > 0 ? min(klangMaxMix, count) : nil
     }
 
     /// Where to read `device`'s meters, or nil when it has no address.
@@ -276,6 +280,7 @@ struct ConsoleMetersTileView: View {
                         host: device.host,
                         channels: model.channels(on: device),
                         channelNames: names,
+                        isMixes: ConsoleMetersModuleModel.isKLANG(device),
                         style: model.style,
                         showDBValues: model.showDBValues,
                         showPeakHold: model.showPeakHold
@@ -329,6 +334,8 @@ struct ConsoleMeterBridgeView: View {
     let host: String
     let channels: [Int]
     let channelNames: [Int: String]
+    /// The meters are a KLANG processor's mixes rather than console inputs.
+    var isMixes = false
     var style: ConsoleMetersModuleModel.Style = .automatic
     var showDBValues = true
     var showPeakHold = true
@@ -400,7 +407,7 @@ struct ConsoleMeterBridgeView: View {
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text(ConsoleMetersModuleModel.summary(of: channels))
+            Text(ConsoleMetersModuleModel.summary(of: channels, mixes: isMixes))
                 .font(.caption)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
@@ -432,7 +439,7 @@ struct ConsoleMeterBridgeView: View {
     }
 
     private var accessibilityLabel: String {
-        "\(consoleName) input meters, \(ConsoleMetersModuleModel.summary(of: channels))"
+        "\(consoleName) \(isMixes ? "mix" : "input") meters, \(ConsoleMetersModuleModel.summary(of: channels, mixes: isMixes))"
     }
 
     // MARK: Bridge layout

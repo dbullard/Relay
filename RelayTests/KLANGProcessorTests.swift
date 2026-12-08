@@ -279,6 +279,10 @@ final class KLANGRelayIntegrationTests: XCTestCase {
         XCTAssertEqual(ConsoleMetersModuleModel.maxChannel(for: klang), ConsoleMetersModuleModel.klangMaxMix)
         XCTAssertEqual(ConsoleMetersModuleModel.listedChannelCount(for: klang), 12)
         XCTAssertEqual(ConsoleMetersModuleModel(deviceID: nil).resolvedDeviceID(in: [klang]), klang.id)
+        XCTAssertNil(ConsoleMetersModuleModel.klangMixCount(for: klang))
+        XCTAssertEqual(ConsoleMetersModuleModel.summary(of: Array(1...12), mixes: true), "Mix 1–12")
+        XCTAssertEqual(ConsoleMetersModuleModel.summary(of: [3], mixes: true), "Mix 3")
+        XCTAssertEqual(ConsoleMetersModuleModel.summary(of: [1, 2, 9], mixes: true), "3 mixes")
     }
 
     func testSharedValuesForAProcessor() {
