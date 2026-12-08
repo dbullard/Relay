@@ -78,6 +78,86 @@ final class X32MeterProtocolTests: XCTestCase {
         XCTAssertEqual(X32MeterProtocol.dbfs(fromLinear: .nan), X32MeterProtocol.floorDB)
         XCTAssertEqual(X32MeterProtocol.dbfs(fromLinear: 1e-9), X32MeterProtocol.floorDB)
     }
+
+    private func parameter(_ address: String, int value: Int32) -> Data {
+        Data(pad(address) + pad(",i") + be32(UInt32(bitPattern: value)))
+    }
+
+    private func parameter(_ address: String, float value: Float) -> Data {
+        Data(pad(address) + pad(",f") + be32(value.bitPattern))
+    }
+
+    func testSwitchAndRangeQueries() {
+        XCTAssertEqual(X32MeterProtocol.switchAddress(channel: 3, section: .dynamics), "/ch/03/dyn/on")
+        XCTAssertEqual(X32MeterProtocol.switchAddress(channel: 32, section: .gate), "/ch/32/gate/on")
+        XCTAssertEqual(X32MeterProtocol.gateRangeAddress(channel: 7), "/ch/07/gate/range")
+        XCTAssertEqual([UInt8](X32MeterProtocol.queryMessage("/ch/03/dyn/on")), pad("/ch/03/dyn/on"))
+    }
+
+    func testParsesParameterReplies() {
+        XCTAssertEqual(X32MeterProtocol.parseParameterReply(parameter("/ch/03/dyn/on", int: 1)),
+                       .switchState(channel: 3, section: .dynamics, isOn: true))
+        XCTAssertEqual(X32MeterProtocol.parseParameterReply(parameter("/ch/32/gate/on", int: 0)),
+                       .switchState(channel: 32, section: .gate, isOn: false))
+        XCTAssertEqual(X32MeterProtocol.parseParameterReply(parameter("/ch/05/gate/range", float: 1)),
+                       .gateRange(channel: 5, rangeDB: 60))
+        XCTAssertEqual(X32MeterProtocol.parseParameterReply(parameter("/ch/05/gate/range", float: 0)),
+                       .gateRange(channel: 5, rangeDB: 3))
+        // Other parameters, channels out of range, and meter replies are ignored.
+        XCTAssertNil(X32MeterProtocol.parseParameterReply(parameter("/ch/03/mix/on", int: 1)))
+        XCTAssertNil(X32MeterProtocol.parseParameterReply(parameter("/ch/33/dyn/on", int: 1)))
+        XCTAssertNil(X32MeterProtocol.parseParameterReply(Data(pad("/ch/01/config/name") + pad(",s") + pad("Kick"))))
+        XCTAssertNil(X32MeterProtocol.parseParameterReply(reply(bank: 1, levels: [0.5])))
+    }
+
+    func testReductionFromLinearGain() {
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 1), 0)
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 1.2), 0)
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 0.5), 6.02, accuracy: 0.01)
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 0.001), 60, accuracy: 0.01)
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 0), 120)
+    }
+
+    @MainActor
+    func testSourceShowsCompressorAndGateOnlyWhileOn() throws {
+        let source = X32MeterSource(host: "192.0.2.10")
+        var values = [Float](repeating: 0.1, count: 96)
+        values[32 + 1] = 0.5     // channel 2 gate: 6 dB down
+        values[32 + 2] = 0.0005  // channel 3 gate: past its 40 dB range, shut
+        values[64 + 1] = 0.25    // channel 2 compressor: 12 dB of reduction
+        let meters = reply(bank: 1, levels: values)
+
+        // Not shown: levels only.
+        source.ingest(meters)
+        XCTAssertEqual(try XCTUnwrap(source.latestFrame).dynamics, [])
+
+        source.setReadsDynamics(true)
+        source.ingest(meters)
+        // On/off not known yet: nothing shows.
+        XCTAssertEqual(try XCTUnwrap(source.latestFrame).dynamics[1], .none)
+
+        source.ingest(parameter("/ch/02/dyn/on", int: 1))
+        source.ingest(parameter("/ch/02/gate/on", int: 1))
+        source.ingest(parameter("/ch/03/gate/on", int: 1))
+        source.ingest(parameter("/ch/03/gate/range", float: 37.0 / 57.0))  // 40 dB
+        source.ingest(meters)
+        var frame = try XCTUnwrap(source.latestFrame)
+        XCTAssertEqual(try XCTUnwrap(frame.dynamics[1].gainReductionDB), 12.04, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(frame.dynamics[1].gateAttenuationDB), 6.02, accuracy: 0.01)
+        XCTAssertEqual(frame.dynamics[2].gateAttenuationDB, ConsoleChannelDynamics.gateShut)
+        XCTAssertNil(frame.dynamics[2].gainReductionDB)
+
+        source.ingest(parameter("/ch/02/dyn/on", int: 0))
+        source.ingest(meters)
+        frame = try XCTUnwrap(source.latestFrame)
+        XCTAssertNil(frame.dynamics[1].gainReductionDB)
+        XCTAssertNotNil(frame.dynamics[1].gateAttenuationDB)
+
+        // Turning the display off forgets the switch states.
+        source.setReadsDynamics(false)
+        source.ingest(meters)
+        XCTAssertEqual(try XCTUnwrap(source.latestFrame).dynamics, [])
+    }
 }
 
 @MainActor
@@ -371,6 +451,11 @@ final class ConsoleMetersModuleModelTests: XCTestCase {
         XCTAssertTrue(ConsoleMetersModuleModel.isSupportedConsole(console("Midas_M32")))
         XCTAssertTrue(ConsoleMetersModuleModel.isSupportedConsole(console("X32")))
         XCTAssertTrue(ConsoleMetersModuleModel.isSupportedConsole(console("DiGiCo")))
+        XCTAssertTrue(ConsoleMetersModuleModel.isSupportedConsole(console("Behringer_Wing")))
+        XCTAssertEqual(ConsoleMetersModuleModel.maxChannel(for: console("Behringer_Wing")), 40)
+        XCTAssertEqual(ConsoleMetersModuleModel.listedChannelCount(for: console("Behringer_Wing")), 40)
+        XCTAssertEqual(ConsoleMetersModuleModel.meterEndpoint(for: console("Behringer_Wing")), .wing(host: "192.0.2.1"))
+        XCTAssertTrue(ConsoleMetersModuleModel.readsDynamics(from: console("Behringer_Wing")))
         XCTAssertFalse(ConsoleMetersModuleModel.isSupportedConsole(console("Allen_Heath_dLive")))
         XCTAssertFalse(ConsoleMetersModuleModel.isSupportedConsole(console(nil)))
     }
@@ -548,5 +633,119 @@ final class DiGiCoMeterTests: XCTestCase {
         XCTAssertEqual(store.setChannels([31, 32]).count, 2)
         XCTAssertEqual(store.frame?.dynamics, [])
         XCTAssertEqual(store.switchQueries(onlyUnknown: false), [])
+    }
+}
+
+final class WingMeterTests: XCTestCase {
+
+    private func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+
+    private func pad(_ s: String) -> [UInt8] {
+        var b = Array(s.utf8) + [0]
+        while b.count % 4 != 0 { b.append(0) }
+        return b
+    }
+
+    private func be32(_ v: UInt32) -> [UInt8] {
+        [UInt8(v >> 24), UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff)]
+    }
+
+    /// A meter report as the WING sends it: the report id, then big-endian int16s.
+    private func report(_ values: [Int16], id: UInt32 = WingMeterProtocol.reportID) -> Data {
+        var bytes = be32(id)
+        for v in values { bytes += [UInt8(UInt16(bitPattern: v) >> 8), UInt8(UInt16(bitPattern: v) & 0xff)] }
+        return Data(bytes)
+    }
+
+    /// A read reply in the `,sfi` / `,sff` form: display string, normalised value, real value.
+    private func readReply(_ address: String, int value: Int32) -> Data {
+        Data(pad(address) + pad(",sfi") + pad("\(value)") + be32(Float(value).bitPattern) + be32(UInt32(bitPattern: value)))
+    }
+
+    private func readReply(_ address: String, float value: Float) -> Data {
+        Data(pad(address) + pad(",sff") + pad("\(value)") + be32(Float(0.5).bitPattern) + be32(value.bitPattern))
+    }
+
+    func testMessagesMatchTheSpecExamples() {
+        // Maillot's examples, as quoted by RTA in Japan: port 14135, report 2 for channel 2, renew.
+        XCTAssertEqual(hex(WingMeterProtocol.declarePortMessage(14135)), "dfd3d33737")
+        XCTAssertEqual(hex(WingMeterProtocol.requestMessage(reportID: 2, indices: [1])), "dfd3d400000002dca001de")
+        XCTAssertEqual(hex(WingMeterProtocol.renewMessage(reportID: 2)), "dfd3d400000002")
+        // Relay asks for all 40 channels under its own id.
+        let all = [UInt8](WingMeterProtocol.requestMessage())
+        XCTAssertEqual(all.count, 2 + 1 + 4 + 2 + 40 + 1)
+        XCTAssertEqual(Array(all.suffix(3)), [38, 39, 0xde])
+    }
+
+    func testEscaping() {
+        XCTAssertEqual(WingMeterProtocol.escaped([0x01, 0xdf, 0xd3]), [0x01, 0xdf, 0xde, 0xd3])
+        XCTAssertEqual(WingMeterProtocol.escaped([0xdf, 0x10]), [0xdf, 0x10])
+        XCTAssertEqual(WingMeterProtocol.escaped([0x10, 0xdf]), [0x10, 0xdf, 0xde])
+        // A UDP port whose high byte is 0xdf.
+        XCTAssertEqual(hex(WingMeterProtocol.declarePortMessage(0xdfd5)), "dfd3d3dfded5")
+    }
+
+    func testParsesReportsAndConvertsValues() throws {
+        let values = try XCTUnwrap(WingMeterProtocol.parseReport(report([-256 * 20, 0, 256])))
+        XCTAssertEqual(values, [-5120, 0, 256])
+        XCTAssertNil(WingMeterProtocol.parseReport(report([1, 2], id: 2)))
+        XCTAssertNil(WingMeterProtocol.parseReport(Data(pad("/ch/1/mute") + pad(",i") + be32(1))))
+        XCTAssertEqual(WingMeterProtocol.dbfs(fromRaw: -5120), -20)
+        XCTAssertEqual(WingMeterProtocol.dbfs(fromRaw: Int16.min), WingMeterProtocol.floorDB)
+        // Unverified scale: 256 = 20 dB of reduction.
+        XCTAssertEqual(WingMeterProtocol.reductionDB(fromRaw: 256), 20)
+        XCTAssertEqual(WingMeterProtocol.reductionDB(fromRaw: 0), 0)
+    }
+
+    func testParsesReadAndEventReplies() {
+        XCTAssertEqual(WingMeterProtocol.parseParameterReply(readReply("/ch/3/dyn/on", int: 1)),
+                       .switchState(channel: 3, section: .dynamics, isOn: true))
+        XCTAssertEqual(WingMeterProtocol.parseParameterReply(readReply("/ch/40/gate/on", int: 0)),
+                       .switchState(channel: 40, section: .gate, isOn: false))
+        XCTAssertEqual(WingMeterProtocol.parseParameterReply(readReply("/ch/5/gate/range", float: 45)),
+                       .gateRange(channel: 5, rangeDB: 45))
+        XCTAssertEqual(WingMeterProtocol.parseParameterReply(Data(pad("/ch/2/gate/on") + pad(",i") + be32(1))),
+                       .switchState(channel: 2, section: .gate, isOn: true))
+        XCTAssertNil(WingMeterProtocol.parseParameterReply(readReply("/ch/41/dyn/on", int: 1)))
+        XCTAssertNil(WingMeterProtocol.parseParameterReply(readReply("/ch/3/mute", int: 1)))
+        XCTAssertEqual([UInt8](WingMeterProtocol.queryMessage("/ch/3/dyn/on")), pad("/ch/3/dyn/on") + pad(","))
+    }
+
+    @MainActor
+    func testSourceBuildsLevelsAndDynamics() throws {
+        let source = WingMeterSource(host: "192.0.2.20")
+        // 40 channels x 8 values: in L, in R, out L, out R, gate key, gate gain, dyn key, dyn gain.
+        var values = [Int16](repeating: Int16.min, count: 40 * 8)
+        values[0] = -256 * 18          // ch 1 in L: -18 dBFS
+        values[1] = -256 * 30          // ch 1 in R
+        values[8 + 1] = -256 * 6       // ch 2 in R: -6 dBFS
+        values[8 + 5] = 64             // ch 2 gate gain: 5 dB down
+        values[8 + 7] = 128            // ch 2 dyn gain: 10 dB of reduction
+        values[16 + 5] = 600           // ch 3 gate gain: 46.9 dB, past a 40 dB range
+        let packet = report(values)
+
+        source.ingest(packet)
+        var frame = try XCTUnwrap(source.latestFrame)
+        XCTAssertEqual(frame.levelsDB.count, 40)
+        XCTAssertEqual(frame.levelsDB[0], -18)
+        XCTAssertEqual(frame.levelsDB[1], -6)
+        XCTAssertEqual(frame.levelsDB[2], WingMeterProtocol.floorDB)
+        XCTAssertEqual(frame.dynamics, [])
+
+        source.setReadsDynamics(true)
+        source.ingest(readReply("/ch/2/dyn/on", int: 1))
+        source.ingest(readReply("/ch/2/gate/on", int: 1))
+        source.ingest(readReply("/ch/3/gate/on", int: 1))
+        source.ingest(readReply("/ch/3/gate/range", float: 40))
+        source.ingest(packet)
+        frame = try XCTUnwrap(source.latestFrame)
+        XCTAssertEqual(try XCTUnwrap(frame.dynamics[1].gainReductionDB), 10, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(frame.dynamics[1].gateAttenuationDB), 5, accuracy: 0.001)
+        XCTAssertEqual(frame.dynamics[2].gateAttenuationDB, ConsoleChannelDynamics.gateShut)
+        XCTAssertEqual(frame.dynamics[0], .none)
+
+        source.ingest(readReply("/ch/2/dyn/on", int: 0))
+        source.ingest(packet)
+        XCTAssertNil(try XCTUnwrap(source.latestFrame).dynamics[1].gainReductionDB)
     }
 }

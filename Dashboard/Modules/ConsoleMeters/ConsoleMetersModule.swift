@@ -154,19 +154,23 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         return consoles.count == 1 ? consoles[0].id : nil
     }
 
-    /// Consoles that can feed this module, enabled or not: X32, M32 and DiGiCo.
+    /// Consoles that can feed this module, enabled or not: X32, M32, DiGiCo and WING.
     static func isSupportedConsole(_ device: ExternalDeviceConfig) -> Bool {
         guard let model = consoleModel(of: device) else { return false }
-        return model == .behringerX32 || model == .midasM32 || model == .digico
+        return model == .behringerX32 || model == .midasM32 || model == .digico || model == .behringerWing
     }
 
     static func isDiGiCo(_ device: ExternalDeviceConfig) -> Bool {
         consoleModel(of: device) == .digico
     }
 
-    /// Whether Relay can read compressor and gate activity from `device` (DiGiCo only for now).
+    static func isWing(_ device: ExternalDeviceConfig) -> Bool {
+        consoleModel(of: device) == .behringerWing
+    }
+
+    /// Whether Relay can read compressor and gate activity from `device`: every supported console.
     static func readsDynamics(from device: ExternalDeviceConfig) -> Bool {
-        isDiGiCo(device)
+        isSupportedConsole(device)
     }
 
     /// Whether this module shows compressor and gate activity for `device`.
@@ -176,13 +180,14 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
 
     /// Highest input channel the console has.
     static func maxChannel(for device: ExternalDeviceConfig) -> Int {
-        isDiGiCo(device) ? digicoMaxChannel : X32MeterProtocol.inputChannelCount
+        if isDiGiCo(device) { return digicoMaxChannel }
+        return isWing(device) ? WingMeterProtocol.channelCount : X32MeterProtocol.inputChannelCount
     }
 
-    /// Channels worth listing for `device`: all 32 on an X32/M32; on a DiGiCo, up to the
+    /// Channels worth listing for `device`: all 32 on an X32/M32, all 40 on a WING; on a DiGiCo, up to the
     /// highest channel its last sync named (all 256 when it has never synced).
     static func listedChannelCount(for device: ExternalDeviceConfig) -> Int {
-        guard isDiGiCo(device) else { return X32MeterProtocol.inputChannelCount }
+        guard isDiGiCo(device) else { return maxChannel(for: device) }
         let highest = device.digicoInputChannels.map(\.channel).max() ?? digicoMaxChannel
         return min(digicoMaxChannel, max(1, highest))
     }
@@ -198,7 +203,7 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
                 replyPort: device.digicoReceivePort.flatMap { $0 > 0 ? $0 : nil } ?? 8000
             )
         }
-        return .x32(host: host)
+        return isWing(device) ? .wing(host: host) : .x32(host: host)
     }
 
     /// Channel names from the console's last sync.
