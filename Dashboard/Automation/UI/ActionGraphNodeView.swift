@@ -25,6 +25,7 @@ enum DashboardActionKind: String, CaseIterable {
     case smartLightControl = "action.smartLightControl"
     case shureSend = "action.shureSend"
     case sennheiserSend = "action.sennheiserSend"
+    case klang = "action.klang"
 
     init?(key: String) {
         self.init(rawValue: key)
@@ -43,6 +44,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .smartLightControl: return "Smart Light Control"
         case .shureSend: return "Shure Wireless"
         case .sennheiserSend: return "Sennheiser Wireless"
+        case .klang: return "KLANG"
         }
     }
 
@@ -59,6 +61,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .smartLightControl: return "Control smart lights, plugs, and scenes"
         case .shureSend: return "Send control commands to a Shure receiver"
         case .sennheiserSend: return "Send control commands to a Sennheiser receiver"
+        case .klang: return "Cue, mute, level or snapshot commands for a KLANG processor"
         }
     }
 
@@ -75,6 +78,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .smartLightControl: return "lightbulb.2"
         case .shureSend: return "dot.radiowaves.left.and.right"
         case .sennheiserSend: return "dot.radiowaves.left.and.right"
+        case .klang: return "headphones"
         }
     }
 }

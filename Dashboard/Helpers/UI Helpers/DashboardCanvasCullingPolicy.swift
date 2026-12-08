@@ -66,6 +66,7 @@ enum DashboardCanvasCullingPolicy {
              .separator,
              .time,
              .button,
+             .klangCue,             // sends through the always-running KLANG hub
              .unsupported:          // static placeholder for a module this build can't read
             return false
         }

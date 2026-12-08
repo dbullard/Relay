@@ -160,12 +160,30 @@ nonisolated struct KLANGMixRotation: Equatable, Sendable {
         switchedAt = now
         readAt = nil
     }
+
+    /// Follow `mix` now, out of turn (to check a change Relay made).
+    mutating func follow(_ mix: Int, now: Date) {
+        followed = mix
+        switchedAt = now
+        readAt = nil
+    }
+
+    /// False while the followed mix's state may still be arriving: state segments carry no
+    /// mix number, so switching then would file the rest under the wrong mix.
+    func canSwitch(state: KLANGProcessorState, now: Date) -> Bool {
+        guard let followed, let switchedAt else { return true }
+        if let read = state.mixes[followed]?.stateReadAt, read >= switchedAt {
+            return now.timeIntervalSince(read) >= Self.settle
+        }
+        return now.timeIntervalSince(switchedAt) >= Self.readTimeout
+    }
 }
 
 // MARK: - Client
 
-/// Reads one KLANG processor: handshake, keep-alive, mix rotation, state and meters. Sends
-/// only `KLANGRequest`s. Parses on its own queue; every public member is thread-safe.
+/// Reads one KLANG processor: handshake, keep-alive, mix rotation, state and meters. On its
+/// own it sends only `KLANGRequest`s; `send(_:id:)` sends a `KLANGWrite` the hub has checked.
+/// Parses on its own queue; every public member is thread-safe.
 nonisolated final class KLANGProcessorClient: @unchecked Sendable {
     struct Configuration: Equatable, Sendable {
         var host: String
@@ -183,11 +201,36 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
         case failed(String)
     }
 
+    /// A change Relay sent, and whether reading the mix again showed it.
+    struct WriteRecord: Equatable, Sendable, Identifiable {
+        enum Status: Equatable, Sendable {
+            /// Sent; waiting to read the mix again.
+            case sent
+            /// The mix, read again, shows the change.
+            case confirmed
+            /// The mix, read again, doesn't show it.
+            case notApplied
+            /// The mix couldn't be read again in time.
+            case unconfirmed
+            /// Sent, but the processor reports nothing that could show it (cue, snapshots).
+            case delivered
+            case notSent(String)
+        }
+        var id: UUID
+        var write: KLANGWrite
+        var sentAt: Date
+        var status: Status
+        /// When Relay asked for the mix again; a read that finishes after this settles it.
+        var checkStartedAt: Date?
+    }
+
     struct Snapshot: Equatable, Sendable {
         var phase: Phase = .connecting
         var state = KLANGProcessorState()
         var followedMix: Int?
         var lastHeardAt: Date?
+        /// The newest changes Relay sent, oldest first.
+        var writes: [WriteRecord] = []
         /// The port Relay listens on for this processor.
         var localPort: UInt16?
     }
@@ -213,6 +256,13 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
     /// sends a burst of moves; each re-read is a full state dump).
     private var pendingRereadAt: Date?
     static let rereadDelay: TimeInterval = 0.6
+    /// Mixes to read again, by when, after Relay changed them.
+    private var pendingChecks: [Int: Date] = [:]
+    /// Read a changed mix again this long after the last change to it.
+    static let checkDelay: TimeInterval = 0.5
+    /// A change still unchecked after this is marked unconfirmed.
+    static let checkTimeout: TimeInterval = 10
+    static let keptWrites = 20
     private var receiveBuffer = [UInt8](repeating: 0, count: 65_536)
 
     init(configuration: Configuration) {
@@ -234,6 +284,13 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
 
     func stop() {
         queue.async { [weak self] in self?.close() }
+    }
+
+    /// Sends a change the hub has already checked, then reads its mix again (if it has one) to
+    /// see it land.
+    /// Follow it in `snapshot.writes` under `id`.
+    func send(_ write: KLANGWrite, id: UUID) {
+        queue.async { [weak self] in self?.perform(write, id: id, now: Date()) }
     }
 
     // MARK: Socket
@@ -288,6 +345,7 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
 
         rotation.reset()
         pendingRereadAt = nil
+        pendingChecks = [:]
         lastConnectSentAt = nil
         wasOnline = false
         lock.withLock {
@@ -305,14 +363,72 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
     }
 
     private func send(_ request: KLANGRequest) {
-        guard socketFD >= 0 else { return }
-        let data = request.encoded
+        _ = sendDatagram(request.encoded)
+    }
+
+    /// nil once sent, else why not.
+    private func sendDatagram(_ data: Data) -> String? {
+        guard socketFD >= 0 else { return "Relay isn\u{2019}t connected to the processor." }
         var address = processorAddress
-        _ = data.withUnsafeBytes { bytes in
+        let sent = data.withUnsafeBytes { bytes in
             withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                     sendto(socketFD, bytes.baseAddress, bytes.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
                 }
+            }
+        }
+        return sent < 0 ? String(cString: strerror(errno)) : nil
+    }
+
+    private func perform(_ write: KLANGWrite, id: UUID, now: Date) {
+        let failure = wasOnline ? sendDatagram(write.encoded(uid: configuration.uid))
+                                : "The processor isn\u{2019}t answering."
+        lock.withLock {
+            var record = WriteRecord(id: id, write: write, sentAt: now, status: write.isCheckable ? .sent : .delivered)
+            if let failure {
+                record.status = .notSent(failure)
+            } else {
+                // Show it now; the check read replaces it with what the processor says.
+                switch write {
+                case .channelMute(let mix, let input, let on):
+                    snapshotStorage.state.mixes[mix]?.channels[input]?.isMuted = on
+                case .channelGain(let mix, let input, let dB):
+                    snapshotStorage.state.mixes[mix]?.channels[input]?.gainDB = dB
+                case .mixOutput(let mix, let dB):
+                    snapshotStorage.state.mixes[mix]?.outputLevelDB = dB
+                case .recallSnapshot:
+                    // Every mix may have changed: read them all again, quickly.
+                    for number in snapshotStorage.state.mixes.keys { snapshotStorage.state.mixes[number]?.stateReadAt = nil }
+                case .engineerCue:
+                    break
+                }
+            }
+            snapshotStorage.writes.append(record)
+            if snapshotStorage.writes.count > Self.keptWrites {
+                snapshotStorage.writes.removeFirst(snapshotStorage.writes.count - Self.keptWrites)
+            }
+        }
+        if failure == nil {
+            log.info("KLANG sent \(write.address, privacy: .public) to \(self.configuration.host, privacy: .public)")
+            if let mix = write.mix { pendingChecks[mix] = now.addingTimeInterval(Self.checkDelay) }
+        }
+    }
+
+    /// Settles sent changes whose mix has been read again since the check began. Call with
+    /// `lock` held.
+    private func settleWrites(now: Date) {
+        for index in snapshotStorage.writes.indices where snapshotStorage.writes[index].status == .sent {
+            let record = snapshotStorage.writes[index]
+            if let started = record.checkStartedAt, let number = record.write.mix,
+               let mix = snapshotStorage.state.mixes[number],
+               let read = mix.stateReadAt, read >= started {
+                switch record.write.isApplied(in: mix) {
+                case true?: snapshotStorage.writes[index].status = .confirmed
+                case false?: snapshotStorage.writes[index].status = .notApplied
+                case nil: snapshotStorage.writes[index].status = .unconfirmed
+                }
+            } else if now.timeIntervalSince(record.sentAt) >= Self.checkTimeout {
+                snapshotStorage.writes[index].status = .unconfirmed
             }
         }
     }
@@ -359,6 +475,7 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
                     }
                 }
             }
+            settleWrites(now: now)
             if mismatch {
                 snapshotStorage.phase = .versionMismatch
             } else if snapshotStorage.phase != .online, snapshotStorage.state.unit != nil {
@@ -383,8 +500,10 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
             // Start over when it comes back: its mixes may have changed.
             rotation.reset()
             pendingRereadAt = nil
+            pendingChecks = [:]
         }
         wasOnline = online
+        lock.withLock { settleWrites(now: now) }
 
         let connectEvery = online ? KLANGProtocol.keepAliveInterval : KLANGProtocol.retryInterval
         if lastConnectSentAt.map({ now.timeIntervalSince($0) >= connectEvery }) ?? true {
@@ -400,7 +519,20 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
             return
         }
         guard phase != .versionMismatch else { return }
-        if let due = pendingRereadAt, now >= due, let mix = rotation.followed {
+        if let (mix, _) = pendingChecks.filter({ now >= $0.value }).min(by: { $0.value < $1.value }),
+           rotation.canSwitch(state: state, now: now) {
+            pendingChecks.removeValue(forKey: mix)
+            if mix == rotation.followed { pendingRereadAt = nil }
+            rotation.follow(mix, now: now)
+            lock.withLock {
+                for index in snapshotStorage.writes.indices
+                where snapshotStorage.writes[index].write.mix == mix && snapshotStorage.writes[index].status == .sent {
+                    snapshotStorage.writes[index].checkStartedAt = now
+                }
+            }
+            send(.switchUser(mix: mix, uid: configuration.uid))
+            send(.wantRelayed(uid: configuration.uid))
+        } else if let due = pendingRereadAt, now >= due, let mix = rotation.followed {
             pendingRereadAt = nil
             rotation.restartRead(now: now)
             send(.switchUser(mix: mix, uid: configuration.uid))

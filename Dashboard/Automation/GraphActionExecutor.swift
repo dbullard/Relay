@@ -387,6 +387,17 @@ enum GraphActionExecutor {
                 reportRunStatus(.failed("Add a Resolume profile in Settings › Resolume."), nodeId: nodeId)
             }
 
+        case "action.klang":
+            let cfg = graph.klangActionConfigByNodeId[nodeId.uuidString]
+                ?? KLANGActionConfig()
+            let result = KLANGProcessorHub.shared.perform(cfg.command, deviceID: cfg.deviceId, source: "Automation")
+            switch result {
+            case .success(let entry):
+                reportRunStatus(.succeeded(entry.summary), nodeId: nodeId)
+            case .failure(let refusal):
+                reportRunStatus(.failed(refusal.localizedDescription), nodeId: nodeId)
+            }
+
         case "action.proPresenterTrigger":
             let cfg = graph.proPresenterTriggerActionConfigByNodeId[nodeId.uuidString]
                 ?? DashboardGraph.ProPresenterTriggerActionConfig()

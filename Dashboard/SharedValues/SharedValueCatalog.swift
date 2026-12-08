@@ -40,6 +40,24 @@ struct KLANGSharedValueSource: Equatable {
     var mixLevelsDB: [Float] = []
 }
 
+/// What a KLANG processor's per-channel values are built from. It leaves out read times
+/// and meters, so it only changes when a channel's gain, mute or visibility does (or the
+/// processor goes on or offline), and the values can ride the stable catalog path.
+struct KLANGChannelValuesInput: Equatable {
+    var deviceID: UUID
+    var deviceName: String
+    var isOnline: Bool
+    /// Channels by input, by mix number.
+    var channelsByMix: [Int: [Int: KLANGChannel]]
+
+    init(_ source: KLANGSharedValueSource) {
+        deviceID = source.deviceID
+        deviceName = source.deviceName
+        isOnline = source.snapshot.phase == .online
+        channelsByMix = source.snapshot.state.mixes.mapValues(\.channels)
+    }
+}
+
 struct SharedValueCatalogObservation: Equatable {
     let key: String
     let name: String
@@ -170,6 +188,30 @@ enum SharedValueCatalog {
         }
         for (input, inputName) in snapshot.state.inputNames.sorted(by: { $0.key < $1.key }) {
             result.append(.init(key: key + "input:\(input):name", name: name + "_input_\(input)_name", payload: .text(inputName), status: status))
+        }
+        return result
+    }
+
+    /// Per mix: how many channels are muted, and each shown channel's gain and mute.
+    /// About 1,000 values on a 12-mix processor, so they go through the stable catalog path
+    /// (re-applied only when `input` changes) instead of every live pass.
+    static func klangChannelObservations(_ input: KLANGChannelValuesInput) -> [SharedValueCatalogObservation] {
+        var result: [SharedValueCatalogObservation] = []
+        let key = "klang:\(input.deviceID):"
+        let name = "klang_\(input.deviceName)"
+        let status: SharedValueStatus = input.isOnline ? .live : .disconnected
+        for (mix, channels) in input.channelsByMix.sorted(by: { $0.key < $1.key }) where !channels.isEmpty {
+            let mixKey = key + "mix:\(mix):"
+            let mixName = name + "_mix_\(mix)"
+            let muted = channels.values.filter(\.isMuted).count
+            result.append(.init(key: mixKey + "muted_count", name: mixName + "_muted_count", payload: .number(Double(muted)), status: status))
+            for channel in channels.values.sorted(by: { $0.input < $1.input }) where channel.isVisible {
+                let channelKey = mixKey + "input:\(channel.input):"
+                let channelName = mixName + "_input_\(channel.input)"
+                let gain = (channel.gainDB * 10).rounded() / 10
+                result.append(.init(key: channelKey + "gain_db", name: channelName + "_gain_db", payload: .number(gain), status: status))
+                result.append(.init(key: channelKey + "muted", name: channelName + "_muted", payload: .boolean(channel.isMuted), status: status))
+            }
         }
         return result
     }

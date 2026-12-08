@@ -548,6 +548,8 @@ final class RelayDiagnosticsStore: ObservableObject {
             return "Spectrograph"
         case .consoleMeters:
             return "Console Meters"
+        case .klangCue:
+            return "KLANG Cue"
         case .unsupported:
             return "Unsupported module"
         }

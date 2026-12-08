@@ -139,7 +139,8 @@ enum GraphNodeCategory: String, CaseIterable {
              "action.proPresenterTrigger",
              "action.resolumeTrigger",
              "action.shureSend",
-             "action.sennheiserSend":
+             "action.sennheiserSend",
+             "action.klang":
             self = .destinations
         case "moduleGroup.time",
              "moduleGroup.shure",
@@ -264,7 +265,7 @@ enum ModuleGraphNodeCatalog {
              .rosterTeamAssignments, .rosterPicker:
             return nil
         // No automation surface yet.
-        case .dawTransport, .proPresenter, .rta, .spectrograph, .consoleMeters:
+        case .dawTransport, .proPresenter, .rta, .spectrograph, .consoleMeters, .klangCue:
             return nil
         // Unreadable here: kept for saving, nothing to automate.
         case .unsupported:
@@ -2330,6 +2331,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     /// Per-node ProPresenter trigger action configuration, keyed by node UUID string.
     var proPresenterTriggerActionConfigByNodeId: [String: ProPresenterTriggerActionConfig] = [:]
     var resolumeTriggerActionConfigByNodeId: [String: ResolumeTriggerActionConfig] = [:]
+    var klangActionConfigByNodeId: [String: KLANGActionConfig] = [:]
 
     /// Per-node Repeater configuration, keyed by node UUID string.
     var repeaterActionConfigByNodeId: [String: RepeaterActionConfig] = [:]
@@ -2500,6 +2502,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case midiSendActionConfigByNodeId
         case proPresenterTriggerActionConfigByNodeId
         case resolumeTriggerActionConfigByNodeId
+        case klangActionConfigByNodeId
         case repeaterActionConfigByNodeId
         case delayActionConfigByNodeId
         case quConsoleActionsByNodeId
@@ -2559,6 +2562,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.midiSendActionConfigByNodeId = try c.decodeIfPresent([String: MIDISendActionConfig].self, forKey: .midiSendActionConfigByNodeId) ?? [:]
         self.proPresenterTriggerActionConfigByNodeId = try c.decodeIfPresent([String: ProPresenterTriggerActionConfig].self, forKey: .proPresenterTriggerActionConfigByNodeId) ?? [:]
         self.resolumeTriggerActionConfigByNodeId = try c.decodeIfPresent([String: ResolumeTriggerActionConfig].self, forKey: .resolumeTriggerActionConfigByNodeId) ?? [:]
+        self.klangActionConfigByNodeId = try c.decodeIfPresent([String: KLANGActionConfig].self, forKey: .klangActionConfigByNodeId) ?? [:]
         self.repeaterActionConfigByNodeId = try c.decodeIfPresent([String: RepeaterActionConfig].self, forKey: .repeaterActionConfigByNodeId) ?? [:]
         self.delayActionConfigByNodeId = try c.decodeIfPresent([String: DelayActionConfig].self, forKey: .delayActionConfigByNodeId) ?? [:]
         self.quConsoleActionsByNodeId = try c.decodeIfPresent([String: [QuConsoleAction]].self, forKey: .quConsoleActionsByNodeId) ?? [:]
@@ -2618,6 +2622,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(midiSendActionConfigByNodeId, forKey: .midiSendActionConfigByNodeId)
         try c.encode(proPresenterTriggerActionConfigByNodeId, forKey: .proPresenterTriggerActionConfigByNodeId)
         try c.encode(resolumeTriggerActionConfigByNodeId, forKey: .resolumeTriggerActionConfigByNodeId)
+        try c.encode(klangActionConfigByNodeId, forKey: .klangActionConfigByNodeId)
         try c.encode(repeaterActionConfigByNodeId, forKey: .repeaterActionConfigByNodeId)
         try c.encode(delayActionConfigByNodeId, forKey: .delayActionConfigByNodeId)
         try c.encode(quConsoleActionsByNodeId, forKey: .quConsoleActionsByNodeId)
@@ -2675,6 +2680,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         midiSendActionConfigByNodeId: [String: MIDISendActionConfig] = [:],
         proPresenterTriggerActionConfigByNodeId: [String: ProPresenterTriggerActionConfig] = [:],
         resolumeTriggerActionConfigByNodeId: [String: ResolumeTriggerActionConfig] = [:],
+        klangActionConfigByNodeId: [String: KLANGActionConfig] = [:],
         repeaterActionConfigByNodeId: [String: RepeaterActionConfig] = [:],
         delayActionConfigByNodeId: [String: DelayActionConfig] = [:],
         quConsoleActionsByNodeId: [String: [QuConsoleAction]] = [:],
@@ -2729,6 +2735,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.midiSendActionConfigByNodeId = midiSendActionConfigByNodeId
         self.proPresenterTriggerActionConfigByNodeId = proPresenterTriggerActionConfigByNodeId
         self.resolumeTriggerActionConfigByNodeId = resolumeTriggerActionConfigByNodeId
+        self.klangActionConfigByNodeId = klangActionConfigByNodeId
         self.repeaterActionConfigByNodeId = repeaterActionConfigByNodeId
         self.delayActionConfigByNodeId = delayActionConfigByNodeId
         self.quConsoleActionsByNodeId = quConsoleActionsByNodeId

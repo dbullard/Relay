@@ -6627,6 +6627,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                         case .rta: moduleTypesSet.insert("rta")
                         case .spectrograph: moduleTypesSet.insert("spectrograph")
                         case .consoleMeters: moduleTypesSet.insert("consoleMeters")
+                        case .klangCue: moduleTypesSet.insert("klangCue")
                         case .unsupported: moduleTypesSet.insert("unsupported")
                         }
                     }
@@ -7070,6 +7071,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                         case .rta: moduleTypesSet.insert("rta")
                         case .spectrograph: moduleTypesSet.insert("spectrograph")
                         case .consoleMeters: moduleTypesSet.insert("consoleMeters")
+                        case .klangCue: moduleTypesSet.insert("klangCue")
                         case .unsupported: moduleTypesSet.insert("unsupported")
                         }
                     }
@@ -7935,6 +7937,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                         return "Spectrograph"
                     case .consoleMeters:
                         return "Console Meters"
+                    case .klangCue:
+                        return "KLANG Cue"
                     case .unsupported:
                         return "Unsupported module"
                     }
@@ -8322,6 +8326,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 graph.oscSendActionConfigByNodeId = graph.oscSendActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.notifyActionConfigByNodeId = graph.notifyActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.midiSendActionConfigByNodeId = graph.midiSendActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
+                graph.klangActionConfigByNodeId = graph.klangActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.repeaterActionConfigByNodeId = graph.repeaterActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
 
                 let portIdsToRemove = Set(graph.nodeIdByPortId.filter { ids.contains($0.value) }.map { $0.key })
