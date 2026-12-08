@@ -76,6 +76,9 @@ struct TriggerGraphNodeView: View {
     /// When set, word trigger config reads/writes use this key instead of the node's own ID.
     /// Used to sync standalone word trigger nodes with the canvas-backed transcription node.
     var wordTriggerSharedConfigKey: String? = nil
+    /// Shown on a standalone Word Trigger node when no Live Transcription tile can hear its
+    /// rules (`GraphBoardTabs.standaloneWordTriggerWarning`).
+    var wordTriggerListenerWarning: String? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lastOSCPacketAt: Date? = nil
@@ -666,6 +669,10 @@ struct TriggerGraphNodeView: View {
             }
 
             Divider().opacity(0.25)
+
+            if let wordTriggerListenerWarning {
+                warningPill(text: wordTriggerListenerWarning)
+            }
 
             if let unwiredTriggerWarningText {
                 warningPill(text: unwiredTriggerWarningText)

@@ -121,6 +121,39 @@ final class GraphBoardTabsTests: XCTestCase {
         XCTAssertNil(GraphBoardTabs.pinningWordTriggerTab(tabs: [DashboardTab(name: "MAIN", tiles: [])], universalGraph: nil))
     }
 
+    // MARK: - Standalone Word Trigger with nothing listening
+
+    private func board(_ tab: DashboardTab) -> GraphBoardTab {
+        GraphBoardTab(id: tab.id, name: tab.name, tiles: tab.tiles)
+    }
+
+    func testNoWarningWhileTheRulesTabHasATranscriptionTile() {
+        let main = DashboardTab(name: "MAIN", tiles: [transcriptionTile()])
+        let other = DashboardTab(name: "Tab 2", tiles: [])
+
+        XCTAssertNil(GraphBoardTabs.standaloneWordTriggerWarning(board: [board(other), board(main)], configTabId: main.id))
+    }
+
+    func testWarningNamesTheRulesTabWhenItHasNoTranscriptionTile() {
+        let main = DashboardTab(name: "MAIN", tiles: [])
+        let other = DashboardTab(name: "Tab 2", tiles: [transcriptionTile()])
+
+        let warning = try! XCTUnwrap(GraphBoardTabs.standaloneWordTriggerWarning(
+            board: [board(other), board(main)], configTabId: main.id))
+
+        XCTAssertTrue(warning.contains("MAIN"))
+        XCTAssertTrue(warning.contains("won\u{2019}t fire"))
+    }
+
+    func testWarningOnABoardWithOneTabSaysThisTab() {
+        let main = DashboardTab(name: "MAIN", tiles: [])
+
+        let warning = try! XCTUnwrap(GraphBoardTabs.standaloneWordTriggerWarning(board: [board(main)], configTabId: main.id))
+
+        XCTAssertTrue(warning.contains("This tab"))
+        XCTAssertFalse(warning.contains("MAIN"))
+    }
+
     // MARK: - Word rules left behind
 
     func testEachTabsTranscriptionRulesAreKeptWhenTheBoardTidiesWordRules() {
