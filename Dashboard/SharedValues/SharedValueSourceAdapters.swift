@@ -369,6 +369,7 @@ final class SharedValueSourceCoordinator {
         tabs: [DashboardTab],
         devices: [ExternalDeviceConfig],
         disconnectedGroupIDs: Set<String>,
+        klangChannels: [KLANGChannelValuesInput],
         generation: Int,
         observations: [SharedValueCatalogObservation]
     )?
@@ -396,18 +397,22 @@ final class SharedValueSourceCoordinator {
         return service
     }
 
-    private func stableCatalogObservations(devices: [ExternalDeviceConfig]) -> (observations: [SharedValueCatalogObservation], generation: Int) {
+    private func stableCatalogObservations(
+        devices: [ExternalDeviceConfig],
+        klangChannels: [KLANGChannelValuesInput] = []
+    ) -> (observations: [SharedValueCatalogObservation], generation: Int) {
         if let cached = stableCatalog,
            cached.tabs == tabs,
            cached.devices == devices,
-           cached.disconnectedGroupIDs == disconnectedGroupIDs {
+           cached.disconnectedGroupIDs == disconnectedGroupIDs,
+           cached.klangChannels == klangChannels {
             return (cached.observations, cached.generation)
         }
         let observations = SharedValueCatalog.stableObservations(
             tabs: tabs, devices: devices, disconnectedGroupIDs: disconnectedGroupIDs
-        )
+        ) + klangChannels.flatMap(SharedValueCatalog.klangChannelObservations)
         let generation = (stableCatalog?.generation ?? 0) + 1
-        stableCatalog = (tabs, devices, disconnectedGroupIDs, generation, observations)
+        stableCatalog = (tabs, devices, disconnectedGroupIDs, klangChannels, generation, observations)
         return (observations, generation)
     }
 
@@ -518,7 +523,10 @@ final class SharedValueSourceCoordinator {
                     proPresenterStatuses: statuses, transcriptionPayloads: transcriptionPayloads,
                     klangSources: klangSources
                 )
-                let stable = self.stableCatalogObservations(devices: ExternalDevicesStore.shared.devices)
+                let stable = self.stableCatalogObservations(
+                    devices: ExternalDevicesStore.shared.devices,
+                    klangChannels: klangSources.map(KLANGChannelValuesInput.init)
+                )
                 await store.syncCatalog(live, stable: stable.observations, stableGeneration: stable.generation)
                 await store.recomputeComputedValues()
                 await self.pruneIfDue()
