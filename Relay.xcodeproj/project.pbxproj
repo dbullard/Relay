@@ -225,6 +225,7 @@
 				Helpers/Integrations/Consoles/DiGiCoConsoleSyncService.swift,
 				Helpers/Integrations/Consoles/DiGiCoOSCClient.swift,
 				Helpers/Integrations/Consoles/X32MeterSource.swift,
+				Helpers/Integrations/Consoles/WingMeterSource.swift,
 				Helpers/Integrations/Consoles/DiGiCoRTFParser.swift,
 				Helpers/Integrations/Consoles/VenueConsoleService.swift,
 				Helpers/Integrations/Consoles/WingConsoleService.swift,
