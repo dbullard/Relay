@@ -469,6 +469,7 @@ struct GraphNodeTabBadge: View {
             .fixedSize()
             .offset(x: 6, y: -26)
             .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("On tab \(tabName)")
     }
 }
