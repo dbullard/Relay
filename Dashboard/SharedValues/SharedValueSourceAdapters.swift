@@ -157,6 +157,22 @@ final class SharedValueTriggerAdapter {
     }
 }
 
+/// The names a document's text mentions, remembered with that text. A running automation
+/// changes the document many times a second (a Counter step, a variable value) but rarely the
+/// text that names shared values, and reading the text for names is the costly part.
+struct SharedValueReferenceNamesCache {
+    private var text: String?
+    private var names: Set<String> = []
+
+    /// The names in `text`; `isNew` is false when the text is the same as last time.
+    mutating func names(for text: String, parse: (String) -> Set<String>) -> (names: Set<String>, isNew: Bool) {
+        if text == self.text { return (names, false) }
+        self.text = text
+        names = parse(text)
+        return (names, true)
+    }
+}
+
 /// Decides which wireless receivers shared values need connected. Relay suggests a value for
 /// every channel's battery, RF, audio and connected state; keeping every receiver live for
 /// values nothing reads costs a connection and a meter stream per receiver. A wireless value
@@ -226,11 +242,21 @@ enum SharedValueWirelessUsage {
     /// universal automation graph, and every computed value's expression.
     static func referenceText(tabs: [DashboardTab], universalGraph: DashboardGraph?, values: [SharedValue]) -> String {
         let encoder = JSONEncoder()
+        // Same document, same text: without sorted keys the order can change between runs,
+        // and `SharedValueReferenceNamesCache` would read it again for nothing.
+        encoder.outputFormatting = .sortedKeys
         var parts: [String] = []
+        let tabs = tabs.map { tab -> DashboardTab in
+            guard let graph = tab.graph else { return tab }
+            var tab = tab
+            tab.graph = withoutAutomationResults(graph)
+            return tab
+        }
         if let data = try? encoder.encode(tabs), let text = String(data: data, encoding: .utf8) {
             parts.append(text)
         }
-        if let universalGraph, let data = try? encoder.encode(universalGraph),
+        if let universalGraph = universalGraph.map(withoutAutomationResults),
+           let data = try? encoder.encode(universalGraph),
            let text = String(data: data, encoding: .utf8) {
             parts.append(text)
         }
@@ -238,6 +264,35 @@ enum SharedValueWirelessUsage {
             if case let .computed(expression, _) = value.binding { parts.append(expression) }
         }
         return parts.joined(separator: "\n")
+    }
+
+    /// The graph without what running automations write back (the fields
+    /// `GraphAutomationRuntime` merges into the document): a Counter step or a variable's new
+    /// value isn't a reference to a shared value, and leaving them out keeps the text the same
+    /// while an automation runs, so it isn't read for names again.
+    static func withoutAutomationResults(_ graph: DashboardGraph) -> DashboardGraph {
+        var graph = graph
+        for key in graph.counterNodeConfigByNodeId.keys { graph.counterNodeConfigByNodeId[key]?.currentCount = 0 }
+        for key in graph.toggleNodeConfigByNodeId.keys { graph.toggleNodeConfigByNodeId[key]?.currentState = false }
+        for key in graph.sequenceNodeConfigByNodeId.keys { graph.sequenceNodeConfigByNodeId[key]?.currentStep = 0 }
+        for key in graph.latchNodeConfigByNodeId.keys { graph.latchNodeConfigByNodeId[key]?.isEnabled = true }
+        for key in graph.variableNodeConfigByNodeId.keys {
+            graph.variableNodeConfigByNodeId[key]?.currentTextValue = nil
+            graph.variableNodeConfigByNodeId[key]?.currentNumberValue = nil
+            graph.variableNodeConfigByNodeId[key]?.currentBooleanValue = nil
+            graph.variableNodeConfigByNodeId[key]?.lastUpdatedAt = nil
+            graph.variableNodeConfigByNodeId[key]?.sourceNodeId = nil
+        }
+        for key in graph.conditionNodeConfigByNodeId.keys {
+            graph.conditionNodeConfigByNodeId[key]?.lastPayloadText = nil
+            graph.conditionNodeConfigByNodeId[key]?.lastPayloadNumber = nil
+            graph.conditionNodeConfigByNodeId[key]?.lastPayloadBoolean = nil
+            graph.conditionNodeConfigByNodeId[key]?.lastResolvedValueSummary = nil
+            graph.conditionNodeConfigByNodeId[key]?.lastEvaluationDebugSummary = nil
+            graph.conditionNodeConfigByNodeId[key]?.lastEvaluationResult = nil
+            graph.conditionNodeConfigByNodeId[key]?.lastEvaluatedAt = nil
+        }
+        return graph
     }
 }
 
@@ -358,6 +413,9 @@ final class SharedValueSourceCoordinator {
     /// Names the document mentions; nil when tabs, the universal graph or computed
     /// expressions changed and the next reconcile must rescan.
     private var referencedNames: Set<String>?
+    /// The text `referencedNames` was last read from, so a change that leaves it alone (a
+    /// running automation's Counter step) doesn't read it again.
+    private var referencedNamesCache = SharedValueReferenceNamesCache()
     private var lastComputedExpressions: [String] = []
     /// Shure receivers this coordinator put into Live mode, so it can release them.
     private var liveShureDeviceIDs: Set<UUID> = []
@@ -664,9 +722,9 @@ final class SharedValueSourceCoordinator {
         }
         if let referencedNames { return referencedNames }
         let text = SharedValueWirelessUsage.referenceText(tabs: tabs, universalGraph: universalGraph, values: values)
-        let names = SharedValueWirelessUsage.referencedNames(in: text)
-        referencedNames = names
-        referencedNamesVersion += 1
-        return names
+        let read = referencedNamesCache.names(for: text, parse: SharedValueWirelessUsage.referencedNames(in:))
+        referencedNames = read.names
+        if read.isNew { referencedNamesVersion += 1 }
+        return read.names
     }
 }
