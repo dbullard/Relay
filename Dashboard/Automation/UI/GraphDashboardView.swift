@@ -45,6 +45,10 @@ var pcoRundownSnapshotTitles: [String] = []
 /// Called whenever tab.graph changes so the parent can schedule an autosave.
 var onGraphChanged: (() -> Void)? = nil
 
+/// Called when a running automation changes a result in tab.graph (a Counter, Toggle, Latch,
+/// Sequence or variable value), so the parent saves it too.
+var onAutomationResultChanged: (() -> Void)? = nil
+
 /// Hands the node list to the overview panel and takes its requests. Nil when there is no panel.
 var overviewStore: GraphOverviewStore? = nil
 
@@ -4551,7 +4555,9 @@ private func mergedGraphPreservingEditorState(_ incomingGraph: DashboardGraph) -
 
 private func applyRuntimeGraphUpdate(_ graph: DashboardGraph) {
     let mergedGraph = mergedGraphPreservingEditorState(graph)
+    let changed = mergedGraph != tab.graph
     tab.graph = mergedGraph
+    if changed { onAutomationResultChanged?() }
     Task { @MainActor in
         automationRuntime.setActiveTabSnapshot(tab)
     }
