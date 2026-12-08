@@ -647,6 +647,9 @@ final class GraphAutomationRuntime: ObservableObject {
 
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else { return }
+        // A text field being edited (tile name, rule phrase, inspector field) has the window's
+        // field editor as first responder; keys that type text there aren't shortcuts.
+        let isTyping = NSApp.keyWindow?.firstResponder is NSText
 
         // Match against the NSEvent here on the main thread, then do the cooldown bookkeeping on
         // `queue`: `lastSynthesizedFireByTriggerId` is also written there by the OSC/MIDI/PCO
@@ -655,6 +658,7 @@ final class GraphAutomationRuntime: ObservableObject {
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
             for (nodeKey, cfg) in graph.keystrokeTriggerConfigByNodeId {
+                guard !isTyping || cfg.firesWhileTyping else { continue }
                 guard keystrokeConfigMatches(cfg, event: event) else { continue }
                 guard let nodeId = UUID(uuidString: nodeKey) else { continue }
                 matches.append((nodeId, cfg))

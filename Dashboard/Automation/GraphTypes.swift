@@ -2307,6 +2307,10 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             self.allowsRepeat = allowsRepeat
             self.cooldownSeconds = cooldownSeconds
         }
+
+        /// Whether the shortcut fires while a text field is being edited. Keys alone, or with
+        /// only Shift or Option, type text there, so they'd fire on every keystroke.
+        var firesWhileTyping: Bool { requiresCommand || requiresControl }
     }
 
     /// Per-tile graph layout, keyed by tileID.
