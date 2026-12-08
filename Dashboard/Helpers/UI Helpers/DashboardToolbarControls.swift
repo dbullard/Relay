@@ -191,6 +191,8 @@ struct HeldActionsBadge: View {
     private enum Reason: Equatable {
         /// Another computer runs this dashboard's automations.
         case otherComputerRuns(String)
+        /// Just opened: checking whether another computer runs them.
+        case looking
         /// Live mode is off and the Actions setting holds sends.
         case editing
         /// This computer runs them; these computers have the dashboard open and are holding.
@@ -201,6 +203,8 @@ struct HeldActionsBadge: View {
         switch runner.decision {
         case .heldBy(let name):
             return .otherComputerRuns(name)
+        case .looking:
+            return .looking
         case .runs(let others):
             if !isLive && (OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode) == .holdOutsideLiveMode {
                 return .editing
@@ -251,7 +255,7 @@ struct HeldActionsBadge: View {
 
     private func title(for reason: Reason) -> String {
         switch reason {
-        case .otherComputerRuns, .editing: return "Held"
+        case .otherComputerRuns, .looking, .editing: return "Held"
         case .alsoOpenOn(let names): return "Also on \(names[0])"
         }
     }
@@ -260,6 +264,8 @@ struct HeldActionsBadge: View {
         switch reason {
         case .otherComputerRuns(let name):
             return "\(name) runs this dashboard\u{2019}s automations; sends from here are held"
+        case .looking:
+            return "Checking whether another computer runs this dashboard\u{2019}s automations"
         case .editing:
             return "Automation sends held until Live Mode"
         case .alsoOpenOn(let names):
@@ -285,6 +291,20 @@ struct HeldActionsBadge: View {
                         runner.runHere()
                     }
                     .keyboardShortcut(.defaultAction)
+                }
+            case .looking:
+                Text("Looking for Other Computers")
+                    .font(.headline)
+                Text("Relay is checking whether another computer on the network already runs this dashboard\u{2019}s automations, so nothing goes out twice. Sends start in a few seconds if none does. Fire buttons and Button tiles still send.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Run Automations Here") {
+                        showingExplanation = false
+                        runner.runHere()
+                    }
                 }
             case .editing:
                 Text("Sends Wait for Live Mode")

@@ -106,7 +106,117 @@ final class AutomationRunnerClaimTests: XCTestCase {
         XCTAssertNil(me.claim)
     }
 
+    // MARK: - Just opened: looking for another computer first
+
+    func testWhileLookingItHoldsInsteadOfClaiming() {
+        var me = state()
+        me.lookingUntil = t0.addingTimeInterval(2)
+        XCTAssertEqual(me.update(peers: [], now: t0), .looking)
+        XCTAssertNil(me.claim, "it doesn't tell the network it runs the dashboard yet")
+        XCTAssertEqual(me.update(peers: [], now: t0.addingTimeInterval(2)), .runs(alsoOpenOn: []))
+        XCTAssertNotNil(me.claim)
+    }
+
+    func testWhileLookingAComputerAlreadyRunningItWins() {
+        var me = state()
+        me.lookingUntil = t0.addingTimeInterval(2)
+        let foh = peer("FOH Mac", claim: AutomationRunnerClaim(epoch: 0, since: 500))
+        XCTAssertEqual(me.update(peers: [foh], now: t0), .heldBy("FOH Mac"))
+    }
+
+    func testEachDecisionSaysWhySendsAreHeld() {
+        XCTAssertNil(AutomationRunnerDecision.runs(alsoOpenOn: ["FOH Mac"]).holdReason)
+        XCTAssertEqual(AutomationRunnerDecision.heldBy("FOH Mac").holdReason, "FOH Mac runs automations")
+        XCTAssertEqual(AutomationRunnerDecision.looking.holdReason, "Looking for other computers")
+    }
+
     // MARK: - Applying the decision
+
+    /// A coordinator whose wake-ups are collected instead of slept on.
+    @MainActor
+    private func lookingCoordinator() -> (AutomationRunnerCoordinator, GraphAutomationRuntime, Wakeups) {
+        let coordinator = AutomationRunnerCoordinator()
+        let runtime = GraphAutomationRuntime.makeForTesting()
+        runtime.outsideActionPolicy = { .alwaysSend }
+        coordinator.runtime = runtime
+        let wakeups = Wakeups()
+        coordinator.schedule = { delay, work in wakeups.pending.append((delay, work)) }
+        return (coordinator, runtime, wakeups)
+    }
+
+    @MainActor
+    private final class Wakeups {
+        var pending: [(delay: TimeInterval, work: @MainActor () -> Void)] = []
+    }
+
+    @MainActor
+    func testANewlyOpenedDashboardHoldsUntilTheNetworkHasAnswered() {
+        let (coordinator, runtime, wakeups) = lookingCoordinator()
+        var announced: [AutomationRunnerClaim?] = []
+        coordinator.announce = { _, claim in announced.append(claim) }
+
+        coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [], discovering: true, browsedAt: nil, now: t0)
+        XCTAssertEqual(coordinator.decision, .looking)
+        XCTAssertEqual(runtime.outsideSendHold(userInfo: [:]), .held("Looking for other computers"))
+        XCTAssertEqual(announced, [nil])
+        XCTAssertEqual(wakeups.pending.last?.delay ?? 0, AutomationRunnerCoordinator.maxLookSeconds, accuracy: 0.01,
+                       "with no answer from the network it gives up waiting after a while")
+
+        // The network answers a second later: a short settle, then it runs.
+        coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [], discovering: true, browsedAt: t0.addingTimeInterval(1), now: t0.addingTimeInterval(1))
+        XCTAssertEqual(coordinator.decision, .looking)
+        XCTAssertEqual(wakeups.pending.last?.delay ?? 0, AutomationRunnerCoordinator.settleSeconds, accuracy: 0.01)
+
+        coordinator.clock = { self.t0.addingTimeInterval(1 + AutomationRunnerCoordinator.settleSeconds) }
+        wakeups.pending.last?.work()
+        XCTAssertEqual(coordinator.decision, .runs(alsoOpenOn: []))
+        XCTAssertTrue(runtime.allowsOutsideSends(userInfo: [:]))
+        XCTAssertNotNil(announced.last ?? nil, "now it says it runs the dashboard")
+    }
+
+    @MainActor
+    func testANewlyOpenedDashboardThatFindsTheRunnerHolds() {
+        let (coordinator, _, _) = lookingCoordinator()
+        let foh = peer("FOH Mac", claim: AutomationRunnerClaim(epoch: 0, since: 500))
+        coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [], discovering: true, browsedAt: nil, now: t0)
+        coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [foh], discovering: true, browsedAt: t0.addingTimeInterval(1), now: t0.addingTimeInterval(1))
+        XCTAssertEqual(coordinator.decision, .heldBy("FOH Mac"))
+    }
+
+    @MainActor
+    func testWhenTheNetworkAnsweredWellBeforeOpeningItRunsAtOnce() {
+        let (coordinator, _, wakeups) = lookingCoordinator()
+        coordinator.update(deviceID: "me", dashboardID: nil, peers: [], discovering: true, browsedAt: t0.addingTimeInterval(-30), now: t0.addingTimeInterval(-30))
+        coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [], discovering: true, browsedAt: t0.addingTimeInterval(-30), now: t0)
+        XCTAssertEqual(coordinator.decision, .runs(alsoOpenOn: []))
+        XCTAssertTrue(wakeups.pending.isEmpty)
+    }
+
+    @MainActor
+    func testWithoutNetworkDiscoveryItRunsAtOnce() {
+        let (coordinator, _, wakeups) = lookingCoordinator()
+        coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [], discovering: false, browsedAt: nil, now: t0)
+        XCTAssertEqual(coordinator.decision, .runs(alsoOpenOn: []))
+        XCTAssertTrue(wakeups.pending.isEmpty)
+    }
+
+    @MainActor
+    func testRunHereDoesntWait() {
+        let (coordinator, runtime, _) = lookingCoordinator()
+        coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [], discovering: true, browsedAt: nil, now: t0)
+        coordinator.runHere(now: t0.addingTimeInterval(0.5))
+        XCTAssertEqual(coordinator.decision, .runs(alsoOpenOn: []))
+        XCTAssertTrue(runtime.allowsOutsideSends(userInfo: [:]))
+    }
+
+    @MainActor
+    func testATakeoverAfterTheRunnerLeavesDoesntWaitAgain() {
+        let (coordinator, _, _) = lookingCoordinator()
+        let foh = peer("FOH Mac", claim: AutomationRunnerClaim(epoch: 0, since: 500))
+        coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [foh], discovering: true, browsedAt: t0, now: t0)
+        coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [], discovering: true, browsedAt: t0, now: t0.addingTimeInterval(60))
+        XCTAssertEqual(coordinator.decision, .runs(alsoOpenOn: []))
+    }
 
     @MainActor
     func testHeldWhileAnotherComputerRunsThenRunHereTakesOver() {

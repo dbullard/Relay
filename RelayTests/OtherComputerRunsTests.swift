@@ -39,12 +39,12 @@ final class OtherComputerRunsTests: XCTestCase {
         runtime.outsideActionPolicy = { .alwaysSend }
         runtime.setLiveMode(true)
 
-        runtime.setOtherComputerRunning("FOH Mac")
+        runtime.setRunnerHold("FOH Mac runs automations")
         XCTAssertFalse(runtime.allowsOutsideSends(userInfo: ["eventKind": "keystroke.trigger"]))
         XCTAssertEqual(runtime.outsideSendHold(userInfo: [:]), .held("FOH Mac runs automations"))
         XCTAssertTrue(runtime.allowsOutsideSends(userInfo: ["eventKind": "manual.trigger"]), "Fire pressed here")
 
-        runtime.setOtherComputerRunning(nil)
+        runtime.setRunnerHold(nil)
         XCTAssertTrue(runtime.allowsOutsideSends(userInfo: [:]))
     }
 

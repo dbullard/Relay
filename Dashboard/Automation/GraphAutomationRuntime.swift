@@ -66,13 +66,13 @@ final class GraphAutomationRuntime: ObservableObject {
         tabSnapshotLock.unlock()
     }
 
-    /// The computer running this dashboard's automations when it isn't this one
-    /// (`AutomationRunnerCoordinator`). Read under `tabSnapshotLock`.
-    private var otherComputerRunning: String?
+    /// Why this computer isn't running this dashboard's automations right now, such as another
+    /// computer running them (`AutomationRunnerCoordinator`). Read under `tabSnapshotLock`.
+    private var runnerHold: String?
 
-    func setOtherComputerRunning(_ name: String?) {
+    func setRunnerHold(_ reason: String?) {
         tabSnapshotLock.lock()
-        otherComputerRunning = name
+        runnerHold = reason
         tabSnapshotLock.unlock()
     }
 
@@ -88,10 +88,10 @@ final class GraphAutomationRuntime: ObservableObject {
         guard !isDeliberate else { return nil }
         tabSnapshotLock.lock()
         let isLive = isLiveModeOn
-        let otherComputer = otherComputerRunning
+        let runnerHold = runnerHold
         tabSnapshotLock.unlock()
-        if let otherComputer {
-            return .held("\(otherComputer) runs automations")
+        if let runnerHold {
+            return .held(runnerHold)
         }
         return outsideActionPolicy().sendsOutside(isLiveMode: isLive, isDeliberate: false)
             ? nil

@@ -1592,6 +1592,10 @@ var body: some View {
             .onReceive(lanService.$peers) { peers in
                 syncAutomationRunner(peers: peers)
             }
+            .onReceive(lanService.$lastBrowseUpdateAt) { browsedAt in
+                // A just-opened dashboard holds until the network first answers.
+                syncAutomationRunner(browsedAt: browsedAt)
+            }
             .onReceive(SharedSecondTicker.shared.publisher) { _ in
                 SharedValueSourceCoordinator.shared.updateTabs(
                     tabs,
@@ -1887,9 +1891,13 @@ var body: some View {
 
     /// Tells `AutomationRunnerCoordinator` which dashboard is open here and what the other
     /// Relays on the network say, so only one computer runs a dashboard's automations.
-    /// `peers` and `graph` come from their change handlers, which run before the new value is
-    /// stored.
-    private func syncAutomationRunner(peers: [LANSharedTabsService.Peer]? = nil, graph: DashboardGraph?? = nil) {
+    /// `peers`, `graph` and `browsedAt` come from their change handlers, which run before the new
+    /// value is stored.
+    private func syncAutomationRunner(
+        peers: [LANSharedTabsService.Peer]? = nil,
+        graph: DashboardGraph?? = nil,
+        browsedAt: Date?? = nil
+    ) {
         let coordinator = AutomationRunnerCoordinator.shared
         if coordinator.announce == nil {
             let service = lanService
@@ -1908,7 +1916,13 @@ var body: some View {
                 claim: peer.automationClaim
             )
         }
-        coordinator.update(deviceID: lanService.localDeviceID, dashboardID: dashboardID, peers: announcements)
+        coordinator.update(
+            deviceID: lanService.localDeviceID,
+            dashboardID: dashboardID,
+            peers: announcements,
+            discovering: lanDiscoveryAllowed,
+            browsedAt: browsedAt ?? lanService.lastBrowseUpdateAt
+        )
     }
 
     /// The effective automation graph for a tab: shared `universalGraph` in universal mode,
