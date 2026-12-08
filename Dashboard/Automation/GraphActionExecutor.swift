@@ -70,6 +70,8 @@ enum GraphActionRunStatus: Equatable {
     case succeeded(String)
     /// The message is shown on the node as-is.
     case failed(String)
+    /// Not sent because Live mode is off (`OutsideActionPolicy`); the detail says why.
+    case held(String)
 
     var isRunning: Bool {
         if case .running = self { return true }
@@ -80,6 +82,14 @@ enum GraphActionRunStatus: Equatable {
         if case .failed = self { return true }
         return false
     }
+
+    var isHeld: Bool {
+        if case .held = self { return true }
+        return false
+    }
+
+    /// What a held send says on its node.
+    static let heldOutsideLiveMode = GraphActionRunStatus.held("Live mode is off")
 
     /// 2xx is success; anything else (or no response at all) is a failure.
     static func forHTTPStatus(_ statusCode: Int) -> GraphActionRunStatus {
@@ -190,6 +200,10 @@ enum GraphActionExecutor {
 
         /// Optional logger.
         var log: (String) -> Void = { _ in }
+
+        /// False while a flow may not send outside this computer (Live mode is off and the
+        /// fire wasn't on purpose; see `OutsideActionPolicy`). The runtime holds those sends.
+        var sendsOutside: Bool = true
 
         public init(
             consoleExternalDeviceIds: [UUID],

@@ -11884,8 +11884,9 @@ private func handleActionRunStatus(_ note: Notification) {
             }
         }
     }
-    // A success fades after a few seconds; a failure stays until dismissed or the next run.
-    if case .succeeded = status {
+    // A success or a held send fades after a few seconds; a failure stays until dismissed or
+    // the next run.
+    if status.isHeld || { if case .succeeded = status { return true }; return false }() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
             if actionRunStatuses[id] == status {
                 actionRunStatuses.removeValue(forKey: id)

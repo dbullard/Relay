@@ -175,6 +175,66 @@ struct LiveModePill: View {
     }
 }
 
+/// Beside the Live button while Live Mode is off and the "Actions" setting holds sends
+/// outside this computer (`OutsideActionPolicy`): says automations are running but their
+/// sends wait. Opens a short explanation with a way to the setting. Hidden otherwise.
+struct HeldActionsBadge: View {
+    let isLive: Bool
+    var height: CGFloat = 28
+    var font: Font = .subheadline
+    let openSettings: () -> Void
+
+    @AppStorage(OutsideActionPolicy.storageKey) private var policyRaw: String = OutsideActionPolicy.holdOutsideLiveMode.rawValue
+    @State private var showingExplanation = false
+
+    private var isHolding: Bool {
+        !isLive && (OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode) == .holdOutsideLiveMode
+    }
+
+    var body: some View {
+        if isHolding {
+            Button {
+                showingExplanation = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "pause.circle.fill")
+                        .imageScale(.small)
+                        .foregroundStyle(Color.orange)
+                    Text("Held")
+                        .font(font.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: height)
+                .contentShape(Capsule(style: .continuous))
+                .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .help("Automations are running; sends to consoles and other devices wait for Live Mode")
+            .accessibilityLabel("Automation sends held until Live Mode")
+            .popover(isPresented: $showingExplanation, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Sends Wait for Live Mode")
+                        .font(.headline)
+                    Text("Automations are running, but sends to consoles, wireless, OSC, MIDI, lights and other apps are held while you edit. Fire buttons and Button tiles still send.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        Button("Change in Settings\u{2026}") {
+                            showingExplanation = false
+                            openSettings()
+                        }
+                    }
+                }
+                .padding(14)
+                .frame(width: 300)
+            }
+        }
+    }
+}
+
 private struct LiveModePillButtonStyle: ButtonStyle {
     let reduceMotion: Bool
 
