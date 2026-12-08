@@ -2584,6 +2584,9 @@ struct DashboardTopToolbarView: View {
 
                 // MARK: - Right cluster
                 HStack(spacing: 8) {
+                    HeldActionsBadge(isLive: isLiveMode, height: iconH + 12, font: barFont) {
+                        showingSettings = true
+                    }
                     LiveModePill(isLive: isLiveMode, height: iconH + 12, font: barFont) {
                         withAnimation(.easeInOut(duration: 0.25)) {
                             isLiveMode.toggle()
@@ -3323,6 +3326,9 @@ struct DashboardTopToolbarView: View {
 
             // Trailing cluster in a capsule
             HStack(spacing: 8) {
+                HeldActionsBadge(isLive: isLiveMode, height: iconH, font: barFont) {
+                    showingSettings = true
+                }
                 LiveModePill(isLive: isLiveMode, height: iconH, font: barFont) {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         isLiveMode.toggle()

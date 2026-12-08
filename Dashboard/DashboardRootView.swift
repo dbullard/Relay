@@ -5534,6 +5534,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         let selectedTabId = tabs.indices.contains(selectedTabIndex) ? tabs[selectedTabIndex].id : nil
         graphAutomationRuntime.setActiveTabsSnapshot(tabs, selectedTabId: selectedTabId)
         graphAutomationRuntime.setUniversalGraph(universalGraph)
+        graphAutomationRuntime.setLiveMode(isLiveMode)
     }
 
     @MainActor

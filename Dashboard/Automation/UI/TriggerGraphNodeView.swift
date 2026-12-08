@@ -1303,8 +1303,11 @@ struct TriggerGraphNodeView: View {
             userInfo: info
         )
 
+        // "manual.trigger" marks the fire as on purpose, so it sends outside Live mode too
+        // (`OutsideActionPolicy`); whichever post the runtime takes first runs the flow.
         let firedInfo: [AnyHashable: Any] = [
-            TriggerNodeUserInfoKeys.triggerNodeId: nodeId
+            TriggerNodeUserInfoKeys.triggerNodeId: nodeId,
+            "eventKind": "manual.trigger"
         ]
 
         NotificationCenter.default.post(

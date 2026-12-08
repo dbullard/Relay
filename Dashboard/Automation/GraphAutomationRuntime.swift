@@ -52,6 +52,31 @@ final class GraphAutomationRuntime: ObservableObject {
 
     private var cachedUniversalGraph: DashboardGraph? = nil
 
+    /// Whether Live mode is on: the saved state at launch (Relay can reopen in Live mode
+    /// without a change being posted), then `.relayLiveModeDidChange` and the dashboard's
+    /// snapshots. Read under `tabSnapshotLock`.
+    private var isLiveModeOn = UserDefaults.standard.bool(forKey: "dashboard_live_mode_enabled")
+
+    /// The "Actions" Live Mode setting. Replaceable so tests don't read the app's defaults.
+    var outsideActionPolicy: () -> OutsideActionPolicy = { OutsideActionPolicy.current() }
+
+    func setLiveMode(_ isLive: Bool) {
+        tabSnapshotLock.lock()
+        isLiveModeOn = isLive
+        tabSnapshotLock.unlock()
+    }
+
+    /// Whether a trigger fire with this `userInfo` may send outside this computer.
+    func allowsOutsideSends(userInfo: [AnyHashable: Any]) -> Bool {
+        tabSnapshotLock.lock()
+        let isLive = isLiveModeOn
+        tabSnapshotLock.unlock()
+        return outsideActionPolicy().sendsOutside(
+            isLiveMode: isLive,
+            isDeliberate: OutsideActionPolicy.isDeliberate(userInfo: userInfo)
+        )
+    }
+
     func setUniversalGraph(_ graph: DashboardGraph?) {
         tabSnapshotLock.lock()
         cachedUniversalGraph = graph
@@ -581,6 +606,8 @@ final class GraphAutomationRuntime: ObservableObject {
                 // One notification covers both directions; route it to the matching trigger
                 // kind (always passing .enterLiveMode meant Exit Live Mode triggers never fired).
                 let isLive = (note.userInfo?["isLiveMode"] as? Bool) ?? false
+                // Before the Enter/Exit Live Mode triggers run, so their flows see the new state.
+                self?.setLiveMode(isLive)
                 self?.handleAppStateEvent(isLive ? .enterLiveMode : .exitLiveMode, note: note)
             }
             .store(in: &cancellables)
@@ -1734,6 +1761,7 @@ final class GraphAutomationRuntime: ObservableObject {
         recordRuntimeCounter("runtime.downstreamActions.started")
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else { return }
+        let sendsOutside = allowsOutsideSends(userInfo: userInfo)
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
@@ -1743,7 +1771,8 @@ final class GraphAutomationRuntime: ObservableObject {
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
-                let context = makeExecutionContext(tab: latestTab, graph: liveGraph)
+                var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
+                context.sendsOutside = sendsOutside
                 await executeGraphFlow(
                     from: triggerNodeId,
                     payload: payload,
@@ -1791,6 +1820,7 @@ final class GraphAutomationRuntime: ObservableObject {
         recordRuntimeCounter("runtime.downstreamActions.started")
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else { return }
+        let sendsOutside = allowsOutsideSends(userInfo: userInfo)
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
@@ -1798,7 +1828,8 @@ final class GraphAutomationRuntime: ObservableObject {
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
-                let context = makeExecutionContext(tab: latestTab, graph: liveGraph)
+                var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
+                context.sendsOutside = sendsOutside
                 await executeGraphFlow(
                     from: triggerNodeId,
                     sourcePortId: sourcePortId,
@@ -1891,7 +1922,18 @@ final class GraphAutomationRuntime: ObservableObject {
 
         // Check each directly linked console node for a binding to this trigger.
         let linkedNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
-        for consoleNodeId in linkedNodeIds {
+        // Live mode is off: consoles wait. The rest of the flow (variables, utilities, actions
+        // that stay on this computer) still runs below.
+        if !context.sendsOutside {
+            let consoleNodeIds = Set(graph.moduleGroupNodeInstances
+                .filter { $0.groupKey == "destination.console" }
+                .map(\.id))
+            for nodeId in linkedNodeIds
+            where consoleNodeIds.contains(nodeId) || externalDeviceIdForConsoleNode(graph: graph, nodeId: nodeId) != nil {
+                GraphActionExecutor.reportRunStatus(.heldOutsideLiveMode, nodeId: nodeId)
+            }
+        }
+        for consoleNodeId in linkedNodeIds where context.sendsOutside {
             let config = graph.consoleTriggerSendConfigByNodeId[consoleNodeId.uuidString]
                 ?? DashboardGraph.ConsoleTriggerSendConfig()
             let sendAssignments = config.assignmentsTriggerNodeId == sourceNodeId
@@ -1912,9 +1954,11 @@ final class GraphAutomationRuntime: ObservableObject {
 
         // Only consoles on the output that fired: an If/Else's false branch, a Toggle's off
         // output or another Repeater output must not run this branch's consoles.
-        runQuConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
-        runDigiCoConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
-        runStandardConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+        if context.sendsOutside {
+            runQuConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+            runDigiCoConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+            runStandardConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+        }
 
         let downstream = GraphAutomationTraversal.downstreamConnections(
             graph: graph,
@@ -1939,6 +1983,10 @@ final class GraphAutomationRuntime: ObservableObject {
             guard let key = connection.targetGroupKey else { continue }
 
             if key.hasPrefix("action.") {
+                if !context.sendsOutside, OutsideActionPolicy.leavesThisComputer(actionKey: key) {
+                    GraphActionExecutor.reportRunStatus(.heldOutsideLiveMode, nodeId: connection.targetNodeId)
+                    continue
+                }
                 executeActionNode(
                     nodeId: connection.targetNodeId,
                     key: key,
@@ -1949,6 +1997,10 @@ final class GraphAutomationRuntime: ObservableObject {
             }
 
             if key == "destination.vista" {
+                guard context.sendsOutside else {
+                    GraphActionExecutor.reportRunStatus(.heldOutsideLiveMode, nodeId: connection.targetNodeId)
+                    continue
+                }
                 executeVistaDestinationNode(
                     nodeId: connection.targetNodeId,
                     payload: payload,

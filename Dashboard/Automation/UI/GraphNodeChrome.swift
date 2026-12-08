@@ -231,6 +231,16 @@ struct GraphActionRunStatusRow: View {
                     .foregroundStyle(Color.white.opacity(0.85))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+            case .held(let reason):
+                Image(systemName: "pause.circle.fill")
+                    .foregroundStyle(Color.orange)
+                    .accessibilityHidden(true)
+                Text("Held")
+                    .font(.caption.weight(.semibold))
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
             Spacer(minLength: 0)
             if status.isFailure, let onDismiss {

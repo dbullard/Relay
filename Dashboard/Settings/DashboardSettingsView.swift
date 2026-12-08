@@ -812,6 +812,7 @@ struct GeneralDashboardSettingsPane: View {
     @AppStorage("dashboard_file_autosave_enabled") private var fileAutosaveEnabled: Bool = false
     @AppStorage("dashboard_live_mode_canvas_behavior") private var liveModeCanvasBehaviorRaw: String = LiveModeCanvasBehavior.fitToScreen.rawValue
     @AppStorage("dashboard_live_mode_window_behavior") private var liveModeWindowBehaviorRaw: String = LiveModeWindowBehavior.keepCurrentSize.rawValue
+    @AppStorage(OutsideActionPolicy.storageKey) private var outsideActionPolicyRaw: String = OutsideActionPolicy.holdOutsideLiveMode.rawValue
 
     /// Global setting controlling whether tiles are allowed to overlap
     /// in Z-space on the dashboard.
@@ -833,6 +834,13 @@ struct GeneralDashboardSettingsPane: View {
         Binding(
             get: { LiveModeCanvasBehavior(rawValue: liveModeCanvasBehaviorRaw) ?? .fitToScreen },
             set: { liveModeCanvasBehaviorRaw = $0.rawValue }
+        )
+    }
+
+    private var outsideActionPolicy: Binding<OutsideActionPolicy> {
+        Binding(
+            get: { OutsideActionPolicy(rawValue: outsideActionPolicyRaw) ?? .holdOutsideLiveMode },
+            set: { outsideActionPolicyRaw = $0.rawValue }
         )
     }
 
@@ -994,6 +1002,29 @@ struct GeneralDashboardSettingsPane: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
 #endif
+
+                            GridRow(alignment: .firstTextBaseline) {
+                                Text("Actions")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 90, alignment: .leading)
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Picker("Actions", selection: outsideActionPolicy) {
+                                        ForEach(OutsideActionPolicy.allCases, id: \.self) { policy in
+                                            Text(policy.label).tag(policy)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .pickerStyle(.menu)
+                                    Text(outsideActionPolicy.wrappedValue == .holdOutsideLiveMode
+                                         ? "While Live Mode is off, automations still run, but sends to consoles, wireless, OSC, MIDI, lights and other apps wait. Fire buttons and Button tiles still send."
+                                         : "Automations send to consoles, wireless, OSC, MIDI, lights and other apps whether or not Live Mode is on.")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                     }
                 }
