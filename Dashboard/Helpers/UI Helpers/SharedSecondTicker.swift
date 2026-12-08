@@ -11,16 +11,26 @@ final class SharedSecondTicker {
     static let shared = SharedSecondTicker()
 
     @Published private var isPaused: Bool = false
+    private let source: AnyPublisher<Date, Never>
+
+    /// Ticks for views; stops while paused.
     lazy var publisher: AnyPublisher<Date, Never> = {
-        WholeSecondTimer.publisher()
+        source
             .combineLatest($isPaused)
             .filter { _, paused in !paused }
             .map { date, _ in date }
             .eraseToAnyPublisher()
     }()
 
-    private init() {}
+    /// The same ticks, never paused: Time triggers and wireless polling must keep running
+    /// while a window that pauses the view ticks is open.
+    var automationPublisher: AnyPublisher<Date, Never> { source }
 
+    init(source: AnyPublisher<Date, Never> = WholeSecondTimer.publisher()) {
+        self.source = source
+    }
+
+    /// Pauses view ticks only (see `automationPublisher`).
     func setPaused(_ paused: Bool) {
         isPaused = paused
     }
