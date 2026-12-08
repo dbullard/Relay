@@ -164,9 +164,9 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         consoleModel(of: device) == .digico
     }
 
-    /// Whether Relay can read compressor and gate activity from `device` (DiGiCo only for now).
+    /// Whether Relay can read compressor and gate activity from `device`: every supported console.
     static func readsDynamics(from device: ExternalDeviceConfig) -> Bool {
-        isDiGiCo(device)
+        isSupportedConsole(device)
     }
 
     /// Whether this module shows compressor and gate activity for `device`.

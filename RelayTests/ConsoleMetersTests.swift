@@ -78,6 +78,86 @@ final class X32MeterProtocolTests: XCTestCase {
         XCTAssertEqual(X32MeterProtocol.dbfs(fromLinear: .nan), X32MeterProtocol.floorDB)
         XCTAssertEqual(X32MeterProtocol.dbfs(fromLinear: 1e-9), X32MeterProtocol.floorDB)
     }
+
+    private func parameter(_ address: String, int value: Int32) -> Data {
+        Data(pad(address) + pad(",i") + be32(UInt32(bitPattern: value)))
+    }
+
+    private func parameter(_ address: String, float value: Float) -> Data {
+        Data(pad(address) + pad(",f") + be32(value.bitPattern))
+    }
+
+    func testSwitchAndRangeQueries() {
+        XCTAssertEqual(X32MeterProtocol.switchAddress(channel: 3, section: .dynamics), "/ch/03/dyn/on")
+        XCTAssertEqual(X32MeterProtocol.switchAddress(channel: 32, section: .gate), "/ch/32/gate/on")
+        XCTAssertEqual(X32MeterProtocol.gateRangeAddress(channel: 7), "/ch/07/gate/range")
+        XCTAssertEqual([UInt8](X32MeterProtocol.queryMessage("/ch/03/dyn/on")), pad("/ch/03/dyn/on"))
+    }
+
+    func testParsesParameterReplies() {
+        XCTAssertEqual(X32MeterProtocol.parseParameterReply(parameter("/ch/03/dyn/on", int: 1)),
+                       .switchState(channel: 3, section: .dynamics, isOn: true))
+        XCTAssertEqual(X32MeterProtocol.parseParameterReply(parameter("/ch/32/gate/on", int: 0)),
+                       .switchState(channel: 32, section: .gate, isOn: false))
+        XCTAssertEqual(X32MeterProtocol.parseParameterReply(parameter("/ch/05/gate/range", float: 1)),
+                       .gateRange(channel: 5, rangeDB: 60))
+        XCTAssertEqual(X32MeterProtocol.parseParameterReply(parameter("/ch/05/gate/range", float: 0)),
+                       .gateRange(channel: 5, rangeDB: 3))
+        // Other parameters, channels out of range, and meter replies are ignored.
+        XCTAssertNil(X32MeterProtocol.parseParameterReply(parameter("/ch/03/mix/on", int: 1)))
+        XCTAssertNil(X32MeterProtocol.parseParameterReply(parameter("/ch/33/dyn/on", int: 1)))
+        XCTAssertNil(X32MeterProtocol.parseParameterReply(Data(pad("/ch/01/config/name") + pad(",s") + pad("Kick"))))
+        XCTAssertNil(X32MeterProtocol.parseParameterReply(reply(bank: 1, levels: [0.5])))
+    }
+
+    func testReductionFromLinearGain() {
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 1), 0)
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 1.2), 0)
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 0.5), 6.02, accuracy: 0.01)
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 0.001), 60, accuracy: 0.01)
+        XCTAssertEqual(X32MeterProtocol.reductionDB(fromLinearGain: 0), 120)
+    }
+
+    @MainActor
+    func testSourceShowsCompressorAndGateOnlyWhileOn() throws {
+        let source = X32MeterSource(host: "192.0.2.10")
+        var values = [Float](repeating: 0.1, count: 96)
+        values[32 + 1] = 0.5     // channel 2 gate: 6 dB down
+        values[32 + 2] = 0.0005  // channel 3 gate: past its 40 dB range, shut
+        values[64 + 1] = 0.25    // channel 2 compressor: 12 dB of reduction
+        let meters = reply(bank: 1, levels: values)
+
+        // Not shown: levels only.
+        source.ingest(meters)
+        XCTAssertEqual(try XCTUnwrap(source.latestFrame).dynamics, [])
+
+        source.setReadsDynamics(true)
+        source.ingest(meters)
+        // On/off not known yet: nothing shows.
+        XCTAssertEqual(try XCTUnwrap(source.latestFrame).dynamics[1], .none)
+
+        source.ingest(parameter("/ch/02/dyn/on", int: 1))
+        source.ingest(parameter("/ch/02/gate/on", int: 1))
+        source.ingest(parameter("/ch/03/gate/on", int: 1))
+        source.ingest(parameter("/ch/03/gate/range", float: 37.0 / 57.0))  // 40 dB
+        source.ingest(meters)
+        var frame = try XCTUnwrap(source.latestFrame)
+        XCTAssertEqual(try XCTUnwrap(frame.dynamics[1].gainReductionDB), 12.04, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(frame.dynamics[1].gateAttenuationDB), 6.02, accuracy: 0.01)
+        XCTAssertEqual(frame.dynamics[2].gateAttenuationDB, ConsoleChannelDynamics.gateShut)
+        XCTAssertNil(frame.dynamics[2].gainReductionDB)
+
+        source.ingest(parameter("/ch/02/dyn/on", int: 0))
+        source.ingest(meters)
+        frame = try XCTUnwrap(source.latestFrame)
+        XCTAssertNil(frame.dynamics[1].gainReductionDB)
+        XCTAssertNotNil(frame.dynamics[1].gateAttenuationDB)
+
+        // Turning the display off forgets the switch states.
+        source.setReadsDynamics(false)
+        source.ingest(meters)
+        XCTAssertEqual(try XCTUnwrap(source.latestFrame).dynamics, [])
+    }
 }
 
 @MainActor
