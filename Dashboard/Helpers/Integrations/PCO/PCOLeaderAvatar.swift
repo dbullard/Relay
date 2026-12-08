@@ -5,6 +5,31 @@ import AppKit
 import UIKit
 #endif
 
+/// Where Person and Team Assignments modules get people's photos.
+enum PersonPhotoSource: String, Codable, CaseIterable, Identifiable, Equatable {
+    /// The person photo folder chosen in Relay's settings (matched by name).
+    case localFolder
+    /// The person's Planning Center profile photo (or Planning Center's initials image).
+    case planningCenter
+    /// The photo folder first; Planning Center for anyone not in it.
+    case localThenPlanningCenter
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .localFolder: return "Photo folder"
+        case .planningCenter: return "Planning Center"
+        case .localThenPlanningCenter: return "Folder, then Planning Center"
+        }
+    }
+
+    var usesLocalFolder: Bool { self != .planningCenter }
+    var usesPlanningCenter: Bool { self != .localFolder }
+
+    static let settingsFootnote = "Photo folder matches image files to names, using the Person Images Folder in Dashboard Settings > General. Planning Center uses each person's profile photo."
+}
+
 /// Loads Planning Center avatar images (public links on avatars.planningcenteronline.com,
 /// served with a one-year cache lifetime). Decoded images stay in memory; the bytes also
 /// land in the shared URL cache, so a relaunch rarely downloads them again.
@@ -25,6 +50,37 @@ enum PCOAvatarImageLoader {
     nonisolated static func url(from raw: String?) -> URL? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
               let url = URL(string: raw), url.scheme?.lowercased() == "https" else { return nil }
+        return url
+    }
+
+    /// The link asking Planning Center's avatar server for a square image `pixelSize` wide.
+    ///
+    /// Avatar links end in `?g=224x224#` (a resize request); the server honours other sizes,
+    /// so a full-tile Person background can ask for more than the 224 px thumbnail. Links
+    /// from other hosts, or without a `g` size, come back unchanged.
+    nonisolated static func url(from raw: String?, pixelSize: Int) -> URL? {
+        guard let url = url(from: raw) else { return nil }
+        guard url.host?.lowercased() == "avatars.planningcenteronline.com",
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              var items = components.queryItems,
+              let index = items.firstIndex(where: { $0.name == "g" }) else { return url }
+        let size = min(max(pixelSize, 32), 1024)
+        items[index].value = "\(size)x\(size)#"
+        components.queryItems = items
+        // URLComponents leaves "#" alone inside a query value; the server needs it escaped.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "#", with: "%23")
+        return components.url ?? url
+    }
+
+    /// True for Planning Center's generated initials image, used when a person has no photo.
+    nonisolated static func isInitialsImage(_ url: URL) -> Bool {
+        url.path.lowercased().contains("/uploads/initials/")
+    }
+
+    /// A real profile photo link sized to `pixelSize`, or nil when the person has no photo
+    /// (Relay draws its own initials, or keeps its own background, instead).
+    nonisolated static func photoURL(from raw: String?, pixelSize: Int) -> URL? {
+        guard let url = url(from: raw, pixelSize: pixelSize), !isInitialsImage(url) else { return nil }
         return url
     }
 

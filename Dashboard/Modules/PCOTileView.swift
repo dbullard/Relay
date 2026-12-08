@@ -1355,6 +1355,8 @@ struct PCOTeamAssignmentRow: Identifiable, Codable, Equatable {
     /// placement, mic/IEM picks) so we can survive renames or duplicate
     /// names in the same plan.
     let personID: String?
+    /// The person's Planning Center avatar link (an initials image when they have no photo).
+    let photoURL: String?
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -1364,6 +1366,7 @@ struct PCOTeamAssignmentRow: Identifiable, Codable, Equatable {
         case status
         case serviceTimeLabels
         case personID
+        case photoURL
     }
 
     init(
@@ -1373,7 +1376,8 @@ struct PCOTeamAssignmentRow: Identifiable, Codable, Equatable {
         teamName: String?,
         status: AssignmentStatus,
         serviceTimeLabels: [String] = [],
-        personID: String? = nil
+        personID: String? = nil,
+        photoURL: String? = nil
     ) {
         self.id = id
         self.positionName = positionName
@@ -1383,6 +1387,7 @@ struct PCOTeamAssignmentRow: Identifiable, Codable, Equatable {
         self.serviceTimeLabels = serviceTimeLabels
         self.serviceTimeSortKey = PCOTeamAssignmentTimeSortKey(labels: serviceTimeLabels)
         self.personID = personID
+        self.photoURL = photoURL
     }
 
     init(from decoder: Decoder) throws {
@@ -1395,6 +1400,7 @@ struct PCOTeamAssignmentRow: Identifiable, Codable, Equatable {
         serviceTimeLabels = try container.decodeIfPresent([String].self, forKey: .serviceTimeLabels) ?? []
         serviceTimeSortKey = PCOTeamAssignmentTimeSortKey(labels: serviceTimeLabels)
         personID = try container.decodeIfPresent(String.self, forKey: .personID)
+        photoURL = try container.decodeIfPresent(String.self, forKey: .photoURL)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1406,6 +1412,24 @@ struct PCOTeamAssignmentRow: Identifiable, Codable, Equatable {
         try container.encode(status, forKey: .status)
         try container.encode(serviceTimeLabels, forKey: .serviceTimeLabels)
         try container.encodeIfPresent(personID, forKey: .personID)
+        try container.encodeIfPresent(photoURL, forKey: .photoURL)
+    }
+
+    /// The photo link for `name` among `rows` (names compared case-insensitively), preferring
+    /// the row for `positionName`.
+    static func photoURL(in rows: [PCOTeamAssignmentRow], forPersonNamed name: String, positionName: String?) -> String? {
+        let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else { return nil }
+        let matches = rows.filter {
+            $0.photoURL != nil
+                && $0.personName.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(target) == .orderedSame
+        }
+        let position = (positionName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !position.isEmpty,
+           let exact = matches.first(where: { $0.positionName.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(position) == .orderedSame }) {
+            return exact.photoURL
+        }
+        return matches.first?.photoURL
     }
 }
 
@@ -3812,6 +3836,7 @@ struct PCOTileView: View {
         }()
 
         var grouped: [AssignmentAggregateKey: [String]] = [:]
+        var photoURLs: [AssignmentAggregateKey: String] = [:]
         var orderedKeys: [AssignmentAggregateKey] = []
 
         for member in members {
@@ -3835,6 +3860,11 @@ struct PCOTileView: View {
                 grouped[key] = []
                 orderedKeys.append(key)
             }
+            if photoURLs[key] == nil,
+               let photo = member.photoThumbnailURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !photo.isEmpty {
+                photoURLs[key] = photo
+            }
 
             let memberPlanTimeIDs = member.planTimeIDs + (member.planTimeID.map { [$0] } ?? [])
             if !memberPlanTimeIDs.isEmpty {
@@ -3857,7 +3887,8 @@ struct PCOTileView: View {
                 personName: key.personName,
                 teamName: key.teamName.isEmpty ? nil : key.teamName,
                 status: key.status,
-                serviceTimeLabels: grouped[key] ?? []
+                serviceTimeLabels: grouped[key] ?? [],
+                photoURL: photoURLs[key]
             )
         }
     }
@@ -4182,6 +4213,7 @@ struct PCOTileView: View {
                 useTwoColumns: useTwoColumns,
                 resolvedAssignments: PCOTileView.resolvedAssignments(roleRule: roleRule, metadata: metadata),
                 showsAvatar: teamExtras?.showPersonAvatars ?? false,
+                photoSource: teamExtras?.personPhotoSource ?? .localFolder,
                 showsStatus: showsStatus,
                 usesSimplifiedStatusStyling: usesSimplifiedStatusStyling,
                 baseFontSize: baseFontSize,
@@ -4199,6 +4231,7 @@ struct PCOTileView: View {
         let useTwoColumns: Bool
         let resolvedAssignments: [PCOEquipmentAssignment]
         let showsAvatar: Bool
+        let photoSource: PersonPhotoSource
         let showsStatus: Bool
         let usesSimplifiedStatusStyling: Bool
         let baseFontSize: CGFloat
@@ -4225,7 +4258,8 @@ struct PCOTileView: View {
                     PCOPersonAvatarView(
                         row: row,
                         diameter: avatarDiameter,
-                        fallbackTint: row.status.color.opacity(0.35)
+                        fallbackTint: row.status.color.opacity(0.35),
+                        photoSource: photoSource
                     )
                 }
 

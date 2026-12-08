@@ -816,6 +816,12 @@ extension DashboardTab {
     /// Returns a copy of the person model with its name overridden by the
     /// current PCO assignment, if this tile is configured to follow a PCO team
     /// position and we have data for that position.
+    /// The Planning Center photo link for a scheduled person, from the cached team assignments.
+    /// Prefers the row for `positionName` when the person holds several positions.
+    func pcoPhotoURL(forPersonNamed name: String, positionName: String?) -> String? {
+        PCOTeamAssignmentRow.photoURL(in: pcoCachedTeamAssignments, forPersonNamed: name, positionName: positionName)
+    }
+
     func resolvedPersonModel(_ model: PersonTileModel) -> PersonTileModel {
         // Only resolve in PCO-driven mode
         guard model.source == .pcoTeam,
