@@ -406,6 +406,8 @@ static let deviceKind = "deviceKind"
 static let proto = "proto"
 static let pairing = "pairing"
 static let enabled = "enabled"
+/// "1" while this device shares timecode over the Relay link.
+static let timecode = "tc"
 }
 
 // MARK: - Service
@@ -425,11 +427,15 @@ private var activeBrowserViewShareId: String? = nil
 private var browserViewerNotification: ActiveBrowserViewerNotification? = nil
 
 // Optional: show discovered devices for diagnostics
-@Published public private(set) var peers: [Peer] = []
+@Published public private(set) var peers: [Peer] = [] {
+    didSet { if peers != oldValue { publishTimecodeSources() } }
+}
 @Published public private(set) var disabledPeerEndpointKeys: Set<String> = []
 @Published public private(set) var authFailedPeerEndpointKeys: Set<String> = []
 @Published public private(set) var pendingPairingRequests: [PendingPairingRequest] = []
-@Published public private(set) var pairedDevices: [String: PairedDevice] = DevicePairingStore.load()
+@Published public private(set) var pairedDevices: [String: PairedDevice] = DevicePairingStore.load() {
+    didSet { if pairedDevices != oldValue { publishTimecodeSources() } }
+}
 private var linkedVariableLocalTabIDs: Set<UUID> = []
 private var linkedVariableLocalPeople: [LinkedDeviceVariable] = []
 
@@ -1137,6 +1143,8 @@ public struct Peer: Identifiable, Hashable {
     public let host: NWEndpoint.Host
     public let port: NWEndpoint.Port
     public let lastSeen: Date
+    /// Advertises timecode sharing (TXT `tc=1`).
+    public var sharesTimecode: Bool = false
 
     /// True when a persisted peer reference (e.g. a Notify node's target) points at this peer.
     /// Accepts the display name too: builds that browsed without TXT records stored the
@@ -1395,6 +1403,12 @@ public func start() {
     // Idempotent start: don't tear down and clear peers/tabs every time.
     if isStarted { return }
     isStarted = true
+    LinkTimecodeHub.shared.link = self
+    publishTimecodeSources()
+    #if os(macOS)
+    // A saved MTC out setting starts sending once the link can reach its source.
+    _ = MTCOutputService.shared
+    #endif
     // Load cached settings once at startup (prevents CFPreferences churn).
     refreshSettingsCache(force: true)
 
@@ -2374,6 +2388,7 @@ private func makeTXTRecord() -> NWTXTRecord {
     record[LANKeys.proto] = config.protocolVersion
     record[LANKeys.pairing] = "1"
     record[LANKeys.enabled] = fullRelaySharingEnabled ? "1" : "0"
+    record[LANKeys.timecode] = (fullRelaySharingEnabled && LinkTimecodeHub.shared.isSharing) ? "1" : "0"
 
     return record
 }
@@ -2518,6 +2533,17 @@ func route(request: String) -> Data {
         }
         let legacyCode = headers["x-relay-pairing"] ?? headers["x-prodlink-pairing"]
         return bearer == configuredCode || legacyCode == configuredCode
+    }
+
+    // Timecode sharing: a paired device with a pairing secret asks for a subscription; the
+    // reply carries the UDP port and a nonce both sides turn into the packet-signing key.
+    if method == "POST", path == "/timecode/subscribe" {
+        guard fullRelaySharingEnabled, isAuthorized(),
+              let requesterID = headers["x-relay-device-id"],
+              let secret = pairingSecretStore.secret(for: requesterID) else { return http401() }
+        guard let response = LinkTimecodeHub.shared.makeSubscription(for: requesterID, pairingSecret: secret),
+              let data = try? JSONEncoder().encode(response) else { return http404() }
+        return http200(json: data)
     }
 
     if method == "GET", path == "/linkedVariables/v1" {
@@ -3520,6 +3546,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
         var txtEnabled: Bool? = nil
         var txtDeviceKind: LANDeviceKind? = nil
         var txtPairingRequired: Bool? = nil
+        var txtSharesTimecode = false
 
         switch r.metadata {
         case .bonjour(let bonjour):
@@ -3535,6 +3562,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
             if let raw = bonjour[LANKeys.deviceKind] {
                 txtDeviceKind = LANDeviceKind(rawValue: raw)
             }
+            txtSharesTimecode = bonjour[LANKeys.timecode] == "1"
         default:
             break
         }
@@ -3578,7 +3606,8 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
                             requiresPairing: peerRequiresPairing,
                             host: host,
                             port: port,
-                            lastSeen: Date()
+                            lastSeen: Date(),
+                            sharesTimecode: txtSharesTimecode
                         )
                         self.mergePeer(peer)
                     }
@@ -4293,5 +4322,50 @@ private extension URLRequest {
         req.httpBody = body
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         return req
+    }
+}
+
+// MARK: - Timecode over the Relay link
+
+extension LANSharedTabsService: LinkTimecodeLink {
+    /// Paired, enabled devices advertising timecode, for the Timecode tile's source picker.
+    func publishTimecodeSources() {
+        guard LinkTimecodeHub.shared.link === self else { return }
+        var seen: Set<String> = []
+        let sources = peers
+            .filter { $0.sharesTimecode && pairedDevices[$0.deviceId]?.isEnabled == true }
+            .compactMap { peer -> LinkTimecodeSourceInfo? in
+                guard seen.insert(peer.deviceId).inserted else { return nil }
+                let name = peer.deviceName ?? pairedDevices[peer.deviceId]?.deviceName ?? "Relay device"
+                return LinkTimecodeSourceInfo(deviceID: peer.deviceId, name: name)
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        LinkTimecodeHub.shared.updateAvailableSources(sources)
+    }
+
+    func subscribeToTimecode(deviceID: String) async -> LinkTimecodeSubscription? {
+        guard let peer = peers.first(where: { $0.deviceId == deviceID && $0.sharesTimecode
+                                              && !disabledPeerEndpointKeys.contains($0.endpointKey) }),
+              pairedDevices[deviceID]?.isEnabled == true,
+              let secret = pairingSecretStore.secret(for: deviceID),
+              let url = makePeerURL(host: peer.host, port: peer.port, path: "/timecode/subscribe") else { return nil }
+        var request = makePeerRequest(url: url, method: "POST", body: Data(), contentType: "application/json")
+        request.timeoutInterval = 5
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let reply = try? JSONDecoder().decode(LinkTimecodeSubscribeResponse.self, from: data),
+              let sessionID = UInt64(reply.sessionID),
+              let nonce = Data(base64Encoded: reply.nonce),
+              let port = NWEndpoint.Port(rawValue: reply.port) else { return nil }
+        return LinkTimecodeSubscription(
+            host: peer.host,
+            port: port,
+            sessionID: sessionID,
+            key: LinkTimecodeCodec.sessionKey(pairingSecret: secret, nonce: nonce)
+        )
+    }
+
+    func timecodeSharingChanged() {
+        updateServerState()
     }
 }

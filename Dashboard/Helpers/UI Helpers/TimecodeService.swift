@@ -16,8 +16,8 @@ struct TimecodeMIDISource: Identifiable, Hashable {
     let name: String
 }
 
-/// What a Timecode tile reads: one MTC stream, either from a chosen source or from every
-/// source at once (Automatic).
+/// What a Timecode tile reads: one timecode stream (a MIDI source, Automatic, an LTC input
+/// or another Relay device), fed by a `TimecodeChannelDriver`.
 final class TimecodeChannel: ObservableObject {
     @Published private(set) var timecodeString: String = "--:--:--:--"
     @Published private(set) var isLocked: Bool = false
@@ -26,57 +26,142 @@ final class TimecodeChannel: ObservableObject {
     /// it when `isLocked` drops, to say how old the frozen value is.
     private(set) var lastFrameAt: Date?
 
-    /// Lock drops this long after the last quarter frame.
-    static let lockTimeout: TimeInterval = 0.5
+    /// A second line under the digits while locked ("Freewheel", "Stopped").
+    @Published private(set) var statusNote: String?
+    /// Why the digits are dimmed when lock drops.
+    @Published private(set) var unlockedReason: String = "No timecode lock"
 
-    private var lockTimer: Timer?
+    /// Tiles showing this channel right now. Its `TimecodeChannelDriver` only redraws while > 0.
+    private(set) var visibleCount = 0
+    var onVisibilityChange: (() -> Void)?
 
-    func apply(_ update: MIDITimecodeUpdate, at date: Date = Date()) {
-        lastFrameAt = date
-        if timecodeString != update.formatted { timecodeString = update.formatted }
-        if !isLocked { isLocked = true }
-        if let label = update.frameRateLabel, frameRateLabel != label {
-            frameRateLabel = label
-        }
-        lockTimer?.invalidate()
-        lockTimer = Timer.scheduledTimer(withTimeInterval: Self.lockTimeout, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.isLocked = false }
-        }
+    func displayAppeared() {
+        visibleCount += 1
+        if visibleCount == 1 { onVisibilityChange?() }
+    }
+
+    func displayDisappeared() {
+        visibleCount = max(0, visibleCount - 1)
+        if visibleCount == 0 { onVisibilityChange?() }
+    }
+
+    /// Sets everything at once; `TimecodeChannelDriver` decides when lock is lost.
+    func applyLink(text: String, isLocked locked: Bool, rateLabel: String?, note: String?,
+                   unlockedReason reason: String?, lastFrameAt frameAt: Date?) {
+        if timecodeString != text { timecodeString = text }
+        if isLocked != locked { isLocked = locked }
+        if let rateLabel, frameRateLabel != rateLabel { frameRateLabel = rateLabel }
+        if statusNote != note { statusNote = note }
+        if let reason, unlockedReason != reason { unlockedReason = reason }
+        if let frameAt { lastFrameAt = frameAt }
     }
 }
 
-/// Sends incoming MIDI bytes to one MTC parser per source plus one shared parser for
-/// Automatic. Runs on CoreMIDI's thread, so its state sits behind a lock.
+/// One MTC anchor tracker per MIDI source plus one for Automatic (every source merged).
+/// Tiles, Share timecode and MTC out all read these. Runs on CoreMIDI's thread, so its state
+/// sits behind a lock.
 nonisolated final class TimecodeSourceRouter: @unchecked Sendable {
-    /// `sourceID` nil is the Automatic stream.
-    typealias UpdateHandler = (_ sourceID: Int32?, _ update: MIDITimecodeUpdate) -> Void
+    /// `sourceID` nil is the Automatic stream. Runs on CoreMIDI's thread when a stream starts,
+    /// jumps or changes rate.
+    typealias EventHandler = @Sendable (_ sourceID: Int32?) -> Void
 
     private let lock = NSLock()
-    private let automaticParser = MIDITimecodeParser()
-    private var sourceParsers: [Int32: MIDITimecodeParser] = [:]
-    private let onUpdate: UpdateHandler
+    private let automatic = MTCAnchorTracker()
+    private var trackers: [Int32: MTCAnchorTracker] = [:]
+    private let onEvent: EventHandler?
 
-    init(onUpdate: @escaping UpdateHandler) {
-        self.onUpdate = onUpdate
-        automaticParser.onUpdate = { update in onUpdate(nil, update) }
+    private var shareSelection: TimecodeShareSelection = .off
+    private var onShareEvent: (@Sendable () -> Void)?
+
+    init(onEvent: EventHandler? = nil) {
+        self.onEvent = onEvent
+    }
+
+    /// Chooses which stream feeds the shared anchor; `onEvent` runs when that stream starts,
+    /// jumps, changes rate or stops.
+    func setShare(_ selection: TimecodeShareSelection, onEvent: (@Sendable () -> Void)?) {
+        lock.lock()
+        shareSelection = selection
+        onShareEvent = onEvent
+        lock.unlock()
+    }
+
+    /// The shared stream's anchor, after checking whether it stopped by `nowNs`.
+    func shareAnchor(nowNs: UInt64) -> (anchor: TimecodeAnchor?, changed: Bool) {
+        lock.lock()
+        let key: Int32??
+        switch shareSelection {
+        case .automaticMIDI: key = .some(nil)
+        case .midi(let id): key = .some(id)
+        case .off, .ltc: key = nil
+        }
+        lock.unlock()
+        guard let key else { return (nil, false) }
+        return anchor(forSourceID: key, nowNs: nowNs)
+    }
+
+    /// One stream's anchor (nil = Automatic), after checking whether it stopped by `nowNs`.
+    /// A stop found here also reaches sharing, whoever asked first.
+    func anchor(forSourceID sourceID: Int32?, nowNs: UInt64) -> (anchor: TimecodeAnchor?, changed: Bool) {
+        lock.lock()
+        let tracker = sourceID.map { trackers[$0] } ?? automatic
+        let changed = tracker?.tick(nowNs: nowNs) ?? false
+        let anchor = tracker?.anchor
+        let shareEvent = changed && isShared(sourceID) ? onShareEvent : nil
+        lock.unlock()
+        shareEvent?()
+        return (anchor, changed)
+    }
+
+    /// What a tile shows for one stream (nil = Automatic).
+    func reading(forSourceID sourceID: Int32?, nowNs: UInt64) -> LinkTimecodeFollowerClock.Reading {
+        guard let anchor = anchor(forSourceID: sourceID, nowNs: nowNs).anchor else {
+            return LinkTimecodeFollowerClock.Reading(frame: nil, rate: nil, status: .noSignal)
+        }
+        switch anchor.state {
+        case .running:
+            let position = anchor.frames(atHostTimeNs: nowNs)
+            return LinkTimecodeFollowerClock.Reading(frame: Int(position.rounded(.down)), rate: anchor.rate,
+                                                     status: .locked, position: position)
+        case .stopped:
+            return LinkTimecodeFollowerClock.Reading(frame: Int(anchor.frameCount.rounded(.down)), rate: anchor.rate,
+                                                     status: .stopped, position: anchor.frameCount)
+        case .noSignal:
+            return LinkTimecodeFollowerClock.Reading(frame: nil, rate: nil, status: .noSignal)
+        }
     }
 
     /// Feeds one packet's bytes. A nil `sourceID` (CoreMIDI gave none) reaches only Automatic.
-    func handle(bytes: [UInt8], sourceID: Int32?) {
+    /// `hostTimeNs` is the packet's CoreMIDI timestamp on `TimecodeHostClock`.
+    func handle(bytes: [UInt8], sourceID: Int32?, hostTimeNs: UInt64 = TimecodeHostClock.nowNs()) {
         lock.lock()
-        defer { lock.unlock() }
-        automaticParser.handle(bytes: bytes)
-        guard let sourceID else { return }
-        let parser: MIDITimecodeParser
-        if let existing = sourceParsers[sourceID] {
-            parser = existing
-        } else {
-            parser = MIDITimecodeParser()
-            let onUpdate = self.onUpdate
-            parser.onUpdate = { update in onUpdate(sourceID, update) }
-            sourceParsers[sourceID] = parser
+        let automaticUrgent = automatic.ingest(bytes: bytes, hostTimeNs: hostTimeNs)
+        var sourceUrgent = false
+        if let sourceID {
+            let tracker: MTCAnchorTracker
+            if let existing = trackers[sourceID] {
+                tracker = existing
+            } else {
+                tracker = MTCAnchorTracker()
+                trackers[sourceID] = tracker
+            }
+            sourceUrgent = tracker.ingest(bytes: bytes, hostTimeNs: hostTimeNs)
         }
-        parser.handle(bytes: bytes)
+        let shareEvent = (automaticUrgent && isShared(nil)) || (sourceUrgent && isShared(sourceID)) ? onShareEvent : nil
+        lock.unlock()
+
+        shareEvent?()
+        if automaticUrgent { onEvent?(nil) }
+        if sourceUrgent, let sourceID { onEvent?(sourceID) }
+    }
+
+    /// Call with `lock` held.
+    private func isShared(_ sourceID: Int32?) -> Bool {
+        switch shareSelection {
+        case .automaticMIDI: return sourceID == nil
+        case .midi(let id): return sourceID == id
+        case .off, .ltc: return false
+        }
     }
 }
 
@@ -89,8 +174,8 @@ final class TimecodeService: ObservableObject {
     /// Sources currently on the system, sorted by name, for the module's settings.
     @Published private(set) var sources: [TimecodeMIDISource] = []
 
-    private let automaticChannel = TimecodeChannel()
-    private var sourceChannels: [Int32: TimecodeChannel] = [:]
+    /// One driver per stream a tile asked for; key nil is Automatic.
+    private var drivers: [Int32?: TimecodeChannelDriver] = [:]
 
     // CoreMIDI state, touched only on `midiQueue`: client/port calls can block for a long
     // time when a third-party driver misbehaves, so they stay off the main thread.
@@ -104,17 +189,15 @@ final class TimecodeService: ObservableObject {
 
     /// `startsMIDI` false is for tests, which feed bytes with `ingest(bytes:sourceID:)`.
     init(startsMIDI: Bool = true) {
-        var deliver: ((Int32?, MIDITimecodeUpdate) -> Void)?
-        router = TimecodeSourceRouter { sourceID, update in
-            deliver?(sourceID, update)
-        }
-        deliver = { [weak self] sourceID, update in
+        let owner = TimecodeServiceRef()
+        router = TimecodeSourceRouter { sourceID in
+            // A stream started, jumped or changed rate: redraw its tiles now rather than at
+            // the next idle tick.
             DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self?.deliver(update, from: sourceID)
-                }
+                MainActor.assumeIsolated { owner.service?.streamChanged(sourceID) }
             }
         }
+        owner.service = self
         if startsMIDI {
             let refCon = Unmanaged.passUnretained(self).toOpaque()
             midiQueue.async { [weak self] in
@@ -126,13 +209,20 @@ final class TimecodeService: ObservableObject {
     /// The stream for a module's stored source: -1 (or any value CoreMIDI can't use) is
     /// Automatic, which merges every source.
     func channel(forStoredSourceID storedID: Int) -> TimecodeChannel {
-        guard storedID != -1, let sourceID = Int32(exactly: storedID) else {
-            return automaticChannel
+        let key: Int32? = storedID == -1 ? nil : Int32(exactly: storedID)
+        if let existing = drivers[key] { return existing.channel }
+        let router = self.router
+        let driver = TimecodeChannelDriver(kind: .midi, sourceName: sourceName(for: key)) {
+            router.reading(forSourceID: key, nowNs: TimecodeHostClock.nowNs())
         }
-        if let existing = sourceChannels[sourceID] { return existing }
-        let channel = TimecodeChannel()
-        sourceChannels[sourceID] = channel
-        return channel
+        drivers[key] = driver
+        driver.refresh()
+        return driver.channel
+    }
+
+    private func sourceName(for key: Int32?) -> String {
+        guard let key else { return "any MIDI input" }
+        return sources.first { $0.id == key }?.name ?? "the saved MIDI input"
     }
 
     /// Re-reads the source list and connects any new source (the settings Refresh button).
@@ -143,19 +233,18 @@ final class TimecodeService: ObservableObject {
     }
 
     /// Test hook: feed bytes as if they came from `sourceID`.
-    func ingest(bytes: [UInt8], sourceID: Int32?) {
-        router.handle(bytes: bytes, sourceID: sourceID)
+    func ingest(bytes: [UInt8], sourceID: Int32?, hostTimeNs: UInt64 = TimecodeHostClock.nowNs()) {
+        router.handle(bytes: bytes, sourceID: sourceID, hostTimeNs: hostTimeNs)
     }
 
     // MARK: - Delivery (main)
 
-    private func deliver(_ update: MIDITimecodeUpdate, from sourceID: Int32?) {
-        if let sourceID {
-            // Only sources a tile asked for get a channel; others still reach Automatic.
-            sourceChannels[sourceID]?.apply(update)
-        } else {
-            automaticChannel.apply(update)
-        }
+    fileprivate func streamChanged(_ sourceID: Int32?) {
+        drivers[sourceID]?.refresh()
+    }
+
+    private func renameDrivers() {
+        for (key, driver) in drivers { driver.sourceName = sourceName(for: key) }
     }
 
     // MARK: - CoreMIDI (midiQueue)
@@ -178,6 +267,11 @@ final class TimecodeService: ObservableObject {
         for index in 0..<MIDIGetNumberOfSources() {
             let endpoint = MIDIGetSource(index)
             guard endpoint != 0 else { continue }
+            // Relay's own MTC out port: reading it back could loop timecode between devices.
+            var isOwnOutput: Int32 = 0
+            if MIDIObjectGetIntegerProperty(endpoint, relayTimecodeOutputProperty, &isOwnOutput) == noErr, isOwnOutput != 0 {
+                continue
+            }
             var uniqueID: Int32 = 0
             MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID)
             var nameRef: Unmanaged<CFString>?
@@ -200,9 +294,16 @@ final class TimecodeService: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.sources != sorted else { return }
                 self.sources = sorted
+                self.renameDrivers()
             }
         }
     }
+}
+
+/// Lets the router's CoreMIDI-thread callback reach the service on the main actor without
+/// keeping it alive.
+nonisolated private final class TimecodeServiceRef: @unchecked Sendable {
+    weak var service: TimecodeService?
 }
 
 // MARK: - CoreMIDI read callback
@@ -218,6 +319,7 @@ private nonisolated func timecodeMIDIReadProc(
     MIDIPacketListParser.forEachPacket(in: pktList) { packet in
         let bytes = MIDIPacketListParser.extractBytes(packet: packet.pointee)
         guard !bytes.isEmpty else { return }
-        service.router.handle(bytes: bytes, sourceID: sourceID)
+        let hostTimeNs = TimecodeHostClock.nanoseconds(fromMachTicks: packet.pointee.timeStamp)
+        service.router.handle(bytes: bytes, sourceID: sourceID, hostTimeNs: hostTimeNs)
     }
 }
