@@ -962,6 +962,8 @@ final class LiveTranscriptionController: ObservableObject {
     private var isLiveMode = false
     /// False while the iPad app is in the background: nothing is transcribed then, Live mode or not.
     private var isSceneActive = true
+    /// True once the tile is deleted or its dashboard closed; nothing starts it again.
+    private var isShutDown = false
     private var isLinked = false
     private var isRunning = false
     private var isStarting = false
@@ -1026,6 +1028,21 @@ final class LiveTranscriptionController: ObservableObject {
         )
         sharedControllers[tileId] = controller
         return controller
+    }
+
+    /// Stops a tile's transcription for good and forgets its controller: the tile was deleted
+    /// or its dashboard closed. If the tile comes back (undo), its view makes a new controller.
+    static func evict(tileId: UUID) {
+        guard let controller = sharedControllers.removeValue(forKey: tileId) else { return }
+        controller.shutDown()
+    }
+
+    private func shutDown() {
+        isShutDown = true
+        retryWorkItem?.cancel()
+        retryWorkItem = nil
+        startGeneration += 1
+        stopAll(shouldClearOutputs: false)
     }
 
     init(
@@ -1173,7 +1190,7 @@ final class LiveTranscriptionController: ObservableObject {
     }
 
     private var shouldRunNow: Bool {
-        isSceneActive && settings.shouldListen(isLiveMode: isLiveMode)
+        !isShutDown && isSceneActive && settings.shouldListen(isLiveMode: isLiveMode)
     }
 
     func setLinkState(_ isLinked: Bool) {

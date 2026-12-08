@@ -2615,6 +2615,37 @@ extension DashboardGraph {
     var hasAutomationContent: Bool {
         !links.isEmpty || !moduleGroupNodeInstances.isEmpty
     }
+
+    /// Makes the graph's Button trigger nodes match `buttonModuleIds`: adds a node (and a
+    /// layout) for each Button without one and removes nodes whose Button is gone.
+    /// Returns true if anything changed.
+    @discardableResult
+    mutating func reconcileButtonTriggerNodes(buttonModuleIds: Set<UUID>) -> Bool {
+        let beforeCount = moduleGroupNodeInstances.count
+        moduleGroupNodeInstances.removeAll { node in
+            node.groupKey == DashboardGraph.buttonTriggerGroupKey && !buttonModuleIds.contains(node.id)
+        }
+        var changed = moduleGroupNodeInstances.count != beforeCount
+
+        let existingButtonNodeIds = Set(
+            moduleGroupNodeInstances
+                .filter { $0.groupKey == DashboardGraph.buttonTriggerGroupKey }
+                .map(\.id)
+        )
+        for moduleId in buttonModuleIds.sorted(by: { $0.uuidString < $1.uuidString })
+        where !existingButtonNodeIds.contains(moduleId) {
+            moduleGroupNodeInstances.append(
+                DashboardGraph.ModuleGroupNodeInstance(id: moduleId, groupKey: DashboardGraph.buttonTriggerGroupKey)
+            )
+            if tileLayouts[moduleId] == nil {
+                let seed = abs(moduleId.hashValue)
+                let dy = CGFloat(seed % 520) - 260
+                tileLayouts[moduleId] = TileGraphLayout(position: CGPoint(x: -200, y: 200 + dy))
+            }
+            changed = true
+        }
+        return changed
+    }
 }
 
 extension DashboardTab {
@@ -2655,59 +2686,25 @@ extension DashboardTab {
         return didChange
     }
 
-    /// Auto-mirrors canvas Button modules into the per-tab graph as trigger nodes.
-    /// Each Button module's wrapper id becomes a `ModuleGroupNodeInstance` with the same
-    /// id and groupKey == "moduleGroup.button". Orphans (nodes whose source module no
-    /// longer exists, or whose module kind changed away from `.button`) are removed.
+    /// Auto-mirrors canvas Button modules into the tab's own graph as trigger nodes. Each
+    /// Button module's wrapper id becomes a `ModuleGroupNodeInstance` with the same id and
+    /// groupKey == "moduleGroup.button"; orphans are removed. A tab that shares the dashboard's
+    /// automation gets no graph of its own: its Buttons go into the shared graph
+    /// (`GraphBoardTabs.reconciledButtonTriggers`).
     @discardableResult
     mutating func reconcileButtonTriggerNodes() -> Bool {
         let normalizedDuplicateIDs = ensureUniqueButtonModuleIDs()
+        guard automationMode == .perTab else { return normalizedDuplicateIDs }
         let buttonModuleIds = currentButtonModuleIds()
 
-        if buttonModuleIds.isEmpty {
-            guard var g = graph else { return false }
-            let beforeCount = g.moduleGroupNodeInstances.count
-            g.moduleGroupNodeInstances.removeAll { $0.groupKey == DashboardGraph.buttonTriggerGroupKey }
-            let changed = g.moduleGroupNodeInstances.count != beforeCount
-            if changed { graph = g }
-            return normalizedDuplicateIDs || changed
-        }
-
-        if graph == nil { graph = DashboardGraph() }
-        guard var g = graph else { return false }
-
-        var changed = false
-
-        let beforeCount = g.moduleGroupNodeInstances.count
-        g.moduleGroupNodeInstances.removeAll { node in
-            node.groupKey == DashboardGraph.buttonTriggerGroupKey && !buttonModuleIds.contains(node.id)
-        }
-        if g.moduleGroupNodeInstances.count != beforeCount { changed = true }
-
-        let existingButtonNodeIds = Set(
-            g.moduleGroupNodeInstances
-                .filter { $0.groupKey == DashboardGraph.buttonTriggerGroupKey }
-                .map(\.id)
-        )
-
-        for moduleId in buttonModuleIds where !existingButtonNodeIds.contains(moduleId) {
-            g.moduleGroupNodeInstances.append(
-                DashboardGraph.ModuleGroupNodeInstance(id: moduleId, groupKey: DashboardGraph.buttonTriggerGroupKey)
-            )
-            if g.tileLayouts[moduleId] == nil {
-                let seed = abs(moduleId.hashValue)
-                let dy = CGFloat(seed % 520) - 260
-                let position = CGPoint(x: -200, y: 200 + dy)
-                g.tileLayouts[moduleId] = TileGraphLayout(position: position)
-            }
-            changed = true
-        }
-
+        if buttonModuleIds.isEmpty && graph == nil { return normalizedDuplicateIDs }
+        var g = graph ?? DashboardGraph()
+        let changed = g.reconcileButtonTriggerNodes(buttonModuleIds: buttonModuleIds)
         if changed { graph = g }
         return normalizedDuplicateIDs || changed
     }
 
-    private func currentButtonModuleIds() -> Set<UUID> {
+    func currentButtonModuleIds() -> Set<UUID> {
         var ids: Set<UUID> = []
         for tile in tiles {
             guard let modules = tile.modules else { continue }

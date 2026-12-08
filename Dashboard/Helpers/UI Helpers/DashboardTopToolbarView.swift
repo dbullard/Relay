@@ -33,8 +33,6 @@ struct DashboardTopToolbarView: View {
     let lanSharingEnabled: Bool
     let isGraphMode: Bool
 
-    @Binding var automationScopePrimerShown: Bool
-    let onSetAutomationMode: (DashboardTab.AutomationMode) -> Void
 
     // Tile/Inspector state
     @Binding var isTileOverviewVisible: Bool
@@ -1982,8 +1980,9 @@ struct DashboardTopToolbarView: View {
 
     // MARK: - Automation tab pill
 
-    /// In Automation the tab strip collapses to one pill naming the tab and its automation
-    /// scope ("Sunday AM · All tabs ⌄"). It opens a popover to change the scope or switch tabs.
+    /// In Automation the tab strip collapses to one pill naming the tab ("Sunday AM ⌄"). It
+    /// opens a popover to switch tabs. The automation board is shared by every tab; a tab
+    /// synced from another computer, which keeps that computer's automation, says so.
     @ViewBuilder
     private func automationTabScopePill(
         barFont: Font,
@@ -1995,7 +1994,7 @@ struct DashboardTopToolbarView: View {
     ) -> some View {
         if tabs.indices.contains(selectedTabIndex) {
             let tab = tabs[selectedTabIndex]
-            let isShared = tab.automationMode == .universal
+            let hasOwnAutomation = tab.automationMode == .perTab
             Button {
                 showAutomationScopePopover.toggle()
             } label: {
@@ -2007,14 +2006,16 @@ struct DashboardTopToolbarView: View {
                         // When the pill may shrink, the tab name gives way first;
                         // the scope label and chevron keep their size.
                         .layoutPriority(truncatesTabName ? -1 : 0)
-                    Text("·")
-                        .font(barFont)
-                        .foregroundStyle(.secondary)
-                    Label(isShared ? "All tabs" : "This tab", systemImage: isShared ? "link" : "lock")
-                        .labelStyle(.titleAndIcon)
-                        .font(barFont)
-                        .foregroundStyle(isShared ? Color.accentColor : Color.orange)
-                        .lineLimit(1)
+                    if hasOwnAutomation {
+                        Text("·")
+                            .font(barFont)
+                            .foregroundStyle(.secondary)
+                        Label("Synced", systemImage: "lock")
+                            .labelStyle(.titleAndIcon)
+                            .font(barFont)
+                            .foregroundStyle(Color.orange)
+                            .lineLimit(1)
+                    }
                     Image(systemName: "chevron.down")
                         .imageScale(.small)
                         .foregroundStyle(.secondary)
@@ -2032,13 +2033,13 @@ struct DashboardTopToolbarView: View {
                 .fixedSize(horizontal: !truncatesTabName, vertical: true)
             }
             .buttonStyle(ToolbarIconButtonStyle())
-            .accessibilityLabel("\(tab.name), automation \(isShared ? "shared by all tabs" : "private to this tab")")
-            .accessibilityHint("Changes the automation scope or switches tab.")
-            .help("Change automation scope or switch tab")
+            .accessibilityLabel(hasOwnAutomation ? "\(tab.name), automation synced from another computer" : tab.name)
+            .accessibilityHint("Switches tab.")
+            .help("Switch tab")
             .popover(isPresented: $showAutomationScopePopover, arrowEdge: .bottom) {
                 AutomationScopePopover(
                     currentTabName: tab.name,
-                    currentMode: tab.automationMode,
+                    currentTabHasOwnAutomation: hasOwnAutomation,
                     // Mirrored LAN tabs have no Automation view of their own.
                     rows: tabs.filter { $0.lanMirrorShareId == nil }.map { row in
                         AutomationScopePopover.TabRow(
@@ -2048,23 +2049,8 @@ struct DashboardTopToolbarView: View {
                             isCurrent: row.id == tab.id
                         )
                     },
-                    showPrimer: !automationScopePrimerShown,
-                    onSetMode: { mode in
-                        guard mode != tab.automationMode else { return }
-                        if mode == .universal {
-                            // Switching to shared may ask to promote or adopt a graph:
-                            // let the popover go first so the confirmation isn't behind it.
-                            showAutomationScopePopover = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                                onSetAutomationMode(mode)
-                            }
-                        } else {
-                            onSetAutomationMode(mode)
-                        }
-                    },
                     onSelectTab: { selectTabFromAutomationPopover($0) }
                 )
-                .onAppear { automationScopePrimerShown = true }
             }
         }
     }

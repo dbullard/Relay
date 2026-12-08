@@ -28,47 +28,6 @@ final class AutomationScopeResolverTests: XCTestCase {
         XCTAssertEqual(AutomationScopeResolver.effectiveGraph(tab: tab, universalGraph: uni)?.id, tg.id)
     }
 
-    func testSwitchToSharedEmptyTabSwitchesImmediately() {
-        var tab = DashboardTab(name: "T", tiles: [])
-        tab.automationMode = .perTab
-        tab.graph = graph(withContent: false)
-        XCTAssertEqual(
-            AutomationScopeResolver.switchToShared(tab: tab, universalGraph: nil),
-            .switchImmediately
-        )
-    }
-
-    func testSwitchToSharedTabWithContentNoExistingSharedConfirms() {
-        var tab = DashboardTab(name: "T", tiles: [])
-        tab.automationMode = .perTab
-        tab.graph = graph(withContent: true)
-        XCTAssertEqual(
-            AutomationScopeResolver.switchToShared(tab: tab, universalGraph: nil),
-            .confirmPromoteOrAdopt(hasExistingShared: false)
-        )
-    }
-
-    func testSwitchToSharedTabWithContentAndExistingSharedFlagsExistingShared() {
-        var tab = DashboardTab(name: "T", tiles: [])
-        tab.automationMode = .perTab
-        tab.graph = graph(withContent: true)
-        XCTAssertEqual(
-            AutomationScopeResolver.switchToShared(tab: tab, universalGraph: graph(withContent: true)),
-            .confirmPromoteOrAdopt(hasExistingShared: true)
-        )
-    }
-
-    func testSwitchToSharedWhenTabGraphIsSameAsUniversalSwitchesImmediately() {
-        let shared = graph(withContent: true)
-        var tab = DashboardTab(name: "T", tiles: [])
-        tab.automationMode = .perTab
-        tab.graph = shared
-        XCTAssertEqual(
-            AutomationScopeResolver.switchToShared(tab: tab, universalGraph: shared),
-            .switchImmediately
-        )
-    }
-
     // MARK: - Source Match Tests
 
     func testEmptySourceIdsMatchesAnySource() {

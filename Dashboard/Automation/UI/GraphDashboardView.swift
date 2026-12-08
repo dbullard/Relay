@@ -32,6 +32,12 @@ var externalDevicesSnapshot: [ExternalDeviceConfig] = []
 /// Frozen snapshot of the canvas tiles/modules captured when entering Graph mode.
 /// Graph view must NOT read live `tab.tiles`.
 var tilesSnapshot: [DashboardTileModel] = []
+/// Frozen snapshot of the dashboard's other tabs that share this automation board, captured
+/// with `tilesSnapshot`. Their canvas-backed nodes appear here too, labelled with their tab.
+var otherBoardTabs: [GraphBoardTab] = []
+/// The tab whose Word Trigger node holds the rules standalone Word Trigger nodes share
+/// (`GraphBoardTabs.wordTriggerConfigTabId`). Nil: this tab.
+var wordTriggerConfigTabId: UUID? = nil
 /// Frozen snapshot of the Planning Center rundown (service order) captured when entering Graph mode.
 /// Used for snapshot creation/rename workflows; graph view should not query live PCO.
 var pcoRundownSnapshotTitles: [String] = []
@@ -86,6 +92,8 @@ private let isWorkEnabled: Bool = true
 /// Cache the last non-empty module groups so brief/transitionary empty snapshots
 /// (e.g. during a flip) don't visually drop nodes.
 @State private var cachedModuleGroups: [ModuleGroup] = []
+/// Canvas-backed groups from `otherBoardTabs`, rebuilt with `cachedModuleGroups`.
+@State private var cachedOtherTabModuleGroups: [ModuleGroup] = []
 // Cache: derived PCO team options (avoid recompute during SwiftUI updates)
 @State private var cachedPeopleTeamOptionsFromTab: [String] = []
 @State private var cachedSynthesizedPeopleMembersFromPCO: [ModuleMember] = []
@@ -514,9 +522,9 @@ private func isConsoleNodeId(_ nodeId: UUID) -> Bool {
 }
 
 private func isCanvasBackedGroupNodeId(_ nodeId: UUID) -> Bool {
-    let groups = computedModuleGroups()
+    let groups = allModuleGroups()
     for g in groups where g.isCanvasBacked {
-        if groupNodeId(for: g.key) == nodeId { return true }
+        if boardNodeId(for: g) == nodeId { return true }
     }
     return false
 }
@@ -540,8 +548,8 @@ private func deleteSelectedGraphNodes() {
     defer { isBatchDeletingNodes = false }
     
     // Canvas-backed group nodes (e.g. People/Planning Center) should never be deleted.
-    let groups = computedModuleGroups()
-    let canvasBackedIds = Set(groups.filter { $0.isCanvasBacked }.map { groupNodeId(for: $0.key) })
+    let groups = allModuleGroups()
+    let canvasBackedIds = Set(groups.filter { $0.isCanvasBacked }.map { boardNodeId(for: $0) })
 
     // Auto-mirrored canvas Button trigger nodes are also protected — they're owned by the canvas.
     let buttonTriggerIds = Set(
@@ -725,8 +733,8 @@ private func duplicateSelectedGraphNodes() {
     guard !selectedGraphNodeIds.isEmpty else { return }
     interaction.setSelectedLinkId(nil)
 
-    let groups = computedModuleGroups()
-    let canvasBackedIds = Set(groups.filter { $0.isCanvasBacked }.map { groupNodeId(for: $0.key) })
+    let groups = allModuleGroups()
+    let canvasBackedIds = Set(groups.filter { $0.isCanvasBacked }.map { boardNodeId(for: $0) })
     let buttonTriggerIds = Set(
         (tab.graph?.moduleGroupNodeInstances ?? [])
             .filter { $0.groupKey == DashboardGraph.buttonTriggerGroupKey }
@@ -1616,7 +1624,7 @@ private func connectNodes(from sourceNodeId: UUID, to targetNodeId: UUID) {
     currentSmartLightOutputKind = "success"
     if isWordTriggerNodeId(sourceNodeId) {
         let canonicalId = isStandaloneWordTriggerNodeId(sourceNodeId)
-            ? groupNodeId(for: "moduleGroup.transcription")
+            ? wordTriggerConfigNodeId
             : sourceNodeId
         if let firstRule = tab.graph?.wordTriggerConfigByNodeId[canonicalId.uuidString]?.rules.first {
             currentWordTriggerRuleId = firstRule.id
@@ -2689,10 +2697,15 @@ private func groupTitle(for key: String) -> String {
     return addableGroups.first(where: { $0.id == key })?.title ?? key
 }
 
+/// Tiles whose canvas Buttons have nodes on this board: this tab's, then the other board tabs'.
+private var boardButtonTiles: [DashboardTileModel] {
+    tab.tiles + otherBoardTabs.flatMap(\.tiles)
+}
+
 /// Looks up the live label of an auto-mirrored canvas Button node by its module id.
 /// Falls back to "Canvas Button" if the source tile no longer exists.
 private func resolveCanvasButtonTitle(forButtonModuleId moduleId: UUID) -> String {
-    for tile in tab.tiles {
+    for tile in boardButtonTiles {
         guard let modules = tile.modules else { continue }
         for module in modules {
             if case .button(let buttonModel) = module.kind, buttonModel.id == moduleId {
@@ -2713,7 +2726,7 @@ private func resolveCanvasButtonTitle(forButtonModuleId moduleId: UUID) -> Strin
 }
 
 private func resolveCanvasButtonLabel(forButtonConfigId configId: UUID, inNodeId nodeId: UUID) -> String {
-    for tile in tab.tiles {
+    for tile in boardButtonTiles {
         guard let modules = tile.modules else { continue }
         for module in modules {
             if case .button(let buttonModel) = module.kind, buttonModel.id == nodeId {
@@ -2729,7 +2742,7 @@ private func resolveCanvasButtonLabel(forButtonConfigId configId: UUID, inNodeId
 
 /// Returns the button configs for a multi-button canvas node (when count > 1), or empty array otherwise.
 private func buttonsForButtonNode(_ nodeId: UUID) -> [ButtonConfig] {
-    for tile in tab.tiles {
+    for tile in boardButtonTiles {
         guard let modules = tile.modules else { continue }
         for module in modules {
             if case .button(let buttonModel) = module.kind, buttonModel.id == nodeId {
@@ -3136,11 +3149,7 @@ private func addNodeCandidatesList(
 
 private func removeGraphOnlyModuleGroupNodeInstance(nodeId: UUID) {
     // Protect canvas-backed stable nodes.
-    let computed = computedModuleGroups()
-    let canvasKeys = Set(computed.filter { $0.isCanvasBacked }.map { $0.key })
-    for key in canvasKeys {
-        if groupNodeId(for: key) == nodeId { return }
-    }
+    if allModuleGroups().contains(where: { $0.isCanvasBacked && boardNodeId(for: $0) == nodeId }) { return }
 
     // Protect auto-mirrored canvas Button trigger nodes — they only go away when
     // their backing canvas Button is deleted from the canvas.
@@ -3175,7 +3184,7 @@ private func removeGraphOnlyModuleGroupNodeInstance(nodeId: UUID) {
         if inst.groupKey == "moduleGroup.wordTrigger" {
             // Only remove if this node still has its own (unmigrated) config entry —
             // never remove the canonical transcription node's shared config.
-            let canonicalKey = groupNodeId(for: "moduleGroup.transcription").uuidString
+            let canonicalKey = wordTriggerConfigNodeId.uuidString
             if nodeId.uuidString != canonicalKey {
                 tab.graph?.wordTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
             }
@@ -3611,6 +3620,21 @@ private var tilesSnapshotSignature: Int {
     return h
 }
 
+/// Like `tilesSnapshotSignature`, for the other board tabs' snapshot.
+private var otherBoardTabsSignature: Int {
+    var h = 0
+    for boardTab in otherBoardTabs {
+        h = h &* 31 &+ boardTab.id.hashValue
+        h = h &* 31 &+ boardTab.name.hashValue
+        for t in boardTab.tiles {
+            h = h &* 31 &+ t.id.hashValue
+            h = h &* 31 &+ (t.modules?.count ?? 0)
+            h = h &* 31 &+ t.name.hashValue
+        }
+    }
+    return h
+}
+
 /// Fast, compiler-friendly check for whether the frozen tiles snapshot contains any Person content.
 private func snapshotHasPersonTiles(_ tiles: [DashboardTileModel]) -> Bool {
     for tile in tiles {
@@ -3628,6 +3652,44 @@ private func snapshotHasPersonTiles(_ tiles: [DashboardTileModel]) -> Bool {
 
 private func computedModuleGroups() -> [ModuleGroup] {
     cachedModuleGroups
+}
+
+/// This tab's groups followed by the other board tabs' canvas-backed groups. Use it to find
+/// a group by node id; `computedModuleGroups()` (this tab's only) to find one by key.
+private func allModuleGroups() -> [ModuleGroup] {
+    cachedModuleGroups + cachedOtherTabModuleGroups
+}
+
+/// A group's node id: this tab's groups derive it from this tab, other tabs' from theirs.
+private func boardNodeId(for group: ModuleGroup) -> UUID {
+    group.nodeId ?? groupNodeId(for: group.key)
+}
+
+/// The Word Trigger node whose rules standalone Word Trigger nodes share.
+private var wordTriggerConfigNodeId: UUID {
+    ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: wordTriggerConfigTabId ?? tab.id, groupKey: "moduleGroup.transcription")
+}
+
+/// The tab a mirrored canvas Button's node names, once other tabs share the board.
+private func boardTabName(forButtonModuleId moduleId: UUID) -> String? {
+    guard !otherBoardTabs.isEmpty else { return nil }
+    func holds(_ tiles: [DashboardTileModel]) -> Bool {
+        tiles.contains { tile in
+            (tile.modules ?? []).contains { module in
+                if case .button(let model) = module.kind { return model.id == moduleId }
+                return false
+            }
+        }
+    }
+    if holds(tilesSnapshot) { return tab.name }
+    return otherBoardTabs.first { holds($0.tiles) }?.name
+}
+
+/// The tab a node's badge names: a group from another tab names that tab; this tab's own
+/// canvas-backed nodes name this tab once other tabs share the board. Nil: no badge.
+private func boardTabName(for group: ModuleGroup) -> String? {
+    if let name = group.tabName { return name }
+    return otherBoardTabs.isEmpty ? nil : tab.name
 }
 
 private func computedCanvasPeopleMembers(groups: [ModuleGroup]) -> [ModuleMember] {
@@ -3861,6 +3923,7 @@ private func applyGraphLifecycle<Content: View>(
         guard isWorkEnabled else { return }
         let builtGroups = Self.buildGroups(from: captureModuleGroupInputs())
         cachedModuleGroups = builtGroups
+        cachedOtherTabModuleGroups = Self.otherTabModuleGroups(otherBoardTabs)
         cachedSynthesizedPeopleMembersFromPCO = synthesizedPeopleMembersFromPCO()
         cachedPeopleTeamOptionsFromTab = recomputePCOTeamOptionsFromTab()
         ensureGraphInitialized(canvasSize: geoSize)
@@ -3892,6 +3955,11 @@ private func applyGraphLifecycle<Content: View>(
         scheduleGraphCacheRefresh()
         ensureGraphInitialized(canvasSize: geoSize)
         pruneGraphStateForRemovedCanvasNodes(currentGroups: groups)
+    }
+    .onChange(of: otherBoardTabsSignature, initial: false) { _, _ in
+        guard isWorkEnabled else { return }
+        refreshGraphCaches()
+        ensureGraphInitialized(canvasSize: geoSize)
     }
     .onChange(of: notificationHub.addNodeRequestedTick, initial: false) { _, _ in
         guard isWorkEnabled else { return }
@@ -6428,13 +6496,13 @@ private func repeaterGraphOnlyNodeView(nodeId: UUID) -> some View {
 @ViewBuilder private var automationEmptyStateOverlay: some View {
     if !(tab.graph?.hasAutomationContent ?? false) && !showAddNodePopover {
         VStack(spacing: 6) {
-            Image(systemName: tab.automationMode == .universal ? "link" : "lock")
+            Image(systemName: tab.automationMode == .universal ? "square.on.square" : "lock")
                 .font(.system(size: 22))
                 .foregroundStyle(Color.white.opacity(0.5))
                 .allowsHitTesting(false)
             Text(tab.automationMode == .universal
-                 ? "This automation is shared by all tabs."
-                 : "This automation runs only on \u{201C}\(tab.name)\u{201D}.")
+                 ? "This automation runs on every tab."
+                 : "\u{201C}\(tab.name)\u{201D} runs the automation of the computer it\u{2019}s synced from.")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.85))
                 .allowsHitTesting(false)
@@ -6589,15 +6657,15 @@ private func commandPaletteGraphItems(viewSize: CGSize) -> [CommandPaletteItem] 
         }
     }
     var seen = Set<UUID>()
-    let groups = computedModuleGroups()
+    let groups = allModuleGroups()
     for nodeId in allVisibleGraphNodeIds where seen.insert(nodeId).inserted {
         // A canvas-backed node's card shows its module group's title ("Timecode"), which
         // `graphNodeDisplayName` gives as the trigger type ("Time") unless the tile is named.
         let displayName = graphNodeDisplayName(nodeId)
-        let group = groups.first { groupNodeId(for: $0.key) == nodeId }
+        let group = groups.first { boardNodeId(for: $0) == nodeId }
         let title: String = {
             guard let group, group.isCanvasBacked,
-                  canvasTriggerTileName(forGroupKey: group.key) == nil else { return displayName }
+                  canvasTriggerTileName(for: group) == nil else { return displayName }
             return group.title
         }()
         items.append(CommandPaletteItem(
@@ -6643,7 +6711,7 @@ private func graphNodeDisplayName(_ nodeId: UUID) -> String {
         }
         return groupTitle(for: inst.groupKey)
     }
-    if let group = computedModuleGroups().first(where: { groupNodeId(for: $0.key) == nodeId }) {
+    if let group = allModuleGroups().first(where: { boardNodeId(for: $0) == nodeId }) {
         return group.title
     }
     return "Node"
@@ -7300,6 +7368,11 @@ private func canvasBackedModuleGroupNodeView(
                 }
             }
         }
+        .overlay(alignment: .topLeading) {
+            if let tabName = boardTabName(for: group) {
+                GraphNodeTabBadge(tabName: tabName)
+            }
+        }
         .contentShape(Rectangle())
         .modifier(nodePositioner(nodeId))
         .simultaneousGesture(
@@ -7403,7 +7476,7 @@ private func graphOnlyModuleGroupOutputNubs(nodeId: UUID, key: String) -> some V
     } else if isWordTriggerNodeId(nodeId) {
         // Standalone word trigger nodes share the transcription node's config.
         let canonicalId = isStandaloneWordTriggerNodeId(nodeId)
-            ? groupNodeId(for: "moduleGroup.transcription")
+            ? wordTriggerConfigNodeId
             : nodeId
         let rules = tab.graph?.wordTriggerConfigByNodeId[canonicalId.uuidString]?.rules ?? []
         let total = max(1, rules.count)
@@ -7558,6 +7631,11 @@ private func graphOnlyModuleGroupNodeView(
         .overlay(alignment: .trailing) {
             graphOnlyModuleGroupOutputNubs(nodeId: nodeId, key: key)
         }
+        .overlay(alignment: .topLeading) {
+            if key == DashboardGraph.buttonTriggerGroupKey, let tabName = boardTabName(forButtonModuleId: nodeId) {
+                GraphNodeTabBadge(tabName: tabName)
+            }
+        }
         .contentShape(Rectangle())
         .modifier(nodePositioner(nodeId))
         .simultaneousGesture(
@@ -7598,7 +7676,7 @@ private func graphOnlyModuleGroupNodeView(
             recordGraphNodeMount(kind: key, detailed: showDetailed)
             registerGraphOnlyModuleGroupNodeAppearance(nodeId: nodeId, key: key)
         }
-        .onChange(of: tab.graph?.wordTriggerConfigByNodeId[groupNodeId(for: "moduleGroup.transcription").uuidString]?.rules.count) { _, _ in
+        .onChange(of: tab.graph?.wordTriggerConfigByNodeId[wordTriggerConfigNodeId.uuidString]?.rules.count) { _, _ in
             guard key == "moduleGroup.wordTrigger" else { return }
             registerGraphOnlyModuleGroupNodeAppearance(nodeId: nodeId, key: key)
         }
@@ -7617,7 +7695,7 @@ private func moduleGroupNodeBaseView(
     if showDetailed {
         if isTriggerGroupKey(key) {
             let sharedWordTriggerKey: String? = (key == "moduleGroup.wordTrigger")
-                ? groupNodeId(for: "moduleGroup.transcription").uuidString
+                ? wordTriggerConfigNodeId.uuidString
                 : nil
             TriggerGraphNodeView(
                 nodeId: nodeId,
@@ -7687,12 +7765,12 @@ private func moduleGroupNodesLayer(in size: CGSize, groups: [ModuleGroup], peopl
         }
 
         return (groups + [fallback]).filter { $0.isCanvasBacked }
-    }()
+    }() + cachedOtherTabModuleGroups
 
-    let visibleCanvasGroups = canvasGroups.filter { !hidden.contains(groupNodeId(for: $0.key)) }
+    let visibleCanvasGroups = canvasGroups.filter { !hidden.contains(boardNodeId(for: $0)) }
     let visibleInstances = instances.filter { !hidden.contains($0.id) }
     let detailedCanvasCount = visibleCanvasGroups.reduce(into: 0) { count, group in
-        if shouldRenderDetailedGraphNode(groupNodeId(for: group.key)) { count += 1 }
+        if shouldRenderDetailedGraphNode(boardNodeId(for: group)) { count += 1 }
     }
     let detailedInstanceCount = visibleInstances.reduce(into: 0) { count, inst in
         if shouldRenderDetailedGraphNode(inst.id) { count += 1 }
@@ -7706,7 +7784,7 @@ private func moduleGroupNodesLayer(in size: CGSize, groups: [ModuleGroup], peopl
         return 0
     }()
     ForEach(visibleCanvasGroups) { group in
-        let nodeId = groupNodeId(for: group.key)
+        let nodeId = boardNodeId(for: group)
         canvasBackedModuleGroupNodeView(nodeId: nodeId, group: group, peopleTeamOptions: peopleTeamOptions)
     }
 
@@ -7999,7 +8077,7 @@ private func registerGraphOnlyModuleGroupNodeAppearance(nodeId: UUID, key: Strin
     // Standalone word trigger nodes share the transcription node's config and port IDs
     // so that rules added on either node are treated as identical by the runtime.
     if key == "moduleGroup.wordTrigger" {
-        let canonicalNodeId = groupNodeId(for: "moduleGroup.transcription")
+        let canonicalNodeId = wordTriggerConfigNodeId
         let canonicalKey = canonicalNodeId.uuidString
 
         // One-time migration: a stale per-node config from before nodes were synced
@@ -9149,10 +9227,10 @@ private func isWordTriggerNodeId(_ nodeId: UUID) -> Bool {
         $0.id == nodeId && $0.groupKey == "moduleGroup.wordTrigger"
     }) { return true }
     // Canvas-backed word trigger or transcription node
-    let groups = computedModuleGroups()
+    let groups = allModuleGroups()
     return groups.contains(where: { group in
         (group.key.contains("wordTrigger") || group.key.contains("transcription"))
-        && groupNodeId(for: group.key) == nodeId
+        && boardNodeId(for: group) == nodeId
     })
 }
 
@@ -9258,8 +9336,8 @@ private func isTriggerNodeId(_ nodeId: UUID) -> Bool {
         return isTriggerGroupKey(inst.groupKey)
     }
 
-    let groups = computedModuleGroups()
-    if let group = groups.first(where: { groupNodeId(for: $0.key) == nodeId }) {
+    let groups = allModuleGroups()
+    if let group = groups.first(where: { boardNodeId(for: $0) == nodeId }) {
         return isTriggerGroupKey(group.key)
     }
 
@@ -9275,9 +9353,9 @@ private func displayNameForTriggerNode(_ nodeId: UUID) -> String {
         return detail.isEmpty ? typeName : "\(typeName) — \(detail)"
     }
     // Canvas-backed triggers: prefer the tile's user-set name
-    let groups = computedModuleGroups()
-    if let group = groups.first(where: { groupNodeId(for: $0.key) == nodeId }) {
-        if group.isCanvasBacked, let tileName = canvasTriggerTileName(forGroupKey: group.key) {
+    let groups = allModuleGroups()
+    if let group = groups.first(where: { boardNodeId(for: $0) == nodeId }) {
+        if group.isCanvasBacked, let tileName = canvasTriggerTileName(for: group) {
             return tileName
         }
         return triggerGroupKeyDisplayName(group.key)
@@ -9322,8 +9400,14 @@ private func triggerNodeConfigDetail(nodeId: UUID, groupKey: String) -> String {
 
 /// For a canvas-backed trigger group, returns the tile name if there is exactly one
 /// contributing tile with a non-empty user-set name.
-private func canvasTriggerTileName(forGroupKey key: String) -> String? {
-    let matchingTiles = tilesSnapshot.filter { tile in
+/// The tile name a canvas-backed trigger node shows, read from the tiles of the group's tab.
+private func canvasTriggerTileName(for group: ModuleGroup) -> String? {
+    let tiles = group.tabId.flatMap { id in otherBoardTabs.first { $0.id == id }?.tiles } ?? tilesSnapshot
+    return canvasTriggerTileName(forGroupKey: group.key, in: tiles)
+}
+
+private func canvasTriggerTileName(forGroupKey key: String, in tiles: [DashboardTileModel]) -> String? {
+    let matchingTiles = tiles.filter { tile in
         guard let modules = tile.modules else { return false }
         return modules.contains { module in
             switch module.kind {
@@ -9472,8 +9556,8 @@ private func linkNodeRole(for nodeId: UUID) -> GraphLinkNodeRole {
        inst.groupKey == DashboardGraph.buttonTriggerGroupKey {
         return .trigger
     }
-    let groups = computedModuleGroups()
-    if let canvasGroup = groups.first(where: { groupNodeId(for: $0.key) == nodeId }) {
+    let groups = allModuleGroups()
+    if let canvasGroup = groups.first(where: { boardNodeId(for: $0) == nodeId }) {
         return isTriggerGroupKey(canvasGroup.key) ? .trigger : .source
     }
     if isTriggerNodeId(nodeId) {
@@ -9586,8 +9670,8 @@ private func sourceGroupKey(for nodeId: UUID) -> String? {
     if let inst = tab.graph?.moduleGroupNodeInstances.first(where: { $0.id == nodeId }) {
         return inst.groupKey
     }
-    let groups = computedModuleGroups()
-    if let group = groups.first(where: { groupNodeId(for: $0.key) == nodeId }) {
+    let groups = allModuleGroups()
+    if let group = groups.first(where: { boardNodeId(for: $0) == nodeId }) {
         return group.key
     }
     return nil
@@ -10106,7 +10190,7 @@ private func addOrReplaceLink(fromNodeId: UUID, toReceiverNodeId: UUID) -> Bool 
             if isWordTriggerNodeId(fromNodeId) {
                 // Standalone word trigger nodes share the transcription node's port ID namespace.
                 let canonicalId = isStandaloneWordTriggerNodeId(fromNodeId)
-                    ? groupNodeId(for: "moduleGroup.transcription")
+                    ? wordTriggerConfigNodeId
                     : fromNodeId
                 return GraphAutomationTraversal.wordTriggerRulePortId(nodeId: canonicalId, ruleId: currentWordTriggerRuleId)
             }
@@ -10284,14 +10368,14 @@ private func ensureGraphInitialized(canvasSize: CGSize) {
     // Ensure expensive caches are primed early so canvas-backed nodes (especially People)
     // have members available immediately. Without this, `canvasPeopleMembers` can be empty
     // until a later graph mutation (e.g., adding a graph-only node) triggers a refresh.
-    if cachedModuleGroups.isEmpty {
+    if cachedModuleGroups.isEmpty && cachedOtherTabModuleGroups.isEmpty {
         // Caches not yet primed — skip layout; .task will call us again after priming.
         return
     }
     // Ensure layouts for module-group nodes.
-    let groups = computedModuleGroups()
+    let groups = allModuleGroups()
     for g in groups {
-        let nodeId = groupNodeId(for: g.key)
+        let nodeId = boardNodeId(for: g)
         ensureLayoutForModuleGroupNode(nodeId, groupKey: g.key)
     }
 
@@ -10504,6 +10588,7 @@ private func refreshGraphCaches() {
     // Module groups can be expensive (walk all tiles/modules, sort, de-dup).
     let groups = buildModuleGroups()
     cachedModuleGroups = groups
+    cachedOtherTabModuleGroups = Self.otherTabModuleGroups(otherBoardTabs)
 
     cachedSynthesizedPeopleMembersFromPCO = synthesizedPeopleMembersFromPCO()
     // Team options are derived from tab mappings and can be large.
@@ -10636,7 +10721,7 @@ struct ModuleMember: Identifiable, Equatable {
 }
 
 struct ModuleGroup: Identifiable, Equatable {
-var id: String { key }
+var id: String { tabId.map { "\($0.uuidString)|\(key)" } ?? key }
 /// Stable key for this group (used to derive a stable node id).
 let key: String
 let title: String
@@ -10644,6 +10729,39 @@ let members: [ModuleMember]
 /// True when this group is derived from the dashboard canvas (tile/module snapshot).
 /// False when the node is graph-only (added/enabled in graph mode with no backing canvas modules).
 let isCanvasBacked: Bool
+/// Set for a group from another tab's tiles; nil for the selected tab's own groups.
+var tabId: UUID? = nil
+var tabName: String? = nil
+
+/// The node id of a group from another tab. The selected tab's groups use `groupNodeId(for:)`.
+var nodeId: UUID? {
+    tabId.map { ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: $0, groupKey: key) }
+}
+}
+
+/// Canvas-backed groups from the board's other tabs, each carrying its tab, as the
+/// selected tab's own are built (`buildGroups`). Planning Center rundown items and team
+/// lookups come from the selected tab, so they aren't repeated for other tabs.
+static func otherTabModuleGroups(_ boardTabs: [GraphBoardTab]) -> [ModuleGroup] {
+    boardTabs.flatMap { boardTab -> [ModuleGroup] in
+        let inputs = ModuleGroupInputs(
+            tilesSnapshot: boardTab.tiles,
+            pcoPositionToTeamName: nil,
+            pcoAssignmentsDict: nil,
+            resolvedRundownTitles: [],
+            resolvedRundownItems: [],
+            hasPCORundownModuleOnCanvas: false,
+            tabId: boardTab.id
+        )
+        return buildGroups(from: inputs)
+            .filter(\.isCanvasBacked)
+            .map { group in
+                var labelled = group
+                labelled.tabId = boardTab.id
+                labelled.tabName = boardTab.name
+                return labelled
+            }
+    }
 }
 
 private struct GroupBucket {
@@ -10983,8 +11101,8 @@ private var allVisibleGraphNodeIds: [UUID] {
     var ids: [UUID] = []
 
     // Canvas-backed module group nodes
-    let groups = computedModuleGroups()
-    ids.append(contentsOf: groups.map { groupNodeId(for: $0.key) })
+    let groups = allModuleGroups()
+    ids.append(contentsOf: groups.map { boardNodeId(for: $0) })
 
     // Graph-only module group node instances
     if let graph = tab.graph {
@@ -11999,7 +12117,7 @@ extension GraphDashboardView {
 
     fileprivate func buildOverviewSnapshot() -> GraphNodeOverview.Snapshot {
         guard tab.graph != nil else { return .empty(tabId: tab.id) }
-        let groups = computedModuleGroups()
+        let groups = allModuleGroups()
         let hidden = hiddenGraphNodeIds
 
         // Same nodes as `allVisibleGraphNodeIds`, hidden ones included.
@@ -12007,7 +12125,7 @@ extension GraphDashboardView {
         var groupById: [UUID: ModuleGroup] = [:]
         var orderedIds: [UUID] = []
         for group in groups {
-            let id = groupNodeId(for: group.key)
+            let id = boardNodeId(for: group)
             keyById[id] = group.key
             groupById[id] = group
             orderedIds.append(id)
@@ -12020,7 +12138,7 @@ extension GraphDashboardView {
 
         // Canvas-backed groups and mirrored canvas Button triggers belong to the canvas,
         // as in `deleteSelectedGraphNodes`.
-        let canvasBackedIds = Set(groups.filter(\.isCanvasBacked).map { groupNodeId(for: $0.key) })
+        let canvasBackedIds = Set(groups.filter(\.isCanvasBacked).map { boardNodeId(for: $0) })
         let protectedIds = canvasBackedIds.union(
             (tab.graph?.moduleGroupNodeInstances ?? [])
                 .filter { $0.groupKey == DashboardGraph.buttonTriggerGroupKey }
@@ -12035,7 +12153,7 @@ extension GraphDashboardView {
             // as in the command palette's "go to node" items.
             let name: String = {
                 guard let group, group.isCanvasBacked,
-                      canvasTriggerTileName(forGroupKey: group.key) == nil else { return displayName }
+                      canvasTriggerTileName(for: group) == nil else { return displayName }
                 return group.title
             }()
             let kindTitle: String = {
