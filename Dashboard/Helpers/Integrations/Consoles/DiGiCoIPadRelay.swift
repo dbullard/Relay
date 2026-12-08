@@ -780,6 +780,32 @@ final class DiGiCoIPadShareController: ObservableObject {
         hubs[deviceId]?.currentStats.state == .running
     }
 
+    /// Names of the consoles whose iPad relay is running, sorted, for the quit warning.
+    func relayingConsoleNames(devices: [ExternalDeviceConfig]? = nil) -> [String] {
+        (devices ?? ExternalDevicesStore.shared.devices)
+            .filter { isRelaying($0.id) }
+            .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .map { $0.isEmpty ? "DiGiCo console" : $0 }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Title and message for the alert shown when quitting Relay cuts off a shared iPad, or
+    /// nil when nothing is shared.
+    static func quitWarning(consoleNames: [String]) -> (title: String, message: String)? {
+        guard !consoleNames.isEmpty else { return nil }
+        let consoles: String
+        switch consoleNames.count {
+        case 1: consoles = consoleNames[0]
+        case 2: consoles = "\(consoleNames[0]) and \(consoleNames[1])"
+        default: consoles = consoleNames.dropLast().joined(separator: ", ") + ", and " + consoleNames.last!
+        }
+        let ipads = consoleNames.count == 1 ? "The DiGiCo iPad" : "Each DiGiCo iPad"
+        return (
+            title: "Quit Relay while sharing \(consoles) with a DiGiCo iPad?",
+            message: "\(ipads) connects to the console through this Mac. If Relay quits, the iPad loses the console until it's switched back to a direct connection."
+        )
+    }
+
     func setRelayMeterAddresses(_ addresses: [String], for deviceId: UUID) {
         meterAddresses[deviceId] = addresses.isEmpty ? nil : addresses
         hubs[deviceId]?.setRelayMeterAddresses(addresses)
