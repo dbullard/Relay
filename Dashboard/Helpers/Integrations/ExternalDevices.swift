@@ -24,6 +24,8 @@ enum ExternalDeviceKind: String, Codable, CaseIterable, Identifiable {
     case vistaConsole
     case shureWireless
     case sennheiserWireless
+    /// KLANG immersive in-ear processor (read only).
+    case klangProcessor
     /// Deprecated: hidden from UI (kept for backwards compatibility).
     case lightingConsole
     /// Deprecated: hidden from UI (kept for backwards compatibility).
@@ -37,6 +39,7 @@ enum ExternalDeviceKind: String, Codable, CaseIterable, Identifiable {
         case .vistaConsole:        return "Vista Console"
         case .shureWireless:       return "Shure Wireless"
         case .sennheiserWireless:  return "Sennheiser Wireless"
+        case .klangProcessor:      return "KLANG Processor"
         case .lightingConsole:     return "Lighting Console"
         case .genericOsc:          return "Generic OSC Device"
         }
@@ -48,6 +51,7 @@ enum ExternalDeviceKind: String, Codable, CaseIterable, Identifiable {
         case .vistaConsole:        return "light.beacon.max"
         case .shureWireless:       return "dot.radiowaves.left.and.right"
         case .sennheiserWireless:  return "dot.radiowaves.left.and.right"
+        case .klangProcessor:      return "headphones"
         case .lightingConsole:     return "light.max"
         case .genericOsc:          return "waveform"
         }
@@ -792,7 +796,7 @@ extension ExternalDeviceConfig {
         case .audioConsole:
             let transports = consoleCapabilities.transports
             return !(transports.count == 1 && transports.first == .midi)
-        case .vistaConsole, .sennheiserWireless:
+        case .vistaConsole, .sennheiserWireless, .klangProcessor:
             return true
         case .lightingConsole, .genericOsc:
             return false
@@ -810,7 +814,7 @@ extension ExternalDeviceConfig {
         case .sennheiserWireless:
             if let code = sennheiserModelIdentifier, SennheiserNetworkModel(rawValue: code) != nil { return true }
             return SennheiserNetworkModel.from(deviceName: name) != nil
-        case .vistaConsole, .lightingConsole, .genericOsc:
+        case .vistaConsole, .klangProcessor, .lightingConsole, .genericOsc:
             return true
         }
     }

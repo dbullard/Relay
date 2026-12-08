@@ -148,8 +148,10 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         return consoles.count == 1 ? consoles[0].id : nil
     }
 
-    /// Consoles that can feed this module, enabled or not: X32, M32 and DiGiCo.
+    /// Consoles that can feed this module, enabled or not: X32, M32, DiGiCo, and KLANG
+    /// processors (one meter per in-ear mix).
     static func isSupportedConsole(_ device: ExternalDeviceConfig) -> Bool {
+        if isKLANG(device) { return true }
         guard let model = consoleModel(of: device) else { return false }
         return model == .behringerX32 || model == .midasM32 || model == .digico
     }
@@ -158,14 +160,27 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
         consoleModel(of: device) == .digico
     }
 
-    /// Highest input channel the console has.
+    /// On a KLANG processor the module's "channels" are its mixes.
+    static func isKLANG(_ device: ExternalDeviceConfig) -> Bool {
+        device.kind == .klangProcessor
+    }
+
+    /// Most mixes a KLANG processor has (KLANG:fabrik).
+    static let klangMaxMix = 16
+
+    /// Highest input channel the console has (on a KLANG processor, its highest mix).
     static func maxChannel(for device: ExternalDeviceConfig) -> Int {
-        isDiGiCo(device) ? digicoMaxChannel : X32MeterProtocol.inputChannelCount
+        if isKLANG(device) { return klangMaxMix }
+        return isDiGiCo(device) ? digicoMaxChannel : X32MeterProtocol.inputChannelCount
     }
 
     /// Channels worth listing for `device`: all 32 on an X32/M32; on a DiGiCo, up to the
     /// highest channel its last sync named (all 256 when it has never synced).
     static func listedChannelCount(for device: ExternalDeviceConfig) -> Int {
+        if isKLANG(device) {
+            let count = KLANGProcessorHub.shared.snapshot(for: device.id)?.state.mixCount ?? 0
+            return min(klangMaxMix, count > 0 ? count : 12)
+        }
         guard isDiGiCo(device) else { return X32MeterProtocol.inputChannelCount }
         let highest = device.digicoInputChannels.map(\.channel).max() ?? digicoMaxChannel
         return min(digicoMaxChannel, max(1, highest))
@@ -175,6 +190,7 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
     static func meterEndpoint(for device: ExternalDeviceConfig) -> ConsoleMeterEndpoint? {
         let host = device.host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty, isSupportedConsole(device) else { return nil }
+        if isKLANG(device) { return .klang(host: host) }
         if isDiGiCo(device) {
             return .digico(
                 host: host,
@@ -187,6 +203,10 @@ struct ConsoleMetersModuleModel: Codable, Equatable {
 
     /// Channel names from the console's last sync.
     static func channelNames(for device: ExternalDeviceConfig) -> [Int: String] {
+        if isKLANG(device) {
+            let mixes = KLANGProcessorHub.shared.snapshot(for: device.id)?.state.mixes ?? [:]
+            return mixes.compactMapValues { $0.name.isEmpty ? nil : $0.name }
+        }
         if isDiGiCo(device) {
             return Dictionary(
                 device.digicoInputChannels.map { ($0.channel, $0.name) },
@@ -266,7 +286,7 @@ struct ConsoleMetersTileView: View {
             } else if model.deviceID != nil {
                 placeholder("This console was removed. Pick another console in the module settings.", systemImage: "exclamationmark.triangle")
             } else {
-                placeholder("Pick an X32, M32 or DiGiCo console in the module settings.", systemImage: "slider.vertical.3")
+                placeholder("Pick an X32, M32, DiGiCo or KLANG processor in the module settings.", systemImage: "slider.vertical.3")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

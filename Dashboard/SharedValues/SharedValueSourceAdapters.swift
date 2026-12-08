@@ -505,9 +505,18 @@ final class SharedValueSourceCoordinator {
                 guard let self else { break }
                 await store.markStaleOSCValues()
                 let statuses = ProPresenterModulePlugin.sharedService.stateByModuleID.mapValues(\.status)
+                let klangHub = KLANGProcessorHub.shared
+                let klangSources = ExternalDevicesStore.shared.devices.compactMap { device -> KLANGSharedValueSource? in
+                    guard let snapshot = klangHub.snapshot(for: device.id) else { return nil }
+                    return KLANGSharedValueSource(
+                        deviceID: device.id, deviceName: device.name, snapshot: snapshot,
+                        mixLevelsDB: klangHub.client(for: device.id)?.meters.mixLevelsDB ?? []
+                    )
+                }
                 let live = SharedValueCatalog.liveObservations(
                     now: Date(), clockFormats: ClockFormatPreferences.load(),
-                    proPresenterStatuses: statuses, transcriptionPayloads: transcriptionPayloads
+                    proPresenterStatuses: statuses, transcriptionPayloads: transcriptionPayloads,
+                    klangSources: klangSources
                 )
                 let stable = self.stableCatalogObservations(devices: ExternalDevicesStore.shared.devices)
                 await store.syncCatalog(live, stable: stable.observations, stableGeneration: stable.generation)

@@ -18,6 +18,8 @@ nonisolated enum ConsoleMeterEndpoint: Hashable, Sendable {
     /// `port` is the console's receive port; `replyPort` is the port on this Mac the console
     /// sends to (its DiGiCo Pad entry's Send port).
     case digico(host: String, port: UInt16, replyPort: UInt16)
+    /// A KLANG processor: one level per in-ear mix, read through `KLANGProcessorHub`.
+    case klang(host: String)
 }
 
 /// One console's meter reader. The hub creates, configures and reads these on the main
@@ -297,6 +299,8 @@ final class ConsoleMeterHub {
             #else
             return UnavailableMeterSource(reason: "DiGiCo meters work in Relay on the Mac.")
             #endif
+        case .klang:
+            return KLANGMeterSource(deviceID: deviceID)
         }
     }
 

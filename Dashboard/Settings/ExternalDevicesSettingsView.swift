@@ -2530,6 +2530,11 @@ private struct ExternalDeviceDetailEditor: View {
                         if device.vistaConsoleTarget?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
                             device.vistaConsoleTarget = "EX1"
                         }
+                    } else if newKind == .klangProcessor {
+                        if device.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || device.name == "New Device" {
+                            device.name = "KLANG"
+                        }
+                        device.port = KLANGProtocol.processorPort
                     }
                     onChange()
                 }
@@ -2538,6 +2543,10 @@ private struct ExternalDeviceDetailEditor: View {
                 // Only consoles check this before sending, so other devices don't show it.
                 if device.kind == .audioConsole {
                     Toggle("Relay can send to this console", isOn: $device.isEnabled)
+                        .toggleStyle(.switch)
+                        .onChange(of: device.isEnabled) { _, _ in onChange() }
+                } else if device.kind == .klangProcessor {
+                    Toggle("Relay reads this processor", isOn: $device.isEnabled)
                         .toggleStyle(.switch)
                         .onChange(of: device.isEnabled) { _, _ in onChange() }
                 }
@@ -2592,6 +2601,7 @@ private struct ExternalDeviceDetailEditor: View {
                             // never read device.port, so the field is shown read-only here (same
                             // treatment as Allen & Heath below) rather than an editable-but-ignored field.
                             let fixedOSCPort: UInt16? = {
+                                if device.kind == .klangProcessor { return KLANGProtocol.processorPort }
                                 guard device.kind == .audioConsole,
                                       let modelId = device.consoleModelIdentifier,
                                       let model = AudioConsoleModel.from(identifier: modelId) else {
@@ -3713,6 +3723,10 @@ private struct ExternalDeviceDetailEditor: View {
 
                 sennheiserSection
 
+                if device.kind == .klangProcessor {
+                    KLANGProcessorSettingsSection(deviceID: device.id, isEnabled: device.isEnabled)
+                }
+
                 // Shure-specific configuration and connection controls
                 if device.kind == .shureWireless {
                     GroupBox {
@@ -4090,6 +4104,9 @@ private struct ExternalDeviceDetailEditor: View {
     }
 
     private func portHint(fixedPort: UInt16?) -> String? {
+        if device.kind == .klangProcessor {
+            return "Relay sends to port 9110 and listens on a free port of its own, so KLANG:app can run on this Mac too."
+        }
         if device.kind == .audioConsole, device.audioConsoleModel == .digico {
             return "On the console, under External Control, set this Mac's Rcv to \(digicoConsolePort) and Send to \(DiGiCoConsoleSyncService.consoleReplyPort(for: device))."
         }
@@ -4112,6 +4129,8 @@ private struct ExternalDeviceDetailEditor: View {
             }
         case .sennheiserWireless:
             return "Use the host/IP and control port for your Sennheiser monitoring/control endpoint (e.g., Control Cockpit or receiver API)."
+        case .klangProcessor:
+            return nil
         case .lightingConsole:
             return "Use the console's OSC or remote control port."
         case .genericOsc:
@@ -4227,7 +4246,8 @@ private struct ExternalDeviceDetailEditor: View {
         "\(device.id.uuidString)|\(statusAddress)"
     }
 
-    /// Only consoles honour the Enabled switch, so only they can be turned off.
+    /// Only consoles honour the Enabled switch, so only they can be turned off. (KLANG
+    /// processors honour it too; their section says so instead of this card.)
     private var isTurnedOff: Bool {
         device.kind == .audioConsole && !device.isEnabled
     }
