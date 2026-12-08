@@ -660,6 +660,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
     /// Item leaders from Planning Center ("Song leader"), joined with ", ".
     /// A leader position nobody is scheduled for shows the position's name.
     let leaderText: String
+    /// The same leaders with their Planning Center photo links, for the Leader column.
+    let leaders: [PCOItemLeaders.Leader]
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -677,6 +679,7 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         case timeTextsByLabel
         case isHeader
         case leaderText
+        case leaders
     }
 
     init(
@@ -694,7 +697,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         noteTextsByCategory: [String: [String]],
         timeTextsByLabel: [String: String],
         isHeader: Bool,
-        leaderText: String = ""
+        leaderText: String? = nil,
+        leaders: [PCOItemLeaders.Leader] = []
     ) {
         self.id = id
         self.order = order
@@ -710,7 +714,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         self.noteTextsByCategory = noteTextsByCategory
         self.timeTextsByLabel = timeTextsByLabel
         self.isHeader = isHeader
-        self.leaderText = leaderText
+        self.leaderText = leaderText ?? PCOItemLeaders.Leader.text(for: leaders)
+        self.leaders = leaders
     }
 
     init(from decoder: Decoder) throws {
@@ -729,7 +734,9 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         noteTextsByCategory = try container.decodeIfPresent([String: [String]].self, forKey: .noteTextsByCategory) ?? [:]
         timeTextsByLabel = try container.decodeIfPresent([String: String].self, forKey: .timeTextsByLabel) ?? [:]
         isHeader = try container.decodeIfPresent(Bool.self, forKey: .isHeader) ?? false
-        leaderText = try container.decodeIfPresent(String.self, forKey: .leaderText) ?? ""
+        leaders = (try? container.decodeIfPresent([PCOItemLeaders.Leader].self, forKey: .leaders)) ?? []
+        leaderText = try container.decodeIfPresent(String.self, forKey: .leaderText)
+            ?? PCOItemLeaders.Leader.text(for: leaders)
     }
 
     func filteredNotesText(visibleCategories: Set<String>?) -> String {
@@ -2568,6 +2575,27 @@ struct PCOTileView: View {
         return planID.isEmpty ? nil : planID
     }
 
+    /// Leader photos (overlapping, up to three) then the leader names.
+    @ViewBuilder
+    private func leaderCell(for row: PCORundownRow) -> some View {
+        let photoSize = max(12, baseFontSize * 0.7)
+        HStack(spacing: 4) {
+            if !row.leaders.isEmpty {
+                HStack(spacing: -photoSize * 0.3) {
+                    ForEach(Array(row.leaders.prefix(3).enumerated()), id: \.offset) { _, leader in
+                        PCOLeaderAvatar(leader: leader, size: photoSize, placeholderColor: resolvedSecondaryColor)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+            Text(row.leaderText)
+                .font(captionFont)
+                .foregroundStyle(resolvedSecondaryColor)
+                .lineLimit(1)
+        }
+        .help(row.leaderText)
+    }
+
     @ViewBuilder
     private func myNotesCell(for row: PCORundownRow) -> some View {
         if let planID = currentNotesPlanID,
@@ -3356,12 +3384,8 @@ struct PCOTileView: View {
 
                                     // Item leaders (Planning Center's "Song leader").
                                     if showRundownLeaderColumn {
-                                        Text(row.leaderText)
-                                            .font(captionFont)
-                                            .foregroundStyle(resolvedSecondaryColor)
+                                        leaderCell(for: row)
                                             .frame(width: displayedLeaderColumnWidth, alignment: .leading)
-                                            .lineLimit(1)
-                                            .help(row.leaderText)
                                         rundownColumnGap()
                                     }
 
@@ -4592,7 +4616,7 @@ struct PCOTileView: View {
                 teamNames: teamNames
             )
 
-            let leaderTexts = await client.fetchItemLeaderTexts(
+            let leaders = await client.fetchItemLeaders(
                 serviceTypeID: serviceTypeID,
                 itemsAndTimes: context.itemsAndTimes,
                 members: members,
@@ -4601,7 +4625,7 @@ struct PCOTileView: View {
             let cachedRundownRows = Self.makeTabSnapshotRundownRows(
                 itemsAndTimes: context.itemsAndTimes,
                 rawSelectedLabels: selectedTimeLabel,
-                leaderTextsByItemID: leaderTexts
+                leadersByItemID: leaders
             )
             let serviceWindows = Self.makeTabServiceWindows(
                 itemsAndTimes: context.itemsAndTimes,
@@ -5172,7 +5196,7 @@ struct PCOTileView: View {
     static func makeTabSnapshotRundownRows(
         itemsAndTimes: PCOClient.ItemsAndTimes,
         rawSelectedLabels: String?,
-        leaderTextsByItemID: [String: String] = [:]
+        leadersByItemID: [String: [PCOItemLeaders.Leader]] = [:]
     ) -> [PCORundownRow] {
         let selectedLabels = (rawSelectedLabels ?? "")
             .components(separatedBy: "||")
@@ -5267,7 +5291,7 @@ struct PCOTileView: View {
                     noteTextsByCategory: supplemental.noteTextsByCategory,
                     timeTextsByLabel: timeTextsByLabel,
                     isHeader: isHeader,
-                    leaderText: isHeader ? "" : (leaderTextsByItemID[item.id] ?? "")
+                    leaders: isHeader ? [] : (leadersByItemID[item.id] ?? [])
                 )
             )
         }
@@ -6464,7 +6488,7 @@ struct PCOTabServiceConfigView: View {
                 teamNames: teamNames
             )
 
-            let leaderTexts = await client.fetchItemLeaderTexts(
+            let leaders = await client.fetchItemLeaders(
                 serviceTypeID: serviceTypeID,
                 itemsAndTimes: itemsAndTimes,
                 members: members,
@@ -6473,7 +6497,7 @@ struct PCOTabServiceConfigView: View {
             let cachedRundownRows = PCOTileView.makeTabSnapshotRundownRows(
                 itemsAndTimes: itemsAndTimes,
                 rawSelectedLabels: tab.serviceTimeName,
-                leaderTextsByItemID: leaderTexts
+                leadersByItemID: leaders
             )
             let serviceWindows = PCOTileView.makeTabServiceWindows(
                 itemsAndTimes: itemsAndTimes,

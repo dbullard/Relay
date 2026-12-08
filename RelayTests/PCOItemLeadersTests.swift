@@ -119,9 +119,11 @@ final class PCOItemLeadersTests: XCTestCase {
 
     private let members: [PCOClient.TeamMemberSummary] = [
         .init(id: "tm1", status: "confirmed", positionName: "Acoustic Guitar", personName: "Jordan Hale",
-              teamName: "Band", planTimeID: "pt-9", planTimeIDs: ["pt-9"], personID: "p-jordan"),
+              teamName: "Band", planTimeID: "pt-9", planTimeIDs: ["pt-9"], personID: "p-jordan",
+              photoThumbnailURL: "https://avatars.planningcenteronline.com/uploads/person/1/avatar.png"),
         .init(id: "tm2", status: "confirmed", positionName: "Worship Leader", personName: "Dana Reyes",
-              teamName: "Band", planTimeID: "pt-9", planTimeIDs: ["pt-9"], personID: "p-dana"),
+              teamName: "Band", planTimeID: "pt-9", planTimeIDs: ["pt-9"], personID: "p-dana",
+              photoThumbnailURL: "https://avatars.planningcenteronline.com/uploads/initials/DR.png"),
         .init(id: "tm3", status: "declined", positionName: "Worship Leader", personName: "Sam Ortiz",
               teamName: "Band", planTimeID: "pt-9", planTimeIDs: ["pt-9"], personID: "p-sam"),
         .init(id: "tm4", status: "confirmed", positionName: "Worship Leader", personName: "Lee Park",
@@ -155,7 +157,7 @@ final class PCOItemLeadersTests: XCTestCase {
             members: members,
             selectedPlanTimeIDs: ["pt-9"],
             positionsByID: positions,
-            personNamesByID: ["p-guest": "Guest Speaker"]
+            peopleByID: ["p-guest": .init(name: "Guest Speaker")]
         )
 
         XCTAssertEqual(texts["1"], "Jordan Hale", "Person leader resolves through the plan's team members")
@@ -227,6 +229,33 @@ final class PCOItemLeadersTests: XCTestCase {
         XCTAssertNil(texts["12"])
     }
 
+    func testLeadersCarryPhotosAndMarkUnfilledPositions() throws {
+        let assignments = PCOItemLeaders.assignmentsByItemID(from: try decodeItems())
+        let leaders = PCOItemLeaders.leadersByItemID(
+            assignmentsByItemID: assignments,
+            members: members,
+            selectedPlanTimeIDs: ["pt-9"],
+            positionsByID: positions,
+            peopleByID: ["p-guest": .init(name: "Guest Speaker", photoURL: "https://avatars.planningcenteronline.com/uploads/person/9/avatar.png")]
+        )
+
+        XCTAssertEqual(leaders["1"], [.init(name: "Jordan Hale", photoURL: "https://avatars.planningcenteronline.com/uploads/person/1/avatar.png")])
+        XCTAssertEqual(leaders["2"], [.init(name: "Dana Reyes", photoURL: "https://avatars.planningcenteronline.com/uploads/initials/DR.png")])
+        XCTAssertEqual(leaders["3"], [.init(name: "Host", isUnfilledPosition: true)])
+        XCTAssertEqual(leaders["5"]?.map(\.photoURL), [
+            "https://avatars.planningcenteronline.com/uploads/person/9/avatar.png",
+            "https://avatars.planningcenteronline.com/uploads/initials/DR.png"
+        ])
+    }
+
+    func testAvatarLoaderAcceptsOnlyHTTPSLinks() {
+        XCTAssertNotNil(PCOAvatarImageLoader.url(from: "https://avatars.planningcenteronline.com/uploads/initials/LA.png?g=224x224%23"))
+        XCTAssertNil(PCOAvatarImageLoader.url(from: "http://avatars.planningcenteronline.com/a.png"))
+        XCTAssertNil(PCOAvatarImageLoader.url(from: "file:///etc/hosts"))
+        XCTAssertNil(PCOAvatarImageLoader.url(from: "  "))
+        XCTAssertNil(PCOAvatarImageLoader.url(from: nil))
+    }
+
     func testUnknownPersonIDsSkipTeamMembers() throws {
         let assignments = PCOItemLeaders.assignmentsByItemID(from: try decodeItems())
         XCTAssertEqual(PCOItemLeaders.unknownPersonIDs(in: assignments, members: members), ["p-guest"])
@@ -242,9 +271,10 @@ final class PCOItemLeadersTests: XCTestCase {
         let rows = PCOTileView.makeTabSnapshotRundownRows(
             itemsAndTimes: PCOClient.ItemsAndTimes(items: items, planTimes: planTimes),
             rawSelectedLabels: nil,
-            leaderTextsByItemID: ["1": "Jordan Hale"]
+            leadersByItemID: ["1": [.init(name: "Jordan Hale", photoURL: "https://example.com/a.png")]]
         )
         XCTAssertEqual(rows.first { $0.id == "1" }?.leaderText, "Jordan Hale")
+        XCTAssertEqual(rows.first { $0.id == "1" }?.leaders.first?.photoURL, "https://example.com/a.png")
         XCTAssertEqual(rows.first { $0.id == "4" }?.leaderText, "")
     }
 
@@ -256,9 +286,11 @@ final class PCOItemLeadersTests: XCTestCase {
         let withLeader = PCORundownRow(
             id: "i2", order: 1, title: "Song", keyText: "", type: "song", lengthText: "",
             arrangementText: "", bpmText: "", ccliText: "", sequenceText: "", notesText: "",
-            noteTextsByCategory: [:], timeTextsByLabel: [:], isHeader: false, leaderText: "Jordan Hale"
+            noteTextsByCategory: [:], timeTextsByLabel: [:], isHeader: false,
+            leaders: [.init(name: "Jordan Hale", photoURL: "https://example.com/j.png"), .init(name: "Host", isUnfilledPosition: true)]
         )
         let roundTripped = try JSONDecoder().decode(PCORundownRow.self, from: JSONEncoder().encode(withLeader))
-        XCTAssertEqual(roundTripped.leaderText, "Jordan Hale")
+        XCTAssertEqual(roundTripped.leaderText, "Jordan Hale, Host")
+        XCTAssertEqual(roundTripped.leaders, withLeader.leaders)
     }
 }

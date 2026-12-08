@@ -22,6 +22,38 @@ enum PCOItemLeaders {
         let teamName: String?
     }
 
+    /// One resolved leader: a person, or a leader position nobody is scheduled for.
+    struct Leader: Codable, Equatable, Hashable {
+        let name: String
+        /// Planning Center's 224 px avatar (a generated initials image when the person has
+        /// no photo). Nil for an unfilled position or when Planning Center gave none.
+        let photoURL: String?
+        /// True when no one is scheduled in the leader position, so `name` is the position's.
+        var isUnfilledPosition: Bool = false
+
+        init(name: String, photoURL: String? = nil, isUnfilledPosition: Bool = false) {
+            self.name = name
+            self.photoURL = photoURL
+            self.isUnfilledPosition = isUnfilledPosition
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case name, photoURL, isUnfilledPosition
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = try container.decode(String.self, forKey: .name)
+            photoURL = try container.decodeIfPresent(String.self, forKey: .photoURL)
+            isUnfilledPosition = try container.decodeIfPresent(Bool.self, forKey: .isUnfilledPosition) ?? false
+        }
+
+        /// Leader names joined the way the rundown and shared values show them.
+        nonisolated static func text(for leaders: [Leader]) -> String {
+            leaders.map(\.name).joined(separator: ", ")
+        }
+    }
+
     /// Item id -> its leader assignments, in the order Planning Center lists them.
     ///
     /// Reads each item's `item_assignments` relationship for order, and falls back to
@@ -85,26 +117,47 @@ enum PCOItemLeaders {
     }
 
     /// Item id -> leader names joined with ", ".
-    ///
-    /// - Parameters:
-    ///   - members: The plan's team members, used for people's names and for who fills a position.
-    ///   - selectedPlanTimeIDs: Service times the tab shows. Members scheduled only for other
-    ///     times don't count as filling a position. Empty means every time.
-    ///   - positionsByID: Team positions looked up by id.
-    ///   - personNamesByID: Names for people not on the plan's team.
     static func leaderTextsByItemID(
         assignmentsByItemID: [String: [Assignment]],
         members: [PCOClient.TeamMemberSummary],
         selectedPlanTimeIDs: Set<String> = [],
         positionsByID: [String: Position] = [:],
-        personNamesByID: [String: String] = [:]
+        peopleByID: [String: Leader] = [:]
     ) -> [String: String] {
+        leadersByItemID(
+            assignmentsByItemID: assignmentsByItemID,
+            members: members,
+            selectedPlanTimeIDs: selectedPlanTimeIDs,
+            positionsByID: positionsByID,
+            peopleByID: peopleByID
+        ).mapValues(Leader.text(for:))
+    }
+
+    /// Item id -> its resolved leaders, in Planning Center's order, without repeats.
+    ///
+    /// - Parameters:
+    ///   - members: The plan's team members, used for people's names and photos and for
+    ///     who fills a position.
+    ///   - selectedPlanTimeIDs: Service times the tab shows. Members scheduled only for other
+    ///     times don't count as filling a position. Empty means every time.
+    ///   - positionsByID: Team positions looked up by id.
+    ///   - peopleByID: Looked-up people who aren't on the plan's team.
+    static func leadersByItemID(
+        assignmentsByItemID: [String: [Assignment]],
+        members: [PCOClient.TeamMemberSummary],
+        selectedPlanTimeIDs: Set<String> = [],
+        positionsByID: [String: Position] = [:],
+        peopleByID: [String: Leader] = [:]
+    ) -> [String: [Leader]] {
         guard !assignmentsByItemID.isEmpty else { return [:] }
 
-        var memberNamesByPersonID: [String: String] = [:]
+        var memberLeadersByPersonID: [String: Leader] = [:]
         for member in members {
             guard let id = member.personID, let name = nonEmpty(member.personName) else { continue }
-            memberNamesByPersonID[id] = memberNamesByPersonID[id] ?? name
+            let existing = memberLeadersByPersonID[id]
+            if existing == nil || (existing?.photoURL == nil && nonEmpty(member.photoThumbnailURL) != nil) {
+                memberLeadersByPersonID[id] = Leader(name: name, photoURL: nonEmpty(member.photoThumbnailURL))
+            }
         }
 
         let activeMembers = members.filter { member in
@@ -114,18 +167,20 @@ enum PCOItemLeaders {
             return memberTimes.isEmpty || !memberTimes.isDisjoint(with: selectedPlanTimeIDs)
         }
 
-        var result: [String: String] = [:]
+        var result: [String: [Leader]] = [:]
         for (itemID, assignments) in assignmentsByItemID {
-            var names: [String] = []
-            func append(_ name: String) {
-                if !names.contains(name) { names.append(name) }
+            var leaders: [Leader] = []
+            func append(_ leader: Leader) {
+                if !leaders.contains(where: { $0.name == leader.name }) { leaders.append(leader) }
             }
 
             for assignment in assignments {
                 switch assignment.kind {
                 case .person:
-                    if let name = memberNamesByPersonID[assignment.id] ?? nonEmpty(personNamesByID[assignment.id]) {
-                        append(name)
+                    if let leader = memberLeadersByPersonID[assignment.id] {
+                        append(leader)
+                    } else if let looked = peopleByID[assignment.id], let name = nonEmpty(looked.name) {
+                        append(Leader(name: name, photoURL: nonEmpty(looked.photoURL)))
                     }
                 case .teamPosition:
                     guard let position = positionsByID[assignment.id],
@@ -138,18 +193,21 @@ enum PCOItemLeaders {
                         guard let memberTeam = nonEmpty(member.teamName) else { return true }
                         return memberTeam.caseInsensitiveCompare(teamName) == .orderedSame
                     }
-                    .compactMap { nonEmpty($0.personName) }
+                    .compactMap { member -> Leader? in
+                        guard let name = nonEmpty(member.personName) else { return nil }
+                        return Leader(name: name, photoURL: nonEmpty(member.photoThumbnailURL))
+                    }
 
                     if filledBy.isEmpty {
-                        append(positionName)
+                        append(Leader(name: positionName, isUnfilledPosition: true))
                     } else {
                         filledBy.forEach(append)
                     }
                 }
             }
 
-            if !names.isEmpty {
-                result[itemID] = names.joined(separator: ", ")
+            if !leaders.isEmpty {
+                result[itemID] = leaders
             }
         }
         return result
