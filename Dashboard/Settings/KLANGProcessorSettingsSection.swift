@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// The KLANG part of a processor's settings page: what Relay reads from it, live.
+/// The KLANG part of a processor's settings page: what Relay reads from it, live, and
+/// whether Relay may change its mutes.
 struct KLANGProcessorSettingsSection: View {
     let deviceID: UUID
     let isEnabled: Bool
 
     @ObservedObject private var hub = KLANGProcessorHub.shared
+    @ObservedObject private var control = KLANGControlStore.shared
     @State private var shownMix: Int?
 
     private var snapshot: KLANGProcessorClient.Snapshot? { hub.snapshot(for: deviceID) }
@@ -19,11 +21,21 @@ struct KLANGProcessorSettingsSection: View {
                     mixList(snapshot)
                     channelList(snapshot)
                 }
-                DeviceCardNote("Relay only reads from the processor and never changes a mix. It shows in KLANG's device list as \u{201C}Relay\u{201D}. Relay reads the mixes one at a time, so a change made on another device can take up to a minute to show here.")
+                Divider()
+                controlSection
+                DeviceCardNote(note)
             }
         } label: {
             Label("KLANG Processor", systemImage: "headphones")
         }
+    }
+
+    private var settings: KLANGControlSettings { control.settings(for: deviceID) }
+
+    private var note: String {
+        let reading = "Relay shows in KLANG\u{2019}s device list as \u{201C}Relay\u{201D}. It reads the mixes one at a time, so a change made on another device can take up to a minute to show here."
+        guard settings.isEnabled else { return "Relay only reads from the processor and never changes a mix. " + reading }
+        return "Relay changes only the mutes of the mixes allowed above, and only when an automation asks. " + reading
     }
 
     // MARK: Status
@@ -127,6 +139,147 @@ struct KLANGProcessorSettingsSection: View {
         let muted = mix.channels.values.filter(\.isMuted).count
         if muted > 0 { parts.append("\(muted) muted") }
         return parts.joined(separator: " \u{00B7} ")
+    }
+
+    // MARK: Control
+
+    @ViewBuilder
+    private var controlSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: Binding(
+                get: { settings.isEnabled },
+                set: { control.setEnabled($0, for: deviceID) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Let Relay Change Mutes")
+                        .font(.callout)
+                    Text("Automations can then mute and unmute inputs in the mixes you allow. Only this \(DeviceStatusCard.thisDevice) sends changes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if settings.isEnabled {
+                allowedMixList
+            }
+            recentChanges
+        }
+    }
+
+    private var controlMixes: [(number: Int, name: String)] {
+        let state = snapshot?.state
+        let count = max(state?.mixCount ?? 0, settings.allowedMixes.max() ?? 0)
+        guard count > 0 else { return [] }
+        return (1...count).map { number in
+            let name = state?.mixes[number]?.name ?? ""
+            return (number, name.isEmpty ? "Mix \(number)" : name)
+        }
+    }
+
+    @ViewBuilder
+    private var allowedMixList: some View {
+        let mixes = controlMixes
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Mixes Relay May Change")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if mixes.isEmpty {
+                Text("The mixes show here once Relay has connected to the processor.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(mixes, id: \.number) { mix in
+                Toggle(isOn: Binding(
+                    get: { settings.allowedMixes.contains(mix.number) },
+                    set: { control.setMix(mix.number, allowed: $0, for: deviceID) }
+                )) {
+                    HStack(spacing: 8) {
+                        Text("\(mix.number)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, alignment: .trailing)
+                        Text(mix.name)
+                            .font(.callout)
+                            .lineLimit(1)
+                    }
+                }
+                .accessibilityLabel("Allow changes to mix \(mix.number), \(mix.name)")
+            }
+        }
+        .padding(.leading, 4)
+    }
+
+    @ViewBuilder
+    private var recentChanges: some View {
+        let entries = control.entries(for: deviceID)
+        if !entries.isEmpty {
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(entries.prefix(20)) { entry in
+                        logRow(entry)
+                    }
+                    Button("Clear Changes", role: .destructive) {
+                        control.clearLog(for: deviceID)
+                    }
+                    .font(.caption)
+                }
+                .padding(.top, 4)
+            } label: {
+                Text("Changes Relay Sent (\(entries.count))")
+                    .font(.callout)
+            }
+        }
+    }
+
+    private func logRow(_ entry: KLANGControlLogEntry) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: Self.statusSymbol(entry.status))
+                .foregroundStyle(Self.statusColor(entry.status))
+                .font(.caption)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.summary)
+                    .font(.callout)
+                    .lineLimit(2)
+                Text([entry.date.formatted(date: .abbreviated, time: .standard), entry.source, Self.statusText(entry)]
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " \u{00B7} "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    static func statusText(_ entry: KLANGControlLogEntry) -> String {
+        let base: String
+        switch entry.status {
+        case .sent: base = "Checking\u{2026}"
+        case .confirmed: base = "Confirmed"
+        case .notApplied: base = "Didn\u{2019}t take"
+        case .unconfirmed: base = "Not confirmed"
+        case .notSent: base = "Not sent"
+        }
+        guard let detail = entry.detail, !detail.isEmpty, entry.status != .confirmed else { return base }
+        return "\(base): \(detail)"
+    }
+
+    static func statusSymbol(_ status: KLANGControlLogEntry.Status) -> String {
+        switch status {
+        case .sent: return "clock"
+        case .confirmed: return "checkmark.circle.fill"
+        case .notApplied, .notSent: return "exclamationmark.triangle.fill"
+        case .unconfirmed: return "questionmark.circle"
+        }
+    }
+
+    static func statusColor(_ status: KLANGControlLogEntry.Status) -> Color {
+        switch status {
+        case .sent, .unconfirmed: return .secondary
+        case .confirmed: return .green
+        case .notApplied, .notSent: return .orange
+        }
     }
 
     // MARK: Channels

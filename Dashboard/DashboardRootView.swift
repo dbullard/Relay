@@ -8352,6 +8352,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 graph.oscSendActionConfigByNodeId = graph.oscSendActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.notifyActionConfigByNodeId = graph.notifyActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.midiSendActionConfigByNodeId = graph.midiSendActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
+                graph.klangMuteActionConfigByNodeId = graph.klangMuteActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.repeaterActionConfigByNodeId = graph.repeaterActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
 
                 let portIdsToRemove = Set(graph.nodeIdByPortId.filter { ids.contains($0.value) }.map { $0.key })

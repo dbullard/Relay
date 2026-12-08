@@ -1,8 +1,9 @@
 import Combine
 import Foundation
 
-/// Keeps one read-only client running for each KLANG processor set up in Settings > Devices
-/// (and turned on there), and publishes what each one knows about once a second.
+/// Keeps one client running for each KLANG processor set up in Settings > Devices (and turned
+/// on there), and publishes what each one knows about once a second. Changes to a processor
+/// go through `setMute`, which checks `KLANGControlStore` first.
 @MainActor
 final class KLANGProcessorHub: ObservableObject {
     static let shared = KLANGProcessorHub()
@@ -13,8 +14,12 @@ final class KLANGProcessorHub: ObservableObject {
     private var clients: [UUID: KLANGProcessorClient] = [:]
     private var devicesCancellable: AnyCancellable?
     private var timer: Timer?
+    private var limiters: [UUID: KLANGWriteLimiter] = [:]
+    let control: KLANGControlStore
 
-    init() {}
+    init(control: KLANGControlStore = .shared) {
+        self.control = control
+    }
 
     func start() {
         guard devicesCancellable == nil else { return }
@@ -73,7 +78,71 @@ final class KLANGProcessorHub: ObservableObject {
 
     private func refresh() {
         let next = clients.mapValues(\.snapshot)
-        if next != snapshots { snapshots = next }
+        guard next != snapshots else { return }
+        snapshots = next
+        // Carry each change's check result into the log.
+        for snapshot in next.values {
+            for record in snapshot.writes where record.status != .sent {
+                let (status, detail) = Self.logStatus(record.status)
+                control.update(record.id, status: status, detail: detail)
+            }
+        }
+    }
+
+    // MARK: Control
+
+    /// Mutes, unmutes or toggles one input in one mix, if control is on for the processor and
+    /// the mix is allowed. Logs what it sent. `source` says what asked ("Automation: …").
+    @discardableResult
+    func setMute(
+        deviceID: UUID?,
+        mix: Int,
+        input: Int,
+        mode: KLANGMuteMode,
+        source: String,
+        now: Date = Date()
+    ) -> Result<KLANGControlLogEntry, KLANGControlRefusal> {
+        let device = deviceID.flatMap { id in ExternalDevicesStore.shared.devices.first { $0.id == id } }
+        let snapshot = deviceID.flatMap { snapshots[$0] ?? clients[$0]?.snapshot }
+        let planned = Self.muteWrite(
+            mode: mode, mix: mix, input: input, device: device,
+            control: deviceID.map(control.settings(for:)) ?? KLANGControlSettings(),
+            snapshot: snapshot
+        )
+        guard case .success(let write) = planned, let device, let client = clients[device.id], let snapshot else {
+            if case .failure(let refusal) = planned { return .failure(refusal) }
+            return .failure(.notConnected(device?.name ?? "The processor"))
+        }
+        guard limiters[device.id, default: KLANGWriteLimiter()].allow(now: now) else { return .failure(.rateLimited) }
+
+        let readMix = snapshot.state.mixes[mix]
+        let channel = readMix?.channels[input]
+        let entry = KLANGControlLogEntry(
+            id: UUID(),
+            date: now,
+            deviceID: device.id,
+            mix: mix,
+            mixName: readMix?.name ?? "",
+            input: input,
+            channelName: channel?.name ?? "",
+            muted: { if case .channelMute(_, _, let on) = write { return on }; return false }(),
+            source: source,
+            status: .sent,
+            detail: nil
+        )
+        control.append(entry)
+        client.send(write, id: entry.id)
+        return .success(entry)
+    }
+
+    static func logStatus(_ status: KLANGProcessorClient.WriteRecord.Status) -> (KLANGControlLogEntry.Status, String?) {
+        switch status {
+        case .sent: return (.sent, nil)
+        case .confirmed: return (.confirmed, nil)
+        case .notApplied: return (.notApplied, "The processor still shows the old setting.")
+        case .unconfirmed: return (.unconfirmed, "Relay couldn\u{2019}t read the mix again to check.")
+        case .notSent(let reason): return (.notSent, reason)
+        }
     }
 }
 

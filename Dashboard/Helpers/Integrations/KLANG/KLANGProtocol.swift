@@ -4,7 +4,7 @@ import Foundation
 
 /// KLANG immersive in-ear processors (KLANG:vokal, :konductor, :fabrik, DMI-KLANG) over OSC.
 ///
-/// Found on a KLANG:vokal+ running KOS 6.1.3 (2026-12-07). Relay only ever reads:
+/// Found on a KLANG:vokal+ running KOS 6.1.3 (2026-12-07). Reading takes four messages:
 ///
 /// 1. `/KLANGfabrik/control/ConnectRequest i <replyPort> i 60103 i 40 s <name> s <uid>` to UDP
 ///    9110. The processor answers with one `/KLANGapp/control/UserInfo` per mix. The version
@@ -19,8 +19,10 @@ import Foundation
 /// 4. `ConnectRequest` again about every 20 s. A client silent for 60 s stops getting meters.
 ///
 /// Replies come from another source port than 9110, so the socket must not be connected.
-/// Everything under `/Kf/ui` (without `/Relayed`), `/adm` and `/Kf/co` changes the processor:
-/// Relay never sends those. `KLANGRequest` is the only thing the client can send.
+/// Everything under `/Kf/ui` (without `/Relayed`), `/adm` and `/Kf/co` changes the processor.
+/// The read path sends only `KLANGRequest`s, none of which change anything. The one change
+/// Relay can make, a channel mute (`KLANGWrite`), goes through `KLANGProcessorHub.setMute`,
+/// which refuses it unless control is turned on for the processor and the mix is allowed.
 nonisolated enum KLANGProtocol {
     /// Where processors listen.
     static let processorPort: UInt16 = 9110
@@ -29,8 +31,7 @@ nonisolated enum KLANGProtocol {
     static let appPort: UInt16 = 9111
     /// Relay identifies as KLANG:app 6.1.3, the newest version tested.
     static let clientVersion: Int32 = 60103
-    /// The technician mode KLANG:app sends. 40 (Admin) is the only value tested; Relay still
-    /// sends nothing that changes the processor.
+    /// The technician mode KLANG:app sends. 40 (Admin) is the only value tested.
     static let technicianMode: Int32 = 40
     static let keepAliveInterval: TimeInterval = 20
     /// Ask again this often while the processor isn't answering.
@@ -50,7 +51,7 @@ nonisolated enum KLANGProtocol {
     /// Every address Relay may send. Tests check `KLANGRequest` stays inside it.
     static let readOnlyAddresses: Set<String> = [connectAddress, switchUserAddress, wantRelayedAddress]
 
-    /// True for addresses that change a processor. Relay must never send one.
+    /// True for addresses that change a processor. Only `KLANGWrite` may send one.
     static func isWriteAddress(_ address: String) -> Bool {
         let parts = address.lowercased().split(separator: "/")
         guard let first = parts.first, parts.last != "relayed" else { return false }
@@ -191,7 +192,7 @@ nonisolated enum KLANGProtocol {
 
 // MARK: - Requests
 
-/// Everything Relay can send to a processor. None of these change a mix.
+/// Everything the read path sends. None of these change a mix (see `KLANGWrite`).
 nonisolated enum KLANGRequest: Equatable, Sendable {
     case connect(replyPort: UInt16, clientName: String, uid: String)
     case switchUser(mix: Int, uid: String)
@@ -218,6 +219,47 @@ nonisolated enum KLANGRequest: Equatable, Sendable {
     }
 
     var encoded: Data { KLANGOSC.encode(address: address, arguments: arguments) }
+}
+
+// MARK: - Writes
+
+/// The changes Relay can make to a processor. Kept apart from `KLANGRequest` so the read path
+/// can't send one; only `KLANGProcessorHub.setMute` makes them, after its checks.
+///
+/// Checked live on a KLANG:vokal+ (KOS 6.1.3, 2026-12-08): `/Kf/ui/<mix>/ch/<input>/mute T|F
+/// s <uid>` mutes or unmutes an input in any mix, followed or not. The processor sends no
+/// reply and no echo to the sender, so the client reads the mix again to see it landed.
+/// Other remotes (KLANG:app) show the change.
+nonisolated enum KLANGWrite: Equatable, Sendable {
+    case channelMute(mix: Int, input: Int, on: Bool)
+
+    var mix: Int {
+        switch self {
+        case .channelMute(let mix, _, _): return mix
+        }
+    }
+
+    var address: String {
+        switch self {
+        case .channelMute(let mix, let input, _): return "/Kf/ui/\(mix)/ch/\(input)/mute"
+        }
+    }
+
+    func arguments(uid: String) -> [KLANGOSCArgument] {
+        switch self {
+        case .channelMute(_, _, let on): return [.bool(on), .string(uid)]
+        }
+    }
+
+    func encoded(uid: String) -> Data { KLANGOSC.encode(address: address, arguments: arguments(uid: uid)) }
+
+    /// True when `mix` (as last read) shows this change.
+    func isApplied(in mix: KLANGMix) -> Bool? {
+        switch self {
+        case .channelMute(_, let input, let on):
+            return mix.channels[input].map { $0.isMuted == on }
+        }
+    }
 }
 
 // MARK: - Events and state pieces

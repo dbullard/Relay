@@ -619,6 +619,11 @@ private func unavailableAddNodeHelp(for group: AddableGroup) -> AddNodeHelpConte
             title: "No Sennheiser Control Devices",
             message: "Add a Sennheiser device with control support in Connections before adding this action."
         )
+    case "action.klangMute":
+        return addNodeHelp(
+            title: "No KLANG Processors",
+            message: "Add a KLANG processor in Settings > Devices before adding this action."
+        )
     default:
         return addNodeHelp(
             title: "Node Unavailable",
@@ -670,6 +675,8 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.shureSendActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "action.sennheiserSend":
         tab.graph?.sennheiserSendActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case "action.klangMute":
+        tab.graph?.klangMuteActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "utility.delay":
         tab.graph?.delayActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "utility.condition":
@@ -2289,6 +2296,10 @@ private var availableSennheiserDevices: [ExternalDeviceConfig] {
     externalDevicesSnapshot.filter { $0.kind == .sennheiserWireless }
 }
 
+private var availableKLANGDevices: [ExternalDeviceConfig] {
+    externalDevicesSnapshot.filter { $0.kind == .klangProcessor }
+}
+
 private var availableShureDestinationDevices: [ExternalDeviceConfig] {
     availableShureDevices.filter { $0.shureSupportsDestinationCommands }
 }
@@ -2415,6 +2426,14 @@ private var addableGroups: [AddableGroup] {
             category: "Destinations",
             subtitle: "Send commands to Sennheiser receivers",
             isEnabled: !availableSennheiserDestinationDevices.isEmpty
+        ),
+        AddableGroup(
+            id: "action.klangMute",
+            title: "KLANG Mute",
+            systemImage: "headphones",
+            category: "Destinations",
+            subtitle: "Mute or unmute an input in a KLANG in-ear mix",
+            isEnabled: !availableKLANGDevices.isEmpty
         ),
         AddableGroup(
             id: "action.sendAllConsoles",
@@ -4269,6 +4288,33 @@ private func sennheiserSendActionConfigBinding(forNodeId nodeId: UUID) -> Bindin
     )
 }
 
+private func klangMuteActionConfigBinding(forNodeId nodeId: UUID) -> Binding<DashboardGraph.KLANGMuteActionConfig> {
+    Binding(
+        get: {
+            tab.graph?.klangMuteActionConfigByNodeId[nodeId.uuidString]
+                ?? DashboardGraph.KLANGMuteActionConfig()
+        },
+        set: { newValue in
+            commitGraphEdit {
+                ensureGraphForActionConfig()
+                tab.graph?.klangMuteActionConfigByNodeId[nodeId.uuidString] = newValue
+            }
+        }
+    )
+}
+
+/// Why a KLANG Mute node can't run as set up, or nil.
+private func klangMuteWarning(forNodeId nodeId: UUID) -> String? {
+    let devices = availableKLANGDevices
+    guard !devices.isEmpty else { return "No KLANG processors configured" }
+    let cfg = tab.graph?.klangMuteActionConfigByNodeId[nodeId.uuidString] ?? DashboardGraph.KLANGMuteActionConfig()
+    guard let device = devices.first(where: { $0.id == cfg.deviceId }) else { return "Choose a KLANG processor" }
+    let settings = KLANGControlStore.shared.settings(for: device.id)
+    guard settings.isEnabled else { return "Control is off for \(device.name)" }
+    guard settings.allows(mix: cfg.mix) else { return "Mix \(cfg.mix) isn\u{2019}t allowed on \(device.name)" }
+    return nil
+}
+
 private func shureAdditionalChannelBinding(forNodeId nodeId: UUID, index: Int) -> Binding<Int> {
     let cfg = shureSendActionConfigBinding(forNodeId: nodeId)
     return Binding(
@@ -4613,15 +4659,15 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
     let resolumeWarning = key == "action.resolumeTrigger" && ResolumeProfilesStore.shared.profiles.isEmpty
         ? "No Resolume connections configured"
         : nil
+    let klangWarning: String? = key == "action.klangMute" ? klangMuteWarning(forNodeId: nodeId) : nil
+    let destinationWarning: String? = shureWarning ?? sennheiserWarning ?? resolumeWarning ?? klangWarning
 
     let warningText = appControlError
         ?? proPresenterError
         ?? smartLightError
         ?? (showProPresenterWarning ? "No ProPresenter connections configured" : nil)
         ?? (showSmartLightWarning ? "No Smart Light connections configured" : nil)
-        ?? shureWarning
-        ?? sennheiserWarning
-        ?? resolumeWarning
+        ?? destinationWarning
     let warningStyle: ActionNodeWarningStyle = appControlError != nil || proPresenterError != nil || smartLightError != nil
         ? .error
         : .warning
@@ -4803,6 +4849,8 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
                 )
             } else if key == "action.resolumeTrigger" {
                 ResolumeTriggerActionSettingsView(config: resolumeTriggerActionConfigBinding(forNodeId: nodeId))
+            } else if key == "action.klangMute" {
+                KLANGMuteActionSettingsView(config: klangMuteActionConfigBinding(forNodeId: nodeId), devices: availableKLANGDevices)
             } else if key == "action.shureSend" {
                 let cfg = shureSendActionConfigBinding(forNodeId: nodeId)
                 let devices = availableShureDestinationDevices
@@ -5901,6 +5949,15 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
             if key == "action.sennheiserSend" {
                 if tab.graph?.sennheiserSendActionConfigByNodeId[nodeId.uuidString] == nil {
                     tab.graph?.sennheiserSendActionConfigByNodeId[nodeId.uuidString] = DashboardGraph.SennheiserSendActionConfig()
+                }
+            }
+
+            if key == "action.klangMute" {
+                if tab.graph?.klangMuteActionConfigByNodeId[nodeId.uuidString] == nil {
+                    let devices = availableKLANGDevices
+                    tab.graph?.klangMuteActionConfigByNodeId[nodeId.uuidString] = DashboardGraph.KLANGMuteActionConfig(
+                        deviceId: devices.count == 1 ? devices.first?.id : nil
+                    )
                 }
             }
 
@@ -11671,7 +11728,7 @@ private func confirmIfLive(title: String, message: String, confirmLabel: String 
 private static let liveGuardedActionKeys: Set<String> = [
     "action.oscSend", "action.httpRequest", "action.midiSend", "action.shureSend",
     "action.sennheiserSend", "action.sendAllConsoles", "action.proPresenterTrigger",
-    "action.resolumeTrigger", "action.smartLightControl"
+    "action.resolumeTrigger", "action.smartLightControl", "action.klangMute"
 ]
 
 /// What a Run of this action node would write to, for the Live Mode confirmation.
@@ -11699,6 +11756,10 @@ private func liveRunTargetDescription(nodeId: UUID, key: String) -> String {
     case "action.sennheiserSend":
         if let name = deviceName(graph?.sennheiserSendActionConfigByNodeId[id]?.deviceId) {
             return "Sennheiser \u{201C}\(name)\u{201D}"
+        }
+    case "action.klangMute":
+        if let cfg = graph?.klangMuteActionConfigByNodeId[id], let name = deviceName(cfg.deviceId) {
+            return "KLANG \u{201C}\(name)\u{201D} mix \(cfg.mix)"
         }
     case "action.midiSend":
         return "the node\u{2019}s MIDI destination"
@@ -12096,6 +12157,8 @@ extension GraphDashboardView {
                 errors[id] = "No Shure devices with control support configured"
             case "action.sennheiserSend" where availableSennheiserDestinationDevices.isEmpty:
                 errors[id] = "No Sennheiser devices with control support configured"
+            case "action.klangMute":
+                if let warning = klangMuteWarning(forNodeId: id) { errors[id] = warning }
             default:
                 break
             }

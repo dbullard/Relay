@@ -368,3 +368,171 @@ final class KLANGRelayIntegrationTests: XCTestCase {
         XCTAssertEqual(decoded.first?.host, "192.0.2.10")
     }
 }
+
+/// The control side: only channel mutes, only when control is on and the mix is allowed.
+@MainActor
+final class KLANGControlTests: XCTestCase {
+    private let deviceID = UUID()
+
+    private func device(enabled: Bool = true, kind: ExternalDeviceKind = .klangProcessor) -> ExternalDeviceConfig {
+        var device = ExternalDeviceConfig(id: deviceID, name: "Vokal", kind: kind, host: "192.0.2.10", port: 9110)
+        device.isEnabled = enabled
+        return device
+    }
+
+    private func snapshot(online: Bool = true, kickMuted: Bool = false, mix2Read: Bool = true) -> KLANGProcessorClient.Snapshot {
+        var state = KLANGProcessorState()
+        var mix = KLANGMix(number: 2, name: "WT 1")
+        mix.channels[1] = KLANGChannel(input: 1, name: "KICK", colorARGB: nil, isVisible: true, gainDB: 0,
+                                       isMuted: kickMuted, isSoloed: false, linkedStereoChannel: nil, groupID: nil)
+        mix.stateReadAt = mix2Read ? Date(timeIntervalSince1970: 100) : nil
+        state.mixes[2] = mix
+        return KLANGProcessorClient.Snapshot(phase: online ? .online : .notAnswering, state: state)
+    }
+
+    private func allowed(_ mixes: Set<Int> = [2]) -> KLANGControlSettings {
+        KLANGControlSettings(isEnabled: true, allowedMixes: mixes)
+    }
+
+    private func plan(
+        _ mode: KLANGMuteMode = .on, mix: Int = 2, input: Int = 1,
+        device: ExternalDeviceConfig?, control: KLANGControlSettings, snapshot: KLANGProcessorClient.Snapshot?
+    ) -> Result<KLANGWrite, KLANGControlRefusal> {
+        KLANGProcessorHub.muteWrite(mode: mode, mix: mix, input: input, device: device, control: control, snapshot: snapshot)
+    }
+
+    func testMuteWriteMatchesWhatTheProcessorTook() {
+        let write = KLANGWrite.channelMute(mix: 12, input: 3, on: true)
+        let message = KLANGOSC.decode(write.encoded(uid: "ab12")).first
+        XCTAssertEqual(message?.address, "/Kf/ui/12/ch/3/mute")
+        XCTAssertEqual(message?.arguments, [.bool(true), .string("ab12")])
+        XCTAssertEqual(KLANGOSC.decode(KLANGWrite.channelMute(mix: 1, input: 2, on: false).encoded(uid: "ab12")).first?.arguments,
+                       [.bool(false), .string("ab12")])
+        // It's a write, and the read path's list doesn't include it.
+        XCTAssertTrue(KLANGProtocol.isWriteAddress(write.address))
+        XCTAssertFalse(KLANGProtocol.readOnlyAddresses.contains(write.address))
+    }
+
+    func testMuteIsRefusedUnlessEveryCheckPasses() {
+        let on = snapshot()
+        XCTAssertEqual(plan(device: nil, control: allowed(), snapshot: on), .failure(.noDevice))
+        XCTAssertEqual(plan(device: device(kind: .audioConsole), control: allowed(), snapshot: on), .failure(.notKLANG("Vokal")))
+        XCTAssertEqual(plan(device: device(enabled: false), control: allowed(), snapshot: on), .failure(.turnedOff("Vokal")))
+        XCTAssertEqual(plan(device: device(), control: KLANGControlSettings(), snapshot: on), .failure(.controlOff("Vokal")))
+        XCTAssertEqual(plan(device: device(), control: KLANGControlSettings(isEnabled: false, allowedMixes: [2]), snapshot: on),
+                       .failure(.controlOff("Vokal")))
+        XCTAssertEqual(plan(device: device(), control: allowed([1, 3]), snapshot: on),
+                       .failure(.mixNotAllowed(device: "Vokal", mix: 2)))
+        XCTAssertEqual(plan(device: device(), control: allowed(), snapshot: nil), .failure(.notConnected("Vokal")))
+        XCTAssertEqual(plan(device: device(), control: allowed(), snapshot: snapshot(online: false)), .failure(.notConnected("Vokal")))
+        XCTAssertEqual(plan(device: device(), control: allowed(), snapshot: snapshot(mix2Read: false)), .failure(.mixNotRead(2)))
+        XCTAssertEqual(plan(input: 9, device: device(), control: allowed(), snapshot: on), .failure(.unknownInput(mix: 2, input: 9)))
+    }
+
+    func testMuteModes() {
+        let control = allowed()
+        XCTAssertEqual(plan(.on, device: device(), control: control, snapshot: snapshot()),
+                       .success(.channelMute(mix: 2, input: 1, on: true)))
+        XCTAssertEqual(plan(.off, device: device(), control: control, snapshot: snapshot(kickMuted: true)),
+                       .success(.channelMute(mix: 2, input: 1, on: false)))
+        XCTAssertEqual(plan(.toggle, device: device(), control: control, snapshot: snapshot(kickMuted: false)),
+                       .success(.channelMute(mix: 2, input: 1, on: true)))
+        XCTAssertEqual(plan(.toggle, device: device(), control: control, snapshot: snapshot(kickMuted: true)),
+                       .success(.channelMute(mix: 2, input: 1, on: false)))
+    }
+
+    func testWriteLimiterAllowsABurstThenSlows() {
+        var limiter = KLANGWriteLimiter()
+        let start = Date(timeIntervalSince1970: 1000)
+        for _ in 0..<Int(KLANGWriteLimiter.capacity) { XCTAssertTrue(limiter.allow(now: start)) }
+        XCTAssertFalse(limiter.allow(now: start))
+        XCTAssertFalse(limiter.allow(now: start.addingTimeInterval(0.1)))
+        XCTAssertTrue(limiter.allow(now: start.addingTimeInterval(0.35)))
+        XCTAssertFalse(limiter.allow(now: start.addingTimeInterval(0.36)))
+    }
+
+    func testWriteAppliedCheck() {
+        let mix = snapshot(kickMuted: true).state.mixes[2]!
+        XCTAssertEqual(KLANGWrite.channelMute(mix: 2, input: 1, on: true).isApplied(in: mix), true)
+        XCTAssertEqual(KLANGWrite.channelMute(mix: 2, input: 1, on: false).isApplied(in: mix), false)
+        XCTAssertNil(KLANGWrite.channelMute(mix: 2, input: 5, on: true).isApplied(in: mix))
+    }
+
+    func testRotationWaitsForAReadBeforeSwitching() {
+        var state = KLANGProcessorState()
+        var rotation = KLANGMixRotation()
+        let t0 = Date(timeIntervalSince1970: 1000)
+        XCTAssertTrue(rotation.canSwitch(state: state, now: t0))
+        rotation.follow(4, now: t0)
+        XCTAssertEqual(rotation.followed, 4)
+        XCTAssertFalse(rotation.canSwitch(state: state, now: t0.addingTimeInterval(1)))
+        var mix = KLANGMix(number: 4, name: "WT 3")
+        mix.stateReadAt = t0.addingTimeInterval(1)
+        state.mixes[4] = mix
+        XCTAssertFalse(rotation.canSwitch(state: state, now: t0.addingTimeInterval(1.1)))
+        XCTAssertTrue(rotation.canSwitch(state: state, now: t0.addingTimeInterval(1.01 + KLANGMixRotation.settle)))
+        // A read that never comes stops blocking after the timeout.
+        rotation.follow(5, now: t0)
+        XCTAssertTrue(rotation.canSwitch(state: state, now: t0.addingTimeInterval(KLANGMixRotation.readTimeout)))
+    }
+
+    func testControlStoreStartsOffAndPersists() throws {
+        let suite = "KLANGControlTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = KLANGControlStore(defaults: defaults)
+        XCTAssertEqual(store.settings(for: deviceID), KLANGControlSettings())
+        XCTAssertFalse(store.settings(for: deviceID).allows(mix: 1))
+        store.setMix(3, allowed: true, for: deviceID)
+        XCTAssertFalse(store.settings(for: deviceID).allows(mix: 3), "allowing a mix doesn't turn control on")
+        store.setEnabled(true, for: deviceID)
+        XCTAssertTrue(store.settings(for: deviceID).allows(mix: 3))
+
+        let entry = KLANGControlLogEntry(id: UUID(), date: Date(timeIntervalSince1970: 5), deviceID: deviceID, mix: 3,
+                                         mixName: "WT 2", input: 1, channelName: "KICK", muted: true,
+                                         source: "Automation", status: .sent, detail: nil)
+        store.append(entry)
+        store.update(entry.id, status: .confirmed, detail: nil)
+        XCTAssertEqual(entry.summary, "Muted 1 KICK in WT 2")
+
+        let reopened = KLANGControlStore(defaults: defaults)
+        XCTAssertTrue(reopened.settings(for: deviceID).allows(mix: 3))
+        XCTAssertEqual(reopened.entries(for: deviceID).map(\.status), [.confirmed])
+        reopened.setMix(3, allowed: false, for: deviceID)
+        XCTAssertFalse(reopened.settings(for: deviceID).allows(mix: 3))
+        reopened.clearLog(for: deviceID)
+        XCTAssertTrue(KLANGControlStore(defaults: defaults).entries(for: deviceID).isEmpty)
+    }
+
+    func testHubRefusesAnUnknownDeviceWithoutSending() throws {
+        let suite = "KLANGControlTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let control = KLANGControlStore(defaults: defaults)
+        let hub = KLANGProcessorHub(control: control)
+        XCTAssertEqual(hub.setMute(deviceID: UUID(), mix: 1, input: 1, mode: .on, source: "Test").failure, .noDevice)
+        XCTAssertEqual(hub.setMute(deviceID: nil, mix: 1, input: 1, mode: .on, source: "Test").failure, .noDevice)
+        XCTAssertTrue(control.log.isEmpty)
+    }
+
+    func testMuteActionConfigLoadsPartialData() throws {
+        let empty = try JSONDecoder().decode(DashboardGraph.KLANGMuteActionConfig.self, from: Data("{}".utf8))
+        XCTAssertNil(empty.deviceId)
+        XCTAssertEqual(empty.mix, 1)
+        XCTAssertEqual(empty.mode, .on)
+        let bad = try JSONDecoder().decode(DashboardGraph.KLANGMuteActionConfig.self, from: Data(#"{"mix":4,"mode":"explode"}"#.utf8))
+        XCTAssertEqual(bad.mix, 4)
+        XCTAssertEqual(bad.mode, .on)
+        let config = DashboardGraph.KLANGMuteActionConfig(deviceId: deviceID, mix: 12, input: 7, mode: .toggle, mixName: "WT 10", channelName: "OH")
+        let decoded = try JSONDecoder().decode(DashboardGraph.KLANGMuteActionConfig.self, from: JSONEncoder().encode(config))
+        XCTAssertEqual(decoded, config)
+    }
+}
+
+private extension Result {
+    var failure: Failure? {
+        if case .failure(let error) = self { return error }
+        return nil
+    }
+}
