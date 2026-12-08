@@ -8892,6 +8892,18 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                     moduleIdMap: moduleIdMap
                 )
             }
+            // A tab on the shared board has no graph of its own: wire the copy's nodes in the
+            // shared graph like the original's, so the copy keeps its automation.
+            if newTab.graph == nil, GraphBoardTabs.isOnSharedBoard(sourceTab), let shared = universalGraph,
+               let copied = GraphBoardTabs.copyingTabAutomation(
+                   from: sourceTab.id,
+                   to: newTab.id,
+                   tileIdMap: tileIdMap,
+                   moduleIdMap: moduleIdMap,
+                   in: shared
+               ) {
+                universalGraph = copied
+            }
 
             if !newTab.tileGroups.isEmpty {
                 var remapped: [DashboardTileGroup] = []

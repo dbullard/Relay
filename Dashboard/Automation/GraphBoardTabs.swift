@@ -87,6 +87,113 @@ enum GraphBoardTabs {
 
 }
 
+extension GraphBoardTabs {
+    /// The shared graph with a duplicated tab's nodes wired like the original's: each of the
+    /// original tab's tile, Button and canvas nodes gets a copy for the new tab, with its
+    /// settings, layout and links. Links go to the same action nodes, so the copy fires the
+    /// same automation from its own tiles; actions and other graph-only nodes aren't copied.
+    /// The copies sit below the board, in the original's arrangement. Nil when the original
+    /// tab has nothing on the board.
+    ///
+    /// - `tileIdMap`, `moduleIdMap`: as for `DashboardGraph.duplicatedForTab`.
+    static func copyingTabAutomation(
+        from oldTabId: UUID, to newTabId: UUID,
+        tileIdMap: [UUID: UUID], moduleIdMap: [UUID: UUID],
+        in graph: DashboardGraph
+    ) -> DashboardGraph? {
+        var idMap = tileIdMap.merging(moduleIdMap) { tileId, _ in tileId }
+        for key in ModuleGraphNodeCatalog.automatedNodeKeys.union(ModuleGraphNodeCatalog.keptForPlannedAutomationNodeKeys) {
+            idMap[ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: oldTabId, groupKey: key)] =
+                ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: newTabId, groupKey: key)
+        }
+        let replacements = Dictionary(idMap.map { ($0.key.uuidString, $0.value.uuidString) },
+                                      uniquingKeysWith: { first, _ in first })
+        let pattern = uuidPattern
+
+        func mentionsTab(_ text: String) -> Bool {
+            let source = text as NSString
+            return pattern.matches(in: text, range: NSRange(location: 0, length: source.length))
+                .contains { replacements[source.substring(with: $0.range).uppercased()] != nil }
+        }
+        func remappedText(_ text: String) -> String {
+            let source = text as NSString
+            var output = ""
+            var copiedUpTo = 0
+            for match in pattern.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+                guard let replacement = replacements[source.substring(with: match.range).uppercased()] else { continue }
+                output += source.substring(with: NSRange(location: copiedUpTo, length: match.range.location - copiedUpTo))
+                output += replacement
+                copiedUpTo = match.range.location + match.range.length
+            }
+            return output + source.substring(from: copiedUpTo)
+        }
+        func remappedValue(_ value: Any) -> Any? {
+            if let string = value as? String { return remappedText(string) }
+            guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
+                  let text = String(data: data, encoding: .utf8) else { return nil }
+            return try? JSONSerialization.jsonObject(with: Data(remappedText(text).utf8), options: [.fragmentsAllowed])
+        }
+        func text(_ value: Any) -> String {
+            if let string = value as? String { return string }
+            guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]) else { return "" }
+            return String(data: data, encoding: .utf8) ?? ""
+        }
+
+        guard let data = try? JSONEncoder().encode(graph),
+              var form = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        var changed = false
+        let notNodeData: Set<String> = ["id", "name", "tileLayouts", "wordTriggerConfigTabId"]
+        for (table, value) in form where !notNodeData.contains(table) {
+            if var dictionary = value as? [String: Any] {
+                for (key, entry) in dictionary where mentionsTab(key) {
+                    let newKey = remappedText(key)
+                    guard dictionary[newKey] == nil, let newEntry = remappedValue(entry) else { continue }
+                    dictionary[newKey] = newEntry
+                    changed = true
+                }
+                form[table] = dictionary
+            } else if var list = value as? [Any] {
+                let existing = Set(list.map(text))
+                for element in list {
+                    let elementText = text(element)
+                    guard mentionsTab(elementText) else { continue }
+                    if table == "links", var link = remappedValue(element) as? [String: Any] {
+                        link["id"] = UUID().uuidString
+                        list.append(link)
+                        changed = true
+                    } else if table == "moduleGroupNodeInstances" || element is String,
+                              let copy = remappedValue(element), !existing.contains(text(copy)) {
+                        list.append(copy)
+                        changed = true
+                    }
+                }
+                form[table] = list
+            }
+        }
+
+        var copiedLayouts: [UUID: TileGraphLayout] = [:]
+        for (oldId, layout) in graph.tileLayouts {
+            guard let newId = idMap[oldId], graph.tileLayouts[newId] == nil else { continue }
+            copiedLayouts[newId] = layout
+        }
+        guard changed || !copiedLayouts.isEmpty else { return nil }
+        if let boardBottom = graph.tileLayouts.values.map(\.position.y).max(),
+           let copiesTop = copiedLayouts.values.map(\.position.y).min() {
+            let shift = boardBottom + GlobalAutomationMerge.mergedNodeGap - copiesTop
+            for id in copiedLayouts.keys { copiedLayouts[id]?.position.y += shift }
+        }
+
+        guard let output = try? JSONSerialization.data(withJSONObject: form),
+              var result = try? JSONDecoder().decode(DashboardGraph.self, from: output) else { return nil }
+        result.tileLayouts = graph.tileLayouts.merging(copiedLayouts) { original, _ in original }
+        return result
+    }
+
+    private static let uuidPattern = try! NSRegularExpression(
+        pattern: "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
+    )
+}
+
 extension DashboardGraph {
     /// Moves Word Trigger rules that no node uses any more onto `canonicalNodeId`, merging by
     /// phrase, and repoints links from their rule ports to the matching rule there. Rules are
