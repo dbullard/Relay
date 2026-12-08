@@ -3684,6 +3684,13 @@ private func boardNodeId(for group: ModuleGroup) -> UUID {
     group.nodeId ?? groupNodeId(for: group.key)
 }
 
+/// What standalone Word Trigger nodes say when no Live Transcription tile can hear the rules
+/// they share.
+private var standaloneWordTriggerWarning: String? {
+    let board = [GraphBoardTab(id: tab.id, name: tab.name, tiles: tilesSnapshot)] + otherBoardTabs
+    return GraphBoardTabs.standaloneWordTriggerWarning(board: board, configTabId: wordTriggerConfigTabId ?? tab.id)
+}
+
 /// The Word Trigger node whose rules standalone Word Trigger nodes share.
 private var wordTriggerConfigNodeId: UUID {
     ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: wordTriggerConfigTabId ?? tab.id, groupKey: "moduleGroup.transcription")
@@ -7760,7 +7767,8 @@ private func moduleGroupNodeBaseView(
                 isSelected: selectedGraphNodeIds.contains(nodeId),
                 performGraphEdit: performGraphEdit,
                 pcoRundownSnapshotTitles: tab.pcoRundownSnapshotTitles,
-                wordTriggerSharedConfigKey: sharedWordTriggerKey
+                wordTriggerSharedConfigKey: sharedWordTriggerKey,
+                wordTriggerListenerWarning: key == "moduleGroup.wordTrigger" ? standaloneWordTriggerWarning : nil
             )
         } else {
             ModuleGroupNodeView(

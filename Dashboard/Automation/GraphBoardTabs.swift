@@ -56,20 +56,35 @@ enum GraphBoardTabs {
         return graph
     }
 
+    /// What a standalone Word Trigger node says when nothing can hear its rules. They belong
+    /// to the Live Transcription node of `configTabId`, so they only fire while that tab has a
+    /// Live Transcription tile. Nil while it has one. `board` is every tab on the board,
+    /// selected tab included.
+    static func standaloneWordTriggerWarning(board: [GraphBoardTab], configTabId: UUID) -> String? {
+        let configTab = board.first { $0.id == configTabId }
+        if let configTab, hasTranscriptionTile(configTab.tiles) { return nil }
+        guard board.count > 1, let name = configTab?.name else {
+            return "This tab has no Live Transcription tile, so these rules won\u{2019}t fire. Add one to hear them."
+        }
+        return "\u{201C}\(name)\u{201D} has no Live Transcription tile, so these rules won\u{2019}t fire. Add one to \u{201C}\(name)\u{201D} to hear them."
+    }
+
+    private static func hasTranscriptionTile(_ tiles: [DashboardTileModel]) -> Bool {
+        tiles.contains { tile in
+            (tile.modules ?? []).contains { module in
+                if case .liveTranscription = module.kind { return true }
+                return false
+            }
+        }
+    }
+
     private static func validPin(_ pin: UUID?, in tabs: [DashboardTab]) -> UUID? {
         guard let pin, tabs.contains(where: { $0.id == pin && isOnSharedBoard($0) }) else { return nil }
         return pin
     }
 
     private static func firstTranscriptionTabId(in tabs: [DashboardTab]) -> UUID? {
-        tabs.first { tab in
-            isOnSharedBoard(tab) && tab.tiles.contains { tile in
-                (tile.modules ?? []).contains { module in
-                    if case .liveTranscription = module.kind { return true }
-                    return false
-                }
-            }
-        }?.id
+        tabs.first { isOnSharedBoard($0) && hasTranscriptionTile($0.tiles) }?.id
     }
 
     /// The shared graph with a Button trigger node for every canvas Button on the tabs that
