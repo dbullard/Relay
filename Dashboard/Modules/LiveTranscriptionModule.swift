@@ -128,6 +128,15 @@ nonisolated struct LiveTranscriptionSourceConfig: Identifiable, Codable, Equatab
     var color: CodableColor
     var isEnabled: Bool
     var transInputID: UUID?   // references TranscriptionInputConfig in global store
+    /// Stored as optional so sources saved before this setting existed still decode.
+    private var liveModeOnly: Bool?
+
+    /// Transcribed only while the dashboard is in Live mode, even when the tile keeps
+    /// listening outside it.
+    var isLiveModeOnly: Bool {
+        get { liveModeOnly == true }
+        set { liveModeOnly = newValue ? true : nil }
+    }
 
     init(
         id: UUID = UUID(),
@@ -175,6 +184,9 @@ struct LiveTranscriptionModuleModel: Codable, Equatable {
     var includeTimestampsInExport: Bool
     var includeSourceNamesInExport: Bool
     var usesRelativeTimestamps: Bool?
+    /// Keep transcribing outside Live mode, so word-trigger automations still fire while
+    /// the dashboard is being edited. Inputs marked Live mode only still stop.
+    var listensOutsideLiveMode: Bool
 
     init(
         isEnabled: Bool = true,
@@ -186,9 +198,11 @@ struct LiveTranscriptionModuleModel: Codable, Equatable {
         quality: LiveTranscriptionQualityMode = .balanced,
         includeTimestampsInExport: Bool = true,
         includeSourceNamesInExport: Bool = true,
-        usesRelativeTimestamps: Bool? = false
+        usesRelativeTimestamps: Bool? = false,
+        listensOutsideLiveMode: Bool = true
     ) {
         self.isEnabled = isEnabled
+        self.listensOutsideLiveMode = listensOutsideLiveMode
         if let sources {
         self.sources = sources
         } else {
@@ -210,6 +224,23 @@ struct LiveTranscriptionModuleModel: Codable, Equatable {
         self.includeTimestampsInExport = includeTimestampsInExport
         self.includeSourceNamesInExport = includeSourceNamesInExport
         self.usesRelativeTimestamps = usesRelativeTimestamps
+    }
+}
+
+extension LiveTranscriptionModuleModel {
+    /// Whether the tile should be transcribing. In Live mode this is the old rule (enabled);
+    /// outside it the tile also needs its switch on and at least one input not kept to Live mode.
+    func shouldListen(isLiveMode: Bool) -> Bool {
+        guard isEnabled else { return false }
+        return isLiveMode || !sourcesToTranscribe(isLiveMode: false).isEmpty
+    }
+
+    /// The enabled inputs that should be transcribed in the given mode.
+    func sourcesToTranscribe(isLiveMode: Bool) -> [LiveTranscriptionSourceConfig] {
+        sources.filter { source in
+            guard source.isEnabled else { return false }
+            return isLiveMode || (listensOutsideLiveMode && !source.isLiveModeOnly)
+        }
     }
 }
 
@@ -929,6 +960,8 @@ final class LiveTranscriptionController: ObservableObject {
     private var settings: LiveTranscriptionModuleModel
     private var tabSnapshot: DashboardTab
     private var isLiveMode = false
+    /// False while the iPad app is in the background: nothing is transcribed then, Live mode or not.
+    private var isSceneActive = true
     private var isLinked = false
     private var isRunning = false
     private var isStarting = false
@@ -1091,7 +1124,8 @@ final class LiveTranscriptionController: ObservableObject {
         }
         if requiresPipelineRestart(from: previousSettings, to: settings) {
             evaluateRunState(restartIfRunning: true)
-        } else if previousSettings.isEnabled != settings.isEnabled {
+        } else if previousSettings.isEnabled != settings.isEnabled
+                    || previousSettings.listensOutsideLiveMode != settings.listensOutsideLiveMode {
             evaluateRunState(restartIfRunning: false)
         }
     }
@@ -1121,10 +1155,25 @@ final class LiveTranscriptionController: ObservableObject {
     }
 
     func setLiveMode(_ isLiveMode: Bool) {
-        let wasLive = self.isLiveMode
-        guard wasLive != isLiveMode else { return }
+        guard self.isLiveMode != isLiveMode else { return }
+        let previousSelection = dashboardSourceSelection(in: tabSnapshot)
         self.isLiveMode = isLiveMode
-        evaluateRunState(restartIfRunning: isLiveMode && !wasLive)
+        let updatedSelection = dashboardSourceSelection(in: tabSnapshot)
+        // A tile that keeps listening outside Live mode carries on through the switch unless
+        // the inputs being transcribed change (an input kept to Live mode joins or leaves).
+        let sourcesChanged = updatedSelection.allowedSources.map(\.id) != previousSelection.allowedSources.map(\.id)
+            || updatedSelection.allAllowedSourceIDs != previousSelection.allAllowedSourceIDs
+        evaluateRunState(restartIfRunning: sourcesChanged)
+    }
+
+    func setSceneActive(_ isActive: Bool) {
+        guard isSceneActive != isActive else { return }
+        isSceneActive = isActive
+        evaluateRunState(restartIfRunning: false)
+    }
+
+    private var shouldRunNow: Bool {
+        isSceneActive && settings.shouldListen(isLiveMode: isLiveMode)
     }
 
     func setLinkState(_ isLinked: Bool) {
@@ -1197,7 +1246,7 @@ final class LiveTranscriptionController: ObservableObject {
         retryWorkItem?.cancel()
         retryWorkItem = nil
 
-        let shouldRun = isLiveMode && settings.isEnabled
+        let shouldRun = shouldRunNow
         if shouldRun {
             #if os(iOS)
             if settings.sources.count > 1 {
@@ -1237,8 +1286,7 @@ final class LiveTranscriptionController: ObservableObject {
 
         guard Self.activeControllers[tileId]?.controller === self else { return }
         guard generation == startGeneration else { return }
-        guard settings.isEnabled else { return }
-        guard isLiveMode else { return }
+        guard shouldRunNow else { return }
 
         let permissionGranted = await ensurePermissions()
         guard Self.activeControllers[tileId]?.controller === self else { return }
@@ -1486,7 +1534,7 @@ final class LiveTranscriptionController: ObservableObject {
     }
 
     private func audioDevicesDidChange() {
-        guard isLiveMode, settings.isEnabled, !isStarting else { return }
+        guard shouldRunNow, !isStarting else { return }
         guard isRunning else {
             // Every source may have been missing its device; try again now.
             evaluateRunState(restartIfRunning: false)
@@ -1560,7 +1608,7 @@ final class LiveTranscriptionController: ObservableObject {
                 continue
             }
             guard case .liveTranscription(let model) = module.kind else { continue }
-            let enabledSources = model.sources.filter(\.isEnabled)
+            let enabledSources = model.sourcesToTranscribe(isLiveMode: isLiveMode)
             totalEnabledSources += enabledSources.count
             if remainingSlots > 0 {
                 allAllowedSources.append(contentsOf: enabledSources.prefix(remainingSlots))
@@ -1578,7 +1626,7 @@ final class LiveTranscriptionController: ObservableObject {
         }
 
         if totalEnabledSources == 0 {
-            let enabledSources = settings.sources.filter(\.isEnabled)
+            let enabledSources = settings.sourcesToTranscribe(isLiveMode: isLiveMode)
             return DashboardTranscriptionSourceSelection(
                 allowedSources: Array(enabledSources.prefix(sourceLimit)),
                 allAllowedSources: Array(enabledSources.prefix(sourceLimit)),
@@ -2287,6 +2335,12 @@ struct LiveTranscriptionTileView: View {
         isLiveMode || liveModeEnabled
     }
 
+    /// Live mode, or outside it while this tile keeps listening: the badge shows the
+    /// recognizer's state rather than "Live Mode Off".
+    private var isListeningMode: Bool {
+        effectiveLiveMode || LiveTranscriptionTileView.resolveModel(module: module).shouldListen(isLiveMode: false)
+    }
+
     private var preferredTranscriptionLocaleIdentifier: String? {
         let trimmed = transcriptionLocaleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
@@ -2553,7 +2607,7 @@ struct LiveTranscriptionTileView: View {
             .onChange(of: scenePhase) { _, phase in
                 guard !isLANSnapshotRendering else { return }
                 #if os(iOS)
-                controller.setLiveMode(effectiveLiveMode && phase == .active)
+                controller.setSceneActive(phase == .active)
                 #endif
             }
             .onReceive(SharedSecondTicker.shared.publisher) { date in
@@ -2822,7 +2876,7 @@ struct LiveTranscriptionTileView: View {
                 .fill(statusColor)
                 .frame(width: 7, height: 7)
 
-            Text(effectiveLiveMode ? statusLabel : "Live Mode Off")
+            Text(isListeningMode ? statusLabel : "Live Mode Off")
                 .font(.system(size: liveTranscriptionMetadataFontSize, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -2842,7 +2896,7 @@ struct LiveTranscriptionTileView: View {
     }
 
     private var statusColor: Color {
-        guard effectiveLiveMode else { return Color.white.opacity(0.58) }
+        guard isListeningMode else { return Color.white.opacity(0.58) }
         switch controller.state {
         case .listening:
             return .green
@@ -3382,5 +3436,6 @@ extension LiveTranscriptionModuleModel {
         includeTimestampsInExport = try container.decodeIfPresent(Bool.self, forKey: .includeTimestampsInExport) ?? includeTimestampsInExport
         includeSourceNamesInExport = try container.decodeIfPresent(Bool.self, forKey: .includeSourceNamesInExport) ?? includeSourceNamesInExport
         usesRelativeTimestamps = try container.decodeIfPresent(Bool.self, forKey: .usesRelativeTimestamps)
+        listensOutsideLiveMode = try container.decodeIfPresent(Bool.self, forKey: .listensOutsideLiveMode) ?? listensOutsideLiveMode
     }
 }

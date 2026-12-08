@@ -1728,6 +1728,21 @@ extension DashboardTileEditView {
             ))
             .textFieldStyle(.roundedBorder)
 
+            Toggle("Live mode only", isOn: Binding(
+                get: { ctx.currentModel.sources.indices.contains(idx) ? ctx.currentModel.sources[idx].isLiveModeOnly : false },
+                set: { v in
+                    var updated = ctx.currentModel
+                    guard updated.sources.indices.contains(idx) else { return }
+                    updated.sources[idx].isLiveModeOnly = v
+                    ctx.updateModel(updated)
+                }
+            ))
+            .font(.caption)
+            .disabled(!ctx.currentModel.listensOutsideLiveMode)
+            .help(ctx.currentModel.listensOutsideLiveMode
+                  ? "Stop transcribing this input outside Live mode."
+                  : "Turn on Listen outside Live mode to choose inputs.")
+
             // Read-only summary from resolved global input
             if let resolved = resolvedInput {
                 #if os(macOS)
@@ -1955,6 +1970,18 @@ extension DashboardTileEditView {
                     get: { currentModel.isEnabled },
                     set: { v in var u = currentModel; u.isEnabled = v; updateModel(u) }
                 ))
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle("Listen outside Live mode", isOn: Binding(
+                        get: { currentModel.listensOutsideLiveMode },
+                        set: { v in var u = currentModel; u.listensOutsideLiveMode = v; updateModel(u) }
+                    ))
+                    Text(currentModel.listensOutsideLiveMode
+                         ? "Keeps transcribing while you edit, so word triggers still fire. Inputs set to Live mode only still stop."
+                         : "Transcribes only in Live mode.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Text("Label")
                     TextField("Live Transcription", text: Binding(
