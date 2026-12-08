@@ -61,10 +61,10 @@ final class GlobalAutomationMergeTests: XCTestCase {
         let sharedNode = node()
         shared.moduleGroupNodeInstances = [sharedNode]
         var first = DashboardGraph()
-        let firstNode = node()
+        let firstNode = node("trigger.time")
         first.moduleGroupNodeInstances = [firstNode]
         var second = DashboardGraph()
-        let secondNode = node()
+        let secondNode = node("action.oscSend")
         second.moduleGroupNodeInstances = [secondNode]
         let tabs = [perTabTab("Current Sunday", graph: first), perTabTab("Christmas Week 1", graph: second)]
 
@@ -162,7 +162,7 @@ final class GlobalAutomationMergeTests: XCTestCase {
         var shared = DashboardGraph()
         shared.moduleGroupNodeInstances = [existing]
         shared.tileLayouts[existing.id] = TileGraphLayout(position: CGPoint(x: 0, y: 400))
-        let incoming = node()
+        let incoming = node("action.oscSend")
         var tabGraph = DashboardGraph()
         tabGraph.moduleGroupNodeInstances = [incoming]
         tabGraph.tileLayouts[incoming.id] = TileGraphLayout(position: CGPoint(x: 30, y: 0))
@@ -193,6 +193,148 @@ final class GlobalAutomationMergeTests: XCTestCase {
         XCTAssertEqual(variables[sharedVariable.id.uuidString]?.name, "Song")
         XCTAssertEqual(variables[tabVariable.id.uuidString]?.name, "song (Christmas Week 1)")
         XCTAssertEqual(variables[otherVariable.id.uuidString]?.name, "Key")
+    }
+
+    // MARK: - Copies of the same chain
+
+    private func variable(_ name: String, id: UUID = UUID(), text: String = "") -> (DashboardGraph.ModuleGroupNodeInstance, DashboardGraph.VariableNodeConfig) {
+        (node("utility.variable", id: id), .init(id: id, name: name, manualTextValue: text))
+    }
+
+    /// A trigger feeding a variable, with its own settings, as a graph of its own. Copies of a
+    /// tab's graph keep the ids inside node settings and links; only node ids change.
+    private func chainGraph(variableName: String, linkId: UUID = UUID(), ruleId: UUID = UUID(), configId: UUID = UUID()) -> DashboardGraph {
+        let trigger = node("moduleGroup.wordTrigger")
+        let (variableNode, variableConfig) = variable(variableName)
+        var graph = DashboardGraph()
+        graph.moduleGroupNodeInstances = [trigger, variableNode]
+        graph.wordTriggerConfigByNodeId[trigger.id.uuidString] = .init(id: configId, rules: [.init(id: ruleId, phrase: "amen")])
+        graph.variableNodeConfigByNodeId[variableNode.id.uuidString] = variableConfig
+        graph.links = [link(from: trigger.id, to: variableNode.id, id: linkId)]
+        return graph
+    }
+
+    func testCopyOfAChainTheSharedGraphAlreadyHasIsLeftOut() {
+        let linkId = UUID(), ruleId = UUID(), configId = UUID()
+        let shared = chainGraph(variableName: "Song", linkId: linkId, ruleId: ruleId, configId: configId)
+        let copy = chainGraph(variableName: "Song", linkId: linkId, ruleId: ruleId, configId: configId)
+
+        let result = GlobalAutomationMerge.merged(tabs: [perTabTab("MAIN Copy", graph: copy)], universalGraph: shared)
+        let merged = try! XCTUnwrap(result.universalGraph)
+
+        XCTAssertEqual(Set(merged.moduleGroupNodeInstances.map(\.id)), Set(shared.moduleGroupNodeInstances.map(\.id)))
+        XCTAssertEqual(merged.links.count, 1)
+        XCTAssertEqual(merged.variableNodeConfigByNodeId.values.map(\.name), ["Song"], "no \"Song (MAIN Copy)\"")
+        XCTAssertEqual(merged.wordTriggerConfigByNodeId.count, 1)
+    }
+
+    func testDuplicatedTabsChainsDoNotRunTwiceAfterMerging() {
+        let original = perTabTab("MAIN", graph: chainGraph(variableName: "Song"))
+        var duplicate = perTabTab("MAIN Copy", graph: nil)
+        duplicate.graph = original.graph?.duplicatedForTab(oldTabId: original.id, newTabId: duplicate.id, tileIdMap: [:], moduleIdMap: [:])
+
+        let result = GlobalAutomationMerge.merged(tabs: [original, duplicate], universalGraph: nil)
+
+        XCTAssertEqual(result.universalGraph?.moduleGroupNodeInstances.count, 2)
+        XCTAssertEqual(result.universalGraph?.links.count, 1)
+    }
+
+    func testCopyThatAnotherNodesSettingsPointAtIsKept() {
+        let variableId = UUID()
+        let (sharedNode, sharedConfig) = variable("Song")
+        var shared = DashboardGraph()
+        shared.moduleGroupNodeInstances = [sharedNode]
+        shared.variableNodeConfigByNodeId[sharedNode.id.uuidString] = .init(id: sharedNode.id, name: sharedConfig.name)
+        let (tabNode, _) = variable("Song", id: variableId)
+        let condition = node("utility.condition")
+        var tabGraph = DashboardGraph()
+        tabGraph.moduleGroupNodeInstances = [tabNode, condition]
+        tabGraph.variableNodeConfigByNodeId[variableId.uuidString] = .init(id: variableId, name: "Song")
+        tabGraph.conditionNodeConfigByNodeId[condition.id.uuidString] = .init(
+            id: condition.id, sourceKind: .variable, operator: .isTrue, variableNodeId: variableId)
+
+        let result = GlobalAutomationMerge.merged(tabs: [perTabTab("Tab 2", graph: tabGraph)], universalGraph: shared)
+
+        XCTAssertTrue(result.universalGraph?.moduleGroupNodeInstances.contains { $0.id == variableId } ?? false,
+                      "the condition still has its variable")
+    }
+
+    func testChainWithADifferentSettingIsKept() {
+        let linkId = UUID(), ruleId = UUID(), configId = UUID()
+        let shared = chainGraph(variableName: "Song", linkId: linkId, ruleId: ruleId, configId: configId)
+        let different = chainGraph(variableName: "Key", linkId: linkId, ruleId: ruleId, configId: configId)
+
+        let result = GlobalAutomationMerge.merged(tabs: [perTabTab("Tab 2", graph: different)], universalGraph: shared)
+
+        XCTAssertEqual(result.universalGraph?.moduleGroupNodeInstances.count, 4)
+        XCTAssertEqual(result.universalGraph?.links.count, 2)
+    }
+
+    func testChainLinkedToATileOrCanvasNodeIsAlwaysKept() {
+        let tileId = UUID()
+        func graph() -> DashboardGraph {
+            let action = node("action.oscSend")
+            var graph = DashboardGraph()
+            graph.moduleGroupNodeInstances = [action]
+            graph.links = [link(from: tileId, to: action.id)]
+            return graph
+        }
+
+        let result = GlobalAutomationMerge.merged(tabs: [perTabTab("Tab 2", graph: graph())], universalGraph: graph())
+
+        XCTAssertEqual(result.universalGraph?.moduleGroupNodeInstances.count, 2)
+    }
+
+    // MARK: - Renamed variables
+
+    private func textTile(_ text: String) -> DashboardTileModel {
+        DashboardTileModel(id: UUID(), name: "Notes", kind: .empty,
+                           modules: [DashboardModuleModel(kind: .text(TextModuleModel(content: AttributedString(text))), order: 0)],
+                           offset: .zero)
+    }
+
+    private func text(of tab: DashboardTab) -> String {
+        guard case .text(let model)? = tab.tiles.first?.modules?.first?.kind else { return "" }
+        return String(model.content.characters)
+    }
+
+    func testTextOnTheTabFollowsItsRenamedVariable() {
+        let (sharedNode, sharedConfig) = variable("Song")
+        var shared = DashboardGraph()
+        shared.moduleGroupNodeInstances = [sharedNode]
+        shared.variableNodeConfigByNodeId[sharedNode.id.uuidString] = sharedConfig
+        let (tabNode, tabConfig) = variable("Song", text: "tab value")
+        var tabGraph = DashboardGraph()
+        tabGraph.moduleGroupNodeInstances = [tabNode]
+        tabGraph.variableNodeConfigByNodeId[tabNode.id.uuidString] = tabConfig
+        var tab = perTabTab("Tab 2", graph: tabGraph)
+        tab.tiles = [textTile("Now: #{Song} / #song / {graph:SONG} / #Songs / #{Key}")]
+        var other = DashboardTab(name: "MAIN", tiles: [textTile("Now: #{Song}")])
+        other.automationMode = .universal
+
+        let result = GlobalAutomationMerge.merged(tabs: [other, tab], universalGraph: shared)
+
+        XCTAssertEqual(text(of: result.tabs[1]),
+                       "Now: #{Song (Tab 2)} / #{Song (Tab 2)} / {graph:Song (Tab 2)} / #Songs / #{Key}")
+        XCTAssertEqual(text(of: result.tabs[0]), "Now: #{Song}", "other tabs keep the shared graph's Song")
+    }
+
+    func testNodeSettingsInTheTabGraphFollowARenamedVariable() {
+        let (sharedNode, sharedConfig) = variable("Song")
+        var shared = DashboardGraph()
+        shared.moduleGroupNodeInstances = [sharedNode]
+        shared.variableNodeConfigByNodeId[sharedNode.id.uuidString] = sharedConfig
+        let (songNode, songConfig) = variable("Song", text: "tab value")
+        let (labelNode, labelConfig) = variable("Label", text: "Playing #{Song}")
+        var tabGraph = DashboardGraph()
+        tabGraph.moduleGroupNodeInstances = [songNode, labelNode]
+        tabGraph.variableNodeConfigByNodeId[songNode.id.uuidString] = songConfig
+        tabGraph.variableNodeConfigByNodeId[labelNode.id.uuidString] = labelConfig
+
+        let result = GlobalAutomationMerge.merged(tabs: [perTabTab("Tab 2", graph: tabGraph)], universalGraph: shared)
+
+        XCTAssertEqual(result.universalGraph?.variableNodeConfigByNodeId[labelNode.id.uuidString]?.manualTextValue,
+                       "Playing #{Song (Tab 2)}")
     }
 
     // MARK: - Opening a file

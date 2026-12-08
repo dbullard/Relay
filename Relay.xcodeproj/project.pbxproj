@@ -161,6 +161,7 @@
 				Automation/GraphAutomationRuntime.swift,
 				Automation/GraphAutomationTraversal.swift,
 				Automation/GraphBoardTabs.swift,
+				Automation/GraphChainCopies.swift,
 				Automation/GraphCommands.swift,
 				Automation/GraphNodeOverview.swift,
 				Automation/GraphNotifications.swift,

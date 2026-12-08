@@ -2450,6 +2450,11 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     /// Optional: user-visible name for multiple graphs per tab (future).
     var name: String? = nil
 
+    /// The shared graph only: the tab whose Live Transcription node holds the rules that
+    /// standalone Word Trigger nodes share (`GraphBoardTabs.wordTriggerConfigTabId`). Kept
+    /// so reordering tabs doesn't change which rules those nodes show.
+    var wordTriggerConfigTabId: UUID? = nil
+
     private enum CodingKeys: String, CodingKey {
         case id
         case tileLayouts
@@ -2505,6 +2510,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case nodeIdByPortId
         case links
         case name
+        case wordTriggerConfigTabId
     }
 
     init(from decoder: Decoder) throws {
@@ -2563,6 +2569,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.nodeIdByPortId = try c.decodeIfPresent([String: UUID].self, forKey: .nodeIdByPortId) ?? [:]
         self.links = try c.decodeIfPresent([GraphLink].self, forKey: .links) ?? []
         self.name = try c.decodeIfPresent(String.self, forKey: .name)
+        self.wordTriggerConfigTabId = try c.decodeIfPresent(UUID.self, forKey: .wordTriggerConfigTabId)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -2621,6 +2628,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(nodeIdByPortId, forKey: .nodeIdByPortId)
         try c.encode(links, forKey: .links)
         try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(wordTriggerConfigTabId, forKey: .wordTriggerConfigTabId)
     }
 
     init(

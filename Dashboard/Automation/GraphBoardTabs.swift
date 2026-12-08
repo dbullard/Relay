@@ -31,21 +31,45 @@ enum GraphBoardTabs {
     }
 
     /// The tab whose Word Trigger node (from its Live Transcription tile) holds the rules that
-    /// standalone Word Trigger nodes share: the first board tab with a Live Transcription
-    /// tile, so it's the same node whichever tab is selected. Else the selected tab.
-    static func wordTriggerConfigTabId(in tabs: [DashboardTab], selectedTabId: UUID) -> UUID {
+    /// standalone Word Trigger nodes share, so it's the same node whichever tab is selected:
+    /// the tab pinned in the shared graph while it's still on the board, else the first board
+    /// tab with a Live Transcription tile, else the selected tab.
+    static func wordTriggerConfigTabId(in tabs: [DashboardTab], selectedTabId: UUID, universalGraph: DashboardGraph? = nil) -> UUID {
         guard let selected = tabs.first(where: { $0.id == selectedTabId }), isOnSharedBoard(selected) else {
             return selectedTabId
         }
-        let first = tabs.first { tab in
+        if let pinned = validPin(universalGraph?.wordTriggerConfigTabId, in: tabs) { return pinned }
+        return firstTranscriptionTabId(in: tabs) ?? selectedTabId
+    }
+
+    /// The shared graph with `wordTriggerConfigTabId` set to the first board tab with a Live
+    /// Transcription tile, when it's unset or its tab has left the board. A pinned tab keeps
+    /// the pin after its transcription tile is removed, so its rules aren't lost. Nil when
+    /// nothing needs to change.
+    static func pinningWordTriggerTab(tabs: [DashboardTab], universalGraph: DashboardGraph?) -> DashboardGraph? {
+        if validPin(universalGraph?.wordTriggerConfigTabId, in: tabs) != nil { return nil }
+        let pin = firstTranscriptionTabId(in: tabs)
+        guard pin != universalGraph?.wordTriggerConfigTabId else { return nil }
+        if pin == nil && universalGraph == nil { return nil }
+        var graph = universalGraph ?? DashboardGraph()
+        graph.wordTriggerConfigTabId = pin
+        return graph
+    }
+
+    private static func validPin(_ pin: UUID?, in tabs: [DashboardTab]) -> UUID? {
+        guard let pin, tabs.contains(where: { $0.id == pin && isOnSharedBoard($0) }) else { return nil }
+        return pin
+    }
+
+    private static func firstTranscriptionTabId(in tabs: [DashboardTab]) -> UUID? {
+        tabs.first { tab in
             isOnSharedBoard(tab) && tab.tiles.contains { tile in
                 (tile.modules ?? []).contains { module in
                     if case .liveTranscription = module.kind { return true }
                     return false
                 }
             }
-        }
-        return first?.id ?? selectedTabId
+        }?.id
     }
 
     /// The shared graph with a Button trigger node for every canvas Button on the tabs that
@@ -59,5 +83,58 @@ enum GraphBoardTabs {
         var graph = universalGraph ?? DashboardGraph()
         guard graph.reconcileButtonTriggerNodes(buttonModuleIds: buttonIds) else { return nil }
         return graph
+    }
+
+}
+
+extension DashboardGraph {
+    /// Moves Word Trigger rules that no node uses any more onto `canonicalNodeId`, merging by
+    /// phrase, and repoints links from their rule ports to the matching rule there. Rules are
+    /// left in place for standalone Word Trigger nodes and for every id in `kept` (each
+    /// board tab's Live Transcription node, and the node standalone nodes share).
+    mutating func mergeOrphanedWordTriggerConfigs(into canonicalNodeId: UUID, keeping kept: Set<UUID>) {
+        let canonicalKey = canonicalNodeId.uuidString
+        var keptKeys = Set(kept.map(\.uuidString))
+        keptKeys.insert(canonicalKey)
+        for instance in moduleGroupNodeInstances where instance.groupKey == "moduleGroup.wordTrigger" {
+            keptKeys.insert(instance.id.uuidString)
+        }
+        let orphanedKeys = wordTriggerConfigByNodeId.keys.filter { !keptKeys.contains($0) }
+        guard !orphanedKeys.isEmpty else { return }
+
+        var canonicalConfig = wordTriggerConfigByNodeId[canonicalKey] ?? WordTriggerConfig(rules: [])
+        var canonicalRuleIdByPhrase: [String: UUID] = [:]
+        for rule in canonicalConfig.rules {
+            let phraseKey = rule.phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !phraseKey.isEmpty else { continue }
+            canonicalRuleIdByPhrase[phraseKey] = rule.id
+        }
+
+        for orphanKey in orphanedKeys {
+            defer { wordTriggerConfigByNodeId.removeValue(forKey: orphanKey) }
+            guard let orphanNodeId = UUID(uuidString: orphanKey) else { continue }
+            for orphanRule in wordTriggerConfigByNodeId[orphanKey]?.rules ?? [] {
+                let phraseKey = orphanRule.phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard !phraseKey.isEmpty else { continue }
+
+                let canonicalRuleId: UUID
+                if let existingId = canonicalRuleIdByPhrase[phraseKey] {
+                    canonicalRuleId = existingId
+                } else {
+                    canonicalConfig.rules.append(orphanRule)
+                    canonicalRuleIdByPhrase[phraseKey] = orphanRule.id
+                    canonicalRuleId = orphanRule.id
+                }
+
+                let oldPortId = GraphAutomationTraversal.wordTriggerRulePortId(nodeId: orphanNodeId, ruleId: orphanRule.id)
+                let newPortId = GraphAutomationTraversal.wordTriggerRulePortId(nodeId: canonicalNodeId, ruleId: canonicalRuleId)
+                for index in links.indices where links[index].fromPortId == oldPortId {
+                    links[index].fromPortId = newPortId
+                }
+                nodeIdByPortId.removeValue(forKey: oldPortId)
+            }
+        }
+
+        wordTriggerConfigByNodeId[canonicalKey] = canonicalConfig
     }
 }

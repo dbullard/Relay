@@ -8376,7 +8376,7 @@ private func missingConsoleNodeView(nodeId: UUID) -> some View {
     VStack(alignment: .leading, spacing: 6) {
         Text("Console Missing")
             .font(.headline)
-        Text("This console is no longer configured.")
+        Text("This console isn\u{2019}t set up on this computer.")
             .font(.caption)
             .foregroundStyle(.secondary)
     }
@@ -9241,64 +9241,18 @@ private func isStandaloneWordTriggerNodeId(_ nodeId: UUID) -> Bool {
 }
 
 /// Merges and removes any `wordTriggerConfigByNodeId` entries that no longer correspond to
-/// the canonical transcription node or a live standalone word trigger node instance. These
-/// orphans accumulate when a standalone word trigger node is deleted (pre-fix builds never
-/// cleaned up its config) or when nodes were synced retroactively. Left alone, the runtime
-/// still evaluates them every transcript update, causing duplicate fires from stale rules.
+/// a Live Transcription node on the board, the node standalone Word Trigger nodes share, or
+/// a live standalone word trigger node instance. These orphans accumulate when a standalone
+/// word trigger node is deleted (pre-fix builds never cleaned up its config) or when nodes
+/// were synced retroactively. Left alone, the runtime still evaluates them every transcript
+/// update, causing duplicate fires from stale rules. Every board tab's transcription node
+/// keeps its own rules.
 private func sweepOrphanedWordTriggerConfigs(canonicalNodeId: UUID) {
-    guard let graph = tab.graph else { return }
-    let canonicalKey = canonicalNodeId.uuidString
-    let liveStandaloneKeys = Set(
-        graph.moduleGroupNodeInstances
-            .filter { $0.groupKey == "moduleGroup.wordTrigger" }
-            .map { $0.id.uuidString }
-    )
-
-    let orphanedKeys = graph.wordTriggerConfigByNodeId.keys.filter { key in
-        key != canonicalKey && !liveStandaloneKeys.contains(key)
-    }
-    guard !orphanedKeys.isEmpty else { return }
-
-    var canonicalCfg = graph.wordTriggerConfigByNodeId[canonicalKey] ?? DashboardGraph.WordTriggerConfig()
-    var canonicalRuleIdByPhrase: [String: UUID] = [:]
-    for rule in canonicalCfg.rules {
-        let phraseKey = rule.phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !phraseKey.isEmpty else { continue }
-        canonicalRuleIdByPhrase[phraseKey] = rule.id
-    }
-
-    for orphanKey in orphanedKeys {
-        guard let orphanNodeId = UUID(uuidString: orphanKey) else {
-            tab.graph?.wordTriggerConfigByNodeId.removeValue(forKey: orphanKey)
-            continue
-        }
-        let orphanRules = graph.wordTriggerConfigByNodeId[orphanKey]?.rules ?? []
-        for orphanRule in orphanRules {
-            let phraseKey = orphanRule.phrase.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard !phraseKey.isEmpty else { continue }
-
-            let canonicalRuleId: UUID
-            if let existingId = canonicalRuleIdByPhrase[phraseKey] {
-                canonicalRuleId = existingId
-            } else {
-                canonicalCfg.rules.append(orphanRule)
-                canonicalRuleIdByPhrase[phraseKey] = orphanRule.id
-                canonicalRuleId = orphanRule.id
-            }
-
-            let oldPortId = GraphAutomationTraversal.wordTriggerRulePortId(nodeId: orphanNodeId, ruleId: orphanRule.id)
-            let newPortId = GraphAutomationTraversal.wordTriggerRulePortId(nodeId: canonicalNodeId, ruleId: canonicalRuleId)
-            for idx in (tab.graph?.links.indices ?? 0..<0) {
-                if tab.graph?.links[idx].fromPortId == oldPortId {
-                    tab.graph?.links[idx].fromPortId = newPortId
-                }
-            }
-            tab.graph?.nodeIdByPortId.removeValue(forKey: oldPortId)
-        }
-        tab.graph?.wordTriggerConfigByNodeId.removeValue(forKey: orphanKey)
-    }
-
-    tab.graph?.wordTriggerConfigByNodeId[canonicalKey] = canonicalCfg
+    guard var graph = tab.graph else { return }
+    var kept = Set(allModuleGroups().filter { $0.key == "moduleGroup.transcription" }.map(boardNodeId(for:)))
+    kept.insert(wordTriggerConfigNodeId)
+    graph.mergeOrphanedWordTriggerConfigs(into: canonicalNodeId, keeping: kept)
+    if graph != tab.graph { tab.graph = graph }
 }
 
 private func isLatchNodeId(_ nodeId: UUID) -> Bool {
@@ -10385,18 +10339,9 @@ private func ensureGraphInitialized(canvasSize: CGSize) {
         ensureLayoutForModuleGroupNode(inst.id, groupKey: inst.groupKey)
     }
 
-    // Prune console nodes that no longer have a configured device.
-    if let instances = tab.graph?.moduleGroupNodeInstances, !instances.isEmpty {
-        let staleIds = instances.compactMap { inst -> UUID? in
-            guard inst.groupKey == "destination.console" else { return nil }
-            return consoleDevice(forNodeId: inst.id) == nil ? inst.id : nil
-        }
-        if !staleIds.isEmpty {
-            for nodeId in staleIds {
-                removeGraphOnlyModuleGroupNodeInstance(nodeId: nodeId)
-            }
-        }
-    }
+    // Console nodes whose console isn't set up on this computer stay, shown as "Console
+    // Missing": the shared board may come from another computer, or the console may be set
+    // up again. They're only removed by hand.
 
     for nodeId in consoleNodeIds {
         if let device = consoleDevice(forNodeId: nodeId) {
