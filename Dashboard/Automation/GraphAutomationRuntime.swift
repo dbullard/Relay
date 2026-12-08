@@ -165,6 +165,35 @@ final class GraphAutomationRuntime: ObservableObject {
         return activeTabs
     }
 
+    /// The tabs a tile's event is evaluated on: the tab that holds the tile, so a tile-backed
+    /// trigger works whichever tab is showing. Falls back to the showing tab while the tabs
+    /// snapshot doesn't know the tile yet.
+    private func tabsToProcess(forTile tileId: UUID) -> [DashboardTab] {
+        if let holder = readActiveTabs().first(where: { tab in tab.tiles.contains { $0.id == tileId } }) {
+            return [holder]
+        }
+        return tabsToProcess()
+    }
+
+    /// Canvas-backed node ids for `groupKey` on every tab except `tab`. A tab's tile-backed
+    /// node hears only that tab's tiles.
+    private func otherTabsCanvasNodeIds(groupKey: String, except tab: DashboardTab) -> Set<UUID> {
+        Set(readActiveTabs().filter { $0.id != tab.id }.map { groupNodeId(for: $0.id, groupKey: groupKey) })
+    }
+
+    /// The tab a graph node reads its values from: the tab holding the tile, or the tab whose
+    /// canvas-backed node it is. Nil for graph-only nodes.
+    static func tab(owningNode nodeId: UUID, in tabs: [DashboardTab]) -> DashboardTab? {
+        if let holder = tabs.first(where: { tab in tab.tiles.contains { $0.id == nodeId } }) {
+            return holder
+        }
+        let canvasKeys = ModuleGraphNodeCatalog.automatedNodeKeys
+            .union(ModuleGraphNodeCatalog.keptForPlannedAutomationNodeKeys)
+        return tabs.first { tab in
+            canvasKeys.contains { ModuleGraphNodeCatalog.canvasGroupNodeId(tabId: tab.id, groupKey: $0) == nodeId }
+        }
+    }
+
     private func latestTabSnapshot(for tabId: UUID, fallback: DashboardTab) -> DashboardTab {
         if Thread.isMainThread, let provided = currentTabFromProvider(), provided.id == tabId {
             return provided
@@ -973,7 +1002,8 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
-    private func handleLiveTranscriptionPublish(_ note: Notification) {
+    /// Internal (not private) so tests can drive it.
+    func handleLiveTranscriptionPublish(_ note: Notification) {
         guard isEnabled else { return }
         guard let ui = note.userInfo,
               let tileId = ui["tileId"] as? UUID,
@@ -985,7 +1015,7 @@ final class GraphAutomationRuntime: ObservableObject {
         let changedEntries = payload.changedEntries
         guard !changedEntries.isEmpty else { return }
 
-        let tabs = tabsToProcess()
+        let tabs = tabsToProcess(forTile: tileId)
         guard !tabs.isEmpty else { return }
 
         for tab in tabs {
@@ -1003,7 +1033,8 @@ final class GraphAutomationRuntime: ObservableObject {
                 candidateNodeIds.append(transcriptionNodeId)
             }
 
-            candidateNodeIds = Array(Set(candidateNodeIds))
+            let otherTabsTranscriptionNodeIds = otherTabsCanvasNodeIds(groupKey: "moduleGroup.transcription", except: tab)
+            candidateNodeIds = Array(Set(candidateNodeIds).subtracting(otherTabsTranscriptionNodeIds))
             guard !candidateNodeIds.isEmpty else { continue }
 
             var sourceNodeIds: [UUID] = [tileId]
@@ -1033,7 +1064,8 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
-    private func handleDbReaderPublish(_ note: Notification) {
+    /// Internal (not private) so tests can drive it.
+    func handleDbReaderPublish(_ note: Notification) {
         guard isEnabled else { return }
         guard let ui = note.userInfo,
               let tileId = ui["tileId"] as? UUID,
@@ -1041,7 +1073,7 @@ final class GraphAutomationRuntime: ObservableObject {
 
         if payload.isStale { return }
 
-        let tabs = tabsToProcess()
+        let tabs = tabsToProcess(forTile: tileId)
         guard !tabs.isEmpty else { return }
 
         func value(for metric: DashboardGraph.DbThresholdMetric, payload: DbReaderOutputPayload) -> Double {
@@ -1076,7 +1108,8 @@ final class GraphAutomationRuntime: ObservableObject {
                 candidateNodeIds.append(groupNodeId(for: tab.id, groupKey: "moduleGroup.dbThreshold"))
             }
 
-            candidateNodeIds = Array(Set(candidateNodeIds))
+            let otherTabsDbNodeIds = otherTabsCanvasNodeIds(groupKey: "moduleGroup.dbThreshold", except: tab)
+            candidateNodeIds = Array(Set(candidateNodeIds).subtracting(otherTabsDbNodeIds))
             guard !candidateNodeIds.isEmpty else { continue }
 
             let sourceNodeIds: [UUID] = [tileId]
@@ -1774,6 +1807,12 @@ final class GraphAutomationRuntime: ObservableObject {
         return resolved
     }
 
+    /// The tab a linked value is read from: the tab holding the source tile, or `fallback`
+    /// (the showing tab) for graph-only sources.
+    private func sourceTab(for nodeId: UUID, fallback: DashboardTab) -> DashboardTab {
+        Self.tab(owningNode: nodeId, in: readActiveTabs()) ?? fallback
+    }
+
     /// Internal (not private) so tests can build a context for `executeGraphFlow`.
     @MainActor
     func makeExecutionContext(tab: DashboardTab, graph: DashboardGraph) -> GraphActionExecutor.ExecutionContext {
@@ -1786,13 +1825,13 @@ final class GraphAutomationRuntime: ObservableObject {
             pcoRundownSnapshotTitles: { tab.pcoRundownSnapshotTitles },
             externalSnapshotDevices: snapshotDevices,
             linkedSourceTextForDestinationNode: { destinationNodeId, graph in
-                // Values come from the graph this flow is running (the shared graph for shared
-                // automation), as it stands now, not from the tab's own saved graph.
-                let runningTab = Self.tab(tab, running: graph)
+                // Values come from the graph this flow is running (the shared graph), as it
+                // stands now, and from the tab the source tile is on, whichever tab is showing.
                 for link in graph.links where link.isEnabled && link.kind == .patch {
                     let toId = self.resolveNodeId(fromPortId: link.toPortId, graph: graph) ?? link.toTileId
                     guard toId == destinationNodeId else { continue }
                     let fromId = self.resolveNodeId(fromPortId: link.fromPortId, graph: graph) ?? link.fromTileId
+                    let runningTab = Self.tab(self.sourceTab(for: fromId, fallback: tab), running: graph)
                     if let value = GraphRuntime.resolveTextValue(nodeId: fromId, portId: link.fromPortId, tab: runningTab)?
                         .trimmingCharacters(in: .whitespacesAndNewlines),
                        !value.isEmpty {
@@ -1802,11 +1841,11 @@ final class GraphAutomationRuntime: ObservableObject {
                 return nil
             },
             linkedSourceTextsForDestinationNode: { destinationNodeId, graph in
-                let runningTab = Self.tab(tab, running: graph)
                 for link in graph.links where link.isEnabled && link.kind == .patch {
                     let toId = self.resolveNodeId(fromPortId: link.toPortId, graph: graph) ?? link.toTileId
                     guard toId == destinationNodeId else { continue }
                     let fromId = self.resolveNodeId(fromPortId: link.fromPortId, graph: graph) ?? link.fromTileId
+                    let runningTab = Self.tab(self.sourceTab(for: fromId, fallback: tab), running: graph)
                     return GraphRuntime.resolveTextValues(nodeId: fromId, portId: link.fromPortId, tab: runningTab)
                         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                         .filter { !$0.isEmpty }

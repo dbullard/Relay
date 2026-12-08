@@ -156,6 +156,7 @@
 				"Audio Analysis/TranscriptionInputConfig.swift",
 				"Audio Analysis/TranscriptionInputsConfigStore.swift",
 				Automation/AutomationScopeResolver.swift,
+				Automation/GlobalAutomationMerge.swift,
 				Automation/GraphActionExecutor.swift,
 				Automation/GraphAutomationRuntime.swift,
 				Automation/GraphAutomationTraversal.swift,
