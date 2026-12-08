@@ -20,9 +20,9 @@ import Foundation
 ///
 /// Replies come from another source port than 9110, so the socket must not be connected.
 /// Everything under `/Kf/ui` (without `/Relayed`), `/adm` and `/Kf/co` changes the processor.
-/// The read path sends only `KLANGRequest`s, none of which change anything. The one change
-/// Relay can make, a channel mute (`KLANGWrite`), goes through `KLANGProcessorHub.setMute`,
-/// which refuses it unless control is turned on for the processor and the mix is allowed.
+/// The read path sends only `KLANGRequest`s, none of which change anything. Changes
+/// (`KLANGWrite`) go through `KLANGProcessorHub.perform`, which refuses them unless control is
+/// turned on for the processor, for that kind of change, and (for a mix) for that mix.
 nonisolated enum KLANGProtocol {
     /// Where processors listen.
     static let processorPort: UInt16 = 9110
@@ -51,7 +51,8 @@ nonisolated enum KLANGProtocol {
     /// Every address Relay may send. Tests check `KLANGRequest` stays inside it.
     static let readOnlyAddresses: Set<String> = [connectAddress, switchUserAddress, wantRelayedAddress]
 
-    /// True for addresses that change a processor. Only `KLANGWrite` may send one.
+    /// True for mix addresses that change a processor (the short syntax). `KLANGWrite` also
+    /// sends a few `/KLANGfabrik/control` commands, which this doesn't flag.
     static func isWriteAddress(_ address: String) -> Bool {
         let parts = address.lowercased().split(separator: "/")
         guard let first = parts.first, parts.last != "relayed" else { return false }
@@ -224,42 +225,99 @@ nonisolated enum KLANGRequest: Equatable, Sendable {
 // MARK: - Writes
 
 /// The changes Relay can make to a processor. Kept apart from `KLANGRequest` so the read path
-/// can't send one; only `KLANGProcessorHub.setMute` makes them, after its checks.
+/// can't send one; only `KLANGProcessorHub.perform` makes them, after its checks.
 ///
-/// Checked live on a KLANG:vokal+ (KOS 6.1.3, 2026-12-08): `/Kf/ui/<mix>/ch/<input>/mute T|F
-/// s <uid>` mutes or unmutes an input in any mix, followed or not. The processor sends no
-/// reply and no echo to the sender, so the client reads the mix again to see it landed.
-/// Other remotes (KLANG:app) show the change.
+/// Checked live on a KLANG:vokal+ (KOS 6.1.3, 2026-12-08), on mixes that weren't followed:
+/// - `/Kf/ui/<mix>/ch/<input>/mute T|F s <uid>` mutes or unmutes an input.
+/// - `/Kf/ui/<mix>/ch/<input>/gaindB f <dB> s <uid>` sets an input's level.
+/// - `/Kf/ui/<mix>/gaindB f <dB> s <uid>` is the mix master fader. At 0 dB or below it sets
+///   the mix's output level (`OutputLeveldB` in the state): −1 then −2 then 0 read back as
+///   exactly that, and no input moved. Above 0 it instead raises every input by that much and
+///   leaves the output at 0, which is hard to undo, so Relay never sends a value above 0.
+///
+/// The processor sends no reply and no echo to the sender, so the client reads the mix again
+/// to see a change land. Other remotes (KLANG:app) show the changes.
 nonisolated enum KLANGWrite: Equatable, Sendable {
     case channelMute(mix: Int, input: Int, on: Bool)
+    case channelGain(mix: Int, input: Int, dB: Double)
+    /// The mix's output level (its master fader), 0 dB or below.
+    case mixOutput(mix: Int, dB: Double)
+    /// Copies a mix to the processor's cue output; mix 0 turns it off. Taken from KLANG:app
+    /// ("Engineer Cue") on 2026-12-08. The processor doesn't say which mix is cued, so nothing
+    /// can check it.
+    case engineerCue(mix: Int)
+    /// Untested: the processor had no snapshots to try it with. Addresses are KLANG:app's.
+    case recallSnapshot(KLANGSnapshotTarget)
 
-    var mix: Int {
+    static let minGainDB: Double = -90
+    static let maxGainDB: Double = 10
+    /// The largest mix nudge Relay sends in one go.
+    static let maxNudgeDB: Double = 10
+    static let minOutputDB: Double = -90
+    static let maxOutputDB: Double = 0
+
+    static let cueAddress = "/KLANGfabrik/control/AssignCueOut"
+    static let recallByIndexAddress = "/KLANGfabrik/control/RecallSnapshotByIndex"
+    static let recallNextAddress = "/KLANGfabrik/control/RecallNextSnapshot"
+    static let recallPreviousAddress = "/KLANGfabrik/control/RecallPreviousSnapshot"
+
+    /// The mix it changes, if just one.
+    var mix: Int? {
         switch self {
-        case .channelMute(let mix, _, _): return mix
+        case .channelMute(let mix, _, _), .channelGain(let mix, _, _), .mixOutput(let mix, _): return mix
+        case .engineerCue, .recallSnapshot: return nil
         }
     }
 
     var address: String {
         switch self {
         case .channelMute(let mix, let input, _): return "/Kf/ui/\(mix)/ch/\(input)/mute"
+        case .channelGain(let mix, let input, _): return "/Kf/ui/\(mix)/ch/\(input)/gaindB"
+        case .mixOutput(let mix, _): return "/Kf/ui/\(mix)/gaindB"
+        case .engineerCue: return Self.cueAddress
+        case .recallSnapshot(.index): return Self.recallByIndexAddress
+        case .recallSnapshot(.next): return Self.recallNextAddress
+        case .recallSnapshot(.previous): return Self.recallPreviousAddress
         }
     }
 
     func arguments(uid: String) -> [KLANGOSCArgument] {
         switch self {
         case .channelMute(_, _, let on): return [.bool(on), .string(uid)]
+        case .channelGain(_, _, let dB): return [.float(Float(dB)), .string(uid)]
+        case .mixOutput(_, let dB): return [.float(Float(min(Self.maxOutputDB, dB))), .string(uid)]
+        case .engineerCue(let mix): return [.int(Int32(clamping: mix)), .string(uid)]
+        // KLANG:app numbers snapshots from 1 on screen; the index is assumed to start at 0.
+        case .recallSnapshot(.index(let number)): return [.int(Int32(clamping: number - 1)), .string(uid)]
+        case .recallSnapshot(.next), .recallSnapshot(.previous): return [.string(uid)]
         }
     }
 
     func encoded(uid: String) -> Data { KLANGOSC.encode(address: address, arguments: arguments(uid: uid)) }
 
-    /// True when `mix` (as last read) shows this change.
+    /// True when reading the mix again can show whether it landed.
+    var isCheckable: Bool { mix != nil }
+
+    /// True when `mix` (as last read) shows this change; nil when the read can't tell.
     func isApplied(in mix: KLANGMix) -> Bool? {
         switch self {
         case .channelMute(_, let input, let on):
             return mix.channels[input].map { $0.isMuted == on }
+        case .channelGain(_, let input, let dB):
+            return mix.channels[input].map { abs($0.gainDB - dB) < 0.05 }
+        case .mixOutput(_, let dB):
+            return mix.outputLevelDB.map { abs($0 - dB) < 0.05 }
+        case .engineerCue, .recallSnapshot:
+            return nil
         }
     }
+}
+
+nonisolated enum KLANGSnapshotTarget: Codable, Equatable, Sendable {
+    /// Numbered from 1, as KLANG:app shows them.
+    case index(Int)
+    case next
+    case previous
 }
 
 // MARK: - Events and state pieces

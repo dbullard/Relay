@@ -781,18 +781,22 @@ enum ButtonModuleAction: Equatable, Codable {
     case internalCommand(InternalButtonCommand)
     case osc(OSCButtonAction)
     case midi(MIDIButtonAction)
+    /// A command for a KLANG processor (cue, mute, level, snapshot).
+    case klang(KLANGActionConfig)
 
     enum CodingKeys: String, CodingKey {
         case type
         case internalCommand
         case osc
         case midi
+        case klang
     }
 
     enum Kind: String, Codable {
         case internalCommand
         case osc
         case midi
+        case klang
     }
 
     init(from decoder: Decoder) throws {
@@ -808,6 +812,9 @@ enum ButtonModuleAction: Equatable, Codable {
         case .midi:
             let action = try container.decode(MIDIButtonAction.self, forKey: .midi)
             self = .midi(action)
+        case .klang:
+            let action = try container.decode(KLANGActionConfig.self, forKey: .klang)
+            self = .klang(action)
         }
     }
 
@@ -823,6 +830,9 @@ enum ButtonModuleAction: Equatable, Codable {
         case .midi(let action):
             try container.encode(Kind.midi, forKey: .type)
             try container.encode(action, forKey: .midi)
+        case .klang(let action):
+            try container.encode(Kind.klang, forKey: .type)
+            try container.encode(action, forKey: .klang)
         }
     }
 }
@@ -1642,6 +1652,11 @@ struct ButtonItemView: View {
                 return "MIDI wasn't sent: the destination isn't available."
             }
             return nil
+        case .klang(let action):
+            if case .failure(let refusal) = KLANGProcessorHub.shared.perform(action.command, deviceID: action.deviceId, source: "Button") {
+                return refusal.localizedDescription
+            }
+            return nil
         }
     }
 
@@ -2156,6 +2171,9 @@ struct ButtonModuleSettingsView: View {
                 case .internalCommand: updated.action = .internalCommand(.resetSpl)
                 case .osc: updated.action = .osc(OSCButtonAction())
                 case .midi: updated.action = .midi(MIDIButtonAction())
+                case .klang:
+                    let devices = Self.klangDevices
+                    updated.action = .klang(KLANGActionConfig(deviceId: devices.count == 1 ? devices.first?.id : nil, kind: .cue))
                 }
                 actionEntry.wrappedValue = updated
             }
@@ -2180,7 +2198,20 @@ struct ButtonModuleSettingsView: View {
             buttonOscSettingsSection(actionEntry)
         case .midi:
             buttonMidiSettingsSection(actionEntry)
+        case .klang:
+            KLANGActionSettingsView(
+                config: Binding(
+                    get: { if case .klang(let a) = actionEntry.wrappedValue.action { return a }; return KLANGActionConfig() },
+                    set: { var u = actionEntry.wrappedValue; u.action = .klang($0); actionEntry.wrappedValue = u }
+                ),
+                devices: Self.klangDevices,
+                showsHeader: false
+            )
         }
+    }
+
+    private static var klangDevices: [ExternalDeviceConfig] {
+        ExternalDevicesStore.shared.devices.filter { $0.kind == .klangProcessor }
     }
 
     private func buttonInternalCommandBinding(_ entry: Binding<ButtonActionEntry>) -> Binding<InternalButtonCommand> {
@@ -2576,6 +2607,14 @@ struct ButtonModuleSettingsView: View {
             let address = action.address.trimmingCharacters(in: .whitespacesAndNewlines)
             return address.isEmpty ? "OSC Command" : "OSC \(address)"
         case .midi(let action): return "MIDI \(action.kind.label)"
+        case .klang(let action):
+            switch action.kind {
+            case .cue, .mute, .setLevel, .nudgeLevel, .setMixLevel, .nudgeMix:
+                let mix = action.mixName.isEmpty ? "Mix \(action.mix)" : action.mixName
+                return "KLANG \(action.kind.title) \u{00B7} \(mix)"
+            default:
+                return "KLANG \(action.kind.title)"
+            }
         }
     }
 
@@ -2776,6 +2815,7 @@ enum ButtonModuleActionKind: String, CaseIterable, Identifiable {
     case internalCommand
     case osc
     case midi
+    case klang
 
     var id: String { rawValue }
 
@@ -2784,6 +2824,7 @@ enum ButtonModuleActionKind: String, CaseIterable, Identifiable {
         case .internalCommand: return "Internal"
         case .osc: return "OSC"
         case .midi: return "MIDI"
+        case .klang: return "KLANG"
         }
     }
 }
@@ -2817,6 +2858,8 @@ extension ButtonModuleAction {
             return .osc
         case .midi:
             return .midi
+        case .klang:
+            return .klang
         }
     }
 }

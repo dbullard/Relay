@@ -62,6 +62,7 @@ enum TileOverviewModules {
         case .rta: return "RTA"
         case .spectrograph: return "Spectrograph"
         case .consoleMeters: return "Console Meters"
+        case .klangCue: return "KLANG Cue"
         case .unsupported: return "Unsupported module"
         }
     }
@@ -94,6 +95,7 @@ enum TileOverviewModules {
         case .rta: return "waveform.badge.magnifyingglass"
         case .spectrograph: return "waveform"
         case .consoleMeters: return "slider.vertical.3"
+        case .klangCue: return "headphones"
         case .unsupported: return "questionmark.square.dashed"
         }
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The KLANG part of a processor's settings page: what Relay reads from it, live, and
-/// whether Relay may change its mutes.
+/// what Relay may change on it.
 struct KLANGProcessorSettingsSection: View {
     let deviceID: UUID
     let isEnabled: Bool
@@ -35,7 +35,7 @@ struct KLANGProcessorSettingsSection: View {
     private var note: String {
         let reading = "Relay shows in KLANG\u{2019}s device list as \u{201C}Relay\u{201D}. It reads the mixes one at a time, so a change made on another device can take up to a minute to show here."
         guard settings.isEnabled else { return "Relay only reads from the processor and never changes a mix. " + reading }
-        return "Relay changes only the mutes of the mixes allowed above, and only when an automation asks. " + reading
+        return "Relay changes only what\u{2019}s allowed above, and only when an automation, button or Cue tile asks. " + reading
     }
 
     // MARK: Status
@@ -151,18 +151,54 @@ struct KLANGProcessorSettingsSection: View {
                 set: { control.setEnabled($0, for: deviceID) }
             )) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Let Relay Change Mutes")
+                    Text("Let Relay Control This Processor")
                         .font(.callout)
-                    Text("Automations can then mute and unmute inputs in the mixes you allow. Only this \(DeviceStatusCard.thisDevice) sends changes.")
+                    Text("Automations, buttons and the KLANG Cue tile can then send the commands you allow. This only applies to this \(DeviceStatusCard.thisDevice).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if settings.isEnabled {
-                allowedMixList
+                permissionList
+                if settings.allowsMutes || settings.allowsLevels {
+                    allowedMixList
+                }
             }
             recentChanges
+        }
+    }
+
+    private var permissionList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Commands Relay May Send")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(KLANGPermission.allCases, id: \.self) { permission in
+                Toggle(isOn: Binding(
+                    get: { control.settings(for: deviceID).allows(permission) },
+                    set: { control.set(permission, allowed: $0, for: deviceID) }
+                )) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(permission.title)
+                            .font(.callout)
+                        Text(Self.permissionDetail(permission))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(.leading, 4)
+    }
+
+    static func permissionDetail(_ permission: KLANGPermission) -> String {
+        switch permission {
+        case .mutes: return "Mute and unmute inputs in the mixes allowed below."
+        case .levels: return "Set and nudge input levels, and nudge whole mixes, in the mixes allowed below."
+        case .cue: return "Play any mix on the processor\u{2019}s cue output. Musicians\u{2019} mixes don\u{2019}t change."
+        case .snapshots: return "Recall snapshots. This changes every mix at once, and hasn\u{2019}t been tested on a processor yet."
         }
     }
 
@@ -180,7 +216,7 @@ struct KLANGProcessorSettingsSection: View {
     private var allowedMixList: some View {
         let mixes = controlMixes
         VStack(alignment: .leading, spacing: 4) {
-            Text("Mixes Relay May Change")
+            Text("Mixes Relay May Change (Mutes and Levels)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if mixes.isEmpty {
@@ -259,6 +295,7 @@ struct KLANGProcessorSettingsSection: View {
         case .confirmed: base = "Confirmed"
         case .notApplied: base = "Didn\u{2019}t take"
         case .unconfirmed: base = "Not confirmed"
+        case .delivered: base = "Sent"
         case .notSent: base = "Not sent"
         }
         guard let detail = entry.detail, !detail.isEmpty, entry.status != .confirmed else { return base }
@@ -271,12 +308,13 @@ struct KLANGProcessorSettingsSection: View {
         case .confirmed: return "checkmark.circle.fill"
         case .notApplied, .notSent: return "exclamationmark.triangle.fill"
         case .unconfirmed: return "questionmark.circle"
+        case .delivered: return "paperplane"
         }
     }
 
     static func statusColor(_ status: KLANGControlLogEntry.Status) -> Color {
         switch status {
-        case .sent, .unconfirmed: return .secondary
+        case .sent, .unconfirmed, .delivered: return .secondary
         case .confirmed: return .green
         case .notApplied, .notSent: return .orange
         }

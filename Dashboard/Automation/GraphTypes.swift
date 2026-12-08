@@ -140,7 +140,7 @@ enum GraphNodeCategory: String, CaseIterable {
              "action.resolumeTrigger",
              "action.shureSend",
              "action.sennheiserSend",
-             "action.klangMute":
+             "action.klang":
             self = .destinations
         case "moduleGroup.time",
              "moduleGroup.shure",
@@ -265,7 +265,7 @@ enum ModuleGraphNodeCatalog {
              .rosterTeamAssignments, .rosterPicker:
             return nil
         // No automation surface yet.
-        case .dawTransport, .proPresenter, .rta, .spectrograph, .consoleMeters:
+        case .dawTransport, .proPresenter, .rta, .spectrograph, .consoleMeters, .klangCue:
             return nil
         // Unreadable here: kept for saving, nothing to automate.
         case .unsupported:
@@ -826,54 +826,6 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
 
     /// Fires one Resolume clip or column. The name is saved with the position so the node can
     /// still find the clip after it moves in the deck.
-    /// Mutes, unmutes or toggles one input in one KLANG mix, through
-    /// `KLANGProcessorHub.setMute` (which refuses unless control is on for the mix).
-    struct KLANGMuteActionConfig: Identifiable, Codable, Equatable {
-        var id: UUID = UUID()
-        var deviceId: UUID?
-        var mix: Int = 1
-        var input: Int = 1
-        var mode: KLANGMuteMode = .on
-        /// Names when chosen, shown while the processor can't be read.
-        var mixName: String = ""
-        var channelName: String = ""
-
-        init(
-            id: UUID = UUID(),
-            deviceId: UUID? = nil,
-            mix: Int = 1,
-            input: Int = 1,
-            mode: KLANGMuteMode = .on,
-            mixName: String = "",
-            channelName: String = ""
-        ) {
-            self.id = id
-            self.deviceId = deviceId
-            self.mix = mix
-            self.input = input
-            self.mode = mode
-            self.mixName = mixName
-            self.channelName = channelName
-        }
-
-        enum CodingKeys: String, CodingKey {
-            case id, deviceId, mix, input, mode, mixName, channelName
-        }
-
-        /// Every field is optional so a node saved by another version still loads.
-        init(from decoder: Decoder) throws {
-            self.init()
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? id
-            deviceId = try c.decodeIfPresent(UUID.self, forKey: .deviceId)
-            mix = try c.decodeIfPresent(Int.self, forKey: .mix) ?? 1
-            input = try c.decodeIfPresent(Int.self, forKey: .input) ?? 1
-            mode = (try? c.decodeIfPresent(String.self, forKey: .mode)).flatMap { $0.flatMap(KLANGMuteMode.init(rawValue:)) } ?? .on
-            mixName = try c.decodeIfPresent(String.self, forKey: .mixName) ?? ""
-            channelName = try c.decodeIfPresent(String.self, forKey: .channelName) ?? ""
-        }
-    }
-
     struct ResolumeTriggerActionConfig: Identifiable, Codable, Equatable {
         enum Target: String, Codable, CaseIterable {
             case clip
@@ -2379,7 +2331,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     /// Per-node ProPresenter trigger action configuration, keyed by node UUID string.
     var proPresenterTriggerActionConfigByNodeId: [String: ProPresenterTriggerActionConfig] = [:]
     var resolumeTriggerActionConfigByNodeId: [String: ResolumeTriggerActionConfig] = [:]
-    var klangMuteActionConfigByNodeId: [String: KLANGMuteActionConfig] = [:]
+    var klangActionConfigByNodeId: [String: KLANGActionConfig] = [:]
 
     /// Per-node Repeater configuration, keyed by node UUID string.
     var repeaterActionConfigByNodeId: [String: RepeaterActionConfig] = [:]
@@ -2545,7 +2497,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case midiSendActionConfigByNodeId
         case proPresenterTriggerActionConfigByNodeId
         case resolumeTriggerActionConfigByNodeId
-        case klangMuteActionConfigByNodeId
+        case klangActionConfigByNodeId
         case repeaterActionConfigByNodeId
         case delayActionConfigByNodeId
         case quConsoleActionsByNodeId
@@ -2604,7 +2556,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.midiSendActionConfigByNodeId = try c.decodeIfPresent([String: MIDISendActionConfig].self, forKey: .midiSendActionConfigByNodeId) ?? [:]
         self.proPresenterTriggerActionConfigByNodeId = try c.decodeIfPresent([String: ProPresenterTriggerActionConfig].self, forKey: .proPresenterTriggerActionConfigByNodeId) ?? [:]
         self.resolumeTriggerActionConfigByNodeId = try c.decodeIfPresent([String: ResolumeTriggerActionConfig].self, forKey: .resolumeTriggerActionConfigByNodeId) ?? [:]
-        self.klangMuteActionConfigByNodeId = try c.decodeIfPresent([String: KLANGMuteActionConfig].self, forKey: .klangMuteActionConfigByNodeId) ?? [:]
+        self.klangActionConfigByNodeId = try c.decodeIfPresent([String: KLANGActionConfig].self, forKey: .klangActionConfigByNodeId) ?? [:]
         self.repeaterActionConfigByNodeId = try c.decodeIfPresent([String: RepeaterActionConfig].self, forKey: .repeaterActionConfigByNodeId) ?? [:]
         self.delayActionConfigByNodeId = try c.decodeIfPresent([String: DelayActionConfig].self, forKey: .delayActionConfigByNodeId) ?? [:]
         self.quConsoleActionsByNodeId = try c.decodeIfPresent([String: [QuConsoleAction]].self, forKey: .quConsoleActionsByNodeId) ?? [:]
@@ -2663,7 +2615,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(midiSendActionConfigByNodeId, forKey: .midiSendActionConfigByNodeId)
         try c.encode(proPresenterTriggerActionConfigByNodeId, forKey: .proPresenterTriggerActionConfigByNodeId)
         try c.encode(resolumeTriggerActionConfigByNodeId, forKey: .resolumeTriggerActionConfigByNodeId)
-        try c.encode(klangMuteActionConfigByNodeId, forKey: .klangMuteActionConfigByNodeId)
+        try c.encode(klangActionConfigByNodeId, forKey: .klangActionConfigByNodeId)
         try c.encode(repeaterActionConfigByNodeId, forKey: .repeaterActionConfigByNodeId)
         try c.encode(delayActionConfigByNodeId, forKey: .delayActionConfigByNodeId)
         try c.encode(quConsoleActionsByNodeId, forKey: .quConsoleActionsByNodeId)
@@ -2720,7 +2672,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         midiSendActionConfigByNodeId: [String: MIDISendActionConfig] = [:],
         proPresenterTriggerActionConfigByNodeId: [String: ProPresenterTriggerActionConfig] = [:],
         resolumeTriggerActionConfigByNodeId: [String: ResolumeTriggerActionConfig] = [:],
-        klangMuteActionConfigByNodeId: [String: KLANGMuteActionConfig] = [:],
+        klangActionConfigByNodeId: [String: KLANGActionConfig] = [:],
         repeaterActionConfigByNodeId: [String: RepeaterActionConfig] = [:],
         delayActionConfigByNodeId: [String: DelayActionConfig] = [:],
         quConsoleActionsByNodeId: [String: [QuConsoleAction]] = [:],
@@ -2775,7 +2727,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.midiSendActionConfigByNodeId = midiSendActionConfigByNodeId
         self.proPresenterTriggerActionConfigByNodeId = proPresenterTriggerActionConfigByNodeId
         self.resolumeTriggerActionConfigByNodeId = resolumeTriggerActionConfigByNodeId
-        self.klangMuteActionConfigByNodeId = klangMuteActionConfigByNodeId
+        self.klangActionConfigByNodeId = klangActionConfigByNodeId
         self.repeaterActionConfigByNodeId = repeaterActionConfigByNodeId
         self.delayActionConfigByNodeId = delayActionConfigByNodeId
         self.quConsoleActionsByNodeId = quConsoleActionsByNodeId

@@ -380,25 +380,38 @@ final class KLANGControlTests: XCTestCase {
         return device
     }
 
-    private func snapshot(online: Bool = true, kickMuted: Bool = false, mix2Read: Bool = true) -> KLANGProcessorClient.Snapshot {
+    private func snapshot(online: Bool = true, kickMuted: Bool = false, mix2Read: Bool = true, kickGain: Double = 0,
+                          output: Double? = -6) -> KLANGProcessorClient.Snapshot {
         var state = KLANGProcessorState()
         var mix = KLANGMix(number: 2, name: "WT 1")
-        mix.channels[1] = KLANGChannel(input: 1, name: "KICK", colorARGB: nil, isVisible: true, gainDB: 0,
+        mix.outputLevelDB = output
+        mix.channels[1] = KLANGChannel(input: 1, name: "KICK", colorARGB: nil, isVisible: true, gainDB: kickGain,
                                        isMuted: kickMuted, isSoloed: false, linkedStereoChannel: nil, groupID: nil)
         mix.stateReadAt = mix2Read ? Date(timeIntervalSince1970: 100) : nil
         state.mixes[2] = mix
         return KLANGProcessorClient.Snapshot(phase: online ? .online : .notAnswering, state: state)
     }
 
-    private func allowed(_ mixes: Set<Int> = [2]) -> KLANGControlSettings {
-        KLANGControlSettings(isEnabled: true, allowedMixes: mixes)
+    private func allowed(_ mixes: Set<Int> = [2], levels: Bool = false, snapshots: Bool = false) -> KLANGControlSettings {
+        KLANGControlSettings(isEnabled: true, allowedMixes: mixes, allowsLevels: levels, allowsSnapshots: snapshots)
     }
 
     private func plan(
         _ mode: KLANGMuteMode = .on, mix: Int = 2, input: Int = 1,
         device: ExternalDeviceConfig?, control: KLANGControlSettings, snapshot: KLANGProcessorClient.Snapshot?
     ) -> Result<KLANGWrite, KLANGControlRefusal> {
-        KLANGProcessorHub.muteWrite(mode: mode, mix: mix, input: input, device: device, control: control, snapshot: snapshot)
+        plan(.mute(mix: mix, input: input, mode: mode), device: device, control: control, snapshot: snapshot)
+    }
+
+    private func plan(
+        _ command: KLANGCommand,
+        device: ExternalDeviceConfig?, control: KLANGControlSettings, snapshot: KLANGProcessorClient.Snapshot?
+    ) -> Result<KLANGWrite, KLANGControlRefusal> {
+        KLANGProcessorHub.write(for: command, device: device, control: control, snapshot: snapshot)
+    }
+
+    private func decoded(_ write: KLANGWrite) -> KLANGOSCMessage? {
+        KLANGOSC.decode(write.encoded(uid: "ab12")).first
     }
 
     func testMuteWriteMatchesWhatTheProcessorTook() {
@@ -489,12 +502,10 @@ final class KLANGControlTests: XCTestCase {
         store.setEnabled(true, for: deviceID)
         XCTAssertTrue(store.settings(for: deviceID).allows(mix: 3))
 
-        let entry = KLANGControlLogEntry(id: UUID(), date: Date(timeIntervalSince1970: 5), deviceID: deviceID, mix: 3,
-                                         mixName: "WT 2", input: 1, channelName: "KICK", muted: true,
-                                         source: "Automation", status: .sent, detail: nil)
+        let entry = KLANGControlLogEntry(id: UUID(), date: Date(timeIntervalSince1970: 5), deviceID: deviceID,
+                                         summary: "Muted 1 KICK in WT 2", source: "Automation", status: .sent, detail: nil)
         store.append(entry)
         store.update(entry.id, status: .confirmed, detail: nil)
-        XCTAssertEqual(entry.summary, "Muted 1 KICK in WT 2")
 
         let reopened = KLANGControlStore(defaults: defaults)
         XCTAssertTrue(reopened.settings(for: deviceID).allows(mix: 3))
@@ -511,22 +522,225 @@ final class KLANGControlTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let control = KLANGControlStore(defaults: defaults)
         let hub = KLANGProcessorHub(control: control)
-        XCTAssertEqual(hub.setMute(deviceID: UUID(), mix: 1, input: 1, mode: .on, source: "Test").failure, .noDevice)
-        XCTAssertEqual(hub.setMute(deviceID: nil, mix: 1, input: 1, mode: .on, source: "Test").failure, .noDevice)
+        XCTAssertEqual(hub.perform(.mute(mix: 1, input: 1, mode: .on), deviceID: UUID(), source: "Test").failure, .noDevice)
+        XCTAssertEqual(hub.perform(.cue(mix: 1), deviceID: nil, source: "Test").failure, .noDevice)
         XCTAssertTrue(control.log.isEmpty)
+        XCTAssertTrue(hub.cuedMixes.isEmpty)
     }
 
-    func testMuteActionConfigLoadsPartialData() throws {
-        let empty = try JSONDecoder().decode(DashboardGraph.KLANGMuteActionConfig.self, from: Data("{}".utf8))
+    func testActionConfigLoadsPartialData() throws {
+        let empty = try JSONDecoder().decode(KLANGActionConfig.self, from: Data("{}".utf8))
         XCTAssertNil(empty.deviceId)
+        XCTAssertEqual(empty.kind, .mute)
         XCTAssertEqual(empty.mix, 1)
-        XCTAssertEqual(empty.mode, .on)
-        let bad = try JSONDecoder().decode(DashboardGraph.KLANGMuteActionConfig.self, from: Data(#"{"mix":4,"mode":"explode"}"#.utf8))
+        XCTAssertEqual(empty.muteMode, .on)
+        XCTAssertEqual(empty.nudgeDB, 1)
+        XCTAssertEqual(empty.snapshotNumber, 1)
+        let bad = try JSONDecoder().decode(KLANGActionConfig.self, from: Data(#"{"mix":4,"muteMode":"explode","kind":"launch"}"#.utf8))
         XCTAssertEqual(bad.mix, 4)
-        XCTAssertEqual(bad.mode, .on)
-        let config = DashboardGraph.KLANGMuteActionConfig(deviceId: deviceID, mix: 12, input: 7, mode: .toggle, mixName: "WT 10", channelName: "OH")
-        let decoded = try JSONDecoder().decode(DashboardGraph.KLANGMuteActionConfig.self, from: JSONEncoder().encode(config))
+        XCTAssertEqual(bad.muteMode, .on)
+        XCTAssertEqual(bad.kind, .mute)
+        let config = KLANGActionConfig(deviceId: deviceID, kind: .nudgeLevel, mix: 12, input: 7, muteMode: .toggle,
+                                       nudgeDB: -1.5, mixName: "WT 10", channelName: "OH")
+        let decoded = try JSONDecoder().decode(KLANGActionConfig.self, from: JSONEncoder().encode(config))
         XCTAssertEqual(decoded, config)
+    }
+
+    func testActionConfigCommands() {
+        func command(_ kind: KLANGActionConfig.Kind) -> KLANGCommand {
+            KLANGActionConfig(kind: kind, mix: 3, input: 5, muteMode: .off, levelDB: -12, nudgeDB: 2, snapshotNumber: 4).command
+        }
+        XCTAssertEqual(command(.mute), .mute(mix: 3, input: 5, mode: .off))
+        XCTAssertEqual(command(.setLevel), .setLevel(mix: 3, input: 5, dB: -12))
+        XCTAssertEqual(command(.nudgeLevel), .nudgeLevel(mix: 3, input: 5, byDB: 2))
+        XCTAssertEqual(command(.setMixLevel), .setMixLevel(mix: 3, dB: -12))
+        XCTAssertEqual(command(.nudgeMix), .nudgeMix(mix: 3, byDB: 2))
+        XCTAssertEqual(command(.cue), .cue(mix: 3))
+        XCTAssertEqual(command(.cueOff), .cue(mix: 0))
+        XCTAssertEqual(command(.recallSnapshot), .recallSnapshot(.index(4)))
+        XCTAssertEqual(command(.nextSnapshot), .recallSnapshot(.next))
+        XCTAssertEqual(command(.previousSnapshot), .recallSnapshot(.previous))
+    }
+
+    func testButtonActionCarriesAKLANGCommand() throws {
+        let action = ButtonModuleAction.klang(KLANGActionConfig(deviceId: deviceID, kind: .cue, mix: 12, mixName: "WT 10"))
+        let decoded = try JSONDecoder().decode(ButtonModuleAction.self, from: JSONEncoder().encode(action))
+        XCTAssertEqual(decoded, action)
+    }
+
+    // MARK: Levels, nudges, cue and snapshots
+
+    func testLevelAndNudgeEncodingsMatchWhatTheProcessorTook() {
+        let gain = decoded(.channelGain(mix: 12, input: 4, dB: -15.5))
+        XCTAssertEqual(gain?.address, "/Kf/ui/12/ch/4/gaindB")
+        XCTAssertEqual(gain?.arguments, [.float(-15.5), .string("ab12")])
+        let output = decoded(.mixOutput(mix: 12, dB: -2))
+        XCTAssertEqual(output?.address, "/Kf/ui/12/gaindB")
+        XCTAssertEqual(output?.arguments, [.float(-2), .string("ab12")])
+        XCTAssertTrue(KLANGProtocol.isWriteAddress(gain?.address ?? ""))
+        // Above 0 the master raises every input instead, so nothing above 0 is ever sent.
+        XCTAssertEqual(decoded(.mixOutput(mix: 12, dB: 3))?.arguments, [.float(0), .string("ab12")])
+    }
+
+    func testCueAndSnapshotEncodings() {
+        let cue = decoded(.engineerCue(mix: 12))
+        XCTAssertEqual(cue?.address, "/KLANGfabrik/control/AssignCueOut")
+        XCTAssertEqual(cue?.arguments, [.int(12), .string("ab12")])
+        XCTAssertEqual(decoded(.engineerCue(mix: 0))?.arguments, [.int(0), .string("ab12")])
+        let recall = decoded(.recallSnapshot(.index(3)))
+        XCTAssertEqual(recall?.address, "/KLANGfabrik/control/RecallSnapshotByIndex")
+        XCTAssertEqual(recall?.arguments, [.int(2), .string("ab12")])
+        XCTAssertEqual(decoded(.recallSnapshot(.next))?.address, "/KLANGfabrik/control/RecallNextSnapshot")
+        XCTAssertEqual(decoded(.recallSnapshot(.previous))?.arguments, [.string("ab12")])
+        // None of these is on the read path's list.
+        for write in [KLANGWrite.engineerCue(mix: 1), .recallSnapshot(.next), .recallSnapshot(.index(1))] {
+            XCTAssertFalse(KLANGProtocol.readOnlyAddresses.contains(write.address))
+            XCTAssertNil(write.mix)
+            XCTAssertFalse(write.isCheckable)
+        }
+    }
+
+    func testEachKindOfCommandNeedsItsOwnPermission() {
+        let on = snapshot()
+        // Levels are off unless turned on.
+        XCTAssertEqual(plan(.setLevel(mix: 2, input: 1, dB: -10), device: device(), control: allowed(), snapshot: on),
+                       .failure(.notAllowed(device: "Vokal", .levels)))
+        XCTAssertEqual(plan(.nudgeMix(mix: 2, byDB: 1), device: device(), control: allowed(), snapshot: on),
+                       .failure(.notAllowed(device: "Vokal", .levels)))
+        // Snapshots are off unless turned on.
+        XCTAssertEqual(plan(.recallSnapshot(.next), device: device(), control: allowed(), snapshot: on),
+                       .failure(.notAllowed(device: "Vokal", .snapshots)))
+        // Mutes can be turned off.
+        var noMutes = allowed()
+        noMutes.allowsMutes = false
+        XCTAssertEqual(plan(device: device(), control: noMutes, snapshot: on), .failure(.notAllowed(device: "Vokal", .mutes)))
+        // Cue needs no allowed mix: it changes only what the cue output plays.
+        XCTAssertEqual(plan(.cue(mix: 2), device: device(), control: KLANGControlSettings(isEnabled: true), snapshot: on),
+                       .success(.engineerCue(mix: 2)))
+        var noCue = allowed()
+        noCue.allowsCue = false
+        XCTAssertEqual(plan(.cue(mix: 2), device: device(), control: noCue, snapshot: on), .failure(.notAllowed(device: "Vokal", .cue)))
+        // Control off still blocks everything, cue included.
+        XCTAssertEqual(plan(.cue(mix: 2), device: device(), control: KLANGControlSettings(), snapshot: on), .failure(.controlOff("Vokal")))
+        // Levels still need an allowed mix.
+        XCTAssertEqual(plan(.setLevel(mix: 2, input: 1, dB: 0), device: device(), control: allowed([3], levels: true), snapshot: on),
+                       .failure(.mixNotAllowed(device: "Vokal", mix: 2)))
+    }
+
+    func testLevelsAreClampedAndCheckedAgainstTheMix() {
+        let control = allowed(levels: true)
+        XCTAssertEqual(plan(.setLevel(mix: 2, input: 1, dB: 40), device: device(), control: control, snapshot: snapshot()),
+                       .success(.channelGain(mix: 2, input: 1, dB: KLANGWrite.maxGainDB)))
+        XCTAssertEqual(plan(.setLevel(mix: 2, input: 1, dB: -500), device: device(), control: control, snapshot: snapshot()),
+                       .success(.channelGain(mix: 2, input: 1, dB: KLANGWrite.minGainDB)))
+        XCTAssertEqual(plan(.nudgeLevel(mix: 2, input: 1, byDB: -1), device: device(), control: control, snapshot: snapshot(kickGain: -14.5)),
+                       .success(.channelGain(mix: 2, input: 1, dB: -15.5)))
+        XCTAssertEqual(plan(.nudgeLevel(mix: 2, input: 1, byDB: 3), device: device(), control: control, snapshot: snapshot(kickGain: 9)),
+                       .success(.channelGain(mix: 2, input: 1, dB: KLANGWrite.maxGainDB)))
+        // Mix levels are the output level, kept between -90 and 0 dB.
+        XCTAssertEqual(plan(.nudgeMix(mix: 2, byDB: -1), device: device(), control: control, snapshot: snapshot()),
+                       .success(.mixOutput(mix: 2, dB: -7)))
+        XCTAssertEqual(plan(.nudgeMix(mix: 2, byDB: 25), device: device(), control: control, snapshot: snapshot()),
+                       .success(.mixOutput(mix: 2, dB: 0)))
+        XCTAssertEqual(plan(.nudgeMix(mix: 2, byDB: -10), device: device(), control: control, snapshot: snapshot(output: -85)),
+                       .success(.mixOutput(mix: 2, dB: KLANGWrite.minOutputDB)))
+        XCTAssertEqual(plan(.nudgeMix(mix: 2, byDB: 1), device: device(), control: control, snapshot: snapshot(output: nil)),
+                       .failure(.mixNotRead(2)))
+        XCTAssertEqual(plan(.setMixLevel(mix: 2, dB: -100), device: device(), control: control, snapshot: snapshot()),
+                       .success(.mixOutput(mix: 2, dB: KLANGWrite.minOutputDB)))
+        XCTAssertEqual(plan(.setMixLevel(mix: 2, dB: 4), device: device(), control: control, snapshot: snapshot()),
+                       .success(.mixOutput(mix: 2, dB: 0)))
+        XCTAssertEqual(plan(.setMixLevel(mix: 2, dB: -3), device: device(), control: allowed([3], levels: true), snapshot: snapshot()),
+                       .failure(.mixNotAllowed(device: "Vokal", mix: 2)))
+        XCTAssertEqual(plan(.setLevel(mix: 2, input: 9, dB: 0), device: device(), control: control, snapshot: snapshot()),
+                       .failure(.unknownInput(mix: 2, input: 9)))
+        XCTAssertEqual(plan(.nudgeMix(mix: 2, byDB: 1), device: device(), control: control, snapshot: snapshot(mix2Read: false)),
+                       .failure(.mixNotRead(2)))
+    }
+
+    func testCueAndSnapshotNumbersAreChecked() {
+        let control = allowed(snapshots: true)
+        // The test processor has two mixes.
+        XCTAssertEqual(plan(.cue(mix: 0), device: device(), control: control, snapshot: snapshot()), .success(.engineerCue(mix: 0)))
+        XCTAssertEqual(plan(.cue(mix: 3), device: device(), control: control, snapshot: snapshot()), .failure(.unknownMix(3)))
+        XCTAssertEqual(plan(.cue(mix: 1), device: device(), control: control, snapshot: snapshot(online: false)),
+                       .failure(.notConnected("Vokal")))
+        XCTAssertEqual(plan(.recallSnapshot(.index(0)), device: device(), control: control, snapshot: snapshot()),
+                       .failure(.unknownSnapshot(0)))
+        XCTAssertEqual(plan(.recallSnapshot(.index(5)), device: device(), control: control, snapshot: snapshot()),
+                       .success(.recallSnapshot(.index(5))))
+    }
+
+    func testLevelAndNudgeAppliedChecks() {
+        var mix = snapshot(kickGain: -15.5).state.mixes[2]!
+        XCTAssertEqual(KLANGWrite.channelGain(mix: 2, input: 1, dB: -15.5).isApplied(in: mix), true)
+        XCTAssertEqual(KLANGWrite.channelGain(mix: 2, input: 1, dB: -14.5).isApplied(in: mix), false)
+        XCTAssertEqual(KLANGWrite.mixOutput(mix: 2, dB: -6).isApplied(in: mix), true)
+        XCTAssertEqual(KLANGWrite.mixOutput(mix: 2, dB: -5).isApplied(in: mix), false)
+        mix.outputLevelDB = nil
+        XCTAssertNil(KLANGWrite.mixOutput(mix: 2, dB: -6).isApplied(in: mix))
+        XCTAssertNil(KLANGWrite.engineerCue(mix: 2).isApplied(in: mix))
+    }
+
+    func testSummaries() {
+        let state = snapshot().state
+        XCTAssertEqual(KLANGProcessorHub.summary(of: .channelMute(mix: 2, input: 1, on: true), state: state), "Muted 1 KICK in WT 1")
+        XCTAssertEqual(KLANGProcessorHub.summary(of: .channelGain(mix: 2, input: 1, dB: -15), state: state),
+                       "Set 1 KICK in WT 1 to \u{2212}15.0 dB")
+        XCTAssertEqual(KLANGProcessorHub.summary(of: .mixOutput(mix: 2, dB: -3), state: state), "Set WT 1 output to \u{2212}3.0 dB")
+        XCTAssertEqual(KLANGProcessorHub.summary(of: .engineerCue(mix: 2), state: state), "Cued WT 1")
+        XCTAssertEqual(KLANGProcessorHub.summary(of: .engineerCue(mix: 7), state: state), "Cued mix 7")
+        XCTAssertEqual(KLANGProcessorHub.summary(of: .engineerCue(mix: 0), state: state), "Turned Engineer Cue off")
+        XCTAssertEqual(KLANGProcessorHub.summary(of: .recallSnapshot(.index(3)), state: state), "Recalled snapshot 3")
+    }
+
+    func testControlSettingsLoadOlderData() throws {
+        // Saved before levels, cue and snapshots had their own switches.
+        let old = try JSONDecoder().decode(KLANGControlSettings.self, from: Data(#"{"isEnabled":true,"allowedMixes":[12]}"#.utf8))
+        XCTAssertTrue(old.isEnabled)
+        XCTAssertTrue(old.allows(mix: 12))
+        XCTAssertTrue(old.allows(.mutes))
+        XCTAssertTrue(old.allows(.cue))
+        XCTAssertFalse(old.allows(.levels))
+        XCTAssertFalse(old.allows(.snapshots))
+    }
+}
+
+final class KLANGCueModuleModelTests: XCTestCase {
+    func testLoadsPartialDataAndClamps() throws {
+        let empty = try JSONDecoder().decode(KLANGCueModuleModel.self, from: Data("{}".utf8))
+        XCTAssertEqual(empty, KLANGCueModuleModel())
+        XCTAssertNil(empty.mixes)
+        XCTAssertTrue(empty.showsOffButton)
+        XCTAssertTrue(empty.tapCuedMixToTurnOff)
+        XCTAssertFalse(empty.worksWhileEditing)
+        let odd = try JSONDecoder().decode(KLANGCueModuleModel.self, from: Data(#"{"columns":40,"mixes":[5,0,3,3,99]}"#.utf8))
+        XCTAssertEqual(odd.columns, KLANGCueModuleModel.maxColumns)
+        XCTAssertEqual(odd.mixes, [3, 5])
+        let model = KLANGCueModuleModel(deviceID: UUID(), mixes: [2, 12], columns: 3, showsOffButton: false)
+        XCTAssertEqual(try JSONDecoder().decode(KLANGCueModuleModel.self, from: JSONEncoder().encode(model)), model)
+    }
+
+    func testShownMixes() {
+        XCTAssertEqual(KLANGCueModuleModel().shownMixes(mixCount: 4), [1, 2, 3, 4])
+        XCTAssertEqual(KLANGCueModuleModel().shownMixes(mixCount: 0).count, ConsoleMetersModuleModel.klangMaxMix)
+        XCTAssertEqual(KLANGCueModuleModel(mixes: [2, 12]).shownMixes(mixCount: 10), [2])
+    }
+
+    func testModuleKindRoundTrips() throws {
+        let kind = DashboardModuleKind.klangCue(KLANGCueModuleModel(mixes: [12]))
+        let decoded = try JSONDecoder().decode(DashboardModuleKind.self, from: JSONEncoder().encode(kind))
+        XCTAssertEqual(decoded, kind)
+    }
+
+    func testPicksTheOnlyProcessor() {
+        let klang = ExternalDeviceConfig(id: UUID(), name: "Vokal", kind: .klangProcessor, host: "192.0.2.10", port: 9110)
+        let console = ExternalDeviceConfig(id: UUID(), name: "X32", kind: .audioConsole, host: "192.0.2.11", port: 10023)
+        XCTAssertEqual(KLANGCueModuleModel().resolvedDeviceID(in: [console, klang]), klang.id)
+        XCTAssertNil(KLANGCueModuleModel(deviceID: console.id).resolvedDeviceID(in: [console, klang]))
+        let second = ExternalDeviceConfig(id: UUID(), name: "Fabrik", kind: .klangProcessor, host: "192.0.2.12", port: 9110)
+        XCTAssertNil(KLANGCueModuleModel().resolvedDeviceID(in: [klang, second]))
+        XCTAssertEqual(KLANGCueModuleModel(deviceID: second.id).resolvedDeviceID(in: [klang, second]), second.id)
     }
 }
 

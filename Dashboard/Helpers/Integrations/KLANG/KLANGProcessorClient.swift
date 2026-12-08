@@ -212,6 +212,8 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
             case notApplied
             /// The mix couldn't be read again in time.
             case unconfirmed
+            /// Sent, but the processor reports nothing that could show it (cue, snapshots).
+            case delivered
             case notSent(String)
         }
         var id: UUID
@@ -284,7 +286,8 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
         queue.async { [weak self] in self?.close() }
     }
 
-    /// Sends a change the hub has already checked, then reads its mix again to see it land.
+    /// Sends a change the hub has already checked, then reads its mix again (if it has one) to
+    /// see it land.
     /// Follow it in `snapshot.writes` under `id`.
     func send(_ write: KLANGWrite, id: UUID) {
         queue.async { [weak self] in self?.perform(write, id: id, now: Date()) }
@@ -381,12 +384,24 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
         let failure = wasOnline ? sendDatagram(write.encoded(uid: configuration.uid))
                                 : "The processor isn\u{2019}t answering."
         lock.withLock {
-            var record = WriteRecord(id: id, write: write, sentAt: now, status: .sent)
+            var record = WriteRecord(id: id, write: write, sentAt: now, status: write.isCheckable ? .sent : .delivered)
             if let failure {
                 record.status = .notSent(failure)
-            } else if case .channelMute(let mix, let input, let on) = write {
+            } else {
                 // Show it now; the check read replaces it with what the processor says.
-                snapshotStorage.state.mixes[mix]?.channels[input]?.isMuted = on
+                switch write {
+                case .channelMute(let mix, let input, let on):
+                    snapshotStorage.state.mixes[mix]?.channels[input]?.isMuted = on
+                case .channelGain(let mix, let input, let dB):
+                    snapshotStorage.state.mixes[mix]?.channels[input]?.gainDB = dB
+                case .mixOutput(let mix, let dB):
+                    snapshotStorage.state.mixes[mix]?.outputLevelDB = dB
+                case .recallSnapshot:
+                    // Every mix may have changed: read them all again, quickly.
+                    for number in snapshotStorage.state.mixes.keys { snapshotStorage.state.mixes[number]?.stateReadAt = nil }
+                case .engineerCue:
+                    break
+                }
             }
             snapshotStorage.writes.append(record)
             if snapshotStorage.writes.count > Self.keptWrites {
@@ -395,7 +410,7 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
         }
         if failure == nil {
             log.info("KLANG sent \(write.address, privacy: .public) to \(self.configuration.host, privacy: .public)")
-            pendingChecks[write.mix] = now.addingTimeInterval(Self.checkDelay)
+            if let mix = write.mix { pendingChecks[mix] = now.addingTimeInterval(Self.checkDelay) }
         }
     }
 
@@ -404,10 +419,14 @@ nonisolated final class KLANGProcessorClient: @unchecked Sendable {
     private func settleWrites(now: Date) {
         for index in snapshotStorage.writes.indices where snapshotStorage.writes[index].status == .sent {
             let record = snapshotStorage.writes[index]
-            if let started = record.checkStartedAt,
-               let mix = snapshotStorage.state.mixes[record.write.mix],
+            if let started = record.checkStartedAt, let number = record.write.mix,
+               let mix = snapshotStorage.state.mixes[number],
                let read = mix.stateReadAt, read >= started {
-                snapshotStorage.writes[index].status = record.write.isApplied(in: mix) == true ? .confirmed : .notApplied
+                switch record.write.isApplied(in: mix) {
+                case true?: snapshotStorage.writes[index].status = .confirmed
+                case false?: snapshotStorage.writes[index].status = .notApplied
+                case nil: snapshotStorage.writes[index].status = .unconfirmed
+                }
             } else if now.timeIntervalSince(record.sentAt) >= Self.checkTimeout {
                 snapshotStorage.writes[index].status = .unconfirmed
             }

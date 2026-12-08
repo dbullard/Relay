@@ -3,7 +3,7 @@ import Foundation
 
 /// Keeps one client running for each KLANG processor set up in Settings > Devices (and turned
 /// on there), and publishes what each one knows about once a second. Changes to a processor
-/// go through `setMute`, which checks `KLANGControlStore` first.
+/// go through `perform`, which checks `KLANGControlStore` first.
 @MainActor
 final class KLANGProcessorHub: ObservableObject {
     static let shared = KLANGProcessorHub()
@@ -15,6 +15,9 @@ final class KLANGProcessorHub: ObservableObject {
     private var devicesCancellable: AnyCancellable?
     private var timer: Timer?
     private var limiters: [UUID: KLANGWriteLimiter] = [:]
+    /// The mix Relay last cued on each processor (absent when off). The processor doesn't
+    /// report its cue, so a cue set from KLANG:app doesn't show here.
+    @Published private(set) var cuedMixes: [UUID: Int] = [:]
     let control: KLANGControlStore
 
     init(control: KLANGControlStore = .shared) {
@@ -91,47 +94,46 @@ final class KLANGProcessorHub: ObservableObject {
 
     // MARK: Control
 
-    /// Mutes, unmutes or toggles one input in one mix, if control is on for the processor and
-    /// the mix is allowed. Logs what it sent. `source` says what asked ("Automation: …").
+    /// Carries out `command` on a processor if its control settings allow it, and logs what
+    /// it sent. `source` says what asked ("Automation", "Button", "Cue tile").
     @discardableResult
-    func setMute(
+    func perform(
+        _ command: KLANGCommand,
         deviceID: UUID?,
-        mix: Int,
-        input: Int,
-        mode: KLANGMuteMode,
         source: String,
         now: Date = Date()
     ) -> Result<KLANGControlLogEntry, KLANGControlRefusal> {
         let device = deviceID.flatMap { id in ExternalDevicesStore.shared.devices.first { $0.id == id } }
         let snapshot = deviceID.flatMap { snapshots[$0] ?? clients[$0]?.snapshot }
-        let planned = Self.muteWrite(
-            mode: mode, mix: mix, input: input, device: device,
+        let planned = Self.write(
+            for: command, device: device,
             control: deviceID.map(control.settings(for:)) ?? KLANGControlSettings(),
             snapshot: snapshot
         )
-        guard case .success(let write) = planned, let device, let client = clients[device.id], let snapshot else {
-            if case .failure(let refusal) = planned { return .failure(refusal) }
+        let write: KLANGWrite
+        switch planned {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let planned): write = planned
+        }
+        guard let device, let client = clients[device.id], let snapshot else {
             return .failure(.notConnected(device?.name ?? "The processor"))
         }
         guard limiters[device.id, default: KLANGWriteLimiter()].allow(now: now) else { return .failure(.rateLimited) }
 
-        let readMix = snapshot.state.mixes[mix]
-        let channel = readMix?.channels[input]
         let entry = KLANGControlLogEntry(
             id: UUID(),
             date: now,
             deviceID: device.id,
-            mix: mix,
-            mixName: readMix?.name ?? "",
-            input: input,
-            channelName: channel?.name ?? "",
-            muted: { if case .channelMute(_, _, let on) = write { return on }; return false }(),
+            summary: Self.summary(of: write, state: snapshot.state),
             source: source,
-            status: .sent,
+            status: write.isCheckable ? .sent : .delivered,
             detail: nil
         )
         control.append(entry)
         client.send(write, id: entry.id)
+        if case .engineerCue(let mix) = write {
+            cuedMixes[device.id] = mix == 0 ? nil : mix
+        }
         return .success(entry)
     }
 
@@ -141,6 +143,7 @@ final class KLANGProcessorHub: ObservableObject {
         case .confirmed: return (.confirmed, nil)
         case .notApplied: return (.notApplied, "The processor still shows the old setting.")
         case .unconfirmed: return (.unconfirmed, "Relay couldn\u{2019}t read the mix again to check.")
+        case .delivered: return (.delivered, nil)
         case .notSent(let reason): return (.notSent, reason)
         }
     }

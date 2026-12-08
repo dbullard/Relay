@@ -38,6 +38,11 @@ final class DashboardCanvasCullingPolicyTests: XCTestCase {
         XCTAssertTrue(DashboardCanvasCullingPolicy.holdsLiveResource(.consoleMeters(ConsoleMetersModuleModel())))
     }
 
+    /// The KLANG hub keeps its own connection whether or not the tile is drawn.
+    func testKLANGCueHoldsNoLiveResource() {
+        XCTAssertFalse(DashboardCanvasCullingPolicy.holdsLiveResource(.klangCue(KLANGCueModuleModel())))
+    }
+
     func testDAWTransportHoldsLiveResource() {
         XCTAssertTrue(DashboardCanvasCullingPolicy.holdsLiveResource(.dawTransport))
     }

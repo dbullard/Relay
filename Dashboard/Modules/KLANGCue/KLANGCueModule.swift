@@ -1,0 +1,289 @@
+import SwiftUI
+
+// MARK: - Model
+
+/// Settings for a "KLANG Cue" module: one button per in-ear mix that puts the mix on the
+/// processor's cue output (KLANG:app's Engineer Cue), and a button that turns cue off.
+struct KLANGCueModuleModel: Codable, Equatable {
+    var deviceID: UUID?
+    /// Mixes shown, ascending. Nil means every mix the processor has.
+    var mixes: [Int]?
+    /// Buttons per row; 0 fits as many as the tile's width allows.
+    var columns: Int
+    var showsOffButton: Bool
+    /// Pressing the cued mix again turns cue off.
+    var tapCuedMixToTurnOff: Bool
+    /// Buttons also work outside Live Mode.
+    var worksWhileEditing: Bool
+
+    static let maxColumns = 8
+
+    init(
+        deviceID: UUID? = nil, mixes: [Int]? = nil, columns: Int = 0, showsOffButton: Bool = true,
+        tapCuedMixToTurnOff: Bool = true, worksWhileEditing: Bool = false
+    ) {
+        self.deviceID = deviceID
+        self.mixes = mixes
+        self.columns = columns
+        self.showsOffButton = showsOffButton
+        self.tapCuedMixToTurnOff = tapCuedMixToTurnOff
+        self.worksWhileEditing = worksWhileEditing
+        clamp()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case deviceID, mixes, columns, showsOffButton, tapCuedMixToTurnOff, worksWhileEditing
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceID = try? c.decodeIfPresent(UUID.self, forKey: .deviceID)
+        mixes = try? c.decodeIfPresent([Int].self, forKey: .mixes)
+        columns = (try? c.decodeIfPresent(Int.self, forKey: .columns)) ?? 0
+        showsOffButton = (try? c.decodeIfPresent(Bool.self, forKey: .showsOffButton)) ?? true
+        tapCuedMixToTurnOff = (try? c.decodeIfPresent(Bool.self, forKey: .tapCuedMixToTurnOff)) ?? true
+        worksWhileEditing = (try? c.decodeIfPresent(Bool.self, forKey: .worksWhileEditing)) ?? false
+        clamp()
+    }
+
+    mutating func clamp() {
+        columns = min(max(columns, 0), Self.maxColumns)
+        if let picked = mixes {
+            let cleaned = Array(Set(picked.filter { $0 >= 1 && $0 <= ConsoleMetersModuleModel.klangMaxMix })).sorted()
+            mixes = cleaned
+        }
+    }
+
+    static func isKLANG(_ device: ExternalDeviceConfig) -> Bool { device.kind == .klangProcessor }
+
+    /// The processor this tile cues: the one picked, or the only one set up.
+    func resolvedDeviceID(in devices: [ExternalDeviceConfig]) -> UUID? {
+        let processors = devices.filter { Self.isKLANG($0) }
+        if let deviceID { return processors.contains { $0.id == deviceID } ? deviceID : nil }
+        return processors.count == 1 ? processors[0].id : nil
+    }
+
+    /// Mix numbers shown, given how many mixes the processor has (0 when not yet known).
+    func shownMixes(mixCount: Int) -> [Int] {
+        let count = mixCount > 0 ? mixCount : ConsoleMetersModuleModel.klangMaxMix
+        if let mixes { return mixes.filter { $0 <= count } }
+        return Array(1...count)
+    }
+}
+
+// MARK: - Plugin
+
+struct KLANGCueModulePlugin: DashboardModulePlugin {
+    static var kind: DashboardModuleKind { .klangCue(KLANGCueModuleModel()) }
+
+    static func tileView(
+        tab: Binding<DashboardTab>,
+        tile: Binding<DashboardTileModel>,
+        module: Binding<DashboardModuleModel>,
+        isLiveMode: Bool
+    ) -> AnyView {
+        AnyView(KLANGCueTileView(module: module, isLiveMode: isLiveMode))
+    }
+}
+
+// MARK: - Tile
+
+/// One button per mix; the mix Relay last cued is lit. Pressing a button sends Engineer Cue
+/// through `KLANGProcessorHub.perform`, so Settings > Devices decides whether it's allowed.
+struct KLANGCueTileView: View {
+    @Binding var module: DashboardModuleModel
+    let isLiveMode: Bool
+
+    @ObservedObject private var devicesStore = ExternalDevicesStore.shared
+    @ObservedObject private var hub = KLANGProcessorHub.shared
+    @ObservedObject private var control = KLANGControlStore.shared
+    @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
+    @State private var message: String?
+    @State private var messageID = UUID()
+
+    private var model: KLANGCueModuleModel {
+        if case .klangCue(let m) = module.kind { return m }
+        return KLANGCueModuleModel()
+    }
+
+    private var device: ExternalDeviceConfig? {
+        guard let id = model.resolvedDeviceID(in: devicesStore.devices) else { return nil }
+        return devicesStore.devices.first { $0.id == id }
+    }
+
+    var body: some View {
+        Group {
+            if let device {
+                if device.isEnabled {
+                    content(device: device)
+                } else {
+                    placeholder("\(device.name) is turned off in Settings > Devices.", systemImage: "power")
+                }
+            } else if model.deviceID != nil {
+                placeholder("This processor was removed. Pick another in the module settings.", systemImage: "exclamationmark.triangle")
+            } else {
+                placeholder("Pick a KLANG processor in the module settings.", systemImage: "headphones")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func content(device: ExternalDeviceConfig) -> some View {
+        let model = model
+        let snapshot = hub.snapshot(for: device.id)
+        let state = snapshot?.state
+        let isOnline = snapshot?.phase == .online
+        let cued = hub.cuedMixes[device.id]
+        let mixes = model.shownMixes(mixCount: state?.mixCount ?? 0)
+        let blocked = blockedReason(device: device, isOnline: isOnline)
+
+        VStack(alignment: .leading, spacing: 8) {
+            header(device: device, isOnline: isOnline, cued: cued, state: state)
+
+            GeometryReader { proxy in
+                let columns = columnCount(width: proxy.size.width, count: mixes.count)
+                let rows = max(1, Int(ceil(Double(mixes.count) / Double(columns))))
+                let spacing: CGFloat = 6
+                let rowHeight = max(28, (proxy.size.height - spacing * CGFloat(rows - 1)) / CGFloat(rows))
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns), spacing: spacing) {
+                    ForEach(mixes, id: \.self) { mix in
+                        mixButton(mix: mix, name: state?.mixes[mix]?.name ?? "", isCued: cued == mix, height: min(rowHeight, 64), device: device, disabled: blocked != nil)
+                    }
+                }
+            }
+
+            if model.showsOffButton {
+                Button {
+                    send(.cue(mix: 0), device: device)
+                } label: {
+                    Label("Cue Off", systemImage: "speaker.slash")
+                        .font(.callout.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                }
+                .buttonStyle(.bordered)
+                .disabled(blocked != nil)
+            }
+
+            if let line = message ?? blocked {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(message != nil ? Color.yellow : Color.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+    }
+
+    private func header(device: ExternalDeviceConfig, isOnline: Bool, cued: Int?, state: KLANGProcessorState?) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(isOnline ? Color.green : Color.orange)
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(device.name)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text(cueStatus(cued: cued, state: state))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func cueStatus(cued: Int?, state: KLANGProcessorState?) -> String {
+        guard let cued else { return "Cue off" }
+        let name = state?.mixes[cued]?.name ?? ""
+        return "Cueing " + (name.isEmpty ? "Mix \(cued)" : name)
+    }
+
+    private func mixButton(mix: Int, name: String, isCued: Bool, height: CGFloat, device: ExternalDeviceConfig, disabled: Bool) -> some View {
+        let label = name.isEmpty ? "Mix \(mix)" : name
+        return Button {
+            let turnOff = isCued && model.tapCuedMixToTurnOff
+            send(.cue(mix: turnOff ? 0 : mix), device: device)
+        } label: {
+            VStack(spacing: 1) {
+                Text(label)
+                    .font(.callout.weight(isCued ? .semibold : .regular))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if !name.isEmpty {
+                    Text("\(mix)")
+                        .font(.caption2.monospacedDigit())
+                        .opacity(0.7)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: height)
+            .foregroundStyle(isCued ? Color.black : Color.primary)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isCued ? Color.yellow : Color.primary.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(isCued ? 0 : 0.12))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.5 : 1)
+        .accessibilityLabel(label)
+        .accessibilityValue(isCued ? "Cued" : "")
+        .accessibilityAddTraits(isCued ? .isSelected : [])
+    }
+
+    /// Why the buttons can't be pressed now, said so it can be fixed; nil when they can.
+    private func blockedReason(device: ExternalDeviceConfig, isOnline: Bool) -> String? {
+        if isLANSnapshotRendering { return nil }
+        if !isLiveMode && !model.worksWhileEditing { return "Cue buttons work in Live Mode." }
+        if let problem = KLANGProcessorHub.settingsProblem(.cue(mix: 0), device: device, control: control.settings(for: device.id)) {
+            return problem.errorDescription
+        }
+        if !isOnline { return "Waiting for \(device.name) to answer." }
+        return nil
+    }
+
+    private func columnCount(width: CGFloat, count: Int) -> Int {
+        guard count > 0 else { return 1 }
+        if model.columns > 0 { return min(model.columns, count) }
+        return max(1, min(count, Int(width / 96)))
+    }
+
+    private func send(_ command: KLANGCommand, device: ExternalDeviceConfig) {
+        switch KLANGProcessorHub.shared.perform(command, deviceID: device.id, source: "Cue tile") {
+        case .success:
+            show(nil)
+        case .failure(let refusal):
+            show(refusal.localizedDescription)
+        }
+    }
+
+    private func show(_ text: String?) {
+        message = text
+        guard text != nil else { return }
+        let id = UUID()
+        messageID = id
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            if messageID == id { message = nil }
+        }
+    }
+
+    private func placeholder(_ text: String, systemImage: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.title2)
+                .foregroundStyle(.secondary)
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding()
+    }
+}

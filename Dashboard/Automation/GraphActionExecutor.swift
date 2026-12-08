@@ -387,12 +387,10 @@ enum GraphActionExecutor {
                 reportRunStatus(.failed("Add a Resolume profile in Settings › Resolume."), nodeId: nodeId)
             }
 
-        case "action.klangMute":
-            let cfg = graph.klangMuteActionConfigByNodeId[nodeId.uuidString]
-                ?? DashboardGraph.KLANGMuteActionConfig()
-            let result = KLANGProcessorHub.shared.setMute(
-                deviceID: cfg.deviceId, mix: cfg.mix, input: cfg.input, mode: cfg.mode, source: "Automation"
-            )
+        case "action.klang":
+            let cfg = graph.klangActionConfigByNodeId[nodeId.uuidString]
+                ?? KLANGActionConfig()
+            let result = KLANGProcessorHub.shared.perform(cfg.command, deviceID: cfg.deviceId, source: "Automation")
             switch result {
             case .success(let entry):
                 reportRunStatus(.succeeded(entry.summary), nodeId: nodeId)

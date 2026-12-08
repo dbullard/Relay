@@ -26,6 +26,7 @@ final class RetiredCanvasNodeTests: XCTestCase {
         .dbReader(DbReaderModuleModel()), .button(ButtonModuleModel()),
         .rta(RTAModuleModel()), .spectrograph(SpectrogramModuleModel()),
         .consoleMeters(ConsoleMetersModuleModel()),
+        .klangCue(KLANGCueModuleModel()),
         .unsupported(UnsupportedModulePayload(rawModule: .object([:])))
     ]
 
@@ -57,6 +58,7 @@ final class RetiredCanvasNodeTests: XCTestCase {
         case .rta: return "rta"
         case .spectrograph: return "spectrograph"
         case .consoleMeters: return "consoleMeters"
+        case .klangCue: return "klangCue"
         case .unsupported: return "unsupported"
         }
     }
@@ -64,7 +66,7 @@ final class RetiredCanvasNodeTests: XCTestCase {
     func testSampleListCoversEveryModuleKind() {
         let names = Self.allModuleKinds.map(Self.caseName)
         XCTAssertEqual(Set(names).count, names.count, "duplicate sample")
-        XCTAssertEqual(names.count, 27, "add the new module kind to allModuleKinds")
+        XCTAssertEqual(names.count, 28, "add the new module kind to allModuleKinds")
     }
 
     /// Fails if a module with no automation surface gets a node again. To give a module a

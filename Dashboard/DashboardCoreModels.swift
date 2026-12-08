@@ -1243,6 +1243,8 @@ enum DashboardModuleRegistry {
             return SpectrogramModulePlugin.self
         case .consoleMeters:
             return ConsoleMetersModulePlugin.self
+        case .klangCue:
+            return KLANGCueModulePlugin.self
         case .unsupported:
             return nil
         }
@@ -1551,6 +1553,7 @@ enum DashboardModuleKind: Codable, Equatable {
     case rta(RTAModuleModel)
     case spectrograph(SpectrogramModuleModel)
     case consoleMeters(ConsoleMetersModuleModel)
+    case klangCue(KLANGCueModuleModel)
     /// A module this build can't read: a kind from a newer Relay, or settings that no
     /// longer decode. It shows as a placeholder and is saved back unchanged.
     case unsupported(UnsupportedModulePayload)
@@ -1755,6 +1758,7 @@ extension DashboardModuleKind {
         case rta
         case spectrograph
         case consoleMeters
+        case klangCue
     }
 
     private enum KindType: String, Codable {
@@ -1785,6 +1789,7 @@ extension DashboardModuleKind {
         case rta
         case spectrograph
         case consoleMeters
+        case klangCue
     }
 
     init(from decoder: Decoder) throws {
@@ -1860,6 +1865,9 @@ extension DashboardModuleKind {
         case .consoleMeters:
             let model = try container.decode(ConsoleMetersModuleModel.self, forKey: .consoleMeters)
             self = .consoleMeters(model)
+        case .klangCue:
+            let model = try container.decode(KLANGCueModuleModel.self, forKey: .klangCue)
+            self = .klangCue(model)
         }
     }
 
@@ -1941,6 +1949,9 @@ extension DashboardModuleKind {
         case .consoleMeters(let model):
             try container.encode(KindType.consoleMeters, forKey: .type)
             try container.encode(model, forKey: .consoleMeters)
+        case .klangCue(let model):
+            try container.encode(KindType.klangCue, forKey: .type)
+            try container.encode(model, forKey: .klangCue)
         }
     }
 }

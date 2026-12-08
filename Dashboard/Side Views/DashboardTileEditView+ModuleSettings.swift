@@ -2097,4 +2097,102 @@ extension DashboardTileEditView {
             }
         }
     }
+    // MARK: - KLANG Cue Module Settings
+
+    @ViewBuilder func moduleSettings_klangCue(module: DashboardModuleModel) -> some View {
+        let moduleID = module.id
+        let currentModel: KLANGCueModuleModel = {
+            if let latest = editableModules.first(where: { $0.id == moduleID }),
+               case .klangCue(let m) = latest.kind { return m }
+            if case .klangCue(let m) = module.kind { return m }
+            return KLANGCueModuleModel()
+        }()
+        let processors = ExternalDevicesStore.shared.devices.filter { KLANGCueModuleModel.isKLANG($0) }
+        let selected: ExternalDeviceConfig? = currentModel
+            .resolvedDeviceID(in: ExternalDevicesStore.shared.devices)
+            .flatMap { id in processors.first { $0.id == id } }
+        let state = selected.flatMap { KLANGProcessorHub.shared.snapshot(for: $0.id)?.state }
+        let mixCount = (state?.mixCount ?? 0) > 0 ? state!.mixCount : ConsoleMetersModuleModel.klangMaxMix
+        let update: (KLANGCueModuleModel) -> Void = { updated in
+            var clamped = updated
+            clamped.clamp()
+            commitModuleEdit(moduleID, settingsName: "KLANG Cue") { $0.kind = .klangCue(clamped) }
+            persistChanges()
+        }
+        let cueProblem: String? = selected.flatMap { device in
+            KLANGProcessorHub.settingsProblem(.cue(mix: 0), device: device, control: KLANGControlStore.shared.settings(for: device.id))?
+                .errorDescription
+        }
+
+        VStack(alignment: .leading, spacing: 12) {
+            settingsSection("Processor") {
+                if processors.isEmpty {
+                    Text("Add a KLANG processor in Settings > Devices.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Processor", selection: Binding<UUID?>(
+                        get: { currentModel.resolvedDeviceID(in: ExternalDevicesStore.shared.devices) },
+                        set: { v in var u = currentModel; u.deviceID = v; update(u) }
+                    )) {
+                        Text("None").tag(UUID?.none)
+                        ForEach(processors) { device in
+                            Text(device.name).tag(UUID?.some(device.id))
+                        }
+                    }
+                    if let cueProblem {
+                        Label(cueProblem, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text("Plays a mix on the processor\u{2019}s cue output, as KLANG:app\u{2019}s Engineer Cue does. The processor doesn\u{2019}t report its cue, so a cue set in KLANG:app doesn\u{2019}t light here.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            settingsSection("Mixes") {
+                Toggle("Every mix", isOn: Binding(
+                    get: { currentModel.mixes == nil },
+                    set: { v in var u = currentModel; u.mixes = v ? nil : Array(1...mixCount); update(u) }
+                ))
+                if let picked = currentModel.mixes {
+                    ForEach(1...mixCount, id: \.self) { mix in
+                        let name = state?.mixes[mix]?.name ?? ""
+                        Toggle(name.isEmpty ? "Mix \(mix)" : "\(mix) \u{00B7} \(name)", isOn: Binding(
+                            get: { picked.contains(mix) },
+                            set: { on in
+                                var u = currentModel
+                                var list = Set(u.mixes ?? [])
+                                if on { list.insert(mix) } else { list.remove(mix) }
+                                u.mixes = Array(list).sorted()
+                                update(u)
+                            }
+                        ))
+                    }
+                }
+            }
+            settingsSection("Layout") {
+                Stepper(value: Binding(
+                    get: { currentModel.columns },
+                    set: { v in var u = currentModel; u.columns = v; update(u) }
+                ), in: 0...KLANGCueModuleModel.maxColumns) {
+                    Text(currentModel.columns == 0 ? "Columns: fit to width" : "Columns: \(currentModel.columns)")
+                }
+                Toggle("Cue Off button", isOn: Binding(
+                    get: { currentModel.showsOffButton },
+                    set: { v in var u = currentModel; u.showsOffButton = v; update(u) }
+                ))
+                Toggle("Press the cued mix again to turn cue off", isOn: Binding(
+                    get: { currentModel.tapCuedMixToTurnOff },
+                    set: { v in var u = currentModel; u.tapCuedMixToTurnOff = v; update(u) }
+                ))
+                Toggle("Allow while editing", isOn: Binding(
+                    get: { currentModel.worksWhileEditing },
+                    set: { v in var u = currentModel; u.worksWhileEditing = v; update(u) }
+                ))
+            }
+        }
+    }
 }
