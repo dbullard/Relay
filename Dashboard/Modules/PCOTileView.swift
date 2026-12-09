@@ -56,7 +56,7 @@ enum PCOTeamAssignmentSortMode: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
+enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
     case time
     case item
     case leader
@@ -303,6 +303,12 @@ struct PCOModuleConfig: Codable, Equatable {
     /// Item leaders (Planning Center's "Song leader") beside each item title.
     var showRundownLeaderColumn: Bool = false
     var rundownLeaderColumnWidth: Double = PCORundownColumnWidthKey.leader.defaultWidth
+    /// How each leader appears: a name style, initials or a photo.
+    var rundownLeaderStyle: PCORundownLeaderStyle = .defaultStyle
+    /// With a name style, a small photo before each name (how the column looked before the style choice).
+    var rundownLeaderShowsPhotoWithName: Bool = true
+    /// Where leader photos come from. Planning Center was the only source before this setting.
+    var rundownLeaderPhotoSource: PersonPhotoSource = .planningCenter
     /// Leading SF Symbol on each item title showing its Planning Center item type.
     var showRundownItemTypeIcons: Bool = true
     /// When false, the rundown tile shows only its title and summary line, without the item list.
@@ -425,6 +431,9 @@ struct PCOModuleConfig: Codable, Equatable {
         case rundownMyNotesColumnWidth
         case showRundownLeaderColumn
         case rundownLeaderColumnWidth
+        case rundownLeaderStyle
+        case rundownLeaderShowsPhotoWithName
+        case rundownLeaderPhotoSource
         case showRundownItemTypeIcons
         case showRundownList
         case showSummaryLine
@@ -472,6 +481,9 @@ struct PCOModuleConfig: Codable, Equatable {
         rundownMyNotesColumnWidth: Double = PCORundownColumnWidthKey.myNotes.defaultWidth,
         showRundownLeaderColumn: Bool = false,
         rundownLeaderColumnWidth: Double = PCORundownColumnWidthKey.leader.defaultWidth,
+        rundownLeaderStyle: PCORundownLeaderStyle = .defaultStyle,
+        rundownLeaderShowsPhotoWithName: Bool = true,
+        rundownLeaderPhotoSource: PersonPhotoSource = .planningCenter,
         showRundownItemTypeIcons: Bool = true,
         showRundownList: Bool = true,
         showSummaryLine: Bool,
@@ -517,6 +529,9 @@ struct PCOModuleConfig: Codable, Equatable {
         self.rundownMyNotesColumnWidth = rundownMyNotesColumnWidth
         self.showRundownLeaderColumn = showRundownLeaderColumn
         self.rundownLeaderColumnWidth = rundownLeaderColumnWidth
+        self.rundownLeaderStyle = rundownLeaderStyle
+        self.rundownLeaderShowsPhotoWithName = rundownLeaderShowsPhotoWithName
+        self.rundownLeaderPhotoSource = rundownLeaderPhotoSource
         self.showRundownItemTypeIcons = showRundownItemTypeIcons
         self.showRundownList = showRundownList
         self.showSummaryLine = showSummaryLine
@@ -572,6 +587,15 @@ struct PCOModuleConfig: Codable, Equatable {
         self.rundownMyNotesColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownMyNotesColumnWidth) ?? PCORundownColumnWidthKey.myNotes.defaultWidth
         self.showRundownLeaderColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownLeaderColumn) ?? false
         self.rundownLeaderColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownLeaderColumnWidth) ?? PCORundownColumnWidthKey.leader.defaultWidth
+        // Saved before the leader style choice (or by a newer build with a style this one
+        // doesn't know): full names with Planning Center photos, as the column always drew.
+        self.rundownLeaderStyle = (try? container.decodeIfPresent(String.self, forKey: .rundownLeaderStyle))
+            .flatMap { $0 }
+            .flatMap(PCORundownLeaderStyle.init(rawValue:)) ?? .defaultStyle
+        self.rundownLeaderShowsPhotoWithName = (try? container.decodeIfPresent(Bool.self, forKey: .rundownLeaderShowsPhotoWithName)).flatMap { $0 } ?? true
+        self.rundownLeaderPhotoSource = (try? container.decodeIfPresent(String.self, forKey: .rundownLeaderPhotoSource))
+            .flatMap { $0 }
+            .flatMap(PersonPhotoSource.init(rawValue:)) ?? .planningCenter
         self.showRundownItemTypeIcons = try container.decodeIfPresent(Bool.self, forKey: .showRundownItemTypeIcons) ?? true
         self.showRundownList = try container.decodeIfPresent(Bool.self, forKey: .showRundownList) ?? true
         self.showSummaryLine = try container.decodeIfPresent(Bool.self, forKey: .showSummaryLine) ?? true
@@ -620,6 +644,9 @@ struct PCOModuleConfig: Codable, Equatable {
         try container.encode(rundownMyNotesColumnWidth, forKey: .rundownMyNotesColumnWidth)
         try container.encode(showRundownLeaderColumn, forKey: .showRundownLeaderColumn)
         try container.encode(rundownLeaderColumnWidth, forKey: .rundownLeaderColumnWidth)
+        try container.encode(rundownLeaderStyle, forKey: .rundownLeaderStyle)
+        try container.encode(rundownLeaderShowsPhotoWithName, forKey: .rundownLeaderShowsPhotoWithName)
+        try container.encode(rundownLeaderPhotoSource, forKey: .rundownLeaderPhotoSource)
         try container.encode(showRundownItemTypeIcons, forKey: .showRundownItemTypeIcons)
         try container.encode(showRundownList, forKey: .showRundownList)
         try container.encode(showSummaryLine, forKey: .showSummaryLine)
@@ -959,6 +986,22 @@ struct PCOModuleSettingsInspector: View {
         .buttonStyle(.plain)
     }
 
+    /// What the Leader column will show, under the leader controls.
+    static func leaderStyleFootnote(for config: PCOModuleConfig) -> String {
+        let usesPhotos = config.rundownLeaderStyle == .photo
+            || (!config.rundownLeaderStyle.showsBadges && config.rundownLeaderShowsPhotoWithName)
+        let what: String
+        switch config.rundownLeaderStyle {
+        case .fullName: what = "Shows each leader's full name."
+        case .firstName: what = "Shows each leader's first name."
+        case .lastName: what = "Shows each leader's last name."
+        case .initials: what = "Shows each leader's initials in a circle."
+        case .photo: what = "Shows each leader's photo, or their initials when there's no photo."
+        }
+        guard usesPhotos else { return what }
+        return what + " " + PersonPhotoSource.settingsFootnote
+    }
+
     private func persistedBinding<Value>(
         for keyPath: WritableKeyPath<PCOModuleConfig, Value>
     ) -> Binding<Value> {
@@ -1170,6 +1213,36 @@ struct PCOModuleSettingsInspector: View {
                                 }
                                 optionChip("My Notes", isSelected: config.showRundownMyNotesColumn) {
                                     toggleRundownColumn(\.showRundownMyNotesColumn)
+                                }
+                            }
+
+                            if config.showRundownLeaderColumn {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Picker("Leader", selection: persistedBinding(for: \.rundownLeaderStyle)) {
+                                        ForEach(PCORundownLeaderStyle.allCases) { style in
+                                            Text(style.title).tag(style)
+                                        }
+                                    }
+                                    .fixedSize()
+
+                                    if !config.rundownLeaderStyle.showsBadges {
+                                        Toggle("Photo beside name", isOn: persistedBinding(for: \.rundownLeaderShowsPhotoWithName))
+                                    }
+
+                                    if config.rundownLeaderStyle == .photo
+                                        || (!config.rundownLeaderStyle.showsBadges && config.rundownLeaderShowsPhotoWithName) {
+                                        Picker("Photos from", selection: persistedBinding(for: \.rundownLeaderPhotoSource)) {
+                                            ForEach(PersonPhotoSource.allCases) { source in
+                                                Text(source.title).tag(source)
+                                            }
+                                        }
+                                        .fixedSize()
+                                    }
+
+                                    Text(Self.leaderStyleFootnote(for: config))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
 
@@ -1679,14 +1752,6 @@ private struct RundownNoteInteraction: ViewModifier {
     }
 }
 
-private struct RundownViewportWidthPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
 /// When Planning Center data last loaded for a tab, and the last failure since then. Observable so
 /// every PCO tile on the tab updates its status badge, and a remounted tile still knows the data's age.
 @MainActor @Observable
@@ -1828,7 +1893,6 @@ struct PCOTileView: View {
     @State private var activeRundownResizeColumn: PCORundownColumnWidthKey?
     @State private var activeRundownResizeStartWidth: CGFloat = 0
     @State private var activeRundownResizeStartX: CGFloat = 0
-    @State private var rundownViewportWidth: CGFloat = 0
     /// Plan item whose My Notes popover is open, and its unsaved text.
     @State private var editingNoteItemID: String?
     /// Plan the open note belongs to, so a plan change mid-edit can't misfile it.
@@ -1837,6 +1901,16 @@ struct PCOTileView: View {
     @State private var hoveredNoteItemID: String?
     /// Current shrink-to-fit scale of the rundown table (1 = full size).
     @State private var rundownScale: CGFloat = 1
+    /// The rundown's width in the tile before shrink-to-fit; picks how it fits narrow tiles.
+    @State private var rundownFitWidth: CGFloat = 0
+
+    /// The width the rundown is laid out at: the tile's width at the current shrink-to-fit
+    /// scale, as `PCOScaledRundownContent` proposes it. Worked out rather than measured from the
+    /// content, because fixed-width columns made the content report its last width back and a
+    /// tile that got narrower (or taller, so less shrunk) kept columns too wide to fit.
+    private var rundownViewportWidth: CGFloat {
+        rundownFitWidth / max(rundownScale, 0.001)
+    }
     @State private var isLoadingTeams = false
     @State private var teamError: String?
     @State private var activeTeamTabName: String?
@@ -2130,12 +2204,105 @@ struct PCOTileView: View {
         .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
     }
 
+    /// Service-time columns are drawn (on, and not moved under the title by the fit).
     private var showRundownServiceTimeColumn: Bool {
-        effectiveConfig.showRundownServiceTimeColumn
+        effectiveConfig.showRundownServiceTimeColumn && !rundownFit.stacksStartTime
     }
 
+    /// The tile's own style, or dots after the first service when the fit needs the room.
     private var rundownServiceTimeCellStyle: PCORundownServiceTimeCellStyle {
-        effectiveConfig.rundownServiceTimeCellStyle
+        rundownFit.showsExtraTimesAsDots ? .timeFirstThenDots : effectiveConfig.rundownServiceTimeCellStyle
+    }
+
+    /// The service-time labels drawn as columns at the current fit.
+    private var displayedServiceTimeLabels: [String] {
+        rundownFit.dropsExtraTimes ? Array(serviceTimeLabelsForColumns.prefix(1)) : serviceTimeLabelsForColumns
+    }
+
+    /// A dot column the fit made is narrower than a time column.
+    private func displayedServiceTimeColumnWidth(at index: Int) -> CGFloat {
+        index > 0 && rundownFit.showsExtraTimesAsDots ? rundownDotColumnWidth : displayedTimeColumnWidth
+    }
+
+    /// Room for a short label like "10:30" over a dot.
+    private var rundownDotColumnWidth: CGFloat {
+        (baseFontSize * 0.6 * 3.2).rounded(.up)
+    }
+
+    // MARK: - Narrow tiles
+
+    /// The rundown's real width in the tile (before shrink-to-fit), which picks the fit.
+    private var rundownFitColumns: PCORundownFit.Columns {
+        let config = effectiveConfig
+        var trailing: [PCORundownColumnWidthKey] = []
+        if config.showRundownLeaderColumn { trailing.append(.leader) }
+        if config.showRundownKeyColumn { trailing.append(.key) }
+        if config.showRundownTypeColumn { trailing.append(.type) }
+        if config.showRundownLengthColumn { trailing.append(.length) }
+        if config.showRundownArrangementColumn { trailing.append(.arrangement) }
+        if config.showRundownBPMColumn { trailing.append(.bpm) }
+        if config.showRundownCCLIColumn { trailing.append(.ccli) }
+        if config.showRundownSequenceColumn { trailing.append(.sequence) }
+        if config.showRundownNotesColumn { trailing.append(.notes) }
+        if config.showRundownMyNotesColumn { trailing.append(.myNotes) }
+        let compactLeader = compactLeaderColumnWidth
+        var minimums = Dictionary(uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, $0.minWidth) })
+        if config.rundownLeaderStyle.showsBadges { minimums[.leader] = compactLeader }
+        return PCORundownFit.Columns(
+            serviceTimeCount: config.showRundownServiceTimeColumn ? serviceTimeLabelsForColumns.count : 0,
+            trailing: trailing,
+            minWidths: minimums,
+            compactLeaderWidth: compactLeader,
+            dotColumnWidth: rundownDotColumnWidth,
+            indentWidth: orderColumnWidth,
+            gapWidth: rundownColumnGapWidth
+        )
+    }
+
+    /// Which columns stay columns at this tile's width (see `PCORundownFit`).
+    private var rundownFit: PCORundownFit {
+        PCORundownFit.fitting(rundownFitColumns, in: rundownFitWidth)
+    }
+
+    /// The line under an item's title once columns move there; nothing when none have.
+    @ViewBuilder
+    private func stackedDetailLine(for row: PCORundownRow) -> some View {
+        let fit = rundownFit
+        let details = row.stackedDetails(
+            fit: fit,
+            config: effectiveConfig,
+            serviceTimeLabels: serviceTimeLabelsForColumns,
+            notesText: row.filteredNotesText(visibleCategories: visibleRundownNoteCategories),
+            capitalize: { applyCapitalization($0) }
+        ).joined(separator: " · ")
+        let note: String? = {
+            guard fit.stacksMyNotes, effectiveConfig.showRundownMyNotesColumn,
+                  let planID = currentNotesPlanID,
+                  let note = tab.pcoItemNotes.note(planID: planID, itemID: row.id) else { return nil }
+            return PCOItemNotesStore.singleLine(note)
+        }()
+        if !details.isEmpty || note != nil {
+            HStack(spacing: 6) {
+                if !details.isEmpty {
+                    Text(details)
+                        .font(captionFont.monospacedDigit())
+                        .foregroundStyle(resolvedSecondaryColor)
+                        .lineLimit(1)
+                }
+                if let note {
+                    HStack(spacing: 3) {
+                        Image(systemName: "pencil")
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
+                        Text(note)
+                            .lineLimit(1)
+                    }
+                    .font(captionFont)
+                    .foregroundStyle(resolvedPrimaryColor)
+                    .layoutPriority(1)
+                }
+            }
+        }
     }
 
     /// Dot columns centre their header so it sits over the dots.
@@ -2165,7 +2332,7 @@ struct PCOTileView: View {
             }
         }
         .foregroundStyle(resolvedSecondaryColor)
-        .frame(width: displayedTimeColumnWidth, alignment: serviceTimeColumnAlignment(columnIndex: columnIndex))
+        .frame(width: displayedServiceTimeColumnWidth(at: columnIndex), alignment: serviceTimeColumnAlignment(columnIndex: columnIndex))
     }
 
     private var showRundownLeaderColumn: Bool {
@@ -2173,39 +2340,39 @@ struct PCOTileView: View {
     }
 
     private var showRundownKeyColumn: Bool {
-        effectiveConfig.showRundownKeyColumn
+        effectiveConfig.showRundownKeyColumn && rundownFit.keepsColumn(.key)
     }
 
     private var showRundownTypeColumn: Bool {
-        effectiveConfig.showRundownTypeColumn
+        effectiveConfig.showRundownTypeColumn && rundownFit.keepsColumn(.type)
     }
 
     private var showRundownLengthColumn: Bool {
-        effectiveConfig.showRundownLengthColumn
+        effectiveConfig.showRundownLengthColumn && rundownFit.keepsColumn(.length)
     }
 
     private var showRundownArrangementColumn: Bool {
-        effectiveConfig.showRundownArrangementColumn
+        effectiveConfig.showRundownArrangementColumn && rundownFit.keepsColumn(.arrangement)
     }
 
     private var showRundownBPMColumn: Bool {
-        effectiveConfig.showRundownBPMColumn
+        effectiveConfig.showRundownBPMColumn && rundownFit.keepsColumn(.bpm)
     }
 
     private var showRundownCCLIColumn: Bool {
-        effectiveConfig.showRundownCCLIColumn
+        effectiveConfig.showRundownCCLIColumn && rundownFit.keepsColumn(.ccli)
     }
 
     private var showRundownSequenceColumn: Bool {
-        effectiveConfig.showRundownSequenceColumn
+        effectiveConfig.showRundownSequenceColumn && rundownFit.keepsColumn(.sequence)
     }
 
     private var showRundownNotesColumn: Bool {
-        effectiveConfig.showRundownNotesColumn
+        effectiveConfig.showRundownNotesColumn && rundownFit.keepsColumn(.notes)
     }
 
     private var showRundownMyNotesColumn: Bool {
-        effectiveConfig.showRundownMyNotesColumn
+        effectiveConfig.showRundownMyNotesColumn && rundownFit.keepsColumn(.myNotes)
     }
 
     private var showRundownItemTypeIcons: Bool {
@@ -2221,7 +2388,7 @@ struct PCOTileView: View {
     }
 
     private var leaderColumnWidth: CGFloat {
-        CGFloat(effectiveConfig.rundownLeaderColumnWidth)
+        leaderColumnUsesBadges ? compactLeaderColumnWidth : CGFloat(effectiveConfig.rundownLeaderColumnWidth)
     }
 
     private var keyColumnWidth: CGFloat {
@@ -2284,23 +2451,35 @@ struct PCOTileView: View {
             return Dictionary(uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, width(for: $0)) })
         }
 
-        let timeColumnCount = showRundownServiceTimeColumn ? serviceTimeLabelsForColumns.count : 0
+        let fit = rundownFit
+        let drawnTimeColumns = showRundownServiceTimeColumn ? displayedServiceTimeLabels.count : 0
+        // Dot columns the fit made have a fixed width; the rest share what's left.
+        let dotColumnCount = fit.showsExtraTimesAsDots ? max(0, drawnTimeColumns - 1) : 0
+        let timeColumnCount = drawnTimeColumns - dotColumnCount
         let trailingColumns = visibleRundownTrailingColumns
-        let gapCount = 1 + timeColumnCount + (hasVisibleRundownTrailingColumns ? 1 : 0) + trailingColumns.count
+        let indentWidth = fit.dropsIndent ? 0 : orderColumnWidth + rundownColumnGapWidth
+        let gapCount = drawnTimeColumns + (hasVisibleRundownTrailingColumns ? 1 : 0) + trailingColumns.count
         let availableForColumns = max(
             0,
-            rundownViewportWidth - orderColumnWidth - CGFloat(gapCount) * rundownColumnGapWidth
+            rundownViewportWidth - indentWidth - CGFloat(gapCount) * rundownColumnGapWidth
+                - CGFloat(dotColumnCount) * rundownDotColumnWidth
         )
 
         let preferred: [PCORundownColumnWidthKey: CGFloat] = Dictionary(
             uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, width(for: $0)) }
         )
 
+        // Badge-style leaders keep their fitted width: they can't get narrower.
+        let compactLeader = leaderColumnUsesBadges ? compactLeaderColumnWidth : nil
         let minimums = Dictionary(
-            uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, $0.minWidth) }
+            uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { key in
+                (key, key == .leader ? (compactLeader ?? key.minWidth) : key.minWidth)
+            }
         )
         let hardMinimums = Dictionary(
-            uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, $0.hardMinWidth) }
+            uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { key in
+                (key, key == .leader ? (compactLeader ?? key.hardMinWidth) : key.hardMinWidth)
+            }
         )
 
         let preferredTotal =
@@ -2313,6 +2492,11 @@ struct PCOTileView: View {
             minimums[.item, default: 0] +
             trailingColumns.reduce(CGFloat.zero) { $0 + minimums[$1, default: 0] }
 
+        // How many of each column are drawn; only these share a squeeze.
+        var drawnCounts: [PCORundownColumnWidthKey: Int] = [.item: 1]
+        if timeColumnCount > 0 { drawnCounts[.time] = timeColumnCount }
+        for column in trailingColumns { drawnCounts[column, default: 0] += 1 }
+
         func compress(
             from upper: [PCORundownColumnWidthKey: CGFloat],
             to lower: [PCORundownColumnWidthKey: CGFloat],
@@ -2320,27 +2504,13 @@ struct PCOTileView: View {
             totalLower: CGFloat,
             available: CGFloat
         ) -> [PCORundownColumnWidthKey: CGFloat] {
-            let deficit = totalUpper - available
-            let capacities: [PCORundownColumnWidthKey: CGFloat] = Dictionary(
-                uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { key in
-                    let multiplier: CGFloat = key == .time ? CGFloat(timeColumnCount) : 1
-                    return (key, max(0, (upper[key, default: 0] - lower[key, default: 0]) * multiplier))
-                }
+            PCORundownFit.compress(
+                from: upper,
+                to: lower,
+                drawnCounts: drawnCounts,
+                deficit: totalUpper - available,
+                totalSlack: totalUpper - totalLower
             )
-            let totalCapacity = max(totalUpper - totalLower, capacities.values.reduce(CGFloat.zero, +))
-            guard totalCapacity > 0 else { return lower }
-
-            var resolved = upper
-            for key in PCORundownColumnWidthKey.allCases {
-                let capacity = capacities[key, default: 0]
-                guard capacity > 0 else { continue }
-                let weightedReduction = deficit * (capacity / totalCapacity)
-                let perColumnReduction = key == .time
-                    ? weightedReduction / max(CGFloat(timeColumnCount), 1)
-                    : weightedReduction
-                resolved[key] = max(lower[key, default: 0], upper[key, default: 0] - perColumnReduction)
-            }
-            return resolved
         }
 
         guard preferredTotal > availableForColumns else { return preferred }
@@ -2510,7 +2680,7 @@ struct PCOTileView: View {
         for column: PCORundownColumnWidthKey,
         title: String
     ) -> some View {
-        if moduleConfigBinding != nil {
+        if moduleConfigBinding != nil, !(column == .leader && leaderColumnUsesBadges) {
             ZStack {
                 Color.clear
                 Rectangle()
@@ -2591,7 +2761,7 @@ struct PCOTileView: View {
 
     /// Notes are edited only in Live mode, on a live (not LAN snapshot) tile with a plan.
     private var canEditRundownNotes: Bool {
-        isLiveMode && showsRundownList && showRundownMyNotesColumn && !isLANSnapshotRendering && currentNotesPlanID != nil
+        isLiveMode && showsRundownList && effectiveConfig.showRundownMyNotesColumn && !isLANSnapshotRendering && currentNotesPlanID != nil
     }
 
     private var currentNotesPlanID: String? {
@@ -2599,25 +2769,114 @@ struct PCOTileView: View {
         return planID.isEmpty ? nil : planID
     }
 
-    /// Leader photos (overlapping, up to three) then the leader names.
+    /// The tile's leader style, or a photo or initials when the fit needs the room
+    /// (a photo when the tile already shows leader photos).
+    private var rundownLeaderStyle: PCORundownLeaderStyle {
+        let config = effectiveConfig
+        guard rundownFit.compactsLeader, !config.rundownLeaderStyle.showsBadges else { return config.rundownLeaderStyle }
+        return config.rundownLeaderShowsPhotoWithName ? .photo : .initials
+    }
+
+    /// Initials or Photo: the Leader column draws round badges and sizes itself to them.
+    private var leaderColumnUsesBadges: Bool {
+        rundownLeaderStyle.showsBadges
+    }
+
+    /// Badge diameter for the Initials and Photo styles, about one text line tall.
+    private var leaderBadgeSize: CGFloat { max(14, baseFontSize * 0.8) }
+
+    /// Most badges a cell draws before "+N".
+    private static let maxLeaderBadges = 3
+
+    /// The Leader column's width in the Initials and Photo styles: room for the most
+    /// leaders any shown row has (up to three, plus "+N"), and for the "Leader" header.
+    private var compactLeaderColumnWidth: CGFloat {
+        let most = displayedRundownRows.map(\.leaders.count).max() ?? 1
+        let shown = min(max(most, 1), Self.maxLeaderBadges)
+        let size = leaderBadgeSize
+        var width = size + CGFloat(shown - 1) * size * 0.7
+        if most > Self.maxLeaderBadges { width += size * 1.1 }
+        return max(width, baseFontSize * 2.2).rounded(.up)
+    }
+
+    /// The leaders as one line of text in a name style. Rows cached before leaders were
+    /// stored separately only have the joined names.
+    private func leaderDisplayText(for row: PCORundownRow, style: PCORundownLeaderStyle) -> String {
+        if !row.leaders.isEmpty {
+            return PCOLeaderNameFormatter.text(for: row.leaders, style: style)
+        }
+        return row.leaderText
+            .components(separatedBy: ", ")
+            .filter { !$0.isEmpty }
+            .map { PCOLeaderNameFormatter.text(for: PCOItemLeaders.Leader(name: $0), style: style) }
+            .joined(separator: ", ")
+    }
+
+    /// Overlapping leader badges, the first on top (up to three, then "+N" when
+    /// `showsOverflowCount`; beside names the names already list everyone).
+    private func leaderBadges(
+        _ leaders: [PCOItemLeaders.Leader],
+        size: CGFloat,
+        showsPhoto: Bool,
+        showsOverflowCount: Bool = true
+    ) -> some View {
+        HStack(spacing: 2) {
+            HStack(spacing: -size * 0.3) {
+                ForEach(Array(leaders.prefix(Self.maxLeaderBadges).enumerated()), id: \.offset) { index, leader in
+                    PCOLeaderAvatar(
+                        leader: leader,
+                        size: size,
+                        tint: resolvedPrimaryColor,
+                        photoSource: effectiveConfig.rundownLeaderPhotoSource,
+                        showsPhoto: showsPhoto
+                    )
+                    .zIndex(Double(-index))
+                }
+            }
+            if showsOverflowCount, leaders.count > Self.maxLeaderBadges {
+                Text("+\(leaders.count - Self.maxLeaderBadges)")
+                    .font(captionFont)
+                    .monospacedDigit()
+                    .foregroundStyle(resolvedSecondaryColor)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+    }
+
+    /// One row's leaders in the tile's leader style.
     @ViewBuilder
     private func leaderCell(for row: PCORundownRow) -> some View {
-        let photoSize = max(12, baseFontSize * 0.7)
-        HStack(spacing: 4) {
-            if !row.leaders.isEmpty {
-                HStack(spacing: -photoSize * 0.3) {
-                    ForEach(Array(row.leaders.prefix(3).enumerated()), id: \.offset) { _, leader in
-                        PCOLeaderAvatar(leader: leader, size: photoSize, placeholderColor: resolvedSecondaryColor)
-                    }
-                }
-                .accessibilityHidden(true)
+        let style = rundownLeaderStyle
+        if style.showsBadges {
+            if row.leaders.isEmpty {
+                // Older cached rows have names only; show their initials as text.
+                Text(leaderDisplayText(for: row, style: .initials))
+                    .font(captionFont)
+                    .foregroundStyle(resolvedSecondaryColor)
+                    .lineLimit(1)
+                    .help(row.leaderText)
+            } else {
+                leaderBadges(row.leaders, size: leaderBadgeSize, showsPhoto: style == .photo)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.leaderText)
+                    .help(row.leaderText)
             }
-            Text(row.leaderText)
-                .font(captionFont)
-                .foregroundStyle(resolvedSecondaryColor)
-                .lineLimit(1)
+        } else {
+            let photoSize = max(12, baseFontSize * 0.7)
+            HStack(spacing: 4) {
+                if effectiveConfig.rundownLeaderShowsPhotoWithName, !row.leaders.isEmpty {
+                    leaderBadges(row.leaders, size: photoSize, showsPhoto: true, showsOverflowCount: false)
+                        .accessibilityHidden(true)
+                }
+                Text(leaderDisplayText(for: row, style: style))
+                    .font(captionFont)
+                    .foregroundStyle(resolvedSecondaryColor)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+            .help(row.leaderText)
         }
-        .help(row.leaderText)
     }
 
     @ViewBuilder
@@ -3283,16 +3542,19 @@ struct PCOTileView: View {
                         // Column header row
                         HStack(spacing: 0) {
                             // Placeholder to keep alignment with removed order column
-                            Color.clear
-                                .frame(width: orderColumnWidth)
-                            rundownColumnGap()
+                            if !rundownFit.dropsIndent {
+                                Color.clear
+                                    .frame(width: orderColumnWidth)
+                                rundownColumnGap()
+                            }
 
                             // Time column headers (one per selected service time)
-                            if showRundownServiceTimeColumn, !serviceTimeLabelsForColumns.isEmpty {
-                                ForEach(Array(serviceTimeLabelsForColumns.enumerated()), id: \.offset) { index, label in
+                            if showRundownServiceTimeColumn, !displayedServiceTimeLabels.isEmpty {
+                                ForEach(Array(displayedServiceTimeLabels.enumerated()), id: \.offset) { index, label in
                                     resizableRundownHeaderCell(
-                                        label,
-                                        width: displayedTimeColumnWidth,
+                                        index > 0 && rundownFit.showsExtraTimesAsDots
+                                            ? PCORundownFit.compactServiceTimeLabel(label) : label,
+                                        width: displayedServiceTimeColumnWidth(at: index),
                                         alignment: serviceTimeColumnAlignment(columnIndex: index),
                                         column: .time
                                     )
@@ -3375,32 +3637,38 @@ struct PCOTileView: View {
                             } else {
                                 HStack(spacing: 0) {
                                     // Removed order column
-                                    Color.clear
-                                        .frame(width: orderColumnWidth)
-                                    rundownColumnGap()
+                                    if !rundownFit.dropsIndent {
+                                        Color.clear
+                                            .frame(width: orderColumnWidth)
+                                        rundownColumnGap()
+                                    }
 
                                     // Time columns (one per selected service time)
-                                    if showRundownServiceTimeColumn, !serviceTimeLabelsForColumns.isEmpty {
-                                        ForEach(Array(serviceTimeLabelsForColumns.enumerated()), id: \.offset) { index, label in
+                                    if showRundownServiceTimeColumn, !displayedServiceTimeLabels.isEmpty {
+                                        ForEach(Array(displayedServiceTimeLabels.enumerated()), id: \.offset) { index, label in
                                             rundownServiceTimeCell(for: row, columnIndex: index, label: label)
                                             rundownColumnGap()
                                         }
                                     }
 
-                                    // Title (fills remaining space)
-                                    HStack(spacing: 4) {
-                                        if showRundownItemTypeIcons,
-                                           let symbol = Self.rundownItemSymbol(itemType: row.type, isHeader: row.isHeader) {
-                                            Image(systemName: symbol)
-                                                .imageScale(.small)
-                                                .foregroundStyle(resolvedSecondaryColor)
-                                                .accessibilityHidden(true)
+                                    // Title (fills remaining space), with columns the fit
+                                    // moved on a line under it.
+                                    VStack(alignment: resolvedHorizontalAlignment.horizontal, spacing: 1) {
+                                        HStack(spacing: 4) {
+                                            if showRundownItemTypeIcons,
+                                               let symbol = Self.rundownItemSymbol(itemType: row.type, isHeader: row.isHeader) {
+                                                Image(systemName: symbol)
+                                                    .imageScale(.small)
+                                                    .foregroundStyle(resolvedSecondaryColor)
+                                                    .accessibilityHidden(true)
+                                            }
+                                            Text(applyCapitalization(row.title))
+                                                .foregroundStyle(resolvedPrimaryColor)
+                                                .lineLimit(1)
                                         }
-                                        Text(applyCapitalization(row.title))
-                                            .foregroundStyle(resolvedPrimaryColor)
-                                            .lineLimit(1)
+                                        .font(contentFont)
+                                        stackedDetailLine(for: row)
                                     }
-                                    .font(contentFont)
                                     .frame(width: displayedItemColumnWidth, alignment: resolvedHorizontalAlignment)
                                     if hasVisibleRundownTrailingColumns {
                                         rundownColumnGap()
@@ -3519,12 +3787,11 @@ struct PCOTileView: View {
                     // Keep a little space for the resize handle so it doesn't
                     // sit directly on top of the last line of text.
                     .padding(.bottom, 8)
-                    .background(
-                        GeometryReader { geometry in
-                            Color.clear.preference(key: RundownViewportWidthPreferenceKey.self, value: geometry.size.width)
-                        }
-                    )
-                    .onPreferenceChange(RundownViewportWidthPreferenceKey.self) { rundownViewportWidth = $0 }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
+                        // Whole points: sub-point jitter mustn't flip the fit.
+                        let rounded = newWidth.rounded()
+                        if rounded != rundownFitWidth { rundownFitWidth = rounded }
                     }
                 }
             }
