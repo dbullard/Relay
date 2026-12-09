@@ -2,10 +2,11 @@
 //  DashboardLANSettingsView.swift
 //  Relay
 //
-//  Sync & Mirror settings: device pairing, LAN broadcast (Mirror), and
-//  editable cross-device tabs (Sync) share one page now that pairing is
-//  trust infrastructure underneath both, rather than something either
-//  feature owns on its own.
+//  Linked Computers settings. Linking a computer is the one decision: once two Relay
+//  computers are linked they share tabs, variables, timecode and battery names, and agree
+//  on which one runs automations. Each linked computer gets one status line from its
+//  health check (`GET /peer/v1`). Rarely needed settings sit under Advanced. The web browser
+//  link has its own page (`DashboardWebBrowserSettingsView`).
 //
 
 import SwiftUI
@@ -21,21 +22,13 @@ import AppKit
 struct DashboardLANSettingsView: View {
 
     @EnvironmentObject private var lanService: LANSharedTabsService
-    @Environment(\.joinSyncedTabAction) private var joinSyncedTabAction
-    @Environment(\.leaveSyncedTabAction) private var leaveSyncedTabAction
-    @Environment(\.openURL) private var openURL
+    @ObservedObject private var runner = AutomationRunnerCoordinator.shared
 
     @AppStorage("lan_sharing_enabled")
     private var sharingEnabled: Bool = true
 
-    @AppStorage("lan_browser_view_only_enabled")
-    private var browserViewOnlyEnabled: Bool = false
-
     @AppStorage("lan_browser_listen_port")
     private var browserListenPort: Int = 38475
-
-    @AppStorage("lan_allow_unpaired_read")
-    private var allowUnpairedRead: Bool = false
 
     @AppStorage("lan_allow_legacy_unsigned")
     private var allowLegacyUnsigned: Bool = true
@@ -43,8 +36,7 @@ struct DashboardLANSettingsView: View {
     @AppStorage("lan_pairing_code")
     private var legacyPairingCode: String = ""
 
-    @State private var isShowingHelp = false
-    @State private var copiedToast: String? = nil
+    @State private var isAdvancedExpanded = false
 
     /// The port as typed. It's committed to `browserListenPort` on Return or focus loss,
     /// never per keystroke (clamping per keystroke turned "5" into 1024 mid-typing).
@@ -64,241 +56,58 @@ struct DashboardLANSettingsView: View {
         }
     }
 
+    private var groups: LinkedComputerGroups {
+        LinkedComputerGroups(paired: lanService.pairedDevices, peers: lanService.peers)
+    }
+
+    /// A linked computer without a pairing key is accepted only through the legacy switch.
+    private var linkedComputerNeedsLegacy: Bool {
+        groups.linked.contains { !lanService.hasPairingSecret(for: $0.deviceId) }
+    }
+
+    private var olderRelaySeen: Bool {
+        lanService.peerHealth.values.contains(.olderRelay)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 8) {
-                    Text("Sync & Mirror")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Linked Computers")
                         .font(.title2.bold())
-                    Button {
-                        isShowingHelp = true
-                    } label: {
-                        Image(systemName: "questionmark.circle")
-                    }
-                    .buttonStyle(.plain)
-                    .help("How Sync and Mirror differ")
-                    .popover(isPresented: $isShowingHelp) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Sync & Mirror")
-                                .font(.headline)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("Mirror broadcasts a live, read-only view of a tab. Sync shares an editable canvas everyone can rearrange. Both use the same device pairing below.")
-                                .font(.callout)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(16)
-                        .frame(width: 340)
-                    }
+                    Text("Link Relay computers on this network to share tabs, variables, timecode and battery names, and to agree on which one runs automations.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text("Mirror broadcasts a live, read-only view. Sync shares an editable canvas. Approve devices below to let them import mirrors or join synced tabs.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                GroupBox("Browser View-Only Link") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Toggle(isOn: $browserViewOnlyEnabled) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Enable browser view-only link")
-                                Text("Creates a stable browser link for this device without advertising to Relay peers or allowing imports.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            if browserViewOnlyEnabled {
-                                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text("Browser port")
-                                            .font(.callout.weight(.semibold))
-                                        Text("Relay keeps using this port so the browser URL stays stable.")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-
-                                    Spacer()
-
-                                    TextField("Port", text: $browserPortDraft)
-                                        .textFieldStyle(.roundedBorder)
-                                        .frame(width: 110)
-                                        .focused($isBrowserPortFocused)
-                                        .onSubmit(commitBrowserPortDraft)
-                                        .accessibilityLabel("Browser port")
-#if os(iOS)
-                                        .keyboardType(.numberPad)
-#endif
-
-                                    Button("Reset") {
-                                        browserListenPort = BrowserPortValidation.defaultPort
-                                        browserPortDraft = String(BrowserPortValidation.defaultPort)
-                                        browserPortError = nil
-                                    }
-                                    .buttonStyle(.bordered)
-                                }
-
-                                if let browserPortError {
-                                    Label(browserPortError, systemImage: "exclamationmark.triangle.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(.red)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-
-                                Divider().padding(.vertical, 2)
-                            }
-
-                            if browserViewOnlyEnabled, let baseURL = lanService.browserBaseURL() {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("Viewer link")
-                                        .font(.callout.weight(.semibold))
-                                    Text(baseURL.absoluteString)
-                                        .font(.caption.monospaced())
-                                        .textSelection(.enabled)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    HStack(spacing: 10) {
-                                        Button("Open") {
-                                            openURL(baseURL)
-                                        }
-                                        .buttonStyle(.bordered)
-
-                                        Button("Copy Link") {
-                                            copyToPasteboard(baseURL.absoluteString)
-                                            copiedToast = "Copied browser viewer link."
-                                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                                                if copiedToast == "Copied browser viewer link." {
-                                                    copiedToast = nil
-                                                }
-                                            }
-                                        }
-                                        .buttonStyle(.bordered)
-                                    }
-                                    Text("This URL always shows the tab currently open on the source Relay device.")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            } else {
-                                Text(browserViewOnlyEnabled ? "Waiting for a local LAN address and server port…" : "Turn on browser view-only to generate a link you can paste into Safari or Chrome.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.primary.opacity(0.04))
-                        )
-                    }
-                    .onChange(of: browserListenPort, initial: true) { _, newValue in
-                        let clamped = min(max(newValue, BrowserPortValidation.range.lowerBound), BrowserPortValidation.range.upperBound)
-                        if clamped != newValue { browserListenPort = clamped }
-                        if !isBrowserPortFocused {
-                            browserPortDraft = String(clamped)
-                        }
-                    }
-                    .onChange(of: isBrowserPortFocused) { _, focused in
-                        if !focused { commitBrowserPortDraft() }
-                    }
-                    .onChange(of: browserPortDraft) { _, _ in
-                        // Clear a stale error as soon as the user edits the value.
-                        if browserPortError != nil,
-                           case .success = BrowserPortValidation.validate(browserPortDraft) {
-                            browserPortError = nil
-                        }
-                    }
-                    .onDisappear {
-                        if case .success(let port) = BrowserPortValidation.validate(browserPortDraft) {
-                            browserListenPort = port
-                        }
-                    }
-                    .padding(.top, 2)
-                }
-
-                LinkTimecodeShareSettings(relaySharingEnabled: sharingEnabled)
-
-                GroupBox("Devices") {
-                    VStack(alignment: .leading, spacing: 10) {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 12) {
                         Toggle(isOn: $sharingEnabled) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Enable LAN sharing")
-                                Text("Makes this device visible to other Relay clients for Sync and Mirror.")
+                                Text("Work with other Relay computers")
+                                Text(sharingEnabled
+                                     ? "This computer is visible as “\(lanService.localDeviceName)” and can link with others."
+                                     : "Other Relay computers can't see or link with this one. If another computer opens the same dashboard, both will run its automations.")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-
-                        Toggle(isOn: $allowUnpairedRead) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Allow view-only without pairing")
-                                Text("Relay mirrors can open shared tabs without approval, but importing or joining a Synced Tab still requires pairing.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                        if sharingEnabled {
+                            computersList
                         }
-                        .disabled(!sharingEnabled)
-
-                        Toggle(isOn: $allowLegacyUnsigned) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Allow computers that haven't been re-paired")
-                                Text("Computers paired by older versions of Relay can't prove who they are. Turn this off once every computer has been re-paired.")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .disabled(!sharingEnabled)
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            SecureField("Legacy pairing code", text: $legacyPairingCode)
-                                .textFieldStyle(.roundedBorder)
-                            Text("Set the same code on older Relay computers to keep them connected. Newer versions use device approval.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Divider().padding(.vertical, 4)
-
-                        HStack {
-                            Text("Devices on this network")
-                                .font(.callout.weight(.semibold))
-                            Spacer()
-                            if !lanService.peers.isEmpty {
-                                Text("\(lanService.peers.count)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        if lanService.peers.isEmpty {
-                            Text("No devices discovered yet.")
-                                .font(.callout)
-                            Text("Make sure both Relay devices are on the same network and that Local Network access is allowed.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            ForEach(lanService.peers.sorted(by: { $0.lastSeen > $1.lastSeen })) { peer in
-                                DevicesTableRow(peer: peer, lanService: lanService)
-                            }
-                        }
-                    
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 2)
                 }
 
-                if let copiedToast {
-                    Text(copiedToast)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                if sharingEnabled {
+                    sharedFeatures
                 }
+
+                advancedBox
 
                 Spacer()
             }
@@ -315,206 +124,471 @@ struct DashboardLANSettingsView: View {
         }
     }
 
-    private func copyToPasteboard(_ value: String) {
-        #if os(iOS)
-        UIPasteboard.general.string = value
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        #endif
+    // MARK: Computers
+
+    @ViewBuilder
+    private var computersList: some View {
+        let groups = self.groups
+        Divider()
+        sectionHeader("Linked", count: groups.linked.count)
+        if groups.linked.isEmpty {
+            Text("No linked computers yet. Link one from the list below.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            ForEach(groups.linked, id: \.deviceId) { device in
+                LinkedComputerRow(device: device, peer: groups.peer(for: device.deviceId), lanService: lanService)
+            }
+        }
+
+        sectionHeader("On this network", count: groups.unlinkedPeers.count)
+            .padding(.top, 4)
+        if groups.unlinkedPeers.isEmpty {
+            Text("No other Relay computers found. Make sure they're on the same network, have Work with other Relay computers on, and are allowed Local Network access.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            ForEach(groups.unlinkedPeers) { peer in
+                UnlinkedComputerRow(peer: peer, lanService: lanService)
+            }
+        }
+
+        if !groups.blocked.isEmpty {
+            sectionHeader("Blocked", count: groups.blocked.count)
+                .padding(.top, 4)
+            ForEach(groups.blocked, id: \.deviceId) { device in
+                HStack(spacing: 8) {
+                    Image(systemName: LANDeviceKind.iconName(for: device.deviceKind, fallbackDeviceName: device.deviceName))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(device.deviceName)
+                        Text("Can't ask to link.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Unblock") { lanService.unblockDevice(deviceId: device.deviceId) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Lets \(device.deviceName) ask to link again")
+                }
+            }
+        }
+    }
+
+    private func sectionHeader(_ title: String, count: Int) -> some View {
+        HStack {
+            Text(title)
+                .font(.callout.weight(.semibold))
+            Spacer()
+            if count > 0 {
+                Text("\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: Shared features
+
+    private var sharedFeatures: some View {
+        GroupBox("Shared with linked computers") {
+            VStack(alignment: .leading, spacing: 12) {
+                featureRow(
+                    "Tabs",
+                    icon: "rectangle.on.rectangle",
+                    detail: "Open, join or copy their tabs from the tab bar. Synced tabs can be edited together."
+                )
+                featureRow("Automations", icon: "bolt", detail: automationsDetail)
+                LinkTimecodeShareSettings(relaySharingEnabled: sharingEnabled)
+                featureRow(
+                    "Variables and battery names",
+                    icon: "batteryblock",
+                    detail: "Shared automatically. Turn variables off for one computer from its ⋯ menu."
+                )
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 2)
+        }
+    }
+
+    private var automationsDetail: String {
+        switch runner.decision {
+        case .runs(let others) where !others.isEmpty:
+            return "This computer runs the open dashboard's automations. \(ListFormatter.localizedString(byJoining: others)) \(others.count == 1 ? "has" : "have") it open and \(others.count == 1 ? "holds" : "hold")."
+        case .runs:
+            return "When the same dashboard is open on several linked computers, one runs its automations and the others hold."
+        case .heldBy(let name):
+            return "\(name) runs the open dashboard's automations. This computer holds."
+        case .looking:
+            return "Checking whether another computer already runs the open dashboard's automations."
+        }
+    }
+
+    private func featureRow(_ title: String, icon: String, detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: icon)
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    // MARK: Advanced
+
+    private var advancedBox: some View {
+        DisclosureGroup("Advanced", isExpanded: $isAdvancedExpanded) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Network port")
+                        Text("Used for every Relay connection and the web link.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    TextField("Port", text: $browserPortDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 90)
+                        .monospacedDigit()
+                        .focused($isBrowserPortFocused)
+                        .onSubmit(commitBrowserPortDraft)
+                        .accessibilityLabel("Network port")
+#if os(iOS)
+                        .keyboardType(.numberPad)
+#endif
+                    Button("Reset") {
+                        browserListenPort = BrowserPortValidation.defaultPort
+                        browserPortDraft = String(BrowserPortValidation.defaultPort)
+                        browserPortError = nil
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(browserListenPort == BrowserPortValidation.defaultPort && browserPortError == nil)
+                }
+
+                if let browserPortError {
+                    Label(browserPortError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if allowLegacyUnsigned || linkedComputerNeedsLegacy {
+                    Toggle(isOn: $allowLegacyUnsigned) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Accept older Relay computers without re-pairing")
+                            Text(linkedComputerNeedsLegacy
+                                 ? "A linked computer was paired by an older Relay and can't prove who it is. Reconnect it, then turn this off."
+                                 : "No linked computer needs this. Turn it off to accept only computers that can prove who they are.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .disabled(!sharingEnabled)
+                }
+
+                if !legacyPairingCode.isEmpty || olderRelaySeen {
+                    VStack(alignment: .leading, spacing: 4) {
+                        SecureField("Older Relay pairing code", text: $legacyPairingCode)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 260)
+                        Text("For Relay versions before device approval. Set the same code on those computers.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+        }
+        .onChange(of: browserListenPort, initial: true) { _, newValue in
+            let clamped = min(max(newValue, BrowserPortValidation.range.lowerBound), BrowserPortValidation.range.upperBound)
+            if clamped != newValue { browserListenPort = clamped }
+            if !isBrowserPortFocused {
+                browserPortDraft = String(clamped)
+            }
+        }
+        .onChange(of: isBrowserPortFocused) { _, focused in
+            if !focused { commitBrowserPortDraft() }
+        }
+        .onChange(of: browserPortDraft) { _, _ in
+            // Clear a stale error as soon as the user edits the value.
+            if browserPortError != nil,
+               case .success = BrowserPortValidation.validate(browserPortDraft) {
+                browserPortError = nil
+            }
+        }
+        .onDisappear {
+            if case .success(let port) = BrowserPortValidation.validate(browserPortDraft) {
+                browserListenPort = port
+            }
+        }
     }
 }
 
-/// One row of the Devices table: identity, pairing status, per-feature tab
-/// counts, and the enable/disable switch (approves/pre-blocks an unpaired
-/// device, or revokes/restores trust for a paired one).
-private struct DevicesTableRow: View {
-    let peer: LANSharedTabsService.Peer
+/// Splits the trust list and the computers on the network into the page's three groups.
+/// Pure, so it can be tested.
+struct LinkedComputerGroups {
+    /// Trusted computers, on the network or not, by name.
+    let linked: [PairedDevice]
+    /// Computers on the network this one hasn't linked with or blocked.
+    let unlinkedPeers: [LANSharedTabsService.Peer]
+    /// Blocked computers, by name.
+    let blocked: [PairedDevice]
+    private let peersByDeviceID: [String: LANSharedTabsService.Peer]
+
+    init(paired: [String: PairedDevice], peers: [LANSharedTabsService.Peer]) {
+        let byName: (PairedDevice, PairedDevice) -> Bool = {
+            $0.deviceName.localizedStandardCompare($1.deviceName) == .orderedAscending
+        }
+        linked = paired.values.filter(\.isEnabled).sorted(by: byName)
+        blocked = paired.values.filter { !$0.isEnabled }.sorted(by: byName)
+        var latest: [String: LANSharedTabsService.Peer] = [:]
+        for peer in peers where latest[peer.deviceId].map({ peer.lastSeen > $0.lastSeen }) ?? true {
+            latest[peer.deviceId] = peer
+        }
+        peersByDeviceID = latest
+        unlinkedPeers = latest.values
+            .filter { paired[$0.deviceId] == nil }
+            .sorted { ($0.deviceName ?? "").localizedStandardCompare($1.deviceName ?? "") == .orderedAscending }
+    }
+
+    func peer(for deviceID: String) -> LANSharedTabsService.Peer? { peersByDeviceID[deviceID] }
+}
+
+/// The one status line under a linked computer. Pure, so it can be tested.
+struct LinkedComputerStatus: Equatable {
+    enum Tone: Equatable { case normal, warning }
+    let text: String
+    let tone: Tone
+    /// Show Reconnect next to the line.
+    let offersReconnect: Bool
+
+    static func make(
+        isOnNetwork: Bool,
+        health: PeerHealth?,
+        needsReconnect: Bool,
+        hasPairingKey: Bool,
+        sharesVariablesHere: Bool,
+        batteryNamesNotShared: String?,
+        syncedTabCount: Int,
+        mirroredTabCount: Int
+    ) -> LinkedComputerStatus {
+        guard isOnNetwork else {
+            if !hasPairingKey {
+                return .init(text: "Not on the network or sharing is off · linked by an older Relay and not secured", tone: .warning, offersReconnect: false)
+            }
+            return .init(text: "Not on the network or sharing is off", tone: .normal, offersReconnect: false)
+        }
+        if needsReconnect || health == .doesNotTrustThisComputer {
+            return .init(text: "Doesn't trust this computer any more. Reconnect to link again.", tone: .warning, offersReconnect: true)
+        }
+        if !hasPairingKey {
+            return .init(text: "Linked by an older Relay and not secured. Reconnect to secure it.", tone: .warning, offersReconnect: true)
+        }
+        switch health {
+        case .olderRelay:
+            return .init(text: "Runs an older Relay. Tabs work; update it to share variables and battery names.", tone: .warning, offersReconnect: false)
+        case .unreachable:
+            return .init(text: "Not answering", tone: .warning, offersReconnect: false)
+        case .connected(let report):
+            var parts = ["Connected"]
+            if !sharesVariablesHere || !report.sharesVariablesWithYou {
+                parts.append("variables off")
+            } else if batteryNamesNotShared == nil {
+                parts.append("sharing everything")
+            }
+            if let batteryNamesNotShared { parts.append("battery names: \(batteryNamesNotShared)") }
+            if syncedTabCount > 0 { parts.append("\(syncedTabCount) synced \(syncedTabCount == 1 ? "tab" : "tabs")") }
+            if mirroredTabCount > 0 { parts.append("\(mirroredTabCount) shared \(mirroredTabCount == 1 ? "tab" : "tabs")") }
+            return .init(text: parts.joined(separator: " · "), tone: .normal, offersReconnect: false)
+        case .doesNotTrustThisComputer, nil:
+            return .init(text: "Checking…", tone: .normal, offersReconnect: false)
+        }
+    }
+}
+
+/// A linked computer: its status line and a ⋯ menu with Share Variables, Reconnect and Unlink.
+private struct LinkedComputerRow: View {
+    let device: PairedDevice
+    let peer: LANSharedTabsService.Peer?
     @ObservedObject var lanService: LANSharedTabsService
+    @ObservedObject private var batteryNames = ConsoleBatteryNameService.shared
 
     @State private var isConnecting = false
-    @State private var showingConnectedNotice = false
+    @State private var confirmingUnlink = false
 
-    private var status: DevicePairingStatus {
-        DevicePairingStore.status(for: peer.deviceId, in: lanService.pairedDevices)
-    }
-
-    private var mirroredTabCount: Int {
-        lanService.remoteTabs.filter { $0.deviceId == peer.deviceId }.count
-    }
-
-    // Only counts tabs actually joined from this device — syncedRemoteManifests holds
-    // discoverable-but-not-yet-joined tabs, which aren't "synced" yet and would also
-    // double-count an orphaned-then-rediscovered group that reappears there while still
-    // sitting in joinedSyncedManifests.
-    private var syncedTabCount: Int {
-        lanService.joinedSyncedManifests.filter { $0.deviceID == peer.deviceId }.count
-    }
-
-    // A synced tab can be joined but no longer actually authorized (e.g. this device's
-    // trust with the host was revoked after joining) — every request to the host then
-    // silently fails with 401. Surface that here since nothing else in the app does
-    // after the old per-tab "Pairing code mismatch" warning was removed along with the
-    // settings page it lived on.
-    private var hasAuthFailedSyncedTab: Bool {
-        lanService.joinedSyncedManifests
-            .filter { $0.deviceID == peer.deviceId }
-            .contains { lanService.isSyncGroupAuthFailed($0.groupID) }
-    }
-
-    // Also covers a paired computer that rejects us without any joined tab involved — e.g. an
-    // older Relay build that started pairing and saved this device under its name.
     private var needsReconnect: Bool {
-        hasAuthFailedSyncedTab || lanService.peerNeedsReconnect(peer)
+        guard let peer else { return false }
+        let syncAuthFailed = lanService.joinedSyncedManifests
+            .filter { $0.deviceID == device.deviceId }
+            .contains { lanService.isSyncGroupAuthFailed($0.groupID) }
+        return syncAuthFailed || lanService.peerNeedsReconnect(peer)
     }
 
-    private var statusText: String {
-        switch status {
-        case .notPaired: return "Not Paired"
-        case .paired: return "Paired"
-        case .blocked: return "Blocked"
+    private var status: LinkedComputerStatus {
+        LinkedComputerStatus.make(
+            isOnNetwork: peer != nil,
+            health: lanService.peerHealth[device.deviceId],
+            needsReconnect: needsReconnect,
+            hasPairingKey: lanService.hasPairingSecret(for: device.deviceId),
+            sharesVariablesHere: device.sharesVariables,
+            batteryNamesNotShared: batteryNames.peersNotSharing[device.deviceId]?.reason,
+            syncedTabCount: lanService.joinedSyncedManifests.filter { $0.deviceID == device.deviceId }.count,
+            mirroredTabCount: lanService.remoteTabs.filter { $0.deviceId == device.deviceId }.count
+        )
+    }
+
+    private func reconnect() {
+        guard let peer else { return }
+        isConnecting = true
+        Task {
+            _ = await lanService.reconnectDevice(peer)
+            isConnecting = false
         }
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: LANDeviceKind.iconName(for: peer.deviceKind, fallbackDeviceName: peer.deviceName ?? ""))
+        let status = self.status
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: LANDeviceKind.iconName(for: device.deviceKind, fallbackDeviceName: device.deviceName))
                 .foregroundStyle(.secondary)
+                .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
-                Text(peer.deviceName ?? "Device")
-                HStack(spacing: 6) {
-                    Text(statusText)
-                    if mirroredTabCount > 0 {
-                        Text("· \(mirroredTabCount) mirrored")
-                    }
-                    if syncedTabCount > 0 {
-                        Text("· \(syncedTabCount) synced")
+                Text(peer?.deviceName ?? device.deviceName)
+                Label {
+                    Text(status.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    if status.tone == .warning {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
                     }
                 }
+                .labelStyle(StatusLabelStyle())
                 .font(.caption2)
                 .foregroundStyle(.secondary)
-                // Warnings get their own lines: squeezed into the status row beside the
-                // date and buttons, they wrapped every few letters ("Not au-tho-rize-d").
-                if needsReconnect {
-                    Label("Not authorized", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if status == .paired, !lanService.hasPairingSecret(for: peer.deviceId) {
-                    Label("Not secured — re-pair to fix", systemImage: "lock.open.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if status == .paired {
-                    Toggle("Share variables across devices", isOn: Binding(
-                        get: { lanService.pairedDevices[peer.deviceId]?.sharesVariables == true },
-                        set: { lanService.setVariableSharing($0, for: peer) }
-                    ))
-                    .font(.caption)
-                    .controlSize(.small)
-                    .help("Share this computer's variables with this linked device and show its variables here. Synced tabs work independently.")
-                }
             }
-            Spacer()
-            // The date and buttons keep their natural width; the name/status column
-            // (whose warnings sit on their own lines) wraps by word instead.
-            Text(peer.lastSeen.formatted(date: .numeric, time: .shortened))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .fixedSize()
-            // A Not Paired device gets an explicit Connect button rather than the old bare
-            // toggle, which looked like a way to "enable" a connection but only ever granted
-            // one-sided local trust on whichever device's Settings you used it from — no
-            // request was ever sent to the peer. Connect triggers the real live handshake
-            // (same approval sheet on the host, same waiting overlay here) that Join/Import
-            // already used; a device only gets the disable/forget controls once that
-            // handshake has actually succeeded.
-            if status == .notPaired {
+            Spacer(minLength: 8)
+            if status.offersReconnect {
                 Button {
-                    isConnecting = true
-                    Task {
-                        let connected = await lanService.connectToDevice(peer)
-                        isConnecting = false
-                        showingConnectedNotice = connected
-                    }
+                    reconnect()
                 } label: {
                     if isConnecting {
-                        ProgressView()
-                            .controlSize(.small)
+                        ProgressView().controlSize(.small)
                     } else {
-                        Text("Connect")
+                        Text("Reconnect").fixedSize()
                     }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(isConnecting)
-            } else {
-                // A synced tab's group-level authorization can be revoked on the host
-                // after joining even though this device's own pairing still looks fine
-                // locally (see hasAuthFailedSyncedTab above). connectToDevice would
-                // short-circuit on that already-.paired local state without ever
-                // contacting the host, so use reconnectDevice, which always performs a
-                // fresh handshake, instead of making the user forget-and-rejoin the
-                // whole device over one broken sync group.
-                if needsReconnect {
-                    Button {
-                        isConnecting = true
-                        Task {
-                            _ = await lanService.reconnectDevice(peer)
-                            isConnecting = false
-                        }
-                    } label: {
-                        if isConnecting {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Text("Reconnect")
-                                .fixedSize()
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(isConnecting)
-                }
-
-                Toggle(
-                    "",
-                    isOn: Binding(
-                        get: { status == .paired },
-                        set: { newValue in
-                            lanService.setDeviceEnabled(newValue, for: peer)
-                        }
-                    )
-                )
-                .toggleStyle(.switch)
-                .labelsHidden()
-
-                Menu {
-                    Button(role: .destructive) {
-                        lanService.forgetDevice(peer)
-                    } label: {
-                        Label("Forget This Device", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .foregroundStyle(.secondary)
-                }
-                .fixedSize()
-                .help("Disconnect and forget this device")
             }
+            Menu {
+                Toggle("Share Variables", isOn: Binding(
+                    get: { lanService.pairedDevices[device.deviceId]?.sharesVariables == true },
+                    set: { newValue in
+                        if let peer { lanService.setVariableSharing(newValue, for: peer) }
+                        else { lanService.setVariableSharing(newValue, deviceId: device.deviceId) }
+                    }
+                ))
+                Button("Reconnect") { reconnect() }
+                    .disabled(peer == nil || isConnecting)
+                Divider()
+                Button("Unlink…", role: .destructive) { confirmingUnlink = true }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Options for \(device.deviceName)")
+            .accessibilityLabel("Options for \(device.deviceName)")
         }
-        .opacity(status == .blocked ? 0.6 : 1.0)
-        .alert("Computer Connected", isPresented: $showingConnectedNotice) {
-            Button("OK", role: .cancel) { }
+        .confirmationDialog("Unlink \(device.deviceName)?", isPresented: $confirmingUnlink, titleVisibility: .visible) {
+            Button("Unlink", role: .destructive) {
+                lanService.unlinkDevice(deviceId: device.deviceId)
+            }
         } message: {
-            Text("Pairing is ready. To share an editable tab, choose Join next to that tab in Synced Tabs.")
+            Text("\(device.deviceName) stops sharing with this computer. Linking again needs approval on both computers.")
         }
     }
 }
 
-/// Validation for the browser view-only port field. Ports below 1024 need root on macOS,
+/// A Relay computer on the network that isn't linked: a Link… button, and who unlinked it if
+/// that's why.
+private struct UnlinkedComputerRow: View {
+    let peer: LANSharedTabsService.Peer
+    @ObservedObject var lanService: LANSharedTabsService
+
+    @State private var isConnecting = false
+    @State private var showingLinkedNotice = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: LANDeviceKind.iconName(for: peer.deviceKind, fallbackDeviceName: peer.deviceName ?? ""))
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(peer.deviceName ?? "Relay computer")
+                Text(lanService.unlinkedByPeer[peer.deviceId] != nil ? "Unlinked this computer" : "Not linked")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button {
+                isConnecting = true
+                Task {
+                    let linked = await lanService.connectToDevice(peer)
+                    isConnecting = false
+                    showingLinkedNotice = linked
+                }
+            } label: {
+                if isConnecting {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("Link…").fixedSize()
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(isConnecting)
+            .help("Asks \(peer.deviceName ?? "this computer") to approve linking")
+        }
+        .alert("Computers Linked", isPresented: $showingLinkedNotice) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("\(peer.deviceName ?? "The computer") and this computer now share tabs, variables, timecode and battery names.")
+        }
+    }
+}
+
+/// Icon (if any) before the text, aligned to the first line.
+private struct StatusLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
+/// Validation for the network port field. Ports below 1024 need root on macOS,
 /// so the field accepts 1024...65535.
 enum BrowserPortValidation {
     static let defaultPort = 38475
@@ -543,7 +617,7 @@ enum BrowserPortValidation {
     }
 }
 
-/// Which timecode input this device shares with paired devices over the Relay link.
+/// Which timecode input this computer shares with linked computers over the Relay link.
 private struct LinkTimecodeShareSettings: View {
     let relaySharingEnabled: Bool
 
@@ -594,9 +668,12 @@ private struct LinkTimecodeShareSettings: View {
     }
 
     var body: some View {
-        GroupBox("Timecode") {
-            VStack(alignment: .leading, spacing: 8) {
-                Picker("Share timecode", selection: selection) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "timer")
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("Timecode", selection: selection) {
                     Text("Off").tag("off")
                     Section("MIDI") {
                         Text("Automatic (all MIDI sources)").tag("auto")
@@ -634,11 +711,6 @@ private struct LinkTimecodeShareSettings: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                #if os(macOS)
-                Divider()
-                    .padding(.vertical, 4)
-                MTCOutSettings()
-                #endif
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -650,136 +722,17 @@ private struct LinkTimecodeShareSettings: View {
     private var caption: String {
         if hub.shareSelection == .off {
             #if os(macOS)
-            return "Paired devices can follow this device's MIDI or LTC timecode in a Timecode tile, without a Network MIDI session."
+            return "Linked computers can follow this computer's MIDI or LTC timecode in a Timecode tile, without a Network MIDI session."
             #else
-            return "Paired devices can follow this device's MIDI timecode in a Timecode tile, without a Network MIDI session."
+            return "Linked computers can follow this computer's MIDI timecode in a Timecode tile, without a Network MIDI session."
             #endif
         }
         if !relaySharingEnabled {
-            return "Turn on Enable LAN sharing below so paired devices can see this device's timecode."
+            return "Turn on Work with other Relay computers so linked computers can see this computer's timecode."
         }
         if !hub.isSharing {
             return "Starting timecode sharing…"
         }
-        return "Sharing with paired devices. In their Timecode tile, choose this device under Relay link."
+        return "Sharing with linked computers. In their Timecode tile, choose this computer under Relay link."
     }
 }
-
-#if os(macOS)
-/// MTC out: send timecode this Mac receives (another Relay device, or LTC) as MIDI timecode.
-private struct MTCOutSettings: View {
-    @ObservedObject private var output = MTCOutputService.shared
-    @ObservedObject private var hub = LinkTimecodeHub.shared
-    @ObservedObject private var ltcInputs = LTCInputService.shared
-
-    /// Tags: "off", "link:<device ID>", "ltcdev:<input UID>" (the channel has its own picker).
-    private var sourceSelection: Binding<String> {
-        Binding(
-            get: {
-                switch output.source {
-                case .off: return "off"
-                case .link(let id): return "link:\(id)"
-                case .ltc(let ref): return "ltcdev:\(ref.deviceUID)"
-                }
-            },
-            set: { tag in
-                if tag.hasPrefix("link:") {
-                    let id = String(tag.dropFirst("link:".count))
-                    let name = hub.availableSources.first { $0.deviceID == id }?.name ?? output.sourceName
-                    output.setSource(.link(deviceID: id), name: name)
-                } else if tag.hasPrefix("ltcdev:") {
-                    let uid = String(tag.dropFirst("ltcdev:".count))
-                    if case .ltc(let current) = output.source, current.deviceUID == uid { return }
-                    let name = ltcInputs.devices.first { $0.uid == uid }?.name
-                    output.setSource(.ltc(LTCInputRef(deviceUID: uid, channel: 0, deviceName: name)), name: name)
-                } else {
-                    output.setSource(.off, name: nil)
-                }
-            }
-        )
-    }
-
-    private var destinationSelection: Binding<String> {
-        Binding(
-            get: { output.destination.storedValue },
-            set: { output.setDestination(MTCOutDestination(storedValue: $0)) }
-        )
-    }
-
-    private var missingLinkID: String? {
-        guard case .link(let id) = output.source else { return nil }
-        return hub.availableSources.contains { $0.deviceID == id } ? nil : id
-    }
-
-    private var missingLTCUID: String? {
-        guard case .ltc(let ref) = output.source else { return nil }
-        return ltcInputs.devices.contains { $0.uid == ref.deviceUID } ? nil : ref.deviceUID
-    }
-
-    private var missingDestinationID: Int32? {
-        guard case .midi(let id) = output.destination else { return nil }
-        return output.destinations.contains { $0.id == id } ? nil : id
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("Send MIDI timecode", selection: sourceSelection) {
-                Text("Off").tag("off")
-                if !hub.availableSources.isEmpty || missingLinkID != nil {
-                    Section("Relay link") {
-                        ForEach(hub.availableSources) { source in
-                            Text(source.name).tag("link:\(source.deviceID)")
-                        }
-                        if let missing = missingLinkID {
-                            Text("\(output.sourceName ?? "Saved device") (not sharing)").tag("link:\(missing)")
-                        }
-                    }
-                }
-                Section("Audio (LTC)") {
-                    ForEach(ltcInputs.devices) { device in
-                        Text(device.name).tag("ltcdev:\(device.uid)")
-                    }
-                    if let missing = missingLTCUID {
-                        Text("\(output.sourceName ?? "Saved input") (not connected)").tag("ltcdev:\(missing)")
-                    }
-                }
-            }
-            if case .ltc(let ref) = output.source {
-                LTCChannelPicker(deviceUID: ref.deviceUID, channel: Binding(
-                    get: { ref.channel },
-                    set: { channel in
-                        var updated = ref
-                        updated.channel = channel
-                        output.setSource(.ltc(updated), name: output.sourceName)
-                    }
-                ))
-            }
-            if output.source != .off {
-                Picker("MIDI output", selection: destinationSelection) {
-                    Text("Relay Timecode (virtual port)").tag(MTCOutDestination.virtualPort.storedValue)
-                    ForEach(output.destinations) { destination in
-                        Text(destination.name).tag(MTCOutDestination.midi(destination.id).storedValue)
-                    }
-                    if let missing = missingDestinationID {
-                        Text("Saved output (not connected)").tag(MTCOutDestination.midi(missing).storedValue)
-                    }
-                }
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    if let status = output.statusLine() {
-                        Text(status)
-                            .font(.caption)
-                    }
-                }
-            }
-            Text("Sends timecode this Mac receives as MIDI timecode, for lighting, video and DAW apps. Other apps on this Mac can pick Relay Timecode as a MIDI input.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .onAppear {
-            output.refreshDestinations()
-            ltcInputs.refreshDevices()
-        }
-    }
-}
-#endif

@@ -62,6 +62,11 @@ public enum LANDeviceKind: String, Codable, Hashable {
     }
 }
 
+/// Body of `POST /pair/unlink`: the name of the computer that unlinked.
+struct PairingUnlinkPayload: Codable, Equatable {
+    var deviceName: String
+}
+
 public struct PairingRequestPayload: Codable, Equatable {
     public let requestId: String
     public let deviceId: String
@@ -75,6 +80,49 @@ public enum PairingOutcome: String, Codable {
     case pending
     case approved
     case denied
+}
+
+/// What a Relay computer says about itself, and about the computer asking (`GET /peer/v1`).
+/// Added in the Linked Computers release; older Relays answer 404.
+public struct PeerHealthReport: Codable, Equatable {
+    /// The app version, e.g. "2.3.0".
+    public var version: String
+    /// What it can share (`LANSharedTabsService.peerFeatures`).
+    public var features: [String]
+    /// Whether it trusts the computer that asked (paired, and the request was signed if a key exists).
+    public var trustsYou: Bool
+    /// Whether it shares its variables with the computer that asked.
+    public var sharesVariablesWithYou: Bool
+}
+
+/// How a linked computer is doing, as one status line in Settings → Linked Computers.
+public enum PeerHealth: Equatable {
+    /// Linked and answering; the report says what it shares.
+    case connected(PeerHealthReport)
+    /// It answers but no longer trusts this computer (unlinked or blocked there, or its list was reset).
+    case doesNotTrustThisComputer
+    /// It runs a Relay from before the health check: tabs work, newer sharing may not.
+    case olderRelay
+    /// No answer.
+    case unreachable
+
+    /// Reads a `GET /peer/v1` answer. Pure, so it can be tested without a network.
+    static func from(statusCode: Int?, body: Data?) -> PeerHealth {
+        switch statusCode {
+        case 200:
+            guard let body, body.count <= 64_000,
+                  let report = try? JSONDecoder().decode(PeerHealthReport.self, from: body) else {
+                return .unreachable
+            }
+            return report.trustsYou ? .connected(report) : .doesNotTrustThisComputer
+        case 404:
+            return .olderRelay
+        case 401, 403:
+            return .doesNotTrustThisComputer
+        default:
+            return .unreachable
+        }
+    }
 }
 
 public struct PendingPairingRequest: Identifiable, Equatable {
@@ -433,9 +481,23 @@ private var browserViewerNotification: ActiveBrowserViewerNotification? = nil
 @Published public private(set) var disabledPeerEndpointKeys: Set<String> = []
 @Published public private(set) var authFailedPeerEndpointKeys: Set<String> = []
 @Published public private(set) var pendingPairingRequests: [PendingPairingRequest] = []
-@Published public private(set) var pairedDevices: [String: PairedDevice] = DevicePairingStore.load() {
+@Published public private(set) var pairedDevices: [String: PairedDevice] = [:] {
     didSet { if pairedDevices != oldValue { publishTimecodeSources() } }
 }
+/// Status of each linked computer that's on the network, by device ID (`GET /peer/v1`).
+@Published public private(set) var peerHealth: [String: PeerHealth] = [:]
+/// Computers that unlinked this one, by device ID → their name, so Settings can say who did it.
+/// Cleared when the two link again. Kept in memory only.
+@Published public private(set) var unlinkedByPeer: [String: String] = [:]
+
+/// What this Relay can share, reported by `GET /peer/v1`.
+nonisolated static let peerFeatures = ["syncedTabs", "mirror", "variables", "batteryNames", "timecode", "unlink"]
+
+/// This app's version, reported by `GET /peer/v1`.
+nonisolated static var appVersion: String {
+    Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+}
+
 private var linkedVariableLocalTabIDs: Set<UUID> = []
 private var linkedVariableLocalPeople: [LinkedDeviceVariable] = []
 
@@ -445,9 +507,14 @@ func setLinkedVariableSourceTabs(_ tabs: [DashboardTab]) {
 }
 
 public func setVariableSharing(_ enabled: Bool, for peer: Peer) {
-    pairedDevices = DevicePairingStore.setSharesVariables(enabled, deviceId: peer.deviceId, in: pairedDevices)
-    DevicePairingStore.save(pairedDevices)
-    if !enabled { LinkedDeviceVariableStore.shared.clear(deviceID: peer.deviceId) }
+    setVariableSharing(enabled, deviceId: peer.deviceId)
+}
+
+/// Also works for a linked computer that isn't on the network now.
+public func setVariableSharing(_ enabled: Bool, deviceId: String) {
+    pairedDevices = DevicePairingStore.setSharesVariables(enabled, deviceId: deviceId, in: pairedDevices)
+    DevicePairingStore.save(pairedDevices, to: defaults)
+    if !enabled { LinkedDeviceVariableStore.shared.clear(deviceID: deviceId) }
 }
 
 public struct OutgoingPairingRequest: Equatable {
@@ -528,7 +595,6 @@ public struct OutgoingPairingRequest: Equatable {
             updated.insert(peer.endpointKey)
         }
         disabledPeerEndpointKeys = updated
-        UserDefaults.standard.set(Array(updated), forKey: "lan.disabledPeers")
 
         if !enabled {
             peerManifests.removeValue(forKey: peer.endpointKey)
@@ -586,7 +652,7 @@ public struct OutgoingPairingRequest: Equatable {
             deviceKind: request.payload.deviceKind,
             in: pairedDevices
         )
-        DevicePairingStore.save(pairedDevices)
+        DevicePairingStore.save(pairedDevices, to: defaults)
         if let joinerKey = request.payload.publicKey,
            let host = pairingHostKeysByRequestId[request.payload.requestId],
            let secret = try? LANPairingKeyAgreement.deriveSecret(
@@ -595,6 +661,7 @@ public struct OutgoingPairingRequest: Equatable {
         }
         recordPairingOutcome(.approved, for: request.payload.requestId)
         pendingPairingRequests.removeAll { $0.id == request.id }
+        unlinkedByPeer.removeValue(forKey: request.payload.deviceId)
     }
 
     /// Denies a pending pairing request and starts a short cooldown so the same
@@ -613,7 +680,7 @@ public struct OutgoingPairingRequest: Equatable {
                 deviceKind: request.payload.deviceKind,
                 in: pairedDevices
             )
-            DevicePairingStore.save(pairedDevices)
+            DevicePairingStore.save(pairedDevices, to: defaults)
         }
         pendingPairingRequests.removeAll { $0.id == request.id }
     }
@@ -621,6 +688,12 @@ public struct OutgoingPairingRequest: Equatable {
     /// Manually sets a device's trust from Settings — flipping the switch on is
     /// itself a valid approval (the host owner acting locally), equivalent to
     /// tapping Approve on the live prompt; flipping it off blocks/revokes.
+    /// Unblocks a computer by forgetting it: it can ask to link again, and needs approval.
+    public func unblockDevice(deviceId: String) {
+        guard DevicePairingStore.status(for: deviceId, in: pairedDevices) == .blocked else { return }
+        forgetDevice(deviceId: deviceId)
+    }
+
     public func setDeviceEnabled(_ enabled: Bool, for peer: Peer) {
         pairedDevices = DevicePairingStore.setEnabled(
             enabled,
@@ -629,7 +702,7 @@ public struct OutgoingPairingRequest: Equatable {
             deviceKind: peer.deviceKind,
             in: pairedDevices
         )
-        DevicePairingStore.save(pairedDevices)
+        DevicePairingStore.save(pairedDevices, to: defaults)
         if !enabled { LinkedDeviceVariableStore.shared.clear(deviceID: peer.deviceId) }
 
         // Resolve any live handshake this device has in flight so the two grant paths
@@ -648,16 +721,44 @@ public struct OutgoingPairingRequest: Equatable {
     /// trust entry outright; reconnecting afterward requires a brand new handshake, same as
     /// a device that's never been paired.
     public func forgetDevice(_ peer: Peer) {
-        pairedDevices = DevicePairingStore.remove(deviceId: peer.deviceId, in: pairedDevices)
-        DevicePairingStore.save(pairedDevices)
-        pairingSecretStore.setSecret(nil, for: peer.deviceId)
-        LinkedDeviceVariableStore.shared.clear(deviceID: peer.deviceId)
         authFailedPeerEndpointKeys.remove(peer.endpointKey)
+        forgetDevice(deviceId: peer.deviceId)
+    }
 
-        for request in pendingPairingRequests where request.payload.deviceId == peer.deviceId {
+    /// Forgets a device by ID; also works for a linked computer that isn't on the network now.
+    public func forgetDevice(deviceId: String) {
+        pairedDevices = DevicePairingStore.remove(deviceId: deviceId, in: pairedDevices)
+        DevicePairingStore.save(pairedDevices, to: defaults)
+        pairingSecretStore.setSecret(nil, for: deviceId)
+        LinkedDeviceVariableStore.shared.clear(deviceID: deviceId)
+        for peer in peers where peer.deviceId == deviceId {
+            authFailedPeerEndpointKeys.remove(peer.endpointKey)
+        }
+        peerHealth.removeValue(forKey: deviceId)
+
+        for request in pendingPairingRequests where request.payload.deviceId == deviceId {
             recordPairingOutcome(.denied, for: request.payload.requestId)
         }
-        pendingPairingRequests.removeAll { $0.payload.deviceId == peer.deviceId }
+        pendingPairingRequests.removeAll { $0.payload.deviceId == deviceId }
+    }
+
+    /// Unlinks a computer: tells it first (`POST /pair/unlink`, signed while the key still
+    /// exists), so it drops this computer too and can say who unlinked it, then forgets it here.
+    /// An older Relay answers 404 and keeps its side, as before; an offline one is just forgotten.
+    /// Forgets the computer here straight away, then tells it in the background (if it's on the
+    /// network) so it drops this computer too. The message is signed before the key is removed;
+    /// a computer that is asleep or gone can't hold up the row disappearing.
+    public func unlinkDevice(deviceId: String) {
+        var notice: URLRequest?
+        if let peer = peers.first(where: { $0.deviceId == deviceId }),
+           let url = makePeerURL(host: peer.host, port: peer.port, path: "/pair/unlink") {
+            let body = (try? JSONEncoder().encode(PairingUnlinkPayload(deviceName: deviceName))) ?? Data()
+            notice = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
+        }
+        forgetDevice(deviceId: deviceId)
+        if let notice {
+            Task.detached { _ = try? await URLSession.shared.data(for: notice) }
+        }
     }
 
     /// Manually initiates a pairing request to `peer` from Settings — lets a user connect
@@ -744,6 +845,9 @@ private func startPollingTasks() {
     refreshTask?.cancel()
     refreshTask = nil
 
+    healthTask?.cancel()
+    healthTask = nil
+
     // Periodic refresh: re-browse every ~10s in case the network stack misses updates.
     refreshTask = Task { [weak self] in
         guard let self else { return }
@@ -759,24 +863,49 @@ private func startPollingTasks() {
         }
     }
 
-    // Poll peers periodically
+    // Poll peers periodically. Mirror lists and synced-tab snapshots redraw tabs, so they pause
+    // while this computer is editing (`tabPollingActive`). Variables, battery names and peer
+    // health don't touch tab lists and keep running, so a computer left in Graph view or with
+    // the inspector open still receives them.
     pollTask = Task { [weak self] in
         guard let self else { return }
         while !Task.isCancelled {
-            if !self.pollingEnabled || self.pollingOverrideDisabled { break }
-            await self.pollPeersOnce()
-            await self.pollSyncedPeersOnce()
+            guard self.backgroundPollingAllowed else { break }
+            if self.tabPollingActive {
+                await self.pollPeersOnce()
+                await self.pollSyncedPeersOnce()
+            }
             await self.pollLinkedVariablesOnce()
             await self.pollSyncedVariablesOnce()
             await self.pollBatteryNamesOnce()
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
     }
+
+    // Peer health runs on its own, every 5 s, checking all linked computers at once: a computer
+    // that's on the network but not answering takes the full request timeout, and that wait
+    // mustn't hold up variables or battery names from the others.
+    healthTask = Task { [weak self] in
+        while !Task.isCancelled {
+            guard let self, self.backgroundPollingAllowed else { break }
+            await self.pollPeerHealthOnce()
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+        }
+    }
 }
+
+/// Mirror and synced-tab polling: paused while this computer is editing.
+private var tabPollingActive: Bool { pollingEnabled && !pollingOverrideDisabled }
+
+/// Polling that keeps running while editing (variables, battery names, peer health).
+private var backgroundPollingAllowed: Bool { isStarted && discoveryAllowedByEntitlement }
 
 private func stopPollingTasks() {
     pollTask?.cancel()
     pollTask = nil
+
+    healthTask?.cancel()
+    healthTask = nil
 
     refreshTask?.cancel()
     refreshTask = nil
@@ -786,11 +915,10 @@ private func stopPollingTasks() {
     public func setPollingOverrideDisabled(_ disabled: Bool) {
         if pollingOverrideDisabled == disabled { return }
         pollingOverrideDisabled = disabled
-
-        if disabled {
-            stopPollingTasks()
-        } else if pollingEnabled {
-            setPollingEnabled(true)
+        // Only tab polling pauses (see `tabPollingActive`); the poll loop keeps running.
+        if !disabled, pollingEnabled, backgroundPollingAllowed {
+            if pollTask == nil { startPollingTasks() }
+            kickTabCatchUpPoll()
         }
     }
 
@@ -820,20 +948,25 @@ private func stopPollingTasks() {
             // Start periodic polling tasks.
             startPollingTasks()
 
-            // Kick a fast "catch-up" poll: now and again shortly after.
-            // This helps the UI recover quickly from stale LAN tabs and synced tabs.
-            Task { [weak self] in
-                guard let self else { return }
-                guard self.pollingEnabled, !self.pollingOverrideDisabled else { return }
-                await self.pollPeersOnce()
-                await self.pollSyncedPeersOnce()
-                try? await Task.sleep(nanoseconds: 600_000_000) // 0.6s
-                guard self.pollingEnabled, !self.pollingOverrideDisabled else { return }
-                await self.pollPeersOnce()
-                await self.pollSyncedPeersOnce()
-            }
+            kickTabCatchUpPoll()
         } else {
-            stopPollingTasks()
+            // Only tab polling pauses; the re-browse loop stops itself (see startPollingTasks)
+            // and the poll loop keeps running variables, battery names and peer health.
+        }
+    }
+
+    /// A fast "catch-up" tab poll, now and again shortly after, so mirror and synced tabs
+    /// recover quickly after a pause.
+    private func kickTabCatchUpPoll() {
+        Task { [weak self] in
+            guard let self else { return }
+            guard self.tabPollingActive else { return }
+            await self.pollPeersOnce()
+            await self.pollSyncedPeersOnce()
+            try? await Task.sleep(nanoseconds: 600_000_000) // 0.6s
+            guard self.tabPollingActive else { return }
+            await self.pollPeersOnce()
+            await self.pollSyncedPeersOnce()
         }
     }
     /// Guess a default reference canvas size if none is provided.
@@ -862,7 +995,6 @@ private func stopPollingTasks() {
     /// Apply the settings blobs from an imported LAN bundle to THIS device.
         /// Writes only configuration (host/port/profile selections). Does not transfer OAuth tokens.
         public func applyImportedSettings(from bundle: LANSharedTabImportBundle) {
-            let defaults = UserDefaults.standard
 
             // ProPresenter
             if let data = bundle.proPresenterSettingsJSON,
@@ -893,8 +1025,6 @@ private func stopPollingTasks() {
         }
 
     public func importedSettingsHasChanges(from bundle: LANSharedTabImportBundle) -> Bool {
-        let defaults = UserDefaults.standard
-
         if let data = bundle.proPresenterSettingsJSON,
            let imported = try? JSONDecoder().decode(ProPresenterLANSettingsSnapshot.self, from: data) {
             let current = ProPresenterLANSettingsSnapshot.loadFromUserDefaults(defaults)
@@ -918,13 +1048,35 @@ private func stopPollingTasks() {
         nonisolated static let sharingEnabled = "lan_sharing_enabled"
         nonisolated static let browserViewOnlyEnabled = "lan_browser_view_only_enabled"
         nonisolated static let browserListenPort = "lan_browser_listen_port"
-        nonisolated static let allowUnpairedRead = "lan_allow_unpaired_read"
     }
     private struct LANSettingsSnapshot: Equatable {
         let sharingEnabled: Bool
         let browserViewOnlyEnabled: Bool
         let browserListenPort: UInt16
-        let allowUnpairedRead: Bool
+    }
+
+    /// Marks the one-time Linked Computers settings migration as done.
+    nonisolated static let settingsMigrationKey = "lan_settings_v2_migrated"
+
+    /// One-time settings migration for the Linked Computers page. Keeps every key name.
+    /// - "View-only without pairing" (`lan_allow_unpaired_read`) is folded into the web browser
+    ///   link: on → web link on, since both expose the same tab pictures to the network.
+    /// - The disabled-peers list (`lan.disabledPeers`) had no UI and is dropped.
+    /// - Fresh installs no longer accept unsigned requests from computers without a pairing key
+    ///   (`lan_allow_legacy_unsigned` off). Existing installs keep their value.
+    nonisolated static func migrateLANSettingsIfNeeded(_ defaults: UserDefaults) {
+        guard !defaults.bool(forKey: settingsMigrationKey) else { return }
+        let isFreshInstall = defaults.object(forKey: "prodlink.deviceId") == nil
+            && defaults.object(forKey: "lan_paired_devices") == nil
+        if defaults.bool(forKey: "lan_allow_unpaired_read") {
+            defaults.set(true, forKey: SettingsKeys.browserViewOnlyEnabled)
+        }
+        defaults.removeObject(forKey: "lan_allow_unpaired_read")
+        defaults.removeObject(forKey: "lan.disabledPeers")
+        if isFreshInstall, defaults.object(forKey: "lan_allow_legacy_unsigned") == nil {
+            defaults.set(false, forKey: "lan_allow_legacy_unsigned")
+        }
+        defaults.set(true, forKey: settingsMigrationKey)
     }
 
     private nonisolated static let defaultBrowserListenPort: UInt16 = 38475
@@ -939,13 +1091,11 @@ private func stopPollingTasks() {
         let sharing = defaults.object(forKey: SettingsKeys.sharingEnabled) as? Bool ?? true
         let browserOnly = defaults.object(forKey: SettingsKeys.browserViewOnlyEnabled) as? Bool ?? false
         let browserListenPort = normalizedBrowserListenPort(from: defaults)
-        let allow = defaults.object(forKey: SettingsKeys.allowUnpairedRead) as? Bool ?? false
 
         return .init(
             sharingEnabled: sharing,
             browserViewOnlyEnabled: browserOnly,
-            browserListenPort: browserListenPort,
-            allowUnpairedRead: allow
+            browserListenPort: browserListenPort
         )
     }
 
@@ -953,17 +1103,15 @@ private func stopPollingTasks() {
     private var cachedSharingEnabled: Bool = true
     private var cachedBrowserViewOnlyEnabled: Bool = false
     private var cachedBrowserListenPort: UInt16 = 38475
-    private var cachedAllowUnpairedRead: Bool = false
     private var didLoadSettingsCache: Bool = false
     private var lastSettingsReadTime: TimeInterval = 0
     private let minSettingsReadInterval: TimeInterval = 1.0
 
     private func refreshSettingsCache(force: Bool = false) {
-        let snap = Self.readLANSettings(from: UserDefaults.standard)
+        let snap = Self.readLANSettings(from: defaults)
         cachedSharingEnabled = snap.sharingEnabled
         cachedBrowserViewOnlyEnabled = snap.browserViewOnlyEnabled
         cachedBrowserListenPort = snap.browserListenPort
-        cachedAllowUnpairedRead = snap.allowUnpairedRead
         config.listenPort = snap.browserListenPort
         didLoadSettingsCache = true
     }
@@ -997,14 +1145,6 @@ private func stopPollingTasks() {
         return cachedBrowserListenPort
     }
 
-    private var allowUnpairedRead: Bool {
-        ensureSettingsCacheLoaded()
-        return cachedAllowUnpairedRead
-    }
-
-    private var allowsUnauthenticatedViewOnlyAccess: Bool {
-        allowUnpairedRead
-    }
 
     public func setHostingAllowed(_ allowed: Bool) {
         if hostingAllowedByEntitlement == allowed { return }
@@ -1284,6 +1424,7 @@ private var localPersonImageFolderPath: String = ""
 
 private var browser: NWBrowser?
 private var pollTask: Task<Void, Never>?
+private var healthTask: Task<Void, Never>?
 
 // Dismissed remote shareId -> hash (so it reappears if updated)
 private var dismissed: [String: String] = [:]
@@ -1300,6 +1441,8 @@ private var pairingOutcomesByRequestId: [String: (outcome: PairingOutcome, recor
 private var pairingCooldownByDeviceId: [String: Date] = [:]
 
 let pairingSecretStore: PairingSecretStoring
+/// Settings store for pairing trust and LAN settings (`.standard` in the app).
+private let defaults: UserDefaults
 private var seenNonces: [String: Date] = [:]
 private var pairingHostKeysByRequestId: [String: (key: LANPairingKeyAgreement.KeyPair, createdAt: Date)] = [:]
 
@@ -1326,12 +1469,24 @@ public var localDeviceID: String { deviceId }
 /// This device's display name (matches `SyncedTabManifest.deviceName`).
 public var localDeviceName: String { deviceName }
 
-public init(config: Config? = nil, pairingSecretStore: PairingSecretStoring = KeychainPairingSecretStore()) {
+/// - Parameter defaults: where pairing trust and LAN settings are read and written. The app
+///   uses `.standard`; tests pass their own suite so they never touch the real settings.
+public init(
+    config: Config? = nil,
+    pairingSecretStore: PairingSecretStoring = KeychainPairingSecretStore(),
+    defaults: UserDefaults = .standard
+) {
     self.pairingSecretStore = pairingSecretStore
+    self.defaults = defaults
     self.config = config ?? Config()
+    // The copy of Relay that hosts unit tests runs on the real settings; migrating them there
+    // would change them ahead of the release (TestSettingsGuard snapshots after launch).
+    if !(defaults === UserDefaults.standard && FileSharedValueStorage.isTestHost()) {
+        Self.migrateLANSettingsIfNeeded(defaults)
+    }
+    _pairedDevices = Published(initialValue: DevicePairingStore.load(from: defaults))
 
     // Stable per-install id (store in UserDefaults; you can swap to Keychain later)
-    let defaults = UserDefaults.standard
     if let existing = defaults.string(forKey: "prodlink.deviceId") {
         deviceId = existing
     } else {
@@ -1346,9 +1501,6 @@ public init(config: Config? = nil, pairingSecretStore: PairingSecretStoring = Ke
     deviceName = UIDevice.current.name
     #endif
 
-    if let disabled = defaults.array(forKey: "lan.disabledPeers") as? [String] {
-        disabledPeerEndpointKeys = Set(disabled)
-    }
     // Watch for Settings changes so toggling LAN sharing takes effect immediately.
     defaultsObserver = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
         .debounce(for: .milliseconds(750), scheduler: RunLoop.main)
@@ -1368,16 +1520,16 @@ public init(config: Config? = nil, pairingSecretStore: PairingSecretStoring = Ke
                 }
 
                 // Read UserDefaults off-main to avoid CFPreferences work on UI thread
+                let store = self.defaults
                 let newSnap = await Task.detached(priority: .utility) {
-                    Self.readLANSettings(from: UserDefaults.standard)
+                    Self.readLANSettings(from: store)
                 }.value
 
                 await MainActor.run {
                     let oldSnap = LANSettingsSnapshot(
                         sharingEnabled: self.cachedSharingEnabled,
                         browserViewOnlyEnabled: self.cachedBrowserViewOnlyEnabled,
-                        browserListenPort: self.cachedBrowserListenPort,
-                        allowUnpairedRead: self.cachedAllowUnpairedRead
+                        browserListenPort: self.cachedBrowserListenPort
                     )
 
                     guard newSnap != oldSnap else { return }
@@ -1385,7 +1537,6 @@ public init(config: Config? = nil, pairingSecretStore: PairingSecretStoring = Ke
                     self.cachedSharingEnabled = newSnap.sharingEnabled
                     self.cachedBrowserViewOnlyEnabled = newSnap.browserViewOnlyEnabled
                     self.cachedBrowserListenPort = newSnap.browserListenPort
-                    self.cachedAllowUnpairedRead = newSnap.allowUnpairedRead
                     self.config.listenPort = newSnap.browserListenPort
                     self.didLoadSettingsCache = true
                     self.lastSettingsReadTime = CFAbsoluteTimeGetCurrent()
@@ -1877,7 +2028,7 @@ private func requestPairing(with peer: Peer, reason: String) async -> Bool {
     }
     let statusCode = (response as? HTTPURLResponse)?.statusCode
     if statusCode == 404,
-       let legacyCode = UserDefaults.standard.string(forKey: "lan_pairing_code"),
+       let legacyCode = defaults.string(forKey: "lan_pairing_code"),
        !legacyCode.isEmpty,
        let legacyProbeURL = makePeerURL(host: peer.host, port: peer.port, path: "/syncedTabs") {
         // Older releases predate /pair/request and authorize /syncedTabs with the shared
@@ -1893,16 +2044,16 @@ private func requestPairing(with peer: Peer, reason: String) async -> Bool {
                 deviceKind: peer.deviceKind,
                 in: pairedDevices
             )
-            DevicePairingStore.save(pairedDevices)
+            DevicePairingStore.save(pairedDevices, to: defaults)
             return true
         }
     }
     guard statusCode == 202 else {
         let name = peer.deviceName ?? "The other computer"
         if statusCode == 404 {
-            lastPairingFailureMessage = "\(name) is not accepting Relay connections. Make sure Sync & Mirror is enabled and Relay is up to date."
+            lastPairingFailureMessage = "\(name) is not accepting Relay connections. Make sure Work with other Relay computers is on in its Linked Computers settings and Relay is up to date."
         } else {
-            lastPairingFailureMessage = "Could not connect to \(name) (response \(statusCode.map(String.init) ?? "unknown")). Check its Sync & Mirror settings and try again."
+            lastPairingFailureMessage = "Could not connect to \(name) (response \(statusCode.map(String.init) ?? "unknown")). Check its Linked Computers settings and try again."
         }
         return false
     }
@@ -1942,8 +2093,10 @@ private func requestPairing(with peer: Peer, reason: String) async -> Bool {
                     deviceKind: peer.deviceKind,
                     in: pairedDevices
                 )
-                DevicePairingStore.save(pairedDevices)
+                DevicePairingStore.save(pairedDevices, to: defaults)
                 if let pairingSecret { pairingSecretStore.setSecret(pairingSecret, for: peer.deviceId) }
+                unlinkedByPeer.removeValue(forKey: peer.deviceId)
+                peerHealth.removeValue(forKey: peer.deviceId)
                 return true
             }
             if status == "denied" {
@@ -2070,7 +2223,7 @@ public func fetchSharedTabPayload(shareId: String, from peer: Peer) async throws
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Sync & Mirror on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Linked Computers on the sharing device."]
         )
     }
 
@@ -2116,7 +2269,7 @@ public func fetchSharedTabImportBundle(shareId: String, from peer: Peer) async t
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings → Sync & Mirror on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings → Linked Computers on the sharing device."]
         )
     }
     guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/sharedTabBundle/\(shareId)") else {
@@ -2140,7 +2293,7 @@ public func fetchSharedTabImportBundle(shareId: String, from peer: Peer) async t
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Sync & Mirror on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Linked Computers on the sharing device."]
         )
     }
 
@@ -2203,7 +2356,7 @@ public func fetchSharedTabRender(shareId: String, from peer: Peer, attemptPairin
             throw NSError(
                 domain: "Relay.LAN",
                 code: 401,
-                userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings → Sync & Mirror on the sharing device."]
+                userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings → Linked Computers on the sharing device."]
             )
         }
     }
@@ -2218,7 +2371,7 @@ public func fetchSharedTabRender(shareId: String, from peer: Peer, attemptPairin
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Sync & Mirror on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Linked Computers on the sharing device."]
         )
     }
 
@@ -2243,7 +2396,7 @@ public func sendPeerNotification(_ notification: LANPeerNotificationRequest, to 
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Sync & Mirror on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Linked Computers on the sharing device."]
         )
     }
 
@@ -2317,9 +2470,7 @@ private func updateDiscoveryState() {
     if browser == nil {
         startBrowse()
     }
-    if pollingEnabled {
-        startPollingTasks()
-    }
+    startPollingTasks()
 }
 
 private func startServer() {
@@ -2542,13 +2693,13 @@ func route(request: String) -> Data {
             }
             // Pair established by an older build: no secret to check. Allowed during the
             // transition release; devices that hold a secret are always enforced above.
-            return UserDefaults.standard.object(forKey: "lan_allow_legacy_unsigned") as? Bool ?? true
+            return defaults.object(forKey: "lan_allow_legacy_unsigned") as? Bool ?? true
         }
 
         // Compatibility with older Relay releases that authenticated requests using a
         // shared pairing code. Never use this fallback when a modern device ID is present:
         // that prevents an untrusted modern peer from bypassing per-device approval.
-        guard let configuredCode = UserDefaults.standard.string(forKey: "lan_pairing_code"),
+        guard let configuredCode = defaults.string(forKey: "lan_pairing_code"),
               !configuredCode.isEmpty else {
             print("🟠 isAuthorized[\(method) \(path)]: FAIL — no device ID or legacy code configured")
             return false
@@ -2584,6 +2735,35 @@ func route(request: String) -> Data {
         )
         let data = (try? JSONEncoder().encode(values)) ?? Data("[]".utf8)
         return http200(json: data)
+    }
+
+    // Health check: version, features, and whether this computer trusts the one asking. Lets
+    // Settings show one status line per linked computer instead of each feature guessing from
+    // its own 401/404. Unauthenticated callers learn only the version and features.
+    if method == "GET", path == "/peer/v1" {
+        guard fullRelaySharingEnabled else { return http404() }
+        let trusted = isAuthorized()
+        let requesterID = headers["x-relay-device-id"]
+        let report = PeerHealthReport(
+            version: Self.appVersion,
+            features: Self.peerFeatures,
+            trustsYou: trusted,
+            sharesVariablesWithYou: trusted && requesterID.flatMap { pairedDevices[$0]?.sharesVariables } == true
+        )
+        let data = (try? JSONEncoder().encode(report)) ?? Data("{}".utf8)
+        return http200(json: data)
+    }
+
+    // A linked computer unlinking this one: drop its trust and key, and remember who did it.
+    if method == "POST", path == "/pair/unlink" {
+        guard fullRelaySharingEnabled else { return http404() }
+        guard isAuthorized(), let requesterID = headers["x-relay-device-id"] else { return http401() }
+        let payload = try? JSONDecoder().decode(PairingUnlinkPayload.self, from: bodyData)
+        let name = PairingInputSanitizer.deviceName(
+            payload?.deviceName ?? pairedDevices[requesterID]?.deviceName ?? "Another computer")
+        forgetDevice(deviceId: requesterID)
+        unlinkedByPeer[requesterID] = name
+        return http200(json: Data("{\"ok\":true}".utf8))
     }
 
     // Battery-in-channel-names setups, so paired computers share them (the computer running
@@ -2683,14 +2863,14 @@ func route(request: String) -> Data {
         // ProPresenter settings snapshot (profiles + active selection + global keys)
         var proPresenterSettingsJSON: Data? = nil
         do {
-            let snap = ProPresenterLANSettingsSnapshot.loadFromUserDefaults(.standard)
+            let snap = ProPresenterLANSettingsSnapshot.loadFromUserDefaults(defaults)
             proPresenterSettingsJSON = try JSONEncoder().encode(snap)
         } catch {
             proPresenterSettingsJSON = nil
         }
 
         // Resolume profiles store persisted blob (matches ResolumeProfilesStore.storageKey)
-        let resolumeSettingsJSON: Data? = UserDefaults.standard.data(forKey: "Relay.ResolumeProfilesStore.v1")
+        let resolumeSettingsJSON: Data? = defaults.data(forKey: "Relay.ResolumeProfilesStore.v1")
 
         // Planning Center snapshot: this is optional and may already be present in exportedTabJSON.
         // If you later add a safe persisted cache key for service data, wire it here.
@@ -2710,8 +2890,9 @@ func route(request: String) -> Data {
     }
 
     if method == "GET", path.hasPrefix("/sharedTabRender/") {
-        // View-only render access can be opened without pairing, while imports remain protected.
-        if !browserViewOnlyEnabled && !isAuthorized() && !allowsUnauthenticatedViewOnlyAccess {
+        // Tab pictures are open to the network while the web browser link is on; otherwise
+        // only linked computers can fetch them. Imports remain protected.
+        if !browserViewOnlyEnabled && !isAuthorized() {
             return http401()
         }
 
@@ -2846,7 +3027,7 @@ func route(request: String) -> Data {
 
     if method == "GET", path.hasPrefix("/localFile/") {
         guard fullRelaySharingEnabled else { return http404() }
-        if !isAuthorized() && !allowsUnauthenticatedViewOnlyAccess { return http401() }
+        if !isAuthorized() { return http401() }
         let hash = (String(path.dropFirst("/localFile/".count)).removingPercentEncoding ?? String(path.dropFirst("/localFile/".count)))
         guard !hash.isEmpty, let filePath = localFileRegistry[hash] else { return http404() }
         guard let data = FileManager.default.contents(atPath: filePath) else { return http404() }
@@ -2859,7 +3040,7 @@ func route(request: String) -> Data {
 
     if method == "GET", path.hasPrefix("/localPersonPhoto/") {
         guard fullRelaySharingEnabled else { return http404() }
-        if !isAuthorized() && !allowsUnauthenticatedViewOnlyAccess { return http401() }
+        if !isAuthorized() { return http401() }
         let rawFilename = String(path.dropFirst("/localPersonPhoto/".count))
         // URL-decode the filename — appendingPathComponent percent-encodes spaces and special chars.
         let filename = rawFilename.removingPercentEncoding ?? rawFilename
@@ -3672,7 +3853,7 @@ private func mergePeer(_ peer: Peer) {
         )
         if migrated != pairedDevices {
             pairedDevices = migrated
-            DevicePairingStore.save(migrated)
+            DevicePairingStore.save(migrated, to: defaults)
         }
     }
 
@@ -3961,7 +4142,7 @@ private func pollSyncedPeersOnce() async {
 }
 
 private func pollLinkedVariablesOnce() async {
-    guard pollingEnabled, !pollingOverrideDisabled else { return }
+    guard backgroundPollingAllowed else { return }
     let availableIDs = Set(peers.map(\.deviceId))
     for entry in LinkedDeviceVariableStore.shared.entries where !availableIDs.contains(entry.deviceID) {
         LinkedDeviceVariableStore.shared.disconnected(deviceID: entry.deviceID)
@@ -3975,7 +4156,7 @@ private func pollLinkedVariablesOnce() async {
         guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/linkedVariables/v1") else { continue }
         do {
             let (data, response) = try await URLSession.shared.data(for: makePeerRequest(url: url))
-            guard pollingEnabled else { return }
+            guard backgroundPollingAllowed else { return }
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200:
                 guard data.count <= 2_000_000,
@@ -3999,7 +4180,7 @@ private func pollLinkedVariablesOnce() async {
 /// Adopts newer battery-name setups from paired computers. A peer running an older Relay
 /// answers 404 and is skipped.
 private func pollBatteryNamesOnce() async {
-    guard pollingEnabled, !pollingOverrideDisabled else { return }
+    guard backgroundPollingAllowed else { return }
     let now = Date()
     if let last = lastBatteryNamesPollAt, now.timeIntervalSince(last) < 5 { return }
     lastBatteryNamesPollAt = now
@@ -4012,7 +4193,7 @@ private func pollBatteryNamesOnce() async {
         polled.insert(peer.deviceId)
         let name = peer.deviceName ?? pair.deviceName
         guard let (data, response) = try? await URLSession.shared.data(for: makePeerRequest(url: url)),
-              pollingEnabled else {
+              backgroundPollingAllowed else {
             service.notePeerSharing(peerID: peer.deviceId, name: name, sharing: nil)
             continue
         }
@@ -4037,8 +4218,41 @@ private func pollBatteryNamesOnce() async {
     service.keepPeers(polled)
 }
 
+/// Checks each linked computer on the network (`GET /peer/v1`) at most every 5 s.
+private func pollPeerHealthOnce() async {
+    guard backgroundPollingAllowed else { return }
+    var requests: [String: URLRequest] = [:]
+    for peer in peers where requests[peer.deviceId] == nil {
+        guard DevicePairingStore.isAuthorized(deviceId: peer.deviceId, in: pairedDevices),
+              let url = makePeerURL(host: peer.host, port: peer.port, path: "/peer/v1") else { continue }
+        requests[peer.deviceId] = makePeerRequest(url: url)
+    }
+    // All at once: the slowest computer sets the pace, not the sum of them.
+    let answers = await withTaskGroup(of: (String, Int?, Data?).self) { group in
+        for (deviceId, request) in requests {
+            group.addTask {
+                let result = try? await URLSession.shared.data(for: request)
+                return (deviceId, (result?.1 as? HTTPURLResponse)?.statusCode, result?.0)
+            }
+        }
+        var collected: [(String, Int?, Data?)] = []
+        for await answer in group { collected.append(answer) }
+        return collected
+    }
+    guard backgroundPollingAllowed else { return }
+    for (deviceId, statusCode, body) in answers {
+        // Skip computers unlinked while the check was in flight.
+        guard DevicePairingStore.isAuthorized(deviceId: deviceId, in: pairedDevices) else { continue }
+        let health = PeerHealth.from(statusCode: statusCode, body: body)
+        if peerHealth[deviceId] != health { peerHealth[deviceId] = health }
+    }
+    // Linked computers that left the network (or were unlinked) have no current status.
+    let stale = peerHealth.keys.filter { requests[$0] == nil || !DevicePairingStore.isAuthorized(deviceId: $0, in: pairedDevices) }
+    for key in stale { peerHealth.removeValue(forKey: key) }
+}
+
 private func pollSyncedVariablesOnce() async {
-    guard pollingEnabled, !pollingOverrideDisabled else { return }
+    guard backgroundPollingAllowed else { return }
     for manifest in joinedSyncedManifests where joinedSyncGroupIDs.contains(manifest.groupID) {
         guard let peer = peers.first(where: { $0.deviceId == manifest.deviceID && !disabledPeerEndpointKeys.contains($0.endpointKey) }) else {
             SyncedTabVariableStore.shared.disconnected(groupID: manifest.groupID)
@@ -4050,7 +4264,7 @@ private func pollSyncedVariablesOnce() async {
         guard let url = components.url else { continue }
         do {
             let (data, response) = try await URLSession.shared.data(for: makePeerRequest(url: url))
-            guard pollingEnabled else { return }
+            guard backgroundPollingAllowed else { return }
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200:
                 guard data.count <= 1_000_000,
@@ -4141,7 +4355,7 @@ private func makePeerRequest(
 
     // Older Relay hosts do not understand per-device trust headers. Retain the legacy
     // shared-code headers when the user has configured a code for mixed-version networks.
-    if let code = UserDefaults.standard.string(forKey: "lan_pairing_code"), !code.isEmpty {
+    if let code = defaults.string(forKey: "lan_pairing_code"), !code.isEmpty {
         req.setValue(code, forHTTPHeaderField: "X-Relay-Pairing")
         req.setValue(code, forHTTPHeaderField: "X-Prodlink-Pairing")
         req.setValue("Bearer \(code)", forHTTPHeaderField: "Authorization")

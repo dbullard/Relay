@@ -58,7 +58,7 @@ enum LearnSettingsPage: String, Equatable {
         switch self {
         case .general: return "Settings"
         case .externalDevices: return "External Devices"
-        case .lan: return "Sync & Mirror"
+        case .lan: return "Linked Computers"
         }
     }
 }
@@ -250,14 +250,14 @@ enum LearnRelayCatalog {
                 title: "Share tabs on your network",
                 summary: "Show a tab on other screens without copying files around.",
                 steps: [
-                    "Turn on LAN sharing in Settings › Sync & Mirror.",
-                    "Browser link: open a tab read-only in any web browser on the network.",
+                    "Turn on Work with other Relay computers in Settings › Linked Computers, then link the other computer.",
+                    "Web browser: turn on Settings › Web Browser to open a tab read-only in any web browser on the network.",
                     "Mirror: watch another Mac's tab live in Relay. Sync: edit the same tab on several Macs.",
-                    "The first time two Macs connect, approve the pairing on the host."
+                    "When you link two computers, approve the request on the other one."
                 ],
                 shortcuts: [],
                 showMe: .settings(.lan),
-                clipDescription: "Settings opens on the Sync & Mirror page, showing the browser view-only link, the LAN sharing switch and the list of devices on the network."
+                clipDescription: "Settings opens on the Linked Computers page, showing the sharing switch, the linked computers and the ones on the network."
             )
         ]
     )
@@ -389,7 +389,7 @@ enum LearnRelayCatalog {
                 ],
                 shortcuts: [LearnShortcut(keys: "⌘,", action: "Settings")],
                 showMe: .settings(.general),
-                clipDescription: "Settings opens. \"osc\" is typed into the search field and the sidebar narrows to the MIDI & OSC Input page."
+                clipDescription: "Settings opens. \"osc\" is typed into the search field and the sidebar narrows to the MIDI, OSC & Timecode page."
             )
         ]
     )

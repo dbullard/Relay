@@ -22,7 +22,7 @@ enum DashboardSettingsInitialSelection {
     case planningCenter
     /// The External Devices page.
     case externalDevices
-    /// The Sync & Mirror page.
+    /// The Linked Computers page.
     case lan
 
     /// `userInfo` key on `.openSettingsRequested` naming the page to open.
@@ -63,8 +63,9 @@ struct DashboardSettingsView: View {
         case liveStream = "Live Stream"
         case smartLights = "Smart Lights"
         case devices = "External Devices"
-        case controlInputs = "MIDI & OSC Input"
-        case lan = "Sync & Mirror"
+        case controlInputs = "MIDI, OSC & Timecode"
+        case lan = "Linked Computers"
+        case webBrowser = "Web Browser"
         case access = "Permissions"
         case preview = "Preview Features"
         case help = "Help & Diagnostics"
@@ -76,7 +77,7 @@ struct DashboardSettingsView: View {
             case .general, .audio: return .general
             case .planningCenter, .proPresenter, .resolume, .liveStream, .smartLights, .devices, .controlInputs:
                 return .connections
-            case .lan: return .network
+            case .lan, .webBrowser: return .network
             case .access, .preview, .help: return .advanced
             }
         }
@@ -92,7 +93,8 @@ struct DashboardSettingsView: View {
             case .smartLights: return "lightbulb.2"
             case .devices: return "externaldrive.connected.to.line.below"
             case .controlInputs: return "pianokeys"
-            case .lan: return "arrow.triangle.2.circlepath"
+            case .lan: return "link"
+            case .webBrowser: return "globe"
             case .access: return "hand.raised"
             case .preview: return "testtube.2"
             case .help: return "questionmark.circle"
@@ -117,8 +119,10 @@ struct DashboardSettingsView: View {
             case .devices:
                 return ["console", "mixer", "digico", "yamaha", "qu", "allen", "wireless", "shure",
                         "sennheiser", "psm", "receiver", "external devices", "scan"]
-            case .controlInputs: return ["midi", "osc", "listen port", "external control", "trigger"]
-            case .lan: return ["lan", "network", "pairing", "mirror", "browser", "view-only", "link", "peers"]
+            case .controlInputs: return ["midi", "osc", "listen port", "external control", "trigger", "timecode", "mtc", "ltc"]
+            case .lan: return ["lan", "network", "pairing", "pair", "sync", "mirror", "link", "unlink",
+                               "peers", "computers", "port", "share", "variables", "timecode", "automations"]
+            case .webBrowser: return ["browser", "web", "view-only", "url", "link", "safari", "chrome", "viewer"]
             case .access: return ["access", "privacy", "permissions"]
             case .preview: return ["beta", "preview", "verbose", "logging", "wireless diagnostics"]
             case .help:
@@ -161,6 +165,10 @@ struct DashboardSettingsView: View {
     @State private var initialAudioTab: AudioInputsConfigView.Tab
     @State private var searchText = ""
     @Environment(\.dismiss) private var dismiss
+#if os(macOS)
+    @State private var windowSize = SettingsWindowSize.load()
+    @State private var hasSizedWindow = false
+#endif
 #if os(iOS)
     @State private var phoneNavigationPath: [SettingsPage] = []
     private var isIPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -217,6 +225,8 @@ struct DashboardSettingsView: View {
             ExternalDevicesSettingsView()
         case .lan:
             DashboardLANSettingsView()
+        case .webBrowser:
+            DashboardWebBrowserSettingsView()
         case .controlInputs:
             ControlInputsSettingsView()
         case .access:
@@ -298,7 +308,32 @@ struct DashboardSettingsView: View {
             }
                 .frame(minWidth: 520, minHeight: 520)
         }
-        .frame(minWidth: 840, minHeight: 560)
+        // The sheet used to size itself to whichever page was showing, so it changed size on
+        // every page switch. Now it keeps one size: it opens at the saved size, the ideal size
+        // follows the window so a page switch never re-fits it, and pages scroll inside it.
+        .frame(
+            minWidth: SettingsWindowSize.minimum.width,
+            idealWidth: windowSize.width,
+            maxWidth: .infinity,
+            minHeight: SettingsWindowSize.minimum.height,
+            idealHeight: windowSize.height,
+            maxHeight: .infinity
+        )
+        // Makes the sheet resizable; the default sizing gives it a fixed size.
+        .presentationSizing(.fitted)
+        .background(HostingWindowReader { window in
+            guard let window, !hasSizedWindow else { return }
+            hasSizedWindow = true
+            SettingsWindowSize.apply(windowSize, to: window)
+        })
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+            // Before the window is sized this is the minimum the sheet opened at: don't save it.
+            guard hasSizedWindow,
+                  abs(newSize.width - windowSize.width) >= 1
+                    || abs(newSize.height - windowSize.height) >= 1 else { return }
+            windowSize = newSize
+            SettingsWindowSize.save(newSize)
+        }
 #else
         if isIPad {
             // iPad: two-column layout
@@ -377,6 +412,59 @@ struct DashboardSettingsView: View {
 }
 
 #if os(macOS)
+/// The macOS Settings sheet's size: one size for every page, remembered across launches.
+enum SettingsWindowSize {
+    static let widthKey = "relay.settings.windowWidth"
+    static let heightKey = "relay.settings.windowHeight"
+    /// Smallest size the sidebar and every page lay out in.
+    static let minimum = CGSize(width: 840, height: 560)
+    /// First-open size: roomy enough for the busiest pages without scrolling much.
+    static let standard = CGSize(width: 960, height: 700)
+    /// Space left around the sheet so it never covers the whole screen.
+    static let screenMargin: CGFloat = 80
+
+    /// The size to open at: the saved size (or the standard one), kept between the minimum
+    /// and what fits on screen.
+    static func resolved(saved: CGSize?, screen: CGSize?) -> CGSize {
+        var size = standard
+        if let saved, saved.width > 0, saved.height > 0 { size = saved }
+        if let screen, screen.width > 0, screen.height > 0 {
+            size.width = min(size.width, screen.width - screenMargin)
+            size.height = min(size.height, screen.height - screenMargin)
+        }
+        size.width = max(size.width, minimum.width)
+        size.height = max(size.height, minimum.height)
+        return CGSize(width: size.width.rounded(), height: size.height.rounded())
+    }
+
+    static func load(defaults: UserDefaults = .standard) -> CGSize {
+        let width = defaults.double(forKey: widthKey)
+        let height = defaults.double(forKey: heightKey)
+        let saved = width > 0 && height > 0 ? CGSize(width: width, height: height) : nil
+        return resolved(saved: saved, screen: NSScreen.main?.visibleFrame.size)
+    }
+
+    /// Resizes the sheet window to `size`, keeping its top edge and horizontal centre on the
+    /// window it is attached to.
+    static func apply(_ size: CGSize, to window: NSWindow) {
+        let current = window.frame
+        let content = window.contentRect(forFrameRect: current)
+        let frameSize = CGSize(width: current.width - content.width + size.width,
+                               height: current.height - content.height + size.height)
+        let midX = window.sheetParent?.frame.midX ?? current.midX
+        let frame = CGRect(x: (midX - frameSize.width / 2).rounded(),
+                           y: current.maxY - frameSize.height,
+                           width: frameSize.width, height: frameSize.height)
+        window.setFrame(frame, display: true)
+    }
+
+    static func save(_ size: CGSize, defaults: UserDefaults = .standard) {
+        guard size.width >= minimum.width, size.height >= minimum.height else { return }
+        defaults.set(Double(size.width.rounded()), forKey: widthKey)
+        defaults.set(Double(size.height.rounded()), forKey: heightKey)
+    }
+}
+
 /// Search field at the top of the macOS settings sidebar.
 private struct SettingsSearchField: View {
     @Binding var text: String
@@ -422,6 +510,8 @@ private struct SettingsSidebarStatus: View {
             IntegrationStatusDot(integration: .proPresenter)
         case .lan:
             IntegrationStatusDot(integration: .lanSharing)
+        case .webBrowser:
+            IntegrationStatusDot(integration: .webBrowser)
         case .devices:
             let count = devicesStore.devices.count
             let needsAttention = devicesStore.devices.contains { $0.isEnabled && $0.needsNetworkAddress }
@@ -452,7 +542,7 @@ private struct SettingsSidebarStatus: View {
 /// Shared by the Settings sidebar and the Setup Wizard's Services step.
 struct IntegrationStatusDot: View {
     enum Integration {
-        case planningCenter, liveStream, proPresenter, lanSharing
+        case planningCenter, liveStream, proPresenter, lanSharing, webBrowser
     }
 
     let integration: Integration
@@ -463,6 +553,7 @@ struct IntegrationStatusDot: View {
     @AppStorage("dashboard_youtube_connected") private var youTubeConnected = false
     @AppStorage("propresenter_host") private var proPresenterHost = ""
     @AppStorage("lan_sharing_enabled") private var lanSharingEnabled = true
+    @AppStorage("lan_browser_view_only_enabled") private var webBrowserEnabled = false
 
     private var state: (isOn: Bool, on: String, off: String) {
         switch integration {
@@ -474,6 +565,8 @@ struct IntegrationStatusDot: View {
             return (!proPresenterHost.trimmingCharacters(in: .whitespaces).isEmpty, "Host set", "Not set up")
         case .lanSharing:
             return (lanSharingEnabled, "LAN sharing on", "LAN sharing off")
+        case .webBrowser:
+            return (webBrowserEnabled, "Web link on", "Web link off")
         }
     }
 

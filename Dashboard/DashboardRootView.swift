@@ -1231,7 +1231,6 @@ var body: some View {
         content
             .task {
                 lanService.setHostingAllowed(lanHostingAllowed)
-                lanService.setDiscoveryAllowed(lanDiscoveryAllowed)
                 updateLANBrowserViewSelection()
                 lanService.start()
                 updateLANPollingState()
@@ -1255,10 +1254,6 @@ var body: some View {
                 lanService.start()
                 updateLANSharedTabs()
                 startLANRenderUpdateLoop()
-            }
-            .onChange(of: lanDiscoveryAllowed, initial: false) { _, enabled in
-                lanService.setDiscoveryAllowed(enabled)
-                updateLANPollingState()
             }
             .onChange(of: tabs, initial: false) { _, _ in
                 saveState.hasUnsavedChanges = true
@@ -1921,7 +1916,7 @@ var body: some View {
             deviceID: lanService.localDeviceID,
             dashboardID: dashboardID,
             peers: announcements,
-            discovering: lanDiscoveryAllowed,
+            discovering: true,
             browsedAt: browsedAt ?? lanService.lastBrowseUpdateAt
         )
     }
@@ -2064,7 +2059,6 @@ var body: some View {
     @AppStorage("lan_browser_view_only_enabled") private var lanBrowserViewOnlyEnabled: Bool = false
     private var lanHostingAllowed: Bool { lanSharingEnabled }
     private var lanBrowserServingAllowed: Bool { lanBrowserViewOnlyEnabled || lanHostingAllowed }
-    private var lanDiscoveryAllowed: Bool { true }
     // MARK: - Center Canvas Layers
 
     /// Full-screen background with context menu, selection gestures, and drag-to-select.
@@ -5996,7 +5990,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         // Approval (needs a human decision) takes priority over the passive waiting
         // overlay when a device is simultaneously host and joiner — see PairingSheetKind.
         let currentPairingSheetKind: PairingSheetKind? = {
-            // Sync & Mirror settings presents its own pairing sheet so approval remains
+            // The settings sheet presents its own pairing sheet so approval remains
             // visible while the settings sheet is open (SwiftUI only supports one sheet
             // presentation at a time from the same presenter).
             guard !showingSettings else { return nil }
@@ -6319,15 +6313,10 @@ private func recomputeLANMirrorScale() {
     // Only scale DOWN to fit; never scale up beyond 1.0 to avoid clipping.
     lanMirrorScale = min(1.0, min(sx, sy))
 }
-    /// Debounce rapid edits and re-advertise current tabs over LAN.
-    private var lanPollIntervalSeconds: Double {
-        let raw = UserDefaults.standard.object(forKey: "lan_poll_interval") as? Double ?? 1.0
-        return max(0.2, min(5.0, raw))
-    }
+    /// How often a mirrored tab's picture is refreshed.
+    private var lanPollIntervalSeconds: Double { 1.0 }
 
-    private var lanRenderIntervalSeconds: Double {
-        max(lanPollIntervalSeconds, 2.0)
-    }
+    private var lanRenderIntervalSeconds: Double { 2.0 }
 
     private var isLANMirrorTabActive: Bool {
         if selectedLANShareId != nil {
@@ -6612,12 +6601,6 @@ private func recomputeLANMirrorScale() {
     }
 
     private func updateLANPollingState() {
-        guard lanDiscoveryAllowed else {
-            lanService.setPollingEnabled(false)
-            lanMirrorRefreshTask?.cancel()
-            lanMirrorRefreshTask = nil
-            return
-        }
         // Pause LAN polling while the edit inspector is open so Lists/ScrollViews don't jump
         // due to background updates (LAN poll -> tabs refresh -> PCO refresh chain).
         let shouldPoll = (layoutMode != .graph)
