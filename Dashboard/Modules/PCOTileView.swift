@@ -2717,11 +2717,17 @@ struct PCOTileView: View {
             .joined(separator: ", ")
     }
 
-    /// Overlapping leader badges (up to three, then "+N").
-    private func leaderBadges(_ leaders: [PCOItemLeaders.Leader], size: CGFloat, showsPhoto: Bool) -> some View {
+    /// Overlapping leader badges, the first on top (up to three, then "+N" when
+    /// `showsOverflowCount`; beside names the names already list everyone).
+    private func leaderBadges(
+        _ leaders: [PCOItemLeaders.Leader],
+        size: CGFloat,
+        showsPhoto: Bool,
+        showsOverflowCount: Bool = true
+    ) -> some View {
         HStack(spacing: 2) {
             HStack(spacing: -size * 0.3) {
-                ForEach(Array(leaders.prefix(Self.maxLeaderBadges).enumerated()), id: \.offset) { _, leader in
+                ForEach(Array(leaders.prefix(Self.maxLeaderBadges).enumerated()), id: \.offset) { index, leader in
                     PCOLeaderAvatar(
                         leader: leader,
                         size: size,
@@ -2729,9 +2735,10 @@ struct PCOTileView: View {
                         photoSource: effectiveConfig.rundownLeaderPhotoSource,
                         showsPhoto: showsPhoto
                     )
+                    .zIndex(Double(-index))
                 }
             }
-            if leaders.count > Self.maxLeaderBadges {
+            if showsOverflowCount, leaders.count > Self.maxLeaderBadges {
                 Text("+\(leaders.count - Self.maxLeaderBadges)")
                     .font(captionFont)
                     .monospacedDigit()
@@ -2764,7 +2771,7 @@ struct PCOTileView: View {
             let photoSize = max(12, baseFontSize * 0.7)
             HStack(spacing: 4) {
                 if effectiveConfig.rundownLeaderShowsPhotoWithName, !row.leaders.isEmpty {
-                    leaderBadges(row.leaders, size: photoSize, showsPhoto: true)
+                    leaderBadges(row.leaders, size: photoSize, showsPhoto: true, showsOverflowCount: false)
                         .accessibilityHidden(true)
                 }
                 Text(leaderDisplayText(for: row, style: style))
