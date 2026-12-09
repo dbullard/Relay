@@ -433,7 +433,7 @@ private var browserViewerNotification: ActiveBrowserViewerNotification? = nil
 @Published public private(set) var disabledPeerEndpointKeys: Set<String> = []
 @Published public private(set) var authFailedPeerEndpointKeys: Set<String> = []
 @Published public private(set) var pendingPairingRequests: [PendingPairingRequest] = []
-@Published public private(set) var pairedDevices: [String: PairedDevice] = DevicePairingStore.load() {
+@Published public private(set) var pairedDevices: [String: PairedDevice] = [:] {
     didSet { if pairedDevices != oldValue { publishTimecodeSources() } }
 }
 private var linkedVariableLocalTabIDs: Set<UUID> = []
@@ -446,7 +446,7 @@ func setLinkedVariableSourceTabs(_ tabs: [DashboardTab]) {
 
 public func setVariableSharing(_ enabled: Bool, for peer: Peer) {
     pairedDevices = DevicePairingStore.setSharesVariables(enabled, deviceId: peer.deviceId, in: pairedDevices)
-    DevicePairingStore.save(pairedDevices)
+    DevicePairingStore.save(pairedDevices, to: defaults)
     if !enabled { LinkedDeviceVariableStore.shared.clear(deviceID: peer.deviceId) }
 }
 
@@ -528,7 +528,7 @@ public struct OutgoingPairingRequest: Equatable {
             updated.insert(peer.endpointKey)
         }
         disabledPeerEndpointKeys = updated
-        UserDefaults.standard.set(Array(updated), forKey: "lan.disabledPeers")
+        defaults.set(Array(updated), forKey: "lan.disabledPeers")
 
         if !enabled {
             peerManifests.removeValue(forKey: peer.endpointKey)
@@ -586,7 +586,7 @@ public struct OutgoingPairingRequest: Equatable {
             deviceKind: request.payload.deviceKind,
             in: pairedDevices
         )
-        DevicePairingStore.save(pairedDevices)
+        DevicePairingStore.save(pairedDevices, to: defaults)
         if let joinerKey = request.payload.publicKey,
            let host = pairingHostKeysByRequestId[request.payload.requestId],
            let secret = try? LANPairingKeyAgreement.deriveSecret(
@@ -613,7 +613,7 @@ public struct OutgoingPairingRequest: Equatable {
                 deviceKind: request.payload.deviceKind,
                 in: pairedDevices
             )
-            DevicePairingStore.save(pairedDevices)
+            DevicePairingStore.save(pairedDevices, to: defaults)
         }
         pendingPairingRequests.removeAll { $0.id == request.id }
     }
@@ -629,7 +629,7 @@ public struct OutgoingPairingRequest: Equatable {
             deviceKind: peer.deviceKind,
             in: pairedDevices
         )
-        DevicePairingStore.save(pairedDevices)
+        DevicePairingStore.save(pairedDevices, to: defaults)
         if !enabled { LinkedDeviceVariableStore.shared.clear(deviceID: peer.deviceId) }
 
         // Resolve any live handshake this device has in flight so the two grant paths
@@ -649,7 +649,7 @@ public struct OutgoingPairingRequest: Equatable {
     /// a device that's never been paired.
     public func forgetDevice(_ peer: Peer) {
         pairedDevices = DevicePairingStore.remove(deviceId: peer.deviceId, in: pairedDevices)
-        DevicePairingStore.save(pairedDevices)
+        DevicePairingStore.save(pairedDevices, to: defaults)
         pairingSecretStore.setSecret(nil, for: peer.deviceId)
         LinkedDeviceVariableStore.shared.clear(deviceID: peer.deviceId)
         authFailedPeerEndpointKeys.remove(peer.endpointKey)
@@ -862,7 +862,6 @@ private func stopPollingTasks() {
     /// Apply the settings blobs from an imported LAN bundle to THIS device.
         /// Writes only configuration (host/port/profile selections). Does not transfer OAuth tokens.
         public func applyImportedSettings(from bundle: LANSharedTabImportBundle) {
-            let defaults = UserDefaults.standard
 
             // ProPresenter
             if let data = bundle.proPresenterSettingsJSON,
@@ -893,8 +892,6 @@ private func stopPollingTasks() {
         }
 
     public func importedSettingsHasChanges(from bundle: LANSharedTabImportBundle) -> Bool {
-        let defaults = UserDefaults.standard
-
         if let data = bundle.proPresenterSettingsJSON,
            let imported = try? JSONDecoder().decode(ProPresenterLANSettingsSnapshot.self, from: data) {
             let current = ProPresenterLANSettingsSnapshot.loadFromUserDefaults(defaults)
@@ -959,7 +956,7 @@ private func stopPollingTasks() {
     private let minSettingsReadInterval: TimeInterval = 1.0
 
     private func refreshSettingsCache(force: Bool = false) {
-        let snap = Self.readLANSettings(from: UserDefaults.standard)
+        let snap = Self.readLANSettings(from: defaults)
         cachedSharingEnabled = snap.sharingEnabled
         cachedBrowserViewOnlyEnabled = snap.browserViewOnlyEnabled
         cachedBrowserListenPort = snap.browserListenPort
@@ -1300,6 +1297,8 @@ private var pairingOutcomesByRequestId: [String: (outcome: PairingOutcome, recor
 private var pairingCooldownByDeviceId: [String: Date] = [:]
 
 let pairingSecretStore: PairingSecretStoring
+/// Settings store for pairing trust and LAN settings (`.standard` in the app).
+private let defaults: UserDefaults
 private var seenNonces: [String: Date] = [:]
 private var pairingHostKeysByRequestId: [String: (key: LANPairingKeyAgreement.KeyPair, createdAt: Date)] = [:]
 
@@ -1326,12 +1325,19 @@ public var localDeviceID: String { deviceId }
 /// This device's display name (matches `SyncedTabManifest.deviceName`).
 public var localDeviceName: String { deviceName }
 
-public init(config: Config? = nil, pairingSecretStore: PairingSecretStoring = KeychainPairingSecretStore()) {
+/// - Parameter defaults: where pairing trust and LAN settings are read and written. The app
+///   uses `.standard`; tests pass their own suite so they never touch the real settings.
+public init(
+    config: Config? = nil,
+    pairingSecretStore: PairingSecretStoring = KeychainPairingSecretStore(),
+    defaults: UserDefaults = .standard
+) {
     self.pairingSecretStore = pairingSecretStore
+    self.defaults = defaults
     self.config = config ?? Config()
+    _pairedDevices = Published(initialValue: DevicePairingStore.load(from: defaults))
 
     // Stable per-install id (store in UserDefaults; you can swap to Keychain later)
-    let defaults = UserDefaults.standard
     if let existing = defaults.string(forKey: "prodlink.deviceId") {
         deviceId = existing
     } else {
@@ -1368,8 +1374,9 @@ public init(config: Config? = nil, pairingSecretStore: PairingSecretStoring = Ke
                 }
 
                 // Read UserDefaults off-main to avoid CFPreferences work on UI thread
+                let store = self.defaults
                 let newSnap = await Task.detached(priority: .utility) {
-                    Self.readLANSettings(from: UserDefaults.standard)
+                    Self.readLANSettings(from: store)
                 }.value
 
                 await MainActor.run {
@@ -1877,7 +1884,7 @@ private func requestPairing(with peer: Peer, reason: String) async -> Bool {
     }
     let statusCode = (response as? HTTPURLResponse)?.statusCode
     if statusCode == 404,
-       let legacyCode = UserDefaults.standard.string(forKey: "lan_pairing_code"),
+       let legacyCode = defaults.string(forKey: "lan_pairing_code"),
        !legacyCode.isEmpty,
        let legacyProbeURL = makePeerURL(host: peer.host, port: peer.port, path: "/syncedTabs") {
         // Older releases predate /pair/request and authorize /syncedTabs with the shared
@@ -1893,7 +1900,7 @@ private func requestPairing(with peer: Peer, reason: String) async -> Bool {
                 deviceKind: peer.deviceKind,
                 in: pairedDevices
             )
-            DevicePairingStore.save(pairedDevices)
+            DevicePairingStore.save(pairedDevices, to: defaults)
             return true
         }
     }
@@ -1942,7 +1949,7 @@ private func requestPairing(with peer: Peer, reason: String) async -> Bool {
                     deviceKind: peer.deviceKind,
                     in: pairedDevices
                 )
-                DevicePairingStore.save(pairedDevices)
+                DevicePairingStore.save(pairedDevices, to: defaults)
                 if let pairingSecret { pairingSecretStore.setSecret(pairingSecret, for: peer.deviceId) }
                 return true
             }
@@ -2542,13 +2549,13 @@ func route(request: String) -> Data {
             }
             // Pair established by an older build: no secret to check. Allowed during the
             // transition release; devices that hold a secret are always enforced above.
-            return UserDefaults.standard.object(forKey: "lan_allow_legacy_unsigned") as? Bool ?? true
+            return defaults.object(forKey: "lan_allow_legacy_unsigned") as? Bool ?? true
         }
 
         // Compatibility with older Relay releases that authenticated requests using a
         // shared pairing code. Never use this fallback when a modern device ID is present:
         // that prevents an untrusted modern peer from bypassing per-device approval.
-        guard let configuredCode = UserDefaults.standard.string(forKey: "lan_pairing_code"),
+        guard let configuredCode = defaults.string(forKey: "lan_pairing_code"),
               !configuredCode.isEmpty else {
             print("🟠 isAuthorized[\(method) \(path)]: FAIL — no device ID or legacy code configured")
             return false
@@ -2683,14 +2690,14 @@ func route(request: String) -> Data {
         // ProPresenter settings snapshot (profiles + active selection + global keys)
         var proPresenterSettingsJSON: Data? = nil
         do {
-            let snap = ProPresenterLANSettingsSnapshot.loadFromUserDefaults(.standard)
+            let snap = ProPresenterLANSettingsSnapshot.loadFromUserDefaults(defaults)
             proPresenterSettingsJSON = try JSONEncoder().encode(snap)
         } catch {
             proPresenterSettingsJSON = nil
         }
 
         // Resolume profiles store persisted blob (matches ResolumeProfilesStore.storageKey)
-        let resolumeSettingsJSON: Data? = UserDefaults.standard.data(forKey: "Relay.ResolumeProfilesStore.v1")
+        let resolumeSettingsJSON: Data? = defaults.data(forKey: "Relay.ResolumeProfilesStore.v1")
 
         // Planning Center snapshot: this is optional and may already be present in exportedTabJSON.
         // If you later add a safe persisted cache key for service data, wire it here.
@@ -3672,7 +3679,7 @@ private func mergePeer(_ peer: Peer) {
         )
         if migrated != pairedDevices {
             pairedDevices = migrated
-            DevicePairingStore.save(migrated)
+            DevicePairingStore.save(migrated, to: defaults)
         }
     }
 
@@ -4141,7 +4148,7 @@ private func makePeerRequest(
 
     // Older Relay hosts do not understand per-device trust headers. Retain the legacy
     // shared-code headers when the user has configured a code for mixed-version networks.
-    if let code = UserDefaults.standard.string(forKey: "lan_pairing_code"), !code.isEmpty {
+    if let code = defaults.string(forKey: "lan_pairing_code"), !code.isEmpty {
         req.setValue(code, forHTTPHeaderField: "X-Relay-Pairing")
         req.setValue(code, forHTTPHeaderField: "X-Prodlink-Pairing")
         req.setValue("Bearer \(code)", forHTTPHeaderField: "Authorization")
