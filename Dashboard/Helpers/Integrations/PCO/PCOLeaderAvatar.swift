@@ -102,48 +102,122 @@ enum PCOAvatarImageLoader {
     }
 }
 
-/// A leader's round Planning Center photo. Shows a person symbol while loading, when there
-/// is no photo, and (with a question mark) for a leader position nobody is scheduled for.
+/// A leader's round badge in the rundown: their photo from `photoSource`, or their initials
+/// in a circle when there is no photo (or photos are off). A leader position nobody is
+/// scheduled for shows a question-mark person symbol.
 struct PCOLeaderAvatar: View {
     let leader: PCOItemLeaders.Leader
     let size: CGFloat
-    let placeholderColor: Color
+    /// Text and tint colour; the monogram's circle is a faint fill of it.
+    let tint: Color
+    var photoSource: PersonPhotoSource = .planningCenter
+    /// False draws the initials only, without looking up a photo.
+    var showsPhoto: Bool = true
+
+    @AppStorage("dashboard_personImageFolder") private var personImageFolder: String = ""
+    @AppStorage("dashboard_personImageFolderBookmark") private var personImageFolderBookmarkData: Data?
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var image: PCOAvatarImageLoader.PlatformImage?
 
-    init(leader: PCOItemLeaders.Leader, size: CGFloat, placeholderColor: Color) {
+    init(
+        leader: PCOItemLeaders.Leader,
+        size: CGFloat,
+        tint: Color,
+        photoSource: PersonPhotoSource = .planningCenter,
+        showsPhoto: Bool = true
+    ) {
         self.leader = leader
         self.size = size
-        self.placeholderColor = placeholderColor
-        _image = State(initialValue: PCOAvatarImageLoader.url(from: leader.photoURL)
-            .flatMap(PCOAvatarImageLoader.cachedImage(for:)))
+        self.tint = tint
+        self.photoSource = photoSource
+        self.showsPhoto = showsPhoto
+        // A Planning Center photo already in memory shows on the first frame (no flash
+        // of initials when the rundown refreshes).
+        let cached: PCOAvatarImageLoader.PlatformImage? = {
+            guard showsPhoto, photoSource == .planningCenter, !leader.isUnfilledPosition else { return nil }
+            return PCOAvatarImageLoader.photoURL(from: leader.photoURL, pixelSize: Self.pixelSize(for: size, scale: 2))
+                .flatMap(PCOAvatarImageLoader.cachedImage(for:))
+        }()
+        _image = State(initialValue: cached)
     }
 
     var body: some View {
         ZStack {
-            if let image {
-                platformImage(image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: leader.isUnfilledPosition ? "person.crop.circle.badge.questionmark" : "person.crop.circle.fill")
+            if leader.isUnfilledPosition {
+                Image(systemName: "person.crop.circle.badge.questionmark")
                     .resizable()
                     .scaledToFit()
-                    .foregroundStyle(placeholderColor)
+                    .foregroundStyle(tint.opacity(0.7))
+            } else {
+                Circle()
+                    .fill(tint.opacity(0.2))
+                Text(PCOLeaderNameFormatter.initials(leader.name))
+                    .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
+                    .foregroundStyle(tint)
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+                    .padding(size * 0.08)
+                if let image {
+                    platformImage(image)
+                        .resizable()
+                        .scaledToFill()
+                        .transition(.opacity)
+                }
             }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
         .overlay(Circle().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-        .task(id: leader.photoURL) {
-            guard let url = PCOAvatarImageLoader.url(from: leader.photoURL) else {
-                image = nil
-                return
-            }
-            if let loaded = await PCOAvatarImageLoader.image(for: url) {
-                image = loaded
-            }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: image != nil)
+        .task(id: lookupKey) { await resolve() }
+    }
+
+    private var lookupKey: String {
+        [
+            leader.name,
+            leader.photoURL ?? "",
+            showsPhoto ? photoSource.rawValue : "off",
+            personImageFolder,
+            String(personImageFolderBookmarkData?.count ?? 0),
+            String(Self.pixelSize(for: size, scale: displayScale))
+        ].joined(separator: "|")
+    }
+
+    private static func pixelSize(for size: CGFloat, scale: CGFloat) -> Int {
+        Int(max(64, size * max(scale, 1) * 1.5).rounded(.up))
+    }
+
+    private func resolve() async {
+        guard showsPhoto, !leader.isUnfilledPosition else {
+            image = nil
+            return
         }
+        let name = leader.name
+        let folder = personImageFolder
+        let bookmark = personImageFolderBookmarkData
+        let target = Self.pixelSize(for: size, scale: displayScale)
+        let source = photoSource
+        var resolved: PCOAvatarImageLoader.PlatformImage?
+        if source.usesLocalFolder {
+            resolved = await Task.detached(priority: .utility) {
+                PCOPersonImageResolver.image(
+                    forName: name,
+                    personID: nil,
+                    folderPath: folder,
+                    folderBookmarkData: bookmark,
+                    targetMaxPixel: target
+                )
+            }.value
+        }
+        // Planning Center's generated initials image is skipped: Relay draws its own.
+        if resolved == nil, source.usesPlanningCenter,
+           let url = PCOAvatarImageLoader.photoURL(from: leader.photoURL, pixelSize: target) {
+            resolved = await PCOAvatarImageLoader.image(for: url)
+        }
+        guard !Task.isCancelled else { return }
+        image = resolved
     }
 
     private func platformImage(_ image: PCOAvatarImageLoader.PlatformImage) -> Image {

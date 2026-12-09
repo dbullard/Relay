@@ -252,3 +252,115 @@ enum PCOItemLeaders {
         return trimmed
     }
 }
+
+/// How the rundown's Leader column shows each leader.
+enum PCORundownLeaderStyle: String, Codable, CaseIterable, Identifiable {
+    case fullName
+    case firstName
+    case lastName
+    case initials
+    case photo
+
+    static let defaultStyle: PCORundownLeaderStyle = .fullName
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .fullName: return "Full name"
+        case .firstName: return "First name"
+        case .lastName: return "Last name"
+        case .initials: return "Initials"
+        case .photo: return "Photo"
+        }
+    }
+
+    /// Initials and Photo draw a round badge per leader instead of text.
+    nonisolated var showsBadges: Bool { self == .initials || self == .photo }
+}
+
+/// Splits a Planning Center display name ("Jordan Lee", "Mary Ann van der Berg Jr.")
+/// into the parts the Leader column can show. Planning Center gives the rundown one
+/// display name per person, so this is a best guess, not the person's own fields.
+enum PCOLeaderNameFormatter {
+    /// Name parts that end a name but aren't the surname.
+    private nonisolated static let suffixes: Set<String> = [
+        "jr", "sr", "ii", "iii", "iv", "phd", "md", "dds", "esq"
+    ]
+    /// Words that join the surname that follows them ("van der Berg"), when written in lowercase.
+    private nonisolated static let surnameParticles: Set<String> = [
+        "van", "von", "der", "den", "de", "del", "della", "da", "di", "du", "la", "le", "bin", "al", "ter", "ten"
+    ]
+
+    /// The name's words, without parenthetical nicknames and trailing suffixes.
+    nonisolated static func words(in fullName: String) -> [String] {
+        var cleaned = ""
+        var depth = 0
+        for character in fullName {
+            if character == "(" { depth += 1; cleaned.append(" "); continue }
+            if character == ")" { depth = max(0, depth - 1); cleaned.append(" "); continue }
+            if depth == 0 { cleaned.append(character) }
+        }
+        var parts = cleaned
+            .split(whereSeparator: { $0.isWhitespace || $0 == "," })
+            .map(String.init)
+        while parts.count > 1, let last = parts.last, isSuffix(last) {
+            parts.removeLast()
+        }
+        return parts
+    }
+
+    nonisolated static func firstName(_ fullName: String) -> String {
+        words(in: fullName).first ?? fullName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The surname, with any particles before it ("van der Berg"). A one-word name is its own last name.
+    nonisolated static func lastName(_ fullName: String) -> String {
+        let parts = words(in: fullName)
+        guard parts.count > 1 else { return parts.first ?? fullName.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var start = parts.count - 1
+        while start > 1, isParticle(parts[start - 1]) {
+            start -= 1
+        }
+        return parts[start...].joined(separator: " ")
+    }
+
+    /// First and last initials ("JL"), or one letter for a one-word name. Particles are skipped,
+    /// so "Anna van der Berg" is "AB".
+    nonisolated static func initials(_ fullName: String) -> String {
+        let parts = words(in: fullName)
+        guard let first = parts.first?.first else { return "?" }
+        guard parts.count > 1 else { return String(first).uppercased() }
+        let surnameWords = lastName(fullName).split(separator: " ")
+        let surname = surnameWords.first(where: { !isParticle(String($0)) }) ?? surnameWords.last
+        guard let last = surname?.first else { return String(first).uppercased() }
+        return (String(first) + String(last)).uppercased()
+    }
+
+    /// The text one leader shows in `style`. An unfilled position keeps the position's
+    /// name in every name style ("Worship Leader", not "Worship").
+    nonisolated static func text(for leader: PCOItemLeaders.Leader, style: PCORundownLeaderStyle) -> String {
+        if leader.isUnfilledPosition {
+            return style.showsBadges ? "?" : leader.name
+        }
+        switch style {
+        case .fullName: return leader.name
+        case .firstName: return firstName(leader.name)
+        case .lastName: return lastName(leader.name)
+        case .initials, .photo: return initials(leader.name)
+        }
+    }
+
+    /// The leaders' names joined for the cell, in `style` (badge styles give the initials).
+    nonisolated static func text(for leaders: [PCOItemLeaders.Leader], style: PCORundownLeaderStyle) -> String {
+        leaders.map { text(for: $0, style: style) }.joined(separator: ", ")
+    }
+
+    private nonisolated static func isParticle(_ word: String) -> Bool {
+        word == word.lowercased() && surnameParticles.contains(word)
+    }
+
+    private nonisolated static func isSuffix(_ word: String) -> Bool {
+        suffixes.contains(word.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+    }
+}

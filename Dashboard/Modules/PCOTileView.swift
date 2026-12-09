@@ -303,6 +303,12 @@ struct PCOModuleConfig: Codable, Equatable {
     /// Item leaders (Planning Center's "Song leader") beside each item title.
     var showRundownLeaderColumn: Bool = false
     var rundownLeaderColumnWidth: Double = PCORundownColumnWidthKey.leader.defaultWidth
+    /// How each leader appears: a name style, initials or a photo.
+    var rundownLeaderStyle: PCORundownLeaderStyle = .defaultStyle
+    /// With a name style, a small photo before each name (how the column looked before the style choice).
+    var rundownLeaderShowsPhotoWithName: Bool = true
+    /// Where leader photos come from. Planning Center was the only source before this setting.
+    var rundownLeaderPhotoSource: PersonPhotoSource = .planningCenter
     /// Leading SF Symbol on each item title showing its Planning Center item type.
     var showRundownItemTypeIcons: Bool = true
     /// When false, the rundown tile shows only its title and summary line, without the item list.
@@ -425,6 +431,9 @@ struct PCOModuleConfig: Codable, Equatable {
         case rundownMyNotesColumnWidth
         case showRundownLeaderColumn
         case rundownLeaderColumnWidth
+        case rundownLeaderStyle
+        case rundownLeaderShowsPhotoWithName
+        case rundownLeaderPhotoSource
         case showRundownItemTypeIcons
         case showRundownList
         case showSummaryLine
@@ -472,6 +481,9 @@ struct PCOModuleConfig: Codable, Equatable {
         rundownMyNotesColumnWidth: Double = PCORundownColumnWidthKey.myNotes.defaultWidth,
         showRundownLeaderColumn: Bool = false,
         rundownLeaderColumnWidth: Double = PCORundownColumnWidthKey.leader.defaultWidth,
+        rundownLeaderStyle: PCORundownLeaderStyle = .defaultStyle,
+        rundownLeaderShowsPhotoWithName: Bool = true,
+        rundownLeaderPhotoSource: PersonPhotoSource = .planningCenter,
         showRundownItemTypeIcons: Bool = true,
         showRundownList: Bool = true,
         showSummaryLine: Bool,
@@ -517,6 +529,9 @@ struct PCOModuleConfig: Codable, Equatable {
         self.rundownMyNotesColumnWidth = rundownMyNotesColumnWidth
         self.showRundownLeaderColumn = showRundownLeaderColumn
         self.rundownLeaderColumnWidth = rundownLeaderColumnWidth
+        self.rundownLeaderStyle = rundownLeaderStyle
+        self.rundownLeaderShowsPhotoWithName = rundownLeaderShowsPhotoWithName
+        self.rundownLeaderPhotoSource = rundownLeaderPhotoSource
         self.showRundownItemTypeIcons = showRundownItemTypeIcons
         self.showRundownList = showRundownList
         self.showSummaryLine = showSummaryLine
@@ -572,6 +587,15 @@ struct PCOModuleConfig: Codable, Equatable {
         self.rundownMyNotesColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownMyNotesColumnWidth) ?? PCORundownColumnWidthKey.myNotes.defaultWidth
         self.showRundownLeaderColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownLeaderColumn) ?? false
         self.rundownLeaderColumnWidth = try container.decodeIfPresent(Double.self, forKey: .rundownLeaderColumnWidth) ?? PCORundownColumnWidthKey.leader.defaultWidth
+        // Saved before the leader style choice (or by a newer build with a style this one
+        // doesn't know): full names with Planning Center photos, as the column always drew.
+        self.rundownLeaderStyle = (try? container.decodeIfPresent(String.self, forKey: .rundownLeaderStyle))
+            .flatMap { $0 }
+            .flatMap(PCORundownLeaderStyle.init(rawValue:)) ?? .defaultStyle
+        self.rundownLeaderShowsPhotoWithName = (try? container.decodeIfPresent(Bool.self, forKey: .rundownLeaderShowsPhotoWithName)).flatMap { $0 } ?? true
+        self.rundownLeaderPhotoSource = (try? container.decodeIfPresent(String.self, forKey: .rundownLeaderPhotoSource))
+            .flatMap { $0 }
+            .flatMap(PersonPhotoSource.init(rawValue:)) ?? .planningCenter
         self.showRundownItemTypeIcons = try container.decodeIfPresent(Bool.self, forKey: .showRundownItemTypeIcons) ?? true
         self.showRundownList = try container.decodeIfPresent(Bool.self, forKey: .showRundownList) ?? true
         self.showSummaryLine = try container.decodeIfPresent(Bool.self, forKey: .showSummaryLine) ?? true
@@ -620,6 +644,9 @@ struct PCOModuleConfig: Codable, Equatable {
         try container.encode(rundownMyNotesColumnWidth, forKey: .rundownMyNotesColumnWidth)
         try container.encode(showRundownLeaderColumn, forKey: .showRundownLeaderColumn)
         try container.encode(rundownLeaderColumnWidth, forKey: .rundownLeaderColumnWidth)
+        try container.encode(rundownLeaderStyle, forKey: .rundownLeaderStyle)
+        try container.encode(rundownLeaderShowsPhotoWithName, forKey: .rundownLeaderShowsPhotoWithName)
+        try container.encode(rundownLeaderPhotoSource, forKey: .rundownLeaderPhotoSource)
         try container.encode(showRundownItemTypeIcons, forKey: .showRundownItemTypeIcons)
         try container.encode(showRundownList, forKey: .showRundownList)
         try container.encode(showSummaryLine, forKey: .showSummaryLine)
@@ -959,6 +986,22 @@ struct PCOModuleSettingsInspector: View {
         .buttonStyle(.plain)
     }
 
+    /// What the Leader column will show, under the leader controls.
+    static func leaderStyleFootnote(for config: PCOModuleConfig) -> String {
+        let usesPhotos = config.rundownLeaderStyle == .photo
+            || (!config.rundownLeaderStyle.showsBadges && config.rundownLeaderShowsPhotoWithName)
+        let what: String
+        switch config.rundownLeaderStyle {
+        case .fullName: what = "Shows each leader's full name."
+        case .firstName: what = "Shows each leader's first name."
+        case .lastName: what = "Shows each leader's last name."
+        case .initials: what = "Shows each leader's initials in a circle."
+        case .photo: what = "Shows each leader's photo, or their initials when there's no photo."
+        }
+        guard usesPhotos else { return what }
+        return what + " " + PersonPhotoSource.settingsFootnote
+    }
+
     private func persistedBinding<Value>(
         for keyPath: WritableKeyPath<PCOModuleConfig, Value>
     ) -> Binding<Value> {
@@ -1170,6 +1213,36 @@ struct PCOModuleSettingsInspector: View {
                                 }
                                 optionChip("My Notes", isSelected: config.showRundownMyNotesColumn) {
                                     toggleRundownColumn(\.showRundownMyNotesColumn)
+                                }
+                            }
+
+                            if config.showRundownLeaderColumn {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Picker("Leader", selection: persistedBinding(for: \.rundownLeaderStyle)) {
+                                        ForEach(PCORundownLeaderStyle.allCases) { style in
+                                            Text(style.title).tag(style)
+                                        }
+                                    }
+                                    .fixedSize()
+
+                                    if !config.rundownLeaderStyle.showsBadges {
+                                        Toggle("Photo beside name", isOn: persistedBinding(for: \.rundownLeaderShowsPhotoWithName))
+                                    }
+
+                                    if config.rundownLeaderStyle == .photo
+                                        || (!config.rundownLeaderStyle.showsBadges && config.rundownLeaderShowsPhotoWithName) {
+                                        Picker("Photos from", selection: persistedBinding(for: \.rundownLeaderPhotoSource)) {
+                                            ForEach(PersonPhotoSource.allCases) { source in
+                                                Text(source.title).tag(source)
+                                            }
+                                        }
+                                        .fixedSize()
+                                    }
+
+                                    Text(Self.leaderStyleFootnote(for: config))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
 
@@ -2221,7 +2294,7 @@ struct PCOTileView: View {
     }
 
     private var leaderColumnWidth: CGFloat {
-        CGFloat(effectiveConfig.rundownLeaderColumnWidth)
+        leaderColumnUsesBadges ? compactLeaderColumnWidth : CGFloat(effectiveConfig.rundownLeaderColumnWidth)
     }
 
     private var keyColumnWidth: CGFloat {
@@ -2296,11 +2369,17 @@ struct PCOTileView: View {
             uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, width(for: $0)) }
         )
 
+        // Badge-style leaders keep their fitted width: they can't get narrower.
+        let compactLeader = leaderColumnUsesBadges ? compactLeaderColumnWidth : nil
         let minimums = Dictionary(
-            uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, $0.minWidth) }
+            uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { key in
+                (key, key == .leader ? (compactLeader ?? key.minWidth) : key.minWidth)
+            }
         )
         let hardMinimums = Dictionary(
-            uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, $0.hardMinWidth) }
+            uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { key in
+                (key, key == .leader ? (compactLeader ?? key.hardMinWidth) : key.hardMinWidth)
+            }
         )
 
         let preferredTotal =
@@ -2510,7 +2589,7 @@ struct PCOTileView: View {
         for column: PCORundownColumnWidthKey,
         title: String
     ) -> some View {
-        if moduleConfigBinding != nil {
+        if moduleConfigBinding != nil, !(column == .leader && leaderColumnUsesBadges) {
             ZStack {
                 Color.clear
                 Rectangle()
@@ -2599,25 +2678,103 @@ struct PCOTileView: View {
         return planID.isEmpty ? nil : planID
     }
 
-    /// Leader photos (overlapping, up to three) then the leader names.
+    private var rundownLeaderStyle: PCORundownLeaderStyle {
+        effectiveConfig.rundownLeaderStyle
+    }
+
+    /// Initials or Photo: the Leader column draws round badges and sizes itself to them.
+    private var leaderColumnUsesBadges: Bool {
+        rundownLeaderStyle.showsBadges
+    }
+
+    /// Badge diameter for the Initials and Photo styles, about one text line tall.
+    private var leaderBadgeSize: CGFloat { max(14, baseFontSize * 0.8) }
+
+    /// Most badges a cell draws before "+N".
+    private static let maxLeaderBadges = 3
+
+    /// The Leader column's width in the Initials and Photo styles: room for the most
+    /// leaders any shown row has (up to three, plus "+N"), and for the "Leader" header.
+    private var compactLeaderColumnWidth: CGFloat {
+        let most = displayedRundownRows.map(\.leaders.count).max() ?? 1
+        let shown = min(max(most, 1), Self.maxLeaderBadges)
+        let size = leaderBadgeSize
+        var width = size + CGFloat(shown - 1) * size * 0.7
+        if most > Self.maxLeaderBadges { width += size * 1.1 }
+        return max(width, baseFontSize * 2.2).rounded(.up)
+    }
+
+    /// The leaders as one line of text in a name style. Rows cached before leaders were
+    /// stored separately only have the joined names.
+    private func leaderDisplayText(for row: PCORundownRow, style: PCORundownLeaderStyle) -> String {
+        if !row.leaders.isEmpty {
+            return PCOLeaderNameFormatter.text(for: row.leaders, style: style)
+        }
+        return row.leaderText
+            .components(separatedBy: ", ")
+            .filter { !$0.isEmpty }
+            .map { PCOLeaderNameFormatter.text(for: PCOItemLeaders.Leader(name: $0), style: style) }
+            .joined(separator: ", ")
+    }
+
+    /// Overlapping leader badges (up to three, then "+N").
+    private func leaderBadges(_ leaders: [PCOItemLeaders.Leader], size: CGFloat, showsPhoto: Bool) -> some View {
+        HStack(spacing: 2) {
+            HStack(spacing: -size * 0.3) {
+                ForEach(Array(leaders.prefix(Self.maxLeaderBadges).enumerated()), id: \.offset) { _, leader in
+                    PCOLeaderAvatar(
+                        leader: leader,
+                        size: size,
+                        tint: resolvedPrimaryColor,
+                        photoSource: effectiveConfig.rundownLeaderPhotoSource,
+                        showsPhoto: showsPhoto
+                    )
+                }
+            }
+            if leaders.count > Self.maxLeaderBadges {
+                Text("+\(leaders.count - Self.maxLeaderBadges)")
+                    .font(captionFont)
+                    .monospacedDigit()
+                    .foregroundStyle(resolvedSecondaryColor)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+    }
+
+    /// One row's leaders in the tile's leader style.
     @ViewBuilder
     private func leaderCell(for row: PCORundownRow) -> some View {
-        let photoSize = max(12, baseFontSize * 0.7)
-        HStack(spacing: 4) {
-            if !row.leaders.isEmpty {
-                HStack(spacing: -photoSize * 0.3) {
-                    ForEach(Array(row.leaders.prefix(3).enumerated()), id: \.offset) { _, leader in
-                        PCOLeaderAvatar(leader: leader, size: photoSize, placeholderColor: resolvedSecondaryColor)
-                    }
-                }
-                .accessibilityHidden(true)
+        let style = rundownLeaderStyle
+        if style.showsBadges {
+            if row.leaders.isEmpty {
+                // Older cached rows have names only; show their initials as text.
+                Text(leaderDisplayText(for: row, style: .initials))
+                    .font(captionFont)
+                    .foregroundStyle(resolvedSecondaryColor)
+                    .lineLimit(1)
+                    .help(row.leaderText)
+            } else {
+                leaderBadges(row.leaders, size: leaderBadgeSize, showsPhoto: style == .photo)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.leaderText)
+                    .help(row.leaderText)
             }
-            Text(row.leaderText)
-                .font(captionFont)
-                .foregroundStyle(resolvedSecondaryColor)
-                .lineLimit(1)
+        } else {
+            let photoSize = max(12, baseFontSize * 0.7)
+            HStack(spacing: 4) {
+                if effectiveConfig.rundownLeaderShowsPhotoWithName, !row.leaders.isEmpty {
+                    leaderBadges(row.leaders, size: photoSize, showsPhoto: true)
+                        .accessibilityHidden(true)
+                }
+                Text(leaderDisplayText(for: row, style: style))
+                    .font(captionFont)
+                    .foregroundStyle(resolvedSecondaryColor)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+            .help(row.leaderText)
         }
-        .help(row.leaderText)
     }
 
     @ViewBuilder
