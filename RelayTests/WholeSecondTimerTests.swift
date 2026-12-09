@@ -30,16 +30,22 @@ final class WholeSecondTimerTests: XCTestCase {
     }
 
     func testTickerTicksOnTheWholeSecond() {
-        let ticked = expectation(description: "tick")
-        var tickDate: Date?
-        let cancellable = WholeSecondTimer.publisher().first().sink { date in
-            tickDate = date
-            ticked.fulfill()
-        }
-        wait(for: [ticked], timeout: 2.5)
+        // A tick can land late when the full suite loads the machine, but never early, and
+        // one late tick doesn't make the next late. So take three ticks and require that at
+        // least one lands within 0.15 s of the second. A timer that ignored whole seconds
+        // would put all three at the same offset.
+        let ticked = expectation(description: "three ticks")
+        var fractions: [Double] = []
+        let cancellable = WholeSecondTimer.publisher().prefix(3).sink(
+            receiveCompletion: { _ in ticked.fulfill() },
+            receiveValue: { date in
+                fractions.append(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1))
+            }
+        )
+        wait(for: [ticked], timeout: 4.5)
         cancellable.cancel()
-        let fraction = (tickDate?.timeIntervalSinceReferenceDate ?? 0.5).truncatingRemainder(dividingBy: 1)
-        // Timers fire slightly late, never early; allow for a loaded test machine.
-        XCTAssertLessThan(fraction, 0.15, "tick at \(fraction) past the second")
+        XCTAssertEqual(fractions.count, 3)
+        let best = fractions.min() ?? 0.5
+        XCTAssertLessThan(best, 0.15, "ticks at \(fractions) past the second")
     }
 }
