@@ -1160,6 +1160,31 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         XCTAssertEqual(settings.removedPairs, [])
     }
 
+    func testUndoPutsARemovedInputBackWhereItWas() {
+        let shureDevice = UUID()
+        var wes = ConsoleBatteryNameMapping(consoleChannel: 3, shureDeviceID: shureDevice, shureChannel: 1, baseName: "Wes")
+        wes.lastSentName = "Wes 80%"
+        let amy = ConsoleBatteryNameMapping(consoleChannel: 5, shureDeviceID: shureDevice, shureChannel: 2,
+                                            baseName: "Amy", linkedByName: true)
+        var settings = ConsoleBatteryNameSettings(mappings: [wes, amy])
+        settings.removeMapping(id: wes.id)
+        settings.restoreMapping(wes, at: 0, forgetRemoval: true)
+        XCTAssertEqual(settings.mappings.map(\.id), [wes.id, amy.id])
+        XCTAssertEqual(settings.removedPairs, [])
+        // The name is sent again, since removing may have put the plain name back.
+        XCTAssertNil(settings.mappings[0].lastSentName)
+        // Undo twice does nothing more.
+        settings.restoreMapping(wes, at: 0, forgetRemoval: true)
+        XCTAssertEqual(settings.mappings.count, 2)
+
+        // A pair the user had already removed before stays remembered.
+        settings.removedPairs = [amy.pairKey]
+        settings.removeMapping(id: amy.id)
+        settings.restoreMapping(amy, at: 5, forgetRemoval: false)
+        XCTAssertEqual(settings.mappings.map(\.id), [wes.id, amy.id])
+        XCTAssertEqual(settings.removedPairs, [amy.pairKey])
+    }
+
     func testOlderSavedSettingsDecodeWithLinkingOn() throws {
         let json = #"{"isEnabled":true,"mappings":[{"consoleChannel":3,"shureDeviceID":"6F9619FF-8B86-D011-B42D-00C04FC964FF","shureChannel":1,"baseName":"Wes"}]}"#
         let settings = try JSONDecoder().decode(ConsoleBatteryNameSettings.self, from: Data(json.utf8))
