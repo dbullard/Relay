@@ -446,6 +446,27 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         XCTAssertEqual(mapping(devices)?.lastSentName, "Wes 80%")
     }
 
+    func testARequestedTickRenamesWithoutWaitingForTheTimer() async throws {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        service.requestTick(after: 0)
+        // Several requests in a row run one tick, not one each.
+        service.requestTick(after: 0.05)
+        service.requestTick(after: 0.05)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(sent, ["3=Wes 80%"])
+    }
+
+    func testOnlyPairChangesCountAsSettingsChanges() {
+        var devices = makeDevices().list
+        let before = ConsoleBatteryNameService.settingsFingerprint(devices)
+        // What Relay saves after a rename doesn't need another tick.
+        devices[0].batteryNames?.mappings[0].lastSentName = "Wes 80%"
+        XCTAssertEqual(ConsoleBatteryNameService.settingsFingerprint(devices), before)
+        devices[0].batteryNames?.mappings[0].shureChannel = 2
+        XCTAssertNotEqual(ConsoleBatteryNameService.settingsFingerprint(devices), before)
+    }
+
     func testTurningTheFeatureOffRestoresTheBaseName() async {
         let devices = makeDevices()
         let service = makeService(devices)

@@ -1021,6 +1021,13 @@ final class ConsoleBatteryNameService: ObservableObject {
     private var wasOpen = false
     private var tickTask: Task<Void, Never>?
     private var isTicking = false
+    /// A tick asked for by a change (a new pair, a pack's new reading), sooner than the timer.
+    private var soonTickTask: Task<Void, Never>?
+    private var tickAgainWhenDone = false
+    private var settingsObserver: AnyCancellable?
+    private var telemetryObservers: [UUID: AnyCancellable] = [:]
+    /// How soon a change is acted on: long enough to gather a burst of edits into one tick.
+    static let changeDelay: TimeInterval = 0.15
     private let consumerID = UUID()
     private var liveShureDeviceIDs: Set<UUID> = []
 
@@ -1092,6 +1099,49 @@ final class ConsoleBatteryNameService: ObservableObject {
                 try? await Task.sleep(for: .seconds(Self.tickInterval))
             }
         }
+        // A pair added, removed or renamed, or the feature turned on, is acted on at once
+        // rather than at the next timer tick. Names Relay itself saves don't count.
+        if managesShureReceivers {
+            settingsObserver = ExternalDevicesStore.shared.$devices
+                .map(Self.settingsFingerprint)
+                .removeDuplicates()
+                .dropFirst()
+                .sink { [weak self] _ in self?.requestTick() }
+        }
+    }
+
+    /// What about each console's battery names should be acted on straight away.
+    static func settingsFingerprint(_ devices: [ExternalDeviceConfig]) -> String {
+        devices.filter(\.supportsBatteryNames).map { device in
+            let settings = device.batteryNames
+            let pairs = (settings?.effectiveMappings ?? []).map {
+                "\($0.id)/\($0.consoleChannel)/\($0.shureDeviceID)/\($0.shureChannel)/\($0.baseName)"
+            }
+            return "\(device.id)|\(device.isEnabled)|\(settings?.isEnabled ?? false)|\(settings?.nameLengthOverride ?? 0)|\(pairs.joined(separator: ","))"
+        }.joined(separator: ";")
+    }
+
+    /// Battery state of every channel on a receiver, to see when a pack's reading changes.
+    static func batteryFingerprint(_ snapshot: ShureTelemetryDeviceSnapshot) -> String {
+        (1...8).map { channel in
+            guard let c = snapshot.channelSnapshot(for: channel) else { return "-" }
+            return "\(c.transmitterPresent.map(String.init) ?? "?"):\(c.batteryPercent.map(String.init) ?? "?"):\(c.batteryIsApproximate)"
+        }.joined(separator: ",")
+    }
+
+    /// Runs a tick shortly, instead of waiting up to `tickInterval`. Renames still follow
+    /// each input's step and minimum interval, so extra ticks never mean extra renames.
+    func requestTick(after delay: TimeInterval = changeDelay) {
+        soonTickTask?.cancel()
+        soonTickTask = Task { @MainActor [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled, let self else { return }
+            if self.isTicking {
+                self.tickAgainWhenDone = true
+            } else {
+                await self.tick()
+            }
+        }
     }
 
     // MARK: Tick
@@ -1099,7 +1149,13 @@ final class ConsoleBatteryNameService: ObservableObject {
     func tick(now: Date = Date()) async {
         guard !isTicking else { return }
         isTicking = true
-        defer { isTicking = false }
+        defer {
+            isTicking = false
+            if tickAgainWhenDone {
+                tickAgainWhenDone = false
+                requestTick()
+            }
+        }
 
         trackSharedChanges(now: now)
         autoLinkIfDue(now: now)
@@ -1579,8 +1635,15 @@ final class ConsoleBatteryNameService: ObservableObject {
             let service = ShureWirelessService.shared(for: id)
             service.setLiveModeEnabled(true)
             service.setOverviewConsumerVisible(consumerID, visible: true)
+            // A pack's first reading, or a new level, is renamed at once, not at the next tick.
+            telemetryObservers[id] = service.$telemetrySnapshot
+                .map(Self.batteryFingerprint)
+                .removeDuplicates()
+                .dropFirst()
+                .sink { [weak self] _ in self?.requestTick() }
         }
         for id in liveShureDeviceIDs.subtracting(needed) {
+            telemetryObservers[id] = nil
             let service = ShureWirelessService.shared(for: id)
             service.setOverviewConsumerVisible(consumerID, visible: false)
             if !service.hasConsumers { service.setLiveModeEnabled(false) }
