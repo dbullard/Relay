@@ -448,6 +448,7 @@
 				Modules/PCOGearEditorSheet.swift,
 				Modules/PCOGearResolver.swift,
 				Modules/PCORundownNoteEditor.swift,
+				Modules/PCORundownFit.swift,
 				Modules/PCOScaledRundownContent.swift,
 				Modules/PCOTeamAssignmentsModule.swift,
 				Modules/PCOTileView.swift,

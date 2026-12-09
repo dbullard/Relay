@@ -56,7 +56,7 @@ enum PCOTeamAssignmentSortMode: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-private enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
+enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
     case time
     case item
     case leader
@@ -1910,6 +1910,8 @@ struct PCOTileView: View {
     @State private var hoveredNoteItemID: String?
     /// Current shrink-to-fit scale of the rundown table (1 = full size).
     @State private var rundownScale: CGFloat = 1
+    /// The rundown's width in the tile before shrink-to-fit; picks how it fits narrow tiles.
+    @State private var rundownFitWidth: CGFloat = 0
     @State private var isLoadingTeams = false
     @State private var teamError: String?
     @State private var activeTeamTabName: String?
@@ -2203,12 +2205,105 @@ struct PCOTileView: View {
         .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
     }
 
+    /// Service-time columns are drawn (on, and not moved under the title by the fit).
     private var showRundownServiceTimeColumn: Bool {
-        effectiveConfig.showRundownServiceTimeColumn
+        effectiveConfig.showRundownServiceTimeColumn && !rundownFit.stacksStartTime
     }
 
+    /// The tile's own style, or dots after the first service when the fit needs the room.
     private var rundownServiceTimeCellStyle: PCORundownServiceTimeCellStyle {
-        effectiveConfig.rundownServiceTimeCellStyle
+        rundownFit.showsExtraTimesAsDots ? .timeFirstThenDots : effectiveConfig.rundownServiceTimeCellStyle
+    }
+
+    /// The service-time labels drawn as columns at the current fit.
+    private var displayedServiceTimeLabels: [String] {
+        rundownFit.dropsExtraTimes ? Array(serviceTimeLabelsForColumns.prefix(1)) : serviceTimeLabelsForColumns
+    }
+
+    /// A dot column the fit made is narrower than a time column.
+    private func displayedServiceTimeColumnWidth(at index: Int) -> CGFloat {
+        index > 0 && rundownFit.showsExtraTimesAsDots ? rundownDotColumnWidth : displayedTimeColumnWidth
+    }
+
+    /// Room for a short label like "10:30" over a dot.
+    private var rundownDotColumnWidth: CGFloat {
+        (baseFontSize * 0.6 * 3.2).rounded(.up)
+    }
+
+    // MARK: - Narrow tiles
+
+    /// The rundown's real width in the tile (before shrink-to-fit), which picks the fit.
+    private var rundownFitColumns: PCORundownFit.Columns {
+        let config = effectiveConfig
+        var trailing: [PCORundownColumnWidthKey] = []
+        if config.showRundownLeaderColumn { trailing.append(.leader) }
+        if config.showRundownKeyColumn { trailing.append(.key) }
+        if config.showRundownTypeColumn { trailing.append(.type) }
+        if config.showRundownLengthColumn { trailing.append(.length) }
+        if config.showRundownArrangementColumn { trailing.append(.arrangement) }
+        if config.showRundownBPMColumn { trailing.append(.bpm) }
+        if config.showRundownCCLIColumn { trailing.append(.ccli) }
+        if config.showRundownSequenceColumn { trailing.append(.sequence) }
+        if config.showRundownNotesColumn { trailing.append(.notes) }
+        if config.showRundownMyNotesColumn { trailing.append(.myNotes) }
+        let compactLeader = compactLeaderColumnWidth
+        var minimums = Dictionary(uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, $0.minWidth) })
+        if config.rundownLeaderStyle.showsBadges { minimums[.leader] = compactLeader }
+        return PCORundownFit.Columns(
+            serviceTimeCount: config.showRundownServiceTimeColumn ? serviceTimeLabelsForColumns.count : 0,
+            trailing: trailing,
+            minWidths: minimums,
+            compactLeaderWidth: compactLeader,
+            dotColumnWidth: rundownDotColumnWidth,
+            indentWidth: orderColumnWidth,
+            gapWidth: rundownColumnGapWidth
+        )
+    }
+
+    /// Which columns stay columns at this tile's width (see `PCORundownFit`).
+    private var rundownFit: PCORundownFit {
+        PCORundownFit.fitting(rundownFitColumns, in: rundownFitWidth)
+    }
+
+    /// The line under an item's title once columns move there; nothing when none have.
+    @ViewBuilder
+    private func stackedDetailLine(for row: PCORundownRow) -> some View {
+        let fit = rundownFit
+        let details = row.stackedDetails(
+            fit: fit,
+            config: effectiveConfig,
+            serviceTimeLabels: serviceTimeLabelsForColumns,
+            notesText: row.filteredNotesText(visibleCategories: visibleRundownNoteCategories),
+            capitalize: { applyCapitalization($0) }
+        ).joined(separator: " · ")
+        let note: String? = {
+            guard fit.stacksMyNotes, effectiveConfig.showRundownMyNotesColumn,
+                  let planID = currentNotesPlanID,
+                  let note = tab.pcoItemNotes.note(planID: planID, itemID: row.id) else { return nil }
+            return PCOItemNotesStore.singleLine(note)
+        }()
+        if !details.isEmpty || note != nil {
+            HStack(spacing: 6) {
+                if !details.isEmpty {
+                    Text(details)
+                        .font(captionFont.monospacedDigit())
+                        .foregroundStyle(resolvedSecondaryColor)
+                        .lineLimit(1)
+                }
+                if let note {
+                    HStack(spacing: 3) {
+                        Image(systemName: "pencil")
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
+                        Text(note)
+                            .lineLimit(1)
+                    }
+                    .font(captionFont)
+                    .foregroundStyle(resolvedPrimaryColor)
+                    .layoutPriority(1)
+                }
+            }
+        }
     }
 
     /// Dot columns centre their header so it sits over the dots.
@@ -2238,7 +2333,7 @@ struct PCOTileView: View {
             }
         }
         .foregroundStyle(resolvedSecondaryColor)
-        .frame(width: displayedTimeColumnWidth, alignment: serviceTimeColumnAlignment(columnIndex: columnIndex))
+        .frame(width: displayedServiceTimeColumnWidth(at: columnIndex), alignment: serviceTimeColumnAlignment(columnIndex: columnIndex))
     }
 
     private var showRundownLeaderColumn: Bool {
@@ -2246,39 +2341,39 @@ struct PCOTileView: View {
     }
 
     private var showRundownKeyColumn: Bool {
-        effectiveConfig.showRundownKeyColumn
+        effectiveConfig.showRundownKeyColumn && rundownFit.keepsColumn(.key)
     }
 
     private var showRundownTypeColumn: Bool {
-        effectiveConfig.showRundownTypeColumn
+        effectiveConfig.showRundownTypeColumn && rundownFit.keepsColumn(.type)
     }
 
     private var showRundownLengthColumn: Bool {
-        effectiveConfig.showRundownLengthColumn
+        effectiveConfig.showRundownLengthColumn && rundownFit.keepsColumn(.length)
     }
 
     private var showRundownArrangementColumn: Bool {
-        effectiveConfig.showRundownArrangementColumn
+        effectiveConfig.showRundownArrangementColumn && rundownFit.keepsColumn(.arrangement)
     }
 
     private var showRundownBPMColumn: Bool {
-        effectiveConfig.showRundownBPMColumn
+        effectiveConfig.showRundownBPMColumn && rundownFit.keepsColumn(.bpm)
     }
 
     private var showRundownCCLIColumn: Bool {
-        effectiveConfig.showRundownCCLIColumn
+        effectiveConfig.showRundownCCLIColumn && rundownFit.keepsColumn(.ccli)
     }
 
     private var showRundownSequenceColumn: Bool {
-        effectiveConfig.showRundownSequenceColumn
+        effectiveConfig.showRundownSequenceColumn && rundownFit.keepsColumn(.sequence)
     }
 
     private var showRundownNotesColumn: Bool {
-        effectiveConfig.showRundownNotesColumn
+        effectiveConfig.showRundownNotesColumn && rundownFit.keepsColumn(.notes)
     }
 
     private var showRundownMyNotesColumn: Bool {
-        effectiveConfig.showRundownMyNotesColumn
+        effectiveConfig.showRundownMyNotesColumn && rundownFit.keepsColumn(.myNotes)
     }
 
     private var showRundownItemTypeIcons: Bool {
@@ -2357,12 +2452,18 @@ struct PCOTileView: View {
             return Dictionary(uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { ($0, width(for: $0)) })
         }
 
-        let timeColumnCount = showRundownServiceTimeColumn ? serviceTimeLabelsForColumns.count : 0
+        let fit = rundownFit
+        let drawnTimeColumns = showRundownServiceTimeColumn ? displayedServiceTimeLabels.count : 0
+        // Dot columns the fit made have a fixed width; the rest share what's left.
+        let dotColumnCount = fit.showsExtraTimesAsDots ? max(0, drawnTimeColumns - 1) : 0
+        let timeColumnCount = drawnTimeColumns - dotColumnCount
         let trailingColumns = visibleRundownTrailingColumns
-        let gapCount = 1 + timeColumnCount + (hasVisibleRundownTrailingColumns ? 1 : 0) + trailingColumns.count
+        let indentWidth = fit.dropsIndent ? 0 : orderColumnWidth + rundownColumnGapWidth
+        let gapCount = drawnTimeColumns + (hasVisibleRundownTrailingColumns ? 1 : 0) + trailingColumns.count
         let availableForColumns = max(
             0,
-            rundownViewportWidth - orderColumnWidth - CGFloat(gapCount) * rundownColumnGapWidth
+            rundownViewportWidth - indentWidth - CGFloat(gapCount) * rundownColumnGapWidth
+                - CGFloat(dotColumnCount) * rundownDotColumnWidth
         )
 
         let preferred: [PCORundownColumnWidthKey: CGFloat] = Dictionary(
@@ -2670,7 +2771,7 @@ struct PCOTileView: View {
 
     /// Notes are edited only in Live mode, on a live (not LAN snapshot) tile with a plan.
     private var canEditRundownNotes: Bool {
-        isLiveMode && showsRundownList && showRundownMyNotesColumn && !isLANSnapshotRendering && currentNotesPlanID != nil
+        isLiveMode && showsRundownList && effectiveConfig.showRundownMyNotesColumn && !isLANSnapshotRendering && currentNotesPlanID != nil
     }
 
     private var currentNotesPlanID: String? {
@@ -2678,8 +2779,12 @@ struct PCOTileView: View {
         return planID.isEmpty ? nil : planID
     }
 
+    /// The tile's leader style, or a photo or initials when the fit needs the room
+    /// (a photo when the tile already shows leader photos).
     private var rundownLeaderStyle: PCORundownLeaderStyle {
-        effectiveConfig.rundownLeaderStyle
+        let config = effectiveConfig
+        guard rundownFit.compactsLeader, !config.rundownLeaderStyle.showsBadges else { return config.rundownLeaderStyle }
+        return config.rundownLeaderShowsPhotoWithName ? .photo : .initials
     }
 
     /// Initials or Photo: the Leader column draws round badges and sizes itself to them.
@@ -3447,16 +3552,19 @@ struct PCOTileView: View {
                         // Column header row
                         HStack(spacing: 0) {
                             // Placeholder to keep alignment with removed order column
-                            Color.clear
-                                .frame(width: orderColumnWidth)
-                            rundownColumnGap()
+                            if !rundownFit.dropsIndent {
+                                Color.clear
+                                    .frame(width: orderColumnWidth)
+                                rundownColumnGap()
+                            }
 
                             // Time column headers (one per selected service time)
-                            if showRundownServiceTimeColumn, !serviceTimeLabelsForColumns.isEmpty {
-                                ForEach(Array(serviceTimeLabelsForColumns.enumerated()), id: \.offset) { index, label in
+                            if showRundownServiceTimeColumn, !displayedServiceTimeLabels.isEmpty {
+                                ForEach(Array(displayedServiceTimeLabels.enumerated()), id: \.offset) { index, label in
                                     resizableRundownHeaderCell(
-                                        label,
-                                        width: displayedTimeColumnWidth,
+                                        index > 0 && rundownFit.showsExtraTimesAsDots
+                                            ? PCORundownFit.compactServiceTimeLabel(label) : label,
+                                        width: displayedServiceTimeColumnWidth(at: index),
                                         alignment: serviceTimeColumnAlignment(columnIndex: index),
                                         column: .time
                                     )
@@ -3539,32 +3647,38 @@ struct PCOTileView: View {
                             } else {
                                 HStack(spacing: 0) {
                                     // Removed order column
-                                    Color.clear
-                                        .frame(width: orderColumnWidth)
-                                    rundownColumnGap()
+                                    if !rundownFit.dropsIndent {
+                                        Color.clear
+                                            .frame(width: orderColumnWidth)
+                                        rundownColumnGap()
+                                    }
 
                                     // Time columns (one per selected service time)
-                                    if showRundownServiceTimeColumn, !serviceTimeLabelsForColumns.isEmpty {
-                                        ForEach(Array(serviceTimeLabelsForColumns.enumerated()), id: \.offset) { index, label in
+                                    if showRundownServiceTimeColumn, !displayedServiceTimeLabels.isEmpty {
+                                        ForEach(Array(displayedServiceTimeLabels.enumerated()), id: \.offset) { index, label in
                                             rundownServiceTimeCell(for: row, columnIndex: index, label: label)
                                             rundownColumnGap()
                                         }
                                     }
 
-                                    // Title (fills remaining space)
-                                    HStack(spacing: 4) {
-                                        if showRundownItemTypeIcons,
-                                           let symbol = Self.rundownItemSymbol(itemType: row.type, isHeader: row.isHeader) {
-                                            Image(systemName: symbol)
-                                                .imageScale(.small)
-                                                .foregroundStyle(resolvedSecondaryColor)
-                                                .accessibilityHidden(true)
+                                    // Title (fills remaining space), with columns the fit
+                                    // moved on a line under it.
+                                    VStack(alignment: resolvedHorizontalAlignment.horizontal, spacing: 1) {
+                                        HStack(spacing: 4) {
+                                            if showRundownItemTypeIcons,
+                                               let symbol = Self.rundownItemSymbol(itemType: row.type, isHeader: row.isHeader) {
+                                                Image(systemName: symbol)
+                                                    .imageScale(.small)
+                                                    .foregroundStyle(resolvedSecondaryColor)
+                                                    .accessibilityHidden(true)
+                                            }
+                                            Text(applyCapitalization(row.title))
+                                                .foregroundStyle(resolvedPrimaryColor)
+                                                .lineLimit(1)
                                         }
-                                        Text(applyCapitalization(row.title))
-                                            .foregroundStyle(resolvedPrimaryColor)
-                                            .lineLimit(1)
+                                        .font(contentFont)
+                                        stackedDetailLine(for: row)
                                     }
-                                    .font(contentFont)
                                     .frame(width: displayedItemColumnWidth, alignment: resolvedHorizontalAlignment)
                                     if hasVisibleRundownTrailingColumns {
                                         rundownColumnGap()
@@ -3689,6 +3803,11 @@ struct PCOTileView: View {
                         }
                     )
                     .onPreferenceChange(RundownViewportWidthPreferenceKey.self) { rundownViewportWidth = $0 }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
+                        // Whole points: sub-point jitter mustn't flip the fit.
+                        let rounded = newWidth.rounded()
+                        if rounded != rundownFitWidth { rundownFitWidth = rounded }
                     }
                 }
             }
