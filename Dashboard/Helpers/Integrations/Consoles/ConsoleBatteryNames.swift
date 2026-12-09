@@ -545,6 +545,22 @@ enum ConsoleBatteryAutoMapper {
         let deviceID: UUID
         let channel: Int
         let name: String
+        /// A pack is on and talking to this channel right now, as far as Relay can tell.
+        var transmitterOn = false
+
+        var key: String { "\(deviceID)-\(channel)" }
+    }
+
+    /// What Match by Name found: the new pairs, and the names it couldn't pair on its own.
+    struct MatchReport: Equatable {
+        var mappings: [ConsoleBatteryNameMapping] = []
+        /// Mic names two or more packs share, where Relay picked one (the pack that was on,
+        /// else the first) for the user to check.
+        var guessedMicNames: [String] = []
+        /// Mic names two or more packs share, left unpaired.
+        var sharedMicNames: [String] = []
+        /// Console names two or more inputs share, so the mic could go to either.
+        var sharedInputNames: [String] = []
     }
 
     /// Lowercased letters and digits only, so "Wes HH" and "wes-hh" match.
@@ -552,7 +568,9 @@ enum ConsoleBatteryAutoMapper {
         String(ConsoleBatteryNameFormat.strip(name).lowercased().filter { $0.isLetter || $0.isNumber })
     }
 
-    /// Names that say nothing about who uses the channel ("CH 1", "Input 03", "AD4Q-2").
+    /// Names that say nothing about who uses the channel: a console's or a receiver's own
+    /// default ("CH 1", "Input 03", "AD4Q-2"). Labels someone chose, like "WL 3" or "Mic 2",
+    /// aren't generic: they pair when both sides use the same one.
     static func isGeneric(_ name: String) -> Bool {
         let n = normalized(name)
         if n.isEmpty { return true }
@@ -562,8 +580,15 @@ enum ConsoleBatteryAutoMapper {
         let letters = n.prefix { $0.isLetter }
         let rest = n.dropFirst(letters.count)
         guard !rest.isEmpty, rest.allSatisfy(\.isNumber) else { return false }
-        let genericWords: Set<String> = ["", "ch", "chan", "channel", "in", "input", "inp", "mic", "wl", "wireless", "rx", "tx"]
-        return genericWords.contains(String(letters))
+        let consoleDefaults: Set<String> = ["", "ch", "chan", "channel", "in", "input", "inp"]
+        return consoleDefaults.contains(String(letters))
+    }
+
+    /// The numbers in a name, in order: "WL 12" has [12], "Wes" none.
+    private static func numbers(in name: String) -> [Int] {
+        ConsoleBatteryNameFormat.strip(name)
+            .split(whereSeparator: { !$0.isNumber })
+            .compactMap { Int($0) }
     }
 
     /// One name is the start of the other, and the shorter has at least 4 letters or digits.
@@ -571,11 +596,15 @@ enum ConsoleBatteryAutoMapper {
         min(a.count, b.count) >= 4 && (a.hasPrefix(b) || b.hasPrefix(a))
     }
 
-    /// Whether two names could be the same person or source, by the rules `suggest` links by.
+    /// Whether two names could be the same person or source, by the rules `match` links by.
+    /// Beyond an exact match, both must carry the same numbers, so "WL 1" never matches
+    /// "WL 10" and "ACO 1" never matches "ACO 2".
     static func namesMatch(_ a: String, _ b: String) -> Bool {
         let x = normalized(a), y = normalized(b)
         guard !x.isEmpty, !y.isEmpty else { return false }
-        if x == y || isCutOff(x, y) { return true }
+        if x == y { return true }
+        guard numbers(in: a) == numbers(in: b) else { return false }
+        if isCutOff(x, y) { return true }
         let word = firstWord(a)
         return word.count >= 2 && word == firstWord(b)
     }
@@ -586,46 +615,98 @@ enum ConsoleBatteryAutoMapper {
     }
 
     /// New mappings for Shure channels whose name matches exactly one console input's name.
-    /// Exact matches (ignoring case, spaces and punctuation) come first, then a matching
-    /// first word ("Wes HH" and "Wes Vox"). Inputs and Shure channels already mapped are left
-    /// alone, and a match two Shure channels both claim is skipped.
     static func suggest(consoleNames: [Int: String], shureChannels: [ShureChannel],
                         existing: [ConsoleBatteryNameMapping]) -> [ConsoleBatteryNameMapping] {
+        match(consoleNames: consoleNames, shureChannels: shureChannels, existing: existing).mappings
+    }
+
+    /// Pairs Shure channels with console inputs by name. Exact matches (ignoring case, spaces
+    /// and punctuation) come first, then a name cut off by the receiver ("Pastor M"), then a
+    /// matching first word ("Wes HH" and "Wes Vox"); the last two need the same numbers.
+    /// Inputs and Shure channels already mapped are left alone.
+    ///
+    /// When several packs share the matching name, the one whose pack is on wins. If none or
+    /// several are on, `guessSharedMics` picks the one on the receiver that matched the most
+    /// mics (for Match by Name, where the user sees and checks it); otherwise the input is left
+    /// for the user. An input whose name
+    /// two inputs share is never guessed.
+    static func match(consoleNames: [Int: String], shureChannels: [ShureChannel],
+                      existing: [ConsoleBatteryNameMapping], guessSharedMics: Bool = false) -> MatchReport {
         let takenInputs = Set(existing.map(\.consoleChannel))
         let takenShure = Set(existing.map { "\($0.shureDeviceID)-\($0.shureChannel)" })
         let inputs = consoleNames
             .filter { !takenInputs.contains($0.key) && !isGeneric($0.value) }
-        let candidates = shureChannels.filter {
-            !takenShure.contains("\($0.deviceID)-\($0.channel)") && !isGeneric($0.name)
-        }
+        let candidates = shureChannels.filter { !takenShure.contains($0.key) && !isGeneric($0.name) }
+        var report = MatchReport()
+        var sharedInputs: Set<String> = []
 
-        func match(_ shure: ShureChannel) -> Int? {
+        func input(for shure: ShureChannel) -> Int? {
             let key = normalized(shure.name)
             let exact = inputs.filter { normalized($0.value) == key }.map(\.key)
             if exact.count == 1 { return exact[0] }
-            if exact.count > 1 { return nil }
+            if exact.count > 1 {
+                sharedInputs.insert(ConsoleBatteryNameFormat.strip(consoleNames[exact.min()!] ?? shure.name))
+                return nil
+            }
+            let sameNumbers = inputs.filter { numbers(in: $0.value) == numbers(in: shure.name) }
             // Receivers keep 8 characters and consoles 8 to 16: "Pastor M" is "Pastor Michael".
-            let cut = inputs.filter { isCutOff(normalized($0.value), key) }.map(\.key)
+            let cut = sameNumbers.filter { isCutOff(normalized($0.value), key) }.map(\.key)
             if cut.count == 1 { return cut[0] }
             if cut.count > 1 { return nil }
             let word = firstWord(shure.name)
             guard word.count >= 2 else { return nil }
-            let partial = inputs.filter { firstWord($0.value) == word }.map(\.key)
+            let partial = sameNumbers.filter { firstWord($0.value) == word }.map(\.key)
             return partial.count == 1 ? partial[0] : nil
         }
 
         var claims: [Int: [ShureChannel]] = [:]
         for shure in candidates {
-            if let input = match(shure) { claims[input, default: []].append(shure) }
+            if let target = input(for: shure) { claims[target, default: []].append(shure) }
         }
-        return claims.keys.sorted().compactMap { input in
-            guard let claimants = claims[input], claimants.count == 1, let shure = claimants.first else { return nil }
-            return ConsoleBatteryNameMapping(
-                consoleChannel: input, shureDeviceID: shure.deviceID, shureChannel: shure.channel,
+        // How many mics each receiver matched: with packs off, a shared name goes to the receiver
+        // whose other channels line up with the console too (a quad of "WL 1"-"WL 4" over four
+        // single receivers that happen to carry the same names).
+        let matchedPerReceiver = Dictionary(claims.values.joined().map { ($0.deviceID, 1) }, uniquingKeysWith: +)
+        for input in claims.keys.sorted() {
+            guard let claimants = claims[input], !claimants.isEmpty else { continue }
+            let chosen: ShureChannel
+            if claimants.count == 1 {
+                chosen = claimants[0]
+            } else {
+                let name = ConsoleBatteryNameFormat.strip(claimants[0].name)
+                let on = claimants.filter(\.transmitterOn)
+                if on.count == 1 {
+                    chosen = on[0]
+                } else if guessSharedMics {
+                    let pool = on.isEmpty ? claimants : on
+                    let best = pool.map { matchedPerReceiver[$0.deviceID] ?? 0 }.max() ?? 0
+                    chosen = pool.first { (matchedPerReceiver[$0.deviceID] ?? 0) == best } ?? claimants[0]
+                    report.guessedMicNames.append(name)
+                } else {
+                    report.sharedMicNames.append(name)
+                    continue
+                }
+            }
+            report.mappings.append(ConsoleBatteryNameMapping(
+                consoleChannel: input, shureDeviceID: chosen.deviceID, shureChannel: chosen.channel,
                 baseName: ConsoleBatteryNameFormat.strip(consoleNames[input] ?? ""),
                 linkedByName: true
-            )
+            ))
         }
+        report.sharedInputNames = sharedInputs.sorted()
+        return report
+    }
+
+    /// The best free input for a mic added by hand: one whose name matches, else the first
+    /// input with no pair yet.
+    static func bestInput(for shure: ShureChannel, consoleNames: [Int: String],
+                          existing: [ConsoleBatteryNameMapping]) -> Int {
+        let used = Set(existing.map(\.consoleChannel))
+        if let named = match(consoleNames: consoleNames, shureChannels: [shure], existing: existing).mappings.first {
+            return named.consoleChannel
+        }
+        let free = consoleNames.keys.sorted().filter { !used.contains($0) }
+        return free.first(where: { !isGeneric(consoleNames[$0] ?? "") }) ?? free.first ?? ((used.max() ?? 0) + 1)
     }
 
     /// The console's names as Relay last read them (DiGiCo show data, or the X32 and Allen &
@@ -639,6 +720,13 @@ enum ConsoleBatteryAutoMapper {
         return ConsoleDeviceDataAdapter.syncedChannelNamesByChannel(deviceId: device.id)
     }
 
+    /// Whether a pack is on for a receiver channel, from a receiver Relay is already watching.
+    /// Never connects to one.
+    static func transmitterOn(deviceID: UUID, channel: Int) -> Bool {
+        guard let service = ShureWirelessService.existing(for: deviceID), service.isConnected else { return false }
+        return service.telemetrySnapshot.channelSnapshot(for: channel)?.transmitterPresent == true
+    }
+
     /// Every Shure mic receiver channel, with the name the receiver last reported. In-ear
     /// transmitters are left out: they report no pack battery.
     static func shureChannels(devices: [ExternalDeviceConfig], store: ExternalDevicesStore) -> [ShureChannel] {
@@ -646,7 +734,8 @@ enum ConsoleBatteryAutoMapper {
             (1...max(1, device.effectiveShureChannelCount)).map { channel in
                 let name = store.cachedShureChannelName(deviceID: device.id, channelIndex: channel)
                     ?? device.shureChannelNames[channel] ?? ""
-                return ShureChannel(deviceID: device.id, channel: channel, name: name)
+                return ShureChannel(deviceID: device.id, channel: channel, name: name,
+                                    transmitterOn: transmitterOn(deviceID: device.id, channel: channel))
             }
         }
     }
@@ -659,7 +748,8 @@ enum ConsoleBatteryAutoMapper {
             (1...max(1, device.effectiveShureChannelCount)).map { channel in
                 let name = store.cachedShureChannelName(deviceID: device.id, channelIndex: channel)
                     ?? ShureWirelessService.cachedChannelName(deviceID: device.id, channelIndex: channel) ?? ""
-                return ShureChannel(deviceID: device.id, channel: channel, name: name)
+                return ShureChannel(deviceID: device.id, channel: channel, name: name,
+                                    transmitterOn: transmitterOn(deviceID: device.id, channel: channel))
             }
         }
     }
@@ -1390,7 +1480,8 @@ final class ConsoleBatteryNameService: ObservableObject {
             .filter { micIDs.contains($0.deviceID) }
             .map { channel in
                 guard let sent = sentShureNames[channel.deviceID]?[channel.channel] else { return channel }
-                return ConsoleBatteryAutoMapper.ShureChannel(deviceID: channel.deviceID, channel: channel.channel, name: sent)
+                return ConsoleBatteryAutoMapper.ShureChannel(deviceID: channel.deviceID, channel: channel.channel, name: sent,
+                                                             transmitterOn: channel.transmitterOn)
             }
         let shureNames = Dictionary(shure.map { ("\($0.deviceID)#\($0.channel)", $0.name) }, uniquingKeysWith: { first, _ in first })
         var waitingInputs = false
