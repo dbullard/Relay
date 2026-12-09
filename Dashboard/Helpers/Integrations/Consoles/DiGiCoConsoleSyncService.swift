@@ -147,7 +147,8 @@ final class DiGiCoConsoleSyncService: ObservableObject {
             log.info("\(job.type.displayName): \(names.count) found")
 
             if job.type == .inputChannel {
-                discoveredInputs = names
+                // Relay's own battery suffix isn't part of the console's name.
+                discoveredInputs = ConsoleBatteryNameService.shared.cleanReadNames(deviceID: deviceId, names: names)
             } else {
                 for (index, channelName) in names where !channelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     let bank = banks.first {

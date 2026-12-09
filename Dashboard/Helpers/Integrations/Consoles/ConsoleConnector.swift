@@ -438,7 +438,9 @@ final class ConsoleConnectorRegistry: ObservableObject {
             return [:]
         }
 
-        return await c.syncChannelNames(channelCount: channelCount, timeout: timeout)
+        let names = await c.syncChannelNames(channelCount: channelCount, timeout: timeout)
+        // Relay's own battery suffix isn't part of the console's name.
+        return ConsoleBatteryNameService.shared.cleanReadNames(deviceID: externalDeviceId, names: names)
     }
 
     /// Allen & Heath dLive / Avantis / SQ: Sync channel names from the console via MIDI-over-TCP.
@@ -471,7 +473,9 @@ final class ConsoleConnectorRegistry: ObservableObject {
             return [:]
         }
 
-        return await connector.syncChannelNames(channelCount: channelCount, timeout: timeout)
+        let names = await connector.syncChannelNames(channelCount: channelCount, timeout: timeout)
+        // Relay's own battery suffix isn't part of the console's name.
+        return ConsoleBatteryNameService.shared.cleanReadNames(deviceID: externalDeviceId, names: names)
     }
 }
 
@@ -2606,6 +2610,13 @@ final class WingConsoleConnector: ConsoleConnector, @unchecked Sendable {
                     continue
                 }
                 service.recallScene(number: sceneNumber)
+
+            case .setChannelName(_, let channel, let name):
+                guard WingConsoleService.channelRange.contains(channel) else {
+                    result.fail("Channel \(channel) is out of range on WING (1-40)")
+                    continue
+                }
+                service.setChannelName(channel: channel, name: name)
 
             case .setChannelParameter(_, let channel, let parameter, let value):
                 guard WingConsoleService.channelRange.contains(channel) else {

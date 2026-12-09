@@ -1,0 +1,800 @@
+//
+//  ConsoleBatteryNames.swift
+//  Relay
+//
+//  Shows each Shure pack's battery level in the name of the console input it feeds:
+//  DiGiCo input "Wes" shows as "Wes 80%". Off by default, set per console device.
+//
+//  Relay keeps the name the console had (the base name) and always sends base + suffix, so
+//  suffixes never stack. Names Relay reads back from the console have its own suffix taken
+//  off (`cleanReadNames`), and a base name changed on the console becomes the new base.
+//  Turning the feature off, removing a mapping, leaving Live mode or quitting Relay puts the
+//  base names back.
+//
+
+import Foundation
+import Combine
+
+// MARK: - Settings (saved with the console device)
+
+/// One console input fed by one Shure receiver channel.
+struct ConsoleBatteryNameMapping: Codable, Equatable, Hashable, Identifiable {
+    var id = UUID()
+    var consoleChannel: Int
+    var shureDeviceID: UUID
+    var shureChannel: Int
+    /// The console's own name for the input, without Relay's suffix.
+    var baseName: String
+    /// The last name Relay sent to the input; nil while it shows the base name. Saved so a
+    /// restart (or a crash) can still put the base name back.
+    var lastSentName: String?
+
+    init(id: UUID = UUID(), consoleChannel: Int, shureDeviceID: UUID, shureChannel: Int,
+         baseName: String, lastSentName: String? = nil) {
+        self.id = id
+        self.consoleChannel = consoleChannel
+        self.shureDeviceID = shureDeviceID
+        self.shureChannel = shureChannel
+        self.baseName = baseName
+        self.lastSentName = lastSentName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, consoleChannel, shureDeviceID, shureChannel, baseName, lastSentName
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        consoleChannel = try c.decode(Int.self, forKey: .consoleChannel)
+        shureDeviceID = try c.decode(UUID.self, forKey: .shureDeviceID)
+        shureChannel = try c.decode(Int.self, forKey: .shureChannel)
+        baseName = try c.decodeIfPresent(String.self, forKey: .baseName) ?? ""
+        lastSentName = try c.decodeIfPresent(String.self, forKey: .lastSentName)
+    }
+}
+
+/// The per-console "battery in channel names" setting.
+struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
+    static let defaultStepPercent = 10
+    static let defaultMinimumInterval: TimeInterval = 20
+    static let stepChoices = [5, 10, 20, 25]
+    static let intervalChoices: [TimeInterval] = [10, 20, 30, 60, 120]
+
+    var isEnabled = false
+    /// A new percentage is sent only once it differs from the shown one by this much.
+    var stepPercent = ConsoleBatteryNameSettings.defaultStepPercent
+    /// The shortest time between two renames of one input.
+    var minimumInterval = ConsoleBatteryNameSettings.defaultMinimumInterval
+    /// Overrides the console's default name length (`AudioConsoleModel.batteryNameLimit`).
+    var nameLengthOverride: Int?
+    var mappings: [ConsoleBatteryNameMapping] = []
+
+    init(isEnabled: Bool = false,
+         stepPercent: Int = ConsoleBatteryNameSettings.defaultStepPercent,
+         minimumInterval: TimeInterval = ConsoleBatteryNameSettings.defaultMinimumInterval,
+         nameLengthOverride: Int? = nil,
+         mappings: [ConsoleBatteryNameMapping] = []) {
+        self.isEnabled = isEnabled
+        self.stepPercent = stepPercent
+        self.minimumInterval = minimumInterval
+        self.nameLengthOverride = nameLengthOverride
+        self.mappings = mappings
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled, stepPercent, minimumInterval, nameLengthOverride, mappings
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+        stepPercent = try c.decodeIfPresent(Int.self, forKey: .stepPercent) ?? Self.defaultStepPercent
+        minimumInterval = try c.decodeIfPresent(TimeInterval.self, forKey: .minimumInterval) ?? Self.defaultMinimumInterval
+        nameLengthOverride = try c.decodeIfPresent(Int.self, forKey: .nameLengthOverride)
+        mappings = try c.decodeIfPresent([ConsoleBatteryNameMapping].self, forKey: .mappings) ?? []
+    }
+
+    /// One mapping per console input: the first wins if the list has two for the same input.
+    var effectiveMappings: [ConsoleBatteryNameMapping] {
+        var seen = Set<Int>()
+        return mappings.filter { seen.insert($0.consoleChannel).inserted }
+    }
+}
+
+// MARK: - Console name limits
+
+extension AudioConsoleModel {
+    /// The longest channel name Relay sends to this console with a battery suffix, or nil
+    /// when Relay can't rename its channels. Counted in UTF-8 bytes, so a non-ASCII name
+    /// never overruns a byte-sized field.
+    var batteryNameLimit: Int? {
+        guard capabilities.channelNameChange == .supported else { return nil }
+        switch self {
+        case .digico: return 12
+        case .behringerX32, .midasM32: return 12
+        case .allenHeathDlive: return 16
+        case .allenHeathAvantis: return 8
+        case .yamahaDm7, .yamahaRivage: return 8
+        case .behringerWing: return 16
+        default: return nil
+        }
+    }
+
+    /// Where `batteryNameLimit` comes from, shown under the name length setting.
+    var batteryNameLimitSource: String {
+        switch self {
+        case .digico:
+            return "DiGiCo publishes no name length. 12 is a guess; check a renamed input on the console and change it if the end is cut off."
+        case .behringerX32, .midasM32:
+            return "X32/M32 channel names hold 12 characters (X32 OSC protocol)."
+        case .allenHeathDlive:
+            return "The dLive MIDI protocol states no limit; Relay sends up to 16 characters."
+        case .allenHeathAvantis:
+            return "Avantis channel names hold 8 characters (Avantis MIDI TCP protocol)."
+        case .yamahaDm7, .yamahaRivage:
+            return "Yamaha input labels hold 8 characters (DM7 and RIVAGE PM OSC specifications)."
+        case .behringerWing:
+            return "WING channel names hold 16 characters (unofficial WING OSC documentation)."
+        default:
+            return "Relay can't rename this console's channels."
+        }
+    }
+}
+
+extension ExternalDeviceConfig {
+    /// Whether this console can show battery levels in its channel names.
+    var supportsBatteryNames: Bool {
+        kind == .audioConsole && audioConsoleModel?.batteryNameLimit != nil
+    }
+
+    /// The name length used for battery names: the user's override, else the model's limit.
+    var batteryNameLength: Int? {
+        guard let limit = audioConsoleModel?.batteryNameLimit else { return nil }
+        if let override = batteryNames?.nameLengthOverride, override >= 4 { return override }
+        return limit
+    }
+}
+
+// MARK: - Levels and names
+
+/// What a console name shows for one pack.
+enum ConsoleBatteryLevel: Equatable, Hashable {
+    /// An exact percentage, 0-100 (Shure SB rechargeable packs).
+    case percent(Int)
+    /// Bars, 0-5: AA packs only report bars.
+    case bars(Int)
+    /// Nothing: the pack is off or out of range, the receiver isn't reachable, or there's
+    /// no reading yet. The input shows its base name, never a stale percentage.
+    case none
+}
+
+/// One Shure channel's battery state, as the planner needs it.
+struct ConsoleBatteryReading: Equatable {
+    var receiverConnected: Bool
+    /// True on, false off, nil unknown.
+    var transmitterOn: Bool?
+    var percent: Int?
+    /// True when `percent` was worked out from bars (AA packs).
+    var isApproximate: Bool
+
+    init(receiverConnected: Bool, transmitterOn: Bool?, percent: Int?, isApproximate: Bool = false) {
+        self.receiverConnected = receiverConnected
+        self.transmitterOn = transmitterOn
+        self.percent = percent
+        self.isApproximate = isApproximate
+    }
+
+    /// Whether the receiver has said enough to trust `level` (it's connected, and has
+    /// reported the transmitter or a battery reading).
+    var isSettled: Bool {
+        receiverConnected && (transmitterOn != nil || percent != nil)
+    }
+
+    var level: ConsoleBatteryLevel {
+        guard receiverConnected, transmitterOn != false, let percent else { return .none }
+        if isApproximate {
+            // Shure gives bars as 0-5 and Relay turns them into bars × 20%.
+            let bars = Int((Double(percent) / 20.0).rounded())
+            return .bars(min(5, max(0, bars)))
+        }
+        return .percent(min(100, max(0, percent)))
+    }
+}
+
+enum ConsoleBatteryNameFormat {
+    /// " 80%" for a percentage, " 3/5" for bars, nothing otherwise.
+    static func suffix(for level: ConsoleBatteryLevel) -> String {
+        switch level {
+        case .percent(let value): return " \(value)%"
+        case .bars(let bars): return " \(bars)/5"
+        case .none: return ""
+        }
+    }
+
+    /// Base name plus suffix in at most `maxLength` UTF-8 bytes. The base is cut, never the
+    /// suffix. A suffix already on `base` is taken off first, so suffixes never stack.
+    static func compose(base: String, level: ConsoleBatteryLevel, maxLength: Int) -> String {
+        let cleanBase = strip(base)
+        let suffix = suffix(for: level)
+        guard !suffix.isEmpty else { return fit(cleanBase, maxBytes: maxLength) }
+        let room = maxLength - suffix.utf8.count
+        let cutBase = room > 0 ? fit(cleanBase, maxBytes: room) : ""
+        let trimmedBase = cutBase.trimmingCharacters(in: .whitespaces)
+        if trimmedBase.isEmpty {
+            return fit(String(suffix.dropFirst()), maxBytes: maxLength)
+        }
+        return trimmedBase + suffix
+    }
+
+    /// The longest start of `text` that fits in `maxBytes` UTF-8 bytes, cut on a whole
+    /// character.
+    static func fit(_ text: String, maxBytes: Int) -> String {
+        guard maxBytes > 0 else { return "" }
+        guard text.utf8.count > maxBytes else { return text }
+        var result = ""
+        var used = 0
+        for character in text {
+            let size = String(character).utf8.count
+            if used + size > maxBytes { break }
+            result.append(character)
+            used += size
+        }
+        return result
+    }
+
+    /// `name` without a trailing Relay suffix (" 80%", " 3/5"). A name that is only a
+    /// suffix ("80%") becomes empty.
+    static func strip(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard let (range, _) = suffixMatch(in: trimmed) else { return trimmed }
+        return String(trimmed[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The level a name's Relay suffix shows, or nil if it has none.
+    static func level(inName name: String) -> ConsoleBatteryLevel? {
+        suffixMatch(in: name.trimmingCharacters(in: .whitespaces))?.level
+    }
+
+    /// The trailing suffix: a space (or the start) then 0-100 and "%", or 0-5 then "/5".
+    private static func suffixMatch(in name: String) -> (range: Range<String.Index>, level: ConsoleBatteryLevel)? {
+        guard let last = name.last else { return nil }
+        let token: Substring
+        if let space = name.lastIndex(of: " ") {
+            token = name[name.index(after: space)...]
+        } else {
+            token = name[...]
+        }
+        let tokenStart = token.startIndex
+        // Include the space before the token, when there is one.
+        let start = tokenStart > name.startIndex ? name.index(before: tokenStart) : tokenStart
+        if last == "%" {
+            let digits = token.dropLast()
+            guard (1...3).contains(digits.count), digits.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let value = Int(digits), (0...100).contains(value) else { return nil }
+            return (start..<name.endIndex, .percent(value))
+        }
+        if token.count == 3, token.hasSuffix("/5"), let first = token.first,
+           first.isASCII, let bars = first.wholeNumberValue, (0...5).contains(bars) {
+            return (start..<name.endIndex, .bars(bars))
+        }
+        return nil
+    }
+
+    /// The name a console input has after Relay reads it back, for a mapped input: Relay's
+    /// own name maps back to the base name; anything else is the user's new base name.
+    /// `adoptedBase` is set when the base name changed on the console.
+    static func cleanReadName(_ raw: String, mapping: ConsoleBatteryNameMapping) -> (name: String, adoptedBase: String?) {
+        let read = raw.trimmingCharacters(in: .whitespaces)
+        let base = mapping.baseName
+        guard !read.isEmpty else { return (read, nil) }
+        if let sent = mapping.lastSentName, !sent.isEmpty {
+            // What Relay sent, or the start of it if the console kept fewer characters.
+            if read == sent || (sent.hasPrefix(read) && read.count > strip(sent).count) {
+                return (base, nil)
+            }
+        }
+        let stripped = strip(read)
+        if stripped == base || stripped.isEmpty { return (base, nil) }
+        return (stripped, stripped)
+    }
+}
+
+// MARK: - Planner (pure; the service below does the sending)
+
+/// What Relay knows about one console input between ticks.
+struct ConsoleBatteryChannelState: Equatable {
+    /// The level the console name shows now.
+    var shownLevel: ConsoleBatteryLevel
+    var lastSentAt: Date?
+    /// False until Relay has sent this input once since it started: the console may still
+    /// show a name from before a restart.
+    var hasSynced = false
+}
+
+struct ConsoleBatteryRename: Equatable {
+    let mappingID: UUID
+    let consoleChannel: Int
+    let name: String
+    let level: ConsoleBatteryLevel
+}
+
+enum ConsoleBatteryNamePlanner {
+    /// Whether a new level is worth a rename. A level that moved less than `step` since the
+    /// last rename, or any change within `minimumInterval` of it, waits.
+    static func shouldSend(desired: ConsoleBatteryLevel, shown: ConsoleBatteryLevel,
+                           lastSentAt: Date?, now: Date,
+                           step: Int, minimumInterval: TimeInterval) -> Bool {
+        guard desired != shown else { return false }
+        if let lastSentAt, now.timeIntervalSince(lastSentAt) < minimumInterval { return false }
+        if case .percent(let old) = shown, case .percent(let new) = desired {
+            return abs(new - old) >= max(1, step)
+        }
+        // Bars changed, the pack went on or off, or exact and bars swapped.
+        return true
+    }
+
+    /// The state for a mapping Relay hasn't seen since it started.
+    static func initialState(for mapping: ConsoleBatteryNameMapping) -> ConsoleBatteryChannelState {
+        let shown = mapping.lastSentName.flatMap { ConsoleBatteryNameFormat.level(inName: $0) } ?? .none
+        return ConsoleBatteryChannelState(shownLevel: shown, lastSentAt: nil, hasSynced: false)
+    }
+
+    /// The renames due now. `states` is updated for every rename returned; the caller sends
+    /// them and saves the names.
+    static func plan(settings: ConsoleBatteryNameSettings,
+                     maxLength: Int,
+                     readings: [UUID: ConsoleBatteryReading],
+                     states: inout [UUID: ConsoleBatteryChannelState],
+                     now: Date,
+                     waitForReadings: Bool = false) -> [ConsoleBatteryRename] {
+        var renames: [ConsoleBatteryRename] = []
+        // An input with no known name is left alone: renaming it would wipe the real name.
+        for mapping in settings.effectiveMappings where !mapping.baseName.isEmpty {
+            let desired = readings[mapping.id]?.level ?? .none
+            var state = states[mapping.id] ?? initialState(for: mapping)
+            let shownName = mapping.lastSentName ?? mapping.baseName
+            let target = ConsoleBatteryNameFormat.compose(base: mapping.baseName, level: desired, maxLength: maxLength)
+
+            // Just after start, wait for the receiver rather than wiping a name that is
+            // about to be sent again.
+            if !state.hasSynced, waitForReadings, readings[mapping.id]?.isSettled != true {
+                states[mapping.id] = state
+                continue
+            }
+            let send: Bool
+            if !state.hasSynced {
+                // Once after start: put the console in step, unless there's nothing to show
+                // and Relay never changed the name.
+                send = !(desired == .none && mapping.lastSentName == nil)
+            } else if shownName != ConsoleBatteryNameFormat.compose(base: mapping.baseName, level: state.shownLevel, maxLength: maxLength) {
+                // The base name or the length changed: send the new name now.
+                send = true
+            } else {
+                send = shouldSend(desired: desired, shown: state.shownLevel, lastSentAt: state.lastSentAt,
+                                  now: now, step: settings.stepPercent, minimumInterval: settings.minimumInterval)
+            }
+            state.hasSynced = true
+            if send {
+                renames.append(ConsoleBatteryRename(mappingID: mapping.id, consoleChannel: mapping.consoleChannel,
+                                                    name: target, level: desired))
+                state.shownLevel = desired
+                state.lastSentAt = now
+            }
+            states[mapping.id] = state
+        }
+        return renames
+    }
+
+    /// Base-name renames for every input that shows something else.
+    static func restorePlan(for mappings: [ConsoleBatteryNameMapping], maxLength: Int) -> [ConsoleBatteryRename] {
+        mappings.compactMap { mapping in
+            guard let sent = mapping.lastSentName, sent != mapping.baseName, !mapping.baseName.isEmpty else { return nil }
+            return ConsoleBatteryRename(
+                mappingID: mapping.id, consoleChannel: mapping.consoleChannel,
+                name: ConsoleBatteryNameFormat.fit(mapping.baseName, maxBytes: maxLength), level: .none
+            )
+        }
+    }
+
+    /// Inputs to put back when the settings change from `old` to `new`: the feature turned
+    /// off, a mapping removed, or a mapping moved to another input.
+    static func restoresForChange(from old: ConsoleBatteryNameSettings?, to new: ConsoleBatteryNameSettings?,
+                                  maxLength: Int) -> [ConsoleBatteryRename] {
+        guard let old, old.isEnabled else { return [] }
+        let oldMappings = old.effectiveMappings
+        guard let new, new.isEnabled else {
+            return restorePlan(for: oldMappings, maxLength: maxLength)
+        }
+        let newByID = Dictionary(new.effectiveMappings.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let gone = oldMappings.filter { mapping in
+            guard let current = newByID[mapping.id] else { return true }
+            return current.consoleChannel != mapping.consoleChannel
+        }
+        return restorePlan(for: gone, maxLength: maxLength)
+    }
+}
+
+// MARK: - Auto-mapping by name
+
+enum ConsoleBatteryAutoMapper {
+    struct ShureChannel: Equatable {
+        let deviceID: UUID
+        let channel: Int
+        let name: String
+    }
+
+    /// Lowercased letters and digits only, so "Wes HH" and "wes-hh" match.
+    static func normalized(_ name: String) -> String {
+        String(ConsoleBatteryNameFormat.strip(name).lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
+    /// Names that say nothing about who uses the channel ("CH 1", "Input 03", "AD4Q-2").
+    static func isGeneric(_ name: String) -> Bool {
+        let n = normalized(name)
+        if n.isEmpty { return true }
+        // A receiver's own default ("AD4Q-3", "ULXD4D 2").
+        let receiverModels = ["ad4", "anx4", "adt", "ulxd", "qlxd", "slxd", "p10t", "psm"]
+        if receiverModels.contains(where: { n.hasPrefix($0) }), n.last?.isNumber == true { return true }
+        let letters = n.prefix { $0.isLetter }
+        let rest = n.dropFirst(letters.count)
+        guard !rest.isEmpty, rest.allSatisfy(\.isNumber) else { return false }
+        let genericWords: Set<String> = ["", "ch", "chan", "channel", "in", "input", "inp", "mic", "wl", "wireless", "rx", "tx"]
+        return genericWords.contains(String(letters))
+    }
+
+    private static func firstWord(_ name: String) -> String {
+        let word = ConsoleBatteryNameFormat.strip(name).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).first ?? ""
+        return word.lowercased()
+    }
+
+    /// New mappings for Shure channels whose name matches exactly one console input's name.
+    /// Exact matches (ignoring case, spaces and punctuation) come first, then a matching
+    /// first word ("Wes HH" and "Wes Vox"). Inputs and Shure channels already mapped are left
+    /// alone, and a match two Shure channels both claim is skipped.
+    static func suggest(consoleNames: [Int: String], shureChannels: [ShureChannel],
+                        existing: [ConsoleBatteryNameMapping]) -> [ConsoleBatteryNameMapping] {
+        let takenInputs = Set(existing.map(\.consoleChannel))
+        let takenShure = Set(existing.map { "\($0.shureDeviceID)-\($0.shureChannel)" })
+        let inputs = consoleNames
+            .filter { !takenInputs.contains($0.key) && !isGeneric($0.value) }
+        let candidates = shureChannels.filter {
+            !takenShure.contains("\($0.deviceID)-\($0.channel)") && !isGeneric($0.name)
+        }
+
+        func match(_ shure: ShureChannel) -> Int? {
+            let key = normalized(shure.name)
+            let exact = inputs.filter { normalized($0.value) == key }.map(\.key)
+            if exact.count == 1 { return exact[0] }
+            if exact.count > 1 { return nil }
+            let word = firstWord(shure.name)
+            guard word.count >= 2 else { return nil }
+            let partial = inputs.filter { firstWord($0.value) == word }.map(\.key)
+            return partial.count == 1 ? partial[0] : nil
+        }
+
+        var claims: [Int: [ShureChannel]] = [:]
+        for shure in candidates {
+            if let input = match(shure) { claims[input, default: []].append(shure) }
+        }
+        return claims.keys.sorted().compactMap { input in
+            guard let claimants = claims[input], claimants.count == 1, let shure = claimants.first else { return nil }
+            return ConsoleBatteryNameMapping(
+                consoleChannel: input, shureDeviceID: shure.deviceID, shureChannel: shure.channel,
+                baseName: ConsoleBatteryNameFormat.strip(consoleNames[input] ?? "")
+            )
+        }
+    }
+
+    /// The console's names as Relay last read them (DiGiCo show data, or the X32 and Allen &
+    /// Heath name sync).
+    static func consoleNames(for device: ExternalDeviceConfig) -> [Int: String] {
+        if device.audioConsoleModel == .digico || !device.digicoInputChannels.isEmpty {
+            let names = Dictionary(device.digicoInputChannels.map { ($0.channel, $0.name) },
+                                   uniquingKeysWith: { first, _ in first })
+            if !names.isEmpty { return names }
+        }
+        return ConsoleDeviceDataAdapter.syncedChannelNamesByChannel(deviceId: device.id)
+    }
+
+    /// Every Shure receiver channel, with the name the receiver reports.
+    static func shureChannels(devices: [ExternalDeviceConfig], store: ExternalDevicesStore) -> [ShureChannel] {
+        devices.filter { $0.kind == .shureWireless }.flatMap { device in
+            (1...max(1, device.effectiveShureChannelCount)).map { channel in
+                let name = store.cachedShureChannelName(deviceID: device.id, channelIndex: channel)
+                    ?? device.shureChannelNames[channel] ?? ""
+                return ShureChannel(deviceID: device.id, channel: channel, name: name)
+            }
+        }
+    }
+}
+
+// MARK: - Service
+
+/// How the service reads and changes devices: the app's store, or a list in tests.
+struct ConsoleBatteryDeviceAccess {
+    var allDevices: () -> [ExternalDeviceConfig]
+    var update: (UUID, (inout ExternalDeviceConfig) -> Void) -> Void
+
+    static var live: ConsoleBatteryDeviceAccess {
+        ConsoleBatteryDeviceAccess(
+            allDevices: { ExternalDevicesStore.shared.devices },
+            update: { id, mutate in ExternalDevicesStore.shared.updateDevice(id: id, mutate: mutate) }
+        )
+    }
+
+    var devices: [ExternalDeviceConfig] { allDevices() }
+
+    func device(withID id: UUID) -> ExternalDeviceConfig? {
+        allDevices().first { $0.id == id }
+    }
+
+    func updateDevice(id: UUID, mutate: (inout ExternalDeviceConfig) -> Void) {
+        update(id, mutate)
+    }
+}
+
+
+/// Runs battery names for every console that has them turned on. It works only in Live mode
+/// and only on the computer running automations, like an automation's outside sends.
+@MainActor
+final class ConsoleBatteryNameService: ObservableObject {
+    static let shared = ConsoleBatteryNameService()
+
+    static let tickInterval: TimeInterval = 2
+    /// How long a console waits for its receivers after renaming starts, before it shows
+    /// "nothing" for a pack it can't read.
+    static let startupGrace: TimeInterval = 15
+    static let liveModeHold = "Waiting for Live mode"
+
+    /// Why each console isn't renaming right now, for its settings page; nil while it is.
+    @Published private(set) var holdReasonByDevice: [UUID: String] = [:]
+
+    private let devicesStore: ConsoleBatteryDeviceAccess
+    private let send: (ConsoleCommand) async -> ConsoleExecutionResult
+    private let readShure: (UUID, Int) -> ConsoleBatteryReading
+    private let gate: () -> String?
+    private let managesShureReceivers: Bool
+
+    private var states: [UUID: [UUID: ConsoleBatteryChannelState]] = [:]
+    /// When each console started renaming (for `startupGrace`).
+    private var activatedAt: [UUID: Date] = [:]
+    /// Each console's settings as of the last tick, to see what was turned off or removed.
+    private var lastSettings: [UUID: ConsoleBatteryNameSettings] = [:]
+    private var wasOpen = false
+    private var tickTask: Task<Void, Never>?
+    private var isTicking = false
+    private let consumerID = UUID()
+    private var liveShureDeviceIDs: Set<UUID> = []
+
+    init(devicesStore: ConsoleBatteryDeviceAccess? = nil,
+         send: ((ConsoleCommand) async -> ConsoleExecutionResult)? = nil,
+         readShure: ((UUID, Int) -> ConsoleBatteryReading)? = nil,
+         gate: (() -> String?)? = nil) {
+        self.devicesStore = devicesStore ?? .live
+        self.managesShureReceivers = readShure == nil
+        self.send = send ?? { command in
+            await ConsoleConnectorRegistry.shared.execute([.console(command)])
+        }
+        self.readShure = readShure ?? { deviceID, channel in
+            let service = ShureWirelessService.shared(for: deviceID)
+            let snapshot = service.telemetrySnapshot.channelSnapshot(for: channel)
+            return ConsoleBatteryReading(
+                receiverConnected: service.isConnected,
+                transmitterOn: snapshot?.transmitterPresent,
+                percent: snapshot?.batteryPercent,
+                isApproximate: snapshot?.batteryIsApproximate ?? false
+            )
+        }
+        self.gate = gate ?? Self.liveGate
+    }
+
+    /// Nil when renaming may run: Live mode is on and no other computer runs automations.
+    static func liveGate() -> String? {
+        if let hold = GraphAutomationRuntime.shared.currentRunnerHold { return hold }
+        guard UserDefaults.standard.bool(forKey: "dashboard_live_mode_enabled") else {
+            return liveModeHold
+        }
+        return nil
+    }
+
+    func start() {
+        guard tickTask == nil else { return }
+        tickTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                await self?.tick()
+                try? await Task.sleep(for: .seconds(Self.tickInterval))
+            }
+        }
+    }
+
+    // MARK: Tick
+
+    func tick(now: Date = Date()) async {
+        guard !isTicking else { return }
+        isTicking = true
+        defer { isTicking = false }
+
+        let devices = devicesStore.devices.filter(\.supportsBatteryNames)
+        let hold = gate()
+        let isOpen = hold == nil
+
+        // Settings changes: put back inputs that were turned off, removed or moved.
+        for device in devices {
+            let current = device.batteryNames
+            if let length = device.batteryNameLength, isOpen || wasOpen {
+                let restores = ConsoleBatteryNamePlanner.restoresForChange(
+                    from: lastSettings[device.id], to: current, maxLength: length
+                )
+                if !restores.isEmpty { await apply(restores, deviceID: device.id) }
+            }
+            if current?.isEnabled != true || !device.isEnabled {
+                states[device.id] = nil
+                activatedAt[device.id] = nil
+            }
+            lastSettings[device.id] = devicesStore.device(withID: device.id)?.batteryNames
+        }
+
+        // Leaving Live mode puts every name back. Another computer taking over doesn't: it
+        // carries on from the same base names.
+        if wasOpen, !isOpen, hold == Self.liveModeHold {
+            await restoreAll()
+        }
+        if !isOpen {
+            states.removeAll()
+            activatedAt.removeAll()
+        }
+        wasOpen = isOpen
+
+        let active = devices.filter { $0.batteryNames?.isEnabled == true && $0.isEnabled }
+        var holds: [UUID: String] = [:]
+        for device in devices where device.batteryNames?.isEnabled == true {
+            if !device.isEnabled { holds[device.id] = "The console is turned off in Relay" }
+            else if let hold { holds[device.id] = hold }
+        }
+        if holdReasonByDevice != holds { holdReasonByDevice = holds }
+
+        if managesShureReceivers { reconcileShureReceivers(isOpen ? active : []) }
+        guard isOpen else { return }
+
+        for device in active {
+            guard let settings = devicesStore.device(withID: device.id)?.batteryNames,
+                  let length = device.batteryNameLength else { continue }
+            let startedAt = activatedAt[device.id] ?? now
+            activatedAt[device.id] = startedAt
+            var readings: [UUID: ConsoleBatteryReading] = [:]
+            for mapping in settings.effectiveMappings {
+                // A receiver deleted from Relay reads as unreachable: its inputs show nothing.
+                readings[mapping.id] = devicesStore.device(withID: mapping.shureDeviceID)?.kind == .shureWireless
+                    ? readShure(mapping.shureDeviceID, mapping.shureChannel)
+                    : ConsoleBatteryReading(receiverConnected: false, transmitterOn: nil, percent: nil)
+            }
+            var deviceStates = states[device.id] ?? [:]
+            let renames = ConsoleBatteryNamePlanner.plan(
+                settings: settings, maxLength: length, readings: readings, states: &deviceStates, now: now,
+                waitForReadings: now.timeIntervalSince(startedAt) < Self.startupGrace
+            )
+            states[device.id] = deviceStates
+            if !renames.isEmpty {
+                await apply(renames, deviceID: device.id)
+                lastSettings[device.id] = devicesStore.device(withID: device.id)?.batteryNames
+            }
+        }
+    }
+
+    /// Sends renames and saves what each input now shows.
+    private func apply(_ renames: [ConsoleBatteryRename], deviceID: UUID) async {
+        var sent: [UUID: String?] = [:]
+        for rename in renames {
+            let result = await send(.setChannelName(externalDeviceId: deviceID, channel: rename.consoleChannel, name: rename.name))
+            guard result.isSuccess else {
+                // Tried again after the minimum interval: the state already counts this send.
+                print("[ConsoleBatteryNames] rename failed ch=\(rename.consoleChannel): \(result.summary)")
+                continue
+            }
+            sent[rename.mappingID] = rename.level == .none ? String?.none : String?.some(rename.name)
+        }
+        guard !sent.isEmpty else { return }
+        devicesStore.updateDevice(id: deviceID) { device in
+            guard var settings = device.batteryNames else { return }
+            for index in settings.mappings.indices {
+                if let name = sent[settings.mappings[index].id] {
+                    settings.mappings[index].lastSentName = name
+                }
+            }
+            device.batteryNames = settings
+        }
+    }
+
+    /// Puts every renamed input back to its base name.
+    func restoreAll() async {
+        for device in devicesStore.devices where device.supportsBatteryNames {
+            guard let settings = device.batteryNames, let length = device.batteryNameLength else { continue }
+            let restores = ConsoleBatteryNamePlanner.restorePlan(for: settings.mappings, maxLength: length)
+            if !restores.isEmpty {
+                await apply(restores, deviceID: device.id)
+            }
+            lastSettings[device.id] = devicesStore.device(withID: device.id)?.batteryNames
+        }
+        states.removeAll()
+        activatedAt.removeAll()
+    }
+
+    private final class Flag { var isSet = false }
+
+    /// For quitting: restores the names, waiting at most `timeout` for the sends. Runs the main
+    /// run loop meanwhile, so it can be called from `applicationWillTerminate`.
+    func restoreAllBeforeQuit(timeout: TimeInterval = 1.5) {
+        tickTask?.cancel()
+        tickTask = nil
+        let needsRestore = devicesStore.devices.contains { device in
+            device.supportsBatteryNames && device.isEnabled
+                && (device.batteryNames?.mappings.contains { $0.lastSentName != nil } ?? false)
+        }
+        guard needsRestore, gate() == nil else { return }
+        let finished = Flag()
+        Task { @MainActor in
+            await self.restoreAll()
+            // Give UDP sends a moment to leave the machine.
+            try? await Task.sleep(for: .milliseconds(200))
+            finished.isSet = true
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while !finished.isSet, Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+    }
+
+    // MARK: Read-back
+
+    /// Console names as Relay read them, with its own suffix taken off the mapped inputs. A
+    /// base name changed on the console becomes the mapping's new base name (and is sent
+    /// with the suffix on the next tick).
+    func cleanReadNames(deviceID: UUID, names: [Int: String]) -> [Int: String] {
+        guard let device = devicesStore.device(withID: deviceID),
+              let settings = device.batteryNames, !settings.mappings.isEmpty else { return names }
+        var cleaned = names
+        var adopted: [UUID: (base: String, shown: String)] = [:]
+        for mapping in settings.effectiveMappings {
+            guard let raw = names[mapping.consoleChannel] else { continue }
+            let result = ConsoleBatteryNameFormat.cleanReadName(raw, mapping: mapping)
+            cleaned[mapping.consoleChannel] = result.name
+            if let base = result.adoptedBase {
+                adopted[mapping.id] = (base, raw.trimmingCharacters(in: .whitespaces))
+            }
+        }
+        guard !adopted.isEmpty else { return cleaned }
+        devicesStore.updateDevice(id: deviceID) { device in
+            guard var settings = device.batteryNames else { return }
+            for index in settings.mappings.indices {
+                guard let change = adopted[settings.mappings[index].id] else { continue }
+                settings.mappings[index].baseName = change.base
+                // The console shows the user's name now, not Relay's.
+                settings.mappings[index].lastSentName = change.shown == change.base ? nil : change.shown
+            }
+            device.batteryNames = settings
+        }
+        lastSettings[deviceID] = devicesStore.device(withID: deviceID)?.batteryNames
+        return cleaned
+    }
+
+    // MARK: Shure receivers
+
+    /// Keeps the mapped receivers connected while renaming runs, and lets them go after.
+    private func reconcileShureReceivers(_ devices: [ExternalDeviceConfig]) {
+        let needed = Set(devices.flatMap { $0.batteryNames?.effectiveMappings.map(\.shureDeviceID) ?? [] })
+            .filter { id in devicesStore.device(withID: id)?.kind == .shureWireless }
+        guard needed != liveShureDeviceIDs else { return }
+        for id in needed.subtracting(liveShureDeviceIDs) {
+            let service = ShureWirelessService.shared(for: id)
+            service.setLiveModeEnabled(true)
+            service.setOverviewConsumerVisible(consumerID, visible: true)
+        }
+        for id in liveShureDeviceIDs.subtracting(needed) {
+            let service = ShureWirelessService.shared(for: id)
+            service.setOverviewConsumerVisible(consumerID, visible: false)
+            if !service.hasConsumers { service.setLiveModeEnabled(false) }
+        }
+        liveShureDeviceIDs = needed
+    }
+}
