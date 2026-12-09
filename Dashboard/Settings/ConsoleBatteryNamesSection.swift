@@ -36,7 +36,7 @@ struct ConsoleBatteryNamesSection: View {
                     Divider()
                     optionRows(model: model, defaultLength: defaultLength)
 
-                    DeviceCardNote("Each input shows its name plus the pack\u{2019}s level, like \u{201C}Wes 80%\u{201D}. AA packs only report bars, so they show \u{201C}Wes 3/5\u{201D}. A pack that\u{2019}s off or out of range shows the plain name. Relay renames only in Live mode, cuts the name (never the level) to fit, and puts the names back when you turn this off, leave Live mode or quit.")
+                    DeviceCardNote("Each input shows its name plus the pack\u{2019}s level, like \u{201C}Wes 80%\u{201D}. AA packs only report bars, so they show \u{201C}Wes 3/5\u{201D}. A pack that\u{2019}s off or out of range shows the plain name. Relay renames only in Live mode, cuts the name (never the level) to fit, and puts the names back when you turn this off, leave Live mode or quit. Paired Relay computers share this setup; the one running automations does the renaming.")
                 }
             } label: {
                 Label("Battery in Channel Names", systemImage: "battery.75percent")

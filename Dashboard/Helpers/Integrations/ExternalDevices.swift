@@ -1021,8 +1021,8 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
     var venuePanAddressTemplate: String? = nil
     var venueSceneRecallAddressTemplate: String? = nil
 
-    /// Shure battery levels shown in this console's channel names (off by default). Kept on
-    /// this computer: it isn't merged from another computer's devices.
+    /// Shure battery levels shown in this console's channel names (off by default). Paired
+    /// Relay computers share it through `ConsoleBatteryNameService` (not the device-file merge).
     var batteryNames: ConsoleBatteryNameSettings? = nil
 
     // MARK: - DiGiCo: Imported Show RTF (Input Channels)

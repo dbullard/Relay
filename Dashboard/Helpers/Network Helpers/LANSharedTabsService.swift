@@ -726,6 +726,8 @@ public private(set) var pollCount: Int = 0
 @Published public private(set) var lastBrowseErrorText: String = ""
 public var debugLoggingEnabled: Bool = false
 private var lastPollLogAtByKey: [String: Date] = [:]
+/// Battery-name setups are pulled from paired computers at most this often.
+private var lastBatteryNamesPollAt: Date?
 private let pollLogIntervalSeconds: TimeInterval = 20
 
 private var refreshTask: Task<Void, Never>?
@@ -766,6 +768,7 @@ private func startPollingTasks() {
             await self.pollSyncedPeersOnce()
             await self.pollLinkedVariablesOnce()
             await self.pollSyncedVariablesOnce()
+            await self.pollBatteryNamesOnce()
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
     }
@@ -2583,6 +2586,16 @@ func route(request: String) -> Data {
         return http200(json: data)
     }
 
+    // Battery-in-channel-names setups, so paired computers share them (the computer running
+    // automations is the one that renames).
+    if method == "GET", path == "/batteryNames/v1" {
+        guard fullRelaySharingEnabled, isAuthorized(),
+              let requesterID = headers["x-relay-device-id"],
+              pairedDevices[requesterID]?.isEnabled == true else { return http401() }
+        let data = (try? JSONEncoder().encode(ConsoleBatteryNameService.shared.sharedSettings())) ?? Data("[]".utf8)
+        return http200(json: data)
+    }
+
     if method == "GET", path == "/syncedVariables/v1" {
         guard fullRelaySharingEnabled, isAuthorized(),
               let requesterID = headers["x-relay-device-id"] else { return http401() }
@@ -3980,6 +3993,27 @@ private func pollLinkedVariablesOnce() async {
         } catch {
             LinkedDeviceVariableStore.shared.disconnected(deviceID: peer.deviceId)
         }
+    }
+}
+
+/// Adopts newer battery-name setups from paired computers. A peer running an older Relay
+/// answers 404 and is skipped.
+private func pollBatteryNamesOnce() async {
+    guard pollingEnabled, !pollingOverrideDisabled else { return }
+    let now = Date()
+    if let last = lastBatteryNamesPollAt, now.timeIntervalSince(last) < 5 { return }
+    lastBatteryNamesPollAt = now
+    for peer in peers {
+        guard !disabledPeerEndpointKeys.contains(peer.endpointKey),
+              let pair = pairedDevices[peer.deviceId], pair.isEnabled,
+              let url = makePeerURL(host: peer.host, port: peer.port, path: "/batteryNames/v1") else { continue }
+        guard let (data, response) = try? await URLSession.shared.data(for: makePeerRequest(url: url)),
+              pollingEnabled,
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              data.count <= 1_000_000,
+              let shares = try? JSONDecoder().decode([ConsoleBatteryNameShare].self, from: data),
+              shares.count <= 200 else { continue }
+        ConsoleBatteryNameService.shared.receiveShared(shares)
     }
 }
 

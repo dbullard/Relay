@@ -85,6 +85,12 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
     var removedPairs: [String] = []
     /// The user said "Not now" to turning the feature on for the pairs Relay found.
     var offerDismissed = false
+    /// When the part shared with other Relay computers last changed (everything but
+    /// `lastSentName`). Nil until this computer first sees the settings.
+    var updatedAt: Date?
+    /// Pairs another Relay computer shared whose Shure receiver this computer doesn't have.
+    /// Kept so sharing back doesn't drop them.
+    var foreignMappings: [ConsoleBatteryNameShare.Mapping] = []
 
     init(isEnabled: Bool = false,
          stepPercent: Int = ConsoleBatteryNameSettings.defaultStepPercent,
@@ -106,7 +112,7 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case isEnabled, stepPercent, minimumInterval, nameLengthOverride, mappings
-        case autoLinkByName, removedPairs, offerDismissed
+        case autoLinkByName, removedPairs, offerDismissed, updatedAt, foreignMappings
     }
 
     init(from decoder: Decoder) throws {
@@ -119,6 +125,19 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
         autoLinkByName = try c.decodeIfPresent(Bool.self, forKey: .autoLinkByName) ?? true
         removedPairs = try c.decodeIfPresent([String].self, forKey: .removedPairs) ?? []
         offerDismissed = try c.decodeIfPresent(Bool.self, forKey: .offerDismissed) ?? false
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
+        foreignMappings = (try? c.decodeIfPresent([ConsoleBatteryNameShare.Mapping].self, forKey: .foreignMappings)) ?? []
+    }
+
+    /// Everything shared with other Relay computers, as text: two settings with the same
+    /// fingerprint share the same setup.
+    var sharedFingerprint: String {
+        var copy = self
+        copy.updatedAt = nil
+        for index in copy.mappings.indices { copy.mappings[index].lastSentName = nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(copy)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
     /// Whether to offer turning the feature on: Relay linked inputs by name and the user
@@ -193,6 +212,15 @@ extension ExternalDeviceConfig {
     /// Whether this console can show battery levels in its channel names.
     var supportsBatteryNames: Bool {
         kind == .audioConsole && audioConsoleModel?.batteryNameLimit != nil
+    }
+
+    /// Names this device the same way on every Relay computer (each has its own ids): kind
+    /// and address, else kind, name and model.
+    var batteryShareKey: String {
+        let address = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !address.isEmpty { return "\(kind.rawValue)|\(address)|\(port)" }
+        let model = (consoleModelIdentifier ?? shureModelIdentifier ?? "").lowercased()
+        return "\(kind.rawValue)|name:\(name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|model:\(model)"
     }
 
     /// A Shure in-ear transmitter (PSM 1000 P10T, PSM 900). Its channels are monitor mixes,
@@ -604,6 +632,102 @@ enum ConsoleBatteryAutoMapper {
     }
 }
 
+// MARK: - Sharing with other Relay computers
+
+/// One console's battery-name setup as shared with paired Relay computers. Devices are named
+/// by `batteryShareKey`, since each computer has its own ids for them. What each input shows
+/// right now (`lastSentName`) stays on the computer that renamed it.
+struct ConsoleBatteryNameShare: Codable, Equatable {
+    struct Mapping: Codable, Equatable, Hashable {
+        var consoleChannel: Int
+        var shureKey: String
+        var shureChannel: Int
+        var baseName: String
+        var linkedByName: Bool
+    }
+
+    var consoleKey: String
+    var updatedAt: Date
+    var isEnabled: Bool
+    var stepPercent: Int
+    var minimumInterval: TimeInterval
+    var nameLengthOverride: Int?
+    var autoLinkByName: Bool
+    var offerDismissed: Bool
+    var mappings: [Mapping]
+    /// "input#shureKey#channel"
+    var removedPairs: [String]
+
+    /// The share for one console, or nil before its settings were first dated.
+    static func export(console: ExternalDeviceConfig, devices: [ExternalDeviceConfig]) -> ConsoleBatteryNameShare? {
+        guard let settings = console.batteryNames, let updatedAt = settings.updatedAt else { return nil }
+        let keysByID = Dictionary(devices.map { ($0.id, $0.batteryShareKey) }, uniquingKeysWith: { first, _ in first })
+        let mappings = settings.mappings.compactMap { mapping -> Mapping? in
+            guard let key = keysByID[mapping.shureDeviceID] else { return nil }
+            return Mapping(consoleChannel: mapping.consoleChannel, shureKey: key, shureChannel: mapping.shureChannel,
+                           baseName: mapping.baseName, linkedByName: mapping.linkedByName)
+        } + settings.foreignMappings
+        let removed = settings.removedPairs.compactMap { pair -> String? in
+            let parts = pair.split(separator: "#", omittingEmptySubsequences: false)
+            guard parts.count == 3, let id = UUID(uuidString: String(parts[1])), let key = keysByID[id] else { return nil }
+            return "\(parts[0])#\(key)#\(parts[2])"
+        }
+        return ConsoleBatteryNameShare(
+            consoleKey: console.batteryShareKey, updatedAt: updatedAt, isEnabled: settings.isEnabled,
+            stepPercent: settings.stepPercent, minimumInterval: settings.minimumInterval,
+            nameLengthOverride: settings.nameLengthOverride, autoLinkByName: settings.autoLinkByName,
+            offerDismissed: settings.offerDismissed, mappings: mappings, removedPairs: removed
+        )
+    }
+
+    /// This share as local settings. Local ids and what each input shows now are kept for
+    /// pairs both sides have; pairs on a receiver this computer lacks go to
+    /// `foreignMappings`.
+    func settings(replacing local: ConsoleBatteryNameSettings?, devices: [ExternalDeviceConfig]) -> ConsoleBatteryNameSettings {
+        let idsByKey = Dictionary(devices.filter { $0.kind == .shureWireless }.map { ($0.batteryShareKey, $0.id) },
+                                  uniquingKeysWith: { first, _ in first })
+        var result = local ?? ConsoleBatteryNameSettings()
+        result.isEnabled = isEnabled
+        result.stepPercent = stepPercent
+        result.minimumInterval = minimumInterval
+        result.nameLengthOverride = nameLengthOverride
+        result.autoLinkByName = autoLinkByName
+        result.offerDismissed = offerDismissed
+        result.updatedAt = updatedAt
+
+        let localMappings = local?.mappings ?? []
+        var mappings: [ConsoleBatteryNameMapping] = []
+        var foreign: [Mapping] = []
+        for shared in self.mappings {
+            guard let shureID = idsByKey[shared.shureKey] else {
+                foreign.append(shared)
+                continue
+            }
+            var mapping = ConsoleBatteryNameMapping(
+                consoleChannel: shared.consoleChannel, shureDeviceID: shureID, shureChannel: shared.shureChannel,
+                baseName: shared.baseName, linkedByName: shared.linkedByName
+            )
+            if let same = localMappings.first(where: {
+                $0.consoleChannel == shared.consoleChannel && $0.shureDeviceID == shureID && $0.shureChannel == shared.shureChannel
+            }) {
+                mapping.id = same.id
+                mapping.lastSentName = same.lastSentName
+            }
+            mappings.append(mapping)
+        }
+        result.mappings = mappings
+        result.foreignMappings = foreign
+        result.removedPairs = removedPairs.compactMap { pair in
+            let parts = pair.split(separator: "#", omittingEmptySubsequences: false)
+            guard parts.count >= 3, let channel = parts.last, let input = parts.first else { return nil }
+            let key = parts.dropFirst().dropLast().joined(separator: "#")
+            guard let id = idsByKey[key] else { return nil }
+            return "\(input)#\(id.uuidString)#\(channel)"
+        }
+        return result
+    }
+}
+
 // MARK: - Service
 
 /// How the service reads and changes devices: the app's store, or a list in tests.
@@ -676,6 +800,8 @@ final class ConsoleBatteryNameService: ObservableObject {
     private var lastShureRefreshAt: Date?
     /// Consoles already told about new links this run of Relay.
     private var announcedDevices: Set<UUID> = []
+    /// Each console's shared setup as last dated, to see when it changes.
+    private var sharedBaseline: [UUID: String] = [:]
 
     private var states: [UUID: [UUID: ConsoleBatteryChannelState]] = [:]
     /// When each console started renaming (for `startupGrace`).
@@ -758,6 +884,7 @@ final class ConsoleBatteryNameService: ObservableObject {
         isTicking = true
         defer { isTicking = false }
 
+        trackSharedChanges(now: now)
         autoLinkIfDue(now: now)
 
         let devices = devicesStore.devices.filter(\.supportsBatteryNames)
@@ -974,6 +1101,52 @@ final class ConsoleBatteryNameService: ObservableObject {
         return outgoing
     }
 
+    // MARK: Sharing with other Relay computers
+
+    /// Dates each console's shared setup when it changes, so paired computers adopt the
+    /// newest. Settings never dated before are dated the first time they're seen.
+    func trackSharedChanges(now: Date = Date()) {
+        for device in devicesStore.devices where device.supportsBatteryNames {
+            guard let settings = device.batteryNames else {
+                sharedBaseline[device.id] = nil
+                continue
+            }
+            let fingerprint = settings.sharedFingerprint
+            let changed = sharedBaseline[device.id].map { $0 != fingerprint } ?? (settings.updatedAt == nil)
+            sharedBaseline[device.id] = fingerprint
+            guard changed else { continue }
+            devicesStore.updateDevice(id: device.id) { device in
+                device.batteryNames?.updatedAt = now
+            }
+        }
+    }
+
+    /// What this computer shares: every console whose settings have been dated.
+    func sharedSettings() -> [ConsoleBatteryNameShare] {
+        trackSharedChanges()
+        let devices = devicesStore.devices
+        return devices.filter(\.supportsBatteryNames).compactMap {
+            ConsoleBatteryNameShare.export(console: $0, devices: devices)
+        }
+    }
+
+    /// Adopts a paired computer's setup for each console that has a newer one there.
+    func receiveShared(_ shares: [ConsoleBatteryNameShare]) {
+        // Date local edits first, so a newer local change isn't replaced.
+        trackSharedChanges()
+        let devices = devicesStore.devices
+        for share in shares {
+            guard let console = devices.first(where: { $0.supportsBatteryNames && $0.batteryShareKey == share.consoleKey }) else { continue }
+            guard share.updatedAt > (console.batteryNames?.updatedAt ?? .distantPast) else { continue }
+            let adopted = share.settings(replacing: console.batteryNames, devices: devices)
+            devicesStore.updateDevice(id: console.id) { device in
+                device.batteryNames = adopted
+            }
+            sharedBaseline[console.id] = adopted.sharedFingerprint
+            print("[ConsoleBatteryNames] adopted shared setup for \(console.name) (\(adopted.mappings.count) inputs, on: \(adopted.isEnabled))")
+        }
+    }
+
     // MARK: Linking by name
 
     private func autoLinkIfDue(now: Date) {
@@ -1008,6 +1181,9 @@ final class ConsoleBatteryNameService: ObservableObject {
     /// find its real mic. Turning the feature on stays the user's choice: the first new
     /// pairs on a console that has it off are announced once.
     func autoLink(now: Date = Date()) {
+        // With several Relay computers, only the one running automations links, so two
+        // computers with different names never undo each other's pairs.
+        if let hold = gate(), hold != Self.liveModeHold { return }
         let allDevices = devicesStore.devices
         let consoles = allDevices.filter(\.supportsBatteryNames)
         guard !consoles.isEmpty else { return }
