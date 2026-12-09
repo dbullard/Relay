@@ -66,6 +66,64 @@ struct PersonTileModel: Codable, Equatable {
     /// Defaults to `.top`; set to `.bottom` to render the header as a footer.
     var headerPosition: TileHeaderPosition = .top
 
+    /// A custom person's first and last name. Nil on tiles saved before these fields
+    /// existed: those are read by splitting `name` on its last space (`customNameParts`).
+    /// `name` is kept as "First Last" so photo-folder lookups and older copies still work.
+    var firstName: String? = nil
+    var lastName: String? = nil
+
+    /// How the tile shows the name.
+    var nameStyle: PersonTileNameStyle = .defaultStyle
+
+    /// The Planning Center person a custom tile is linked to, chosen by the owner, and
+    /// their photo (nil when they only have a placeholder) for the photo background.
+    var pcoPersonID: String? = nil
+    var pcoPersonName: String? = nil
+    var pcoPersonPhotoURL: String? = nil
+
+    /// The custom person's first and last name, from the First and Last fields, or from
+    /// `name` split on its last space for older tiles.
+    var customNameParts: PersonNameParts {
+        if firstName != nil || lastName != nil {
+            return PersonNameParts(first: firstName ?? "", last: lastName ?? "")
+        }
+        return PersonNameParts.splittingOnLastSpace(name)
+    }
+
+    /// Sets the custom person's first and last name, and `name` to match.
+    mutating func setCustomName(first: String, last: String) {
+        let parts = PersonNameParts(first: first, last: last)
+        firstName = parts.first
+        lastName = parts.last
+        name = parts.full
+    }
+
+    /// The Planning Center photo a tile shows: a custom tile's linked person's photo first,
+    /// then the photo of a scheduled person with the same name, else nil (initials).
+    static func planningCenterPhotoURL(linkedPhotoURL: String?, scheduledPhotoURL: () -> String?) -> String? {
+        if let linked = linkedPhotoURL?.trimmingCharacters(in: .whitespacesAndNewlines), !linked.isEmpty {
+            return linked
+        }
+        return scheduledPhotoURL()
+    }
+
+    /// True when this custom tile is linked to a Planning Center person.
+    var isLinkedToPCOPerson: Bool {
+        !(pcoPersonID ?? "").isEmpty
+    }
+
+    mutating func linkPCOPerson(_ person: PersonPCOSearchResult) {
+        pcoPersonID = person.id
+        pcoPersonName = person.name
+        pcoPersonPhotoURL = person.photoURL
+    }
+
+    mutating func unlinkPCOPerson() {
+        pcoPersonID = nil
+        pcoPersonName = nil
+        pcoPersonPhotoURL = nil
+    }
+
     init(
         name: String,
         role: String,
@@ -111,6 +169,12 @@ struct PersonTileModel: Codable, Equatable {
         case showPCOBadge
         case headerPosition
         case photoSource
+        case firstName
+        case lastName
+        case nameStyle
+        case pcoPersonID
+        case pcoPersonName
+        case pcoPersonPhotoURL
     }
 
     init(from decoder: Decoder) throws {
@@ -131,6 +195,12 @@ struct PersonTileModel: Codable, Equatable {
         self.showPCOBadge = try container.decodeIfPresent(Bool.self, forKey: .showPCOBadge) ?? true
         self.headerPosition = try container.decodeIfPresent(TileHeaderPosition.self, forKey: .headerPosition) ?? .top
         self.photoSource = (try? container.decodeIfPresent(PersonPhotoSource.self, forKey: .photoSource)) ?? .localFolder
+        self.firstName = try container.decodeIfPresent(String.self, forKey: .firstName)
+        self.lastName = try container.decodeIfPresent(String.self, forKey: .lastName)
+        self.nameStyle = (try? container.decodeIfPresent(PersonTileNameStyle.self, forKey: .nameStyle)) ?? .defaultStyle
+        self.pcoPersonID = try container.decodeIfPresent(String.self, forKey: .pcoPersonID)
+        self.pcoPersonName = try container.decodeIfPresent(String.self, forKey: .pcoPersonName)
+        self.pcoPersonPhotoURL = try container.decodeIfPresent(String.self, forKey: .pcoPersonPhotoURL)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -153,6 +223,14 @@ struct PersonTileModel: Codable, Equatable {
         if photoSource != .localFolder {
             try container.encode(photoSource, forKey: .photoSource)
         }
+        try container.encodeIfPresent(firstName, forKey: .firstName)
+        try container.encodeIfPresent(lastName, forKey: .lastName)
+        if nameStyle != .defaultStyle {
+            try container.encode(nameStyle, forKey: .nameStyle)
+        }
+        try container.encodeIfPresent(pcoPersonID, forKey: .pcoPersonID)
+        try container.encodeIfPresent(pcoPersonName, forKey: .pcoPersonName)
+        try container.encodeIfPresent(pcoPersonPhotoURL, forKey: .pcoPersonPhotoURL)
     }
 }
 
@@ -622,6 +700,47 @@ struct PersonTileView: View {
         }
     }
 
+    /// The name split into first and last, for the name styles and for stacking first over
+    /// last on a narrow tile. Custom tiles use their First and Last fields; Planning Center
+    /// names are split with surname particles kept together.
+    private var displayNameParts: PersonNameParts {
+        switch model.source {
+        case .custom:
+            return model.customNameParts
+        case .pcoTeam:
+            let trimmed = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            // The placeholder stays on one line as written.
+            guard !trimmed.isEmpty else { return PersonNameParts(first: displayName, last: "") }
+            return PersonNameParts.fromPlanningCenterName(trimmed)
+        }
+    }
+
+    /// The name line: the style's text, and for Full name, first over last when the whole
+    /// name doesn't fit on one line.
+    @ViewBuilder
+    private var nameText: some View {
+        let parts = displayNameParts
+        if model.nameStyle == .fullName, !parts.first.isEmpty, !parts.last.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                Text(applyCapitalization(parts.full))
+                    .lineLimit(1)
+                VStack(alignment: resolvedStackAlignment, spacing: 0) {
+                    Text(applyCapitalization(parts.first))
+                    Text(applyCapitalization(parts.last))
+                }
+            }
+            .font(nameFont)
+            .foregroundStyle(resolvedTextColor)
+        } else {
+            let text = model.nameStyle == .fullName
+                ? displayName
+                : parts.text(for: model.nameStyle, initialsOverride: model.source == .custom ? model.initials : "")
+            Text(applyCapitalization(text))
+                .font(nameFont)
+                .foregroundStyle(resolvedTextColor)
+        }
+    }
+
     /// Computed display role/assignment based on the tile's source.
     /// When following a PCO team position, we prioritize that position
     /// name as the role label, falling back to the stored role.
@@ -652,7 +771,8 @@ struct PersonTileView: View {
     private var displayInitials: String {
         switch model.source {
         case .custom:
-            return model.initials
+            let typed = model.initials.trimmingCharacters(in: .whitespacesAndNewlines)
+            return typed.isEmpty ? model.customNameParts.initials : typed
         case .pcoTeam:
             // If showing "Not Assigned", use initials from that placeholder.
             let trimmed = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -803,9 +923,7 @@ struct PersonTileView: View {
 
             VStack(alignment: resolvedStackAlignment, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(applyCapitalization(displayName))
-                        .font(nameFont)
-                        .foregroundStyle(resolvedTextColor)
+                    nameText
 
                     if let badge = sourceBadgeText {
                         Text(badge)
@@ -995,7 +1113,10 @@ private struct PersonModuleTileHostView: View {
         resolved.backgroundImageName = model.backgroundImageName
         resolved.photoSource = model.photoSource
         resolved.pcoPhotoURL = model.photoSource.usesPlanningCenter
-            ? tab.pcoPhotoURL(forPersonNamed: resolved.name, positionName: resolved.pcoPositionName)
+            ? PersonTileModel.planningCenterPhotoURL(
+                linkedPhotoURL: model.source == .custom ? model.pcoPersonPhotoURL : nil,
+                scheduledPhotoURL: { tab.pcoPhotoURL(forPersonNamed: resolved.name, positionName: resolved.pcoPositionName) }
+            )
             : nil
 
         // If the resolver didn't populate a team name, keep whatever is stored on the module model.
@@ -1127,6 +1248,8 @@ struct PersonModuleSettingsView: View {
 
     // Debounced drafts so we don't persist on every keystroke (prevents heavy tab/LAN updates while typing).
     @State private var draftName: String = ""
+    @State private var draftFirstName: String = ""
+    @State private var draftLastName: String = ""
     @State private var draftRole: String = ""
     @State private var draftInitials: String = ""
     @State private var draftPCOTeam: String = ""
@@ -1136,6 +1259,9 @@ struct PersonModuleSettingsView: View {
 
     private func syncDraftsFromModel() {
         draftName = model.name
+        let parts = model.customNameParts
+        draftFirstName = parts.first
+        draftLastName = parts.last
         draftRole = model.role
         draftInitials = model.initials
         draftPCOTeam = model.pcoTeamName ?? ""
@@ -1145,6 +1271,8 @@ struct PersonModuleSettingsView: View {
     private func scheduleDraftPersist() {
         draftPersistTask?.cancel()
         let name = draftName
+        let firstName = draftFirstName
+        let lastName = draftLastName
         let role = draftRole
         let initials = draftInitials
         let pcoTeam = draftPCOTeam
@@ -1154,7 +1282,17 @@ struct PersonModuleSettingsView: View {
             // Small debounce window for typing.
             try? await Task.sleep(nanoseconds: 350_000_000)
             await MainActor.run {
-                model.name = name
+                if model.source == .custom {
+                    model.setCustomName(first: firstName, last: lastName)
+                    // A link to someone whose name no longer fits the tile is dropped,
+                    // so renaming the tile can't keep showing the wrong person's photo.
+                    if model.isLinkedToPCOPerson,
+                       !PersonPCOLinkMatcher.linkStillFits(linkedName: model.pcoPersonName ?? "", name: model.customNameParts) {
+                        model.unlinkPCOPerson()
+                    }
+                } else {
+                    model.name = name
+                }
                 model.role = role
                 model.initials = initials
 
@@ -1167,6 +1305,174 @@ struct PersonModuleSettingsView: View {
 
                 persistDeferred()
             }
+        }
+    }
+
+    // MARK: - Custom name and Planning Center link
+
+    private var draftNameParts: PersonNameParts {
+        PersonNameParts(first: draftFirstName, last: draftLastName)
+    }
+
+    /// After First or Last changes: keep auto initials following the name, save, and
+    /// look the new name up in Planning Center.
+    private func customNameDraftChanged(previous: PersonNameParts) {
+        // Filling the fields from the saved tile (opening the settings, switching source)
+        // also changes the drafts; only an edit that differs from the tile counts.
+        guard draftNameParts != model.customNameParts else { return }
+        // Initials typed to match the old name's letters were the automatic ones; clear them
+        // so they follow the new name instead of going stale.
+        let typedInitials = draftInitials.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typedInitials.isEmpty, typedInitials.uppercased() == previous.initials {
+            draftInitials = ""
+        }
+        scheduleDraftPersist()
+        schedulePCOLookup(for: draftNameParts)
+    }
+
+    private enum PCOLookupState: Equatable {
+        case idle
+        case searching
+        case finished(PersonPCOLinkMatcher.Outcome, query: String)
+        case failed(query: String)
+    }
+
+    @State private var pcoLookup: PCOLookupState = .idle
+    @State private var pcoLookupTask: Task<Void, Never>?
+
+    /// Searches Planning Center for `name` after a short pause in typing.
+    private func schedulePCOLookup(for name: PersonNameParts, delay: UInt64 = 600_000_000) {
+        pcoLookupTask?.cancel()
+        let query = name.full
+        guard isPCOConfigured, query.count >= 2 else {
+            pcoLookup = .idle
+            return
+        }
+        pcoLookupTask = Task { @MainActor in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            guard !Task.isCancelled else { return }
+            // Linked while waiting, or linked already: nothing to look up.
+            guard !model.isLinkedToPCOPerson || !PersonPCOLinkMatcher.linkStillFits(linkedName: model.pcoPersonName ?? "", name: name) else {
+                pcoLookup = .idle
+                return
+            }
+            pcoLookup = .searching
+            do {
+                let results = try await Self.makePCOClient().searchPeople(named: query)
+                guard !Task.isCancelled else { return }
+                pcoLookup = .finished(PersonPCOLinkMatcher.outcome(for: name, results: results), query: query)
+            } catch {
+                guard !Task.isCancelled else { return }
+                pcoLookup = .failed(query: query)
+            }
+        }
+    }
+
+    private static func makePCOClient() -> PCOClient {
+        let tokenStore = KeychainTokenStore()
+        let oauth = OAuthService(clientID: PCOOAuthConfiguration.clientID, tokenStore: tokenStore)
+        return PCOClient(oauthService: oauth, tokenStore: tokenStore)
+    }
+
+    private func link(_ person: PersonPCOSearchResult) {
+        pcoLookupTask?.cancel()
+        model.linkPCOPerson(person)
+        pcoLookup = .idle
+        persistDeferred()
+    }
+
+    private func unlink() {
+        model.unlinkPCOPerson()
+        persistDeferred()
+        schedulePCOLookup(for: draftNameParts, delay: 0)
+    }
+
+    /// Links the custom person to someone in Planning Center, so the tile can use their
+    /// photo. Matches are offered for the owner to confirm; nothing is linked on its own.
+    @ViewBuilder
+    private var pcoPersonLinkSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Planning Center Person")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            if model.isLinkedToPCOPerson {
+                HStack(spacing: 8) {
+                    PersonPCOAvatar(name: model.pcoPersonName ?? "", photoURL: model.pcoPersonPhotoURL)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.pcoPersonName ?? "")
+                        if model.pcoPersonPhotoURL == nil {
+                            Text("No photo in Planning Center")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Button("Unlink") { unlink() }
+                }
+                if model.pcoPersonPhotoURL != nil, !model.photoSource.usesPlanningCenter {
+                    Text("Set Photos from to Planning Center to show their photo.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                switch pcoLookup {
+                case .idle:
+                    if draftNameParts.full.count >= 2 {
+                        Button("Find in Planning Center") {
+                            schedulePCOLookup(for: draftNameParts, delay: 0)
+                        }
+                    } else {
+                        Text("Type a name to look them up.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                case .searching:
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Searching Planning Center…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                case .finished(.noMatch, let query):
+                    Text("No one named \u{201C}\(query)\u{201D} in Planning Center.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                case .finished(.suggest(let person), _):
+                    pcoMatchRow(person, prompt: "Link to \(person.name)?")
+                case .finished(.choose(let people), _):
+                    Text(people.count == 1 ? "Is this them?" : "\(people.count) people match. Pick one:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(people) { person in
+                        pcoMatchRow(person, prompt: person.name)
+                    }
+                case .failed:
+                    HStack(spacing: 6) {
+                        Text("Couldn\u{2019}t search Planning Center.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Try Again") {
+                            schedulePCOLookup(for: draftNameParts, delay: 0)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func pcoMatchRow(_ person: PersonPCOSearchResult, prompt: String) -> some View {
+        HStack(spacing: 8) {
+            PersonPCOAvatar(name: person.name, photoURL: person.photoURL)
+            Text(prompt)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Button("Link") { link(person) }
         }
     }
 
@@ -1223,20 +1529,37 @@ struct PersonModuleSettingsView: View {
 
                 if model.source == .custom {
                     VStack(alignment: .leading, spacing: 6) {
-                        TextField("Full Name (matches image filename)", text: $draftName)
-                            .onChange(of: draftName, initial: false) { _, newValue in
-                                scheduleDraftPersist()
-                            }
+                        HStack(spacing: 6) {
+                            TextField("First Name", text: $draftFirstName)
+                            TextField("Last Name", text: $draftLastName)
+                        }
+                        .onChange(of: draftFirstName, initial: false) { oldValue, _ in
+                            customNameDraftChanged(previous: PersonNameParts(first: oldValue, last: draftLastName))
+                        }
+                        .onChange(of: draftLastName, initial: false) { oldValue, _ in
+                            customNameDraftChanged(previous: PersonNameParts(first: draftFirstName, last: oldValue))
+                        }
+
+                        Text("Photos in your photo folder are matched by first and last name.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
 
                         TextField("Role / Position", text: $draftRole)
                             .onChange(of: draftRole, initial: false) { _, newValue in
                                 scheduleDraftPersist()
                             }
 
-                        TextField("Initials", text: $draftInitials)
+                        TextField("Initials", text: $draftInitials, prompt: Text(draftNameParts.initials.isEmpty ? "Initials" : draftNameParts.initials))
                             .onChange(of: draftInitials, initial: false) { _, newValue in
                                 scheduleDraftPersist()
                             }
+                        Text("Leave Initials empty to use the first letters of the name.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        if isPCOConfigured {
+                            pcoPersonLinkSection
+                        }
                     }
                 } else {
                     if isPCOConfigured {
@@ -1461,6 +1784,18 @@ struct PersonModuleSettingsView: View {
                 Divider()
 
                 // MARK: - Background Image (matches old inspector)
+                Picker("Show name as", selection: Binding(
+                    get: { model.nameStyle },
+                    set: { newValue in
+                        model.nameStyle = newValue
+                        persistDeferred()
+                    }
+                )) {
+                    ForEach(PersonTileNameStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+
                 Toggle("Show photo background", isOn: Binding(
                     get: { model.showPhotoBackground },
                     set: { newValue in
@@ -1722,5 +2057,22 @@ private extension PersonTileModel {
         let fallback = Data(#"{"name":"","role":"","initials":""}"#.utf8)
         return (try? JSONDecoder().decode(PersonTileModel.self, from: fallback))
             ?? PersonTileModel(name: "", role: "", initials: "")
+    }
+}
+
+/// A small round photo of a Planning Center person in the Person settings, or their
+/// initials while it loads or when they have no photo.
+private struct PersonPCOAvatar: View {
+    let name: String
+    let photoURL: String?
+
+    var body: some View {
+        PCOLeaderAvatar(
+            leader: PCOItemLeaders.Leader(name: name, photoURL: photoURL),
+            size: 24,
+            tint: .secondary,
+            photoSource: .planningCenter
+        )
+        .accessibilityHidden(true)
     }
 }
