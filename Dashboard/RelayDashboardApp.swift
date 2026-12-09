@@ -779,7 +779,7 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
         // Asked once whichever way the quit started: Relay's own Quit reaches here after the
         // document flow, a Dock or logout quit reaches here first (and the document flow then
         // replies without coming back).
-        if !confirmQuitWhileSharingIPad() {
+        if !AppTerminationCoordinator.shared.confirmQuit({ confirmQuitWhileSharingIPad() }) {
             AppTerminationCoordinator.shared.clear()
             return .terminateCancel
         }
@@ -1068,6 +1068,20 @@ final class AppTerminationCoordinator {
     private var isInsideShouldTerminate = false
     /// A decision made before `applicationShouldTerminate(_:)` returned.
     private var synchronousDecision: Bool?
+    /// True while the "Quit Relay while sharing … with a DiGiCo iPad?" warning is open.
+    private(set) var isConfirmingQuit = false
+    /// Quits the app. Tests replace it.
+    var terminate: () -> Void = { NSApp.terminate(nil) }
+
+    /// Shows the quit warning (`ask` returns true to go on quitting). Relay's own Quit
+    /// asked for while it's open (Cmd+Q, the Quit menu) is dropped: AppKit quits on a
+    /// terminate(_:) made inside the delegate's warning without asking it again, so the
+    /// quit went ahead even when Cancel was clicked next.
+    func confirmQuit(_ ask: () -> Bool) -> Bool {
+        isConfirmingQuit = true
+        defer { isConfirmingQuit = false }
+        return ask()
+    }
 
     func beginInteractiveTermination() {
         isAwaitingReply = true
@@ -1093,8 +1107,10 @@ final class AppTerminationCoordinator {
             // pending applicationShouldTerminate(_:) → .terminateLater cycle. The document
             // flow has already handled unsaved changes before calling this, so let
             // applicationShouldTerminate answer .terminateNow instead of asking again.
+            // Not while the quit warning is open: that quit is already being asked about.
+            guard !isConfirmingQuit else { return }
             shouldAllowImmediateTermination = true
-            NSApp.terminate(nil)
+            terminate()
             return
         }
         isAwaitingReply = false
