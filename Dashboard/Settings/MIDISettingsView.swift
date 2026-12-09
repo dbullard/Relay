@@ -56,6 +56,14 @@ struct ControlInputsSettingsView: View {
                 case .osc:
                     oscMonitor
                 }
+
+#if os(macOS)
+                GroupBox("Timecode Out") {
+                    MTCOutSettings()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 2)
+                }
+#endif
             }
             .padding(24)
         }
@@ -87,7 +95,7 @@ struct ControlInputsSettingsView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("MIDI & OSC Input")
+            Text("MIDI, OSC & Timecode")
                 .font(.title2.bold())
 
             Text("Monitor incoming MIDI and OSC signals. Use receive nodes in Graph view to map messages to automations.")
@@ -447,6 +455,125 @@ private enum ControlInputMIDIEndpointDiscovery {
         }
 
         return result
+    }
+}
+#endif
+
+#if os(macOS)
+/// MTC out: send timecode this Mac receives (a linked Relay computer, or LTC) as MIDI timecode.
+struct MTCOutSettings: View {
+    @ObservedObject private var output = MTCOutputService.shared
+    @ObservedObject private var hub = LinkTimecodeHub.shared
+    @ObservedObject private var ltcInputs = LTCInputService.shared
+
+    /// Tags: "off", "link:<device ID>", "ltcdev:<input UID>" (the channel has its own picker).
+    private var sourceSelection: Binding<String> {
+        Binding(
+            get: {
+                switch output.source {
+                case .off: return "off"
+                case .link(let id): return "link:\(id)"
+                case .ltc(let ref): return "ltcdev:\(ref.deviceUID)"
+                }
+            },
+            set: { tag in
+                if tag.hasPrefix("link:") {
+                    let id = String(tag.dropFirst("link:".count))
+                    let name = hub.availableSources.first { $0.deviceID == id }?.name ?? output.sourceName
+                    output.setSource(.link(deviceID: id), name: name)
+                } else if tag.hasPrefix("ltcdev:") {
+                    let uid = String(tag.dropFirst("ltcdev:".count))
+                    if case .ltc(let current) = output.source, current.deviceUID == uid { return }
+                    let name = ltcInputs.devices.first { $0.uid == uid }?.name
+                    output.setSource(.ltc(LTCInputRef(deviceUID: uid, channel: 0, deviceName: name)), name: name)
+                } else {
+                    output.setSource(.off, name: nil)
+                }
+            }
+        )
+    }
+
+    private var destinationSelection: Binding<String> {
+        Binding(
+            get: { output.destination.storedValue },
+            set: { output.setDestination(MTCOutDestination(storedValue: $0)) }
+        )
+    }
+
+    private var missingLinkID: String? {
+        guard case .link(let id) = output.source else { return nil }
+        return hub.availableSources.contains { $0.deviceID == id } ? nil : id
+    }
+
+    private var missingLTCUID: String? {
+        guard case .ltc(let ref) = output.source else { return nil }
+        return ltcInputs.devices.contains { $0.uid == ref.deviceUID } ? nil : ref.deviceUID
+    }
+
+    private var missingDestinationID: Int32? {
+        guard case .midi(let id) = output.destination else { return nil }
+        return output.destinations.contains { $0.id == id } ? nil : id
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Send MIDI timecode", selection: sourceSelection) {
+                Text("Off").tag("off")
+                if !hub.availableSources.isEmpty || missingLinkID != nil {
+                    Section("Relay link") {
+                        ForEach(hub.availableSources) { source in
+                            Text(source.name).tag("link:\(source.deviceID)")
+                        }
+                        if let missing = missingLinkID {
+                            Text("\(output.sourceName ?? "Saved device") (not sharing)").tag("link:\(missing)")
+                        }
+                    }
+                }
+                Section("Audio (LTC)") {
+                    ForEach(ltcInputs.devices) { device in
+                        Text(device.name).tag("ltcdev:\(device.uid)")
+                    }
+                    if let missing = missingLTCUID {
+                        Text("\(output.sourceName ?? "Saved input") (not connected)").tag("ltcdev:\(missing)")
+                    }
+                }
+            }
+            if case .ltc(let ref) = output.source {
+                LTCChannelPicker(deviceUID: ref.deviceUID, channel: Binding(
+                    get: { ref.channel },
+                    set: { channel in
+                        var updated = ref
+                        updated.channel = channel
+                        output.setSource(.ltc(updated), name: output.sourceName)
+                    }
+                ))
+            }
+            if output.source != .off {
+                Picker("MIDI output", selection: destinationSelection) {
+                    Text("Relay Timecode (virtual port)").tag(MTCOutDestination.virtualPort.storedValue)
+                    ForEach(output.destinations) { destination in
+                        Text(destination.name).tag(MTCOutDestination.midi(destination.id).storedValue)
+                    }
+                    if let missing = missingDestinationID {
+                        Text("Saved output (not connected)").tag(MTCOutDestination.midi(missing).storedValue)
+                    }
+                }
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    if let status = output.statusLine() {
+                        Text(status)
+                            .font(.caption)
+                    }
+                }
+            }
+            Text("Sends timecode this Mac receives as MIDI timecode, for lighting, video and DAW apps. Other apps on this Mac can pick Relay Timecode as a MIDI input.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear {
+            output.refreshDestinations()
+            ltcInputs.refreshDevices()
+        }
     }
 }
 #endif

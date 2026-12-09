@@ -22,7 +22,7 @@ enum DashboardSettingsInitialSelection {
     case planningCenter
     /// The External Devices page.
     case externalDevices
-    /// The Sync & Mirror page.
+    /// The Linked Computers page.
     case lan
 
     /// `userInfo` key on `.openSettingsRequested` naming the page to open.
@@ -63,8 +63,8 @@ struct DashboardSettingsView: View {
         case liveStream = "Live Stream"
         case smartLights = "Smart Lights"
         case devices = "External Devices"
-        case controlInputs = "MIDI & OSC Input"
-        case lan = "Sync & Mirror"
+        case controlInputs = "MIDI, OSC & Timecode"
+        case lan = "Linked Computers"
         case access = "Permissions"
         case preview = "Preview Features"
         case help = "Help & Diagnostics"
@@ -92,7 +92,7 @@ struct DashboardSettingsView: View {
             case .smartLights: return "lightbulb.2"
             case .devices: return "externaldrive.connected.to.line.below"
             case .controlInputs: return "pianokeys"
-            case .lan: return "arrow.triangle.2.circlepath"
+            case .lan: return "link"
             case .access: return "hand.raised"
             case .preview: return "testtube.2"
             case .help: return "questionmark.circle"
@@ -117,8 +117,9 @@ struct DashboardSettingsView: View {
             case .devices:
                 return ["console", "mixer", "digico", "yamaha", "qu", "allen", "wireless", "shure",
                         "sennheiser", "psm", "receiver", "external devices", "scan"]
-            case .controlInputs: return ["midi", "osc", "listen port", "external control", "trigger"]
-            case .lan: return ["lan", "network", "pairing", "mirror", "browser", "view-only", "link", "peers"]
+            case .controlInputs: return ["midi", "osc", "listen port", "external control", "trigger", "timecode", "mtc", "ltc"]
+            case .lan: return ["lan", "network", "pairing", "pair", "sync", "mirror", "browser", "web", "view-only", "link", "unlink",
+                               "peers", "computers", "port", "share", "variables", "timecode", "automations"]
             case .access: return ["access", "privacy", "permissions"]
             case .preview: return ["beta", "preview", "verbose", "logging", "wireless diagnostics"]
             case .help:

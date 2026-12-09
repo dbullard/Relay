@@ -308,7 +308,7 @@ private struct TimecodeSettingsView: View {
             #endif
 
             if hub.availableSources.isEmpty && config.linkSourceDeviceID == nil {
-                Text("To follow another Relay device's timecode, turn on Share timecode in its Sync & Mirror settings.")
+                Text("To follow another Relay device's timecode, choose a source under Timecode in its Linked Computers settings.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
