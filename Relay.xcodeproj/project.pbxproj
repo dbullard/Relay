@@ -519,6 +519,7 @@
 				Settings/DashboardRostersManagerView.swift,
 				Settings/DashboardSettingsView.swift,
 				Settings/DashboardTabSettingsView.swift,
+				Settings/DashboardWebBrowserSettingsView.swift,
 				Settings/ExternalDeviceEditorComponents.swift,
 				Settings/ConsoleBatteryNamesSection.swift,
 				Settings/ExternalDevicesSettingsView.swift,

@@ -477,14 +477,14 @@ final class LinkTimecodeSubscribeRouteTests: XCTestCase {
     }
 
     func test_unsignedIsRefused_signedGetsNotFoundWhileNotSharing() {
-        let d = UserDefaults.standard
+        let d = TestDefaults.make("LinkTimecodeLAN", in: self)
         for k in ["lan_sharing_enabled", "lan_allow_unpaired_read", "lan_browser_view_only_enabled", "lan_allow_legacy_unsigned"] {
             d.removeObject(forKey: k)
         }
-        DevicePairingStore.save(DevicePairingStore.setEnabled(true, deviceId: deviceId, deviceName: "C", deviceKind: nil, in: [:]))
+        DevicePairingStore.save(DevicePairingStore.setEnabled(true, deviceId: deviceId, deviceName: "C", deviceKind: nil, in: [:]), to: d)
         let store = InMemoryPairingSecretStore()
         store.setSecret(secret, for: deviceId)
-        let service = LANSharedTabsService(pairingSecretStore: store)
+        let service = LANSharedTabsService(pairingSecretStore: store, defaults: d)
         XCTAssertTrue(status(service.route(request: request(signed: false))).contains("401"))
         if LinkTimecodeHub.shared.shareSelection == .off {
             XCTAssertTrue(status(service.route(request: request(signed: true))).contains("404"))

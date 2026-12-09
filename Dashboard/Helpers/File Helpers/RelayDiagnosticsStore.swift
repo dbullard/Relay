@@ -421,7 +421,7 @@ final class RelayDiagnosticsStore: ObservableObject {
         let oscPort = oscPortRaw == 0 ? 8000 : oscPortRaw
 
         let lanSharingEnabled = defaults.bool(forKey: "lan_sharing_enabled")
-        let lanAllowUnpairedRead = defaults.bool(forKey: "lan_allow_unpaired_read")
+        let lanWebLinkEnabled = defaults.bool(forKey: "lan_browser_view_only_enabled")
         let pairedDevices = DevicePairingStore.load(from: defaults)
         let lanPairedDeviceCount = pairedDevices.values.filter { $0.isEnabled }.count
         let lanBlockedDeviceCount = pairedDevices.values.filter { !$0.isEnabled }.count
@@ -473,7 +473,7 @@ final class RelayDiagnosticsStore: ObservableObject {
         OSC Last Activity: RX \(oscRX) / TX \(oscTX) (Remote \(oscLastRemote))
         LAN Sharing: \(lanSharingEnabled ? "On" : "Off")
         \(lanPairingLine)
-        LAN Allow Unpaired Read: \(lanAllowUnpairedRead ? "On" : "Off")
+        LAN Web Browser Link: \(lanWebLinkEnabled ? "On" : "Off")
         Active Canvas Composition: \(activeCanvasCompositionSummary)
         Active Graph Composition: \(activeGraphCompositionSummary)
         Perf Summary: \(perfSummary.isEmpty ? "None" : perfSummary)

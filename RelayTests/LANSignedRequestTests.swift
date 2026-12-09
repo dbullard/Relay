@@ -5,15 +5,17 @@ import XCTest
 final class LANSignedRequestTests: XCTestCase {
     private let deviceId = "SIGNED-CLIENT"
     private let secret = Data(repeating: 9, count: 32)
+    /// This test's own settings store, so nothing here touches Relay's real settings.
+    private lazy var defaults: UserDefaults = TestDefaults.make("LANSignedRequest", in: self)
 
     private func prepare(legacyAllowed: Bool? = nil, withSecret: Bool = true) -> LANSharedTabsService {
-        let d = UserDefaults.standard
+        let d = defaults
         for k in ["lan_sharing_enabled", "lan_allow_unpaired_read", "lan_browser_view_only_enabled", "lan_allow_legacy_unsigned"] { d.removeObject(forKey: k) }
         if let legacyAllowed { d.set(legacyAllowed, forKey: "lan_allow_legacy_unsigned") }
-        DevicePairingStore.save(DevicePairingStore.setEnabled(true, deviceId: deviceId, deviceName: "C", deviceKind: nil, in: [:]))
+        DevicePairingStore.save(DevicePairingStore.setEnabled(true, deviceId: deviceId, deviceName: "C", deviceKind: nil, in: [:]), to: defaults)
         let store = InMemoryPairingSecretStore()
         if withSecret { store.setSecret(secret, for: deviceId) }
-        return LANSharedTabsService(pairingSecretStore: store)
+        return LANSharedTabsService(pairingSecretStore: store, defaults: defaults)
     }
 
     private func request(method: String = "GET", target: String = "/syncedPresence", body: Data = Data(),

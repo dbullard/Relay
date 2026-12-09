@@ -5,10 +5,12 @@ import Network
 @MainActor
 final class LANSyncedTabsServiceTests: XCTestCase {
 
+    /// This test's own settings store, so nothing here touches Relay's real settings.
+    private lazy var defaults: UserDefaults = TestDefaults.make("LANSyncedTabs", in: self)
+
     /// Removes LAN settings keys so each test starts from documented defaults
     /// (sharing enabled, pairing not effectively required).
     func resetLANDefaults() {
-        let defaults = UserDefaults.standard
         defaults.removeObject(forKey: "lan_pairing_enabled")
         defaults.removeObject(forKey: "lan_pairing_code")
         defaults.removeObject(forKey: "lan_sharing_enabled")
@@ -30,13 +32,13 @@ final class LANSyncedTabsServiceTests: XCTestCase {
             deviceKind: nil,
             in: [:]
         )
-        DevicePairingStore.save(paired)
+        DevicePairingStore.save(paired, to: defaults)
     }
 
     func testVariableSharingSwitchOnlyGatesComputerWideEndpoint() {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         let peer = makeTestPeer(deviceId: Self.testClientDeviceId, deviceName: "Test Client", deviceKind: .mac)
         service.setSyncedTabs([(
             groupID: "GROUP-ONE", tabName: "Shared Tab", exportedTabJSON: Data("{}".utf8),
@@ -55,7 +57,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testFreshServiceHasEmptySyncedState() {
         resetLANDefaults()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
 
         XCTAssertTrue(service.syncedRemoteManifests.isEmpty)
         XCTAssertTrue(service.localSyncedGroupIDs.isEmpty)
@@ -67,7 +69,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testPersonPhotoRouteRejectsTraversal() throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoRoute-\(UUID().uuidString)")
         let photos = root.appendingPathComponent("photos")
         try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
@@ -84,7 +86,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testSyncedTabStopRequiresAuthorization() throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         service.markGroupAsJoined("GROUP-X")
         let body = try JSONEncoder().encode(SyncedTabStopPayload(groupID: "GROUP-X", deviceID: "H", deviceName: "Host"))
 
@@ -100,7 +102,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testSyncedTabsHidesSubscriberIDsFromStrangers() {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         service.setSyncedTabs([(
             groupID: "GROUP-ONE", tabName: "Shared Tab", exportedTabJSON: Data("{}".utf8),
             version: SyncedTabVersion(revision: 1, editedAt: 1, editedByDeviceID: service.localDeviceID),
@@ -114,7 +116,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testPairRequestSanitizesNameAndCapsPendingQueue() throws {
         resetLANDefaults()
-        let service = LANSharedTabsService(pairingSecretStore: InMemoryPairingSecretStore())
+        let service = LANSharedTabsService(pairingSecretStore: InMemoryPairingSecretStore(), defaults: defaults)
         func pair(_ i: Int, name: String) -> String {
             let json = #"{"requestId":"R\#(i)","deviceId":"D\#(i)","deviceName":"\#(name)","reason":"join"}"#
             let b = Data(json.utf8)
@@ -148,8 +150,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testLegacyPairingCodeAuthorizesOlderRelayClientWithoutDeviceID() {
         resetLANDefaults()
-        UserDefaults.standard.set("shared-secret", forKey: "lan_pairing_code")
-        let service = LANSharedTabsService()
+        defaults.set("shared-secret", forKey: "lan_pairing_code")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let response = service.route(request: makeRequest(
             method: "GET",
@@ -164,8 +166,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testLegacyCodeCannotBypassModernDeviceApproval() {
         resetLANDefaults()
-        UserDefaults.standard.set("shared-secret", forKey: "lan_pairing_code")
-        let service = LANSharedTabsService()
+        defaults.set("shared-secret", forKey: "lan_pairing_code")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let response = service.route(request: makeRequest(
             method: "GET",
@@ -196,7 +198,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testRouteSyncedTabsReturnsEmptyManifestsInitially() throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
 
         let response = service.route(request: makeRequest(method: "GET", path: "/syncedTabs"))
         XCTAssertTrue(statusLine(response).contains("200"))
@@ -212,8 +214,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     /// requires already seeing a manifest that discovery refuses to return.
     func testRouteSyncedTabsIsVisibleToUnauthorizedCaller() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         service.setSyncedTabs([
             (
@@ -241,7 +243,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testSyncedTabsJoinedQueryRecordsLiveSubscriberForAuthorizedCaller() {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         service.setSyncedTabs([
             (
                 groupID: "GROUP-LIVE",
@@ -263,8 +265,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testSyncedTabsJoinedQueryIgnoresUnauthorizedCaller() {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
         service.setSyncedTabs([
             (
                 groupID: "GROUP-UNTRUSTED",
@@ -290,7 +292,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testSyncedTabsJoinedQueryIgnoresGroupTheHostDoesNotHost() {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         // Host has no synced tabs at all — GROUP-FOREIGN is not one of its hosted groups.
         _ = service.route(request: makeRequest(method: "GET", path: "/syncedTabs?joined=GROUP-FOREIGN"))
 
@@ -300,7 +302,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testSyncedTabsJoinedQuerySupportsMultipleGroupIDs() {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         service.setSyncedTabs([
             (groupID: "GROUP-A", tabName: "Tab A", exportedTabJSON: Data("{}".utf8), version: SyncedTabVersion(revision: 1, editedAt: 1000, editedByDeviceID: service.localDeviceID), lastEditedByDeviceName: service.localDeviceName, tileCount: 1, moduleTypes: [], schemaVersion: 1),
             (groupID: "GROUP-B", tabName: "Tab B", exportedTabJSON: Data("{}".utf8), version: SyncedTabVersion(revision: 1, editedAt: 1000, editedByDeviceID: service.localDeviceID), lastEditedByDeviceName: service.localDeviceName, tileCount: 1, moduleTypes: [], schemaVersion: 1)
@@ -315,7 +317,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testSyncedTabsResponseIncludesLiveSubscribersForHostedGroups() throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         service.setSyncedTabs([
             (groupID: "GROUP-BROADCAST", tabName: "Stage Plot", exportedTabJSON: Data("{}".utf8), version: SyncedTabVersion(revision: 1, editedAt: 1000, editedByDeviceID: service.localDeviceID), lastEditedByDeviceName: service.localDeviceName, tileCount: 1, moduleTypes: [], schemaVersion: 1)
         ])
@@ -339,7 +341,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testLiveSubscriberEntryExpiresAfterTTL() async throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         service.liveSubscriberLifetime = .milliseconds(200)
         service.setSyncedTabs([
             (groupID: "GROUP-TTL", tabName: "Stage Plot", exportedTabJSON: Data("{}".utf8), version: SyncedTabVersion(revision: 1, editedAt: 1000, editedByDeviceID: service.localDeviceID), lastEditedByDeviceName: service.localDeviceName, tileCount: 1, moduleTypes: [], schemaVersion: 1)
@@ -356,7 +358,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testLiveSubscriberSurvivesRapidRepoll() async throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         // Far longer than the test, so nothing expires for real: only a wrongly run cancelled
         // timer could remove the entry.
         service.liveSubscriberLifetime = .seconds(60)
@@ -396,8 +398,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     /// in order to request pairing to import it.
     func testRouteSharedTabsIsVisibleToUnauthorizedCaller() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         service.setSharedTabs([
             (shareId: "SHARE-DISCOVERY", tabName: "Lyrics", exportedTabJSON: Data("{}".utf8), tileCount: 2, moduleTypes: [], schemaVersion: 1)
@@ -415,7 +417,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testRouteSyncedTabPushAppliesNewerSnapshotAndQueuesPending() throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         service.markGroupAsJoined("GROUP-1")
 
         let snapshot = SyncedTabSnapshot(
@@ -446,7 +448,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testRouteSyncedTabPushIgnoresOlderSnapshot() throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         service.markGroupAsJoined("GROUP-2")
 
         let newer = SyncedTabSnapshot(
@@ -483,7 +485,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testRouteSyncedTabFetchReturns404ForUnknownGroup() {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
 
         let response = service.route(request: makeRequest(method: "GET", path: "/syncedTab/UNKNOWN-GROUP"))
         XCTAssertTrue(statusLine(response).contains("404"))
@@ -494,7 +496,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testSetSyncedTabsPublishesManifestAndServesSnapshot() throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
 
         service.setSyncedTabs([
             (
@@ -527,7 +529,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testConsumePendingSyncedSnapshotsDrainsQueue() throws {
         resetLANDefaults()
         trustTestClientDevice()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         service.markGroupAsJoined("GROUP-3")
 
         let snapshot = SyncedTabSnapshot(
@@ -552,8 +554,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testPairRequestFromNewDeviceIsPendingAndAppearsInQueue() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let payload = PairingRequestPayload(requestId: "req-1", deviceId: "device-a", deviceName: "MacBook", deviceKind: .macbook, reason: "import a shared tab")
         let response = service.route(request: makeRequest(method: "POST", path: "/pair/request", body: try JSONEncoder().encode(payload)))
@@ -570,8 +572,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testSecondPairRequestFromSameDeviceReplacesFirstPendingEntry() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let first = PairingRequestPayload(requestId: "req-2a", deviceId: "device-b", deviceName: "iPad", deviceKind: .ipad, reason: "join a Synced Tab")
         _ = service.route(request: makeRequest(method: "POST", path: "/pair/request", body: try JSONEncoder().encode(first)))
@@ -586,8 +588,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testPairRequestFromAlreadyPairedDeviceIsApprovedImmediately() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let payload = PairingRequestPayload(requestId: "req-3a", deviceId: "device-c", deviceName: "iPhone", deviceKind: .iphone, reason: "join a Synced Tab")
         _ = service.route(request: makeRequest(method: "POST", path: "/pair/request", body: try JSONEncoder().encode(payload)))
@@ -613,8 +615,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
         let previouslyTrusted = DevicePairingStore.setEnabled(
             true, deviceId: "device-connect", deviceName: "MacBook", deviceKind: .macbook, in: [:]
         )
-        DevicePairingStore.save(previouslyTrusted)
-        let service = LANSharedTabsService()
+        DevicePairingStore.save(previouslyTrusted, to: defaults)
+        let service = LANSharedTabsService(defaults: defaults)
 
         let payload = PairingRequestPayload(
             requestId: "req-connect-reapproval",
@@ -634,8 +636,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
         let previouslyTrusted = DevicePairingStore.setEnabled(
             true, deviceId: "device-connect-deny", deviceName: "MacBook", deviceKind: .macbook, in: [:]
         )
-        DevicePairingStore.save(previouslyTrusted)
-        let service = LANSharedTabsService()
+        DevicePairingStore.save(previouslyTrusted, to: defaults)
+        let service = LANSharedTabsService(defaults: defaults)
         let payload = PairingRequestPayload(
             requestId: "req-connect-deny",
             deviceId: "device-connect-deny",
@@ -668,8 +670,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testSetDeviceEnabledTrueResolvesPendingRequestAsApproved() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let payload = PairingRequestPayload(requestId: "req-6", deviceId: "device-f", deviceName: "iPad", deviceKind: .ipad, reason: "join a Synced Tab")
         _ = service.route(request: makeRequest(method: "POST", path: "/pair/request", body: try JSONEncoder().encode(payload)))
@@ -687,8 +689,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testSetDeviceEnabledFalseResolvesPendingRequestAsDenied() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let payload = PairingRequestPayload(requestId: "req-7", deviceId: "device-g", deviceName: "MacBook", deviceKind: .macbook, reason: "import a shared tab")
         _ = service.route(request: makeRequest(method: "POST", path: "/pair/request", body: try JSONEncoder().encode(payload)))
@@ -706,8 +708,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testForgetDeviceRemovesTrustEntirely() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let peer = makeTestPeer(deviceId: "device-h", deviceName: "iPad", deviceKind: .ipad)
         service.setDeviceEnabled(true, for: peer)
@@ -720,8 +722,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testForgetDeviceResolvesPendingRequestAsDenied() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let payload = PairingRequestPayload(requestId: "req-8", deviceId: "device-i", deviceName: "MacBook", deviceKind: .macbook, reason: "join a Synced Tab")
         _ = service.route(request: makeRequest(method: "POST", path: "/pair/request", body: try JSONEncoder().encode(payload)))
@@ -740,10 +742,10 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     func testPairRequestFromBlockedDeviceIsSilentlyDenied() throws {
         resetLANDefaults()
         let blocked = DevicePairingStore.setEnabled(false, deviceId: "device-d", deviceName: "Blocked iPad", deviceKind: .ipad, in: [:])
-        DevicePairingStore.save(blocked)
-        defer { UserDefaults.standard.removeObject(forKey: "lan_paired_devices") }
+        DevicePairingStore.save(blocked, to: defaults)
+        defer { defaults.removeObject(forKey: "lan_paired_devices") }
 
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         XCTAssertEqual(DevicePairingStore.status(for: "device-d", in: service.pairedDevices), .blocked)
 
         let payload = PairingRequestPayload(requestId: "req-4", deviceId: "device-d", deviceName: "Blocked iPad", deviceKind: .ipad, reason: "join a Synced Tab")
@@ -755,8 +757,8 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testPairRequestDuringCooldownIsDenied() throws {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        let service = LANSharedTabsService(defaults: defaults)
 
         let firstPayload = PairingRequestPayload(requestId: "req-5a", deviceId: "device-e", deviceName: "iPhone", deviceKind: .iphone, reason: "join a Synced Tab")
         _ = service.route(request: makeRequest(method: "POST", path: "/pair/request", body: try JSONEncoder().encode(firstPayload)))
@@ -775,16 +777,16 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testPairStatusReturns400WhenRequestIdMissing() {
         resetLANDefaults()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         let response = service.route(request: makeRequest(method: "GET", path: "/pair/status"))
         XCTAssertTrue(statusLine(response).contains("400"))
     }
 
     func testPairStatusReturns404WhenSharingDisabled() {
         resetLANDefaults()
-        UserDefaults.standard.set(false, forKey: "lan_sharing_enabled")
-        defer { UserDefaults.standard.removeObject(forKey: "lan_sharing_enabled") }
-        let service = LANSharedTabsService()
+        defaults.set(false, forKey: "lan_sharing_enabled")
+        defer { defaults.removeObject(forKey: "lan_sharing_enabled") }
+        let service = LANSharedTabsService(defaults: defaults)
         let response = service.route(request: makeRequest(method: "GET", path: "/pair/status?requestId=anything"))
         XCTAssertTrue(statusLine(response).contains("404"))
     }
@@ -813,7 +815,7 @@ final class LANSyncedTabsServiceTests: XCTestCase {
 
     func testForgetDeviceClearsAuthFailedFlagForThatPeer() {
         resetLANDefaults()
-        let service = LANSharedTabsService()
+        let service = LANSharedTabsService(defaults: defaults)
         let peer = makeTestPeer(deviceId: "TEST-FORGET-DEVICE", deviceName: "Test Device", deviceKind: nil)
 
         // Simulate a prior auth failure for this peer the same way the /syncedPresence
@@ -955,9 +957,9 @@ final class LANSyncedTabsServiceTests: XCTestCase {
     // fresh request the older build will prompt for and then trust by deviceId.
     func testPeerNeedsReconnectOnlyWhenPairedAndRejectingRequests() {
         resetLANDefaults()
-        UserDefaults.standard.removeObject(forKey: "lan_paired_devices")
-        defer { UserDefaults.standard.removeObject(forKey: "lan_paired_devices") }
-        let service = LANSharedTabsService()
+        defaults.removeObject(forKey: "lan_paired_devices")
+        defer { defaults.removeObject(forKey: "lan_paired_devices") }
+        let service = LANSharedTabsService(defaults: defaults)
         let peer = makeTestPeer(deviceId: "OLD-BUILD-DEVICE", deviceName: "Old Mac", deviceKind: nil)
 
         service.recordAuthFailureForTesting(endpointKey: peer.endpointKey)
