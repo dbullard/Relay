@@ -3,6 +3,7 @@ import SwiftUI
 
 #if os(macOS)
 import AppKit
+import os
 import WebKit
 
 @MainActor
@@ -342,6 +343,12 @@ struct DeleteKeyCatcher: NSViewRepresentable {
                 onSelectAll?()
                 return
             }
+            if let action = CanvasUndoShortcut.action(
+                modifiers: event.modifierFlags,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers
+            ), CanvasUndoShortcut.perform(action, undoManager: undoManager, event: event) {
+                return
+            }
             // 51 = Delete (backspace), 117 = Forward Delete
             if event.keyCode == 51 || event.keyCode == 117 {
                 onDelete?()
@@ -366,6 +373,53 @@ struct DeleteKeyCatcher: NSViewRepresentable {
             }
             super.keyDown(with: event)
         }
+    }
+}
+
+/// ⌘Z / ⇧⌘Z normally reach Edit ▸ Undo / Redo before the canvas sees them. On one Mac they
+/// didn't: Undo was enabled in the menu, yet ⌘Z fell through to the canvas's keyDown and
+/// beeped. When that happens the canvas undoes or redoes itself, and logs what the menu
+/// item looked like (Console: subsystem "Relay", category "keyboard") so the cause can be found.
+enum CanvasUndoShortcut {
+    enum Action: Equatable { case undo, redo }
+
+    private static let log = Logger(subsystem: "Relay", category: "keyboard")
+
+    static func action(modifiers: NSEvent.ModifierFlags, charactersIgnoringModifiers: String?) -> Action? {
+        guard charactersIgnoringModifiers?.lowercased() == "z" else { return nil }
+        switch modifiers.intersection([.command, .shift, .option, .control]) {
+        case [.command]: return .undo
+        case [.command, .shift]: return .redo
+        default: return nil
+        }
+    }
+
+    /// Returns false when there's nothing to undo or redo, so the caller keeps the usual beep.
+    @MainActor
+    static func perform(_ action: Action, undoManager: UndoManager?, event: NSEvent) -> Bool {
+        let selector = action == .undo ? Selector(("undo:")) : Selector(("redo:"))
+        let menuItem = NSApp.mainMenu.flatMap { MenuItemLocator.firstItem(in: $0, withAction: selector) }
+        let menuDescription = menuItem.map {
+            "title=\"\($0.title)\" key=\"\($0.keyEquivalent)\" mask=\($0.keyEquivalentModifierMask.rawValue) enabled=\($0.isEnabled)"
+        } ?? "none"
+        log.notice("""
+            ⌘Z fallback: \(action == .undo ? "undo" : "redo", privacy: .public) \
+            flags=\(event.modifierFlags.rawValue, privacy: .public) \
+            chars=\(event.charactersIgnoringModifiers ?? "", privacy: .public) \
+            keyCode=\(event.keyCode, privacy: .public) \
+            menuItem=[\(menuDescription, privacy: .public)] \
+            keyWindow=\(String(describing: NSApp.keyWindow.map { type(of: $0) }), privacy: .public)
+            """)
+        guard let undoManager else { return false }
+        switch action {
+        case .undo:
+            guard undoManager.canUndo else { return false }
+            undoManager.undo()
+        case .redo:
+            guard undoManager.canRedo else { return false }
+            undoManager.redo()
+        }
+        return true
     }
 }
 #endif
