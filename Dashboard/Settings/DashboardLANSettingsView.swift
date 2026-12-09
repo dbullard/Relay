@@ -92,7 +92,7 @@ struct DashboardLANSettingsView: View {
                                 Text("Work with other Relay computers")
                                 Text(sharingEnabled
                                      ? "This computer is visible as “\(lanService.localDeviceName)” and can link with others."
-                                     : "Other Relay computers can't see or link with this one.")
+                                     : "Other Relay computers can't see or link with this one. If another computer opens the same dashboard, both will run its automations.")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
