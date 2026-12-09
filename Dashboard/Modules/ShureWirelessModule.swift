@@ -2274,6 +2274,11 @@ final class ShureWirelessService: ObservableObject {
     private static var sharedServices: [String: ShureWirelessService] = [:]
     private static let nilDeviceKey = "nil-device"
 
+    /// The service already made for a device, without making one.
+    static func existing(for deviceID: UUID) -> ShureWirelessService? {
+        sharedServices.values.first { $0.deviceID == deviceID }
+    }
+
     /// Factory that returns a shared service instance for a given device.
     static func shared(for deviceID: UUID?) -> ShureWirelessService {
         let key = sharedServiceKey(for: deviceID)

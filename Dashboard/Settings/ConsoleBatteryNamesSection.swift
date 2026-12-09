@@ -15,10 +15,12 @@ struct ConsoleBatteryNamesSection: View {
     @State private var showsOptions = false
     @State private var matchResultTask: Task<Void, Never>?
     @State private var undoTask: Task<Void, Never>?
+    @State private var editingMappingID: UUID?
 
     private struct MatchResult: Equatable {
         let text: String
         let isSuccess: Bool
+        var detail: String? = nil
     }
 
     private struct RemovedInput: Equatable {
@@ -29,11 +31,6 @@ struct ConsoleBatteryNamesSection: View {
 
     private var device: ExternalDeviceConfig? { store.device(withID: deviceID) }
     private var settings: ConsoleBatteryNameSettings { device?.batteryNames ?? ConsoleBatteryNameSettings() }
-
-    /// Rows slide in from above and fade out; only a fade with Reduce Motion on.
-    private var rowTransition: AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity)
-    }
 
     private var listAnimation: Animation { .smooth(duration: 0.25) }
 
@@ -182,26 +179,21 @@ struct ConsoleBatteryNamesSection: View {
                     .transition(.opacity)
             }
 
-            ForEach(settings.mappings.sorted { $0.consoleChannel < $1.consoleChannel }) { mapping in
-                ConsoleBatteryMappingRow(
-                    mapping: mapping,
-                    length: length,
-                    showsActualName: settings.isEnabled,
-                    inputs: 1...max(1, highestInput),
-                    consoleNames: consoleNames,
-                    shureChannels: shureChannels,
-                    shureLabel: { label(for: $0) },
-                    missingShureLabel: missingLabel(for: mapping),
-                    isDuplicateInput: settings.mappings.first { $0.consoleChannel == mapping.consoleChannel }?.id != mapping.id,
-                    onChange: { updated in
-                        update { settings in
-                            guard let index = settings.mappings.firstIndex(where: { $0.id == updated.id }) else { return }
-                            settings.mappings[index] = updated
-                        }
-                    },
-                    onRemove: { remove(mapping) }
-                )
-                .transition(rowTransition)
+            if !settings.mappings.isEmpty {
+                Text(settings.isEnabled && service.holdReasonByDevice[deviceID] == nil
+                     ? "What each input shows. Click one to change its mic or name."
+                     : "What each input will show. Click one to change its mic or name.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 136), spacing: 8, alignment: .top)],
+                          alignment: .leading, spacing: 8) {
+                    ForEach(settings.mappings.sorted { $0.consoleChannel < $1.consoleChannel }) { mapping in
+                        tile(for: mapping, length: length, inputs: 1...max(1, highestInput),
+                             consoleNames: consoleNames, shureChannels: shureChannels)
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
+                    }
+                }
             }
 
             if let removed {
@@ -218,13 +210,7 @@ struct ConsoleBatteryNamesSection: View {
                 .buttonStyle(.bordered)
                 .disabled(shureChannels.isEmpty)
 
-                Button {
-                    addMapping(consoleNames: consoleNames, shureChannels: shureChannels)
-                } label: {
-                    Label("Add Input", systemImage: "plus")
-                }
-                .buttonStyle(.borderless)
-                .disabled(shureChannels.isEmpty)
+                addMicMenu(consoleNames: consoleNames, shureChannels: shureChannels)
 
                 if let matchResult {
                     Label {
@@ -243,7 +229,93 @@ struct ConsoleBatteryNamesSection: View {
                 Spacer(minLength: 0)
             }
             .controlSize(.small)
+
+            if let detail = matchResult?.detail {
+                Label(detail, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            }
         }
+    }
+
+    /// Adds a row for a mic picked from the ones not linked yet, paired with the input of the
+    /// same name if there is one.
+    private func addMicMenu(consoleNames: [Int: String], shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]) -> some View {
+        let used = Set(settings.mappings.map { "\($0.shureDeviceID)-\($0.shureChannel)" })
+        let free = shureChannels.filter { !used.contains($0.key) }
+        return Menu {
+            if free.isEmpty {
+                Text("Every mic is linked")
+            } else {
+                ForEach(free, id: \.key) { channel in
+                    Button(label(for: channel)) {
+                        addMapping(for: channel, consoleNames: consoleNames)
+                    }
+                }
+            }
+        } label: {
+            Label("Add Mic", systemImage: "plus")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .disabled(shureChannels.isEmpty)
+        .help("Pick a mic; Relay pairs it with the input of the same name if there is one.")
+    }
+
+    /// One input's strip, opening its editor in a popover.
+    private func tile(for mapping: ConsoleBatteryNameMapping, length: Int, inputs: ClosedRange<Int>,
+                      consoleNames: [Int: String], shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]) -> some View {
+        let note = sharedNameNote(for: mapping, shureChannels: shureChannels)
+        let isDuplicate = settings.mappings.first { $0.consoleChannel == mapping.consoleChannel }?.id != mapping.id
+        let isEditing = Binding(
+            get: { editingMappingID == mapping.id },
+            set: { open in
+                if open { editingMappingID = mapping.id } else if editingMappingID == mapping.id { editingMappingID = nil }
+            }
+        )
+        return ConsoleBatteryMappingTile(
+            mapping: mapping,
+            length: length,
+            showsActualName: settings.isEnabled,
+            needsAttention: isDuplicate || mapping.baseName.isEmpty || note != nil,
+            micName: micName(for: mapping),
+            isEditing: isEditing
+        )
+        .popover(isPresented: isEditing, arrowEdge: .bottom) {
+            ConsoleBatteryMappingRow(
+                mapping: settings.mappings.first { $0.id == mapping.id } ?? mapping,
+                length: length,
+                showsActualName: settings.isEnabled,
+                inputs: inputs,
+                consoleNames: consoleNames,
+                shureChannels: shureChannels,
+                shureLabel: { pickerLabel(for: $0, excluding: mapping) },
+                missingShureLabel: missingLabel(for: mapping),
+                sharedNameNote: note,
+                isDuplicateInput: isDuplicate,
+                onChange: { updated in
+                    update { settings in
+                        guard let index = settings.mappings.firstIndex(where: { $0.id == updated.id }) else { return }
+                        settings.mappings[index] = updated
+                    }
+                },
+                onRemove: {
+                    editingMappingID = nil
+                    remove(mapping)
+                }
+            )
+            .padding(14)
+            .frame(width: 460)
+        }
+    }
+
+    /// The receiver and channel feeding an input, for its strip.
+    private func micName(for mapping: ConsoleBatteryNameMapping) -> String {
+        let receiver = store.device(withID: mapping.shureDeviceID)?.name ?? "Missing receiver"
+        return "\(receiver) CH \(mapping.shureChannel)"
     }
 
     private func emptyState(hasShure: Bool) -> some View {
@@ -257,7 +329,7 @@ struct ConsoleBatteryNamesSection: View {
                         "When a mic and a console input share a name, like \u{201C}Wes\u{201D}, Relay links them by itself. Match by Name links the ones it already knows.")
             }
             return ("wand.and.stars", "No mics linked yet",
-                    "Match by Name pairs mics with inputs of the same name; Add Input pairs one by hand.")
+                    "Match by Name pairs mics with inputs of the same name; Add Mic pairs one by hand.")
         }()
         return VStack(spacing: 6) {
             Image(systemName: symbol)
@@ -299,6 +371,28 @@ struct ConsoleBatteryNamesSection: View {
         return store.shureChannelDisplayLabel(device: shureDevice, channelIndex: channel.channel)
     }
 
+    /// A mic's label in a row's picker, saying which other input it already feeds.
+    private func pickerLabel(for channel: ConsoleBatteryAutoMapper.ShureChannel, excluding mapping: ConsoleBatteryNameMapping) -> String {
+        let others = settings.mappings
+            .filter { $0.id != mapping.id && $0.shureDeviceID == channel.deviceID && $0.shureChannel == channel.channel }
+            .map(\.consoleChannel)
+            .sorted()
+        guard !others.isEmpty else { return label(for: channel) }
+        return "\(label(for: channel)) (on input \(others.map(String.init).joined(separator: ", ")))"
+    }
+
+    /// When other packs carry the same name as this row's mic: which, so the user can check
+    /// Relay picked the right one.
+    private func sharedNameNote(for mapping: ConsoleBatteryNameMapping, shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]) -> String? {
+        guard let mine = shureChannels.first(where: { $0.deviceID == mapping.shureDeviceID && $0.channel == mapping.shureChannel }),
+              !ConsoleBatteryAutoMapper.isGeneric(mine.name) else { return nil }
+        let key = ConsoleBatteryAutoMapper.normalized(mine.name)
+        let twins = shureChannels.filter { $0.key != mine.key && ConsoleBatteryAutoMapper.normalized($0.name) == key }
+        guard let twin = twins.first, let receiver = store.device(withID: twin.deviceID) else { return nil }
+        let more = twins.count > 1 ? " and \(twins.count - 1) more" : ""
+        return "\(receiver.name) CH \(twin.channel)\(more) is also named \u{201C}\(ConsoleBatteryNameFormat.strip(mine.name))\u{201D}. Pick the mic that feeds this input."
+    }
+
     /// The mic picker's label for a channel no longer in the mic list.
     private func missingLabel(for mapping: ConsoleBatteryNameMapping) -> String {
         guard let shureDevice = store.device(withID: mapping.shureDeviceID) else { return "Missing receiver" }
@@ -311,47 +405,64 @@ struct ConsoleBatteryNamesSection: View {
     // MARK: Actions
 
     private func matchByName(consoleNames: [Int: String], shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]) {
-        let suggestions = ConsoleBatteryAutoMapper.suggest(
-            consoleNames: consoleNames, shureChannels: shureChannels, existing: settings.mappings
+        let report = ConsoleBatteryAutoMapper.match(
+            consoleNames: consoleNames, shureChannels: shureChannels, existing: settings.mappings,
+            guessSharedMics: true
         )
+        let suggestions = report.mappings
         withAnimation(listAnimation) { update { $0.addMappings(suggestions) } }
+        var notes: [String] = []
+        if !report.guessedMicNames.isEmpty {
+            notes.append("More than one pack is named \(Self.quotedList(report.guessedMicNames)). Relay picked one for each; check the inputs marked in orange.")
+        }
+        if !report.sharedInputNames.isEmpty {
+            notes.append("More than one input is named \(Self.quotedList(report.sharedInputNames)), so those mics weren\u{2019}t linked. Add them with Add Mic.")
+        }
+        let detail = notes.isEmpty ? nil : notes.joined(separator: " ")
         if suggestions.isEmpty {
             showMatchResult(MatchResult(
                 text: consoleNames.isEmpty ? "Read the console\u{2019}s channel names first." : "Everything with a matching name is linked.",
-                isSuccess: false
+                isSuccess: false,
+                detail: detail
             ))
         } else {
             matchSuccesses += 1
             showMatchResult(MatchResult(
                 text: "Linked \(suggestions.count) mic\(suggestions.count == 1 ? "" : "s")",
-                isSuccess: true
+                isSuccess: true,
+                detail: detail
             ))
         }
+    }
+
+    /// \u{201C}WL 1\u{201D}, \u{201C}WL 2\u{201D} and 2 more.
+    private static func quotedList(_ names: [String]) -> String {
+        ConsoleBatteryNameService.list(names.map { "\u{201C}\($0)\u{201D}" })
     }
 
     private func showMatchResult(_ result: MatchResult) {
         matchResultTask?.cancel()
         withAnimation(listAnimation) { matchResult = result }
         matchResultTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(result.detail == nil ? 4 : 12))
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.15)) { matchResult = nil }
         }
     }
 
-    private func addMapping(consoleNames: [Int: String], shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]) {
-        let usedShure = Set(settings.mappings.map { "\($0.shureDeviceID)-\($0.shureChannel)" })
-        let shure = shureChannels.first { !usedShure.contains("\($0.deviceID)-\($0.channel)") } ?? shureChannels.first
-        guard let shure else { return }
-        let usedInputs = Set(settings.mappings.map(\.consoleChannel))
-        let input = consoleNames.keys.sorted().first { !usedInputs.contains($0) } ?? ((usedInputs.max() ?? 0) + 1)
+    private func addMapping(for shure: ConsoleBatteryAutoMapper.ShureChannel, consoleNames: [Int: String]) {
+        let input = ConsoleBatteryAutoMapper.bestInput(for: shure, consoleNames: consoleNames, existing: settings.mappings)
+        let added = ConsoleBatteryNameMapping(
+            consoleChannel: input, shureDeviceID: shure.deviceID, shureChannel: shure.channel,
+            baseName: ConsoleBatteryNameFormat.strip(consoleNames[input] ?? "")
+        )
         withAnimation(listAnimation) {
-            update {
-                $0.mappings.append(ConsoleBatteryNameMapping(
-                    consoleChannel: input, shureDeviceID: shure.deviceID, shureChannel: shure.channel,
-                    baseName: ConsoleBatteryNameFormat.strip(consoleNames[input] ?? "")
-                ))
-            }
+            update { $0.mappings.append(added) }
+        }
+        // Open it once its strip is in place, so the input can be checked or changed.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            editingMappingID = added.id
         }
     }
 
@@ -468,6 +579,7 @@ private struct ConsoleBatteryMappingRow: View {
     let shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]
     let shureLabel: (ConsoleBatteryAutoMapper.ShureChannel) -> String
     let missingShureLabel: String
+    let sharedNameNote: String?
     let isDuplicateInput: Bool
     let onChange: (ConsoleBatteryNameMapping) -> Void
     let onRemove: () -> Void
@@ -556,7 +668,7 @@ private struct ConsoleBatteryMappingRow: View {
                         .foregroundStyle(.orange)
                 } else {
                     BatteryStripPreview(mapping: mapping, length: length, showsActualName: showsActualName)
-                    if mapping.linkedByName {
+                    if mapping.linkedByName, sharedNameNote == nil {
                         Label("Linked by name", systemImage: "wand.and.stars")
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -565,6 +677,13 @@ private struct ConsoleBatteryMappingRow: View {
                 Spacer(minLength: 0)
             }
             .font(.caption)
+
+            if let sharedNameNote, !isDuplicateInput {
+                Label(sharedNameNote, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .onAppear { baseDraft = mapping.baseName }
         .onChange(of: mapping.baseName) { _, newValue in
@@ -585,6 +704,55 @@ private struct ConsoleBatteryMappingRow: View {
     }
 }
 
+/// One linked input as a small scribble strip: its number, what it will show, and an orange
+/// edge when it needs a look. Tapping it opens the full editor.
+private struct ConsoleBatteryMappingTile: View {
+    let mapping: ConsoleBatteryNameMapping
+    let length: Int
+    let showsActualName: Bool
+    let needsAttention: Bool
+    let micName: String
+    @Binding var isEditing: Bool
+
+    var body: some View {
+        Button { isEditing = true } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    Text("\(mapping.consoleChannel)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Text(micName)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if needsAttention {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+                }
+                BatteryStripPreview(mapping: mapping, length: length, showsActualName: showsActualName,
+                                    showsCaption: false, expands: true)
+            }
+            .padding(6)
+            .background(.quaternary.opacity(isEditing ? 0.9 : 0.45), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(needsAttention ? Color.orange.opacity(0.7) : Color.clear, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help("Input \(mapping.consoleChannel) follows \(micName). Click to change it.")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Input \(mapping.consoleChannel), \(mapping.baseName), from \(micName)\(needsAttention ? ", needs checking" : "")")
+        .accessibilityHint("Opens the editor")
+    }
+}
+
 /// What a console input shows, drawn like a small scribble strip, with the pack's battery.
 /// While Relay is renaming it shows the name actually sent; otherwise a live preview.
 private struct BatteryStripPreview: View {
@@ -592,14 +760,16 @@ private struct BatteryStripPreview: View {
     let length: Int
     let showsActualName: Bool
     var showsCaption = true
+    var expands = false
 
     var body: some View {
         if let receiver = ExternalDevicesStore.shared.device(withID: mapping.shureDeviceID), receiver.kind == .shureWireless {
             LiveBatteryStrip(service: ShureWirelessService.shared(for: receiver.id), mapping: mapping,
-                             length: length, showsActualName: showsActualName, showsCaption: showsCaption)
+                             length: length, showsActualName: showsActualName, showsCaption: showsCaption,
+                             expands: expands)
         } else {
             BatteryStrip(text: ConsoleBatteryNameFormat.compose(base: mapping.baseName, level: .none, maxLength: length),
-                         level: .none, isPreview: !showsActualName, showsCaption: showsCaption)
+                         level: .none, isPreview: !showsActualName, showsCaption: showsCaption, expands: expands)
         }
     }
 }
@@ -610,6 +780,7 @@ private struct LiveBatteryStrip: View {
     let length: Int
     let showsActualName: Bool
     let showsCaption: Bool
+    let expands: Bool
 
     var body: some View {
         let level = ConsoleBatteryNameService.liveReading(service, channel: mapping.shureChannel).level
@@ -618,7 +789,8 @@ private struct LiveBatteryStrip: View {
             text: sent ?? ConsoleBatteryNameFormat.compose(base: mapping.baseName, level: level, maxLength: length),
             level: sent.flatMap { ConsoleBatteryNameFormat.level(inName: $0) } ?? level,
             isPreview: sent == nil,
-            showsCaption: showsCaption
+            showsCaption: showsCaption,
+            expands: expands
         )
     }
 }
@@ -628,6 +800,7 @@ private struct BatteryStrip: View {
     let level: ConsoleBatteryLevel
     let isPreview: Bool
     let showsCaption: Bool
+    var expands = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -672,7 +845,9 @@ private struct BatteryStrip: View {
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .contentTransition(reduceMotion ? .identity : .numericText())
+                    .lineLimit(1)
             }
+            .frame(maxWidth: expands ? .infinity : nil, alignment: .leading)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 5, style: .continuous))

@@ -446,6 +446,27 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         XCTAssertEqual(mapping(devices)?.lastSentName, "Wes 80%")
     }
 
+    func testARequestedTickRenamesWithoutWaitingForTheTimer() async throws {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        service.requestTick(after: 0)
+        // Several requests in a row run one tick, not one each.
+        service.requestTick(after: 0.05)
+        service.requestTick(after: 0.05)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(sent, ["3=Wes 80%"])
+    }
+
+    func testOnlyPairChangesCountAsSettingsChanges() {
+        var devices = makeDevices().list
+        let before = ConsoleBatteryNameService.settingsFingerprint(devices)
+        // What Relay saves after a rename doesn't need another tick.
+        devices[0].batteryNames?.mappings[0].lastSentName = "Wes 80%"
+        XCTAssertEqual(ConsoleBatteryNameService.settingsFingerprint(devices), before)
+        devices[0].batteryNames?.mappings[0].shureChannel = 2
+        XCTAssertNotEqual(ConsoleBatteryNameService.settingsFingerprint(devices), before)
+    }
+
     func testTurningTheFeatureOffRestoresTheBaseName() async {
         let devices = makeDevices()
         let service = makeService(devices)
@@ -1248,6 +1269,102 @@ final class ConsoleBatteryAutoMapperTests: XCTestCase {
         XCTAssertEqual(ConsoleBatteryAutoMapper.suggest(
             consoleNames: [5: "Wes"], shureChannels: [shure(1, "Wes")], existing: existing
         ), [])
+    }
+
+    func testNumberedLabelsPairOnlyWithTheSameNumber() {
+        let mappings = ConsoleBatteryAutoMapper.suggest(
+            consoleNames: [45: "WL 1", 46: "WL 2", 54: "WL 10", 57: "WL 13"],
+            shureChannels: [shure(1, "WL 1"), shure(2, "WL 10"), shure(3, "WL 2"), shure(4, "WL 3")],
+            existing: []
+        )
+        XCTAssertEqual(mappings.map(\.consoleChannel), [45, 46, 54])
+        XCTAssertEqual(mappings.map(\.shureChannel), [1, 3, 2])
+        XCTAssertFalse(ConsoleBatteryAutoMapper.isGeneric("WL 3"))
+        XCTAssertFalse(ConsoleBatteryAutoMapper.isGeneric("Mic 2"))
+        XCTAssertTrue(ConsoleBatteryAutoMapper.isGeneric("Input 3"))
+    }
+
+    func testNamesWithDifferentNumbersNeverMatch() {
+        XCTAssertFalse(ConsoleBatteryAutoMapper.namesMatch("WL 1", "WL 10"))
+        XCTAssertFalse(ConsoleBatteryAutoMapper.namesMatch("ACO 1", "ACO 2"))
+        XCTAssertFalse(ConsoleBatteryAutoMapper.namesMatch("Vocal 1", "Vocal 10"))
+        XCTAssertFalse(ConsoleBatteryAutoMapper.namesMatch("Wes", "Wes 2"))
+        XCTAssertTrue(ConsoleBatteryAutoMapper.namesMatch("WL-3", "wl 3"))
+        XCTAssertTrue(ConsoleBatteryAutoMapper.namesMatch("Choir 12", "Choir 12 Sop"))
+        // A first word alone doesn't pair numbered names: "BP 3" has no "BP 1" twin.
+        XCTAssertEqual(ConsoleBatteryAutoMapper.suggest(
+            consoleNames: [34: "BP 1"], shureChannels: [shure(1, "BP 3")], existing: []
+        ), [])
+    }
+
+    func testASharedMicNameGoesToThePackThatIsOn() {
+        let other = UUID()
+        let report = ConsoleBatteryAutoMapper.match(
+            consoleNames: [45: "WL 1"],
+            shureChannels: [shure(1, "WL 1"), .init(deviceID: other, channel: 1, name: "WL 1", transmitterOn: true)],
+            existing: []
+        )
+        XCTAssertEqual(report.mappings.map(\.shureDeviceID), [other])
+        XCTAssertEqual(report.sharedMicNames, [])
+    }
+
+    func testASharedMicNameIsGuessedOnlyWhenAsked() {
+        let other = UUID()
+        let channels = [shure(1, "WL 1"), ConsoleBatteryAutoMapper.ShureChannel(deviceID: other, channel: 1, name: "WL 1")]
+        let automatic = ConsoleBatteryAutoMapper.match(consoleNames: [45: "WL 1"], shureChannels: channels, existing: [])
+        XCTAssertEqual(automatic.mappings, [])
+        XCTAssertEqual(automatic.sharedMicNames, ["WL 1"])
+
+        let byHand = ConsoleBatteryAutoMapper.match(consoleNames: [45: "WL 1"], shureChannels: channels, existing: [],
+                                                     guessSharedMics: true)
+        XCTAssertEqual(byHand.mappings.map(\.consoleChannel), [45])
+        XCTAssertEqual(byHand.mappings.map(\.shureDeviceID), [receiver])
+        XCTAssertEqual(byHand.guessedMicNames, ["WL 1"])
+    }
+
+    func testASharedInputNameIsReportedNotGuessed() {
+        let report = ConsoleBatteryAutoMapper.match(
+            consoleNames: [11: "BASS", 39: "Bass"], shureChannels: [shure(1, "Bass")], existing: [],
+            guessSharedMics: true
+        )
+        XCTAssertEqual(report.mappings, [])
+        XCTAssertEqual(report.sharedInputNames, ["BASS"])
+    }
+
+    func testAChurchRigWithNumberedPacksLinksEveryMic() {
+        // Four single receivers and a quad both carry "WL 1"-"WL 4"; the quads go on to WL 12.
+        var console: [Int: String] = [15: "ACO 1", 16: "ACO 2", 34: "BP 1", 35: "BP 2", 1: "KICK IN", 11: "BASS", 39: "BASS"]
+        for n in 1...14 { console[44 + n] = "WL \(n)" }
+        var channels: [ConsoleBatteryAutoMapper.ShureChannel] = []
+        for n in 1...4 { channels.append(.init(deviceID: UUID(), channel: 1, name: "WL \(n)")) }
+        for quad in 0..<3 {
+            let id = UUID()
+            for ch in 1...4 { channels.append(.init(deviceID: id, channel: ch, name: "WL \(quad * 4 + ch)")) }
+        }
+        for name in ["WL 13", "WL 14", "ACO 1", "ACO 2", "BP 1", "BP 2"] {
+            channels.append(.init(deviceID: UUID(), channel: 1, name: name))
+        }
+        let report = ConsoleBatteryAutoMapper.match(consoleNames: console, shureChannels: channels, existing: [],
+                                                    guessSharedMics: true)
+        XCTAssertEqual(Set(report.mappings.map(\.consoleChannel)), Set([15, 16, 34, 35] + Array(45...58)))
+        XCTAssertEqual(report.guessedMicNames, ["WL 1", "WL 2", "WL 3", "WL 4"])
+        // With every pack off, the shared names go to the first quad, whose four channels all
+        // line up, not to the single receivers listed before it.
+        let firstQuad = channels[4].deviceID
+        XCTAssertEqual(Set(report.mappings.filter { (45...48).contains($0.consoleChannel) }.map(\.shureDeviceID)), [firstQuad])
+
+        // Left to itself, Relay links all but the four it can't tell apart.
+        let automatic = ConsoleBatteryAutoMapper.match(consoleNames: console, shureChannels: channels, existing: [])
+        XCTAssertEqual(automatic.mappings.count, 14)
+        XCTAssertEqual(automatic.sharedMicNames, ["WL 1", "WL 2", "WL 3", "WL 4"])
+    }
+
+    func testAMicAddedByHandLandsOnItsNamedInput() {
+        let names = [1: "KICK IN", 44: "WES", 45: "WL 1", 81: "Ch 81"]
+        XCTAssertEqual(ConsoleBatteryAutoMapper.bestInput(for: shure(1, "WL 1"), consoleNames: names, existing: []), 45)
+        // No input of that name: the first free input with a real name.
+        let taken = [ConsoleBatteryNameMapping(consoleChannel: 1, shureDeviceID: receiver, shureChannel: 9, baseName: "KICK IN")]
+        XCTAssertEqual(ConsoleBatteryAutoMapper.bestInput(for: shure(2, "Spare"), consoleNames: names, existing: taken), 44)
     }
 
     func testRelaysSuffixDoesntSpoilAMatch() {
