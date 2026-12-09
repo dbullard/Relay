@@ -30,6 +30,15 @@ struct ConsoleBatteryNamesSection: View {
                         statusRow
                     }
 
+                    if settings.hasContent {
+                        ForEach(service.peersNotSharing.sorted { $0.value.name < $1.value.name }, id: \.key) { entry in
+                            Label("Not shared with \(entry.value.name): it \(entry.value.reason).",
+                                  systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+
                     Divider()
                     mappingList(device: device, model: model)
 

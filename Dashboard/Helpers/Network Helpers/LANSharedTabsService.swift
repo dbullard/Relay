@@ -4003,18 +4003,38 @@ private func pollBatteryNamesOnce() async {
     let now = Date()
     if let last = lastBatteryNamesPollAt, now.timeIntervalSince(last) < 5 { return }
     lastBatteryNamesPollAt = now
+    let service = ConsoleBatteryNameService.shared
+    var polled = Set<String>()
     for peer in peers {
         guard !disabledPeerEndpointKeys.contains(peer.endpointKey),
               let pair = pairedDevices[peer.deviceId], pair.isEnabled,
               let url = makePeerURL(host: peer.host, port: peer.port, path: "/batteryNames/v1") else { continue }
+        polled.insert(peer.deviceId)
+        let name = peer.deviceName ?? pair.deviceName
         guard let (data, response) = try? await URLSession.shared.data(for: makePeerRequest(url: url)),
-              pollingEnabled,
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              data.count <= 1_000_000,
-              let shares = try? JSONDecoder().decode([ConsoleBatteryNameShare].self, from: data),
-              shares.count <= 200 else { continue }
-        ConsoleBatteryNameService.shared.receiveShared(shares)
+              pollingEnabled else {
+            service.notePeerSharing(peerID: peer.deviceId, name: name, sharing: nil)
+            continue
+        }
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200:
+            guard data.count <= 1_000_000,
+                  let shares = try? JSONDecoder().decode([ConsoleBatteryNameShare].self, from: data),
+                  shares.count <= 200 else { continue }
+            service.notePeerSharing(peerID: peer.deviceId, name: name, sharing: true)
+            service.receiveShared(shares)
+        case 404:
+            // Relay before battery names doesn't know this request.
+            service.notePeerSharing(peerID: peer.deviceId, name: name, sharing: false,
+                                    reason: "runs an older Relay; update it there")
+        case 401, 403:
+            service.notePeerSharing(peerID: peer.deviceId, name: name, sharing: false,
+                                    reason: "has Relay sharing off, or isn\u{2019}t paired with this computer")
+        default:
+            service.notePeerSharing(peerID: peer.deviceId, name: name, sharing: nil)
+        }
     }
+    service.keepPeers(polled)
 }
 
 private func pollSyncedVariablesOnce() async {

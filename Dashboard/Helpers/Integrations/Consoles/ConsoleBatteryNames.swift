@@ -88,6 +88,15 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
     /// When the part shared with other Relay computers last changed (everything but
     /// `lastSentName`). Nil until this computer first sees the settings.
     var updatedAt: Date?
+    /// Edit counter for the shared part: each edit is one more than any version seen, so
+    /// paired computers agree which is newest whatever their clocks say.
+    var revision = 0
+    /// The Relay computer that made `revision` (breaks ties between equal counters).
+    var revisionOrigin: String?
+    /// The highest edit counter this setup includes from each Relay computer. A setup
+    /// that includes this computer's current version replaces it; two setups that don't
+    /// include each other's versions were edited separately and are combined.
+    var seenRevisions: [String: Int] = [:]
     /// Pairs another Relay computer shared whose Shure receiver this computer doesn't have.
     /// Kept so sharing back doesn't drop them.
     var foreignMappings: [ConsoleBatteryNameShare.Mapping] = []
@@ -113,6 +122,7 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case isEnabled, stepPercent, minimumInterval, nameLengthOverride, mappings
         case autoLinkByName, removedPairs, offerDismissed, updatedAt, foreignMappings
+        case revision, revisionOrigin, seenRevisions
     }
 
     init(from decoder: Decoder) throws {
@@ -127,6 +137,14 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
         offerDismissed = try c.decodeIfPresent(Bool.self, forKey: .offerDismissed) ?? false
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
         foreignMappings = (try? c.decodeIfPresent([ConsoleBatteryNameShare.Mapping].self, forKey: .foreignMappings)) ?? []
+        revision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 0
+        revisionOrigin = try c.decodeIfPresent(String.self, forKey: .revisionOrigin)
+        seenRevisions = try c.decodeIfPresent([String: Int].self, forKey: .seenRevisions) ?? [:]
+    }
+
+    /// Whether this setup holds anything a user or automatic linking chose.
+    var hasContent: Bool {
+        isEnabled || !mappings.isEmpty || !removedPairs.isEmpty || !foreignMappings.isEmpty
     }
 
     /// Everything shared with other Relay computers, as text: two settings with the same
@@ -134,6 +152,10 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
     var sharedFingerprint: String {
         var copy = self
         copy.updatedAt = nil
+        copy.revision = 0
+        copy.revisionOrigin = nil
+        copy.seenRevisions = [:]
+        copy.removedPairs.sort()
         for index in copy.mappings.indices { copy.mappings[index].lastSentName = nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -648,6 +670,9 @@ struct ConsoleBatteryNameShare: Codable, Equatable {
 
     var consoleKey: String
     var updatedAt: Date
+    var revision: Int
+    var origin: String
+    var seenRevisions: [String: Int]
     var isEnabled: Bool
     var stepPercent: Int
     var minimumInterval: TimeInterval
@@ -673,7 +698,9 @@ struct ConsoleBatteryNameShare: Codable, Equatable {
             return "\(parts[0])#\(key)#\(parts[2])"
         }
         return ConsoleBatteryNameShare(
-            consoleKey: console.batteryShareKey, updatedAt: updatedAt, isEnabled: settings.isEnabled,
+            consoleKey: console.batteryShareKey, updatedAt: updatedAt,
+            revision: settings.revision, origin: settings.revisionOrigin ?? "",
+            seenRevisions: settings.seenRevisions, isEnabled: settings.isEnabled,
             stepPercent: settings.stepPercent, minimumInterval: settings.minimumInterval,
             nameLengthOverride: settings.nameLengthOverride, autoLinkByName: settings.autoLinkByName,
             offerDismissed: settings.offerDismissed, mappings: mappings, removedPairs: removed
@@ -694,6 +721,9 @@ struct ConsoleBatteryNameShare: Codable, Equatable {
         result.autoLinkByName = autoLinkByName
         result.offerDismissed = offerDismissed
         result.updatedAt = updatedAt
+        result.revision = revision
+        result.revisionOrigin = origin
+        result.seenRevisions = Self.mergedSeen(local?.seenRevisions ?? [:], seenRevisions, origin: origin, revision: revision)
 
         let localMappings = local?.mappings ?? []
         var mappings: [ConsoleBatteryNameMapping] = []
@@ -724,6 +754,80 @@ struct ConsoleBatteryNameShare: Codable, Equatable {
             guard let id = idsByKey[key] else { return nil }
             return "\(input)#\(id.uuidString)#\(channel)"
         }
+        return result
+    }
+}
+
+extension ConsoleBatteryNameShare {
+    /// Whether version (`revision`, `origin`) is newer than (`otherRevision`, `otherOrigin`):
+    /// the higher counter wins, and for equal counters the same computer wins everywhere.
+    static func isNewer(revision: Int, origin: String, than otherRevision: Int, _ otherOrigin: String) -> Bool {
+        revision != otherRevision ? revision > otherRevision : origin > otherOrigin
+    }
+
+    static func mergedSeen(_ a: [String: Int], _ b: [String: Int], origin: String, revision: Int) -> [String: Int] {
+        var seen = a.merging(b) { max($0, $1) }
+        seen[origin] = max(seen[origin] ?? 0, revision)
+        return seen
+    }
+
+    /// Two setups edited separately, combined so neither computer's pairs are lost. Pairs
+    /// on different inputs are all kept; for the same input a pair made by hand beats an
+    /// automatic one, else `incomingWins` decides. Removed pairs from both are kept. When
+    /// the two computers never swapped this setup before (`firstContact`), the switch stays
+    /// on if either had it on and automatic linking stays off if either turned it off;
+    /// otherwise those come from the winner, like the other options.
+    func combined(with local: ConsoleBatteryNameSettings, devices: [ExternalDeviceConfig],
+                  incomingWins: Bool, firstContact: Bool) -> ConsoleBatteryNameSettings {
+        let incoming = settings(replacing: local, devices: devices)
+        var result = incomingWins ? incoming : local
+        if firstContact {
+            result.isEnabled = incoming.isEnabled || local.isEnabled
+            result.offerDismissed = incoming.offerDismissed || local.offerDismissed
+            result.autoLinkByName = incoming.autoLinkByName && local.autoLinkByName
+        }
+        result.seenRevisions = incoming.seenRevisions
+        result.removedPairs = Array(Set(local.removedPairs + incoming.removedPairs)).sorted()
+        let removed = Set(result.removedPairs)
+
+        // Pairs: one per input, newer side first.
+        let (first, second) = incomingWins ? (incoming.mappings, local.mappings) : (local.mappings, incoming.mappings)
+        var byInput: [Int: ConsoleBatteryNameMapping] = [:]
+        var order: [Int] = []
+        for mapping in first + second {
+            guard let existing = byInput[mapping.consoleChannel] else {
+                byInput[mapping.consoleChannel] = mapping
+                order.append(mapping.consoleChannel)
+                continue
+            }
+            if existing.pairKey == mapping.pairKey {
+                // The same pair: keep the newer side's names, this computer's id and what
+                // the console shows.
+                if let localSame = local.mappings.first(where: { $0.pairKey == mapping.pairKey }) {
+                    var merged = existing
+                    merged.id = localSame.id
+                    merged.lastSentName = localSame.lastSentName
+                    byInput[mapping.consoleChannel] = merged
+                }
+            } else if existing.linkedByName && !mapping.linkedByName {
+                byInput[mapping.consoleChannel] = mapping
+            }
+        }
+        var mappings = order.compactMap { byInput[$0] }
+            .filter { !($0.linkedByName && removed.contains($0.pairKey)) }
+        // Two automatic pairs on one Shure channel: keep the first (the newer side's).
+        var autoShure = Set<String>()
+        mappings = mappings.filter { mapping in
+            guard mapping.linkedByName else { return true }
+            return autoShure.insert("\(mapping.shureDeviceID)#\(mapping.shureChannel)").inserted
+        }
+        result.mappings = mappings
+
+        let mappedInputs = Set(mappings.map(\.consoleChannel))
+        var foreignInputs = Set<Int>()
+        result.foreignMappings = (incomingWins ? incoming.foreignMappings + local.foreignMappings
+                                               : local.foreignMappings + incoming.foreignMappings)
+            .filter { !mappedInputs.contains($0.consoleChannel) && foreignInputs.insert($0.consoleChannel).inserted }
         return result
     }
 }
@@ -802,6 +906,11 @@ final class ConsoleBatteryNameService: ObservableObject {
     private var announcedDevices: Set<UUID> = []
     /// Each console's shared setup as last dated, to see when it changes.
     private var sharedBaseline: [UUID: String] = [:]
+    /// The highest edit counter seen from any computer, per console.
+    private var highestSeenRevision: [UUID: Int] = [:]
+    private let localComputerID: () -> String
+    /// Paired computers that don't share battery-name setups, by Relay id: their name and why.
+    @Published private(set) var peersNotSharing: [String: (name: String, reason: String)] = [:]
 
     private var states: [UUID: [UUID: ConsoleBatteryChannelState]] = [:]
     /// When each console started renaming (for `startupGrace`).
@@ -820,8 +929,11 @@ final class ConsoleBatteryNameService: ObservableObject {
          gate: (() -> String?)? = nil,
          shureChannels: (([ExternalDeviceConfig]) -> [ConsoleBatteryAutoMapper.ShureChannel])? = nil,
          refreshShureNames: (([ExternalDeviceConfig]) -> Void)? = nil,
-         announce: ((String, String) -> Void)? = nil) {
+         announce: ((String, String) -> Void)? = nil,
+         localComputerID: (() -> String)? = nil) {
         self.devicesStore = devicesStore ?? .live
+        // Relay's per-install id, made by the LAN service.
+        self.localComputerID = localComputerID ?? { UserDefaults.standard.string(forKey: "prodlink.deviceId") ?? "" }
         self.listShureChannels = shureChannels ?? { devices in
             ConsoleBatteryAutoMapper.freshShureChannels(devices: devices, store: .shared)
         }
@@ -1115,8 +1227,13 @@ final class ConsoleBatteryNameService: ObservableObject {
             let changed = sharedBaseline[device.id].map { $0 != fingerprint } ?? (settings.updatedAt == nil)
             sharedBaseline[device.id] = fingerprint
             guard changed else { continue }
+            let revision = max(settings.revision, highestSeenRevision[device.id] ?? 0, settings.seenRevisions.values.max() ?? 0) + 1
+            let origin = localComputerID()
             devicesStore.updateDevice(id: device.id) { device in
                 device.batteryNames?.updatedAt = now
+                device.batteryNames?.revision = revision
+                device.batteryNames?.revisionOrigin = origin
+                device.batteryNames?.seenRevisions[origin] = revision
             }
         }
     }
@@ -1137,14 +1254,79 @@ final class ConsoleBatteryNameService: ObservableObject {
         let devices = devicesStore.devices
         for share in shares {
             guard let console = devices.first(where: { $0.supportsBatteryNames && $0.batteryShareKey == share.consoleKey }) else { continue }
-            guard share.updatedAt > (console.batteryNames?.updatedAt ?? .distantPast) else { continue }
-            let adopted = share.settings(replacing: console.batteryNames, devices: devices)
-            devicesStore.updateDevice(id: console.id) { device in
-                device.batteryNames = adopted
+            highestSeenRevision[console.id] = max(highestSeenRevision[console.id] ?? 0, share.revision)
+            let local = console.batteryNames
+            let result: ConsoleBatteryNameSettings
+            let verb: String
+
+            if let local, local.updatedAt != nil, local.hasContent {
+                let localOrigin = local.revisionOrigin ?? ""
+                // Already part of this setup: nothing new.
+                if (local.seenRevisions[share.origin] ?? -1) >= share.revision { continue }
+                if (share.seenRevisions[localOrigin] ?? -1) >= local.revision {
+                    // Built on this computer's current version: it replaces it.
+                    result = share.settings(replacing: local, devices: devices)
+                    verb = "adopted"
+                } else {
+                    // Edited separately on both computers: combine them.
+                    let firstContact = local.seenRevisions[share.origin] == nil
+                        && share.seenRevisions[localOrigin] == nil
+                    let incomingWins = firstContact
+                        ? share.updatedAt >= (local.updatedAt ?? .distantPast)
+                        : ConsoleBatteryNameShare.isNewer(revision: share.revision, origin: share.origin,
+                                                          than: local.revision, localOrigin)
+                    var combined = share.combined(with: local, devices: devices,
+                                                  incomingWins: incomingWins, firstContact: firstContact)
+                    let asIs = share.settings(replacing: local, devices: devices)
+                    if combined.sharedFingerprint == asIs.sharedFingerprint {
+                        combined = asIs
+                    } else {
+                        // Something from both: a new local edit, so the other computer takes it.
+                        let revision = max(local.revision, share.revision, highestSeenRevision[console.id] ?? 0,
+                                           combined.seenRevisions.values.max() ?? 0, local.seenRevisions.values.max() ?? 0) + 1
+                        let origin = localComputerID()
+                        combined.revision = revision
+                        combined.revisionOrigin = origin
+                        combined.updatedAt = Date()
+                        combined.seenRevisions = ConsoleBatteryNameShare.mergedSeen(
+                            combined.seenRevisions.merging(local.seenRevisions) { max($0, $1) },
+                            [:], origin: origin, revision: revision
+                        )
+                        highestSeenRevision[console.id] = revision
+                    }
+                    result = combined
+                    verb = "combined"
+                }
+            } else {
+                // Nothing chosen here yet: take theirs if it's newer.
+                let localRevision = local?.updatedAt == nil ? -1 : (local?.revision ?? -1)
+                guard ConsoleBatteryNameShare.isNewer(revision: share.revision, origin: share.origin,
+                                                      than: localRevision, local?.revisionOrigin ?? "") else { continue }
+                result = share.settings(replacing: local, devices: devices)
+                verb = "adopted"
             }
-            sharedBaseline[console.id] = adopted.sharedFingerprint
-            print("[ConsoleBatteryNames] adopted shared setup for \(console.name) (\(adopted.mappings.count) inputs, on: \(adopted.isEnabled))")
+
+            devicesStore.updateDevice(id: console.id) { device in device.batteryNames = result }
+            sharedBaseline[console.id] = result.sharedFingerprint
+            print("[ConsoleBatteryNames] \(verb) shared setup for \(console.name) (\(result.mappings.count) inputs, on: \(result.isEnabled))")
         }
+    }
+
+    /// How a paired computer answered the battery-names request: true when it shares, false
+    /// with why when it doesn't, nil when it couldn't be reached (left as it was).
+    func notePeerSharing(peerID: String, name: String, sharing: Bool?, reason: String = "") {
+        guard let sharing else { return }
+        if sharing {
+            if peersNotSharing[peerID] != nil { peersNotSharing[peerID] = nil }
+        } else if peersNotSharing[peerID]?.reason != reason || peersNotSharing[peerID]?.name != name {
+            peersNotSharing[peerID] = (name, reason)
+        }
+    }
+
+    /// Forgets computers no longer paired or on the network.
+    func keepPeers(_ peerIDs: Set<String>) {
+        let gone = peersNotSharing.keys.filter { !peerIDs.contains($0) }
+        for id in gone { peersNotSharing[id] = nil }
     }
 
     // MARK: Linking by name

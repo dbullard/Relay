@@ -405,7 +405,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         return Devices([console, shure])
     }
 
-    private func makeService(_ devices: Devices) -> ConsoleBatteryNameService {
+    private func makeService(_ devices: Devices, computer: String = "A") -> ConsoleBatteryNameService {
         ConsoleBatteryNameService(
             devicesStore: devices.access,
             send: { [unowned self] command in
@@ -416,7 +416,8 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
             gate: { [unowned self] in self.gateHold },
             shureChannels: { [unowned self] _ in self.shureChannels },
             refreshShureNames: { [unowned self] _ in self.shureRefreshes += 1 },
-            announce: { [unowned self] title, _ in self.announced.append(title) }
+            announce: { [unowned self] title, _ in self.announced.append(title) },
+            localComputerID: { computer }
         )
     }
 
@@ -905,7 +906,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         XCTAssertEqual(devices.list[0].batteryNames?.updatedAt, Date(timeIntervalSince1970: 100))
 
         let other = otherComputer()
-        let otherService = makeService(other.devices)
+        let otherService = makeService(other.devices, computer: "B")
         otherService.receiveShared(service.sharedSettings())
         let adopted = other.devices.list[0].batteryNames
         XCTAssertEqual(adopted?.isEnabled, true)
@@ -916,15 +917,18 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         XCTAssertEqual(adopted?.updatedAt, Date(timeIntervalSince1970: 100))
     }
 
-    func testOlderSharedSetupIsIgnored() async {
+    func testOlderSharedSetupIsIgnoredWhateverTheClocks() async {
         let devices = makeDevices()
         let service = makeService(devices)
         await service.tick(now: Date(timeIntervalSince1970: 100))
 
+        // More edits there, though its clock says earlier.
         var newer = ConsoleBatteryNameSettings(isEnabled: false, stepPercent: 25)
-        newer.updatedAt = Date(timeIntervalSince1970: 500)
+        newer.updatedAt = Date(timeIntervalSince1970: 5)
+        newer.revision = 5
+        newer.revisionOrigin = "B"
         let other = otherComputer(settings: newer)
-        let otherService = makeService(other.devices)
+        let otherService = makeService(other.devices, computer: "B")
         otherService.receiveShared(service.sharedSettings())
         XCTAssertEqual(other.devices.list[0].batteryNames?.stepPercent, 25)
         XCTAssertEqual(other.devices.list[0].batteryNames?.isEnabled, false)
@@ -932,7 +936,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
 
     func testAdoptingKeepsWhatThisComputerShows() async {
         let other = otherComputer()
-        let otherService = makeService(other.devices)
+        let otherService = makeService(other.devices, computer: "B")
         // The other computer renamed input 3 and is showing "Wes 80%".
         var local = ConsoleBatteryNameSettings(isEnabled: true, mappings: [
             ConsoleBatteryNameMapping(consoleChannel: 3, shureDeviceID: other.shureID, shureChannel: 1,
@@ -959,7 +963,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         let service = makeService(devices)
         await service.tick(now: Date(timeIntervalSince1970: 100))
         let other = otherComputer()
-        let otherService = makeService(other.devices)
+        let otherService = makeService(other.devices, computer: "B")
         otherService.receiveShared(service.sharedSettings())
         await otherService.tick(now: Date(timeIntervalSince1970: 200))
         // Adopting isn't a local change: the date stays the original one.
@@ -987,7 +991,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         XCTAssertEqual(sent, ["3=Wes 80%"])
 
         let other = otherComputer()
-        let otherService = makeService(other.devices)
+        let otherService = makeService(other.devices, computer: "B")
         otherService.receiveShared(service.sharedSettings())
         other.devices.list[0].batteryNames?.isEnabled = false
         otherService.trackSharedChanges(now: Date(timeIntervalSince1970: 300))
@@ -1009,7 +1013,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         await service.tick(now: Date(timeIntervalSince1970: 100))
 
         let other = otherComputer()
-        let otherService = makeService(other.devices)
+        let otherService = makeService(other.devices, computer: "B")
         otherService.receiveShared(service.sharedSettings())
         XCTAssertEqual(other.devices.list[0].batteryNames?.mappings.count, 1)
         XCTAssertEqual(other.devices.list[0].batteryNames?.foreignMappings.count, 1)
@@ -1037,6 +1041,92 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         let other = otherComputer()
         let imported = share.settings(replacing: nil, devices: other.devices.list)
         XCTAssertEqual(imported.removedPairs, ["5#\(other.shureID.uuidString)#2"])
+    }
+
+    func testEditBuiltOnAnotherComputersVersionWinsWithASlowClock() async {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 1000))
+        let other = otherComputer()
+        let otherService = makeService(other.devices, computer: "B")
+        otherService.receiveShared(service.sharedSettings())
+        // B's clock is far behind, but its edit comes after A's version.
+        other.devices.list[0].batteryNames?.stepPercent = 5
+        otherService.trackSharedChanges(now: Date(timeIntervalSince1970: 10))
+        service.receiveShared(otherService.sharedSettings())
+        XCTAssertEqual(devices.list[0].batteryNames?.stepPercent, 5)
+    }
+
+    func testFirstContactCombinesBothSetups() async {
+        let devices = makeDevices(enabled: false)
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+
+        // B set up its own pair, and turned the feature on, before the two ever talked.
+        let otherSettings = ConsoleBatteryNameSettings(isEnabled: true, mappings: [])
+        let other = otherComputer(settings: otherSettings)
+        other.devices.list[0].batteryNames?.mappings = [
+            ConsoleBatteryNameMapping(consoleChannel: 5, shureDeviceID: other.shureID, shureChannel: 2,
+                                      baseName: "Amy", linkedByName: true)
+        ]
+        let otherService = makeService(other.devices, computer: "B")
+        otherService.trackSharedChanges(now: Date(timeIntervalSince1970: 90))
+
+        otherService.receiveShared(service.sharedSettings())
+        service.receiveShared(otherService.sharedSettings())
+        otherService.receiveShared(service.sharedSettings())
+
+        for list in [devices.list, other.devices.list] {
+            let settings = list[0].batteryNames
+            XCTAssertEqual(settings?.isEnabled, true)
+            XCTAssertEqual(settings?.mappings.map(\.consoleChannel).sorted(), [3, 5])
+        }
+        XCTAssertEqual(devices.list[0].batteryNames?.sharedFingerprint.count,
+                       other.devices.list[0].batteryNames?.sharedFingerprint.count)
+        XCTAssertEqual(devices.list[0].batteryNames?.revision, other.devices.list[0].batteryNames?.revision)
+    }
+
+    func testCombiningPrefersAPairMadeByHandForTheSameInput() async {
+        let devices = makeDevices(enabled: false)
+        devices.list[0].batteryNames?.mappings = [
+            ConsoleBatteryNameMapping(consoleChannel: 5, shureDeviceID: shureID, shureChannel: 3,
+                                      baseName: "Amy", linkedByName: true)
+        ]
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 200))
+
+        let other = otherComputer(settings: ConsoleBatteryNameSettings())
+        other.devices.list[0].batteryNames?.mappings = [
+            ConsoleBatteryNameMapping(consoleChannel: 5, shureDeviceID: other.shureID, shureChannel: 2, baseName: "Amy")
+        ]
+        let otherService = makeService(other.devices, computer: "B")
+        otherService.trackSharedChanges(now: Date(timeIntervalSince1970: 100))
+        otherService.receiveShared(service.sharedSettings())
+        let input5 = other.devices.list[0].batteryNames?.mappings.first { $0.consoleChannel == 5 }
+        XCTAssertEqual(input5?.shureChannel, 2)
+        XCTAssertEqual(input5?.linkedByName, false)
+    }
+
+    func testEqualCountersBreakTiesTheSameWayEverywhere() {
+        XCTAssertTrue(ConsoleBatteryNameShare.isNewer(revision: 2, origin: "B", than: 2, "A"))
+        XCTAssertFalse(ConsoleBatteryNameShare.isNewer(revision: 2, origin: "A", than: 2, "B"))
+        XCTAssertTrue(ConsoleBatteryNameShare.isNewer(revision: 3, origin: "A", than: 2, "B"))
+    }
+
+    func testComputersThatDontShareAreListed() {
+        let service = makeService(makeDevices())
+        service.notePeerSharing(peerID: "p1", name: "FOH Mac", sharing: false, reason: "runs an older Relay; update it there")
+        service.notePeerSharing(peerID: "p2", name: "Booth", sharing: nil)
+        XCTAssertEqual(service.peersNotSharing["p1"]?.name, "FOH Mac")
+        XCTAssertNil(service.peersNotSharing["p2"])
+        // Unreachable leaves it as it was; sharing again clears it.
+        service.notePeerSharing(peerID: "p1", name: "FOH Mac", sharing: nil)
+        XCTAssertNotNil(service.peersNotSharing["p1"])
+        service.notePeerSharing(peerID: "p1", name: "FOH Mac", sharing: true)
+        XCTAssertNil(service.peersNotSharing["p1"])
+        service.notePeerSharing(peerID: "p3", name: "iPad", sharing: false, reason: "x")
+        service.keepPeers([])
+        XCTAssertTrue(service.peersNotSharing.isEmpty)
     }
 
     func testOnlyTheComputerRunningAutomationsLinksByName() async {
