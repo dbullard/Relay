@@ -117,6 +117,32 @@ struct PCORundownFit: Equatable {
         return PCORundownFit(step: .stackStartTime)
     }
 
+    /// Narrows columns from `upper` toward `lower` widths by `deficit` in all, each column
+    /// giving up its share of the room it has. Only drawn columns (`drawnCounts`: how many of
+    /// each, several for service times) take part: a hidden column's room isn't there to give,
+    /// and counting it left the drawn columns too wide, pushing the last ones out of the tile.
+    static func compress(
+        from upper: [PCORundownColumnWidthKey: CGFloat],
+        to lower: [PCORundownColumnWidthKey: CGFloat],
+        drawnCounts: [PCORundownColumnWidthKey: Int],
+        deficit: CGFloat,
+        totalSlack: CGFloat
+    ) -> [PCORundownColumnWidthKey: CGFloat] {
+        var capacities: [PCORundownColumnWidthKey: CGFloat] = [:]
+        for (key, count) in drawnCounts where count > 0 {
+            capacities[key] = max(0, upper[key, default: 0] - lower[key, default: 0]) * CGFloat(count)
+        }
+        let totalCapacity = max(totalSlack, capacities.values.reduce(CGFloat.zero, +))
+        guard totalCapacity > 0 else { return lower }
+
+        var resolved = upper
+        for (key, capacity) in capacities where capacity > 0 {
+            let reduction = deficit * (capacity / totalCapacity) / CGFloat(max(drawnCounts[key, default: 1], 1))
+            resolved[key] = max(lower[key, default: 0], upper[key, default: 0] - reduction)
+        }
+        return resolved
+    }
+
     /// A service-time label short enough for a dot column: "10:30 AM" becomes "10:30".
     /// Labels that aren't clock times are left alone.
     static func compactServiceTimeLabel(_ label: String) -> String {

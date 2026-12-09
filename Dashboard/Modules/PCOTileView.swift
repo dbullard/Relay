@@ -1752,14 +1752,6 @@ private struct RundownNoteInteraction: ViewModifier {
     }
 }
 
-private struct RundownViewportWidthPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
 /// When Planning Center data last loaded for a tab, and the last failure since then. Observable so
 /// every PCO tile on the tab updates its status badge, and a remounted tile still knows the data's age.
 @MainActor @Observable
@@ -1901,7 +1893,6 @@ struct PCOTileView: View {
     @State private var activeRundownResizeColumn: PCORundownColumnWidthKey?
     @State private var activeRundownResizeStartWidth: CGFloat = 0
     @State private var activeRundownResizeStartX: CGFloat = 0
-    @State private var rundownViewportWidth: CGFloat = 0
     /// Plan item whose My Notes popover is open, and its unsaved text.
     @State private var editingNoteItemID: String?
     /// Plan the open note belongs to, so a plan change mid-edit can't misfile it.
@@ -1912,6 +1903,14 @@ struct PCOTileView: View {
     @State private var rundownScale: CGFloat = 1
     /// The rundown's width in the tile before shrink-to-fit; picks how it fits narrow tiles.
     @State private var rundownFitWidth: CGFloat = 0
+
+    /// The width the rundown is laid out at: the tile's width at the current shrink-to-fit
+    /// scale, as `PCOScaledRundownContent` proposes it. Worked out rather than measured from the
+    /// content, because fixed-width columns made the content report its last width back and a
+    /// tile that got narrower (or taller, so less shrunk) kept columns too wide to fit.
+    private var rundownViewportWidth: CGFloat {
+        rundownFitWidth / max(rundownScale, 0.001)
+    }
     @State private var isLoadingTeams = false
     @State private var teamError: String?
     @State private var activeTeamTabName: String?
@@ -2493,6 +2492,11 @@ struct PCOTileView: View {
             minimums[.item, default: 0] +
             trailingColumns.reduce(CGFloat.zero) { $0 + minimums[$1, default: 0] }
 
+        // How many of each column are drawn; only these share a squeeze.
+        var drawnCounts: [PCORundownColumnWidthKey: Int] = [.item: 1]
+        if timeColumnCount > 0 { drawnCounts[.time] = timeColumnCount }
+        for column in trailingColumns { drawnCounts[column, default: 0] += 1 }
+
         func compress(
             from upper: [PCORundownColumnWidthKey: CGFloat],
             to lower: [PCORundownColumnWidthKey: CGFloat],
@@ -2500,27 +2504,13 @@ struct PCOTileView: View {
             totalLower: CGFloat,
             available: CGFloat
         ) -> [PCORundownColumnWidthKey: CGFloat] {
-            let deficit = totalUpper - available
-            let capacities: [PCORundownColumnWidthKey: CGFloat] = Dictionary(
-                uniqueKeysWithValues: PCORundownColumnWidthKey.allCases.map { key in
-                    let multiplier: CGFloat = key == .time ? CGFloat(timeColumnCount) : 1
-                    return (key, max(0, (upper[key, default: 0] - lower[key, default: 0]) * multiplier))
-                }
+            PCORundownFit.compress(
+                from: upper,
+                to: lower,
+                drawnCounts: drawnCounts,
+                deficit: totalUpper - available,
+                totalSlack: totalUpper - totalLower
             )
-            let totalCapacity = max(totalUpper - totalLower, capacities.values.reduce(CGFloat.zero, +))
-            guard totalCapacity > 0 else { return lower }
-
-            var resolved = upper
-            for key in PCORundownColumnWidthKey.allCases {
-                let capacity = capacities[key, default: 0]
-                guard capacity > 0 else { continue }
-                let weightedReduction = deficit * (capacity / totalCapacity)
-                let perColumnReduction = key == .time
-                    ? weightedReduction / max(CGFloat(timeColumnCount), 1)
-                    : weightedReduction
-                resolved[key] = max(lower[key, default: 0], upper[key, default: 0] - perColumnReduction)
-            }
-            return resolved
         }
 
         guard preferredTotal > availableForColumns else { return preferred }
@@ -3797,12 +3787,6 @@ struct PCOTileView: View {
                     // Keep a little space for the resize handle so it doesn't
                     // sit directly on top of the last line of text.
                     .padding(.bottom, 8)
-                    .background(
-                        GeometryReader { geometry in
-                            Color.clear.preference(key: RundownViewportWidthPreferenceKey.self, value: geometry.size.width)
-                        }
-                    )
-                    .onPreferenceChange(RundownViewportWidthPreferenceKey.self) { rundownViewportWidth = $0 }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
                         // Whole points: sub-point jitter mustn't flip the fit.

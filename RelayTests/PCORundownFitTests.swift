@@ -114,6 +114,41 @@ final class PCORundownFitTests: XCTestCase {
         XCTAssertEqual(PCORundownFit.compactServiceTimeLabel("10:30"), "10:30")
     }
 
+    // MARK: - Squeezing drawn columns
+
+    func testSqueezeFitsDrawnColumnsExactlyWhenOthersAreHidden() {
+        // Key and Notes are hidden; their room used to dilute the cut so Leader fell off the tile.
+        let upper: [PCORundownColumnWidthKey: CGFloat] = [.time: 80, .item: 320, .leader: 68, .key: 60, .notes: 200]
+        let lower: [PCORundownColumnWidthKey: CGFloat] = [.time: 56, .item: 160, .leader: 68, .key: 40, .notes: 100]
+        let resolved = PCORundownFit.compress(
+            from: upper, to: lower,
+            drawnCounts: [.time: 1, .item: 1, .leader: 1],
+            deficit: 468 - 333, totalSlack: 468 - 284
+        )
+        let total = resolved[.time]! + resolved[.item]! + resolved[.leader]!
+        XCTAssertEqual(total, 333, accuracy: 0.01)
+        XCTAssertEqual(resolved[.leader], 68)
+        XCTAssertGreaterThanOrEqual(resolved[.item]!, 160)
+        XCTAssertGreaterThanOrEqual(resolved[.time]!, 56)
+    }
+
+    func testSqueezeSharesTheCutAcrossSeveralServiceTimes() {
+        let resolved = PCORundownFit.compress(
+            from: [.time: 80, .item: 320], to: [.time: 56, .item: 160],
+            drawnCounts: [.time: 2, .item: 1],
+            deficit: 100, totalSlack: 480 - 272
+        )
+        XCTAssertEqual(2 * resolved[.time]! + resolved[.item]!, 380, accuracy: 0.01)
+    }
+
+    func testSqueezeWithNoRoomReturnsTheLowerWidths() {
+        let lower: [PCORundownColumnWidthKey: CGFloat] = [.time: 56, .item: 160]
+        let resolved = PCORundownFit.compress(
+            from: lower, to: lower, drawnCounts: [.time: 1, .item: 1], deficit: 10, totalSlack: 0
+        )
+        XCTAssertEqual(resolved, lower)
+    }
+
     // MARK: - Line under the title
 
     private func row(
