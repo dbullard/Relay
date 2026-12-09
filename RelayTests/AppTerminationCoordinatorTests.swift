@@ -69,5 +69,77 @@ final class AppTerminationCoordinatorTests: XCTestCase {
         XCTAssertTrue(coordinator.confirmQuit { true })
         XCTAssertFalse(coordinator.confirmQuit { false })
     }
+
+    /// An update waiting to install used to quit before the iPad warning was asked.
+    func testUpdateWaitingStillAsksTheQuitWarningFirst() {
+        let coordinator = AppTerminationCoordinator()
+        var asked = 0
+
+        XCTAssertEqual(coordinator.answerBeforeDocumentFlow(updateWaiting: true, ask: { asked += 1; return false }), .terminateCancel)
+        XCTAssertEqual(asked, 1)
+
+        XCTAssertEqual(coordinator.answerBeforeDocumentFlow(updateWaiting: true, ask: { asked += 1; return true }), .terminateNow)
+        XCTAssertEqual(asked, 2)
+    }
+
+    func testNoUpdateWaitingGoesOnToTheDocumentFlow() {
+        let coordinator = AppTerminationCoordinator()
+        XCTAssertNil(coordinator.answerBeforeDocumentFlow(updateWaiting: false, ask: { true }))
+        XCTAssertEqual(coordinator.answerBeforeDocumentFlow(updateWaiting: false, ask: { false }), .terminateCancel)
+    }
+
+    func testCancelledWarningClearsAnEarlierQuitGoAhead() {
+        let coordinator = AppTerminationCoordinator()
+        coordinator.terminate = {}
+        coordinator.continueTermination() // Relay's Quit: answer .terminateNow next time
+        XCTAssertTrue(coordinator.shouldAllowImmediateTermination)
+        _ = coordinator.answerBeforeDocumentFlow(updateWaiting: false, ask: { false })
+        XCTAssertFalse(coordinator.shouldAllowImmediateTermination)
+    }
+}
+
+/// Sparkle's relaunch retried NSApp.terminate every second. With the iPad warning asked
+/// first, a retry while it's open would quit without its answer, and one after Cancel
+/// would ask again and again.
+final class SparkleRelaunchCoordinatorTests: XCTestCase {
+
+    func testRelaunchQuitsWhenNoWarningIsOpen() {
+        let sparkle = SparkleRelaunchCoordinator()
+        sparkle.markRelaunchRequested()
+        XCTAssertTrue(sparkle.isUpdateWaitingToQuit)
+        XCTAssertEqual(sparkle.nextRelaunchQuitStep(attempt: 0, isConfirmingQuit: false), .quit)
+    }
+
+    func testRelaunchWaitsWhileTheWarningIsOpen() {
+        let sparkle = SparkleRelaunchCoordinator()
+        sparkle.markRelaunchRequested()
+        XCTAssertEqual(sparkle.nextRelaunchQuitStep(attempt: 3, isConfirmingQuit: true), .wait)
+    }
+
+    func testCancelAtTheWarningStopsTheRelaunch() {
+        let sparkle = SparkleRelaunchCoordinator()
+        sparkle.markRelaunchRequested()
+        sparkle.cancelRelaunch()
+        XCTAssertEqual(sparkle.nextRelaunchQuitStep(attempt: 1, isConfirmingQuit: false), .stop)
+        // The update still installs at the next quit.
+        XCTAssertTrue(sparkle.isUpdateWaitingToQuit)
+
+        // A new relaunch from Sparkle starts trying again.
+        sparkle.markRelaunchRequested()
+        XCTAssertEqual(sparkle.nextRelaunchQuitStep(attempt: 0, isConfirmingQuit: false), .quit)
+    }
+
+    func testCancelWithoutARelaunchChangesNothing() {
+        let sparkle = SparkleRelaunchCoordinator()
+        sparkle.cancelRelaunch()
+        XCTAssertFalse(sparkle.isRelaunchCancelled)
+        XCTAssertFalse(sparkle.isUpdateWaitingToQuit)
+    }
+
+    func testRelaunchGivesUpAfterTwentyAttempts() {
+        let sparkle = SparkleRelaunchCoordinator()
+        sparkle.markRelaunchRequested()
+        XCTAssertEqual(sparkle.nextRelaunchQuitStep(attempt: 20, isConfirmingQuit: false), .stop)
+    }
 }
 #endif

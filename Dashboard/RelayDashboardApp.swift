@@ -628,11 +628,24 @@ private final class SparkleUpdateDelegate: NSObject, SPUUpdaterDelegate {
     #endif
 }
 
-private final class SparkleRelaunchCoordinator {
+final class SparkleRelaunchCoordinator {
     static let shared = SparkleRelaunchCoordinator()
 
     private(set) var isInstallPrepared = false
     private(set) var isRelaunchRequested = false
+    /// The DiGiCo iPad quit warning was cancelled during an update's relaunch: stop
+    /// retrying the quit. The update installs at the next quit instead.
+    private(set) var isRelaunchCancelled = false
+
+    /// An update quits Relay to install (now, or at whichever quit comes next).
+    var isUpdateWaitingToQuit: Bool { isInstallPrepared || isRelaunchRequested }
+
+    enum RelaunchQuitStep: Equatable {
+        case quit
+        /// The quit warning is open: a terminate(_:) now would quit without its answer.
+        case wait
+        case stop
+    }
 
     func markInstallWillStart(item: SUAppcastItem) {
         isInstallPrepared = true
@@ -646,29 +659,52 @@ private final class SparkleRelaunchCoordinator {
 
     func markRelaunchRequested() {
         isRelaunchRequested = true
+        isRelaunchCancelled = false
         print("[Sparkle] Relaunch requested")
+    }
+
+    func cancelRelaunch() {
+        guard isRelaunchRequested else { return }
+        isRelaunchCancelled = true
+        print("[Sparkle] Relaunch cancelled at the quit warning; the update installs at the next quit")
     }
 
     func clear() {
         isInstallPrepared = false
         isRelaunchRequested = false
+        isRelaunchCancelled = false
+    }
+
+    func nextRelaunchQuitStep(attempt: Int, isConfirmingQuit: Bool) -> RelaunchQuitStep {
+        if isRelaunchCancelled || attempt >= 20 { return .stop }
+        return isConfirmingQuit ? .wait : .quit
     }
 
     #if canImport(AppKit)
     /// Closes any open sheets and retries quitting until the process exits.
     @MainActor
     func quitForRelaunch(attempt: Int = 0) {
-        guard attempt < 20 else {
-            print("[Sparkle] Giving up quitting for relaunch after \(attempt) attempts")
+        let step = relaunchQuitStep(attempt: attempt)
+        guard step != .stop else {
+            print("[Sparkle] Stopped quitting for relaunch after \(attempt) attempts")
             return
         }
-        NotificationCenter.default.post(name: .dashboardDismissBlockingModalsRequested, object: nil)
+        if step == .quit {
+            NotificationCenter.default.post(name: .dashboardDismissBlockingModalsRequested, object: nil)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            NSApp.terminate(nil)
+            if self.relaunchQuitStep(attempt: attempt) == .quit {
+                NSApp.terminate(nil)
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 self.quitForRelaunch(attempt: attempt + 1)
             }
         }
+    }
+
+    @MainActor
+    private func relaunchQuitStep(attempt: Int) -> RelaunchQuitStep {
+        nextRelaunchQuitStep(attempt: attempt, isConfirmingQuit: AppTerminationCoordinator.shared.isConfirmingQuit)
     }
     #endif
 }
@@ -771,17 +807,23 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if SparkleRelaunchCoordinator.shared.isInstallPrepared || SparkleRelaunchCoordinator.shared.isRelaunchRequested {
+        // The iPad warning is asked once whichever way the quit started: Relay's own Quit
+        // reaches here after the document flow, a Dock or logout quit reaches here first (and
+        // the document flow then replies without coming back). An update's quit is asked
+        // about too: installing cuts the iPad off just the same.
+        let sparkle = SparkleRelaunchCoordinator.shared
+        switch AppTerminationCoordinator.shared.answerBeforeDocumentFlow(
+            updateWaiting: sparkle.isUpdateWaitingToQuit,
+            ask: { confirmQuitWhileSharingIPad() }
+        ) {
+        case .terminateCancel?:
+            sparkle.cancelRelaunch()
+            return .terminateCancel
+        case .terminateNow?:
             print("[Sparkle] Allowing application termination for update relaunch")
             return .terminateNow
-        }
-
-        // Asked once whichever way the quit started: Relay's own Quit reaches here after the
-        // document flow, a Dock or logout quit reaches here first (and the document flow then
-        // replies without coming back).
-        if !AppTerminationCoordinator.shared.confirmQuit({ confirmQuitWhileSharingIPad() }) {
-            AppTerminationCoordinator.shared.clear()
-            return .terminateCancel
+        default:
+            break
         }
 
         if AppTerminationCoordinator.shared.shouldAllowImmediateTermination {
@@ -1081,6 +1123,16 @@ final class AppTerminationCoordinator {
         isConfirmingQuit = true
         defer { isConfirmingQuit = false }
         return ask()
+    }
+
+    /// How a quit is answered before the document flow: the quit warning first, then an
+    /// update waiting to install quits at once. nil means go on to the document flow.
+    func answerBeforeDocumentFlow(updateWaiting: Bool, ask: () -> Bool) -> NSApplication.TerminateReply? {
+        guard confirmQuit(ask) else {
+            clear()
+            return .terminateCancel
+        }
+        return updateWaiting ? .terminateNow : nil
     }
 
     func beginInteractiveTermination() {

@@ -9690,12 +9690,17 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     }
 
     private func continuePendingDocumentContinuationAfterDiscard() {
-        // "Don't Save" means the user is abandoning these changes. Must clear this before
-        // continuing: the quit/close bypass paths (Cmd+Q/Cmd+W/close-button monitors) re-invoke
-        // applicationShouldTerminate/windowShouldClose fresh rather than just replying to an
-        // already-pending one, and those re-checks read this flag again.
-        saveState.hasUnsavedChanges = false
         let continuation = pendingDocumentContinuation
+        // "Don't Save" means the user is abandoning these changes. Must clear this before
+        // continuing: the close bypass paths (Cmd+W/close-button monitors) re-invoke
+        // windowShouldClose fresh rather than just replying to an already-pending one, and
+        // that re-check reads this flag again. Not for Quit: the DiGiCo iPad quit warning
+        // can still be cancelled after this, and the changes must still count as unsaved
+        // then. The quit itself doesn't read the flag again (continueTermination answers
+        // .terminateNow or replies directly).
+        if continuation != .quitApplication {
+            saveState.hasUnsavedChanges = false
+        }
         pendingDocumentContinuation = nil
         continuePendingDocumentContinuation(continuation)
     }
