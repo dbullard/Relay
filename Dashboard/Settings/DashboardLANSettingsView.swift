@@ -5,7 +5,8 @@
 //  Linked Computers settings. Linking a computer is the one decision: once two Relay
 //  computers are linked they share tabs, variables, timecode and battery names, and agree
 //  on which one runs automations. Each linked computer gets one status line from its
-//  health check (`GET /peer/v1`). Rarely needed settings sit under Advanced.
+//  health check (`GET /peer/v1`). Rarely needed settings sit under Advanced. The web browser
+//  link has its own page (`DashboardWebBrowserSettingsView`).
 //
 
 import SwiftUI
@@ -21,14 +22,10 @@ import AppKit
 struct DashboardLANSettingsView: View {
 
     @EnvironmentObject private var lanService: LANSharedTabsService
-    @Environment(\.openURL) private var openURL
     @ObservedObject private var runner = AutomationRunnerCoordinator.shared
 
     @AppStorage("lan_sharing_enabled")
     private var sharingEnabled: Bool = true
-
-    @AppStorage("lan_browser_view_only_enabled")
-    private var browserViewOnlyEnabled: Bool = false
 
     @AppStorage("lan_browser_listen_port")
     private var browserListenPort: Int = 38475
@@ -40,7 +37,6 @@ struct DashboardLANSettingsView: View {
     private var legacyPairingCode: String = ""
 
     @State private var isAdvancedExpanded = false
-    @State private var copiedLink = false
 
     /// The port as typed. It's committed to `browserListenPort` on Return or focus loss,
     /// never per keystroke (clamping per keystroke turned "5" into 1024 mid-typing).
@@ -110,8 +106,6 @@ struct DashboardLANSettingsView: View {
                 if sharingEnabled {
                     sharedFeatures
                 }
-
-                webBrowserBox
 
                 advancedBox
 
@@ -249,55 +243,6 @@ struct DashboardLANSettingsView: View {
         }
     }
 
-    // MARK: Web browser
-
-    private var webBrowserBox: some View {
-        GroupBox("Web browser") {
-            VStack(alignment: .leading, spacing: 10) {
-                Toggle(isOn: $browserViewOnlyEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("View in a web browser")
-                        Text("Anyone on this network can open the link and see the tab open here. Relay computers that aren't linked can also view your tabs.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                if browserViewOnlyEnabled {
-                    if let baseURL = lanService.browserBaseURL() {
-                        HStack(spacing: 10) {
-                            Text(baseURL.absoluteString)
-                                .font(.caption.monospaced())
-                                .textSelection(.enabled)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer(minLength: 8)
-                            Button(copiedLink ? "Copied" : "Copy Link") {
-                                copyToPasteboard(baseURL.absoluteString)
-                                copiedLink = true
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedLink = false }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            Button("Open") { openURL(baseURL) }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                        }
-                    } else {
-                        Text("Waiting for a network address…")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 2)
-        }
-    }
-
     // MARK: Advanced
 
     private var advancedBox: some View {
@@ -392,15 +337,6 @@ struct DashboardLANSettingsView: View {
                 browserListenPort = port
             }
         }
-    }
-
-    private func copyToPasteboard(_ value: String) {
-        #if os(iOS)
-        UIPasteboard.general.string = value
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        #endif
     }
 }
 

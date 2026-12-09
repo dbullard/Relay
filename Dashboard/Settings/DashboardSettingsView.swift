@@ -65,6 +65,7 @@ struct DashboardSettingsView: View {
         case devices = "External Devices"
         case controlInputs = "MIDI, OSC & Timecode"
         case lan = "Linked Computers"
+        case webBrowser = "Web Browser"
         case access = "Permissions"
         case preview = "Preview Features"
         case help = "Help & Diagnostics"
@@ -76,7 +77,7 @@ struct DashboardSettingsView: View {
             case .general, .audio: return .general
             case .planningCenter, .proPresenter, .resolume, .liveStream, .smartLights, .devices, .controlInputs:
                 return .connections
-            case .lan: return .network
+            case .lan, .webBrowser: return .network
             case .access, .preview, .help: return .advanced
             }
         }
@@ -93,6 +94,7 @@ struct DashboardSettingsView: View {
             case .devices: return "externaldrive.connected.to.line.below"
             case .controlInputs: return "pianokeys"
             case .lan: return "link"
+            case .webBrowser: return "globe"
             case .access: return "hand.raised"
             case .preview: return "testtube.2"
             case .help: return "questionmark.circle"
@@ -118,8 +120,9 @@ struct DashboardSettingsView: View {
                 return ["console", "mixer", "digico", "yamaha", "qu", "allen", "wireless", "shure",
                         "sennheiser", "psm", "receiver", "external devices", "scan"]
             case .controlInputs: return ["midi", "osc", "listen port", "external control", "trigger", "timecode", "mtc", "ltc"]
-            case .lan: return ["lan", "network", "pairing", "pair", "sync", "mirror", "browser", "web", "view-only", "link", "unlink",
+            case .lan: return ["lan", "network", "pairing", "pair", "sync", "mirror", "link", "unlink",
                                "peers", "computers", "port", "share", "variables", "timecode", "automations"]
+            case .webBrowser: return ["browser", "web", "view-only", "url", "link", "safari", "chrome", "viewer"]
             case .access: return ["access", "privacy", "permissions"]
             case .preview: return ["beta", "preview", "verbose", "logging", "wireless diagnostics"]
             case .help:
@@ -222,6 +225,8 @@ struct DashboardSettingsView: View {
             ExternalDevicesSettingsView()
         case .lan:
             DashboardLANSettingsView()
+        case .webBrowser:
+            DashboardWebBrowserSettingsView()
         case .controlInputs:
             ControlInputsSettingsView()
         case .access:
@@ -505,6 +510,8 @@ private struct SettingsSidebarStatus: View {
             IntegrationStatusDot(integration: .proPresenter)
         case .lan:
             IntegrationStatusDot(integration: .lanSharing)
+        case .webBrowser:
+            IntegrationStatusDot(integration: .webBrowser)
         case .devices:
             let count = devicesStore.devices.count
             let needsAttention = devicesStore.devices.contains { $0.isEnabled && $0.needsNetworkAddress }
@@ -535,7 +542,7 @@ private struct SettingsSidebarStatus: View {
 /// Shared by the Settings sidebar and the Setup Wizard's Services step.
 struct IntegrationStatusDot: View {
     enum Integration {
-        case planningCenter, liveStream, proPresenter, lanSharing
+        case planningCenter, liveStream, proPresenter, lanSharing, webBrowser
     }
 
     let integration: Integration
@@ -546,6 +553,7 @@ struct IntegrationStatusDot: View {
     @AppStorage("dashboard_youtube_connected") private var youTubeConnected = false
     @AppStorage("propresenter_host") private var proPresenterHost = ""
     @AppStorage("lan_sharing_enabled") private var lanSharingEnabled = true
+    @AppStorage("lan_browser_view_only_enabled") private var webBrowserEnabled = false
 
     private var state: (isOn: Bool, on: String, off: String) {
         switch integration {
@@ -557,6 +565,8 @@ struct IntegrationStatusDot: View {
             return (!proPresenterHost.trimmingCharacters(in: .whitespaces).isEmpty, "Host set", "Not set up")
         case .lanSharing:
             return (lanSharingEnabled, "LAN sharing on", "LAN sharing off")
+        case .webBrowser:
+            return (webBrowserEnabled, "Web link on", "Web link off")
         }
     }
 

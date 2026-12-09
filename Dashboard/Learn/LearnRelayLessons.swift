@@ -251,13 +251,13 @@ enum LearnRelayCatalog {
                 summary: "Show a tab on other screens without copying files around.",
                 steps: [
                     "Turn on Work with other Relay computers in Settings › Linked Computers, then link the other computer.",
-                    "Web browser: open a tab read-only in any web browser on the network.",
+                    "Web browser: turn on Settings › Web Browser to open a tab read-only in any web browser on the network.",
                     "Mirror: watch another Mac's tab live in Relay. Sync: edit the same tab on several Macs.",
                     "When you link two computers, approve the request on the other one."
                 ],
                 shortcuts: [],
                 showMe: .settings(.lan),
-                clipDescription: "Settings opens on the Linked Computers page, showing the sharing switch, the linked computers and the ones on the network, and the web browser link."
+                clipDescription: "Settings opens on the Linked Computers page, showing the sharing switch, the linked computers and the ones on the network."
             )
         ]
     )
