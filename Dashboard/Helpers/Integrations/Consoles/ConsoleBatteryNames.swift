@@ -8,6 +8,8 @@
 //  Relay keeps the name the console had (the base name) and always sends base + suffix, so
 //  suffixes never stack. Names Relay reads back from the console have its own suffix taken
 //  off (`cleanReadNames`), and a base name changed on the console becomes the new base.
+//  Renames sent from elsewhere in Relay (Planning Center assignments, Send All) pass through
+//  `nameForOutsideRename`: the new name becomes the base and goes out with the suffix.
 //  Turning the feature off, removing a mapping, leaving Live mode or quitting Relay puts the
 //  base names back.
 //
@@ -574,7 +576,7 @@ final class ConsoleBatteryNameService: ObservableObject {
         self.devicesStore = devicesStore ?? .live
         self.managesShureReceivers = readShure == nil
         self.send = send ?? { command in
-            await ConsoleConnectorRegistry.shared.execute([.console(command)])
+            await ConsoleConnectorRegistry.shared.execute([.console(command)], addBatteryLevels: false)
         }
         self.readShure = readShure ?? { deviceID, channel in
             let service = ShureWirelessService.shared(for: deviceID)
@@ -776,6 +778,50 @@ final class ConsoleBatteryNameService: ObservableObject {
         }
         lastSettings[deviceID] = devicesStore.device(withID: deviceID)?.batteryNames
         return cleaned
+    }
+
+    // MARK: Renames from elsewhere in Relay
+
+    /// The name to send when something else in Relay renames a console input (Planning Center
+    /// assignments, Send All, a rename node). For a mapped input the new name becomes the base
+    /// name, and while renaming runs it goes out with the current battery suffix: "John"
+    /// becomes "John 80%", and the next battery change sends "John 70%", not the old name.
+    /// Anything else is returned unchanged.
+    func nameForOutsideRename(deviceID: UUID, channel: Int, name: String) -> String {
+        guard let device = devicesStore.device(withID: deviceID),
+              let settings = device.batteryNames,
+              let mapping = settings.effectiveMappings.first(where: { $0.consoleChannel == channel }) else { return name }
+        let base = ConsoleBatteryNameFormat.strip(name)
+        // An empty rename clears the input; leave it and the mapping alone.
+        guard !base.isEmpty else { return name }
+
+        var level = ConsoleBatteryLevel.none
+        var outgoing = name
+        let renaming = settings.isEnabled && device.isEnabled && gate() == nil
+        if renaming, let length = device.batteryNameLength {
+            let state = states[deviceID]?[mapping.id]
+            let reading = devicesStore.device(withID: mapping.shureDeviceID)?.kind == .shureWireless
+                ? readShure(mapping.shureDeviceID, mapping.shureChannel)
+                : ConsoleBatteryReading(receiverConnected: false, transmitterOn: nil, percent: nil)
+            // Just after start, with no reading yet, send the plain name: the next tick adds
+            // the level once the receiver answers.
+            if state?.hasSynced == true || reading.isSettled { level = reading.level }
+            outgoing = ConsoleBatteryNameFormat.compose(base: base, level: level, maxLength: length)
+            var updated = state ?? ConsoleBatteryNamePlanner.initialState(for: mapping)
+            updated.shownLevel = level
+            updated.hasSynced = updated.hasSynced || reading.isSettled
+            states[deviceID, default: [:]][mapping.id] = updated
+        }
+
+        devicesStore.updateDevice(id: deviceID) { device in
+            guard var settings = device.batteryNames,
+                  let index = settings.mappings.firstIndex(where: { $0.id == mapping.id }) else { return }
+            settings.mappings[index].baseName = base
+            settings.mappings[index].lastSentName = level == .none ? nil : outgoing
+            device.batteryNames = settings
+        }
+        lastSettings[deviceID] = devicesStore.device(withID: deviceID)?.batteryNames
+        return outgoing
     }
 
     // MARK: Shure receivers

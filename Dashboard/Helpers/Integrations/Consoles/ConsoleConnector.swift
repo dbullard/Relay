@@ -338,12 +338,19 @@ final class ConsoleConnectorRegistry: ObservableObject {
     }
 
     /// Convenience: execute commands, grouping by console.
+    /// `addBatteryLevels`: a channel rename for an input with a Shure battery mapping becomes
+    /// that input's new base name and goes out with the battery suffix ("John 80%"). Only the
+    /// battery service itself passes false.
     @discardableResult
-    func execute(_ commands: [GraphCommand]) async -> ConsoleExecutionResult {
+    func execute(_ commands: [GraphCommand], addBatteryLevels: Bool = true) async -> ConsoleExecutionResult {
         var result = ConsoleExecutionResult()
         let consoleCommands = commands.compactMap { cmd -> ConsoleCommand? in
-            if case let .console(c) = cmd { return c }
-            return nil
+            guard case let .console(c) = cmd else { return nil }
+            if addBatteryLevels, case let .setChannelName(id, channel, name) = c {
+                let named = ConsoleBatteryNameService.shared.nameForOutsideRename(deviceID: id, channel: channel, name: name)
+                return .setChannelName(externalDeviceId: id, channel: channel, name: named)
+            }
+            return c
         }
 
         // group by device id

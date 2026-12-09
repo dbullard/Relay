@@ -510,6 +510,104 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         await service.tick(now: Date(timeIntervalSince1970: 102))
         XCTAssertEqual(sent, ["3=Wes 80%", "3=Bob 80%"])
     }
+
+    // MARK: Renames from elsewhere (Planning Center, Send All)
+
+    func testOutsideRenameBecomesTheBaseAndKeepsTheLevel() async {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        let outgoing = service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: "John")
+        XCTAssertEqual(outgoing, "John 80%")
+        XCTAssertEqual(mapping(devices)?.baseName, "John")
+        XCTAssertEqual(mapping(devices)?.lastSentName, "John 80%")
+    }
+
+    func testBatteryChangeAfterAnOutsideRenameKeepsTheNewName() async {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        _ = service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: "John")
+        // Same level: nothing to send, and never the old name.
+        await service.tick(now: Date(timeIntervalSince1970: 102))
+        XCTAssertEqual(sent, ["3=Wes 80%"])
+        reading = ConsoleBatteryReading(receiverConnected: true, transmitterOn: true, percent: 70)
+        await service.tick(now: Date(timeIntervalSince1970: 200))
+        XCTAssertEqual(sent, ["3=Wes 80%", "3=John 70%"])
+    }
+
+    func testOutsideRenameUsesTheCurrentLevel() async {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        // Dropped less than the step since the last rename: the outside rename still shows it.
+        reading = ConsoleBatteryReading(receiverConnected: true, transmitterOn: true, percent: 75)
+        XCTAssertEqual(service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: "John"), "John 75%")
+    }
+
+    func testOutsideRenameWithASuffixKeepsOnlyTheName() async {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: "John 50%"), "John 80%")
+        XCTAssertEqual(mapping(devices)?.baseName, "John")
+    }
+
+    func testOutsideRenameIsTruncatedToTheLimit() async {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: "Pastor Michael"), "Pastor M 80%")
+        XCTAssertEqual(mapping(devices)?.baseName, "Pastor Michael")
+    }
+
+    func testOutsideRenameOutsideLiveModeOnlyUpdatesTheBase() async {
+        gateHold = ConsoleBatteryNameService.liveModeHold
+        let devices = makeDevices()
+        let service = makeService(devices)
+        XCTAssertEqual(service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: "John"), "John")
+        XCTAssertEqual(mapping(devices)?.baseName, "John")
+        XCTAssertNil(mapping(devices)?.lastSentName)
+        // Live mode on: the new name gets the level.
+        gateHold = nil
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(sent, ["3=John 80%"])
+    }
+
+    func testOutsideRenameWhileTheFeatureIsOffOnlyUpdatesTheBase() async {
+        let devices = makeDevices(enabled: false)
+        let service = makeService(devices)
+        XCTAssertEqual(service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: "John"), "John")
+        XCTAssertEqual(mapping(devices)?.baseName, "John")
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(sent, [])
+    }
+
+    func testOutsideRenameOfAnUnmappedInputIsUnchanged() async {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(service.nameForOutsideRename(deviceID: consoleID, channel: 4, name: "Amy"), "Amy")
+        XCTAssertEqual(service.nameForOutsideRename(deviceID: UUID(), channel: 3, name: "Amy"), "Amy")
+        XCTAssertEqual(mapping(devices)?.baseName, "Wes")
+    }
+
+    func testOutsideRenameWithAPackOffSendsThePlainName() async {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        reading = ConsoleBatteryReading(receiverConnected: true, transmitterOn: false, percent: nil)
+        XCTAssertEqual(service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: "John"), "John")
+        XCTAssertNil(mapping(devices)?.lastSentName)
+    }
+
+    func testEmptyOutsideRenameIsLeftAlone() async {
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: ""), "")
+        XCTAssertEqual(mapping(devices)?.baseName, "Wes")
+    }
 }
 
 @MainActor
