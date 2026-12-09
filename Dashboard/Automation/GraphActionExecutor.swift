@@ -581,6 +581,11 @@ enum GraphActionExecutor {
                             return
                         }
                     }
+                    // Battery names link these mics to console inputs of the same name.
+                    for item in namesToSend {
+                        let cappedName = item.name.count <= 8 ? item.name : String(item.name.prefix(8))
+                        ConsoleBatteryNameService.shared.noteShureNameSent(deviceID: device.id, channel: item.channel, name: cappedName)
+                    }
                     let noun = commandsToSend.count == 1 ? "name" : "names"
                     reportRunStatus(.succeeded("Sent \(commandsToSend.count) channel \(noun) to \(device.name)"), nodeId: nodeId)
                 }

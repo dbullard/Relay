@@ -58,6 +58,7 @@ struct RelayDashboardApp: App {
         Task { @MainActor in
             await SharedValueStore.shared.load()
             SharedValueSourceCoordinator.shared.start()
+            ConsoleBatteryNameService.shared.start()
         }
     }
 
@@ -827,6 +828,8 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
             print("[Sparkle] Application will terminate for update relaunch")
         }
         SparkleRelaunchCoordinator.shared.clear()
+        // Put console channel names back without Relay's battery suffix.
+        ConsoleBatteryNameService.shared.restoreAllBeforeQuit()
     }
 
 }

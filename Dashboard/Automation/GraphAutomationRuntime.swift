@@ -70,6 +70,13 @@ final class GraphAutomationRuntime: ObservableObject {
     /// computer running them (`AutomationRunnerCoordinator`). Read under `tabSnapshotLock`.
     private var runnerHold: String?
 
+    /// Why this computer isn't running automations right now, or nil when it is.
+    var currentRunnerHold: String? {
+        tabSnapshotLock.lock()
+        defer { tabSnapshotLock.unlock() }
+        return runnerHold
+    }
+
     func setRunnerHold(_ reason: String?) {
         tabSnapshotLock.lock()
         runnerHold = reason

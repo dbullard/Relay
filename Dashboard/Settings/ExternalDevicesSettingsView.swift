@@ -3719,6 +3719,10 @@ private struct ExternalDeviceDetailEditor: View {
 
                 audioConsoleSection
 
+                if device.supportsBatteryNames {
+                    ConsoleBatteryNamesSection(deviceID: device.id)
+                }
+
                 vistaSection
 
                 sennheiserSection

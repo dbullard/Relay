@@ -45,6 +45,16 @@ final class WingConsoleService: ObservableObject {
         host = device.host
     }
 
+    /// WING channel names hold 16 characters (unofficial WING OSC documentation).
+    nonisolated static let channelNameLimit = 16
+
+    /// /ch/{n}/name — string, cut to `channelNameLimit` UTF-8 bytes.
+    func setChannelName(channel: Int, name: String) {
+        guard Self.channelRange.contains(channel) else { return }
+        let safe = ConsoleBatteryNameFormat.fit(name, maxBytes: Self.channelNameLimit)
+        sendOSC(address: "/ch/\(channel)/name", args: [.string(safe)])
+    }
+
     /// /ch/{n}/mute — int 1=mute, 0=unmute.
     func setChannelMute(channel: Int, muted: Bool) {
         guard Self.channelRange.contains(channel) else { return }

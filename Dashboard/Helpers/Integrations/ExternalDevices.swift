@@ -728,8 +728,9 @@ extension AudioConsoleModel {
             )
 
         case .behringerWing:
+            // Names: `/ch/{n}/name` (unofficial WING OSC documentation; not yet tried on a WING).
             return ConsoleCapabilities(
-                channelNameChange: .unsupported,
+                channelNameChange: .supported,
                 sceneRecall: .supported,
                 sceneStore: .unsupported,
                 transports: [.osc],
@@ -1020,6 +1021,10 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
     var venuePanAddressTemplate: String? = nil
     var venueSceneRecallAddressTemplate: String? = nil
 
+    /// Shure battery levels shown in this console's channel names (off by default). Paired
+    /// Relay computers share it through `ConsoleBatteryNameService` (not the device-file merge).
+    var batteryNames: ConsoleBatteryNameSettings? = nil
+
     // MARK: - DiGiCo: Imported Show RTF (Input Channels)
 
     struct DiGiCoInputChannel: Codable, Hashable, Identifiable {
@@ -1269,6 +1274,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         case venueLevelAddressTemplate
         case venuePanAddressTemplate
         case venueSceneRecallAddressTemplate
+        case batteryNames
     }
 
     init(from decoder: Decoder) throws {
@@ -1356,6 +1362,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         self.venueLevelAddressTemplate = try c.decodeIfPresent(String.self, forKey: .venueLevelAddressTemplate)
         self.venuePanAddressTemplate = try c.decodeIfPresent(String.self, forKey: .venuePanAddressTemplate)
         self.venueSceneRecallAddressTemplate = try c.decodeIfPresent(String.self, forKey: .venueSceneRecallAddressTemplate)
+        self.batteryNames = try? c.decodeIfPresent(ConsoleBatteryNameSettings.self, forKey: .batteryNames)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1431,6 +1438,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         try c.encodeIfPresent(venueLevelAddressTemplate, forKey: .venueLevelAddressTemplate)
         try c.encodeIfPresent(venuePanAddressTemplate, forKey: .venuePanAddressTemplate)
         try c.encodeIfPresent(venueSceneRecallAddressTemplate, forKey: .venueSceneRecallAddressTemplate)
+        try c.encodeIfPresent(batteryNames, forKey: .batteryNames)
     }
 
     init(
