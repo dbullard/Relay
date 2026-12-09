@@ -546,6 +546,46 @@ public final class PCOClient {
         return PCOItemLeaders.Leader(name: name, photoURL: (photo?.isEmpty ?? true) ? nil : photo)
     }
 
+    /// People in Planning Center whose name matches `query` (People API `search_name`,
+    /// which also matches nicknames), for linking a custom Person tile. At most `limit`.
+    func searchPeople(named query: String, limit: Int = 10) async throws -> [PersonPCOSearchResult] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: "https://api.planningcenteronline.com/people/v2/people") else { return [] }
+        struct Page: Decodable {
+            struct Resource: Decodable {
+                struct Attributes: Decodable {
+                    let name: String?
+                    let first_name: String?
+                    let last_name: String?
+                    let avatar: String?
+                }
+                let id: String
+                let attributes: Attributes
+            }
+            let data: [Resource]
+        }
+        let page: Page = try await get(url, query: [
+            "where[search_name]": trimmed,
+            "per_page": String(max(1, min(limit, 25)))
+        ])
+        return page.data.compactMap { resource in
+            let attributes = resource.attributes
+            let first = attributes.first_name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let last = attributes.last_name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let display = attributes.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = display.isEmpty ? PersonNameParts(first: first, last: last).full : display
+            guard !name.isEmpty else { return nil }
+            return PersonPCOSearchResult(
+                id: resource.id,
+                name: name,
+                firstName: first,
+                lastName: last,
+                photoURL: PersonPCOSearchResult.photo(fromAvatar: attributes.avatar)
+            )
+        }
+    }
+
     public struct TeamMemberSummary: Decodable, Hashable {
         public let id: String
         public let status: String?

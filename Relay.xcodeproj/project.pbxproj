@@ -452,6 +452,7 @@
 				Modules/PCOScaledRundownContent.swift,
 				Modules/PCOTeamAssignmentsModule.swift,
 				Modules/PCOTileView.swift,
+				Modules/PersonTileNames.swift,
 				Modules/PersonTileView.swift,
 				Modules/ProductionTileView.swift,
 				Modules/ProPresenterModule.swift,
