@@ -170,21 +170,34 @@ struct PCOAssignmentMetadata: Codable, Equatable {
     var personID: String?
     var imagePlacement: PersonImagePlacement
     var assignments: [PCOEquipmentAssignment]
+    /// Assignment types this person has turned off ("No Mic for Casey"),
+    /// so their position default doesn't apply to them. Older builds don't
+    /// know this key and simply show the position default.
+    var suppressedTypeIDs: [String]
 
     init(
         personID: String? = nil,
         imagePlacement: PersonImagePlacement = .identity,
-        assignments: [PCOEquipmentAssignment] = []
+        assignments: [PCOEquipmentAssignment] = [],
+        suppressedTypeIDs: [String] = []
     ) {
         self.personID = personID
         self.imagePlacement = imagePlacement
         self.assignments = assignments
+        self.suppressedTypeIDs = suppressedTypeIDs
+    }
+
+    /// True when this person has their own gear choices (or has turned a
+    /// position default off).
+    var hasGearChoices: Bool {
+        !assignments.filter(\.isConfigured).isEmpty || !suppressedTypeIDs.isEmpty
     }
 
     private enum CodingKeys: String, CodingKey {
         case personID
         case imagePlacement
         case assignments
+        case suppressedTypeIDs
         case mic
         case iem
     }
@@ -197,6 +210,7 @@ struct PCOAssignmentMetadata: Codable, Equatable {
         let mic = try container.decodeIfPresent(PCOAssignmentWirelessRef.self, forKey: .mic)
         let iem = try container.decodeIfPresent(PCOAssignmentWirelessRef.self, forKey: .iem)
         self.assignments = migratedAssignments(from: decodedAssignments, mic: mic, iem: iem)
+        self.suppressedTypeIDs = (try? container.decodeIfPresent([String].self, forKey: .suppressedTypeIDs)) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -204,6 +218,9 @@ struct PCOAssignmentMetadata: Codable, Equatable {
         try container.encodeIfPresent(personID, forKey: .personID)
         try container.encode(imagePlacement, forKey: .imagePlacement)
         try container.encode(assignments, forKey: .assignments)
+        if !suppressedTypeIDs.isEmpty {
+            try container.encode(suppressedTypeIDs, forKey: .suppressedTypeIDs)
+        }
     }
 
     func assignment(for assignmentTypeID: String) -> PCOEquipmentAssignment? {
@@ -291,12 +308,26 @@ private func migratedAssignments(
 /// Container for all team-assignment-only configuration that is meaningful
 /// only on a dedicated PCO Team Assignments module.
 extension PCOTeamAssignmentsExtras {
-    /// What "Clear All Assignments" removes: every role rule, and the mic/IEM
-    /// assignments of each person who has any.
+    /// What "Clear All" removes: every position default, and the gear
+    /// choices of each person who has any.
     var clearableAssignmentCounts: (roleRules: Int, people: Int, total: Int) {
         let roleRules = roleRulesByPosition.count
-        let people = byKey.values.filter { !$0.assignments.isEmpty }.count
+        let people = byKey.values.filter { !$0.assignments.isEmpty || !$0.suppressedTypeIDs.isEmpty }.count
         return (roleRules, people, roleRules + people)
+    }
+
+    /// Removes every position default and every person's gear choices,
+    /// keeping avatar placement and person IDs.
+    mutating func clearAllGear() {
+        roleRulesByPosition = [:]
+        byKey = byKey.reduce(into: [:]) { result, entry in
+            var value = entry.value
+            value.assignments = []
+            value.suppressedTypeIDs = []
+            if value.personID != nil || value.imagePlacement != .identity {
+                result[entry.key] = value
+            }
+        }
     }
 }
 
@@ -349,7 +380,7 @@ struct PCOTeamAssignmentsExtras: Codable, Equatable {
         PCOTeamAssignmentsExtras(
             byKey: byKey.reduce(into: [:]) { result, entry in
                 let normalized = entry.value.normalizedForPersistence()
-                if normalized.personID != nil || normalized.imagePlacement != .identity || !normalized.assignments.isEmpty {
+                if normalized.personID != nil || normalized.imagePlacement != .identity || !normalized.assignments.isEmpty || !normalized.suppressedTypeIDs.isEmpty {
                     result[entry.key] = normalized
                 }
             },
@@ -369,6 +400,8 @@ extension PCOAssignmentMetadata {
     func normalizedForPersistence() -> PCOAssignmentMetadata {
         var copy = self
         copy.assignments = assignments.filter(\.isConfigured)
+        var seen = Set<String>()
+        copy.suppressedTypeIDs = suppressedTypeIDs.filter { seen.insert($0).inserted }
         return copy
     }
 }
@@ -381,21 +414,21 @@ extension PCORoleWirelessRule {
     }
 }
 
-private enum PCOAssignmentValueKind {
+enum PCOAssignmentValueKind {
     case wirelessMic
     case wirelessIEM
     case text
     case rosterChoice
 }
 
-private struct PCORosterValueOption: Identifiable, Hashable {
+struct PCORosterValueOption: Identifiable, Hashable {
     let rowID: UUID
     let value: String
 
     var id: String { "\(rowID.uuidString)|\(value)" }
 }
 
-private struct PCOAssignmentTypeDefinition: Identifiable, Hashable {
+struct PCOAssignmentTypeDefinition: Identifiable, Hashable {
     let id: String
     let title: String
     let valueKind: PCOAssignmentValueKind
@@ -404,8 +437,8 @@ private struct PCOAssignmentTypeDefinition: Identifiable, Hashable {
     let rosterOptions: [PCORosterValueOption]
 }
 
-private enum PCOAssignmentCatalog {
-    private static let fixedDefinitions: [PCOAssignmentTypeDefinition] = [
+enum PCOAssignmentCatalog {
+    static let fixedDefinitions: [PCOAssignmentTypeDefinition] = [
         PCOAssignmentTypeDefinition(
             id: PCOAssignmentTypeID.mic,
             title: "Microphone",
@@ -424,7 +457,7 @@ private enum PCOAssignmentCatalog {
         )
     ]
 
-    private static let trailingDefinitions: [PCOAssignmentTypeDefinition] = [
+    static let trailingDefinitions: [PCOAssignmentTypeDefinition] = [
         PCOAssignmentTypeDefinition(
             id: "notes",
             title: "Notes",
@@ -1000,191 +1033,6 @@ struct PCOPersonAvatarView: View {
     }
 }
 
-// MARK: - Wireless picker
-
-/// Reusable picker that selects a Shure/Sennheiser channel into a
-/// `PCOAssignmentWirelessRef` binding. The binding is nil when no
-/// assignment is active.
-struct PCOWirelessChannelPicker: View {
-    enum SelectionMode {
-        case mic
-        case iem
-    }
-
-    let label: String
-    let mode: SelectionMode
-    @Binding var selection: PCOAssignmentWirelessRef?
-
-    @ObservedObject private var store = ExternalDevicesStore.shared
-    @State private var isHovered = false
-
-    var body: some View {
-        Menu {
-            Button {
-                selection = nil
-            } label: {
-                if selection == nil {
-                    Label("None", systemImage: "checkmark")
-                } else {
-                    Text("None")
-                }
-            }
-
-            Divider()
-
-            let options = availableOptions
-            if options.isEmpty {
-                Text(emptyStateMessage).foregroundStyle(.secondary)
-            } else {
-                ForEach(options) { option in
-                    Button {
-                        selection = PCOAssignmentWirelessRef(
-                            vendor: option.vendor,
-                            deviceID: option.deviceID,
-                            channelIndex: option.channelIndex,
-                            deviceName: option.deviceName,
-                            channelName: option.channelName
-                        )
-                    } label: {
-                        Text(option.displayName)
-                    }
-                }
-            }
-        } label: {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(currentLabel)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(currentColor)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(label)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-    }
-
-    private var currentLabel: String {
-        guard let selection else { return "Unassigned" }
-        if let option = availableOptions.first(where: {
-            $0.vendor == selection.vendor &&
-            $0.deviceID == selection.deviceID &&
-            $0.channelIndex == selection.channelIndex
-        }) {
-            return option.compactDisplayName
-        }
-        if let channel = selection.channelName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !channel.isEmpty {
-            return channel
-        }
-        let device = selection.deviceName ?? "Device"
-        return "\(device) CH \(selection.channelIndex)"
-    }
-
-    private var currentColor: Color {
-        guard let selection else { return .secondary }
-        return PCOWirelessOptions.liveDisplay(for: selection) == nil ? .orange : .primary
-    }
-
-    private var availableOptions: [PCOWirelessChannelOption] {
-        switch mode {
-        case .mic:
-            return PCOWirelessOptions.availableChannels(for: .mic)
-        case .iem:
-            return PCOWirelessOptions.availableChannels(for: .iem)
-        }
-    }
-
-    private var emptyStateMessage: String {
-        switch mode {
-        case .mic:
-            return "No wireless mic channels configured"
-        case .iem:
-            return "No IEM channels configured"
-        }
-    }
-}
-
-private struct PCORosterAssignmentPicker: View {
-    let label: String
-    let options: [PCORosterValueOption]
-    @Binding var selection: PCORosterValueOption?
-
-    var body: some View {
-        Menu {
-            Button {
-                selection = nil
-            } label: {
-                if selection == nil {
-                    Label("None", systemImage: "checkmark")
-                } else {
-                    Text("None")
-                }
-            }
-
-            Divider()
-
-            if options.isEmpty {
-                Text("No roster values available")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(options) { option in
-                    Button {
-                        selection = option
-                    } label: {
-                        if selection == option {
-                            Label(option.value, systemImage: "checkmark")
-                        } else {
-                            Text(option.value)
-                        }
-                    }
-                }
-            }
-        } label: {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(selection?.value ?? "Unassigned")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(selection == nil ? .secondary : .primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(label)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-    }
-}
-
 // MARK: - Plugin
 
 enum PCOTeamAssignmentsModulePlugin {}
@@ -1250,10 +1098,7 @@ struct PCOTeamAssignmentsSettingsInspector: View {
     }
 
     @AppStorage("dashboard_pco_connected") private var isConnected: Bool = false
-    @State private var roleSearchText: String = ""
-    @State private var personSearchText: String = ""
     @State private var isAssignmentsEditorPresented: Bool = false
-    @State private var isClearAllConfirmationPresented: Bool = false
 
     private var hasPlanningCenterLogin: Bool { isConnected }
 
@@ -1351,199 +1196,6 @@ struct PCOTeamAssignmentsSettingsInspector: View {
         update(&current)
         config.teamExtras = current
         onPersist()
-    }
-
-    private func metadataBinding(forKey key: String) -> Binding<PCOAssignmentMetadata> {
-        Binding(
-            get: { extras().byKey[key] ?? PCOAssignmentMetadata() },
-            set: { newValue in
-                mutateExtras { $0.byKey[key] = newValue }
-            }
-        )
-    }
-
-    private func roleRuleBinding(for positionName: String) -> Binding<PCORoleWirelessRule> {
-        let key = PCORoleMatchKey.key(for: positionName)
-        return Binding(
-            get: { extras().roleRulesByPosition[key] ?? PCORoleWirelessRule() },
-            set: { newValue in
-                mutateExtras { extras in
-                    let normalized = newValue.normalizedForPersistence()
-                    if normalized.assignments.isEmpty {
-                        extras.roleRulesByPosition.removeValue(forKey: key)
-                    } else {
-                        extras.roleRulesByPosition[key] = normalized
-                    }
-                }
-            }
-        )
-    }
-
-    private var availableRoleNames: [String] {
-        if !availableTeamPositionsByTeamName.isEmpty {
-            var seen = Set<String>()
-            var result: [String] = []
-            for positions in availableTeamPositionsByTeamName.values {
-                for position in positions {
-                    let key = PCORoleMatchKey.key(for: position)
-                    guard seen.insert(key).inserted else { continue }
-                    result.append(position)
-                }
-            }
-            return result.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        }
-
-        var seen = Set<String>()
-        var result: [String] = []
-        for row in cachedAssignments {
-            let trimmed = row.positionName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let key = PCORoleMatchKey.key(for: trimmed)
-            guard !seen.contains(key) else { continue }
-            seen.insert(key)
-            result.append(trimmed)
-        }
-        return result.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    }
-
-    private func roleRule(for row: PCOTeamAssignmentRow) -> PCORoleWirelessRule? {
-        extras().roleRulesByPosition[PCORoleMatchKey.key(for: row.positionName)]
-    }
-
-    private var filteredRoleNames: [String] {
-        let query = roleSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return availableRoleNames }
-        return availableRoleNames.filter {
-            $0.localizedCaseInsensitiveContains(query)
-        }
-    }
-
-    private var filteredPeople: [PCOTeamAssignmentRow] {
-        let query = personSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return cachedAssignments }
-        return cachedAssignments.filter { row in
-            row.personName.localizedCaseInsensitiveContains(query) ||
-            row.positionName.localizedCaseInsensitiveContains(query) ||
-            (row.teamName?.localizedCaseInsensitiveContains(query) ?? false)
-        }
-    }
-
-    private var visiblePeople: [PCOTeamAssignmentRow] { filteredPeople }
-
-    private var configuredRoleNames: [String] {
-        let configuredKeys = Set(extras().roleRulesByPosition.keys)
-        return availableRoleNames.filter { configuredKeys.contains(PCORoleMatchKey.key(for: $0)) }
-    }
-
-    private var configuredPeople: [PCOTeamAssignmentRow] {
-        cachedAssignments.filter { row in
-            let metadata = extras().byKey[PCOAssignmentMatchKey.key(for: row)]
-            return !(metadata?.normalizedForPersistence().assignments.isEmpty ?? true)
-        }
-    }
-
-    private struct TeamRoleSection: Identifiable {
-        let teamName: String
-        let roles: [String]
-        var id: String { teamName }
-    }
-
-    private struct TeamPeopleSection: Identifiable {
-        let teamName: String
-        let rows: [PCOTeamAssignmentRow]
-        var id: String { teamName }
-    }
-
-    private var visibleRoleSections: [TeamRoleSection] {
-        let query = roleSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !availableTeamPositionsByTeamName.isEmpty {
-            return availableTeamPositionsByTeamName.keys
-                .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-                .compactMap { teamName in
-                    let filteredRoles = (availableTeamPositionsByTeamName[teamName] ?? []).filter { roleName in
-                        query.isEmpty || roleName.localizedCaseInsensitiveContains(query)
-                    }
-                    guard !filteredRoles.isEmpty else { return nil }
-                    return TeamRoleSection(teamName: teamName, roles: filteredRoles)
-                }
-        }
-
-        var grouped: [String: [String]] = [:]
-
-        for row in cachedAssignments {
-            let roleName = row.positionName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !roleName.isEmpty else { continue }
-            if !query.isEmpty && !roleName.localizedCaseInsensitiveContains(query) {
-                continue
-            }
-            let teamName = normalizedTeamName(for: row.teamName)
-            var roles = grouped[teamName] ?? []
-            if !roles.contains(where: { $0.compare(roleName, options: .caseInsensitive) == .orderedSame }) {
-                roles.append(roleName)
-            }
-            grouped[teamName] = roles
-        }
-
-        return grouped.keys
-            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-            .map { teamName in
-                TeamRoleSection(
-                    teamName: teamName,
-                    roles: (grouped[teamName] ?? []).sorted {
-                        $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
-                    }
-                )
-            }
-    }
-
-    private var visiblePeopleSections: [TeamPeopleSection] {
-        let grouped = Dictionary(grouping: visiblePeople) { row in
-            normalizedTeamName(for: row.teamName)
-        }
-
-        return grouped.keys
-            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-            .map { teamName in
-                TeamPeopleSection(
-                    teamName: teamName,
-                    rows: (grouped[teamName] ?? []).sorted {
-                        let positionOrder = $0.positionName.localizedCaseInsensitiveCompare($1.positionName)
-                        if positionOrder != .orderedSame { return positionOrder == .orderedAscending }
-                        return $0.personName.localizedCaseInsensitiveCompare($1.personName) == .orderedAscending
-                    }
-                )
-            }
-    }
-
-    private func normalizedTeamName(for rawTeamName: String?) -> String {
-        let trimmed = rawTeamName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? "Unassigned Team" : trimmed
-    }
-
-    /// "2 role rules and 5 people" — what Clear All Assignments would remove.
-    private var clearAllAssignmentsSummary: String {
-        let counts = extras().clearableAssignmentCounts
-        var parts: [String] = []
-        if counts.roleRules > 0 {
-            parts.append("\(counts.roleRules) role rule\(counts.roleRules == 1 ? "" : "s")")
-        }
-        if counts.people > 0 {
-            parts.append("\(counts.people) person assignment\(counts.people == 1 ? "" : "s")")
-        }
-        return parts.joined(separator: " and ")
-    }
-
-    private func clearAllWirelessAssignments() {
-        mutateExtras { extras in
-            extras.roleRulesByPosition = [:]
-            extras.byKey = extras.byKey.reduce(into: [:]) { partialResult, entry in
-                var value = entry.value
-                value.assignments = []
-                if value.personID != nil || value.imagePlacement != .identity {
-                    partialResult[entry.key] = value
-                }
-            }
-        }
     }
 
     var body: some View {
@@ -1677,56 +1329,39 @@ struct PCOTeamAssignmentsSettingsInspector: View {
             if !cachedAssignments.isEmpty {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Auto role rules are primary. Person-level mic / IEM assignments are secondary fallbacks, and role rules always render first.")
+                        Text("Set gear by position, then change it for anyone who needs something different.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                        HStack(spacing: 8) {
-                            Button {
-                                isAssignmentsEditorPresented = true
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "music.mic.circle.fill")
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Equipment Assignments")
-                                        Text("\(availableRoleNames.count) roles • \(cachedAssignments.count) people")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right")
+                        Button {
+                            isAssignmentsEditorPresented = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "music.mic")
+                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Edit Gear…")
+                                    gearSummaryText
+                                        .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(Color.primary.opacity(0.05))
-                                )
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right")
+                                    .foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.plain)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color.primary.opacity(0.05))
+                            )
+                            .contentShape(Rectangle())
                         }
-
-                        Button("Clear All Assignments…", role: .destructive) {
-                            isClearAllConfirmationPresented = true
-                        }
-                        .font(.caption)
-                        .disabled(extras().clearableAssignmentCounts.total == 0)
-                        .confirmationDialog(
-                            "Clear all mic and IEM assignments?",
-                            isPresented: $isClearAllConfirmationPresented,
-                            titleVisibility: .visible
-                        ) {
-                            Button("Clear \(clearAllAssignmentsSummary)", role: .destructive) {
-                                clearAllWirelessAssignments()
-                            }
-                            Button("Cancel", role: .cancel) {}
-                        } message: {
-                            Text("This removes \(clearAllAssignmentsSummary) from this tile. It can't be undone.")
-                        }
+                        .buttonStyle(.plain)
                     }
                 } label: {
-                    Text("Assignments")
+                    Text("Gear")
                 }
                 #if os(iOS)
                 .groupBoxStyle(ProminentGroupBoxStyle())
@@ -1734,7 +1369,7 @@ struct PCOTeamAssignmentsSettingsInspector: View {
             }
         }
         .sheet(isPresented: $isAssignmentsEditorPresented) {
-            PCOMicIEMAssignmentsEditorSheet(
+            PCOGearEditorSheet(
                 initialExtras: extras(),
                 equipmentRoster: equipmentRoster,
                 positionsByTeamName: availableTeamPositionsByTeamName,
@@ -1752,33 +1387,14 @@ struct PCOTeamAssignmentsSettingsInspector: View {
         }
     }
 
-    @ViewBuilder
-    private func assignmentListSheet<Content: View>(
-        title: String,
-        subtitle: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.title3.weight(.semibold))
-                Text(subtitle)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-
-            ScrollView {
-                content()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 8)
-            }
+    /// "7 of 9 people have gear · 1 clash"
+    private var gearSummaryText: Text {
+        let coverage = PCOGearResolver.coverage(rows: cachedAssignments, extras: extras())
+        var text = Text("\(coverage.peopleWithGear) of \(coverage.people) \(coverage.people == 1 ? "person has" : "people have") gear")
+        if coverage.clashCount > 0 {
+            text = text + Text(" · ") + Text("\(coverage.clashCount) clash\(coverage.clashCount == 1 ? "" : "es")").foregroundColor(.orange)
         }
-        .padding(18)
-#if os(macOS)
-        .frame(minWidth: 560, idealWidth: 640, minHeight: 520, idealHeight: 680)
-#else
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-#endif
+        return text
     }
 
     @ViewBuilder
@@ -1812,7 +1428,7 @@ struct PCOTeamAssignmentsSettingsInspector: View {
     }
 }
 
-private struct PCOEditorTeamTabs: View {
+struct PCOEditorTeamTabs: View {
     let teams: [String]
     @Binding var selectedTeam: String?
 
@@ -1851,1012 +1467,3 @@ private struct PCOEditorTeamTabs: View {
     }
 }
 
-private struct PCOMicIEMAssignmentsEditorSheet: View {
-    private enum AssignmentMode: String, CaseIterable, Identifiable {
-        case auto
-        case manual
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .auto: return "Auto Assign"
-            case .manual: return "Manual Assign"
-            }
-        }
-    }
-
-    @State private var draftExtras: PCOTeamAssignmentsExtras
-    @State private var searchText: String = ""
-    @State private var selectedTeam: String? = nil
-    @State private var mode: AssignmentMode = .auto
-    @FocusState private var isSearchFocused: Bool
-
-    let equipmentRoster: DashboardRoster?
-    let positionsByTeamName: [String: [String]]
-    let cachedAssignments: [PCOTeamAssignmentRow]
-    let onSave: (PCOTeamAssignmentsExtras) -> Void
-    let onCancel: () -> Void
-
-    init(
-        initialExtras: PCOTeamAssignmentsExtras,
-        equipmentRoster: DashboardRoster?,
-        positionsByTeamName: [String: [String]],
-        cachedAssignments: [PCOTeamAssignmentRow],
-        onSave: @escaping (PCOTeamAssignmentsExtras) -> Void,
-        onCancel: @escaping () -> Void
-    ) {
-        _draftExtras = State(initialValue: initialExtras)
-        self.equipmentRoster = equipmentRoster
-        self.positionsByTeamName = positionsByTeamName
-        self.cachedAssignments = cachedAssignments
-        self.onSave = onSave
-        self.onCancel = onCancel
-    }
-
-    private var teamNames: [String] {
-        let assignedTeams = Set(cachedAssignments.map { normalizedTeamName($0.teamName) })
-        let catalogTeams = Set(
-            positionsByTeamName.keys
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-        )
-        return Array(assignedTeams.union(catalogTeams))
-            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    }
-
-    private var roleSections: [(teamName: String, roles: [String])] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !positionsByTeamName.isEmpty {
-            return positionsByTeamName.keys
-                .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-                .compactMap { rawTeamName in
-                    let teamName = normalizedTeamName(rawTeamName)
-                    if let selectedTeam, selectedTeam != teamName { return nil }
-
-                    let roles = deduplicatedPositions(positionsByTeamName[rawTeamName] ?? [])
-                        .filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
-                    guard !roles.isEmpty else { return nil }
-                    return (teamName, roles)
-                }
-        }
-
-        var grouped: [String: [String]] = [:]
-
-        for row in cachedAssignments {
-            let teamName = normalizedTeamName(row.teamName)
-            if let selectedTeam, selectedTeam != teamName { continue }
-
-            let roleName = row.positionName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !roleName.isEmpty else { continue }
-            if !query.isEmpty && !roleName.localizedCaseInsensitiveContains(query) { continue }
-
-            var roles = grouped[teamName] ?? []
-            if !roles.contains(where: { $0.localizedCaseInsensitiveCompare(roleName) == .orderedSame }) {
-                roles.append(roleName)
-            }
-            grouped[teamName] = roles
-        }
-
-        return grouped.keys
-            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-            .map { teamName in
-                (
-                    teamName,
-                    (grouped[teamName] ?? []).sorted {
-                        $0.localizedCaseInsensitiveCompare($1) == .orderedAscending
-                    }
-                )
-            }
-    }
-
-    private var personSections: [(teamName: String, rows: [PCOTeamAssignmentRow])] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = cachedAssignments.filter { row in
-            let teamName = normalizedTeamName(row.teamName)
-            if let selectedTeam, selectedTeam != teamName { return false }
-            if query.isEmpty { return true }
-            return row.personName.localizedCaseInsensitiveContains(query) ||
-                row.positionName.localizedCaseInsensitiveContains(query) ||
-                teamName.localizedCaseInsensitiveContains(query)
-        }
-
-        let grouped = Dictionary(grouping: filtered) { normalizedTeamName($0.teamName) }
-        return grouped.keys
-            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-            .map { teamName in
-                (
-                    teamName,
-                    (grouped[teamName] ?? []).sorted {
-                        let positionOrder = $0.positionName.localizedCaseInsensitiveCompare($1.positionName)
-                        if positionOrder != .orderedSame { return positionOrder == .orderedAscending }
-                        return $0.personName.localizedCaseInsensitiveCompare($1.personName) == .orderedAscending
-                    }
-                )
-            }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header(
-                title: "Equipment Assignments",
-                subtitle: "Role-based auto assignments are primary. Manual person assignments are fallbacks used only when no matching role rule exists."
-            )
-
-            assignmentModeTabs
-
-            PCOEditorTeamTabs(teams: teamNames, selectedTeam: $selectedTeam)
-
-            TextField(searchPrompt, text: $searchText)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    switch mode {
-                    case .auto:
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Auto Assign by Role")
-                                .font(.headline)
-                            Text("These always take precedence over manual person assignments of the same assignment type.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        ForEach(roleSections, id: \.teamName) { section in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(section.teamName)
-                                    .font(.headline)
-                                LazyVGrid(
-                                    columns: [GridItem(.adaptive(minimum: 260), spacing: 12, alignment: .top)],
-                                    alignment: .leading,
-                                    spacing: 12
-                                ) {
-                                    ForEach(section.roles, id: \.self) { roleName in
-                                        PCORoleRuleEditorCard(
-                                            roleName: roleName,
-                                            equipmentRoster: equipmentRoster,
-                                            extras: $draftExtras
-                                        )
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-
-                        if roleSections.isEmpty {
-                            Text("No roles match the current filters.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                    case .manual:
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Manual Person Assignments")
-                                .font(.headline)
-                            Text("Use these to fill in exceptions, extra equipment, or people without a matching role rule.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        ForEach(personSections, id: \.teamName) { section in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(section.teamName)
-                                .font(.headline)
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 260), spacing: 12, alignment: .top)],
-                                alignment: .leading,
-                                spacing: 12
-                            ) {
-                                ForEach(section.rows) { row in
-                                    PCOPersonAssignmentEditorCard(
-                                        row: row,
-                                        equipmentRoster: equipmentRoster,
-                                        extras: $draftExtras
-                                    )
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-
-                        if personSections.isEmpty {
-                            Text("No people match the current filters.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(.bottom, 8)
-            }
-
-            footer
-        }
-        .padding(18)
-        .onAppear { isSearchFocused = false }
-#if os(macOS)
-        .frame(minWidth: 640, idealWidth: 720, minHeight: 560, idealHeight: 760)
-#else
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-#endif
-    }
-
-    @ViewBuilder
-    private func header(title: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.title3.weight(.semibold))
-            Text(subtitle)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var footer: some View {
-        HStack {
-            Button("Cancel", action: onCancel)
-            Spacer()
-            Button("Save") { onSave(draftExtras.normalizedForPersistence()) }
-                .buttonStyle(.borderedProminent)
-        }
-    }
-
-    private func normalizedTeamName(_ raw: String?) -> String {
-        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? "Unassigned Team" : trimmed
-    }
-
-    private func deduplicatedPositions(_ rawPositions: [String]) -> [String] {
-        var seen = Set<String>()
-        return rawPositions.compactMap { rawPosition in
-            let trimmed = rawPosition.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
-            let key = PCORoleMatchKey.key(for: trimmed)
-            guard seen.insert(key).inserted else { return nil }
-            return trimmed
-        }
-        .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-    }
-
-    private var searchPrompt: String {
-        switch mode {
-        case .auto: return "Search roles…"
-        case .manual: return "Search people…"
-        }
-    }
-
-    private var assignmentModeTabs: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(AssignmentMode.allCases.enumerated()), id: \.element.id) { index, tab in
-                let isSelected = mode == tab
-                Button {
-                    mode = tab
-                } label: {
-                    Text(tab.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.horizontal, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isSelected ? Color.accentColor : Color.clear)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if index < AssignmentMode.allCases.count - 1 {
-                    Color.clear
-                        .frame(width: 6)
-                }
-            }
-        }
-        .frame(height: 40)
-        .padding(4)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-        )
-    }
-}
-
-private struct PCORoleRuleEditorCard: View {
-    let roleName: String
-    let equipmentRoster: DashboardRoster?
-    @Binding var extras: PCOTeamAssignmentsExtras
-
-    var body: some View {
-        let rule = ruleBinding
-        VStack(alignment: .leading, spacing: 6) {
-            Text(roleName)
-                .font(.subheadline.weight(.semibold))
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(sortedAssignments(from: rule.wrappedValue)) { assignment in
-                    PCOAssignmentEditorRow(
-                        assignment: assignmentBinding(for: assignment.id, from: rule),
-                        equipmentRoster: equipmentRoster,
-                        inheritedAssignment: nil,
-                        onRemove: { removeAssignment(id: assignment.id, from: rule) }
-                    )
-                }
-
-                Menu {
-                    addAssignmentMenuContent(
-                        definitions: PCOAssignmentCatalog.definitions(equipmentRoster: equipmentRoster),
-                        addTextAssignment: { typeID in addAssignment(typeID: typeID, to: rule) },
-                        addRosterAssignment: { typeID, itemRef in
-                            addAssignment(typeID: typeID, itemRef: itemRef, to: rule)
-                        },
-                        addWirelessAssignment: { typeID, ref in
-                            addAssignment(typeID: typeID, itemRef: .wireless(ref), to: rule)
-                        }
-                    )
-                } label: {
-                    Label("Add Assignment", systemImage: "plus")
-                        .font(.caption.weight(.semibold))
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-        )
-    }
-
-    private var ruleBinding: Binding<PCORoleWirelessRule> {
-        let key = PCORoleMatchKey.key(for: roleName)
-        return Binding(
-            get: { extras.roleRulesByPosition[key] ?? PCORoleWirelessRule() },
-            set: { newValue in
-                let normalized = newValue.normalizedForPersistence()
-                if normalized.assignments.isEmpty {
-                    extras.roleRulesByPosition.removeValue(forKey: key)
-                } else {
-                    extras.roleRulesByPosition[key] = normalized
-                }
-            }
-        )
-    }
-
-    private func sortedAssignments(from rule: PCORoleWirelessRule) -> [PCOEquipmentAssignment] {
-        PCOAssignmentCatalog.sortedAssignments(rule.assignments, equipmentRoster: equipmentRoster)
-    }
-
-    private func assignmentBinding(
-        for id: UUID,
-        from rule: Binding<PCORoleWirelessRule>
-    ) -> Binding<PCOEquipmentAssignment> {
-        Binding(
-            get: {
-                rule.wrappedValue.assignments.first(where: { $0.id == id }) ??
-                    PCOEquipmentAssignment(id: id, assignmentTypeID: PCOAssignmentTypeID.mic)
-            },
-            set: { assignment in
-                var updated = rule.wrappedValue
-                if let index = updated.assignments.firstIndex(where: { $0.id == id }) {
-                    updated.assignments[index] = assignment
-                } else {
-                    updated.assignments.append(assignment)
-                }
-                rule.wrappedValue = updated
-            }
-        )
-    }
-
-    @ViewBuilder
-    private func addAssignmentMenuContent(
-        definitions: [PCOAssignmentTypeDefinition],
-        addTextAssignment: @escaping (String) -> Void,
-        addRosterAssignment: @escaping (String, PCOEquipmentItemRef) -> Void,
-        addWirelessAssignment: @escaping (String, PCOAssignmentWirelessRef) -> Void
-    ) -> some View {
-        ForEach(definitions) { definition in
-            switch definition.valueKind {
-            case .wirelessMic:
-                wirelessAssignmentSubmenu(
-                    title: definition.title,
-                    typeID: definition.id,
-                    category: .mic,
-                    addWirelessAssignment: addWirelessAssignment
-                )
-            case .wirelessIEM:
-                wirelessAssignmentSubmenu(
-                    title: definition.title,
-                    typeID: definition.id,
-                    category: .iem,
-                    addWirelessAssignment: addWirelessAssignment
-                )
-            case .text:
-                Button(definition.title) {
-                    addTextAssignment(definition.id)
-                }
-            case .rosterChoice:
-                rosterAssignmentSubmenu(definition: definition, addRosterAssignment: addRosterAssignment)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func wirelessAssignmentSubmenu(
-        title: String,
-        typeID: String,
-        category: PCOWirelessChannelOption.Category,
-        addWirelessAssignment: @escaping (String, PCOAssignmentWirelessRef) -> Void
-    ) -> some View {
-        let options = PCOWirelessOptions.availableChannels(for: category)
-        Menu(title) {
-            if options.isEmpty {
-                Text(PCOWirelessOptions.emptyMessage(for: category))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(options) { option in
-                    Button(option.displayName) {
-                        addWirelessAssignment(
-                            typeID,
-                            PCOAssignmentWirelessRef(
-                                vendor: option.vendor,
-                                deviceID: option.deviceID,
-                                channelIndex: option.channelIndex,
-                                deviceName: option.deviceName,
-                                channelName: option.channelName
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func rosterAssignmentSubmenu(
-        definition: PCOAssignmentTypeDefinition,
-        addRosterAssignment: @escaping (String, PCOEquipmentItemRef) -> Void
-    ) -> some View {
-        let options = definition.rosterOptions
-        Menu(definition.title) {
-            if options.isEmpty || definition.rosterColumnID == nil {
-                Text("No roster values available")
-                    .foregroundStyle(.secondary)
-            } else if let columnID = definition.rosterColumnID {
-                ForEach(options) { option in
-                    Button(option.value) {
-                        addRosterAssignment(
-                            definition.id,
-                            .rosterColumn(
-                                columnID: columnID,
-                                columnTitle: definition.title,
-                                rowID: option.rowID,
-                                value: option.value
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private func addAssignment(typeID: String, itemRef: PCOEquipmentItemRef? = nil, to rule: Binding<PCORoleWirelessRule>) {
-        var updated = rule.wrappedValue
-        updated.assignments.append(PCOEquipmentAssignment(assignmentTypeID: typeID, itemRef: itemRef))
-        rule.wrappedValue = updated
-    }
-
-    private func removeAssignment(id: UUID, from rule: Binding<PCORoleWirelessRule>) {
-        var updated = rule.wrappedValue
-        updated.assignments.removeAll { $0.id == id }
-        rule.wrappedValue = updated
-    }
-}
-
-private struct PCOPersonAssignmentEditorCard: View {
-    let row: PCOTeamAssignmentRow
-    let equipmentRoster: DashboardRoster?
-    @Binding var extras: PCOTeamAssignmentsExtras
-
-    var body: some View {
-        let metadata = metadataBinding
-        let inheritedRule = extras.roleRulesByPosition[PCORoleMatchKey.key(for: row.positionName)]
-
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 10) {
-                PCOPersonAvatarView(row: row, diameter: 34, photoSource: extras.personPhotoSource)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.personName).font(.subheadline.weight(.semibold))
-                    Text(row.positionName).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(sortedAssignments(from: metadata.wrappedValue)) { assignment in
-                    PCOAssignmentEditorRow(
-                        assignment: assignmentBinding(for: assignment.id, from: metadata),
-                        equipmentRoster: equipmentRoster,
-                        inheritedAssignment: inheritedRule?.assignment(for: assignment.assignmentTypeID),
-                        onRemove: { removeAssignment(id: assignment.id, from: metadata) }
-                    )
-                }
-
-                Menu {
-                    addAssignmentMenuContent(
-                        definitions: PCOAssignmentCatalog.definitions(equipmentRoster: equipmentRoster),
-                        addTextAssignment: { typeID in addAssignment(typeID: typeID, to: metadata) },
-                        addRosterAssignment: { typeID, itemRef in
-                            addAssignment(typeID: typeID, itemRef: itemRef, to: metadata)
-                        },
-                        addWirelessAssignment: { typeID, ref in
-                            addAssignment(typeID: typeID, itemRef: .wireless(ref), to: metadata)
-                        }
-                    )
-                } label: {
-                    Label("Add Assignment", systemImage: "plus")
-                        .font(.caption.weight(.semibold))
-                }
-            }
-
-            let inheritedAssignments = PCOAssignmentCatalog.sortedAssignments(
-                (inheritedRule?.assignments ?? []).filter(\.isConfigured),
-                equipmentRoster: equipmentRoster
-            )
-            if !inheritedAssignments.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(inheritedAssignments) { assignment in
-                        PCOInheritedAssignmentTag(
-                            assignment: assignment,
-                            equipmentRoster: equipmentRoster,
-                            prefix: "Auto"
-                        )
-                    }
-                }
-                Text("Matching role assignments render first when they use the same assignment type.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-        )
-    }
-
-    private var metadataBinding: Binding<PCOAssignmentMetadata> {
-        let key = PCOAssignmentMatchKey.key(for: row)
-        return Binding(
-            get: { extras.byKey[key] ?? PCOAssignmentMetadata() },
-            set: { newValue in
-                let normalized = newValue.normalizedForPersistence()
-                if normalized.personID == nil, normalized.imagePlacement == .identity, normalized.assignments.isEmpty {
-                    extras.byKey.removeValue(forKey: key)
-                } else {
-                    extras.byKey[key] = normalized
-                }
-            }
-        )
-    }
-
-    private func sortedAssignments(from metadata: PCOAssignmentMetadata) -> [PCOEquipmentAssignment] {
-        PCOAssignmentCatalog.sortedAssignments(metadata.assignments, equipmentRoster: equipmentRoster)
-    }
-
-    private func assignmentBinding(
-        for id: UUID,
-        from metadata: Binding<PCOAssignmentMetadata>
-    ) -> Binding<PCOEquipmentAssignment> {
-        Binding(
-            get: {
-                metadata.wrappedValue.assignments.first(where: { $0.id == id }) ??
-                    PCOEquipmentAssignment(id: id, assignmentTypeID: PCOAssignmentTypeID.mic)
-            },
-            set: { assignment in
-                var updated = metadata.wrappedValue
-                if let index = updated.assignments.firstIndex(where: { $0.id == id }) {
-                    updated.assignments[index] = assignment
-                } else {
-                    updated.assignments.append(assignment)
-                }
-                metadata.wrappedValue = updated
-            }
-        )
-    }
-
-    @ViewBuilder
-    private func addAssignmentMenuContent(
-        definitions: [PCOAssignmentTypeDefinition],
-        addTextAssignment: @escaping (String) -> Void,
-        addRosterAssignment: @escaping (String, PCOEquipmentItemRef) -> Void,
-        addWirelessAssignment: @escaping (String, PCOAssignmentWirelessRef) -> Void
-    ) -> some View {
-        ForEach(definitions) { definition in
-            switch definition.valueKind {
-            case .wirelessMic:
-                wirelessAssignmentSubmenu(
-                    title: definition.title,
-                    typeID: definition.id,
-                    category: .mic,
-                    addWirelessAssignment: addWirelessAssignment
-                )
-            case .wirelessIEM:
-                wirelessAssignmentSubmenu(
-                    title: definition.title,
-                    typeID: definition.id,
-                    category: .iem,
-                    addWirelessAssignment: addWirelessAssignment
-                )
-            case .text:
-                Button(definition.title) {
-                    addTextAssignment(definition.id)
-                }
-            case .rosterChoice:
-                rosterAssignmentSubmenu(definition: definition, addRosterAssignment: addRosterAssignment)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func wirelessAssignmentSubmenu(
-        title: String,
-        typeID: String,
-        category: PCOWirelessChannelOption.Category,
-        addWirelessAssignment: @escaping (String, PCOAssignmentWirelessRef) -> Void
-    ) -> some View {
-        let options = PCOWirelessOptions.availableChannels(for: category)
-        Menu(title) {
-            if options.isEmpty {
-                Text(PCOWirelessOptions.emptyMessage(for: category))
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(options) { option in
-                    Button(option.displayName) {
-                        addWirelessAssignment(
-                            typeID,
-                            PCOAssignmentWirelessRef(
-                                vendor: option.vendor,
-                                deviceID: option.deviceID,
-                                channelIndex: option.channelIndex,
-                                deviceName: option.deviceName,
-                                channelName: option.channelName
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func rosterAssignmentSubmenu(
-        definition: PCOAssignmentTypeDefinition,
-        addRosterAssignment: @escaping (String, PCOEquipmentItemRef) -> Void
-    ) -> some View {
-        let options = definition.rosterOptions
-        Menu(definition.title) {
-            if options.isEmpty || definition.rosterColumnID == nil {
-                Text("No roster values available")
-                    .foregroundStyle(.secondary)
-            } else if let columnID = definition.rosterColumnID {
-                ForEach(options) { option in
-                    Button(option.value) {
-                        addRosterAssignment(
-                            definition.id,
-                            .rosterColumn(
-                                columnID: columnID,
-                                columnTitle: definition.title,
-                                rowID: option.rowID,
-                                value: option.value
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private func addAssignment(typeID: String, itemRef: PCOEquipmentItemRef? = nil, to metadata: Binding<PCOAssignmentMetadata>) {
-        var updated = metadata.wrappedValue
-        updated.assignments.append(PCOEquipmentAssignment(assignmentTypeID: typeID, itemRef: itemRef))
-        metadata.wrappedValue = updated
-    }
-
-    private func removeAssignment(id: UUID, from metadata: Binding<PCOAssignmentMetadata>) {
-        var updated = metadata.wrappedValue
-        updated.assignments.removeAll { $0.id == id }
-        metadata.wrappedValue = updated
-    }
-}
-
-private struct PCOAssignmentEditorRow: View {
-    @Binding var assignment: PCOEquipmentAssignment
-    let equipmentRoster: DashboardRoster?
-    let inheritedAssignment: PCOEquipmentAssignment?
-    let onRemove: () -> Void
-
-    var body: some View {
-        let definition = PCOAssignmentCatalog.definition(
-            for: assignment.assignmentTypeID,
-            equipmentRoster: equipmentRoster
-        )
-        let isInherited = inheritedAssignment?.isConfigured == true
-
-        VStack(alignment: .leading, spacing: 6) {
-            // Assignment type label — always visible as a plain text above the
-            // value picker on iOS where Menu button labels may not render.
-            #if os(iOS)
-            HStack(spacing: 4) {
-                Menu {
-                    ForEach(availableDefinitions(currentID: assignment.assignmentTypeID)) { definition in
-                        Button(definition.title) {
-                            assignment = switchedAssignment(to: definition)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(definition.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                Spacer()
-
-                Button(role: .destructive, action: onRemove) {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.body)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-            }
-
-            Group {
-                switch definition.valueKind {
-                case .wirelessMic:
-                    PCOWirelessChannelPicker(
-                        label: definition.title,
-                        mode: .mic,
-                        selection: wirelessBinding
-                    )
-                case .wirelessIEM:
-                    PCOWirelessChannelPicker(
-                        label: definition.title,
-                        mode: .iem,
-                        selection: wirelessBinding
-                    )
-                case .text:
-                    TextField(
-                        definition.placeholder,
-                        text: textBinding,
-                        prompt: Text("Unassigned")
-                    )
-                    .textFieldStyle(.roundedBorder)
-                case .rosterChoice:
-                    PCORosterAssignmentPicker(
-                        label: definition.title,
-                        options: definition.rosterOptions,
-                        selection: rosterValueBinding(for: definition)
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .disabled(isInherited)
-            #else
-            HStack(alignment: .top, spacing: 8) {
-                Menu {
-                    ForEach(availableDefinitions(currentID: assignment.assignmentTypeID)) { definition in
-                        Button(definition.title) {
-                            assignment = switchedAssignment(to: definition)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(definition.title)
-                            .font(.caption.weight(.semibold))
-                        Image(systemName: "chevron.down")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.primary.opacity(0.06))
-                    )
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-
-                Group {
-                    switch definition.valueKind {
-                    case .wirelessMic:
-                        PCOWirelessChannelPicker(
-                            label: definition.title,
-                            mode: .mic,
-                            selection: wirelessBinding
-                        )
-                    case .wirelessIEM:
-                        PCOWirelessChannelPicker(
-                            label: definition.title,
-                            mode: .iem,
-                            selection: wirelessBinding
-                        )
-                    case .text:
-                        TextField(
-                            definition.placeholder,
-                            text: textBinding,
-                            prompt: Text("Unassigned")
-                        )
-                        .textFieldStyle(.roundedBorder)
-                    case .rosterChoice:
-                        PCORosterAssignmentPicker(
-                            label: definition.title,
-                            options: definition.rosterOptions,
-                            selection: rosterValueBinding(for: definition)
-                        )
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .disabled(isInherited)
-
-                Button(role: .destructive, action: onRemove) {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.body)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-            }
-            #endif
-
-            if let inheritedAssignment, inheritedAssignment.isConfigured {
-                PCOInheritedAssignmentTag(
-                    assignment: inheritedAssignment,
-                    equipmentRoster: equipmentRoster,
-                    prefix: "Auto"
-                )
-            }
-        }
-    }
-
-    private var wirelessBinding: Binding<PCOAssignmentWirelessRef?> {
-        Binding(
-            get: {
-                guard case .wireless(let ref)? = assignment.itemRef else { return nil }
-                return ref
-            },
-            set: { newValue in
-                assignment.itemRef = newValue.map { .wireless($0) }
-            }
-        )
-    }
-
-    private var textBinding: Binding<String> {
-        Binding(
-            get: {
-                guard case .text(let value)? = assignment.itemRef else { return "" }
-                return value
-            },
-            set: { newValue in
-                assignment.itemRef = newValue.isEmpty ? nil : .text(newValue)
-            }
-        )
-    }
-
-    private func availableDefinitions(currentID: String) -> [PCOAssignmentTypeDefinition] {
-        PCOAssignmentCatalog.definitions(equipmentRoster: equipmentRoster)
-    }
-
-    private func switchedAssignment(to definition: PCOAssignmentTypeDefinition) -> PCOEquipmentAssignment {
-        let existingText: String? = {
-            guard case .text(let value)? = assignment.itemRef else { return nil }
-            return value
-        }()
-
-        let nextItemRef: PCOEquipmentItemRef? = switch definition.valueKind {
-        case .wirelessMic, .wirelessIEM:
-            nil
-        case .text:
-            existingText.map(PCOEquipmentItemRef.text)
-        case .rosterChoice:
-            if let option = definition.rosterOptions.first,
-               let columnID = definition.rosterColumnID {
-                .rosterColumn(
-                    columnID: columnID,
-                    columnTitle: definition.title,
-                    rowID: option.rowID,
-                    value: option.value
-                )
-            } else {
-                nil
-            }
-        }
-
-        return PCOEquipmentAssignment(
-            id: assignment.id,
-            assignmentTypeID: definition.id,
-            itemRef: nextItemRef
-        )
-    }
-
-    private func rosterValueBinding(for definition: PCOAssignmentTypeDefinition) -> Binding<PCORosterValueOption?> {
-        Binding(
-            get: {
-                guard case .rosterColumn(let columnID, _, let rowID, let value)? = assignment.itemRef,
-                      columnID == definition.rosterColumnID else {
-                    return nil
-                }
-                if let rowID,
-                   let option = definition.rosterOptions.first(where: { $0.rowID == rowID }) {
-                    return option
-                }
-                guard let value else { return nil }
-                return definition.rosterOptions.first(where: {
-                    $0.value.localizedCaseInsensitiveCompare(value) == .orderedSame
-                })
-            },
-            set: { newValue in
-                guard let columnID = definition.rosterColumnID else {
-                    assignment.itemRef = nil
-                    return
-                }
-                assignment.itemRef = newValue.map {
-                    .rosterColumn(
-                        columnID: columnID,
-                        columnTitle: definition.title,
-                        rowID: $0.rowID,
-                        value: $0.value
-                    )
-                }
-            }
-        )
-    }
-}
-
-private struct PCOInheritedAssignmentTag: View {
-    let assignment: PCOEquipmentAssignment
-    let equipmentRoster: DashboardRoster?
-    let prefix: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("\(prefix) \(PCOAssignmentCatalog.title(for: assignment.assignmentTypeID, equipmentRoster: equipmentRoster))")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(displayValue)
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.05))
-        )
-    }
-
-    private var displayValue: String {
-        switch assignment.itemRef {
-        case .wireless(let reference):
-            if let channel = reference.channelName?.trimmingCharacters(in: .whitespacesAndNewlines), !channel.isEmpty {
-                return channel
-            }
-            if let device = reference.deviceName?.trimmingCharacters(in: .whitespacesAndNewlines), !device.isEmpty {
-                return "\(device) CH \(reference.channelIndex)"
-            }
-            return "CH \(reference.channelIndex)"
-        case .rosterColumn(_, let columnTitle, _, let value):
-            return value ?? columnTitle ?? "Roster value"
-        case .text(let value):
-            return value
-        case nil:
-            return "Unassigned"
-        }
-    }
-}

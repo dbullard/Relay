@@ -3912,12 +3912,8 @@ struct PCOTileView: View {
         roleRule: PCORoleWirelessRule?,
         metadata: PCOAssignmentMetadata?
     ) -> [PCOEquipmentAssignment] {
-        let roleAssignments = (roleRule?.assignments ?? []).filter(\.isConfigured)
-        let roleTypes = Set(roleAssignments.map(\.assignmentTypeID))
-        let manualAssignments = (metadata?.assignments ?? []).filter { assignment in
-            assignment.isConfigured && !roleTypes.contains(assignment.assignmentTypeID)
-        }
-        return sortAssignments(roleAssignments + manualAssignments)
+        // A person's own choice wins over their position default.
+        sortAssignments(PCOGearResolver.resolvedAssignments(roleRule: roleRule, metadata: metadata))
     }
 
     fileprivate static func sortAssignments(_ assignments: [PCOEquipmentAssignment]) -> [PCOEquipmentAssignment] {
@@ -4152,6 +4148,8 @@ struct PCOTileView: View {
                 guard !result.contains(normalized) else { return }
                 result.append(normalized)
             }
+            // Worked out once per layout, not per row.
+            let gearClashes = PCOGearResolver.clashes(rows: sortedRows, extras: teamExtras)
 
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(orderedTeamNames.enumerated()), id: \.element) { index, teamLabel in
@@ -4188,14 +4186,14 @@ struct PCOTileView: View {
                             spacing: 8
                         ) {
                             ForEach(rows) { row in
-                                rowCard(row, useTwoColumns: true)
+                                rowCard(row, useTwoColumns: true, clashes: gearClashes)
                                     .background { if isOverflowing { rowBottomReporter(row.id) } }
                             }
                         }
                     } else {
                         VStack(alignment: .leading, spacing: 5) {
                             ForEach(rows) { row in
-                                rowCard(row, useTwoColumns: false)
+                                rowCard(row, useTwoColumns: false, clashes: gearClashes)
                                     .background { if isOverflowing { rowBottomReporter(row.id) } }
                             }
                         }
@@ -4204,14 +4202,16 @@ struct PCOTileView: View {
             }
         }
 
-        private func rowCard(_ row: PCOTeamAssignmentRow, useTwoColumns: Bool) -> PCOAssignmentRowCard {
-            let metadata: PCOAssignmentMetadata? = teamExtras.flatMap { $0.byKey[PCOAssignmentMatchKey.key(for: row)] }
+        private func rowCard(_ row: PCOTeamAssignmentRow, useTwoColumns: Bool, clashes: PCOGearClashes) -> PCOAssignmentRowCard {
+            let personKey = PCOAssignmentMatchKey.key(for: row)
+            let metadata: PCOAssignmentMetadata? = teamExtras.flatMap { $0.byKey[personKey] }
             let roleRule: PCORoleWirelessRule? = teamExtras?.roleRulesByPosition[PCORoleMatchKey.key(for: row.positionName)]
 
             return PCOAssignmentRowCard(
                 row: row,
                 useTwoColumns: useTwoColumns,
                 resolvedAssignments: PCOTileView.resolvedAssignments(roleRule: roleRule, metadata: metadata),
+                clashingItemKeys: clashes.clashingItemKeys(forPerson: personKey),
                 showsAvatar: teamExtras?.showPersonAvatars ?? false,
                 photoSource: teamExtras?.personPhotoSource ?? .localFolder,
                 showsStatus: showsStatus,
@@ -4230,6 +4230,7 @@ struct PCOTileView: View {
         let row: PCOTeamAssignmentRow
         let useTwoColumns: Bool
         let resolvedAssignments: [PCOEquipmentAssignment]
+        let clashingItemKeys: Set<String>
         let showsAvatar: Bool
         let photoSource: PersonPhotoSource
         let showsStatus: Bool
@@ -4279,6 +4280,7 @@ struct PCOTileView: View {
                         PCOAssignmentMetadataSection(
                             serviceTimeLabels: row.serviceTimeLabels,
                             assignments: resolvedAssignments,
+                            clashingItemKeys: clashingItemKeys,
                             useTwoColumns: useTwoColumns,
                             baseFontSize: baseFontSize,
                             primaryColor: primaryColor,
@@ -4293,6 +4295,7 @@ struct PCOTileView: View {
                     if !useTwoColumns {
                         PCOAssignmentChipsRow(
                             assignments: resolvedAssignments,
+                            clashingItemKeys: clashingItemKeys,
                             useTwoColumns: false,
                             baseFontSize: baseFontSize,
                             primaryColor: primaryColor
@@ -4341,6 +4344,7 @@ struct PCOTileView: View {
     private struct PCOAssignmentMetadataSection: View {
         let serviceTimeLabels: [String]
         let assignments: [PCOEquipmentAssignment]
+        let clashingItemKeys: Set<String>
         let useTwoColumns: Bool
         let baseFontSize: CGFloat
         let primaryColor: Color
@@ -4352,12 +4356,12 @@ struct PCOTileView: View {
                     HStack(alignment: .center, spacing: 6) {
                         PCOServiceTimeChips(labels: serviceTimeLabels, baseFontSize: baseFontSize, primaryColor: primaryColor, secondaryColor: secondaryColor)
                         Spacer(minLength: 0)
-                        PCOAssignmentChipsRow(assignments: assignments, useTwoColumns: true, baseFontSize: baseFontSize, primaryColor: primaryColor)
+                        PCOAssignmentChipsRow(assignments: assignments, clashingItemKeys: clashingItemKeys, useTwoColumns: true, baseFontSize: baseFontSize, primaryColor: primaryColor)
                     }
 
                     VStack(alignment: .leading, spacing: 5) {
                         PCOServiceTimeChips(labels: serviceTimeLabels, baseFontSize: baseFontSize, primaryColor: primaryColor, secondaryColor: secondaryColor)
-                        PCOAssignmentChipsRow(assignments: assignments, useTwoColumns: true, baseFontSize: baseFontSize, primaryColor: primaryColor)
+                        PCOAssignmentChipsRow(assignments: assignments, clashingItemKeys: clashingItemKeys, useTwoColumns: true, baseFontSize: baseFontSize, primaryColor: primaryColor)
                     }
                 }
                 .frame(minHeight: max(26, baseFontSize * 1.2), alignment: .leading)
@@ -4394,6 +4398,7 @@ struct PCOTileView: View {
 
     private struct PCOAssignmentChipsRow: View {
         let assignments: [PCOEquipmentAssignment]
+        let clashingItemKeys: Set<String>
         let useTwoColumns: Bool
         let baseFontSize: CGFloat
         let primaryColor: Color
@@ -4402,7 +4407,13 @@ struct PCOTileView: View {
             if !assignments.isEmpty {
                 HStack(spacing: useTwoColumns ? 6 : 8) {
                     ForEach(assignments) { assignment in
-                        PCOAssignmentChip(assignment: assignment, useTwoColumns: useTwoColumns, baseFontSize: baseFontSize, primaryColor: primaryColor)
+                        PCOAssignmentChip(
+                            assignment: assignment,
+                            isClash: PCOGearResolver.itemKey(for: assignment.itemRef).map(clashingItemKeys.contains) ?? false,
+                            useTwoColumns: useTwoColumns,
+                            baseFontSize: baseFontSize,
+                            primaryColor: primaryColor
+                        )
                     }
                 }
                 .layoutPriority(1)
@@ -4412,13 +4423,17 @@ struct PCOTileView: View {
 
     private struct PCOAssignmentChip: View {
         let assignment: PCOEquipmentAssignment
+        /// Someone else at the same service time has this channel or item.
+        let isClash: Bool
         let useTwoColumns: Bool
         let baseFontSize: CGFloat
         let primaryColor: Color
 
         private var label: String { PCOTileView.assignmentDisplayTitle(for: assignment) }
         private var payload: (text: String, isStale: Bool) { PCOTileView.assignmentDisplayPayload(for: assignment) }
-        private var tintColor: Color { PCOTileView.assignmentTintColor(for: assignment, isStale: payload.isStale) }
+        /// Clashes and offline receivers both draw in orange.
+        private var isWarning: Bool { isClash || payload.isStale }
+        private var tintColor: Color { PCOTileView.assignmentTintColor(for: assignment, isStale: isWarning) }
 
         private var labelFontSize: CGFloat { useTwoColumns ? max(7.5, baseFontSize * 0.28) : max(8.5, baseFontSize * 0.32) }
         private var valueFontSize: CGFloat { useTwoColumns ? max(8.5, baseFontSize * 0.36) : max(10.5, baseFontSize * 0.44) }
@@ -4437,7 +4452,7 @@ struct PCOTileView: View {
 
                 Text(payload.text)
                     .font(.system(size: valueFontSize, weight: .semibold, design: .rounded))
-                    .foregroundStyle(payload.isStale ? .orange.opacity(0.95) : primaryColor.opacity(0.95))
+                    .foregroundStyle(isWarning ? .orange.opacity(0.95) : primaryColor.opacity(0.95))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -4446,12 +4461,14 @@ struct PCOTileView: View {
             .padding(.vertical, chipVerticalPadding)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(PCOTileView.assignmentBackgroundColor(for: assignment, isStale: payload.isStale, primaryColor: primaryColor))
+                    .fill(PCOTileView.assignmentBackgroundColor(for: assignment, isStale: isWarning, primaryColor: primaryColor))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(tintColor.opacity(payload.isStale ? 0.32 : 0.18), lineWidth: 1)
+                    .stroke(tintColor.opacity(isClash ? 0.75 : (payload.isStale ? 0.32 : 0.18)), lineWidth: isClash ? 1.5 : 1)
             )
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(isClash ? "Shared with someone else at this service" : "")
         }
     }
 

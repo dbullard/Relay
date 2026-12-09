@@ -445,6 +445,8 @@
 				Modules/OffTabTileKeeper.swift,
 				Modules/ModuleStores.swift,
 				Modules/NDIModule.swift,
+				Modules/PCOGearEditorSheet.swift,
+				Modules/PCOGearResolver.swift,
 				Modules/PCORundownNoteEditor.swift,
 				Modules/PCOScaledRundownContent.swift,
 				Modules/PCOTeamAssignmentsModule.swift,
