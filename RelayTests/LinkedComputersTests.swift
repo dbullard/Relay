@@ -160,9 +160,9 @@ final class LinkedComputersTests: XCTestCase {
         XCTAssertTrue(service.unlinkedByPeer.isEmpty)
     }
 
-    func testUnlinkOfAComputerThatIsNotOnTheNetworkForgetsItHere() async {
+    func testUnlinkOfAComputerThatIsNotOnTheNetworkForgetsItHere() {
         let service = host()
-        await service.unlinkDevice(deviceId: clientID)
+        service.unlinkDevice(deviceId: clientID)
         XCTAssertNil(service.pairedDevices[clientID])
         XCTAssertFalse(service.hasPairingSecret(for: clientID))
     }
@@ -210,7 +210,7 @@ final class LinkedComputersTests: XCTestCase {
                                       sharesVariablesHere: variables, batteryNamesNotShared: battery,
                                       syncedTabCount: synced, mirroredTabCount: 0)
         }
-        XCTAssertEqual(status(online: false).text, "Not on the network")
+        XCTAssertEqual(status(online: false).text, "Not on the network or sharing is off")
         XCTAssertEqual(status(online: false, key: false).tone, .warning)
         XCTAssertFalse(status(online: false, key: false).offersReconnect)
         XCTAssertEqual(status().text, "Connected · sharing everything")

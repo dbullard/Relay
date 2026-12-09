@@ -489,7 +489,6 @@ private var browserViewerNotification: ActiveBrowserViewerNotification? = nil
 /// Computers that unlinked this one, by device ID → their name, so Settings can say who did it.
 /// Cleared when the two link again. Kept in memory only.
 @Published public private(set) var unlinkedByPeer: [String: String] = [:]
-private var lastPeerHealthPollAt: Date?
 
 /// What this Relay can share, reported by `GET /peer/v1`.
 nonisolated static let peerFeatures = ["syncedTabs", "mirror", "variables", "batteryNames", "timecode", "unlink"]
@@ -746,14 +745,20 @@ public struct OutgoingPairingRequest: Equatable {
     /// Unlinks a computer: tells it first (`POST /pair/unlink`, signed while the key still
     /// exists), so it drops this computer too and can say who unlinked it, then forgets it here.
     /// An older Relay answers 404 and keeps its side, as before; an offline one is just forgotten.
-    public func unlinkDevice(deviceId: String) async {
+    /// Forgets the computer here straight away, then tells it in the background (if it's on the
+    /// network) so it drops this computer too. The message is signed before the key is removed;
+    /// a computer that is asleep or gone can't hold up the row disappearing.
+    public func unlinkDevice(deviceId: String) {
+        var notice: URLRequest?
         if let peer = peers.first(where: { $0.deviceId == deviceId }),
            let url = makePeerURL(host: peer.host, port: peer.port, path: "/pair/unlink") {
             let body = (try? JSONEncoder().encode(PairingUnlinkPayload(deviceName: deviceName))) ?? Data()
-            _ = try? await URLSession.shared.data(for: makePeerRequest(
-                url: url, method: "POST", body: body, contentType: "application/json"))
+            notice = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
         }
         forgetDevice(deviceId: deviceId)
+        if let notice {
+            Task.detached { _ = try? await URLSession.shared.data(for: notice) }
+        }
     }
 
     /// Manually initiates a pairing request to `peer` from Settings — lets a user connect
@@ -840,6 +845,9 @@ private func startPollingTasks() {
     refreshTask?.cancel()
     refreshTask = nil
 
+    healthTask?.cancel()
+    healthTask = nil
+
     // Periodic refresh: re-browse every ~10s in case the network stack misses updates.
     refreshTask = Task { [weak self] in
         guard let self else { return }
@@ -867,11 +875,21 @@ private func startPollingTasks() {
                 await self.pollPeersOnce()
                 await self.pollSyncedPeersOnce()
             }
-            await self.pollPeerHealthOnce()
             await self.pollLinkedVariablesOnce()
             await self.pollSyncedVariablesOnce()
             await self.pollBatteryNamesOnce()
             try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+
+    // Peer health runs on its own, every 5 s, checking all linked computers at once: a computer
+    // that's on the network but not answering takes the full request timeout, and that wait
+    // mustn't hold up variables or battery names from the others.
+    healthTask = Task { [weak self] in
+        while !Task.isCancelled {
+            guard let self, self.backgroundPollingAllowed else { break }
+            await self.pollPeerHealthOnce()
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
         }
     }
 }
@@ -885,6 +903,9 @@ private var backgroundPollingAllowed: Bool { isStarted && discoveryAllowedByEnti
 private func stopPollingTasks() {
     pollTask?.cancel()
     pollTask = nil
+
+    healthTask?.cancel()
+    healthTask = nil
 
     refreshTask?.cancel()
     refreshTask = nil
@@ -1403,6 +1424,7 @@ private var localPersonImageFolderPath: String = ""
 
 private var browser: NWBrowser?
 private var pollTask: Task<Void, Never>?
+private var healthTask: Task<Void, Never>?
 
 // Dismissed remote shareId -> hash (so it reappears if updated)
 private var dismissed: [String: String] = [:]
@@ -4199,25 +4221,33 @@ private func pollBatteryNamesOnce() async {
 /// Checks each linked computer on the network (`GET /peer/v1`) at most every 5 s.
 private func pollPeerHealthOnce() async {
     guard backgroundPollingAllowed else { return }
-    let now = Date()
-    if let last = lastPeerHealthPollAt, now.timeIntervalSince(last) < 5 { return }
-    lastPeerHealthPollAt = now
-    var seen = Set<String>()
-    for peer in peers {
+    var requests: [String: URLRequest] = [:]
+    for peer in peers where requests[peer.deviceId] == nil {
         guard DevicePairingStore.isAuthorized(deviceId: peer.deviceId, in: pairedDevices),
-              !seen.contains(peer.deviceId),
               let url = makePeerURL(host: peer.host, port: peer.port, path: "/peer/v1") else { continue }
-        seen.insert(peer.deviceId)
-        let result = try? await URLSession.shared.data(for: makePeerRequest(url: url))
-        guard backgroundPollingAllowed else { return }
-        let health = PeerHealth.from(
-            statusCode: (result?.1 as? HTTPURLResponse)?.statusCode,
-            body: result?.0
-        )
-        if peerHealth[peer.deviceId] != health { peerHealth[peer.deviceId] = health }
+        requests[peer.deviceId] = makePeerRequest(url: url)
+    }
+    // All at once: the slowest computer sets the pace, not the sum of them.
+    let answers = await withTaskGroup(of: (String, Int?, Data?).self) { group in
+        for (deviceId, request) in requests {
+            group.addTask {
+                let result = try? await URLSession.shared.data(for: request)
+                return (deviceId, (result?.1 as? HTTPURLResponse)?.statusCode, result?.0)
+            }
+        }
+        var collected: [(String, Int?, Data?)] = []
+        for await answer in group { collected.append(answer) }
+        return collected
+    }
+    guard backgroundPollingAllowed else { return }
+    for (deviceId, statusCode, body) in answers {
+        // Skip computers unlinked while the check was in flight.
+        guard DevicePairingStore.isAuthorized(deviceId: deviceId, in: pairedDevices) else { continue }
+        let health = PeerHealth.from(statusCode: statusCode, body: body)
+        if peerHealth[deviceId] != health { peerHealth[deviceId] = health }
     }
     // Linked computers that left the network (or were unlinked) have no current status.
-    let stale = peerHealth.keys.filter { !seen.contains($0) }
+    let stale = peerHealth.keys.filter { requests[$0] == nil || !DevicePairingStore.isAuthorized(deviceId: $0, in: pairedDevices) }
     for key in stale { peerHealth.removeValue(forKey: key) }
 }
 

@@ -390,9 +390,9 @@ struct LinkedComputerStatus: Equatable {
     ) -> LinkedComputerStatus {
         guard isOnNetwork else {
             if !hasPairingKey {
-                return .init(text: "Not on the network · linked by an older Relay and not secured", tone: .warning, offersReconnect: false)
+                return .init(text: "Not on the network or sharing is off · linked by an older Relay and not secured", tone: .warning, offersReconnect: false)
             }
-            return .init(text: "Not on the network", tone: .normal, offersReconnect: false)
+            return .init(text: "Not on the network or sharing is off", tone: .normal, offersReconnect: false)
         }
         if needsReconnect || health == .doesNotTrustThisComputer {
             return .init(text: "Doesn't trust this computer any more. Reconnect to link again.", tone: .warning, offersReconnect: true)
@@ -522,7 +522,7 @@ private struct LinkedComputerRow: View {
         }
         .confirmationDialog("Unlink \(device.deviceName)?", isPresented: $confirmingUnlink, titleVisibility: .visible) {
             Button("Unlink", role: .destructive) {
-                Task { await lanService.unlinkDevice(deviceId: device.deviceId) }
+                lanService.unlinkDevice(deviceId: device.deviceId)
             }
         } message: {
             Text("\(device.deviceName) stops sharing with this computer. Linking again needs approval on both computers.")
