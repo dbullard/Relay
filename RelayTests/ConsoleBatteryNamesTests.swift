@@ -390,6 +390,9 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
     private var sent: [String] = []
     private var gateHold: String?
     private var reading = ConsoleBatteryReading(receiverConnected: true, transmitterOn: true, percent: 80)
+    private var consoleNames: [Int: String] = [:]
+    private var shureChannels: [ConsoleBatteryAutoMapper.ShureChannel] = []
+    private var announced: [String] = []
 
     private func makeDevices(enabled: Bool = true, lastSent: String? = nil) -> Devices {
         var console = ExternalDeviceConfig(id: consoleID, name: "Desk", kind: .audioConsole, host: "192.0.2.1", port: 9000)
@@ -409,8 +412,19 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
                 return ConsoleExecutionResult()
             },
             readShure: { [unowned self] _, _ in self.reading },
-            gate: { [unowned self] in self.gateHold }
+            gate: { [unowned self] in self.gateHold },
+            consoleNames: { [unowned self] _ in self.consoleNames },
+            shureChannels: { [unowned self] _ in self.shureChannels },
+            announce: { [unowned self] title, _ in self.announced.append(title) }
         )
+    }
+
+    private func shure(_ channel: Int, _ name: String) -> ConsoleBatteryAutoMapper.ShureChannel {
+        ConsoleBatteryAutoMapper.ShureChannel(deviceID: shureID, channel: channel, name: name)
+    }
+
+    private func mappings(_ devices: Devices) -> [ConsoleBatteryNameMapping] {
+        devices.list.first { $0.id == consoleID }?.batteryNames?.mappings ?? []
     }
 
     private func mapping(_ devices: Devices) -> ConsoleBatteryNameMapping? {
@@ -607,6 +621,143 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         await service.tick(now: Date(timeIntervalSince1970: 100))
         XCTAssertEqual(service.nameForOutsideRename(deviceID: consoleID, channel: 3, name: ""), "")
         XCTAssertEqual(mapping(devices)?.baseName, "Wes")
+    }
+
+    // MARK: Linking by name
+
+    func testLinksInputsWithMatchingNamesAndRenamesThem() async {
+        consoleNames = [1: "Kick", 5: "Amy"]
+        shureChannels = [shure(1, "WES"), shure(2, "AMY")]
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        let amy = mappings(devices).first { $0.consoleChannel == 5 }
+        XCTAssertEqual(amy?.shureChannel, 2)
+        XCTAssertEqual(amy?.baseName, "Amy")
+        XCTAssertEqual(amy?.linkedByName, true)
+        XCTAssertEqual(mappings(devices).count, 2)
+        XCTAssertEqual(Set(sent), ["3=Wes 80%", "5=Amy 80%"])
+        // The feature was already on: nothing to announce.
+        XCTAssertEqual(announced, [])
+    }
+
+    func testLinksByPlanningCenterNamesOnConsolesRelayCantRead() async {
+        shureChannels = [shure(1, "Wes"), shure(2, "John Roller")]
+        let devices = makeDevices()
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        // Planning Center sends "John" to input 5; the receiver has his full name.
+        _ = service.nameForOutsideRename(deviceID: consoleID, channel: 5, name: "John")
+        await service.tick(now: Date(timeIntervalSince1970: 102))
+        let john = mappings(devices).first { $0.consoleChannel == 5 }
+        XCTAssertEqual(john?.shureChannel, 2)
+        XCTAssertEqual(john?.baseName, "John")
+        XCTAssertTrue(sent.contains("5=John 80%"))
+    }
+
+    func testAnnouncesNewLinksOnceWhileTheFeatureIsOff() async {
+        consoleNames = [5: "Amy"]
+        shureChannels = [shure(2, "Amy")]
+        let devices = makeDevices(enabled: false)
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(announced, ["Mics linked to Desk"])
+        XCTAssertEqual(sent, [])
+        XCTAssertEqual(devices.list[0].batteryNames?.shouldOfferToTurnOn, true)
+
+        consoleNames = [5: "Amy", 6: "Bob"]
+        shureChannels = [shure(2, "Amy"), shure(3, "Bob")]
+        await service.tick(now: Date(timeIntervalSince1970: 120))
+        XCTAssertEqual(mappings(devices).count, 3)
+        XCTAssertEqual(announced.count, 1)
+    }
+
+    func testNoAnnouncementAfterNotNow() async {
+        consoleNames = [5: "Amy"]
+        shureChannels = [shure(2, "Amy")]
+        let devices = makeDevices(enabled: false)
+        devices.list[0].batteryNames?.offerDismissed = true
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(mappings(devices).count, 2)
+        XCTAssertEqual(announced, [])
+        XCTAssertEqual(devices.list[0].batteryNames?.shouldOfferToTurnOn, false)
+    }
+
+    func testLinksOnAConsoleWithNoSettingsYetLeavesTheFeatureOff() async {
+        consoleNames = [5: "Amy"]
+        shureChannels = [shure(2, "Amy")]
+        let devices = makeDevices()
+        devices.list[0].batteryNames = nil
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(devices.list[0].batteryNames?.isEnabled, false)
+        XCTAssertEqual(mappings(devices).map(\.consoleChannel), [5])
+        XCTAssertEqual(announced, ["Mics linked to Desk"])
+        XCTAssertEqual(sent, [])
+    }
+
+    func testRemovedPairIsNotLinkedAgain() async {
+        consoleNames = [5: "Amy"]
+        shureChannels = [shure(2, "Amy")]
+        let devices = makeDevices(enabled: false)
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        guard let amy = mappings(devices).first(where: { $0.consoleChannel == 5 }) else { return XCTFail("not linked") }
+        devices.list[0].batteryNames?.removeMapping(id: amy.id)
+        await service.tick(now: Date(timeIntervalSince1970: 200))
+        XCTAssertNil(mappings(devices).first { $0.consoleChannel == 5 })
+    }
+
+    func testExistingPairsAreNeverChanged() async {
+        // Input 3 and Shure channel 1 are already paired (Wes); new names don't move them.
+        consoleNames = [3: "Bob", 6: "Amy"]
+        shureChannels = [shure(1, "Amy"), shure(4, "Bob")]
+        let devices = makeDevices(enabled: false)
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(mappings(devices).count, 1)
+        XCTAssertEqual(mappings(devices).first?.shureChannel, 1)
+    }
+
+    func testAutoLinkOffLinksNothing() async {
+        consoleNames = [5: "Amy"]
+        shureChannels = [shure(2, "Amy")]
+        let devices = makeDevices(enabled: false)
+        devices.list[0].batteryNames?.autoLinkByName = false
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(mappings(devices).count, 1)
+        XCTAssertEqual(announced, [])
+    }
+
+    func testNameListReadsNaturally() {
+        XCTAssertEqual(ConsoleBatteryNameService.list(["Wes"]), "Wes")
+        XCTAssertEqual(ConsoleBatteryNameService.list(["Wes", "Amy"]), "Wes and Amy")
+        XCTAssertEqual(ConsoleBatteryNameService.list(["Wes", "Amy", "Bob"]), "Wes, Amy and Bob")
+        XCTAssertEqual(ConsoleBatteryNameService.list(["Wes", "Amy", "Bob", "Jo"]), "Wes, Amy and 2 more")
+    }
+
+    func testSettingsRememberRemovedPairsUntilMatchedAgain() {
+        let shureDevice = UUID()
+        let amy = ConsoleBatteryNameMapping(consoleChannel: 5, shureDeviceID: shureDevice, shureChannel: 2,
+                                            baseName: "Amy", linkedByName: true)
+        var settings = ConsoleBatteryNameSettings(mappings: [amy])
+        XCTAssertTrue(settings.shouldOfferToTurnOn)
+        settings.removeMapping(id: amy.id)
+        XCTAssertEqual(settings.removedPairs, [amy.pairKey])
+        XCTAssertFalse(settings.shouldOfferToTurnOn)
+        settings.addMappings([ConsoleBatteryNameMapping(consoleChannel: 5, shureDeviceID: shureDevice, shureChannel: 2, baseName: "Amy")])
+        XCTAssertEqual(settings.removedPairs, [])
+    }
+
+    func testOlderSavedSettingsDecodeWithLinkingOn() throws {
+        let json = #"{"isEnabled":true,"mappings":[{"consoleChannel":3,"shureDeviceID":"6F9619FF-8B86-D011-B42D-00C04FC964FF","shureChannel":1,"baseName":"Wes"}]}"#
+        let settings = try JSONDecoder().decode(ConsoleBatteryNameSettings.self, from: Data(json.utf8))
+        XCTAssertTrue(settings.autoLinkByName)
+        XCTAssertEqual(settings.removedPairs, [])
+        XCTAssertFalse(settings.offerDismissed)
+        XCTAssertEqual(settings.mappings.first?.linkedByName, false)
     }
 }
 

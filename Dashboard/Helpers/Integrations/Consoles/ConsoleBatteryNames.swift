@@ -30,19 +30,25 @@ struct ConsoleBatteryNameMapping: Codable, Equatable, Hashable, Identifiable {
     /// The last name Relay sent to the input; nil while it shows the base name. Saved so a
     /// restart (or a crash) can still put the base name back.
     var lastSentName: String?
+    /// True when Relay paired these by matching names, not the user by hand.
+    var linkedByName = false
 
     init(id: UUID = UUID(), consoleChannel: Int, shureDeviceID: UUID, shureChannel: Int,
-         baseName: String, lastSentName: String? = nil) {
+         baseName: String, lastSentName: String? = nil, linkedByName: Bool = false) {
         self.id = id
         self.consoleChannel = consoleChannel
         self.shureDeviceID = shureDeviceID
         self.shureChannel = shureChannel
         self.baseName = baseName
         self.lastSentName = lastSentName
+        self.linkedByName = linkedByName
     }
 
+    /// Identifies the input and Shure channel pair, for pairs the user removed.
+    var pairKey: String { "\(consoleChannel)#\(shureDeviceID.uuidString)#\(shureChannel)" }
+
     private enum CodingKeys: String, CodingKey {
-        case id, consoleChannel, shureDeviceID, shureChannel, baseName, lastSentName
+        case id, consoleChannel, shureDeviceID, shureChannel, baseName, lastSentName, linkedByName
     }
 
     init(from decoder: Decoder) throws {
@@ -53,6 +59,7 @@ struct ConsoleBatteryNameMapping: Codable, Equatable, Hashable, Identifiable {
         shureChannel = try c.decode(Int.self, forKey: .shureChannel)
         baseName = try c.decodeIfPresent(String.self, forKey: .baseName) ?? ""
         lastSentName = try c.decodeIfPresent(String.self, forKey: .lastSentName)
+        linkedByName = try c.decodeIfPresent(Bool.self, forKey: .linkedByName) ?? false
     }
 }
 
@@ -71,21 +78,35 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
     /// Overrides the console's default name length (`AudioConsoleModel.batteryNameLimit`).
     var nameLengthOverride: Int?
     var mappings: [ConsoleBatteryNameMapping] = []
+    /// Pair Shure channels with inputs of the same name by themselves, as names come in.
+    var autoLinkByName = true
+    /// Pairs the user removed (`ConsoleBatteryNameMapping.pairKey`): never linked again by
+    /// themselves.
+    var removedPairs: [String] = []
+    /// The user said "Not now" to turning the feature on for the pairs Relay found.
+    var offerDismissed = false
 
     init(isEnabled: Bool = false,
          stepPercent: Int = ConsoleBatteryNameSettings.defaultStepPercent,
          minimumInterval: TimeInterval = ConsoleBatteryNameSettings.defaultMinimumInterval,
          nameLengthOverride: Int? = nil,
-         mappings: [ConsoleBatteryNameMapping] = []) {
+         mappings: [ConsoleBatteryNameMapping] = [],
+         autoLinkByName: Bool = true,
+         removedPairs: [String] = [],
+         offerDismissed: Bool = false) {
         self.isEnabled = isEnabled
         self.stepPercent = stepPercent
         self.minimumInterval = minimumInterval
         self.nameLengthOverride = nameLengthOverride
         self.mappings = mappings
+        self.autoLinkByName = autoLinkByName
+        self.removedPairs = removedPairs
+        self.offerDismissed = offerDismissed
     }
 
     private enum CodingKeys: String, CodingKey {
         case isEnabled, stepPercent, minimumInterval, nameLengthOverride, mappings
+        case autoLinkByName, removedPairs, offerDismissed
     }
 
     init(from decoder: Decoder) throws {
@@ -95,6 +116,30 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
         minimumInterval = try c.decodeIfPresent(TimeInterval.self, forKey: .minimumInterval) ?? Self.defaultMinimumInterval
         nameLengthOverride = try c.decodeIfPresent(Int.self, forKey: .nameLengthOverride)
         mappings = try c.decodeIfPresent([ConsoleBatteryNameMapping].self, forKey: .mappings) ?? []
+        autoLinkByName = try c.decodeIfPresent(Bool.self, forKey: .autoLinkByName) ?? true
+        removedPairs = try c.decodeIfPresent([String].self, forKey: .removedPairs) ?? []
+        offerDismissed = try c.decodeIfPresent(Bool.self, forKey: .offerDismissed) ?? false
+    }
+
+    /// Whether to offer turning the feature on: Relay linked inputs by name and the user
+    /// hasn't answered yet.
+    var shouldOfferToTurnOn: Bool {
+        !isEnabled && !offerDismissed && mappings.contains(where: \.linkedByName)
+    }
+
+    /// Removes a mapping and remembers the pair, so automatic linking doesn't add it back.
+    mutating func removeMapping(id: UUID) {
+        guard let index = mappings.firstIndex(where: { $0.id == id }) else { return }
+        let key = mappings[index].pairKey
+        if !removedPairs.contains(key) { removedPairs.append(key) }
+        mappings.remove(at: index)
+    }
+
+    /// Adds mappings the user asked for (Match by Name), forgetting any earlier removal.
+    mutating func addMappings(_ added: [ConsoleBatteryNameMapping]) {
+        let keys = Set(added.map(\.pairKey))
+        removedPairs.removeAll { keys.contains($0) }
+        mappings.append(contentsOf: added)
     }
 
     /// One mapping per console input: the first wins if the list has two for the same input.
@@ -483,7 +528,8 @@ enum ConsoleBatteryAutoMapper {
             guard let claimants = claims[input], claimants.count == 1, let shure = claimants.first else { return nil }
             return ConsoleBatteryNameMapping(
                 consoleChannel: input, shureDeviceID: shure.deviceID, shureChannel: shure.channel,
-                baseName: ConsoleBatteryNameFormat.strip(consoleNames[input] ?? "")
+                baseName: ConsoleBatteryNameFormat.strip(consoleNames[input] ?? ""),
+                linkedByName: true
             )
         }
     }
@@ -557,6 +603,18 @@ final class ConsoleBatteryNameService: ObservableObject {
     private let readShure: (UUID, Int) -> ConsoleBatteryReading
     private let gate: () -> String?
     private let managesShureReceivers: Bool
+    private let readConsoleNames: (ExternalDeviceConfig) -> [Int: String]
+    private let listShureChannels: ([ExternalDeviceConfig]) -> [ConsoleBatteryAutoMapper.ShureChannel]
+    private let announce: (_ title: String, _ message: String) -> Void
+
+    static let autoLinkInterval: TimeInterval = 10
+    /// Names other parts of Relay sent to console inputs (Planning Center, Send All), per
+    /// console. Consoles Relay can't read names from are linked by these.
+    private var sentNames: [UUID: [Int: String]] = [:]
+    private var autoLinkDue = true
+    private var lastAutoLinkAt: Date?
+    /// Consoles already told about new links this run of Relay.
+    private var announcedDevices: Set<UUID> = []
 
     private var states: [UUID: [UUID: ConsoleBatteryChannelState]] = [:]
     /// When each console started renaming (for `startupGrace`).
@@ -572,8 +630,26 @@ final class ConsoleBatteryNameService: ObservableObject {
     init(devicesStore: ConsoleBatteryDeviceAccess? = nil,
          send: ((ConsoleCommand) async -> ConsoleExecutionResult)? = nil,
          readShure: ((UUID, Int) -> ConsoleBatteryReading)? = nil,
-         gate: (() -> String?)? = nil) {
+         gate: (() -> String?)? = nil,
+         consoleNames: ((ExternalDeviceConfig) -> [Int: String])? = nil,
+         shureChannels: (([ExternalDeviceConfig]) -> [ConsoleBatteryAutoMapper.ShureChannel])? = nil,
+         announce: ((String, String) -> Void)? = nil) {
         self.devicesStore = devicesStore ?? .live
+        self.readConsoleNames = consoleNames ?? { ConsoleBatteryAutoMapper.consoleNames(for: $0) }
+        self.listShureChannels = shureChannels ?? { devices in
+            ConsoleBatteryAutoMapper.shureChannels(devices: devices, store: .shared)
+        }
+        self.announce = announce ?? { title, message in
+            NotificationCenter.default.post(
+                name: ActionNodeNotifications.notify,
+                object: nil,
+                userInfo: [
+                    ActionNodeUserInfoKeys.title: title,
+                    ActionNodeUserInfoKeys.message: message,
+                    ActionNodeUserInfoKeys.durationSeconds: 6.0
+                ]
+            )
+        }
         self.managesShureReceivers = readShure == nil
         self.send = send ?? { command in
             await ConsoleConnectorRegistry.shared.execute([.console(command)], addBatteryLevels: false)
@@ -616,6 +692,8 @@ final class ConsoleBatteryNameService: ObservableObject {
         guard !isTicking else { return }
         isTicking = true
         defer { isTicking = false }
+
+        autoLinkIfDue(now: now)
 
         let devices = devicesStore.devices.filter(\.supportsBatteryNames)
         let hold = gate()
@@ -788,6 +866,11 @@ final class ConsoleBatteryNameService: ObservableObject {
     /// becomes "John 80%", and the next battery change sends "John 70%", not the old name.
     /// Anything else is returned unchanged.
     func nameForOutsideRename(deviceID: UUID, channel: Int, name: String) -> String {
+        let sentBase = ConsoleBatteryNameFormat.strip(name)
+        if !sentBase.isEmpty, sentNames[deviceID]?[channel] != sentBase {
+            sentNames[deviceID, default: [:]][channel] = sentBase
+            autoLinkDue = true
+        }
         guard let device = devicesStore.device(withID: deviceID),
               let settings = device.batteryNames,
               let mapping = settings.effectiveMappings.first(where: { $0.consoleChannel == channel }) else { return name }
@@ -822,6 +905,63 @@ final class ConsoleBatteryNameService: ObservableObject {
         }
         lastSettings[deviceID] = devicesStore.device(withID: deviceID)?.batteryNames
         return outgoing
+    }
+
+    // MARK: Linking by name
+
+    private func autoLinkIfDue(now: Date) {
+        if !autoLinkDue, let last = lastAutoLinkAt, now.timeIntervalSince(last) < Self.autoLinkInterval { return }
+        autoLinkDue = false
+        lastAutoLinkAt = now
+        autoLink()
+    }
+
+    /// Pairs Shure channels with console inputs of the same name, on every console that can
+    /// show battery names. Existing pairs are never changed, and a pair the user removed is
+    /// never added back. Turning the feature on stays the user's choice: the first new pairs
+    /// on a console that has it off are announced once.
+    func autoLink() {
+        let allDevices = devicesStore.devices
+        let consoles = allDevices.filter(\.supportsBatteryNames)
+        guard !consoles.isEmpty else { return }
+        let shure = listShureChannels(allDevices)
+        guard !shure.isEmpty else { return }
+
+        for console in consoles {
+            let settings = console.batteryNames ?? ConsoleBatteryNameSettings()
+            guard settings.autoLinkByName else { continue }
+            // Names Relay sent are the newest it knows for consoles it can't read.
+            let names = readConsoleNames(console).merging(sentNames[console.id] ?? [:]) { _, sent in sent }
+            guard !names.isEmpty else { continue }
+            let removed = Set(settings.removedPairs)
+            let added = ConsoleBatteryAutoMapper.suggest(consoleNames: names, shureChannels: shure, existing: settings.mappings)
+                .filter { !removed.contains($0.pairKey) }
+            guard !added.isEmpty else { continue }
+
+            devicesStore.updateDevice(id: console.id) { device in
+                var updated = device.batteryNames ?? ConsoleBatteryNameSettings()
+                updated.mappings.append(contentsOf: added)
+                device.batteryNames = updated
+            }
+            print("[ConsoleBatteryNames] linked by name on \(console.name): \(added.map { "\($0.consoleChannel)=\($0.baseName)" })")
+
+            if !settings.isEnabled, !settings.offerDismissed, console.isEnabled, !announcedDevices.contains(console.id) {
+                announcedDevices.insert(console.id)
+                announce("Mics linked to \(console.name)",
+                         "\(Self.list(added.map(\.baseName))) now pair with Shure channels. Turn on battery levels in Settings \u{2192} Devices \u{2192} \(console.name).")
+            }
+        }
+    }
+
+    /// "Wes", "Wes and Amy", "Wes, Amy and 2 more".
+    static func list(_ names: [String]) -> String {
+        switch names.count {
+        case 0: return ""
+        case 1: return names[0]
+        case 2: return "\(names[0]) and \(names[1])"
+        case 3: return "\(names[0]), \(names[1]) and \(names[2])"
+        default: return "\(names[0]), \(names[1]) and \(names.count - 2) more"
+        }
     }
 
     // MARK: Shure receivers

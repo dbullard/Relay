@@ -16,6 +16,10 @@ struct ConsoleBatteryNamesSection: View {
         if let device, let model = device.audioConsoleModel, let defaultLength = model.batteryNameLimit {
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
+                    if settings.shouldOfferToTurnOn, device.isEnabled {
+                        offer
+                    }
+
                     Toggle("Show Shure battery levels in channel names", isOn: Binding(
                         get: { settings.isEnabled },
                         set: { isOn in update { $0.isEnabled = isOn } }
@@ -40,6 +44,35 @@ struct ConsoleBatteryNamesSection: View {
         }
     }
 
+    // MARK: Offer
+
+    /// Shown once Relay has linked inputs by name and the feature is still off.
+    private var offer: some View {
+        let linked = settings.effectiveMappings.filter(\.linkedByName)
+        return VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text("Relay linked \(ConsoleBatteryNameService.list(linked.map(\.baseName))) to Shure channels with the same name.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "wand.and.stars")
+            }
+            .font(.callout.weight(.medium))
+            Text("Show each pack\u{2019}s battery level in these channel names?")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Button("Turn On") { update { $0.isEnabled = true } }
+                    .buttonStyle(.borderedProminent)
+                Button("Not Now") { update { $0.offerDismissed = true } }
+                    .buttonStyle(.bordered)
+            }
+            .controlSize(.small)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+    }
+
     // MARK: Status
 
     private var statusRow: some View {
@@ -61,7 +94,9 @@ struct ConsoleBatteryNamesSection: View {
             if settings.mappings.isEmpty {
                 DeviceCardNote(shureChannels.isEmpty
                     ? "Add a Shure receiver in Devices first."
-                    : "No inputs yet. Match by Name pairs Shure channels with console inputs that have the same name.")
+                    : settings.autoLinkByName
+                        ? "No inputs yet. Relay pairs Shure channels with console inputs of the same name by itself as names come in (from the console or Planning Center). Match by Name checks now; Add Input pairs one by hand."
+                        : "No inputs yet. Match by Name pairs Shure channels with console inputs that have the same name; Add Input pairs one by hand.")
             } else {
                 ForEach(settings.mappings) { mapping in
                     ConsoleBatteryMappingRow(
@@ -78,7 +113,7 @@ struct ConsoleBatteryNamesSection: View {
                             }
                         },
                         onRemove: {
-                            update { $0.mappings.removeAll { $0.id == mapping.id } }
+                            update { $0.removeMapping(id: mapping.id) }
                         }
                     )
                 }
@@ -89,7 +124,7 @@ struct ConsoleBatteryNamesSection: View {
                     let suggestions = ConsoleBatteryAutoMapper.suggest(
                         consoleNames: consoleNames, shureChannels: shureChannels, existing: settings.mappings
                     )
-                    update { $0.mappings.append(contentsOf: suggestions) }
+                    update { $0.addMappings(suggestions) }
                     matchMessage = suggestions.isEmpty
                         ? (consoleNames.isEmpty ? "Read the console\u{2019}s channel names first." : "No new matches.")
                         : "Added \(suggestions.count) input\(suggestions.count == 1 ? "" : "s")."
@@ -139,6 +174,11 @@ struct ConsoleBatteryNamesSection: View {
 
     private func optionRows(model: AudioConsoleModel, defaultLength: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            Toggle("Link mics to inputs with the same name automatically", isOn: Binding(
+                get: { settings.autoLinkByName },
+                set: { isOn in update { $0.autoLinkByName = isOn } }
+            ))
+
             Picker("Rename when the level moves", selection: Binding(
                 get: { settings.stepPercent },
                 set: { step in update { $0.stepPercent = step } }
@@ -213,6 +253,7 @@ private struct ConsoleBatteryMappingRow: View {
                         updated.consoleChannel = input
                         updated.baseName = ConsoleBatteryNameFormat.strip(consoleNames[input] ?? "")
                         updated.lastSentName = nil
+                        updated.linkedByName = false
                         onChange(updated)
                     }
                 )) {
@@ -243,6 +284,7 @@ private struct ConsoleBatteryMappingRow: View {
                         var updated = mapping
                         updated.shureDeviceID = channel.deviceID
                         updated.shureChannel = channel.channel
+                        updated.linkedByName = false
                         onChange(updated)
                     }
                 )) {
@@ -277,6 +319,10 @@ private struct ConsoleBatteryMappingRow: View {
                 } else {
                     Text("Console shows: \(mapping.lastSentName ?? mapping.baseName)")
                         .foregroundStyle(.secondary)
+                    if mapping.linkedByName {
+                        Label("Linked by name", systemImage: "wand.and.stars")
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .font(.caption)
