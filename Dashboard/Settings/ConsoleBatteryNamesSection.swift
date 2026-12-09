@@ -1,52 +1,62 @@
 import SwiftUI
 
-/// The "Battery in Channel Names" card on a console's settings page: which Shure channel
-/// feeds which console input, and how often Relay renames them.
+/// The "Battery in Channel Names" card on a console's settings page: which Shure mic feeds
+/// which console input, a live preview of what each input will show, and the options.
 struct ConsoleBatteryNamesSection: View {
     let deviceID: UUID
 
     @ObservedObject private var store = ExternalDevicesStore.shared
     @ObservedObject private var service = ConsoleBatteryNameService.shared
-    @State private var matchMessage: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var matchResult: MatchResult?
+    @State private var matchSuccesses = 0
+    @State private var removed: RemovedInput?
+    @State private var showsOptions = false
+    @State private var matchResultTask: Task<Void, Never>?
+    @State private var undoTask: Task<Void, Never>?
+
+    private struct MatchResult: Equatable {
+        let text: String
+        let isSuccess: Bool
+    }
+
+    private struct RemovedInput: Equatable {
+        let mapping: ConsoleBatteryNameMapping
+        let index: Int
+        let wasRemembered: Bool
+    }
 
     private var device: ExternalDeviceConfig? { store.device(withID: deviceID) }
     private var settings: ConsoleBatteryNameSettings { device?.batteryNames ?? ConsoleBatteryNameSettings() }
 
+    /// Rows slide in from above and fade out; only a fade with Reduce Motion on.
+    private var rowTransition: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .move(edge: .top)), removal: .opacity)
+    }
+
+    private var listAnimation: Animation { .smooth(duration: 0.25) }
+
     var body: some View {
         if let device, let model = device.audioConsoleModel, let defaultLength = model.batteryNameLimit {
+            let length = settings.nameLengthOverride ?? defaultLength
             GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     if settings.shouldOfferToTurnOn, device.isEnabled {
-                        offer
+                        offer(length: length)
+                            .transition(.opacity)
                     }
 
-                    Toggle("Show Shure battery levels in channel names", isOn: Binding(
-                        get: { settings.isEnabled },
-                        set: { isOn in update { $0.isEnabled = isOn } }
-                    ))
-                    .disabled(!device.isEnabled)
-
-                    if settings.isEnabled {
-                        statusRow
-                    }
-
-                    if settings.hasContent {
-                        ForEach(service.peersNotSharing.sorted { $0.value.name < $1.value.name }, id: \.key) { entry in
-                            Label("Not shared with \(entry.value.name): it \(entry.value.reason).",
-                                  systemImage: "exclamationmark.triangle.fill")
-                                .font(.footnote)
-                                .foregroundStyle(.orange)
-                        }
-                    }
+                    header(device: device)
+                    peerWarnings
 
                     Divider()
-                    mappingList(device: device, model: model)
+                    mappingList(device: device, model: model, length: length)
 
                     Divider()
-                    optionRows(model: model, defaultLength: defaultLength)
-
-                    DeviceCardNote("Each input shows its name plus the pack\u{2019}s level, like \u{201C}Wes 80%\u{201D}. AA packs only report bars, so they show \u{201C}Wes 3/5\u{201D}. A pack that\u{2019}s off or out of range shows the plain name. Relay renames only in Live mode, cuts the name (never the level) to fit, and puts the names back when you turn this off, leave Live mode or quit. Paired Relay computers share this setup; the one running automations does the renaming.")
+                    options(model: model, defaultLength: defaultLength)
                 }
+                .animation(listAnimation, value: settings.shouldOfferToTurnOn)
             } label: {
                 Label("Battery in Channel Names", systemImage: "battery.75percent")
             }
@@ -55,20 +65,34 @@ struct ConsoleBatteryNamesSection: View {
 
     // MARK: Offer
 
-    /// Shown once Relay has linked inputs by name and the feature is still off.
-    private var offer: some View {
+    /// Shown once Relay has linked inputs by name and the feature is still off: a preview of
+    /// what the console would show, and one tap to turn it on.
+    private func offer(length: Int) -> some View {
         let linked = settings.effectiveMappings.filter(\.linkedByName)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
             Label {
-                Text("Relay linked \(ConsoleBatteryNameService.list(linked.map(\.baseName))) to Shure channels with the same name.")
+                Text("Relay matched \(linked.count) mic\(linked.count == 1 ? "" : "s") to channels with the same name")
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "wand.and.stars")
             }
-            .font(.callout.weight(.medium))
-            Text("Show each pack\u{2019}s battery level in these channel names?")
+            .font(.callout.weight(.semibold))
+
+            HStack(spacing: 6) {
+                ForEach(linked.prefix(4)) { mapping in
+                    BatteryStripPreview(mapping: mapping, length: length, showsActualName: false, showsCaption: false)
+                }
+                if linked.count > 4 {
+                    Text("+\(linked.count - 4) more")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text("Show each pack\u{2019}s battery level in these names, like \u{201C}Wes 80%\u{201D}?")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+
             HStack(spacing: 8) {
                 Button("Turn On") { update { $0.isEnabled = true } }
                     .buttonStyle(.borderedProminent)
@@ -77,70 +101,121 @@ struct ConsoleBatteryNamesSection: View {
             }
             .controlSize(.small)
         }
-        .padding(10)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    // MARK: Status
+    // MARK: Header
 
-    private var statusRow: some View {
-        let hold = service.holdReasonByDevice[deviceID]
-        return Label(hold ?? (settings.effectiveMappings.isEmpty ? "Add an input below to start." : "Renaming inputs as levels change."),
-                     systemImage: hold == nil ? "checkmark.circle.fill" : "pause.circle")
+    private func header(device: ExternalDeviceConfig) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Show Shure battery levels in channel names", isOn: Binding(
+                get: { settings.isEnabled },
+                set: { isOn in update { $0.isEnabled = isOn } }
+            ))
+            .toggleStyle(.switch)
+            .disabled(!device.isEnabled)
+
+            Group {
+                if !device.isEnabled {
+                    Text("Turn this console on in Relay to use this.")
+                        .foregroundStyle(.secondary)
+                } else if settings.isEnabled {
+                    statusLine
+                } else {
+                    Text("Each input shows its name plus the pack\u{2019}s level, like \u{201C}Wes 80%\u{201D}.")
+                        .foregroundStyle(.secondary)
+                }
+            }
             .font(.footnote)
-            .foregroundStyle(hold == nil ? Color.green : Color.secondary)
+        }
+    }
+
+    private var statusLine: some View {
+        let hold = service.holdReasonByDevice[deviceID]
+        let count = settings.effectiveMappings.count
+        let (symbol, text, tint): (String, String, Color) = {
+            if let hold {
+                let detail = hold == ConsoleBatteryNameService.liveModeHold ? ": renaming starts when you go Live" : ""
+                return ("pause.circle.fill", hold + detail, .secondary)
+            }
+            if count == 0 { return ("arrow.down.circle", "Link a mic below to start.", .secondary) }
+            return ("dot.radiowaves.left.and.right",
+                    "Live: \(count) input\(count == 1 ? " follows its pack" : "s follow their packs")", .green)
+        }()
+        return Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text)
+                    .foregroundStyle(tint)
+                Text("Names go back to normal when you turn this off, leave Live mode or quit.")
+                    .foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+        }
+    }
+
+    @ViewBuilder
+    private var peerWarnings: some View {
+        if settings.hasContent {
+            ForEach(service.peersNotSharing.sorted { $0.value.name < $1.value.name }, id: \.key) { entry in
+                Label("Not shared with \(entry.value.name): it \(entry.value.reason).",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        }
     }
 
     // MARK: Mappings
 
-    private func mappingList(device: ExternalDeviceConfig, model: AudioConsoleModel) -> some View {
+    private func mappingList(device: ExternalDeviceConfig, model: AudioConsoleModel, length: Int) -> some View {
         let consoleNames = ConsoleBatteryAutoMapper.consoleNames(for: device)
         let shureChannels = ConsoleBatteryAutoMapper.shureChannels(devices: store.devices, store: store)
         let highestInput = max(model.standardActionChannelRange.upperBound, consoleNames.keys.max() ?? 0,
                                settings.mappings.map(\.consoleChannel).max() ?? 0)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 14) {
             if settings.mappings.isEmpty {
-                DeviceCardNote(shureChannels.isEmpty
-                    ? "Add a Shure receiver in Devices first."
-                    : settings.autoLinkByName
-                        ? "No inputs yet. Relay pairs Shure mics with console inputs of the same name by itself as names come in today (read from the console, or sent by Planning Center to the console and the mics). Match by Name also uses older names; Add Input pairs one by hand."
-                        : "No inputs yet. Match by Name pairs Shure channels with console inputs that have the same name; Add Input pairs one by hand.")
-            } else {
-                ForEach(settings.mappings) { mapping in
-                    ConsoleBatteryMappingRow(
-                        mapping: mapping,
-                        inputs: 1...max(1, highestInput),
-                        consoleNames: consoleNames,
-                        shureChannels: shureChannels,
-                        shureLabel: { label(for: $0) },
-                        missingShureLabel: missingLabel(for: mapping),
-                        isDuplicateInput: settings.mappings.first { $0.consoleChannel == mapping.consoleChannel }?.id != mapping.id,
-                        onChange: { updated in
-                            update { settings in
-                                guard let index = settings.mappings.firstIndex(where: { $0.id == updated.id }) else { return }
-                                settings.mappings[index] = updated
-                            }
-                        },
-                        onRemove: {
-                            update { $0.removeMapping(id: mapping.id) }
+                emptyState(hasShure: !shureChannels.isEmpty)
+                    .transition(.opacity)
+            }
+
+            ForEach(settings.mappings.sorted { $0.consoleChannel < $1.consoleChannel }) { mapping in
+                ConsoleBatteryMappingRow(
+                    mapping: mapping,
+                    length: length,
+                    showsActualName: settings.isEnabled,
+                    inputs: 1...max(1, highestInput),
+                    consoleNames: consoleNames,
+                    shureChannels: shureChannels,
+                    shureLabel: { label(for: $0) },
+                    missingShureLabel: missingLabel(for: mapping),
+                    isDuplicateInput: settings.mappings.first { $0.consoleChannel == mapping.consoleChannel }?.id != mapping.id,
+                    onChange: { updated in
+                        update { settings in
+                            guard let index = settings.mappings.firstIndex(where: { $0.id == updated.id }) else { return }
+                            settings.mappings[index] = updated
                         }
-                    )
-                }
+                    },
+                    onRemove: { remove(mapping) }
+                )
+                .transition(rowTransition)
+            }
+
+            if let removed {
+                undoBar(for: removed)
+                    .transition(.opacity)
             }
 
             HStack(spacing: 12) {
                 Button {
-                    let suggestions = ConsoleBatteryAutoMapper.suggest(
-                        consoleNames: consoleNames, shureChannels: shureChannels, existing: settings.mappings
-                    )
-                    update { $0.addMappings(suggestions) }
-                    matchMessage = suggestions.isEmpty
-                        ? (consoleNames.isEmpty ? "Read the console\u{2019}s channel names first." : "No new matches.")
-                        : "Added \(suggestions.count) input\(suggestions.count == 1 ? "" : "s")."
+                    matchByName(consoleNames: consoleNames, shureChannels: shureChannels)
                 } label: {
                     Label("Match by Name", systemImage: "wand.and.stars")
                 }
+                .buttonStyle(.bordered)
                 .disabled(shureChannels.isEmpty)
 
                 Button {
@@ -148,17 +223,75 @@ struct ConsoleBatteryNamesSection: View {
                 } label: {
                     Label("Add Input", systemImage: "plus")
                 }
+                .buttonStyle(.borderless)
                 .disabled(shureChannels.isEmpty)
 
-                if let matchMessage {
-                    Text(matchMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                if let matchResult {
+                    Label {
+                        Text(matchResult.text)
+                    } icon: {
+                        Image(systemName: matchResult.isSuccess ? "checkmark.circle.fill" : "info.circle")
+                            .foregroundStyle(matchResult.isSuccess ? Color.green : Color.secondary)
+                            .symbolEffect(.bounce, value: matchSuccesses)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .transition(.opacity)
                 }
                 Spacer(minLength: 0)
             }
-            .buttonStyle(.borderless)
+            .controlSize(.small)
         }
+    }
+
+    private func emptyState(hasShure: Bool) -> some View {
+        let (symbol, title, detail): (String, String, String) = {
+            if !hasShure {
+                return ("antenna.radiowaves.left.and.right.slash", "No Shure receivers yet",
+                        "Add a Shure receiver in Devices, then link its mics here.")
+            }
+            if settings.autoLinkByName {
+                return ("wand.and.stars", "Waiting for matching names",
+                        "When a mic and a console input share a name, like \u{201C}Wes\u{201D}, Relay links them by itself. Match by Name links the ones it already knows.")
+            }
+            return ("wand.and.stars", "No mics linked yet",
+                    "Match by Name pairs mics with inputs of the same name; Add Input pairs one by hand.")
+        }()
+        return VStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.title2)
+                .foregroundStyle(.secondary)
+            Text(title)
+                .font(.callout.weight(.medium))
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+
+    private func undoBar(for removed: RemovedInput) -> some View {
+        let name = removed.mapping.baseName.isEmpty
+            ? "input \(removed.mapping.consoleChannel)"
+            : "\u{201C}\(removed.mapping.baseName)\u{201D} (input \(removed.mapping.consoleChannel))"
+        return HStack(spacing: 8) {
+            Image(systemName: "minus.circle")
+                .foregroundStyle(.secondary)
+            Text("Removed \(name)")
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button("Undo", action: undoRemove)
+                .buttonStyle(.borderless)
+        }
+        .font(.footnote)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func label(for channel: ConsoleBatteryAutoMapper.ShureChannel) -> String {
@@ -166,7 +299,7 @@ struct ConsoleBatteryNamesSection: View {
         return store.shureChannelDisplayLabel(device: shureDevice, channelIndex: channel.channel)
     }
 
-    /// The Shure picker's label for a channel no longer in the mic list.
+    /// The mic picker's label for a channel no longer in the mic list.
     private func missingLabel(for mapping: ConsoleBatteryNameMapping) -> String {
         guard let shureDevice = store.device(withID: mapping.shureDeviceID) else { return "Missing receiver" }
         if shureDevice.isShureInEarTransmitter {
@@ -175,66 +308,145 @@ struct ConsoleBatteryNamesSection: View {
         return "Missing receiver"
     }
 
+    // MARK: Actions
+
+    private func matchByName(consoleNames: [Int: String], shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]) {
+        let suggestions = ConsoleBatteryAutoMapper.suggest(
+            consoleNames: consoleNames, shureChannels: shureChannels, existing: settings.mappings
+        )
+        withAnimation(listAnimation) { update { $0.addMappings(suggestions) } }
+        if suggestions.isEmpty {
+            showMatchResult(MatchResult(
+                text: consoleNames.isEmpty ? "Read the console\u{2019}s channel names first." : "Everything with a matching name is linked.",
+                isSuccess: false
+            ))
+        } else {
+            matchSuccesses += 1
+            showMatchResult(MatchResult(
+                text: "Linked \(suggestions.count) mic\(suggestions.count == 1 ? "" : "s")",
+                isSuccess: true
+            ))
+        }
+    }
+
+    private func showMatchResult(_ result: MatchResult) {
+        matchResultTask?.cancel()
+        withAnimation(listAnimation) { matchResult = result }
+        matchResultTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.15)) { matchResult = nil }
+        }
+    }
+
     private func addMapping(consoleNames: [Int: String], shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]) {
         let usedShure = Set(settings.mappings.map { "\($0.shureDeviceID)-\($0.shureChannel)" })
         let shure = shureChannels.first { !usedShure.contains("\($0.deviceID)-\($0.channel)") } ?? shureChannels.first
         guard let shure else { return }
         let usedInputs = Set(settings.mappings.map(\.consoleChannel))
         let input = consoleNames.keys.sorted().first { !usedInputs.contains($0) } ?? ((usedInputs.max() ?? 0) + 1)
-        update {
-            $0.mappings.append(ConsoleBatteryNameMapping(
-                consoleChannel: input, shureDeviceID: shure.deviceID, shureChannel: shure.channel,
-                baseName: ConsoleBatteryNameFormat.strip(consoleNames[input] ?? "")
-            ))
+        withAnimation(listAnimation) {
+            update {
+                $0.mappings.append(ConsoleBatteryNameMapping(
+                    consoleChannel: input, shureDeviceID: shure.deviceID, shureChannel: shure.channel,
+                    baseName: ConsoleBatteryNameFormat.strip(consoleNames[input] ?? "")
+                ))
+            }
+        }
+    }
+
+    /// Removes at once and offers Undo for a few seconds, instead of asking first.
+    private func remove(_ mapping: ConsoleBatteryNameMapping) {
+        guard let index = settings.mappings.firstIndex(where: { $0.id == mapping.id }) else { return }
+        let entry = RemovedInput(mapping: mapping, index: index,
+                                 wasRemembered: settings.removedPairs.contains(mapping.pairKey))
+        withAnimation(listAnimation) {
+            update { $0.removeMapping(id: mapping.id) }
+            removed = entry
+        }
+        undoTask?.cancel()
+        undoTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.15)) { removed = nil }
+        }
+    }
+
+    private func undoRemove() {
+        guard let entry = removed else { return }
+        undoTask?.cancel()
+        withAnimation(listAnimation) {
+            update { $0.restoreMapping(entry.mapping, at: entry.index, forgetRemoval: !entry.wasRemembered) }
+            removed = nil
         }
     }
 
     // MARK: Options
 
-    private func optionRows(model: AudioConsoleModel, defaultLength: Int) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("Link mics to inputs with the same name automatically", isOn: Binding(
-                get: { settings.autoLinkByName },
-                set: { isOn in update { $0.autoLinkByName = isOn } }
-            ))
+    private func options(model: AudioConsoleModel, defaultLength: Int) -> some View {
+        let length = settings.nameLengthOverride ?? defaultLength
+        let summary = "Every \(settings.stepPercent)% \u{00B7} at most every \(Self.intervalText(settings.minimumInterval)) \u{00B7} \(length) characters"
+        return DisclosureGroup(isExpanded: $showsOptions) {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Link mics to inputs with the same name automatically", isOn: Binding(
+                    get: { settings.autoLinkByName },
+                    set: { isOn in update { $0.autoLinkByName = isOn } }
+                ))
+                .toggleStyle(.switch)
 
-            Picker("Rename when the level moves", selection: Binding(
-                get: { settings.stepPercent },
-                set: { step in update { $0.stepPercent = step } }
-            )) {
-                ForEach(ConsoleBatteryNameSettings.stepChoices, id: \.self) { step in
-                    Text("\(step)%").tag(step)
+                Picker("Rename when the level moves", selection: Binding(
+                    get: { settings.stepPercent },
+                    set: { step in update { $0.stepPercent = step } }
+                )) {
+                    ForEach(ConsoleBatteryNameSettings.stepChoices, id: \.self) { step in
+                        Text("\(step)%").tag(step)
+                    }
                 }
-            }
-            .pickerStyle(.menu)
-            .fixedSize()
-
-            Picker("At most once per input every", selection: Binding(
-                get: { settings.minimumInterval },
-                set: { interval in update { $0.minimumInterval = interval } }
-            )) {
-                ForEach(ConsoleBatteryNameSettings.intervalChoices, id: \.self) { interval in
-                    Text(interval < 60 ? "\(Int(interval)) s" : "\(Int(interval / 60)) min").tag(interval)
-                }
-            }
-            .pickerStyle(.menu)
-            .fixedSize()
-
-            let length = settings.nameLengthOverride ?? defaultLength
-            HStack(spacing: 8) {
-                Stepper("Name length: \(length) characters", value: Binding(
-                    get: { length },
-                    set: { newValue in update { $0.nameLengthOverride = newValue == defaultLength ? nil : newValue } }
-                ), in: 4...32)
+                .pickerStyle(.menu)
                 .fixedSize()
-                if settings.nameLengthOverride != nil {
-                    Button("Reset") { update { $0.nameLengthOverride = nil } }
-                        .buttonStyle(.borderless)
+
+                Picker("At most once per input every", selection: Binding(
+                    get: { settings.minimumInterval },
+                    set: { interval in update { $0.minimumInterval = interval } }
+                )) {
+                    ForEach(ConsoleBatteryNameSettings.intervalChoices, id: \.self) { interval in
+                        Text(Self.intervalText(interval)).tag(interval)
+                    }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+
+                HStack(spacing: 8) {
+                    Stepper("Name length: \(length) characters", value: Binding(
+                        get: { length },
+                        set: { newValue in update { $0.nameLengthOverride = newValue == defaultLength ? nil : newValue } }
+                    ), in: 4...32)
+                    .fixedSize()
+                    if settings.nameLengthOverride != nil {
+                        Button("Reset") { update { $0.nameLengthOverride = nil } }
+                            .buttonStyle(.borderless)
+                            .font(.footnote)
+                    }
+                }
+                DeviceCardNote("\(model.batteryNameLimitSource) Relay cuts the name, never the level, to fit. AA packs only report bars, so they show \u{201C}3/5\u{201D}.")
+                DeviceCardNote("Paired Relay computers share this setup; the one running automations does the renaming.")
+            }
+            .padding(.top, 6)
+        } label: {
+            HStack(spacing: 8) {
+                Text("Options")
+                if !showsOptions {
+                    Text(summary)
                         .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
-            DeviceCardNote(model.batteryNameLimitSource)
         }
+    }
+
+    private static func intervalText(_ interval: TimeInterval) -> String {
+        interval < 60 ? "\(Int(interval)) s" : "\(Int(interval / 60)) min"
     }
 
     private func update(_ mutate: @escaping (inout ConsoleBatteryNameSettings) -> Void) {
@@ -246,9 +458,11 @@ struct ConsoleBatteryNamesSection: View {
     }
 }
 
-/// One console input and the Shure channel that feeds it.
+/// One console input and the Shure mic that feeds it, with a preview of what the input shows.
 private struct ConsoleBatteryMappingRow: View {
     let mapping: ConsoleBatteryNameMapping
+    let length: Int
+    let showsActualName: Bool
     let inputs: ClosedRange<Int>
     let consoleNames: [Int: String]
     let shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]
@@ -264,40 +478,9 @@ private struct ConsoleBatteryMappingRow: View {
     private func shureKey(_ deviceID: UUID, _ channel: Int) -> String { "\(deviceID.uuidString)#\(channel)" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Picker("Input", selection: Binding(
-                    get: { mapping.consoleChannel },
-                    set: { input in
-                        var updated = mapping
-                        updated.consoleChannel = input
-                        updated.baseName = ConsoleBatteryNameFormat.strip(consoleNames[input] ?? "")
-                        updated.lastSentName = nil
-                        updated.linkedByName = false
-                        onChange(updated)
-                    }
-                )) {
-                    ForEach(Array(inputs), id: \.self) { input in
-                        Text(consoleNames[input].map { "\(input) \u{00B7} \(ConsoleBatteryNameFormat.strip($0))" } ?? "\(input)")
-                            .tag(input)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityLabel("Console input")
-
-                TextField("Name on console", text: $baseDraft)
-                    .focused($isEditingBase)
-                    .onSubmit(commitBase)
-                    .frame(minWidth: 80, maxWidth: 140)
-                    .accessibilityLabel("Name on console")
-
-                Image(systemName: "arrow.left")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-
-                Picker("Shure channel", selection: Binding(
+                Picker("Mic", selection: Binding(
                     get: { shureKey(mapping.shureDeviceID, mapping.shureChannel) },
                     set: { key in
                         guard let channel = shureChannels.first(where: { shureKey($0.deviceID, $0.channel) == key }) else { return }
@@ -317,33 +500,69 @@ private struct ConsoleBatteryMappingRow: View {
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
-                .accessibilityLabel("Shure channel")
+                .accessibilityLabel("Shure mic")
+
+                Image(systemName: "arrow.right")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                Picker("Input", selection: Binding(
+                    get: { mapping.consoleChannel },
+                    set: { input in
+                        var updated = mapping
+                        updated.consoleChannel = input
+                        updated.baseName = ConsoleBatteryNameFormat.strip(consoleNames[input] ?? "")
+                        updated.lastSentName = nil
+                        updated.linkedByName = false
+                        onChange(updated)
+                    }
+                )) {
+                    ForEach(Array(inputs), id: \.self) { input in
+                        Text(consoleNames[input].map { "\(input) \u{00B7} \(ConsoleBatteryNameFormat.strip($0))" } ?? "Input \(input)")
+                            .tag(input)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityLabel("Console input")
 
                 Spacer(minLength: 0)
 
                 Button(role: .destructive, action: onRemove) {
                     Image(systemName: "minus.circle")
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .help("Remove this input")
                 .accessibilityLabel("Remove input \(mapping.consoleChannel)")
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Name on console", text: $baseDraft)
+                    .focused($isEditingBase)
+                    .onSubmit(commitBase)
+                    .frame(width: 120)
+                    .controlSize(.small)
+                    .help("The input\u{2019}s name without the level. Relay adds the level after it.")
+                    .accessibilityLabel("Name on console")
+
                 if isDuplicateInput {
-                    Label("Input \(mapping.consoleChannel) is already listed above; this row is ignored.", systemImage: "exclamationmark.triangle.fill")
+                    Label("Input \(mapping.consoleChannel) is listed twice; this row is ignored.", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                 } else if mapping.baseName.isEmpty {
-                    Label("Type the name the console shows, or read the console\u{2019}s names first.", systemImage: "exclamationmark.triangle.fill")
+                    Label("Type the name the console shows.", systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                 } else {
-                    Text("Console shows: \(mapping.lastSentName ?? mapping.baseName)")
-                        .foregroundStyle(.secondary)
+                    BatteryStripPreview(mapping: mapping, length: length, showsActualName: showsActualName)
                     if mapping.linkedByName {
                         Label("Linked by name", systemImage: "wand.and.stars")
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
+                Spacer(minLength: 0)
             }
             .font(.caption)
         }
@@ -363,6 +582,115 @@ private struct ConsoleBatteryMappingRow: View {
         var updated = mapping
         updated.baseName = base
         onChange(updated)
+    }
+}
+
+/// What a console input shows, drawn like a small scribble strip, with the pack's battery.
+/// While Relay is renaming it shows the name actually sent; otherwise a live preview.
+private struct BatteryStripPreview: View {
+    let mapping: ConsoleBatteryNameMapping
+    let length: Int
+    let showsActualName: Bool
+    var showsCaption = true
+
+    var body: some View {
+        if let receiver = ExternalDevicesStore.shared.device(withID: mapping.shureDeviceID), receiver.kind == .shureWireless {
+            LiveBatteryStrip(service: ShureWirelessService.shared(for: receiver.id), mapping: mapping,
+                             length: length, showsActualName: showsActualName, showsCaption: showsCaption)
+        } else {
+            BatteryStrip(text: ConsoleBatteryNameFormat.compose(base: mapping.baseName, level: .none, maxLength: length),
+                         level: .none, isPreview: !showsActualName, showsCaption: showsCaption)
+        }
+    }
+}
+
+private struct LiveBatteryStrip: View {
+    @ObservedObject var service: ShureWirelessService
+    let mapping: ConsoleBatteryNameMapping
+    let length: Int
+    let showsActualName: Bool
+    let showsCaption: Bool
+
+    var body: some View {
+        let level = ConsoleBatteryNameService.liveReading(service, channel: mapping.shureChannel).level
+        let sent = showsActualName ? mapping.lastSentName : nil
+        BatteryStrip(
+            text: sent ?? ConsoleBatteryNameFormat.compose(base: mapping.baseName, level: level, maxLength: length),
+            level: sent.flatMap { ConsoleBatteryNameFormat.level(inName: $0) } ?? level,
+            isPreview: sent == nil,
+            showsCaption: showsCaption
+        )
+    }
+}
+
+private struct BatteryStrip: View {
+    let text: String
+    let level: ConsoleBatteryLevel
+    let isPreview: Bool
+    let showsCaption: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// 0...100, or nil with no reading.
+    private var percent: Int? {
+        switch level {
+        case .percent(let value): return value
+        case .bars(let bars): return bars * 20
+        case .none: return nil
+        }
+    }
+
+    /// Nil with no reading: an empty battery would read as 0%.
+    private var symbol: String? {
+        guard let percent else { return nil }
+        switch percent {
+        case 88...: return "battery.100percent"
+        case 63...: return "battery.75percent"
+        case 38...: return "battery.50percent"
+        case 13...: return "battery.25percent"
+        default: return "battery.0percent"
+        }
+    }
+
+    private var tint: Color {
+        guard let percent else { return .gray }
+        if percent >= 50 { return .green }
+        if percent >= 25 { return .yellow }
+        return .red
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 5) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .foregroundStyle(tint)
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                }
+                Text(text)
+                    .font(.system(.caption, design: .monospaced).weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+            .animation(.smooth(duration: 0.25), value: text)
+
+            if showsCaption {
+                Text(isPreview ? "preview" : "on the console")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+        }
+        .help(percent == nil
+              ? "No battery reading: the pack is off, out of range, or the receiver isn\u{2019}t connected. The input keeps its plain name."
+              : (isPreview ? "What this input will show." : "What this input shows on the console now."))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isPreview ? "Preview: \(text)" : "Console shows \(text)")
     }
 }
 

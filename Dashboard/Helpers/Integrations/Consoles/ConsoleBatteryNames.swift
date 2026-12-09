@@ -176,6 +176,17 @@ struct ConsoleBatteryNameSettings: Codable, Equatable, Hashable {
         mappings.remove(at: index)
     }
 
+    /// Puts back a mapping removed a moment ago (Undo). `forgetRemoval` drops the pair from
+    /// `removedPairs` again when the removal is what put it there.
+    mutating func restoreMapping(_ mapping: ConsoleBatteryNameMapping, at index: Int, forgetRemoval: Bool) {
+        guard !mappings.contains(where: { $0.id == mapping.id }) else { return }
+        if forgetRemoval { removedPairs.removeAll { $0 == mapping.pairKey } }
+        var restored = mapping
+        // Removing it may already have put the plain name back; send the level again.
+        restored.lastSentName = nil
+        mappings.insert(restored, at: min(max(0, index), mappings.count))
+    }
+
     /// Adds mappings the user asked for (Match by Name), forgetting any earlier removal.
     mutating func addMappings(_ added: [ConsoleBatteryNameMapping]) {
         let keys = Set(added.map(\.pairKey))
@@ -958,16 +969,20 @@ final class ConsoleBatteryNameService: ObservableObject {
             await ConsoleConnectorRegistry.shared.execute([.console(command)], addBatteryLevels: false)
         }
         self.readShure = readShure ?? { deviceID, channel in
-            let service = ShureWirelessService.shared(for: deviceID)
-            let snapshot = service.telemetrySnapshot.channelSnapshot(for: channel)
-            return ConsoleBatteryReading(
-                receiverConnected: service.isConnected,
-                transmitterOn: snapshot?.transmitterPresent,
-                percent: snapshot?.batteryPercent,
-                isApproximate: snapshot?.batteryIsApproximate ?? false
-            )
+            Self.liveReading(ShureWirelessService.shared(for: deviceID), channel: channel)
         }
         self.gate = gate ?? Self.liveGate
+    }
+
+    /// One channel's battery state from a Shure receiver's live telemetry.
+    static func liveReading(_ service: ShureWirelessService, channel: Int) -> ConsoleBatteryReading {
+        let snapshot = service.telemetrySnapshot.channelSnapshot(for: channel)
+        return ConsoleBatteryReading(
+            receiverConnected: service.isConnected,
+            transmitterOn: snapshot?.transmitterPresent,
+            percent: snapshot?.batteryPercent,
+            isApproximate: snapshot?.batteryIsApproximate ?? false
+        )
     }
 
     /// Nil when renaming may run: Live mode is on and no other computer runs automations.
