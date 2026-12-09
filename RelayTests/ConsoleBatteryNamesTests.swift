@@ -393,6 +393,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
     private var consoleNames: [Int: String] = [:]
     private var shureChannels: [ConsoleBatteryAutoMapper.ShureChannel] = []
     private var announced: [String] = []
+    private var shureRefreshes = 0
 
     private func makeDevices(enabled: Bool = true, lastSent: String? = nil) -> Devices {
         var console = ExternalDeviceConfig(id: consoleID, name: "Desk", kind: .audioConsole, host: "192.0.2.1", port: 9000)
@@ -413,10 +414,15 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
             },
             readShure: { [unowned self] _, _ in self.reading },
             gate: { [unowned self] in self.gateHold },
-            consoleNames: { [unowned self] _ in self.consoleNames },
             shureChannels: { [unowned self] _ in self.shureChannels },
+            refreshShureNames: { [unowned self] _ in self.shureRefreshes += 1 },
             announce: { [unowned self] title, _ in self.announced.append(title) }
         )
+    }
+
+    /// The console's names, as if Relay read them back from it just now.
+    private func readConsole(_ service: ConsoleBatteryNameService) {
+        _ = service.cleanReadNames(deviceID: consoleID, names: consoleNames)
     }
 
     private func shure(_ channel: Int, _ name: String) -> ConsoleBatteryAutoMapper.ShureChannel {
@@ -630,6 +636,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         shureChannels = [shure(1, "WES"), shure(2, "AMY")]
         let devices = makeDevices()
         let service = makeService(devices)
+        readConsole(service)
         await service.tick(now: Date(timeIntervalSince1970: 100))
         let amy = mappings(devices).first { $0.consoleChannel == 5 }
         XCTAssertEqual(amy?.shureChannel, 2)
@@ -660,6 +667,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         shureChannels = [shure(2, "Amy")]
         let devices = makeDevices(enabled: false)
         let service = makeService(devices)
+        readConsole(service)
         await service.tick(now: Date(timeIntervalSince1970: 100))
         XCTAssertEqual(announced, ["Mics linked to Desk"])
         XCTAssertEqual(sent, [])
@@ -667,6 +675,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
 
         consoleNames = [5: "Amy", 6: "Bob"]
         shureChannels = [shure(2, "Amy"), shure(3, "Bob")]
+        readConsole(service)
         await service.tick(now: Date(timeIntervalSince1970: 120))
         XCTAssertEqual(mappings(devices).count, 3)
         XCTAssertEqual(announced.count, 1)
@@ -678,6 +687,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         let devices = makeDevices(enabled: false)
         devices.list[0].batteryNames?.offerDismissed = true
         let service = makeService(devices)
+        readConsole(service)
         await service.tick(now: Date(timeIntervalSince1970: 100))
         XCTAssertEqual(mappings(devices).count, 2)
         XCTAssertEqual(announced, [])
@@ -690,6 +700,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         let devices = makeDevices()
         devices.list[0].batteryNames = nil
         let service = makeService(devices)
+        readConsole(service)
         await service.tick(now: Date(timeIntervalSince1970: 100))
         XCTAssertEqual(devices.list[0].batteryNames?.isEnabled, false)
         XCTAssertEqual(mappings(devices).map(\.consoleChannel), [5])
@@ -702,6 +713,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         shureChannels = [shure(2, "Amy")]
         let devices = makeDevices(enabled: false)
         let service = makeService(devices)
+        readConsole(service)
         await service.tick(now: Date(timeIntervalSince1970: 100))
         guard let amy = mappings(devices).first(where: { $0.consoleChannel == 5 }) else { return XCTFail("not linked") }
         devices.list[0].batteryNames?.removeMapping(id: amy.id)
@@ -715,6 +727,7 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         shureChannels = [shure(1, "Amy"), shure(4, "Bob")]
         let devices = makeDevices(enabled: false)
         let service = makeService(devices)
+        readConsole(service)
         await service.tick(now: Date(timeIntervalSince1970: 100))
         XCTAssertEqual(mappings(devices).count, 1)
         XCTAssertEqual(mappings(devices).first?.shureChannel, 1)
@@ -726,9 +739,150 @@ final class ConsoleBatteryNameServiceTests: XCTestCase {
         let devices = makeDevices(enabled: false)
         devices.list[0].batteryNames?.autoLinkByName = false
         let service = makeService(devices)
+        readConsole(service)
         await service.tick(now: Date(timeIntervalSince1970: 100))
         XCTAssertEqual(mappings(devices).count, 1)
         XCTAssertEqual(announced, [])
+    }
+
+    func testInEarTransmittersAreNeverLinked() async {
+        let iemID = UUID()
+        consoleNames = [5: "Wes Vox"]
+        let devices = makeDevices(enabled: false)
+        var iem = ExternalDeviceConfig(id: iemID, name: "IEM3.101", kind: .shureWireless, host: "192.0.2.3", port: 2202)
+        iem.shureModelIdentifier = "P10T"
+        devices.list.append(iem)
+        // The singer's in-ear mix has his name too; only the mic counts.
+        shureChannels = [shure(1, "Amy"), ConsoleBatteryAutoMapper.ShureChannel(deviceID: iemID, channel: 1, name: "Wes Vox")]
+        let service = makeService(devices)
+        readConsole(service)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(mappings(devices).count, 1)
+        XCTAssertTrue(iem.isShureInEarTransmitter)
+        XCTAssertFalse(iem.isShureMicReceiver)
+    }
+
+    func testAutomaticPairOnAnInEarTransmitterIsUndone() async {
+        let iemID = UUID()
+        let devices = makeDevices(enabled: false)
+        var iem = ExternalDeviceConfig(id: iemID, name: "IEM3.101", kind: .shureWireless, host: "192.0.2.3", port: 2202)
+        iem.shureModelIdentifier = "P10T"
+        devices.list.append(iem)
+        devices.list[0].batteryNames?.mappings.append(
+            ConsoleBatteryNameMapping(consoleChannel: 7, shureDeviceID: iemID, shureChannel: 1, baseName: "Bass", linkedByName: true)
+        )
+        devices.list[0].batteryNames?.mappings.append(
+            ConsoleBatteryNameMapping(consoleChannel: 8, shureDeviceID: iemID, shureChannel: 2, baseName: "Keys")
+        )
+        shureChannels = [shure(1, "Wes")]
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        // The automatic one goes; the one made by hand stays.
+        XCTAssertEqual(mappings(devices).map(\.consoleChannel).sorted(), [3, 8])
+        XCTAssertEqual(devices.list[0].batteryNames?.removedPairs ?? [], [])
+    }
+
+    func testNamesFromAnEarlierDayAreNotUsed() async {
+        // Saved console names exist but nothing was read or sent since Relay started.
+        let devices = makeDevices(enabled: false)
+        devices.list[0].digicoInputChannels = [
+            ExternalDeviceConfig.DiGiCoInputChannel(channel: 5, stereo: false, name: "Amy")
+        ]
+        shureChannels = [shure(2, "Amy")]
+        let service = makeService(devices)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(mappings(devices).count, 1)
+    }
+
+    func testLinksNamesTheReceiverCutShort() async {
+        // Planning Center sends "Pastor Michael" to the console and "Pastor M" to the mic.
+        let devices = makeDevices(enabled: false)
+        let service = makeService(devices)
+        _ = service.nameForOutsideRename(deviceID: consoleID, channel: 9, name: "Pastor Michael")
+        service.noteShureNameSent(deviceID: shureID, channel: 2, name: "Pastor M")
+        shureChannels = [shure(1, "Wes"), shure(2, "")]
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        let pastor = mappings(devices).first { $0.consoleChannel == 9 }
+        XCTAssertEqual(pastor?.shureChannel, 2)
+        XCTAssertEqual(pastor?.baseName, "Pastor Michael")
+    }
+
+    func testAutomaticPairIsUndoneAfterItsNamesDisagreeAWhile() async {
+        consoleNames = [5: "Amy"]
+        shureChannels = [shure(2, "Amy"), shure(4, "Bob")]
+        let devices = makeDevices()
+        let service = makeService(devices)
+        readConsole(service)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(mappings(devices).first { $0.consoleChannel == 5 }?.shureChannel, 2)
+        sent.removeAll()
+
+        // This week Bob sings on input 5; his name reaches the console and pack 4.
+        _ = service.nameForOutsideRename(deviceID: consoleID, channel: 5, name: "Bob")
+        await service.tick(now: Date(timeIntervalSince1970: 110))
+        XCTAssertEqual(mappings(devices).first { $0.consoleChannel == 5 }?.shureChannel, 2, "not undone at once")
+        await service.tick(now: Date(timeIntervalSince1970: 175))
+        let input5 = mappings(devices).first { $0.consoleChannel == 5 }
+        XCTAssertEqual(input5?.shureChannel, 4)
+        XCTAssertEqual(input5?.baseName, "Bob")
+        XCTAssertEqual(input5?.linkedByName, true)
+    }
+
+    func testAgreeingAgainCancelsTheUndo() async {
+        consoleNames = [5: "Amy"]
+        shureChannels = [shure(2, "Amy")]
+        let devices = makeDevices(enabled: false)
+        let service = makeService(devices)
+        readConsole(service)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        _ = service.nameForOutsideRename(deviceID: consoleID, channel: 5, name: "Bob")
+        await service.tick(now: Date(timeIntervalSince1970: 110))
+        _ = service.nameForOutsideRename(deviceID: consoleID, channel: 5, name: "Amy")
+        await service.tick(now: Date(timeIntervalSince1970: 200))
+        XCTAssertEqual(mappings(devices).first { $0.consoleChannel == 5 }?.shureChannel, 2)
+    }
+
+    func testPairsMadeByHandAreNeverUndone() async {
+        // Input 3 (Wes) was paired by hand with Shure channel 1, now named Amy.
+        consoleNames = [3: "Wes"]
+        shureChannels = [shure(1, "Amy")]
+        let devices = makeDevices(enabled: false)
+        let service = makeService(devices)
+        readConsole(service)
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        await service.tick(now: Date(timeIntervalSince1970: 300))
+        XCTAssertEqual(mappings(devices).first?.shureChannel, 1)
+    }
+
+    func testAsksTheReceiversForNamesWhileAnInputWaits() async {
+        let devices = makeDevices(enabled: false)
+        let service = makeService(devices)
+        shureChannels = [shure(1, "Wes"), shure(2, "")]
+        await service.tick(now: Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(shureRefreshes, 0, "nothing waiting")
+
+        _ = service.nameForOutsideRename(deviceID: consoleID, channel: 5, name: "John")
+        await service.tick(now: Date(timeIntervalSince1970: 102))
+        XCTAssertEqual(shureRefreshes, 1)
+        await service.tick(now: Date(timeIntervalSince1970: 130))
+        XCTAssertEqual(shureRefreshes, 1, "throttled")
+        await service.tick(now: Date(timeIntervalSince1970: 410))
+        XCTAssertEqual(shureRefreshes, 2)
+
+        // Once John's pack reports his name, nothing waits.
+        shureChannels = [shure(1, "Wes"), shure(2, "John")]
+        await service.tick(now: Date(timeIntervalSince1970: 420))
+        XCTAssertNotNil(mappings(devices).first { $0.consoleChannel == 5 })
+        await service.tick(now: Date(timeIntervalSince1970: 900))
+        XCTAssertEqual(shureRefreshes, 2)
+    }
+
+    func testNamesMatchRules() {
+        XCTAssertTrue(ConsoleBatteryAutoMapper.namesMatch("Wes", "WES"))
+        XCTAssertTrue(ConsoleBatteryAutoMapper.namesMatch("Pastor Michael", "Pastor M"))
+        XCTAssertTrue(ConsoleBatteryAutoMapper.namesMatch("John", "John Roller"))
+        XCTAssertFalse(ConsoleBatteryAutoMapper.namesMatch("Amy", "Bob"))
+        XCTAssertFalse(ConsoleBatteryAutoMapper.namesMatch("Wes", ""))
     }
 
     func testNameListReadsNaturally() {

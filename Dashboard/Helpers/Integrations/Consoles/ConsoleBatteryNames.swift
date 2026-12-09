@@ -195,6 +195,21 @@ extension ExternalDeviceConfig {
         kind == .audioConsole && audioConsoleModel?.batteryNameLimit != nil
     }
 
+    /// A Shure in-ear transmitter (PSM 1000 P10T, PSM 900). Its channels are monitor mixes,
+    /// often named like the mic of the same person, and it reports no pack battery.
+    var isShureInEarTransmitter: Bool {
+        guard kind == .shureWireless else { return false }
+        let model = (shureModelIdentifier ?? "").uppercased()
+        let upperName = name.uppercased()
+        return model.contains("P10T") || model.contains("PSM")
+            || upperName.contains("P10T") || upperName.contains("PSM")
+    }
+
+    /// A Shure receiver whose channels are mic packs with a battery to show.
+    var isShureMicReceiver: Bool {
+        kind == .shureWireless && !isShureInEarTransmitter
+    }
+
     /// The name length used for battery names: the user's override, else the model's limit.
     var batteryNameLength: Int? {
         guard let limit = audioConsoleModel?.batteryNameLimit else { return nil }
@@ -490,6 +505,20 @@ enum ConsoleBatteryAutoMapper {
         return genericWords.contains(String(letters))
     }
 
+    /// One name is the start of the other, and the shorter has at least 4 letters or digits.
+    private static func isCutOff(_ a: String, _ b: String) -> Bool {
+        min(a.count, b.count) >= 4 && (a.hasPrefix(b) || b.hasPrefix(a))
+    }
+
+    /// Whether two names could be the same person or source, by the rules `suggest` links by.
+    static func namesMatch(_ a: String, _ b: String) -> Bool {
+        let x = normalized(a), y = normalized(b)
+        guard !x.isEmpty, !y.isEmpty else { return false }
+        if x == y || isCutOff(x, y) { return true }
+        let word = firstWord(a)
+        return word.count >= 2 && word == firstWord(b)
+    }
+
     private static func firstWord(_ name: String) -> String {
         let word = ConsoleBatteryNameFormat.strip(name).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).first ?? ""
         return word.lowercased()
@@ -514,6 +543,10 @@ enum ConsoleBatteryAutoMapper {
             let exact = inputs.filter { normalized($0.value) == key }.map(\.key)
             if exact.count == 1 { return exact[0] }
             if exact.count > 1 { return nil }
+            // Receivers keep 8 characters and consoles 8 to 16: "Pastor M" is "Pastor Michael".
+            let cut = inputs.filter { isCutOff(normalized($0.value), key) }.map(\.key)
+            if cut.count == 1 { return cut[0] }
+            if cut.count > 1 { return nil }
             let word = firstWord(shure.name)
             guard word.count >= 2 else { return nil }
             let partial = inputs.filter { firstWord($0.value) == word }.map(\.key)
@@ -545,12 +578,26 @@ enum ConsoleBatteryAutoMapper {
         return ConsoleDeviceDataAdapter.syncedChannelNamesByChannel(deviceId: device.id)
     }
 
-    /// Every Shure receiver channel, with the name the receiver reports.
+    /// Every Shure mic receiver channel, with the name the receiver last reported. In-ear
+    /// transmitters are left out: they report no pack battery.
     static func shureChannels(devices: [ExternalDeviceConfig], store: ExternalDevicesStore) -> [ShureChannel] {
-        devices.filter { $0.kind == .shureWireless }.flatMap { device in
+        devices.filter(\.isShureMicReceiver).flatMap { device in
             (1...max(1, device.effectiveShureChannelCount)).map { channel in
                 let name = store.cachedShureChannelName(deviceID: device.id, channelIndex: channel)
                     ?? device.shureChannelNames[channel] ?? ""
+                return ShureChannel(deviceID: device.id, channel: channel, name: name)
+            }
+        }
+    }
+
+    /// Every Shure mic receiver channel, named only from what the receiver reported since
+    /// Relay started ("" if nothing yet). Automatic linking uses these, never a name saved
+    /// last week.
+    static func freshShureChannels(devices: [ExternalDeviceConfig], store: ExternalDevicesStore) -> [ShureChannel] {
+        devices.filter(\.isShureMicReceiver).flatMap { device in
+            (1...max(1, device.effectiveShureChannelCount)).map { channel in
+                let name = store.cachedShureChannelName(deviceID: device.id, channelIndex: channel)
+                    ?? ShureWirelessService.cachedChannelName(deviceID: device.id, channelIndex: channel) ?? ""
                 return ShureChannel(deviceID: device.id, channel: channel, name: name)
             }
         }
@@ -603,16 +650,30 @@ final class ConsoleBatteryNameService: ObservableObject {
     private let readShure: (UUID, Int) -> ConsoleBatteryReading
     private let gate: () -> String?
     private let managesShureReceivers: Bool
-    private let readConsoleNames: (ExternalDeviceConfig) -> [Int: String]
     private let listShureChannels: ([ExternalDeviceConfig]) -> [ConsoleBatteryAutoMapper.ShureChannel]
+    private let refreshShureNames: ([ExternalDeviceConfig]) -> Void
     private let announce: (_ title: String, _ message: String) -> Void
 
     static let autoLinkInterval: TimeInterval = 10
-    /// Names other parts of Relay sent to console inputs (Planning Center, Send All), per
-    /// console. Consoles Relay can't read names from are linked by these.
-    private var sentNames: [UUID: [Int: String]] = [:]
+    /// How long an automatic pair's names must disagree before it's undone.
+    static let unlinkDelay: TimeInterval = 60
+    /// Asking the receivers for their names: soon after a console rename, else this often
+    /// while an input waits for its mic.
+    static let shureRefreshAfterRename: TimeInterval = 60
+    static let shureRefreshInterval: TimeInterval = 300
+
+    /// Console input names known since Relay started, per console: names other parts of Relay
+    /// sent (Planning Center, Send All) and names read back from the console, newest kept.
+    /// Automatic linking uses only these, never names saved from an earlier day.
+    private var freshConsoleNames: [UUID: [Int: String]] = [:]
+    /// Names Relay sent to Shure receiver channels since it started.
+    private var sentShureNames: [UUID: [Int: String]] = [:]
+    /// When each automatic pair's names were first seen to disagree.
+    private var disagreeingSince: [UUID: Date] = [:]
     private var autoLinkDue = true
     private var lastAutoLinkAt: Date?
+    private var shureRefreshDue = true
+    private var lastShureRefreshAt: Date?
     /// Consoles already told about new links this run of Relay.
     private var announcedDevices: Set<UUID> = []
 
@@ -631,13 +692,17 @@ final class ConsoleBatteryNameService: ObservableObject {
          send: ((ConsoleCommand) async -> ConsoleExecutionResult)? = nil,
          readShure: ((UUID, Int) -> ConsoleBatteryReading)? = nil,
          gate: (() -> String?)? = nil,
-         consoleNames: ((ExternalDeviceConfig) -> [Int: String])? = nil,
          shureChannels: (([ExternalDeviceConfig]) -> [ConsoleBatteryAutoMapper.ShureChannel])? = nil,
+         refreshShureNames: (([ExternalDeviceConfig]) -> Void)? = nil,
          announce: ((String, String) -> Void)? = nil) {
         self.devicesStore = devicesStore ?? .live
-        self.readConsoleNames = consoleNames ?? { ConsoleBatteryAutoMapper.consoleNames(for: $0) }
         self.listShureChannels = shureChannels ?? { devices in
-            ConsoleBatteryAutoMapper.shureChannels(devices: devices, store: .shared)
+            ConsoleBatteryAutoMapper.freshShureChannels(devices: devices, store: .shared)
+        }
+        self.refreshShureNames = refreshShureNames ?? { devices in
+            for device in devices where device.isShureMicReceiver {
+                ShureWirelessService.refreshChannelNames(for: device)
+            }
         }
         self.announce = announce ?? { title, message in
             NotificationCenter.default.post(
@@ -831,6 +896,7 @@ final class ConsoleBatteryNameService: ObservableObject {
     /// base name changed on the console becomes the mapping's new base name (and is sent
     /// with the suffix on the next tick).
     func cleanReadNames(deviceID: UUID, names: [Int: String]) -> [Int: String] {
+        recordReadNames(deviceID: deviceID, names: names)
         guard let device = devicesStore.device(withID: deviceID),
               let settings = device.batteryNames, !settings.mappings.isEmpty else { return names }
         var cleaned = names
@@ -867,9 +933,10 @@ final class ConsoleBatteryNameService: ObservableObject {
     /// Anything else is returned unchanged.
     func nameForOutsideRename(deviceID: UUID, channel: Int, name: String) -> String {
         let sentBase = ConsoleBatteryNameFormat.strip(name)
-        if !sentBase.isEmpty, sentNames[deviceID]?[channel] != sentBase {
-            sentNames[deviceID, default: [:]][channel] = sentBase
+        if !sentBase.isEmpty, freshConsoleNames[deviceID]?[channel] != sentBase {
+            freshConsoleNames[deviceID, default: [:]][channel] = sentBase
             autoLinkDue = true
+            shureRefreshDue = true
         }
         guard let device = devicesStore.device(withID: deviceID),
               let settings = device.batteryNames,
@@ -913,42 +980,115 @@ final class ConsoleBatteryNameService: ObservableObject {
         if !autoLinkDue, let last = lastAutoLinkAt, now.timeIntervalSince(last) < Self.autoLinkInterval { return }
         autoLinkDue = false
         lastAutoLinkAt = now
-        autoLink()
+        autoLink(now: now)
     }
 
-    /// Pairs Shure channels with console inputs of the same name, on every console that can
-    /// show battery names. Existing pairs are never changed, and a pair the user removed is
-    /// never added back. Turning the feature on stays the user's choice: the first new pairs
-    /// on a console that has it off are announced once.
-    func autoLink() {
+    /// Notes names read back from a console, for automatic linking.
+    private func recordReadNames(deviceID: UUID, names: [Int: String]) {
+        for (channel, raw) in names {
+            let name = ConsoleBatteryNameFormat.strip(raw)
+            guard !name.isEmpty, freshConsoleNames[deviceID]?[channel] != name else { continue }
+            freshConsoleNames[deviceID, default: [:]][channel] = name
+            autoLinkDue = true
+        }
+    }
+
+    /// Notes a name Relay sent to a Shure receiver channel (Planning Center to the mics).
+    func noteShureNameSent(deviceID: UUID, channel: Int, name: String) {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, sentShureNames[deviceID]?[channel] != cleaned else { return }
+        sentShureNames[deviceID, default: [:]][channel] = cleaned
+        autoLinkDue = true
+    }
+
+    /// Pairs Shure mic channels with console inputs of the same name, on every console that
+    /// can show battery names, using only names known since Relay started. Pairs made by
+    /// hand are never changed, and a pair the user removed is never added back. A pair
+    /// Relay made whose names have disagreed for `unlinkDelay` is undone, so the input can
+    /// find its real mic. Turning the feature on stays the user's choice: the first new
+    /// pairs on a console that has it off are announced once.
+    func autoLink(now: Date = Date()) {
         let allDevices = devicesStore.devices
         let consoles = allDevices.filter(\.supportsBatteryNames)
         guard !consoles.isEmpty else { return }
+        let micIDs = Set(allDevices.filter(\.isShureMicReceiver).map(\.id))
+        // Names Relay just sent to a receiver are its newest.
         let shure = listShureChannels(allDevices)
-        guard !shure.isEmpty else { return }
+            .filter { micIDs.contains($0.deviceID) }
+            .map { channel in
+                guard let sent = sentShureNames[channel.deviceID]?[channel.channel] else { return channel }
+                return ConsoleBatteryAutoMapper.ShureChannel(deviceID: channel.deviceID, channel: channel.channel, name: sent)
+            }
+        let shureNames = Dictionary(shure.map { ("\($0.deviceID)#\($0.channel)", $0.name) }, uniquingKeysWith: { first, _ in first })
+        var waitingInputs = false
 
         for console in consoles {
             let settings = console.batteryNames ?? ConsoleBatteryNameSettings()
             guard settings.autoLinkByName else { continue }
-            // Names Relay sent are the newest it knows for consoles it can't read.
-            let names = readConsoleNames(console).merging(sentNames[console.id] ?? [:]) { _, sent in sent }
-            guard !names.isEmpty else { continue }
+            let names = freshConsoleNames[console.id] ?? [:]
+
+            // Undo automatic pairs that point at no mic receiver, or whose names disagree.
+            var dropped = Set<UUID>()
+            for mapping in settings.mappings where mapping.linkedByName {
+                guard micIDs.contains(mapping.shureDeviceID) else {
+                    dropped.insert(mapping.id)
+                    continue
+                }
+                guard let consoleName = names[mapping.consoleChannel],
+                      let shureName = shureNames["\(mapping.shureDeviceID)#\(mapping.shureChannel)"],
+                      !ConsoleBatteryAutoMapper.isGeneric(consoleName),
+                      !ConsoleBatteryAutoMapper.isGeneric(shureName),
+                      !ConsoleBatteryAutoMapper.namesMatch(consoleName, shureName) else {
+                    disagreeingSince[mapping.id] = nil
+                    continue
+                }
+                let since = disagreeingSince[mapping.id] ?? now
+                disagreeingSince[mapping.id] = since
+                if now.timeIntervalSince(since) >= Self.unlinkDelay {
+                    dropped.insert(mapping.id)
+                    disagreeingSince[mapping.id] = nil
+                }
+            }
+
+            let kept = settings.mappings.filter { !dropped.contains($0.id) }
             let removed = Set(settings.removedPairs)
-            let added = ConsoleBatteryAutoMapper.suggest(consoleNames: names, shureChannels: shure, existing: settings.mappings)
+            let added = names.isEmpty ? [] : ConsoleBatteryAutoMapper.suggest(consoleNames: names, shureChannels: shure, existing: kept)
                 .filter { !removed.contains($0.pairKey) }
-            guard !added.isEmpty else { continue }
+            let mappedInputs = Set(kept.map(\.consoleChannel)).union(added.map(\.consoleChannel))
+            if names.contains(where: { !mappedInputs.contains($0.key) && !ConsoleBatteryAutoMapper.isGeneric($0.value) }) {
+                waitingInputs = true
+            }
+            guard !dropped.isEmpty || !added.isEmpty else { continue }
 
             devicesStore.updateDevice(id: console.id) { device in
                 var updated = device.batteryNames ?? ConsoleBatteryNameSettings()
+                updated.mappings.removeAll { dropped.contains($0.id) }
                 updated.mappings.append(contentsOf: added)
                 device.batteryNames = updated
             }
-            print("[ConsoleBatteryNames] linked by name on \(console.name): \(added.map { "\($0.consoleChannel)=\($0.baseName)" })")
+            if !dropped.isEmpty {
+                print("[ConsoleBatteryNames] unlinked on \(console.name): \(settings.mappings.filter { dropped.contains($0.id) }.map { "\($0.consoleChannel)=\($0.baseName)" })")
+            }
+            if !added.isEmpty {
+                print("[ConsoleBatteryNames] linked by name on \(console.name): \(added.map { "\($0.consoleChannel)=\($0.baseName)" })")
+            }
 
-            if !settings.isEnabled, !settings.offerDismissed, console.isEnabled, !announcedDevices.contains(console.id) {
+            if !added.isEmpty, !settings.isEnabled, !settings.offerDismissed, console.isEnabled,
+               !announcedDevices.contains(console.id) {
                 announcedDevices.insert(console.id)
                 announce("Mics linked to \(console.name)",
                          "\(Self.list(added.map(\.baseName))) now pair with Shure channels. Turn on battery levels in Settings \u{2192} Devices \u{2192} \(console.name).")
+            }
+        }
+
+        // An input still waits for its mic: ask the receivers for their current names, soon
+        // after a console rename, else now and then.
+        if waitingInputs, !micIDs.isEmpty {
+            let wait = shureRefreshDue ? Self.shureRefreshAfterRename : Self.shureRefreshInterval
+            if lastShureRefreshAt.map({ now.timeIntervalSince($0) >= wait }) ?? true {
+                lastShureRefreshAt = now
+                shureRefreshDue = false
+                refreshShureNames(allDevices)
             }
         }
     }

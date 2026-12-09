@@ -95,7 +95,7 @@ struct ConsoleBatteryNamesSection: View {
                 DeviceCardNote(shureChannels.isEmpty
                     ? "Add a Shure receiver in Devices first."
                     : settings.autoLinkByName
-                        ? "No inputs yet. Relay pairs Shure channels with console inputs of the same name by itself as names come in (from the console or Planning Center). Match by Name checks now; Add Input pairs one by hand."
+                        ? "No inputs yet. Relay pairs Shure mics with console inputs of the same name by itself as names come in today (read from the console, or sent by Planning Center to the console and the mics). Match by Name also uses older names; Add Input pairs one by hand."
                         : "No inputs yet. Match by Name pairs Shure channels with console inputs that have the same name; Add Input pairs one by hand.")
             } else {
                 ForEach(settings.mappings) { mapping in
@@ -105,6 +105,7 @@ struct ConsoleBatteryNamesSection: View {
                         consoleNames: consoleNames,
                         shureChannels: shureChannels,
                         shureLabel: { label(for: $0) },
+                        missingShureLabel: missingLabel(for: mapping),
                         isDuplicateInput: settings.mappings.first { $0.consoleChannel == mapping.consoleChannel }?.id != mapping.id,
                         onChange: { updated in
                             update { settings in
@@ -154,6 +155,15 @@ struct ConsoleBatteryNamesSection: View {
     private func label(for channel: ConsoleBatteryAutoMapper.ShureChannel) -> String {
         guard let shureDevice = store.device(withID: channel.deviceID) else { return "Missing receiver" }
         return store.shureChannelDisplayLabel(device: shureDevice, channelIndex: channel.channel)
+    }
+
+    /// The Shure picker's label for a channel no longer in the mic list.
+    private func missingLabel(for mapping: ConsoleBatteryNameMapping) -> String {
+        guard let shureDevice = store.device(withID: mapping.shureDeviceID) else { return "Missing receiver" }
+        if shureDevice.isShureInEarTransmitter {
+            return "\(shureDevice.name) CH \(mapping.shureChannel) (in-ear, no battery)"
+        }
+        return "Missing receiver"
     }
 
     private func addMapping(consoleNames: [Int: String], shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]) {
@@ -234,6 +244,7 @@ private struct ConsoleBatteryMappingRow: View {
     let consoleNames: [Int: String]
     let shureChannels: [ConsoleBatteryAutoMapper.ShureChannel]
     let shureLabel: (ConsoleBatteryAutoMapper.ShureChannel) -> String
+    let missingShureLabel: String
     let isDuplicateInput: Bool
     let onChange: (ConsoleBatteryNameMapping) -> Void
     let onRemove: () -> Void
@@ -289,7 +300,7 @@ private struct ConsoleBatteryMappingRow: View {
                     }
                 )) {
                     if !shureChannels.contains(where: { $0.deviceID == mapping.shureDeviceID && $0.channel == mapping.shureChannel }) {
-                        Text("Missing receiver").tag(shureKey(mapping.shureDeviceID, mapping.shureChannel))
+                        Text(missingShureLabel).tag(shureKey(mapping.shureDeviceID, mapping.shureChannel))
                     }
                     ForEach(shureChannels, id: \.channelKey) { channel in
                         Text(shureLabel(channel)).tag(shureKey(channel.deviceID, channel.channel))
