@@ -321,7 +321,7 @@ struct SharedValuesWindow: View {
     private func remoteComputerGroups(_ items: [RemoteVariableItem]) -> [RemoteComputerGroup] {
         Dictionary(grouping: items, by: \.computerID).map { id, computerItems in
             let types = Dictionary(grouping: computerItems, by: \.kind).map { kind, typeItems in
-                RemoteTypeGroup(kind: kind, items: typeItems.sorted {
+                RemoteTypeGroup(computerID: id, kind: kind, items: typeItems.sorted {
                     $0.name.localizedStandardCompare($1.name) == .orderedAscending
                 })
             }.sorted { $0.kind.title.localizedStandardCompare($1.kind.title) == .orderedAscending }
@@ -964,6 +964,7 @@ struct PlanningCenterVariableField: Identifiable {
 }
 
 struct PlanningCenterVariableItemGroup: Identifiable {
+    /// Tab, section and item, so two tabs on the same plan don't share an id.
     let id: String
     let title: String
     let sortOrder: Int?
@@ -971,11 +972,17 @@ struct PlanningCenterVariableItemGroup: Identifiable {
     let fields: [PlanningCenterVariableField]
 }
 
+/// The Variables window's List is an NSOutlineView on macOS, which needs every
+/// disclosure row's id to be unique in the whole list, not just among its siblings:
+/// with every tab's sections called "plan"/"rundown"/"assignments", removing rows under
+/// one of them threw NSInternalInconsistencyException and crashed the app. So section
+/// and item ids carry their tab.
 struct PlanningCenterVariableSectionGroup: Identifiable {
+    let tabID: UUID
     let kind: PlanningCenterVariableSectionKind
     let fields: [PlanningCenterVariableField]
     let items: [PlanningCenterVariableItemGroup]
-    var id: String { kind.id }
+    var id: String { "\(tabID):\(kind.rawValue)" }
     var count: Int { fields.count + items.reduce(0) { $0 + $1.fields.count } }
 }
 
@@ -1048,7 +1055,7 @@ enum PlanningCenterVariableOrganizer {
                             return nil
                         }
                         let team = itemEntries.first(where: { $0.field == "team" })?.value.payload?.displayValue
-                        return PlanningCenterVariableItemGroup(id: itemID, title: title, sortOrder: order, teamName: team,
+                        return PlanningCenterVariableItemGroup(id: "\(tabID):\(kind.rawValue):\(itemID)", title: title, sortOrder: order, teamName: team,
                             fields: itemEntries.sorted { fieldRank($0.field) < fieldRank($1.field) }
                                 .map { .init(value: $0.value, label: label(for: $0.field)) })
                     }.sorted { lhs, rhs in
@@ -1062,7 +1069,7 @@ enum PlanningCenterVariableOrganizer {
                     }
                 }
                 guard !fields.isEmpty || !items.isEmpty else { return nil }
-                return .init(kind: kind, fields: fields, items: items)
+                return .init(tabID: tabID, kind: kind, fields: fields, items: items)
             }
             guard !sections.isEmpty else { return nil }
             return .init(id: tabID, name: name, sections: sections)
@@ -1156,9 +1163,12 @@ private enum RemoteVariableItem: Identifiable {
 
 @MainActor
 private struct RemoteTypeGroup: Identifiable {
+    let computerID: String
     let kind: LinkedDeviceVariableKind
     let items: [RemoteVariableItem]
-    var id: String { kind.rawValue }
+    /// Unique in the whole list (see PlanningCenterVariableSectionGroup): a bare kind
+    /// repeats under every computer and matches the category sections' ids.
+    var id: String { "\(computerID):\(kind.rawValue)" }
 }
 
 @MainActor

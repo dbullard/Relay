@@ -113,6 +113,27 @@ final class SharedValueCatalogTests: XCTestCase {
         XCTAssertEqual(assignments.first?.count, 2)
     }
 
+    /// The Variables window's List is an NSOutlineView on macOS: a disclosure row id that
+    /// appears under two parents makes a later row removal throw and crash the app
+    /// (Relay-2026-12-09-131731.ips). Two tabs on the same plan share section kinds and
+    /// PCO item ids, so their groups must still get distinct ids.
+    func testPlanningCenterDisclosureIDsAreUniqueAcrossTabs() {
+        let tabs = [UUID(), UUID()]
+        let values = tabs.flatMap { tabID in [
+            SharedValue(name: "plan_title", binding: .system(key: "planningcenter:\(tabID):plan_title"), payload: .text("Sunday AM"), status: .live),
+            SharedValue(name: "song_title", binding: .system(key: "planningcenter:\(tabID):rundown:item-1:title"), payload: .text("Opening Song"), status: .live),
+            SharedValue(name: "vocal_person", binding: .system(key: "planningcenter:\(tabID):assignment:lead_vocal_alex:1:person"), payload: .text("Alex"), status: .live)
+        ] }
+        let groups = PlanningCenterVariableOrganizer.organize(values, tabNames: [:], query: "", filter: .all)
+        XCTAssertEqual(groups.count, 2)
+        let sectionIDs = groups.flatMap(\.sections).map(\.id)
+        let itemIDs = groups.flatMap(\.sections).flatMap(\.items).map(\.id)
+        XCTAssertEqual(sectionIDs.count, 6)
+        XCTAssertEqual(itemIDs.count, 4)
+        let all = sectionIDs + itemIDs
+        XCTAssertEqual(Set(all).count, all.count, "duplicate disclosure ids: \(all)")
+    }
+
     func testPlanningCenterSearchKeepsRelatedFieldsForMatchingItem() {
         let tabID = UUID()
         let values = [
