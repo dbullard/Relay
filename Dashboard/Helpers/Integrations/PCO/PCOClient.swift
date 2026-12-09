@@ -421,11 +421,131 @@ public final class PCOClient {
                           userInfo: [NSLocalizedDescriptionKey: "Invalid URL constructed from API data: \(base)/plan_times"])
         }
 
-        let items: PCOCollection<ItemAttr> = try await get(itemsURL, query: ["per_page": "100", "include": "item_times,song,arrangement,item_notes"])
+        let items: PCOCollection<ItemAttr> = try await get(itemsURL, query: ["per_page": "100", "include": "item_times,song,arrangement,item_notes,item_assignments"])
         let times: PCOCollection<PlanTimeAttr> = try await get(timesURL, query: ["per_page": "50"])
         return ItemsAndTimes(items: items, planTimes: times)
     }
-    
+
+    // MARK: - Item leaders
+
+    private struct LeaderLookupEntry<Value> {
+        let value: Value?
+        let fetchedAt: Date
+    }
+
+    /// Looked-up people and team positions for item leaders, shared by every client.
+    /// A failed lookup is remembered too, so a person the account can't read isn't retried
+    /// on every refresh.
+    @MainActor private static var leaderPeople: [String: LeaderLookupEntry<PCOItemLeaders.Leader>] = [:]
+    @MainActor private static var leaderPositions: [String: LeaderLookupEntry<PCOItemLeaders.Position>] = [:]
+    private static let leaderLookupTTL: TimeInterval = 30 * 60
+    /// Caps lookups per refresh so a plan with many direct assignments can't flood the API.
+    private static let leaderLookupLimit = 12
+
+    /// Item id -> leaders (names and photo links) for the plan's items, as Planning Center
+    /// shows them under "Song leader". People on the plan's team need no extra request; other
+    /// people and team positions are looked up once and cached. Lookup failures leave that
+    /// leader out.
+    @MainActor
+    func fetchItemLeaders(
+        serviceTypeID: String,
+        itemsAndTimes: ItemsAndTimes,
+        members: [TeamMemberSummary],
+        rawSelectedLabels: String?
+    ) async -> [String: [PCOItemLeaders.Leader]] {
+        let assignments = PCOItemLeaders.assignmentsByItemID(from: itemsAndTimes.items)
+        guard !assignments.isEmpty else { return [:] }
+
+        let now = Date()
+        func isFresh<V>(_ entry: LeaderLookupEntry<V>?) -> Bool {
+            guard let entry else { return false }
+            return now.timeIntervalSince(entry.fetchedAt) < Self.leaderLookupTTL
+        }
+
+        let personIDs = PCOItemLeaders.unknownPersonIDs(in: assignments, members: members)
+            .filter { !isFresh(Self.leaderPeople[$0]) }
+        let positionIDs = PCOItemLeaders.distinctIDs(of: .teamPosition, in: assignments)
+            .filter { !isFresh(Self.leaderPositions[$0]) }
+
+        var budget = Self.leaderLookupLimit
+        for positionID in positionIDs where budget > 0 {
+            budget -= 1
+            let position = try? await fetchTeamPosition(serviceTypeID: serviceTypeID, positionID: positionID)
+            Self.leaderPositions[positionID] = LeaderLookupEntry(value: position, fetchedAt: Date())
+        }
+        for personID in personIDs where budget > 0 {
+            budget -= 1
+            let person = try? await fetchServicesPerson(personID: personID)
+            Self.leaderPeople[personID] = LeaderLookupEntry(value: person, fetchedAt: Date())
+        }
+
+        let labels = (rawSelectedLabels ?? "")
+            .components(separatedBy: "||")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let selectedPlanTimeIDs = Set(labels.flatMap { planTimeIDs(forSelectedLabel: $0, in: itemsAndTimes.planTimes) })
+
+        return PCOItemLeaders.leadersByItemID(
+            assignmentsByItemID: assignments,
+            members: members,
+            selectedPlanTimeIDs: selectedPlanTimeIDs,
+            positionsByID: Self.leaderPositions.compactMapValues(\.value),
+            peopleByID: Self.leaderPeople.compactMapValues(\.value)
+        )
+    }
+
+    private func fetchTeamPosition(serviceTypeID: String, positionID: String) async throws -> PCOItemLeaders.Position? {
+        let base = "https://api.planningcenteronline.com/services/v2/service_types/\(serviceTypeID)/team_positions/\(positionID)"
+        guard let url = URL(string: base) else { return nil }
+        struct Envelope: Decodable {
+            struct Resource: Decodable {
+                struct Attributes: Decodable { let name: String? }
+                let attributes: Attributes
+                let relationships: [String: PCORelationship]?
+            }
+            let data: Resource
+            let included: [PCOIncluded]?
+        }
+        let envelope: Envelope = try await get(url, query: ["include": "team"])
+        guard let name = envelope.data.attributes.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return nil }
+        var teamName: String?
+        if case .single(let ref)? = envelope.data.relationships?["team"]?.data,
+           let team = envelope.included?.first(where: { $0.type == "Team" && $0.id == ref.id }),
+           case .string(let rawTeamName)? = team.attributes["name"] {
+            teamName = rawTeamName
+        }
+        return PCOItemLeaders.Position(name: name, teamName: teamName)
+    }
+
+    private func fetchServicesPerson(personID: String) async throws -> PCOItemLeaders.Leader? {
+        let base = "https://api.planningcenteronline.com/services/v2/people/\(personID)"
+        guard let url = URL(string: base) else { return nil }
+        struct Envelope: Decodable {
+            struct Resource: Decodable {
+                struct Attributes: Decodable {
+                    let full_name: String?
+                    let first_name: String?
+                    let last_name: String?
+                    let photo_thumbnail_url: String?
+                }
+                let attributes: Attributes
+            }
+            let data: Resource
+        }
+        let envelope: Envelope = try await get(url)
+        let attributes = envelope.data.attributes
+        let joined = [attributes.first_name, attributes.last_name]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let fullName = attributes.full_name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = fullName.isEmpty ? joined : fullName
+        guard !name.isEmpty else { return nil }
+        let photo = attributes.photo_thumbnail_url?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PCOItemLeaders.Leader(name: name, photoURL: (photo?.isEmpty ?? true) ? nil : photo)
+    }
+
     public struct TeamMemberSummary: Decodable, Hashable {
         public let id: String
         public let status: String?
@@ -438,6 +558,33 @@ public final class PCOClient {
         /// All plan_time ids associated with this team member when the API
         /// exposes multiple time relationships.
         public let planTimeIDs: [String]
+        /// Services person id, from the `person` relationship.
+        public let personID: String?
+        /// Planning Center's avatar for the scheduled person (an initials image when they
+        /// have no photo), from the plan person's `photo_thumbnail`.
+        public let photoThumbnailURL: String?
+
+        public init(
+            id: String,
+            status: String?,
+            positionName: String?,
+            personName: String?,
+            teamName: String?,
+            planTimeID: String?,
+            planTimeIDs: [String],
+            personID: String? = nil,
+            photoThumbnailURL: String? = nil
+        ) {
+            self.id = id
+            self.status = status
+            self.positionName = positionName
+            self.personName = personName
+            self.teamName = teamName
+            self.planTimeID = planTimeID
+            self.planTimeIDs = planTimeIDs
+            self.personID = personID
+            self.photoThumbnailURL = photoThumbnailURL
+        }
     }
 
     /// Normalize raw team member status codes/strings from the Services API into
@@ -501,6 +648,9 @@ public final class PCOClient {
         struct TeamMemberAttrs: Decodable, Hashable {
             let status: String?
             let team_position_name: String?
+            /// The scheduled person's display name, kept on the plan person itself.
+            let name: String?
+            let photo_thumbnail: String?
         }
         typealias Page = PCOCollection<TeamMemberAttrs>
 
@@ -530,10 +680,30 @@ public final class PCOClient {
             }
 
             var personName: String? = nil
+            var personID: String? = nil
+            if let rel = tm.relationships?["person"], case let .single(ref)? = rel.data {
+                personID = ref.id
+            }
             if let rel = tm.relationships?["person"], case let .single(ref)? = rel.data,
                let inc = included["Person|\(ref.id)"],
                case let .string(name)? = (inc.attributes["name"] ?? inc.attributes["full_name"] ?? inc.attributes["display_name"] ?? inc.attributes["preferred_name"]) {
                 personName = name
+            }
+            if personName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true,
+               let personID, let inc = included["Person|\(personID)"] {
+                var parts: [String] = []
+                for key in ["first_name", "last_name"] {
+                    if case let .string(part)? = inc.attributes[key] {
+                        let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { parts.append(trimmed) }
+                    }
+                }
+                if !parts.isEmpty { personName = parts.joined(separator: " ") }
+            }
+            if personName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true,
+               let planPersonName = tm.attributes.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !planPersonName.isEmpty {
+                personName = planPersonName
             }
 
             var planTimeIDs: [String] = []
@@ -579,7 +749,9 @@ public final class PCOClient {
                     personName: personName,
                     teamName: teamName,
                     planTimeID: planTimeID,
-                    planTimeIDs: planTimeIDs
+                    planTimeIDs: planTimeIDs,
+                    personID: personID,
+                    photoThumbnailURL: tm.attributes.photo_thumbnail
                 )
             )
         }

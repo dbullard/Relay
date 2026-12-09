@@ -186,9 +186,16 @@ final class PCOAutoAdvanceCoordinator: ObservableObject {
             serviceTypeID: serviceTypeID,
             teamNames: teamNames
         )
+        let leaders = await client.fetchItemLeaders(
+            serviceTypeID: serviceTypeID,
+            itemsAndTimes: itemsAndTimes,
+            members: members,
+            rawSelectedLabels: tab.serviceTimeName
+        )
         let rundownRows = PCOTileView.makeTabSnapshotRundownRows(
             itemsAndTimes: itemsAndTimes,
-            rawSelectedLabels: tab.serviceTimeName
+            rawSelectedLabels: tab.serviceTimeName,
+            leadersByItemID: leaders
         )
         let teamRows = PCOTileView.buildTeamAssignmentRows(
             members: timeFiltered,

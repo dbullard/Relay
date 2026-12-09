@@ -307,21 +307,26 @@ struct PCOTeamAssignmentsExtras: Codable, Equatable {
     var roleRulesByPosition: [String: PCORoleWirelessRule]
     /// Whether to draw a circular avatar leading the pill.
     var showPersonAvatars: Bool
+    /// Where avatar photos come from.
+    var personPhotoSource: PersonPhotoSource
 
     init(
         byKey: [String: PCOAssignmentMetadata] = [:],
         roleRulesByPosition: [String: PCORoleWirelessRule] = [:],
-        showPersonAvatars: Bool = true
+        showPersonAvatars: Bool = true,
+        personPhotoSource: PersonPhotoSource = .localFolder
     ) {
         self.byKey = byKey
         self.roleRulesByPosition = roleRulesByPosition
         self.showPersonAvatars = showPersonAvatars
+        self.personPhotoSource = personPhotoSource
     }
 
     private enum CodingKeys: String, CodingKey {
         case byKey
         case roleRulesByPosition
         case showPersonAvatars
+        case personPhotoSource
     }
 
     init(from decoder: Decoder) throws {
@@ -329,6 +334,7 @@ struct PCOTeamAssignmentsExtras: Codable, Equatable {
         self.byKey = try container.decodeIfPresent([String: PCOAssignmentMetadata].self, forKey: .byKey) ?? [:]
         self.roleRulesByPosition = try container.decodeIfPresent([String: PCORoleWirelessRule].self, forKey: .roleRulesByPosition) ?? [:]
         self.showPersonAvatars = try container.decodeIfPresent(Bool.self, forKey: .showPersonAvatars) ?? true
+        self.personPhotoSource = (try? container.decodeIfPresent(PersonPhotoSource.self, forKey: .personPhotoSource)) ?? .localFolder
     }
 
     func encode(to encoder: Encoder) throws {
@@ -336,6 +342,7 @@ struct PCOTeamAssignmentsExtras: Codable, Equatable {
         try container.encode(byKey, forKey: .byKey)
         try container.encode(roleRulesByPosition, forKey: .roleRulesByPosition)
         try container.encode(showPersonAvatars, forKey: .showPersonAvatars)
+        try container.encode(personPhotoSource, forKey: .personPhotoSource)
     }
 
     func normalizedForPersistence() -> PCOTeamAssignmentsExtras {
@@ -352,7 +359,8 @@ struct PCOTeamAssignmentsExtras: Codable, Equatable {
                     result[entry.key] = normalized
                 }
             },
-            showPersonAvatars: showPersonAvatars
+            showPersonAvatars: showPersonAvatars,
+            personPhotoSource: personPhotoSource
         )
     }
 }
@@ -895,6 +903,7 @@ struct PCOPersonAvatarView: View {
     var placement: PersonImagePlacement = .identity
     var diameter: CGFloat = 36
     var fallbackTint: Color = .gray.opacity(0.4)
+    var photoSource: PersonPhotoSource = .localFolder
 
     @AppStorage("dashboard_personImageFolder") private var personImageFolder: String = ""
     @AppStorage("dashboard_personImageFolderBookmark") private var personImageFolderBookmarkData: Data?
@@ -933,7 +942,9 @@ struct PCOPersonAvatarView: View {
             PCOAssignmentMatchKey.normalizedName(row.personName),
             personImageFolder,
             String(personImageFolderBookmarkData?.count ?? 0),
-            String(Int(targetMaxPixel))
+            String(Int(targetMaxPixel)),
+            photoSource.rawValue,
+            row.photoURL ?? ""
         ].joined(separator: "|")
     }
 
@@ -948,15 +959,24 @@ struct PCOPersonAvatarView: View {
         let folder = personImageFolder
         let bookmark = personImageFolderBookmarkData
         let target = Int(targetMaxPixel.rounded(.up))
-        let resolvedImage = await Task.detached(priority: .utility) {
-            return PCOPersonImageResolver.image(
-                forName: name,
-                personID: personID,
-                folderPath: folder,
-                folderBookmarkData: bookmark,
-                targetMaxPixel: target
-            )
-        }.value
+        let source = photoSource
+        var resolvedImage: PCOAvatarImageLoader.PlatformImage?
+        if source.usesLocalFolder {
+            resolvedImage = await Task.detached(priority: .utility) {
+                return PCOPersonImageResolver.image(
+                    forName: name,
+                    personID: personID,
+                    folderPath: folder,
+                    folderBookmarkData: bookmark,
+                    targetMaxPixel: target
+                )
+            }.value
+        }
+        if resolvedImage == nil, source.usesPlanningCenter,
+           let url = PCOAvatarImageLoader.photoURL(from: row.photoURL, pixelSize: target) {
+            resolvedImage = await PCOAvatarImageLoader.image(for: url)
+        }
+        guard !Task.isCancelled else { return }
         await MainActor.run {
             if let resolvedImage {
                 #if os(macOS)
@@ -1557,6 +1577,22 @@ struct PCOTeamAssignmentsSettingsInspector: View {
                             set: { newValue in mutateExtras { $0.showPersonAvatars = newValue } }
                         )
                     )
+                    if extras().showPersonAvatars {
+                        Picker(
+                            "Photos from",
+                            selection: Binding(
+                                get: { extras().personPhotoSource },
+                                set: { newValue in mutateExtras { $0.personPhotoSource = newValue } }
+                            )
+                        ) {
+                            ForEach(PersonPhotoSource.allCases) { source in
+                                Text(source.title).tag(source)
+                            }
+                        }
+                        Text(PersonPhotoSource.settingsFootnote)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Sort assignments by").font(.headline)
@@ -2328,7 +2364,7 @@ private struct PCOPersonAssignmentEditorCard: View {
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
-                PCOPersonAvatarView(row: row, diameter: 34)
+                PCOPersonAvatarView(row: row, diameter: 34, photoSource: extras.personPhotoSource)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.personName).font(.subheadline.weight(.semibold))
                     Text(row.positionName).font(.caption).foregroundStyle(.secondary)

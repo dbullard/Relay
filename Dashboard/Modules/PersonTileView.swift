@@ -56,6 +56,11 @@ struct PersonTileModel: Codable, Equatable {
     var imageOverlayOpacity: Double
     var showPCOBadge: Bool
     var showPhotoBackground: Bool = true
+    /// Where the photo background comes from. An explicit background image always wins.
+    var photoSource: PersonPhotoSource = .localFolder
+    /// The person's Planning Center avatar link, filled in at render time from the tab's
+    /// cached team assignments. Not saved.
+    var pcoPhotoURL: String? = nil
 
     /// Where the person's name/role/initials block renders within the tile.
     /// Defaults to `.top`; set to `.bottom` to render the header as a footer.
@@ -105,6 +110,7 @@ struct PersonTileModel: Codable, Equatable {
         case imageOverlayOpacity
         case showPCOBadge
         case headerPosition
+        case photoSource
     }
 
     init(from decoder: Decoder) throws {
@@ -124,6 +130,7 @@ struct PersonTileModel: Codable, Equatable {
         self.imageOverlayOpacity = try container.decodeIfPresent(Double.self, forKey: .imageOverlayOpacity) ?? 0.4
         self.showPCOBadge = try container.decodeIfPresent(Bool.self, forKey: .showPCOBadge) ?? true
         self.headerPosition = try container.decodeIfPresent(TileHeaderPosition.self, forKey: .headerPosition) ?? .top
+        self.photoSource = (try? container.decodeIfPresent(PersonPhotoSource.self, forKey: .photoSource)) ?? .localFolder
     }
 
     func encode(to encoder: Encoder) throws {
@@ -143,6 +150,9 @@ struct PersonTileModel: Codable, Equatable {
         try container.encode(imageOverlayOpacity, forKey: .imageOverlayOpacity)
         try container.encode(showPCOBadge, forKey: .showPCOBadge)
         try container.encode(headerPosition, forKey: .headerPosition)
+        if photoSource != .localFolder {
+            try container.encode(photoSource, forKey: .photoSource)
+        }
     }
 }
 
@@ -191,6 +201,26 @@ struct PersonTileView: View {
         let personImageFolderPath: String
     }
 
+    /// The folder lookup request, with the folder left out when this tile's photo source
+    /// doesn't use it. An explicit background image is always kept.
+    private func backgroundImageRequest() -> BackgroundImageRequest {
+        let usesFolder = model.photoSource.usesLocalFolder
+        return BackgroundImageRequest(
+            backgroundImageName: model.backgroundImageName,
+            baseNames: usesFolder ? imageLookupBaseNames() : [],
+            personImageFolderBookmarkData: usesFolder ? personImageFolderBookmarkData : nil,
+            personImageFolderPath: usesFolder ? personImageFolder : ""
+        )
+    }
+
+    /// The Planning Center photo link for this tile at `targetMaxPixel`, when its photo
+    /// source allows one and no explicit background image is set.
+    private func planningCenterPhotoURL(targetMaxPixel: Int) -> URL? {
+        guard model.photoSource.usesPlanningCenter,
+              (model.backgroundImageName ?? "").isEmpty else { return nil }
+        return PCOAvatarImageLoader.photoURL(from: model.pcoPhotoURL, pixelSize: targetMaxPixel)
+    }
+
     @ViewBuilder
     private func backgroundView(using image: Image?) -> some View {
         if model.showPhotoBackground, let image {
@@ -216,12 +246,7 @@ struct PersonTileView: View {
         guard model.showPhotoBackground else { return nil }
         guard targetMaxPixel > 0 else { return nil }
 
-        let request = BackgroundImageRequest(
-            backgroundImageName: model.backgroundImageName,
-            baseNames: imageLookupBaseNames(),
-            personImageFolderBookmarkData: personImageFolderBookmarkData,
-            personImageFolderPath: personImageFolder
-        )
+        let request = backgroundImageRequest()
 
         #if os(macOS)
         if let platformImage = Self.computeBackgroundPlatformImage(
@@ -238,6 +263,12 @@ struct PersonTileView: View {
             return makeSwiftUIImage(from: platformImage)
         }
         #endif
+
+        // Snapshots render synchronously, so only an already-downloaded PCO photo can be used.
+        if let url = planningCenterPhotoURL(targetMaxPixel: backgroundTargetMaxPixel),
+           let cached = PCOAvatarImageLoader.cachedImage(for: url) {
+            return makeSwiftUIImage(from: cached)
+        }
 
         return nil
     }
@@ -556,6 +587,8 @@ struct PersonTileView: View {
         let showPhoto: Bool
         let targetMaxPixel: Int
         let syncGroupID: String
+        let photoSource: PersonPhotoSource
+        let pcoPhotoURL: String
     }
 
     private var backgroundCacheKey: BackgroundCacheKey {
@@ -567,7 +600,9 @@ struct PersonTileView: View {
             name: displayName,
             showPhoto: model.showPhotoBackground,
             targetMaxPixel: backgroundTargetMaxPixel,
-            syncGroupID: syncGroupID ?? ""
+            syncGroupID: syncGroupID ?? "",
+            photoSource: model.photoSource,
+            pcoPhotoURL: model.pcoPhotoURL ?? ""
         )
     }
 
@@ -852,14 +887,9 @@ struct PersonTileView: View {
                 return
             }
 
-            let request = BackgroundImageRequest(
-                backgroundImageName: model.backgroundImageName,
-                baseNames: imageLookupBaseNames(),
-                personImageFolderBookmarkData: personImageFolderBookmarkData,
-                personImageFolderPath: personImageFolder
-            )
+            let request = backgroundImageRequest()
 
-            let platformImage: Any? = await Task.detached(priority: .utility) {
+            var platformImage: Any? = await Task.detached(priority: .utility) {
                 // Bail out if the task was invalidated.
                 if Task.isCancelled { return nil }
 
@@ -875,6 +905,11 @@ struct PersonTileView: View {
                 )
 #endif
             }.value
+
+            if platformImage == nil, let url = planningCenterPhotoURL(targetMaxPixel: targetMaxPixel) {
+                platformImage = await PCOAvatarImageLoader.image(for: url)
+                if Task.isCancelled { return }
+            }
 
             if let platformImage {
                 resolvedBackgroundImage = makeSwiftUIImage(from: platformImage)
@@ -898,7 +933,7 @@ struct PersonTileView: View {
                             fetchedImage = UIImage(data: data)
                             #endif
                         }
-                    } else {
+                    } else if model.photoSource.usesLocalFolder || !(model.backgroundImageName ?? "").isEmpty {
                         // Fallback: filename-based fetch via /localPersonPhoto/<filename>
                         // (used for folder-based person photos without a hash).
                         let exts = ["png", "jpg", "jpeg", "heic"]
@@ -958,6 +993,10 @@ private struct PersonModuleTileHostView: View {
         resolved.backgroundOffsetX = model.backgroundOffsetX
         resolved.backgroundOffsetY = model.backgroundOffsetY
         resolved.backgroundImageName = model.backgroundImageName
+        resolved.photoSource = model.photoSource
+        resolved.pcoPhotoURL = model.photoSource.usesPlanningCenter
+            ? tab.pcoPhotoURL(forPersonNamed: resolved.name, positionName: resolved.pcoPositionName)
+            : nil
 
         // If the resolver didn't populate a team name, keep whatever is stored on the module model.
         if (resolved.pcoTeamName ?? "").isEmpty {
@@ -1430,6 +1469,23 @@ struct PersonModuleSettingsView: View {
                     }
                 ))
                 .toggleStyle(SwitchToggleStyle())
+
+                if model.showPhotoBackground {
+                    Picker("Photos from", selection: Binding(
+                        get: { model.photoSource },
+                        set: { newValue in
+                            model.photoSource = newValue
+                            persistDeferred()
+                        }
+                    )) {
+                        ForEach(PersonPhotoSource.allCases) { source in
+                            Text(source.title).tag(source)
+                        }
+                    }
+                    Text(PersonPhotoSource.settingsFootnote + " A background image chosen below always wins.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
 
                 if model.showPhotoBackground, !backgroundDisplayName.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
