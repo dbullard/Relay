@@ -393,10 +393,21 @@ extension View {
 final class GraphConnectTargetsMemo {
     private var roles: [UUID: GraphLinkNodeRole] = [:]
     private var names: [UUID: String] = [:]
+    private var offersAccessibilityActions: Bool?
 
     func reset() {
         if !roles.isEmpty { roles.removeAll(keepingCapacity: true) }
         if !names.isEmpty { names.removeAll(keepingCapacity: true) }
+        offersAccessibilityActions = nil
+    }
+
+    /// Whether nodes get "Connect to <node>" accessibility actions in this render, worked out
+    /// once per render (see `GraphConnectAccessibilityPolicy`).
+    func offersAccessibilityActions(compute: () -> Bool) -> Bool {
+        if let offers = offersAccessibilityActions { return offers }
+        let offers = compute()
+        offersAccessibilityActions = offers
+        return offers
     }
 
     func role(for id: UUID, compute: (UUID) -> GraphLinkNodeRole) -> GraphLinkNodeRole {
@@ -435,6 +446,34 @@ struct GraphNodeMenuTargetList: View {
                 Button(item.name) { onSelect(item.id) }
             }
         }
+    }
+}
+
+/// When nodes offer "Connect to <node>" accessibility actions, and which nodes "Connect to…" lists.
+///
+/// Each action is a button in the node's accessibility element, so the board holds about
+/// (nodes × compatible nodes) of them. SwiftUI builds them whenever an accessibility client is
+/// attached (VoiceOver, Voice Control, screen-sharing and remote-control tools), and on a big
+/// board that overflowed SwiftUI's attribute graph and crashed Relay: a 768-node board made
+/// about 370,000. Above `maxActions`, nodes offer none; every node's context menu still lists
+/// every compatible node under "Connect to…", built only when the menu opens.
+enum GraphConnectAccessibilityPolicy {
+    /// About 16 times what a typical show board needs (18 nodes × 7 link targets = 126).
+    static let maxActions = 2_000
+
+    /// `nodeCount`: nodes on the board (each carries the actions); `targetCount`: nodes that
+    /// can be linked to (each node's actions list at most this many).
+    static func offersActions(nodeCount: Int, targetCount: Int) -> Bool {
+        // Bounding each first keeps the product from overflowing.
+        guard nodeCount <= maxActions, targetCount <= maxActions else { return false }
+        return nodeCount * targetCount <= maxActions
+    }
+
+    /// The candidate ids, each once and in their first order. Console nodes are module-group
+    /// node instances too, so listing both used to show every console twice.
+    static func uniqueCandidateIds(_ ids: [UUID]) -> [UUID] {
+        var seen = Set<UUID>()
+        return ids.filter { seen.insert($0).inserted }
     }
 }
 

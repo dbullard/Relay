@@ -1594,7 +1594,9 @@ private func connectTargets(from sourceNodeId: UUID) -> [GraphNodeMenuTarget] {
     let hidden = hiddenGraphNodeIds
     let sourceRole = role(sourceNodeId)
     let allowedReceiverRoles = GraphLinkPolicy.allowedReceiverRoles(for: sourceRole, features: features)
-    let candidateIds = consoleNodeIds + (tab.graph?.moduleGroupNodeInstances ?? []).map(\.id)
+    let candidateIds = GraphConnectAccessibilityPolicy.uniqueCandidateIds(
+        consoleNodeIds + (tab.graph?.moduleGroupNodeInstances ?? []).map(\.id)
+    )
     return candidateIds
         .filter { candidateId in
             guard candidateId != sourceNodeId, !hidden.contains(candidateId) else { return false }
@@ -1768,10 +1770,20 @@ private func graphNodeLinkMenuItems(nodeId: UUID) -> some View {
     }
 }
 
-/// VoiceOver/keyboard path to connecting nodes: a "Connect to …" action per compatible node.
+/// VoiceOver/keyboard path to connecting nodes: a "Connect to …" action per compatible node,
+/// on boards small enough for that (`GraphConnectAccessibilityPolicy`). On bigger boards the
+/// node's context menu ("Connect to…") is the way.
 private func nodeConnectAccessibility(_ nodeId: UUID) -> GraphNodeConnectAccessibility {
     GraphNodeConnectAccessibility(
-        targets: { connectTargets(from: nodeId) },
+        targets: {
+            let offers = connectTargetsMemo.offersAccessibilityActions {
+                GraphConnectAccessibilityPolicy.offersActions(
+                    nodeCount: allVisibleGraphNodeIds.count,
+                    targetCount: tab.graph?.moduleGroupNodeInstances.count ?? 0
+                )
+            }
+            return offers ? connectTargets(from: nodeId) : []
+        },
         onConnect: { connectNodes(from: nodeId, to: $0) }
     )
 }
