@@ -240,7 +240,7 @@ struct DashboardTileContainer: View {
 
                 // Handles are already gated by isLiveMode and by `showsIndicator`.
                 // This layer is intentionally sized larger than the tile so the
-                // 28pt resize-handle hit halos remain reachable past the edges.
+                // 44pt resize-handle hit halos remain reachable past the edges.
                 resizeHandlesLayer(size: size, interactionSession: interactionSession)
             }
         }
@@ -836,6 +836,11 @@ struct DashboardTileContainer: View {
         }
 
         let interactiveTile = coreTile
+            // The tile body's hit shape. It must come before the overlays: applied
+            // after them it clipped hit-testing to the tile's rectangle, so the half
+            // of each resize handle's hit area that reaches past the edge never got
+            // a click or touch.
+            .contentShape(Rectangle())
             .overlay {
                 if isSelected || !activeSnapEdges.isEmpty {
                     selectionOutlineLayer(size: size)
@@ -845,6 +850,7 @@ struct DashboardTileContainer: View {
             .overlay {
                 if !remoteEditors.isEmpty && !isLiveMode {
                     remotePresenceOverlay(size: size)
+                        .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .top) {
@@ -856,7 +862,6 @@ struct DashboardTileContainer: View {
                 }
             }
             .animation(.easeOut(duration: 0.12), value: isTileResizeActive)
-            .contentShape(Rectangle())
             // This tile's OWN drag is rendered via `dragOffset`, SwiftUI's native
             // `@GestureState` -- private to this view instance, updated in lockstep
             // with the gesture recognizer, and never the cause of the invalidation
