@@ -2407,6 +2407,8 @@ struct LiveTranscriptionTileView: View {
         if isLANSnapshotRendering {
             lanSnapshotView(model: model)
         } else {
+            // Read once per redraw: each row used to look the rules up again.
+            let rowUnderlineRules = underlineRules
             let content = VStack(alignment: .leading, spacing: 10) {
                 header(model: model)
 
@@ -2425,7 +2427,7 @@ struct LiveTranscriptionTileView: View {
                                 TranscriptRow(
                                     entry: entry,
                                     color: colorForSource(entry.sourceId, model: model),
-                                    underlineRules: underlineRules,
+                                    underlineRules: rowUnderlineRules,
                                     usesRelativeTimestamp: model.usesRelativeTimestamps == true,
                                     relativeTimestampRefreshDate: relativeTimestampRefreshDate
                                 )
@@ -2637,6 +2639,7 @@ struct LiveTranscriptionTileView: View {
 
     private func lanSnapshotView(model: LiveTranscriptionModuleModel) -> some View {
         let payload = LiveTranscriptionOutputStore.shared.payload(for: tile.id)
+        let rowUnderlineRules = underlineRules
         let label = displayLabel(for: model)
         let titleFontSize = clampedTileFontSize(defaultSize: 24)
         let titleWeight = (tileTextFormatting?.fontWeight ?? .regular).swiftUIFontWeight
@@ -2674,7 +2677,7 @@ struct LiveTranscriptionTileView: View {
                         TranscriptRow(
                             entry: entry,
                             color: colorForSource(entry.sourceId, model: model),
-                            underlineRules: underlineRules,
+                            underlineRules: rowUnderlineRules,
                             usesRelativeTimestamp: model.usesRelativeTimestamps == true,
                             relativeTimestampRefreshDate: relativeTimestampRefreshDate,
                             timestampFont: .caption,
