@@ -139,8 +139,8 @@ enum AutomationRunnerDecision: Equatable {
     var holdReason: String? {
         switch self {
         case .runs: return nil
-        case .heldBy(let name): return "\(name) runs automations"
-        case .looking: return "Looking for other computers"
+        case .heldBy(let name): return "\(name) sends instead"
+        case .looking: return "Finding linked computers"
         }
     }
 }

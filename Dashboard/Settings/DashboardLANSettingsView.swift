@@ -218,14 +218,14 @@ struct DashboardLANSettingsView: View {
     private var automationsDetail: String {
         switch runner.decision {
         case .runs(let others) where !others.isEmpty:
-            return "This computer runs the open dashboard's automations. \(ListFormatter.localizedString(byJoining: others)) \(others.count == 1 ? "has" : "have") it open and \(others.count == 1 ? "holds" : "hold")."
+            return "This computer sends the open dashboard's automations. \(ListFormatter.localizedString(byJoining: others)) \(others.count == 1 ? "has" : "have") it open but \(others.count == 1 ? "doesn't" : "don't") send."
         case .runs:
-            return "When the same dashboard is open on several linked computers, one runs its automations and the others hold."
+            return "When the same dashboard is open on several linked computers, only one sends its automations."
         case .heldBy(let name):
-            let held = "\(name) runs the open dashboard's automations. This computer holds and passes it the triggers only it gets."
+            let held = "\(name) sends the open dashboard's automations. This computer doesn't send; it passes \(name) the triggers only it gets."
             return runner.handOffProblem.map { "\(held) \($0)" } ?? held
         case .looking:
-            return "Checking whether another computer already runs the open dashboard's automations."
+            return "Checking whether a linked computer already sends the open dashboard's automations."
         }
     }
 

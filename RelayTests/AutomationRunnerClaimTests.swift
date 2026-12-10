@@ -126,8 +126,8 @@ final class AutomationRunnerClaimTests: XCTestCase {
 
     func testEachDecisionSaysWhySendsAreHeld() {
         XCTAssertNil(AutomationRunnerDecision.runs(alsoOpenOn: ["FOH Mac"]).holdReason)
-        XCTAssertEqual(AutomationRunnerDecision.heldBy("FOH Mac").holdReason, "FOH Mac runs automations")
-        XCTAssertEqual(AutomationRunnerDecision.looking.holdReason, "Looking for other computers")
+        XCTAssertEqual(AutomationRunnerDecision.heldBy("FOH Mac").holdReason, "FOH Mac sends instead")
+        XCTAssertEqual(AutomationRunnerDecision.looking.holdReason, "Finding linked computers")
     }
 
     // MARK: - Applying the decision
@@ -157,7 +157,7 @@ final class AutomationRunnerClaimTests: XCTestCase {
 
         coordinator.update(deviceID: "me", dashboardID: dashboard, peers: [], discovering: true, browsedAt: nil, now: t0)
         XCTAssertEqual(coordinator.decision, .looking)
-        XCTAssertEqual(runtime.outsideSendHold(userInfo: [:]), .held("Looking for other computers"))
+        XCTAssertEqual(runtime.outsideSendHold(userInfo: [:]), .held("Finding linked computers"))
         XCTAssertEqual(announced, [nil])
         XCTAssertEqual(wakeups.pending.last?.delay ?? 0, AutomationRunnerCoordinator.maxLookSeconds, accuracy: 0.01,
                        "with no answer from the network it gives up waiting after a while")

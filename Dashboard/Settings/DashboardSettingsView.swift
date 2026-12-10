@@ -1067,7 +1067,7 @@ struct GeneralDashboardSettingsPane: View {
                             GridRow {
                                 Text("Canvas")
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 90, alignment: .leading)
+                                    .frame(width: 104, alignment: .leading)
 
                                 Picker("Canvas", selection: liveModeCanvasBehavior) {
                                     ForEach(LiveModeCanvasBehavior.allCases, id: \.self) { behavior in
@@ -1083,7 +1083,7 @@ struct GeneralDashboardSettingsPane: View {
                             GridRow {
                                 Text("Window")
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 90, alignment: .leading)
+                                    .frame(width: 104, alignment: .leading)
 
                                 Picker("Window", selection: liveModeWindowBehavior) {
                                     ForEach(LiveModeWindowBehavior.allCases, id: \.self) { behavior in
@@ -1097,12 +1097,12 @@ struct GeneralDashboardSettingsPane: View {
 #endif
 
                             GridRow(alignment: .firstTextBaseline) {
-                                Text("Actions")
+                                Text("When Not Live")
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 90, alignment: .leading)
+                                    .frame(width: 104, alignment: .leading)
 
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Picker("Actions", selection: outsideActionPolicy) {
+                                    Picker("When Not Live", selection: outsideActionPolicy) {
                                         ForEach(OutsideActionPolicy.allCases, id: \.self) { policy in
                                             Text(policy.label).tag(policy)
                                         }

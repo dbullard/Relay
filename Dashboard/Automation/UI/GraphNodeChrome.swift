@@ -235,7 +235,7 @@ struct GraphActionRunStatusRow: View {
                 Image(systemName: "pause.circle.fill")
                     .foregroundStyle(Color.orange)
                     .accessibilityHidden(true)
-                Text("Held")
+                Text("Not Sent")
                     .font(.caption.weight(.semibold))
                 Text(reason)
                     .font(.caption)
