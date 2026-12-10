@@ -62,8 +62,9 @@ struct ProPresenterModuleConfig: Codable, Equatable, Hashable, Identifiable {
     var audienceMessageFlashIndefinite: Bool = false
     /// Show request/response/debug text inside the tile.
     var showDebugInfo: Bool = false
-    /// Show the connection's IP (or host name) and port under the profile name. Off by
-    /// default; tiles saved before this option existed decode with it off too.
+    /// Show the connection's IP (or host name) and port under the profile name. Off for
+    /// new tiles. Tiles saved before this option existed decode with it ON: they used to
+    /// show the address, so they keep showing it until someone turns it off.
     var showHostAndPort: Bool = false
 
     enum CodingKeys: String, CodingKey {
@@ -147,7 +148,8 @@ struct ProPresenterModuleConfig: Codable, Equatable, Hashable, Identifiable {
         audienceMessageFlashRepeatCount = try container.decodeIfPresent(Int.self, forKey: .audienceMessageFlashRepeatCount) ?? 5
         audienceMessageFlashIndefinite = try container.decodeIfPresent(Bool.self, forKey: .audienceMessageFlashIndefinite) ?? false
         showDebugInfo = try container.decodeIfPresent(Bool.self, forKey: .showDebugInfo) ?? false
-        showHostAndPort = try container.decodeIfPresent(Bool.self, forKey: .showHostAndPort) ?? false
+        // Missing key = a tile saved before the option existed (see showHostAndPort).
+        showHostAndPort = try container.decodeIfPresent(Bool.self, forKey: .showHostAndPort) ?? true
     }
 
     func encode(to encoder: Encoder) throws {
@@ -3315,6 +3317,9 @@ struct ProPresenterModuleView: View {
 				if isConnecting { return ("circle.dotted", .yellow, "Connecting") }
 				return ("exclamationmark.triangle.fill", .red, "Offline")
 			}
+			// Paused with a frozen slide on screen: the icon says "paused", not the probe's
+			// reachability, so an old slide never sits next to a red ✕ (or a green ✓).
+			if state.lastUpdated != nil { return ("pause.circle", resolvedSecondaryColor, "Paused") }
 			return (probeIcon, probeColor, probeStatusText)
 		}()
 		let arrangementSuffix: String = {

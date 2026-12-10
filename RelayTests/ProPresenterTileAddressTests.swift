@@ -7,22 +7,31 @@ final class ProPresenterTileAddressTests: XCTestCase {
         XCTAssertFalse(ProPresenterModuleConfig().showHostAndPort)
     }
 
-    func testSavedTilesWithoutTheKeyDecodeWithTheAddressHidden() throws {
-        // A tile saved before this option existed: no showHostAndPort key.
+    func testSavedTilesWithoutTheKeyKeepShowingTheAddress() throws {
+        // A tile saved before this option existed: no showHostAndPort key. Those tiles
+        // showed the address, so they decode with it on.
         let json = #"{"id":"11111111-2222-3333-4444-555555555555","dataMode":"slideCurrentNext","showPresentationName":true}"#
         let config = try JSONDecoder().decode(ProPresenterModuleConfig.self, from: Data(json.utf8))
-        XCTAssertFalse(config.showHostAndPort)
+        XCTAssertTrue(config.showHostAndPort)
         XCTAssertEqual(config.dataMode, .slideCurrentNext)
         XCTAssertTrue(config.showPresentationName)
     }
 
     func testOptionRoundTrips() throws {
-        var config = ProPresenterModuleConfig()
-        config.showHostAndPort = true
-        let data = try JSONEncoder().encode(config)
-        let decoded = try JSONDecoder().decode(ProPresenterModuleConfig.self, from: data)
-        XCTAssertTrue(decoded.showHostAndPort)
-        XCTAssertEqual(decoded, config)
+        for value in [true, false] {
+            var config = ProPresenterModuleConfig()
+            config.showHostAndPort = value
+            let data = try JSONEncoder().encode(config)
+            let decoded = try JSONDecoder().decode(ProPresenterModuleConfig.self, from: data)
+            XCTAssertEqual(decoded.showHostAndPort, value)
+            XCTAssertEqual(decoded, config)
+        }
+    }
+
+    func testANewTileSavedAndReopenedStaysHidden() throws {
+        // The "missing key means on" rule must not catch new tiles: they save the key.
+        let data = try JSONEncoder().encode(ProPresenterModuleConfig())
+        XCTAssertFalse(try JSONDecoder().decode(ProPresenterModuleConfig.self, from: data).showHostAndPort)
     }
 
     func testAddressText() {
