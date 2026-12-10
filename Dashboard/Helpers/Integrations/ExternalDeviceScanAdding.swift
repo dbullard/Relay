@@ -62,8 +62,17 @@ enum ExternalDeviceScanAdding {
             host: result.storedHost,
             shureCID: result.shureCID,
             shureDeviceName: service.shureDeviceNames[result.storedHost],
+            klangUnitName: klangUnitName(for: result),
             in: store.devices
         )
+    }
+
+    /// The unit name a KLANG processor reported, for spotting one that changed IP. Nil for
+    /// other kinds and for a processor that didn't give a name (the row then shows a
+    /// stand-in, which mustn't match a saved device called that).
+    static func klangUnitName(for result: ExternalDeviceDiscoveryResult) -> String? {
+        guard result.kind == .klangProcessor, result.name != KLANGDiscoveredProcessor.fallbackName else { return nil }
+        return result.name
     }
 
     /// The name the device reported (MIC3.101) when the scan read one; otherwise the
@@ -118,6 +127,8 @@ enum ExternalDeviceScanAdding {
     }
 
     static func shureModelIdentifier(for result: ExternalDeviceDiscoveryResult, service: ExternalDeviceDiscoveryService) -> String? {
+        // A KLANG row's model is display text ("KLANG:vokal+ · KOS 6.1.3"), not a model code.
+        if result.kind == .klangProcessor { return nil }
         guard result.kind == .shureWireless else { return result.model }
 
         let slpMatch = service.results.first {

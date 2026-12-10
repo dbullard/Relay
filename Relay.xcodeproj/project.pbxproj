@@ -242,6 +242,7 @@
 				Helpers/Integrations/ExternalDeviceScanAdding.swift,
 				Helpers/Integrations/ExternalDevices.swift,
 				Helpers/Integrations/KLANG/KLANGControl.swift,
+				Helpers/Integrations/KLANG/KLANGDiscoveryService.swift,
 				Modules/KLANGCue/KLANGCueModule.swift,
 				Helpers/Integrations/KLANG/KLANGProcessorClient.swift,
 				Helpers/Integrations/KLANG/KLANGProcessorHub.swift,

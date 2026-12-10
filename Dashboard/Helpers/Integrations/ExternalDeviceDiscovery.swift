@@ -37,7 +37,8 @@ nonisolated enum ExternalDeviceScanMatch: Equatable {
     case new
     case alreadyAdded(UUID)
     /// The same device at a new address. Matched by its SLP device ID, or for Shure by its
-    /// device name (MIC3.105) when exactly one saved device has that name.
+    /// device name (MIC3.105), or for a KLANG processor by its unit name ("FBR unit(2)"),
+    /// when exactly one saved device has that name.
     case moved(UUID, previousHost: String)
 
     var isAlreadyAdded: Bool {
@@ -52,6 +53,7 @@ nonisolated enum ExternalDeviceScanMatcher {
         host: String,
         shureCID: UUID?,
         shureDeviceName: String?,
+        klangUnitName: String? = nil,
         in devices: [ExternalDeviceConfig]
     ) -> ExternalDeviceScanMatch {
         let sameKind = devices.filter { $0.kind == kind }
@@ -67,6 +69,13 @@ nonisolated enum ExternalDeviceScanMatcher {
         }
         if kind == .shureWireless, let name = normalizedName(shureDeviceName) {
             let named = sameKind.filter { normalizedName($0.shureDeviceIDName) == name }
+            if named.count == 1 {
+                return .moved(named[0].id, previousHost: named[0].host)
+            }
+        }
+        // A KLANG processor added from a scan is saved under its unit name.
+        if kind == .klangProcessor, let name = normalizedName(klangUnitName) {
+            let named = sameKind.filter { normalizedName($0.name) == name }
             if named.count == 1 {
                 return .moved(named[0].id, previousHost: named[0].host)
             }
@@ -345,6 +354,8 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
     private var yamahaSweepCancellable: AnyCancellable?
     private let wingService = WingDiscoveryService()
     private var wingCancellable: AnyCancellable?
+    private let klangService = KLANGDiscoveryService()
+    private var klangCancellable: AnyCancellable?
     private var resolvedServiceKeys: [String: Date] = [:]
     private let resolveCooldownSeconds: TimeInterval = 30
     private var scanIdleTimeoutWorkItem: DispatchWorkItem?
@@ -449,6 +460,13 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                     self?.handleWingDevices(devices)
                 }
         }
+        if klangCancellable == nil {
+            klangCancellable = klangService.$devices
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] devices in
+                    self?.handleKLANGDevices(devices)
+                }
+        }
         #if DEBUG
         shureSLPService.debugLoggingEnabled = debugLoggingEnabled
         x32M32Service.debugLoggingEnabled = debugLoggingEnabled
@@ -456,6 +474,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         quService.debugLoggingEnabled = debugLoggingEnabled
         yamahaService.debugLoggingEnabled = debugLoggingEnabled
         wingService.debugLoggingEnabled = debugLoggingEnabled
+        klangService.debugLoggingEnabled = debugLoggingEnabled
         #endif
         quService.preferredTargetIP = nil
         shureSLPService.autoStopOnIdle = false
@@ -471,6 +490,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
             yamahaService.startScan()
         }
         wingService.startScan()
+        klangService.startScan()
 
         recordShureDiscoveryTrace("scan_start source=slp")
         if !shureSLPService.start() {
@@ -551,6 +571,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         quService.stopScan()
         yamahaService.stopScan()
         wingService.stopScan()
+        klangService.stopScan()
         isScanning = false
         statusText = results.isEmpty ? "No devices discovered" : "Scan complete"
         logScanSummary()
@@ -805,6 +826,56 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
         for device in devices {
             addWingResult(name: device.name, model: device.model, ipAddress: device.ipAddress)
         }
+    }
+
+    /// KLANG processors, one row each. The list arrives whole each time and a processor can
+    /// move to a better address mid-scan (169.254 → its LAN address), so rows that are no
+    /// longer in it are dropped.
+    private func handleKLANGDevices(_ devices: [KLANGDiscoveredProcessor]) {
+        guard isScanning else { return }
+        let rows = devices.map(Self.klangResult(for:))
+        let hosts = Set(rows.map(\.storedHost))
+        results.removeAll { $0.kind == .klangProcessor && !hosts.contains($0.storedHost) }
+        var listedNew = false
+        for row in rows {
+            let key = "\(ExternalDeviceKind.klangProcessor.rawValue)|\(row.storedHost)"
+            if seenKeys.insert(key).inserted { listedNew = true }
+            if let idx = results.firstIndex(where: { $0.kind == .klangProcessor && $0.storedHost == row.storedHost }) {
+                let existing = results[idx]
+                if existing.name != row.name || existing.model != row.model {
+                    results[idx] = row
+                }
+            } else {
+                print("[ExternalDeviceScan] add name=\(row.name) kind=klangProcessor host=\(row.host) port=\(row.port) source=klang")
+                results.append(row)
+            }
+        }
+        results.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if listedNew {
+            scheduleIdleTimeout()
+        }
+    }
+
+    static func klangResult(for processor: KLANGDiscoveredProcessor) -> ExternalDeviceDiscoveryResult {
+        ExternalDeviceDiscoveryResult(
+            kind: .klangProcessor,
+            name: processor.displayName,
+            model: processor.modelDescription,
+            consoleModelIdentifier: nil,
+            consoleSubmodelIdentifier: nil,
+            host: processor.ipAddress,
+            displayHost: processor.ipAddress,
+            storedHost: processor.ipAddress,
+            port: KLANGProtocol.processorPort,
+            serviceType: "osc-udp-9110",
+            isProvisional: false,
+            shureCID: nil,
+            shureUacn: nil,
+            shureFctn: nil,
+            shureSdtHost: nil,
+            shureSdtPort: nil,
+            shureDdlURL: nil
+        )
     }
 
     private func handleQuDevices(_ devices: [QuDiscoveredConsole]) {
