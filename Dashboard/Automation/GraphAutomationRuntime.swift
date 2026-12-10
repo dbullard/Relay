@@ -20,6 +20,11 @@ final class GraphAutomationRuntime: ObservableObject {
     static func makeForTesting() -> GraphAutomationRuntime {
         GraphAutomationRuntime()
     }
+
+    /// Waits until the runtime has handled what's been posted so far (it listens on its own queue).
+    func drainQueueForTesting() {
+        queue.sync {}
+    }
     #endif
 
     private var cancellables: Set<AnyCancellable> = []
@@ -421,11 +426,26 @@ final class GraphAutomationRuntime: ObservableObject {
     private var lastWordTriggerMatchCountByRuleId: [UUID: Int] = [:]
     /// When a word passed from a holding computer last fired each rule here.
     private var lastForwardedWordTriggerByRuleId: [UUID: TimeInterval] = [:]
+    /// When each rule last fired from a word this computer heard itself.
+    private var lastLocalWordTriggerByRuleId: [UUID: TimeInterval] = [:]
     /// Two computers transcribing the same voice finish the line at different moments, so a
     /// word heard here and the same word passed from another computer count as one this long.
     static let forwardedWordDedupeSeconds: TimeInterval = 3
-    /// The time word-trigger cooldowns are measured against. Replaceable so tests control time.
-    var wordTriggerClock: () -> Date = { Date() }
+    /// The time trigger cooldowns and duplicate checks are measured against. Replaceable so
+    /// tests control time.
+    var triggerClock: () -> Date = { Date() }
+
+    /// Called with each fire of a trigger only this computer receives (OSC, MIDI, a dB level, a
+    /// keystroke) while another computer runs the automations, so `AutomationRunnerCoordinator`
+    /// can pass it to that computer. Called on the runtime's queue.
+    var onHeldTriggerFire: ((ForwardedTriggerFire) -> Void)?
+    /// When a trigger passed from a holding computer last fired each node here.
+    private var lastForwardedFireByNodeId: [UUID: TimeInterval] = [:]
+    /// When each node last fired from something this computer received itself (not passed on).
+    private var lastLocalFireByNodeId: [UUID: TimeInterval] = [:]
+    /// The same OSC message or MIDI note reaching two computers arrives within this of itself, so
+    /// a fire received here and the same fire passed from another computer count as one.
+    static let forwardedFireDedupeSeconds: TimeInterval = 1
 
     /// Called with each trigger word heard while another computer runs the automations, so
     /// `AutomationRunnerCoordinator` can pass it to that computer.
@@ -1180,11 +1200,19 @@ final class GraphAutomationRuntime: ObservableObject {
             graph?.wordTriggerConfigByNodeId[trigger.nodeId.uuidString]?.rules.first { $0.id == trigger.ruleId }
         }).first else { return false }
 
-        let now = wordTriggerClock().timeIntervalSince1970
+        let now = triggerClock().timeIntervalSince1970
         let window = max(rule.cooldownSeconds + 0.5, Self.forwardedWordDedupeSeconds)
-        if let last = lastWordTriggerFireByRuleId[rule.id], (now - last) < window { return true }
-        lastWordTriggerFireByRuleId[rule.id] = now
-        lastForwardedWordTriggerByRuleId[rule.id] = now
+        // The runtime's queue owns these records (`handleLiveTranscriptionPublish` writes them).
+        let heardHereAlready: Bool = queue.sync {
+            // The same word, heard here too.
+            if let last = lastLocalWordTriggerByRuleId[rule.id], (now - last) < window { return true }
+            // The rule's own cooldown, as for words heard here.
+            if let last = lastWordTriggerFireByRuleId[rule.id], (now - last) < rule.cooldownSeconds + 0.5 { return true }
+            lastWordTriggerFireByRuleId[rule.id] = now
+            lastForwardedWordTriggerByRuleId[rule.id] = now
+            return false
+        }
+        if heardHereAlready { return true }
 
         let info: [AnyHashable: Any] = [
             TriggerNodeUserInfoKeys.triggerNodeId: trigger.nodeId,
@@ -1204,6 +1232,81 @@ final class GraphAutomationRuntime: ObservableObject {
         tabSnapshotLock.lock()
         defer { tabSnapshotLock.unlock() }
         return cachedUniversalGraph
+    }
+
+    /// What kind of trigger `nodeId` is when only the computer it happens on receives it ("osc",
+    /// "midi", "dbLevel", "keystroke"); nil for triggers every computer gets itself.
+    func localInputKind(of nodeId: UUID, source: String? = nil) -> String? {
+        switch source {
+        case "runtime.osc": return "osc"
+        case "runtime.midi": return "midi"
+        case "runtime.dbReader": return "dbLevel"
+        case "runtime.keystroke": return "keystroke"
+        default: break
+        }
+        let graphs = ([cachedUniversalGraphSnapshot()] + tabsToProcess().map { effectiveGraph(for: $0) }).compactMap { $0 }
+        for graph in graphs {
+            func has<C>(_ configs: [String: C]) -> Bool {
+                configs[nodeId.uuidString] != nil
+                    || configs.contains { resolveTriggerNodeId(key: $0.key, cfgAny: $0.value, graph: graph) == nodeId }
+            }
+            if has(graph.oscReceiveConfigByNodeId) { return "osc" }
+            if has(graph.midiReceiveConfigByNodeId) { return "midi" }
+            if has(graph.dbThresholdConfigByNodeId) { return "dbLevel" }
+            if has(graph.keystrokeTriggerConfigByNodeId) { return "keystroke" }
+        }
+        return nil
+    }
+
+    /// A trigger another computer received while this one runs the automations: fire it here,
+    /// unless this computer received the same one itself a moment ago. Returns false when the
+    /// node isn't such a trigger on this dashboard.
+    func receiveForwardedTriggerFire(_ fire: ForwardedTriggerFire) -> Bool {
+        guard isEnabled, localInputKind(of: fire.nodeId) != nil else { return false }
+        let now = triggerClock().timeIntervalSince1970
+        // The runtime's queue owns these records (`handleTriggerFired` writes them).
+        let gotItHereAlready: Bool = queue.sync {
+            if let last = lastLocalFireByNodeId[fire.nodeId], (now - last) < Self.forwardedFireDedupeSeconds { return true }
+            lastForwardedFireByNodeId[fire.nodeId] = now
+            return false
+        }
+        if gotItHereAlready { return true }
+
+        var info: [AnyHashable: Any] = [
+            TriggerNodeUserInfoKeys.triggerNodeId: fire.nodeId,
+            "source": "forwarded.\(fire.kind)",
+            "timestamp": fire.timestamp,
+            "forwardedFrom": fire.fromDeviceName
+        ]
+        if let eventKind = fire.eventKind { info["eventKind"] = eventKind }
+        if let text = fire.text { info[TriggerNodeUserInfoKeys.payloadText] = text }
+        if let number = fire.number { info[TriggerNodeUserInfoKeys.payloadNumber] = number }
+        if let boolean = fire.boolean { info[TriggerNodeUserInfoKeys.payloadBoolean] = boolean }
+        if let address = fire.address { info[TriggerNodeUserInfoKeys.address] = address }
+        if let localPort = fire.localPort { info[TriggerNodeUserInfoKeys.localPort] = localPort }
+        NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
+        return true
+    }
+
+    /// Passes a fire held here to the computer that runs the automations, when only this
+    /// computer received it.
+    private func passOnIfHeld(_ id: UUID, userInfo ui: [AnyHashable: Any]) {
+        guard ui["forwardedFrom"] == nil, let onHeldTriggerFire,
+              case .held? = outsideSendHold(userInfo: ui), currentRunnerHold != nil,
+              let kind = localInputKind(of: id, source: ui["source"] as? String) else { return }
+        onHeldTriggerFire(ForwardedTriggerFire(
+            dashboardID: "",
+            nodeId: id,
+            kind: kind,
+            eventKind: ui["eventKind"] as? String,
+            text: ui[TriggerNodeUserInfoKeys.payloadText] as? String,
+            number: ui[TriggerNodeUserInfoKeys.payloadNumber] as? Double,
+            boolean: ui[TriggerNodeUserInfoKeys.payloadBoolean] as? Bool,
+            address: ui[TriggerNodeUserInfoKeys.address] as? String,
+            localPort: ui[TriggerNodeUserInfoKeys.localPort] as? Int,
+            timestamp: (ui["timestamp"] as? Date) ?? triggerClock(),
+            fromDeviceName: ""
+        ))
     }
 
     /// Internal (not private) so tests can drive it.
@@ -1491,7 +1594,7 @@ final class GraphAutomationRuntime: ObservableObject {
     }
 
     private func shouldFireWordRule(_ rule: DashboardGraph.WordTriggerRule, entry: TranscriptEntry) -> Bool {
-        let now = wordTriggerClock().timeIntervalSince1970
+        let now = triggerClock().timeIntervalSince1970
 
         if rule.finalOnly && !entry.isFinal { return false }
         if let minConfidence = rule.minimumConfidence, let confidence = entry.confidence, confidence < minConfidence { return false }
@@ -1538,6 +1641,7 @@ final class GraphAutomationRuntime: ObservableObject {
 
         lastWordTriggerMatchByRuleId[rule.id] = now
         lastWordTriggerFireByRuleId[rule.id] = now
+        lastLocalWordTriggerByRuleId[rule.id] = now
         lastWordTriggerEntryIdByRuleId[rule.id] = entry.id
         lastWordTriggerMatchCountByRuleId[rule.id] = matchCount
         return true
@@ -1761,8 +1865,10 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
-    private func handleTriggerFired(_ note: Notification) {
-        guard isEnabled else { return }
+    /// Runs the flow a trigger fire starts; returns whether it did. Internal so tests can drive it.
+    @discardableResult
+    func handleTriggerFired(_ note: Notification) -> Bool {
+        guard isEnabled else { return false }
         let ui = note.userInfo ?? [:]
 
         let triggerId: UUID? =
@@ -1777,9 +1883,9 @@ final class GraphAutomationRuntime: ObservableObject {
                 return nil
             })()
 
-        guard let id = triggerId else { return }
+        guard let id = triggerId else { return false }
 
-        let now = Date().timeIntervalSince1970
+        let now = triggerClock().timeIntervalSince1970
 
         // Route via rule-scoped port when available; fall back to legacy node port.
         if let ruleId = ui["matchedRuleId"] as? UUID {
@@ -1790,7 +1896,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 #if DEBUG
                 print("[AutomationRuntime] Word trigger rule duplicate ignored nodeId=\(id) ruleId=\(ruleId)")
                 #endif
-                return
+                return false
             }
             lastTriggerFireByRuleKey[ruleKey] = now
 
@@ -1810,11 +1916,11 @@ final class GraphAutomationRuntime: ObservableObject {
             } else {
                 // Legacy back-compat: fall through to node-level dedup and dispatch.
                 let last = lastTriggerFireById[id] ?? 0
-                if (now - last) < triggerFireMinInterval { return }
+                if (now - last) < triggerFireMinInterval { return false }
                 lastTriggerFireById[id] = now
                 runDownstreamActions(from: id, userInfo: ui)
             }
-            return
+            return true
         }
 
         // Global de-dupe for non-rule triggers: if both Trigger view and runtime post fired, execute once.
@@ -1823,7 +1929,14 @@ final class GraphAutomationRuntime: ObservableObject {
             #if DEBUG
             print("[AutomationRuntime] Trigger fired duplicate ignored id=\(id)")
             #endif
-            return
+            return false
+        }
+        // Already sent for a holding computer that got the same trigger first.
+        if ui["forwardedFrom"] == nil {
+            if let passed = lastForwardedFireByNodeId[id], (now - passed) < Self.forwardedFireDedupeSeconds {
+                return false
+            }
+            lastLocalFireByNodeId[id] = now
         }
         lastTriggerFireById[id] = now
 
@@ -1835,10 +1948,13 @@ final class GraphAutomationRuntime: ObservableObject {
         if let buttonConfigId = ui["buttonConfigId"] as? UUID {
             let portId = GraphAutomationTraversal.buttonOutputPortId(nodeId: id, buttonConfigId: buttonConfigId)
             runDownstreamActions(from: id, sourcePortId: portId, userInfo: ui)
-            return
+            return true
         }
 
+        // Held here because another computer runs the automations: that computer sends it.
+        passOnIfHeld(id, userInfo: ui)
         runDownstreamActions(from: id, userInfo: ui)
+        return true
     }
 
     private func handleTriggerFiredLegacy(_ note: Notification) {

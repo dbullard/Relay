@@ -1267,6 +1267,7 @@ var body: some View {
                 lanShareUpdateTask = nil
                 lanRenderUpdateTask?.cancel()
                 lanRenderUpdateTask = nil
+                AutomationRunnerCoordinator.shared.disconnect(from: lanService)
                 lanService.stop()
                 lanMirrorRefreshTask?.cancel()
                 lanMirrorRefreshTask = nil
@@ -1902,22 +1903,9 @@ var body: some View {
         browsedAt: Date?? = nil
     ) {
         let coordinator = AutomationRunnerCoordinator.shared
-        if coordinator.announce == nil {
-            let service = lanService
-            coordinator.announce = { [weak service] dashboardID, claim in
-                service?.setAutomationAnnouncement(dashboardID: dashboardID, claim: claim)
-            }
-        }
-        if lanService.onForwardedWordTrigger == nil {
-            // Trigger words heard on one computer are sent by the one that runs the automations.
-            let service = lanService
-            coordinator.sendToRunner = { [weak service] runnerID, trigger in
-                service?.sendForwardedWordTrigger(trigger, toDeviceID: runnerID)
-            }
-            lanService.onForwardedWordTrigger = { [weak coordinator] trigger in
-                coordinator?.receiveForwarded(trigger) ?? false
-            }
-        }
+        // Says this computer's claim and carries trigger hand-offs through this window's service,
+        // unless another open window already does (it lets go when it closes).
+        coordinator.connect(to: lanService)
         let openGraph = graph ?? universalGraph
         let dashboardID = openGraph.flatMap { $0.links.isEmpty ? nil : $0.id.uuidString }
         coordinator.update(

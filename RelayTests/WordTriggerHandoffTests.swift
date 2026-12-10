@@ -199,7 +199,7 @@ final class WordTriggerHandoffTests: XCTestCase {
 
         // The other computer finishes the line a moment later than this one.
         var clock = t0
-        runtime.wordTriggerClock = { clock }
+        runtime.triggerClock = { clock }
         let ids = fired {
             hear("Thanks David", on: board, runtime: runtime)
             clock = t0.addingTimeInterval(1.5)
@@ -216,7 +216,7 @@ final class WordTriggerHandoffTests: XCTestCase {
         coordinator.update(deviceID: "foh-id", dashboardID: dashboard, peers: [], now: t0)
 
         var clock = t0
-        runtime.wordTriggerClock = { clock }
+        runtime.triggerClock = { clock }
         let ids = fired {
             _ = coordinator.receiveForwarded(passed(board))
             clock = t0.addingTimeInterval(1.5)
@@ -339,12 +339,33 @@ extension WordTriggerHandoffTests {
         let coordinator = coordinator(runtime)
         coordinator.update(deviceID: "foh-id", dashboardID: dashboard, peers: [], now: t0)
         var clock = t0
-        runtime.wordTriggerClock = { clock }
+        runtime.triggerClock = { clock }
 
         let ids = fired {
             _ = coordinator.receiveForwarded(passed(board))
             clock = t0.addingTimeInterval(GraphAutomationRuntime.forwardedWordDedupeSeconds + 1)
             hear("Thanks again David", on: board, runtime: runtime)
+        }
+
+        XCTAssertEqual(ids, [board.wordNode, board.wordNode])
+    }
+}
+
+extension WordTriggerHandoffTests {
+    func testTwoPassedWordsAfterTheRulesCooldownBothFire() {
+        // Said twice a second apart, heard only by the held computer: the rule's cooldown (none
+        // here) decides, as for words heard on the running computer.
+        let board = board()
+        let runtime = runtime(for: board)
+        let coordinator = coordinator(runtime)
+        coordinator.update(deviceID: "foh-id", dashboardID: dashboard, peers: [], now: t0)
+        var clock = t0
+        runtime.triggerClock = { clock }
+
+        let ids = fired {
+            _ = coordinator.receiveForwarded(passed(board))
+            clock = t0.addingTimeInterval(1)
+            _ = coordinator.receiveForwarded(passed(board))
         }
 
         XCTAssertEqual(ids, [board.wordNode, board.wordNode])

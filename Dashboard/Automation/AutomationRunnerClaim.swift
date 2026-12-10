@@ -157,6 +157,27 @@ struct ForwardedWordTrigger: Codable, Equatable {
     var fromDeviceName: String
 }
 
+/// A trigger only one computer receives (OSC, MIDI, a dB level, a keystroke), fired on a
+/// computer that holds and passed to the computer that runs the dashboard's automations so it
+/// does the send (`POST /automation/triggerFire/v1`).
+struct ForwardedTriggerFire: Codable, Equatable {
+    /// The dashboard's automation graph id, so a computer with another dashboard open refuses it.
+    var dashboardID: String
+    let nodeId: UUID
+    /// "osc", "midi", "dbLevel" or "keystroke" (`GraphAutomationRuntime.localInputKind`).
+    let kind: String
+    /// What the fire carries into the flow (`GraphTriggerPayload`).
+    let eventKind: String?
+    let text: String?
+    let number: Double?
+    let boolean: Bool?
+    let address: String?
+    let localPort: Int?
+    let timestamp: Date
+    /// Set by the computer that receives it, from its list of linked computers.
+    var fromDeviceName: String
+}
+
 // MARK: - Keeping this computer in step
 
 /// Feeds what the network says into `AutomationRunnerState`, tells the runtime to hold sends
@@ -177,6 +198,8 @@ final class AutomationRunnerCoordinator: ObservableObject {
     var announce: ((_ dashboardID: String?, _ claim: AutomationRunnerClaim?) -> Void)?
     /// Sends a trigger word heard here to the computer that runs the dashboard.
     var sendToRunner: ((_ runnerDeviceID: String, _ trigger: ForwardedWordTrigger) -> Void)?
+    /// Sends a trigger only this computer received to the computer that runs the dashboard.
+    var sendFireToRunner: ((_ runnerDeviceID: String, _ fire: ForwardedTriggerFire) -> Void)?
     var runtime: GraphAutomationRuntime = .shared {
         didSet { connect(runtime) }
     }
@@ -199,15 +222,68 @@ final class AutomationRunnerCoordinator: ObservableObject {
     private var firstBrowseAt: Date?
     /// When the last scheduled wake-up is due, so a changed wait schedules a new one.
     private var wakeupAt: Date?
+    /// The open dashboard window's network service, which says this computer's claim and carries
+    /// the hand-offs. Weak: a closed window's service goes away with it.
+    private weak var lanService: LANSharedTabsService?
 
     init() {
         connect(runtime)
     }
 
     private func connect(_ runtime: GraphAutomationRuntime) {
+        // The runtime calls these on its own queue.
         runtime.onHeldWordTrigger = { [weak self] trigger in
-            self?.passToRunner(trigger)
+            Self.onMain { self?.passToRunner(trigger) }
         }
+        runtime.onHeldTriggerFire = { [weak self] fire in
+            Self.onMain { self?.passFireToRunner(fire) }
+        }
+    }
+
+    private nonisolated static func onMain(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { work() }
+        } else {
+            DispatchQueue.main.async { work() }
+        }
+    }
+
+    /// Talks to the network through `service`, a dashboard window's. A window opened while
+    /// another is connected waits until that one closes (`disconnect(from:)`), then takes over
+    /// on its next call and says at once what the closed one was saying.
+    func connect(to service: LANSharedTabsService) {
+        guard lanService == nil else { return }
+        lanService = service
+        announce = { [weak service] dashboardID, claim in
+            service?.setAutomationAnnouncement(dashboardID: dashboardID, claim: claim)
+        }
+        sendToRunner = { [weak service] runnerID, trigger in
+            service?.sendForwardedWordTrigger(trigger, toDeviceID: runnerID)
+        }
+        sendFireToRunner = { [weak service] runnerID, fire in
+            service?.sendForwardedTriggerFire(fire, toDeviceID: runnerID)
+        }
+        service.onForwardedWordTrigger = { [weak self] trigger in
+            self?.receiveForwarded(trigger) ?? false
+        }
+        service.onForwardedTriggerFire = { [weak self] fire in
+            self?.receiveForwardedFire(fire) ?? false
+        }
+        if let state {
+            announced = (state.dashboardID, state.claim)
+            service.setAutomationAnnouncement(dashboardID: state.dashboardID, claim: state.claim)
+        }
+    }
+
+    /// The window that owns `service` closed; a later `connect(to:)` takes over.
+    func disconnect(from service: LANSharedTabsService) {
+        guard lanService === service else { return }
+        service.onForwardedWordTrigger = nil
+        service.onForwardedTriggerFire = nil
+        lanService = nil
+        announce = nil
+        sendToRunner = nil
+        sendFireToRunner = nil
     }
 
     /// A word heard here while another computer runs the dashboard: that computer sends it.
@@ -218,6 +294,26 @@ final class AutomationRunnerCoordinator: ObservableObject {
         var trigger = trigger
         trigger.dashboardID = dashboardID
         sendToRunner?(runner, trigger)
+    }
+
+    /// A trigger only this computer received, while another computer runs the dashboard: that
+    /// computer sends it.
+    private func passFireToRunner(_ fire: ForwardedTriggerFire) {
+        guard case .heldBy = decision,
+              let runner = state?.runnerDeviceID,
+              let dashboardID = state?.dashboardID else { return }
+        var fire = fire
+        fire.dashboardID = dashboardID
+        sendFireToRunner?(runner, fire)
+    }
+
+    /// A trigger another computer received, to send from here. Refused (false) unless this
+    /// computer runs that dashboard's automations.
+    func receiveForwardedFire(_ fire: ForwardedTriggerFire) -> Bool {
+        guard case .runs = decision,
+              let dashboardID = state?.dashboardID,
+              fire.dashboardID == dashboardID else { return false }
+        return runtime.receiveForwardedTriggerFire(fire)
     }
 
     /// A word another computer heard, to send from here. Refused (false) unless this computer
