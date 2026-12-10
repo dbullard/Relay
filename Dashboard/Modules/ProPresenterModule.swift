@@ -2752,24 +2752,6 @@ final class ProPresenterService: ObservableObject {
 
 // MARK: - Tile UI
 
-private struct ProPresenterModePill: View {
-    let text: String
-    let textColor: Color
-    let fontSize: CGFloat
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: fontSize, weight: .semibold))
-            .foregroundStyle(textColor)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.secondary.opacity(0.12))
-            )
-    }
-}
-
 private struct ProPresenterInfoCard: View {
     let title: String
     let text: String
@@ -3494,15 +3476,24 @@ struct ProPresenterModuleView: View {
                             .accessibilityLabel("Address \(addressLine)")
                     }
                 }
+                .frame(minWidth: baseFontSize * 4, alignment: .leading)
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 VStack(alignment: .trailing, spacing: 6) {
-                    ProPresenterModePill(
-                        text: config.dataMode.displayName,
-                        textColor: resolvedSecondaryColor,
-                        fontSize: headerFontSize
-                    )
+                    // Warns that the slide below is old (offline or no new data, with the
+                    // age of the last good poll). It used to sit over the slide content and
+                    // covered the slide number; the content still dims. Only when a slide
+                    // has arrived: before that the status icon and the card already say it.
+                    if state.lastSuccessAt != nil {
+                        LiveDataStatusHeaderBadge(
+                            isConnected: !liveStatusActive || connected,
+                            lastUpdate: liveStatusActive ? state.lastSuccessAt : nil,
+                            staleAfter: ProPresenterService.staleAfter(for: config),
+                            reason: liveStatusActive ? state.lastError : nil,
+                            font: .system(size: headerFontSize)
+                        )
+                    }
                     if !shouldShowPrimaryCard, let slideNumber {
                         Text(slideNumber)
                             .font(.caption2.weight(.semibold))
@@ -3785,7 +3776,7 @@ struct ProPresenterModuleView: View {
                 lastUpdate: liveStatusActive ? state.lastSuccessAt : nil,
                 staleAfter: ProPresenterService.staleAfter(for: config),
                 reason: liveStatusActive ? state.lastError : nil,
-                badgeFont: .system(size: headerFontSize)
+                showsBadge: false
             )
 
             // Optional debug (per data mode)

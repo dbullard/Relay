@@ -112,8 +112,13 @@ enum LiveDataStatus: Equatable {
 /// The badge: icon + word + age. Its age ticks once a second, on the whole second,
 /// without redrawing the tile. With no age to show it doesn't tick at all.
 struct LiveDataStatusBadge: View {
+    /// How much the badge says, for tight spaces. The full sentence is always in the
+    /// tooltip and VoiceOver label.
+    enum Detail { case full, noAge, iconOnly }
+
     let status: LiveDataStatus
     var font: Font = .caption
+    var detail: Detail = .full
 
     var body: some View {
         if status.lastUpdate != nil {
@@ -129,9 +134,11 @@ struct LiveDataStatusBadge: View {
         HStack(spacing: 4) {
             Image(systemName: status.systemImage)
                 .foregroundStyle(status.tint)
-            Text(status.title)
-                .fontWeight(.semibold)
-            if let lastUpdate = status.lastUpdate {
+            if detail != .iconOnly {
+                Text(status.title)
+                    .fontWeight(.semibold)
+            }
+            if detail == .full, let lastUpdate = status.lastUpdate {
                 Text(LiveDataStatus.ageText(since: lastUpdate, now: now))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -149,6 +156,71 @@ struct LiveDataStatusBadge: View {
     }
 }
 
+private struct StaleDeadlineKey: Equatable {
+    let isConnected: Bool
+    let lastUpdate: Date?
+    let staleAfter: TimeInterval?
+}
+
+private extension View {
+    /// Moves `now` forward once, when connected data is due to go stale, so the status
+    /// flips to "No new data" on time without redrawing every second.
+    func staleDeadlineClock(
+        now: Binding<Date>,
+        isConnected: Bool,
+        lastUpdate: Date?,
+        staleAfter: TimeInterval?
+    ) -> some View {
+        task(id: StaleDeadlineKey(isConnected: isConnected, lastUpdate: lastUpdate, staleAfter: staleAfter)) {
+            now.wrappedValue = Date()
+            guard isConnected, let lastUpdate, let staleAfter else { return }
+            let wait = lastUpdate.addingTimeInterval(staleAfter).timeIntervalSinceNow
+            guard wait > 0 else { return }
+            try? await Task.sleep(for: .seconds(wait + 0.05))
+            guard !Task.isCancelled else { return }
+            now.wrappedValue = Date()
+        }
+    }
+}
+
+/// The status badge on its own, for a tile that shows it in its header instead of over
+/// the content (pair it with `liveDataStatus(…, showsBadge: false)` and the same inputs).
+/// Takes no space while the data is live, and drops the age, then the word, when the
+/// header is too narrow for them.
+struct LiveDataStatusHeaderBadge: View {
+    let isConnected: Bool
+    var isReconnecting: Bool = false
+    let lastUpdate: Date?
+    let staleAfter: TimeInterval?
+    var reason: String? = nil
+    var font: Font = .caption
+
+    @State private var now = Date()
+
+    var body: some View {
+        let status = LiveDataStatus.resolve(
+            isConnected: isConnected,
+            isReconnecting: isReconnecting,
+            lastUpdate: lastUpdate,
+            staleAfter: staleAfter,
+            reason: reason,
+            now: now
+        )
+        ZStack {
+            if !status.isLive {
+                ViewThatFits(in: .horizontal) {
+                    LiveDataStatusBadge(status: status, font: font, detail: .full)
+                    LiveDataStatusBadge(status: status, font: font, detail: .noAge)
+                    LiveDataStatusBadge(status: status, font: font, detail: .iconOnly)
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: status.isLive)
+        .staleDeadlineClock(now: $now, isConnected: isConnected, lastUpdate: lastUpdate, staleAfter: staleAfter)
+    }
+}
+
 private struct LiveDataStatusModifier: ViewModifier {
     let isConnected: Bool
     let isReconnecting: Bool
@@ -157,15 +229,10 @@ private struct LiveDataStatusModifier: ViewModifier {
     let reason: String?
     let badgeFont: Font
     let badgeAlignment: Alignment
+    let showsBadge: Bool
 
     /// Moves forward only when the data is due to go stale, so the tile isn't redrawn every second.
     @State private var now = Date()
-
-    private struct StaleDeadlineKey: Equatable {
-        let isConnected: Bool
-        let lastUpdate: Date?
-        let staleAfter: TimeInterval?
-    }
 
     func body(content: Content) -> some View {
         let status = LiveDataStatus.resolve(
@@ -180,28 +247,22 @@ private struct LiveDataStatusModifier: ViewModifier {
             .opacity(status.isLive ? 1 : 0.5)
             .saturation(status.isLive ? 1 : 0)
             .overlay(alignment: badgeAlignment) {
-                if !status.isLive {
+                if showsBadge, !status.isLive {
                     LiveDataStatusBadge(status: status, font: badgeFont)
                         .padding(6)
                         .transition(.opacity)
                 }
             }
             .animation(.easeOut(duration: 0.2), value: status.isLive)
-            .task(id: StaleDeadlineKey(isConnected: isConnected, lastUpdate: lastUpdate, staleAfter: staleAfter)) {
-                now = Date()
-                guard isConnected, let lastUpdate, let staleAfter else { return }
-                let wait = lastUpdate.addingTimeInterval(staleAfter).timeIntervalSinceNow
-                guard wait > 0 else { return }
-                try? await Task.sleep(for: .seconds(wait + 0.05))
-                guard !Task.isCancelled else { return }
-                now = Date()
-            }
+            .staleDeadlineClock(now: $now, isConnected: isConnected, lastUpdate: lastUpdate, staleAfter: staleAfter)
     }
 }
 
 extension View {
     /// Dims and greys this view and shows a status badge whenever its live data is
     /// offline, reconnecting or stale. Pass what the connection service already tracks.
+    /// `showsBadge: false` keeps the dimming but leaves the badge to a
+    /// `LiveDataStatusHeaderBadge` elsewhere in the tile.
     func liveDataStatus(
         isConnected: Bool,
         isReconnecting: Bool = false,
@@ -209,7 +270,8 @@ extension View {
         staleAfter: TimeInterval?,
         reason: String? = nil,
         badgeFont: Font = .caption,
-        badgeAlignment: Alignment = .topTrailing
+        badgeAlignment: Alignment = .topTrailing,
+        showsBadge: Bool = true
     ) -> some View {
         modifier(
             LiveDataStatusModifier(
@@ -219,7 +281,8 @@ extension View {
                 staleAfter: staleAfter,
                 reason: reason,
                 badgeFont: badgeFont,
-                badgeAlignment: badgeAlignment
+                badgeAlignment: badgeAlignment,
+                showsBadge: showsBadge
             )
         )
     }
