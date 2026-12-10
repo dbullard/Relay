@@ -51,19 +51,17 @@ struct ExternalDevicesSettingsView: View {
     @State private var isRefreshingShureInBackground: Bool = false
     @State private var shureRefreshStatus: String = "Refreshing Shure device names…"
     @State private var shureRefreshToken: UUID = UUID()
-#if os(iOS)
-    @State private var editMode: EditMode = .inactive
-#else
-    @State private var isReordering: Bool = false
-#endif
-    @State private var isSelectingDevices: Bool = false
+    /// Edit mode: rows show a checkbox and a drag handle, a tap ticks a row instead of
+    /// opening it, and the bottom bar offers Select All and Delete. Works the same by touch.
+    @State private var isEditingList: Bool = false
 
-    // Collapsible list sections (by device kind)
     @State private var searchText: String = ""
     @State private var isShowingHelp: Bool = false
-    @State private var pendingDeleteDevice: ExternalDeviceConfig?
-    @State private var pendingDeleteDeviceIDs: [ExternalDeviceConfig.ID] = []
-    @State private var pendingDeleteAllDevices: Bool = false
+    /// The last delete, shown in the Undo bar until the user undoes it, deletes something
+    /// else, or leaves the page.
+    @State private var recentDeletion: RecentExternalDeviceDeletion?
+    /// What uses the open device page's device, for the Delete Device section.
+    @State private var pageDeviceUsage: ExternalDeviceUsage?
     @State private var selectedDiscoveryKeys: Set<String> = []
     @FocusState private var isListFocused: Bool
     private let hiddenKinds: Set<ExternalDeviceKind> = {
@@ -95,12 +93,12 @@ struct ExternalDevicesSettingsView: View {
         _selectedDeviceIDs = State(initialValue: initialDeviceID.map { [$0] } ?? [])
     }
 
-    // Group and sort devices by kind for sectioned list display
+    /// Devices grouped by type. Within a type they keep the saved order, which the user
+    /// sets by dragging in Edit mode (and which the Wireless Overview tile and pickers use).
     private var devicesGroupedByKind: [(kind: ExternalDeviceKind, devices: [ExternalDeviceConfig])] {
         let grouped = Dictionary(grouping: filteredDevices) { $0.kind }
         return ExternalDeviceKind.sortedByDisplayName(Array(grouped.keys)).map { kind in
-            let devices = grouped[kind] ?? []
-            return (kind, devices.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending })
+            (kind, grouped[kind] ?? [])
         }
     }
 
@@ -117,30 +115,20 @@ struct ExternalDevicesSettingsView: View {
         }
     }
 
-    private var isReorderingActive: Bool {
-#if os(iOS)
-        return editMode == .active
-#else
-        return isReordering
-#endif
-    }
-
 #if os(iOS)
     private var listEditMode: EditMode {
-        (editMode == .active || isSelectingDevices) ? .active : .inactive
+        isEditingList ? .active : .inactive
     }
 #endif
 
     private var visibleDeviceIDsInListOrder: [ExternalDeviceConfig.ID] {
-        if isReorderingActive {
-            return store.devices
-                .filter { !hiddenKinds.contains($0.kind) }
-                .map(\.id)
-        }
-
-        return devicesGroupedByKind
+        devicesGroupedByKind
             .flatMap(\.devices)
             .map(\.id)
+    }
+
+    private var visibleDeviceIDs: [ExternalDeviceConfig.ID] {
+        store.devices.filter { !hiddenKinds.contains($0.kind) }.map(\.id)
     }
 
     private func openEditor(for id: ExternalDeviceConfig.ID, proxy: ScrollViewProxy) {
@@ -194,18 +182,32 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func fullSettingsContent(proxy: ScrollViewProxy) -> some View {
-        let content = VStack(alignment: .leading, spacing: 10) {
-            if let detailBinding = detailDeviceBinding {
-                devicePage(detailBinding, showsBack: true)
-            } else {
+        // The list stays mounted (hidden) while a device page is open, so Back returns to the
+        // same scroll position instead of a freshly built list scrolled to the top.
+        let isShowingPage = detailDeviceBinding != nil
+        let content = ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 10) {
                 headerRow(proxy: proxy)
 #if os(macOS)
-                if !isReorderingActive {
-                    searchRow
-                }
+                // Stays in Edit mode so a search can narrow what to select (dragging is
+                // off while a search is active; the handles say so).
+                searchRow
 #endif
                 devicesList
-                footerHint
+                if let recentDeletion {
+                    deletionUndoBar(recentDeletion)
+                }
+                listBottomBar
+            }
+            .opacity(isShowingPage ? 0 : 1)
+            .allowsHitTesting(!isShowingPage)
+            .accessibilityHidden(isShowingPage)
+            // Keeps the hidden list's keyboard shortcuts (Delete, Return) from acting
+            // while the page is open.
+            .disabled(isShowingPage)
+
+            if let detailBinding = detailDeviceBinding {
+                devicePage(detailBinding, showsBack: true)
             }
         }
         #if os(iOS)
@@ -255,63 +257,11 @@ struct ExternalDevicesSettingsView: View {
                 }
             }
 
-        let withConfirmDialog = withSheet.confirmationDialog(
-            "Delete device?",
-            isPresented: Binding(
-                get: { pendingDeleteDevice != nil },
-                set: { newValue in
-                    if !newValue { pendingDeleteDevice = nil }
-                }
-            )
-        ) {
-            Button("Delete Device", role: .destructive) {
-                if let device = pendingDeleteDevice {
-                    deleteDevice(device)
-                }
-                pendingDeleteDevice = nil
+        // Leaving the page drops the Undo bar: the delete stays done.
+        let withAllDialog = withSheet
+            .onDisappear {
+                recentDeletion = nil
             }
-            Button("Cancel", role: .cancel) {
-                pendingDeleteDevice = nil
-            }
-        } message: {
-            if let device = pendingDeleteDevice {
-                Text("This will remove “\(device.name)” from External Devices.")
-            }
-        }
-
-        let withSelectedDialog = withConfirmDialog.confirmationDialog(
-            "Delete Selected Devices?",
-            isPresented: Binding(
-                get: { !pendingDeleteDeviceIDs.isEmpty },
-                set: { newValue in
-                    if !newValue { pendingDeleteDeviceIDs = [] }
-                }
-            )
-        ) {
-            Button("Delete Selected", role: .destructive) {
-                deleteDevices(withIDs: pendingDeleteDeviceIDs)
-                pendingDeleteDeviceIDs = []
-            }
-            Button("Cancel", role: .cancel) {
-                pendingDeleteDeviceIDs = []
-            }
-        } message: {
-            Text("This will remove \(pendingDeleteDeviceIDs.count) device(s) from External Devices.")
-        }
-
-        let withAllDialog = withSelectedDialog.confirmationDialog(
-            "Delete All External Devices?",
-            isPresented: $pendingDeleteAllDevices
-        ) {
-            Button("Delete All", role: .destructive) {
-                deleteAllDevices()
-            }
-            Button("Cancel", role: .cancel) {
-                pendingDeleteAllDevices = false
-            }
-        } message: {
-            Text("This will remove all external devices from this dashboard.")
-        }
 
         let withLifecycle = withAllDialog
         .task(id: initialDeviceID) {
@@ -412,67 +362,55 @@ struct ExternalDevicesSettingsView: View {
 
                 Spacer()
 
-#if os(iOS)
-                if editMode == .active || isSelectingDevices {
+#if os(macOS)
+                if isEditingList {
                     Button("Done") {
-                        stopListEditingModes()
+                        stopEditingList()
                     }
-                    .buttonStyle(.bordered)
-                }
-#else
-                if isReorderingActive {
-                    Button("Done") {
-                        stopListEditingModes()
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Scan Network\u{2026}") {
+                        showsDiscoverySheet = true
                     }
-                    .buttonStyle(.bordered)
-                }
+                    .controlSize(.large)
+                    .help("Find consoles and wireless receivers on this network")
 
-                Button("Scan Network\u{2026}") {
-                    showsDiscoverySheet = true
-                }
-                .help("Find consoles and wireless receivers on this network")
+                    Button {
+                        addNewDevice(proxy: proxy)
+                    } label: {
+                        Label("Add", systemImage: "plus")
+                    }
+                    .controlSize(.large)
+                    .help("Add a Device by IP Address")
+                    .accessibilityLabel("Add Device")
 
-                Button {
-                    addNewDevice(proxy: proxy)
-                } label: {
-                    Image(systemName: "plus")
+                    Button("Edit") {
+                        startEditingList()
+                    }
+                    .controlSize(.large)
+                    .disabled(visibleDeviceIDs.isEmpty)
+                    .help("Select devices to delete, or drag them into a new order")
                 }
-                .help("Add a Device by IP Address")
-                .accessibilityLabel("Add Device")
-
-                Menu {
-                    Button(isReorderingActive ? "Done Reordering" : "Reorder Devices") {
-                        toggleReorderingMode()
-                    }
-                    Divider()
-                    Button("Resync Devices") {
-                        startResyncDevices()
-                    }
-                    Divider()
-                    Button("Delete Selected", role: .destructive) {
-                        pendingDeleteDeviceIDs = Array(selectedDeviceIDs)
-                    }
-                    .disabled(selectedDeviceIDs.isEmpty)
-                    Button("Delete All Devices", role: .destructive) {
-                        pendingDeleteAllDevices = true
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More Actions")
-                .accessibilityLabel("More Actions")
 #endif
             }
 
-            if !store.devices.isEmpty && !isReorderingActive {
-                Text(listHelpText)
+            if !store.devices.isEmpty {
+                Text(isEditingList ? editingHelpText : listHelpText)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var editingHelpText: String {
+#if os(iOS)
+        return "Tap devices to select them. Drag a handle to change the order within a type."
+#else
+        return "Click devices to select them. Drag a row by its handle to change the order within a type."
+#endif
     }
 
     private var listHelpText: String {
@@ -511,47 +449,46 @@ struct ExternalDevicesSettingsView: View {
 
     private func externalDevicesToolbar(proxy: ScrollViewProxy) -> some View {
         Group {
-            Button {
-                addNewDevice(proxy: proxy)
-            } label: {
-                Image(systemName: "plus")
-            }
-            .help("Add Device")
-            .accessibilityLabel("Add Device")
-
-            Button {
-                showsDiscoverySheet = true
-            } label: {
-                Image(systemName: "dot.radiowaves.left.and.right")
-            }
-            .help("Scan Network")
-            .accessibilityLabel("Scan Network")
-
-            Menu {
-                Button("External Devices Help") {
+            if isEditingList {
+                Button("Done") {
+                    stopEditingList()
+                }
+                .fontWeight(.semibold)
+            } else {
+                Button {
                     isShowingHelp = true
+                } label: {
+                    Image(systemName: "questionmark.circle")
                 }
-                Divider()
-                Button(isReorderingActive ? "Done Reordering" : "Reorder Devices") {
-                    toggleReorderingMode()
-                }
-                Divider()
-                Button("Delete Selected", role: .destructive) {
-                    pendingDeleteDeviceIDs = Array(selectedDeviceIDs)
-                }
-                .disabled(selectedDeviceIDs.isEmpty)
-                Button("Delete All Devices", role: .destructive) {
-                    pendingDeleteAllDevices = true
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .help("More Actions")
+                .help("External Devices Help")
+                .accessibilityLabel("Help")
 #if os(iOS)
-            .popover(isPresented: $isShowingHelp, arrowEdge: .top) {
-                externalDevicesHelp
-            }
+                .popover(isPresented: $isShowingHelp, arrowEdge: .top) {
+                    externalDevicesHelp
+                }
 #endif
+
+                Button {
+                    showsDiscoverySheet = true
+                } label: {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                }
+                .help("Scan Network")
+                .accessibilityLabel("Scan Network")
+
+                Button {
+                    addNewDevice(proxy: proxy)
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .help("Add Device")
+                .accessibilityLabel("Add Device")
+
+                Button("Edit") {
+                    startEditingList()
+                }
+                .disabled(visibleDeviceIDs.isEmpty)
+            }
         }
     }
 
@@ -1084,15 +1021,7 @@ struct ExternalDevicesSettingsView: View {
 
     private var devicesList: some View {
         List(selection: $selectedDeviceIDs) {
-            if isReorderingActive {
-                let orderedDevices = store.devices.filter { !hiddenKinds.contains($0.kind) }
-                ForEach(orderedDevices) { device in
-                    deviceRow(device)
-                }
-                #if os(iOS)
-                .onMove(perform: moveDevices)
-                #endif
-            } else if devicesGroupedByKind.isEmpty {
+            if devicesGroupedByKind.isEmpty {
                 emptyDevicesView
             } else {
                 ForEach(devicesGroupedByKind, id: \.kind) { group in
@@ -1100,6 +1029,9 @@ struct ExternalDevicesSettingsView: View {
                         ForEach(group.devices) { device in
                             deviceRow(device)
                         }
+                        // Dragging only rearranges in Edit mode, so a stray drag while
+                        // scrolling by touch can never reorder devices.
+                        .onMove(perform: moveHandler(forKind: group.kind))
                     } header: {
                         groupHeader(group)
                     }
@@ -1111,7 +1043,7 @@ struct ExternalDevicesSettingsView: View {
         .focusable(true)
         #if os(macOS)
         .onKeyPress(.return) {
-            guard !isReorderingActive, selectedDeviceIDs.count == 1,
+            guard !isEditingList, detailDeviceID == nil, selectedDeviceIDs.count == 1,
                   let id = selectedDeviceIDs.first else { return .ignored }
             openDevicePage(id)
             return .handled
@@ -1122,14 +1054,114 @@ struct ExternalDevicesSettingsView: View {
         #endif
 #if os(macOS)
         .onDeleteCommand {
-            let ids = Array(selectedDeviceIDs)
-            if ids.count == 1, let device = store.devices.first(where: { $0.id == ids[0] }) {
-                pendingDeleteDevice = device
-            } else if !ids.isEmpty {
-                pendingDeleteDeviceIDs = ids
-            }
+            guard detailDeviceID == nil else { return }
+            deleteDevices(withIDs: Array(selectedDeviceIDs))
         }
 #endif
+    }
+
+    private func moveHandler(forKind kind: ExternalDeviceKind) -> ((IndexSet, Int) -> Void)? {
+        // A filtered group has gaps, so offsets would not map onto the saved order.
+        guard isEditingList, isSearchEmpty else { return nil }
+        return { offsets, destination in
+            moveDevices(ofKind: kind, fromOffsets: offsets, toOffset: destination)
+        }
+    }
+
+    private var isSearchEmpty: Bool {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Under the list: Resync normally; Select All and Delete in Edit mode. Buttons are
+    /// large so they work on the FOH touchscreen.
+    @ViewBuilder
+    private var listBottomBar: some View {
+        if isEditingList {
+            let selectedCount = selectedDeviceIDs.count
+            // With a search active, Select All picks only the devices that match.
+            let shownIDs = Set(visibleDeviceIDsInListOrder)
+            let allSelected = !shownIDs.isEmpty && shownIDs.isSubset(of: selectedDeviceIDs)
+            HStack(spacing: 10) {
+                Button(allSelected ? "Deselect All" : "Select All") {
+                    if allSelected {
+                        selectedDeviceIDs.subtract(shownIDs)
+                    } else {
+                        selectedDeviceIDs.formUnion(shownIDs)
+                    }
+                }
+                .controlSize(.large)
+
+                Spacer(minLength: 8)
+
+                Text(selectedCount == 0 ? "None selected" : "\(selectedCount) selected")
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+
+                Button(role: .destructive) {
+                    deleteDevices(withIDs: Array(selectedDeviceIDs))
+                } label: {
+                    Text(selectedCount <= 1 ? "Delete Device" : "Delete \(selectedCount) Devices")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.large)
+                .disabled(selectedCount == 0)
+            }
+        } else if !visibleDeviceIDs.isEmpty {
+            HStack(spacing: 10) {
+                Button {
+                    startResyncDevices()
+                } label: {
+                    Label("Resync Devices", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .controlSize(.large)
+                .help("Read channel names and device details again from every device")
+
+                Spacer(minLength: 8)
+#if os(macOS)
+                Text("Right-click a device for more options.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+#endif
+            }
+        }
+    }
+
+    /// Shown after a delete until it is undone, another delete replaces it, or the page closes.
+    private func deletionUndoBar(_ deletion: RecentExternalDeviceDeletion) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "trash")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(deletion.title)
+                if let warning = deletion.usageWarning {
+                    Text(warning)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Undo") {
+                undoRecentDeletion()
+            }
+            .controlSize(.large)
+            Button {
+                recentDeletion = nil
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.large)
+            .accessibilityLabel("Dismiss")
+            .help("Dismiss")
+        }
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     /// True when the list is empty because nothing has been added yet (as opposed to a
@@ -1227,7 +1259,19 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private func deviceRow(_ device: ExternalDeviceConfig) -> some View {
-        HStack(spacing: 10) {
+        let isChecked = selectedDeviceIDs.contains(device.id)
+        return HStack(spacing: 10) {
+#if os(macOS)
+            // iPad draws its own selection circles and drag handles in edit mode.
+            if isEditingList {
+                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isChecked ? Color.accentColor : Color.secondary)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+            }
+#endif
+
             DeviceIconTile(systemImage: device.kind.systemImage, size: 30)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1243,34 +1287,24 @@ struct ExternalDevicesSettingsView: View {
             Spacer(minLength: 8)
 
 #if os(macOS)
-            if isReorderingActive {
-                HStack(spacing: 6) {
-                    Button {
-                        moveDeviceUp(device)
-                    } label: {
-                        Image(systemName: "chevron.up")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Move Up")
-                    .disabled(!canMoveUp(device))
-
-                    Button {
-                        moveDeviceDown(device)
-                    } label: {
-                        Image(systemName: "chevron.down")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Move Down")
-                    .disabled(!canMoveDown(device))
-                }
+            if isEditingList {
+                Image(systemName: "line.3.horizontal")
+                    .font(.title3)
+                    .foregroundStyle(isSearchEmpty ? .secondary : .quaternary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .help(isSearchEmpty ? "Drag to change the order" : "Clear the search to change the order")
+                    .accessibilityHidden(true)
             } else {
                 deviceRowTrailing(device)
             }
 #else
-            deviceRowTrailing(device)
+            if !isEditingList {
+                deviceRowTrailing(device)
+            }
 #endif
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .frame(minHeight: 54)
         .contentShape(Rectangle())
         .onTapGesture {
@@ -1278,57 +1312,46 @@ struct ExternalDevicesSettingsView: View {
             isListFocused = true
         }
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Opens this device's settings")
+        .accessibilityAddTraits(isEditingList ? (isChecked ? [.isButton, .isSelected] : .isButton) : .isButton)
+        .accessibilityHint(isEditingList ? "Selects this device" : "Opens this device\u{2019}s settings")
         .accessibilityAction {
-            guard !isReorderingActive else { return }
-            openDevicePage(device.id)
+            handleDeviceTap(device)
+        }
+        .accessibilityAction(named: "Delete") {
+            deleteDevices(withIDs: [device.id])
         }
         .contextMenu {
-#if os(macOS)
-            if selectedDeviceIDs.count > 1 && selectedDeviceIDs.contains(device.id) {
-                Button("Delete Selected", role: .destructive) {
-                    pendingDeleteDeviceIDs = Array(selectedDeviceIDs)
-                }
-            } else {
-                Button("Open Settings") {
-                    openDevicePage(device.id)
-                }
-                Divider()
-                Button("Delete Device", role: .destructive) {
-                    pendingDeleteDevice = device
-                }
-                Divider()
-                Button("Move Up") {
-                    moveDeviceUp(device)
-                }
-                .disabled(!canMoveUp(device))
-                Button("Move Down") {
-                    moveDeviceDown(device)
-                }
-                .disabled(!canMoveDown(device))
+            deviceContextMenu(device)
+        }
+        .id(device.id)
+        .tag(device.id)
+    }
+
+    @ViewBuilder
+    private func deviceContextMenu(_ device: ExternalDeviceConfig) -> some View {
+        let actsOnSelection = selectedDeviceIDs.count > 1 && selectedDeviceIDs.contains(device.id)
+        if actsOnSelection {
+            Button("Delete \(selectedDeviceIDs.count) Devices", role: .destructive) {
+                deleteDevices(withIDs: Array(selectedDeviceIDs))
             }
-#else
+        } else {
             Button("Open Settings") {
                 openDevicePage(device.id)
             }
             Divider()
-            Button("Delete Device", role: .destructive) {
-                pendingDeleteDevice = device
-            }
-            Divider()
             Button("Move Up") {
-                moveDeviceUp(device)
+                store.devices = ExternalDeviceListEditing.step(store.devices, id: device.id, by: -1)
             }
-            .disabled(!canMoveUp(device))
+            .disabled(!ExternalDeviceListEditing.canStep(store.devices, id: device.id, by: -1))
             Button("Move Down") {
-                moveDeviceDown(device)
+                store.devices = ExternalDeviceListEditing.step(store.devices, id: device.id, by: 1)
             }
-            .disabled(!canMoveDown(device))
-#endif
+            .disabled(!ExternalDeviceListEditing.canStep(store.devices, id: device.id, by: 1))
+            Divider()
+            Button("Delete Device", role: .destructive) {
+                deleteDevices(withIDs: [device.id])
+            }
         }
-        .id(device.id)
-        .tag(device.id)
     }
 
     /// Status at the end of a row: a missing address, Off, or when channel names last synced.
@@ -1446,8 +1469,11 @@ struct ExternalDevicesSettingsView: View {
                     detailDeviceID = nil
                 } label: {
                     Label("External Devices", systemImage: "chevron.left")
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
+                .controlSize(.large)
                 .keyboardShortcut("[", modifiers: .command)
                 .help("Back to External Devices (\u{2318}[)")
             }
@@ -1466,24 +1492,12 @@ struct ExternalDevicesSettingsView: View {
 
                 Spacer()
 
-                Menu {
-                    Button("Change Device Type\u{2026}") {
-                        deviceTypePickerID = device.id
-                    }
-                    .disabled(deviceTypePickerID == device.id)
-
-                    Divider()
-
-                    Button("Remove Device\u{2026}", role: .destructive) {
-                        pendingDeleteDevice = device
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
+                Button("Change Type\u{2026}") {
+                    deviceTypePickerID = device.id
                 }
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("More Actions")
-                .accessibilityLabel("More Actions")
+                .controlSize(.large)
+                .disabled(deviceTypePickerID == device.id)
+                .help("Pick a different kind of device for this entry")
             }
 
             if device.needsNetworkAddress {
@@ -1499,37 +1513,44 @@ struct ExternalDevicesSettingsView: View {
                     .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            ExternalDeviceDetailEditor(device: binding, showsDeviceTypePicker: deviceTypePickerID == device.id) {
+            ExternalDeviceDetailEditor(
+                device: binding,
+                showsDeviceTypePicker: deviceTypePickerID == device.id,
+                footer: AnyView(deleteDeviceSection(device))
+            ) {
                 store.updateDevice(binding.wrappedValue)
             }
         }
+        .task(id: device.id) {
+            pageDeviceUsage = currentUsage(of: [device.id])
+        }
     }
 
-    @ViewBuilder
-    private var footerHint: some View {
-        if isReorderingActive {
-            Text("Reorder devices, then click Done.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        } else if isSelectingDevices {
-#if os(iOS)
-            Text("Tap devices to select several, then use More Actions to delete them.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-#else
-            Text("Command-click toggles devices and Shift-click selects ranges.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-#endif
-        } else {
-#if os(macOS)
-            if !store.devices.isEmpty {
-                Text("Command-click or Shift-click to select several devices.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    /// The end of a device page: Delete Device, with what uses the device. Deleting goes
+    /// back to the list (or, from the Setup Wizard, shows the deleted state) with Undo.
+    private func deleteDeviceSection(_ device: ExternalDeviceConfig) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+                .padding(.bottom, 4)
+            Button(role: .destructive) {
+                deleteDevices(withIDs: [device.id])
+            } label: {
+                Label("Delete Device", systemImage: "trash")
             }
-#endif
+            .controlSize(.large)
+            Text(deleteDeviceCaption)
+                .font(.caption)
+                .foregroundStyle(pageDeviceUsage?.isEmpty == false ? Color.orange : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.top, 8)
+    }
+
+    private var deleteDeviceCaption: String {
+        if let summary = pageDeviceUsage?.summary {
+            return "Used by \(summary). They show it as missing until you undo or add it again."
+        }
+        return "Nothing on this dashboard uses this device. You can undo a delete straight away."
     }
 
     // MARK: - Edit-Only Body
@@ -1540,6 +1561,14 @@ struct ExternalDevicesSettingsView: View {
                 if let id = selectedDeviceID, let binding = deviceBinding(for: id) {
                     devicePage(binding, showsBack: false)
                         .padding()
+                } else if let recentDeletion {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Spacer()
+                        deletionUndoBar(recentDeletion)
+                        Spacer()
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         ProgressView()
@@ -1573,152 +1602,101 @@ struct ExternalDevicesSettingsView: View {
             }
         }
         .onChange(of: store.devices.map(\.id)) { _, ids in
-            // Re-apply the deep-linked selection once devices load; close if the device is removed.
+            // Re-apply the deep-linked selection once devices load (or after Undo).
             if let id = initialDeviceID, ids.contains(id), selectedDeviceID != id {
                 selectedDeviceID = id
             } else if let id = initialDeviceID, !ids.contains(id), selectedDeviceID == id {
-                dismiss()
+                // Deleted here: stay open so the Undo bar can bring it back. Removed some
+                // other way: close.
+                if recentDeletion == nil {
+                    dismiss()
+                } else {
+                    selectedDeviceID = nil
+                }
             }
         }
     }
 
     // MARK: - Helpers
 
-    private func canMoveUp(_ device: ExternalDeviceConfig) -> Bool {
-        guard let index = store.devices.firstIndex(where: { $0.id == device.id }) else { return false }
-        return index > 0
+    private func moveDevices(ofKind kind: ExternalDeviceKind, fromOffsets offsets: IndexSet, toOffset destination: Int) {
+        store.devices = ExternalDeviceListEditing.move(store.devices, kind: kind, fromOffsets: offsets, toOffset: destination)
     }
 
-    private func canMoveDown(_ device: ExternalDeviceConfig) -> Bool {
-        guard let index = store.devices.firstIndex(where: { $0.id == device.id }) else { return false }
-        return index < store.devices.count - 1
+    /// What in the open dashboard uses these devices.
+    private func currentUsage(of ids: Set<ExternalDeviceConfig.ID>) -> ExternalDeviceUsage {
+        SharedValueSourceCoordinator.shared.externalDeviceUsage(deviceIDs: ids, devices: store.devices)
     }
 
-    private func moveDevices(from offsets: IndexSet, to destination: Int) {
-        store.devices.move(fromOffsets: offsets, toOffset: destination)
-    }
-
-    private func moveDeviceUp(_ device: ExternalDeviceConfig) {
-        if let index = store.devices.firstIndex(where: { $0.id == device.id }), index > 0 {
-            let element = store.devices.remove(at: index)
-            store.devices.insert(element, at: index - 1)
-        }
-    }
-
-    private func moveDeviceDown(_ device: ExternalDeviceConfig) {
-        if let index = store.devices.firstIndex(where: { $0.id == device.id }), index < store.devices.count - 1 {
-            let element = store.devices.remove(at: index)
-            store.devices.insert(element, at: index + 1)
-        }
-    }
-
-    private func deleteDevice(_ device: ExternalDeviceConfig) {
-        store.devices.removeAll { $0.id == device.id }
-        if selectedDeviceID == device.id {
-            selectedDeviceID = nil
-        }
-    }
-
+    /// Deletes straight away and offers Undo (no "Are you sure?"). Undo restores the same
+    /// devices with the same IDs, so whatever used them reconnects.
     private func deleteDevices(withIDs ids: [ExternalDeviceConfig.ID]) {
-        guard !ids.isEmpty else { return }
         let idSet = Set(ids)
-        store.devices.removeAll { idSet.contains($0.id) }
+        guard !idSet.isEmpty else { return }
+        let usage = currentUsage(of: idSet)
+        let result = ExternalDeviceListEditing.remove(idSet, from: store.devices)
+        guard !result.removed.isEmpty else { return }
+        store.devices = result.remaining
         if let selected = selectedDeviceID, idSet.contains(selected) {
             selectedDeviceID = nil
         }
         selectedDeviceIDs.subtract(idSet)
+        if let id = detailDeviceID, idSet.contains(id) {
+            detailDeviceID = nil
+            isListFocused = true
+        }
+        let deletion = RecentExternalDeviceDeletion(removed: result.removed, usage: usage)
+        recentDeletion = deletion
+        if visibleDeviceIDs.isEmpty {
+            isEditingList = false
+        }
+        AccessibilityNotification.Announcement(
+            [deletion.title, deletion.usageWarning].compactMap { $0 }.joined(separator: " ")
+        ).post()
     }
 
-    private func deleteAllDevices() {
-        store.devices.removeAll()
+    private func undoRecentDeletion() {
+        guard let deletion = recentDeletion else { return }
+        store.devices = ExternalDeviceListEditing.restore(deletion.removed, into: store.devices)
+        recentDeletion = nil
+        let restoredIDs = Set(deletion.removed.map(\.device.id))
+        if !isEditingList {
+            selectedDeviceIDs = restoredIDs
+            selectedDeviceID = restoredIDs.count == 1 ? restoredIDs.first : nil
+        }
+    }
+
+    private func startEditingList() {
+        isEditingList = true
+        // Start with nothing ticked: the highlighted row is just the last one opened.
+        selectedDeviceIDs = []
         selectedDeviceID = nil
-        selectedDeviceIDs.removeAll()
-        pendingDeleteAllDevices = false
     }
 
-    private func toggleSelectionMode() {
-        if isSelectingDevices {
-            isSelectingDevices = false
-            if selectedDeviceIDs.count <= 1 {
-                selectedDeviceID = selectedDeviceIDs.first
-            } else {
-                selectedDeviceID = nil
-            }
-            return
-        }
-
-#if os(iOS)
-        editMode = .inactive
-#else
-        isReordering = false
-#endif
-        isSelectingDevices = true
-        if let selectedDeviceID {
-            selectedDeviceIDs = [selectedDeviceID]
-        }
-    }
-
-    private func toggleReorderingMode() {
-        if isSelectingDevices {
-            isSelectingDevices = false
-        }
-
-#if os(iOS)
-        editMode = (editMode == .active) ? .inactive : .active
-#else
-        isReordering.toggle()
-#endif
-
-        if isReorderingActive {
-            selectedDeviceIDs.removeAll()
-            selectedDeviceID = nil
-        }
-    }
-
-    private func stopListEditingModes() {
-        isSelectingDevices = false
-#if os(iOS)
-        editMode = .inactive
-#else
-        isReordering = false
-#endif
+    private func stopEditingList() {
+        isEditingList = false
+        selectedDeviceIDs = []
+        selectedDeviceID = nil
     }
 
     private func handleDeviceTap(_ device: ExternalDeviceConfig) {
-        guard !isReorderingActive else {
-            selectedDeviceID = device.id
-            selectedDeviceIDs = [device.id]
-            return
-        }
-
-#if os(iOS)
-        guard isSelectingDevices else {
-            openDevicePage(device.id)
-            return
-        }
-#endif
-
 #if os(macOS)
         let modifierFlags = NSEvent.modifierFlags
-        let isShiftSelecting = modifierFlags.contains(.shift)
-        let isCommandSelecting = modifierFlags.contains(.command)
-
-        if isShiftSelecting {
-            selectDeviceRange(endingAt: device.id, extendingExistingSelection: isCommandSelecting)
+        if modifierFlags.contains(.shift) {
+            selectDeviceRange(endingAt: device.id, extendingExistingSelection: modifierFlags.contains(.command) || isEditingList)
             return
         }
-
-        if isCommandSelecting {
+        if modifierFlags.contains(.command) {
             toggleDeviceSelection(device.id)
             return
         }
-
-        openDevicePage(device.id)
-        return
 #endif
-#if os(iOS)
-        toggleDeviceSelection(device.id)
-#endif
+        // In Edit mode a plain tap ticks the row, so selecting works by touch too.
+        if isEditingList {
+            toggleDeviceSelection(device.id)
+        } else {
+            openDevicePage(device.id)
+        }
     }
 
     private func toggleDeviceSelection(_ deviceID: ExternalDeviceConfig.ID) {
@@ -1813,8 +1791,10 @@ private struct ExternalDeviceDetailEditor: View {
 
     @Binding var device: ExternalDeviceConfig
     /// The type is chosen when a device is added; afterwards it only shows when asked for
-    /// from the page's More Actions menu.
+    /// with the page's Change Type button.
     var showsDeviceTypePicker: Bool = false
+    /// Shown at the end of the page's scrolling content (the Delete Device section).
+    var footer: AnyView? = nil
     let onChange: () -> Void
 
     @StateObject private var shureService = ShureConnectionService()
@@ -3980,6 +3960,10 @@ private struct ExternalDeviceDetailEditor: View {
                     } label: {
                         Label("Notes", systemImage: "note.text")
                     }
+                }
+
+                if let footer {
+                    footer
                 }
             }
             .padding(.vertical)

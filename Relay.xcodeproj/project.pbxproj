@@ -239,6 +239,7 @@
 				Helpers/Integrations/Consoles/YamahaConsoleService.swift,
 				Helpers/Integrations/DiscoveryScanCounters.swift,
 				Helpers/Integrations/ExternalDeviceDiscovery.swift,
+				Helpers/Integrations/ExternalDeviceListEditing.swift,
 				Helpers/Integrations/ExternalDeviceScanAdding.swift,
 				Helpers/Integrations/ExternalDevices.swift,
 				Helpers/Integrations/KLANG/KLANGControl.swift,
