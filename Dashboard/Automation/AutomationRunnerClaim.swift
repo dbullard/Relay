@@ -26,6 +26,9 @@ struct AutomationPeerAnnouncement: Equatable {
     let dashboardID: String
     /// Nil while it holds its sends.
     let claim: AutomationRunnerClaim?
+    /// Whether it can take the triggers heard on a computer that holds (an older Relay can't);
+    /// nil until it has said.
+    var takesHandOffs: Bool? = nil
 }
 
 enum AutomationRunnerDecision: Equatable {
@@ -193,6 +196,11 @@ final class AutomationRunnerCoordinator: ObservableObject {
     static let maxLookSeconds: TimeInterval = 10
 
     @Published private(set) var decision: AutomationRunnerDecision = .runs(alsoOpenOn: [])
+    /// Why triggers heard here may not reach the computer that runs the automations, for the
+    /// Held badge; nil while nothing is known to be wrong or this computer runs them.
+    @Published private(set) var handOffProblem: String?
+    /// The last hand-off that failed, until one to the same computer gets through.
+    private var lastHandOffFailure: (runnerDeviceID: String, problem: String)?
 
     /// Says on the network which dashboard is open here and this computer's claim to it.
     var announce: ((_ dashboardID: String?, _ claim: AutomationRunnerClaim?) -> Void)?
@@ -257,11 +265,15 @@ final class AutomationRunnerCoordinator: ObservableObject {
         announce = { [weak service] dashboardID, claim in
             service?.setAutomationAnnouncement(dashboardID: dashboardID, claim: claim)
         }
-        sendToRunner = { [weak service] runnerID, trigger in
-            service?.sendForwardedWordTrigger(trigger, toDeviceID: runnerID)
+        sendToRunner = { [weak service, weak self] runnerID, trigger in
+            service?.sendForwardedWordTrigger(trigger, toDeviceID: runnerID) { problem in
+                self?.handOffFinished(runnerDeviceID: runnerID, problem: problem)
+            }
         }
-        sendFireToRunner = { [weak service] runnerID, fire in
-            service?.sendForwardedTriggerFire(fire, toDeviceID: runnerID)
+        sendFireToRunner = { [weak service, weak self] runnerID, fire in
+            service?.sendForwardedTriggerFire(fire, toDeviceID: runnerID) { problem in
+                self?.handOffFinished(runnerDeviceID: runnerID, problem: problem)
+            }
         }
         service.onForwardedWordTrigger = { [weak self] trigger in
             self?.receiveForwarded(trigger) ?? false
@@ -305,6 +317,30 @@ final class AutomationRunnerCoordinator: ObservableObject {
         var fire = fire
         fire.dashboardID = dashboardID
         sendFireToRunner?(runner, fire)
+    }
+
+    /// A hand-off to `runnerDeviceID` ended: nil when it took the trigger, or what went wrong.
+    func handOffFinished(runnerDeviceID: String, problem: String?) {
+        if let problem {
+            lastHandOffFailure = (runnerDeviceID, problem)
+        } else if lastHandOffFailure?.runnerDeviceID == runnerDeviceID {
+            lastHandOffFailure = nil
+        }
+        refreshHandOffProblem()
+    }
+
+    private func refreshHandOffProblem() {
+        var problem: String?
+        if case .heldBy(let name) = decision, let runner = state?.runnerDeviceID {
+            if peers.first(where: { $0.deviceID == runner })?.takesHandOffs == false {
+                problem = "\(name) runs an older Relay that can\u{2019}t take the triggers heard here. Update Relay on \(name)."
+            } else if let failure = lastHandOffFailure, failure.runnerDeviceID == runner {
+                problem = failure.problem
+            }
+        } else {
+            lastHandOffFailure = nil
+        }
+        if problem != handOffProblem { handOffProblem = problem }
     }
 
     /// A trigger another computer received, to send from here. Refused (false) unless this
@@ -386,6 +422,7 @@ final class AutomationRunnerCoordinator: ObservableObject {
             self.decision = decision
         }
         runtime.setRunnerHold(decision.holdReason)
+        refreshHandOffProblem()
         let next = (dashboardID: state?.dashboardID, claim: state?.claim)
         if announced?.dashboardID != next.dashboardID || announced?.claim != next.claim {
             announced = next

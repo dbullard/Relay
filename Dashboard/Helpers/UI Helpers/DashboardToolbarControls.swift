@@ -194,7 +194,8 @@ struct HeldActionsBadge: View {
         Reason.make(
             decision: runner.decision,
             isLive: isLive,
-            policy: OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode
+            policy: OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode,
+            handOffProblem: runner.handOffProblem
         )
     }
 
@@ -229,18 +230,25 @@ struct HeldActionsBadge: View {
     }
 
     private func icon(for reason: Reason) -> String {
-        if case .alsoOpenOn = reason { return "desktopcomputer" }
-        return "pause.circle.fill"
+        switch reason {
+        case .alsoOpenOn: return "desktopcomputer"
+        case .triggersNotReaching: return "exclamationmark.triangle.fill"
+        default: return "pause.circle.fill"
+        }
     }
 
     private func iconColor(for reason: Reason) -> Color {
-        if case .alsoOpenOn = reason { return .secondary }
-        return .orange
+        switch reason {
+        case .alsoOpenOn: return .secondary
+        case .triggersNotReaching: return .red
+        default: return .orange
+        }
     }
 
     private func title(for reason: Reason) -> String {
         switch reason {
         case .otherComputerRuns, .looking, .editing: return "Held"
+        case .triggersNotReaching(let name, _): return "Not Reaching \(name)"
         case .alsoOpenOn(let names): return "Also on \(names[0])"
         }
     }
@@ -256,7 +264,25 @@ struct HeldActionsBadge: View {
             case .otherComputerRuns(let name):
                 Text("\(name) Runs the Automations")
                     .font(.headline)
-                Text("This dashboard is also open on \(name), which runs its automations. Sends to consoles and other devices from this computer are held so they don\u{2019}t go out twice. Fire buttons and Button tiles still send.")
+                Text("This dashboard is also open on \(name), which runs its automations. Sends to consoles and other devices from this computer are held so they don\u{2019}t go out twice. Triggers only this computer gets (trigger words, OSC, MIDI, dB levels, keystrokes) are passed to \(name), which sends them. Fire buttons and Button tiles still send.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Run Automations Here") {
+                        showingExplanation = false
+                        runner.runHere()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            case .triggersNotReaching(let name, let problem):
+                Text("Triggers Heard Here Aren\u{2019}t Reaching \(name)")
+                    .font(.headline)
+                Text(problem)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("\(name) runs this dashboard\u{2019}s automations, so sends from this computer are held. Trigger words, OSC, MIDI, dB levels and keystrokes only this computer gets are passed to \(name) to send; until that works they aren\u{2019}t sent anywhere. To send from this computer instead, run the automations here.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -325,6 +351,8 @@ struct HeldActionsBadge: View {
 enum HeldActionsBadgeReason: Equatable {
     /// Another computer runs this dashboard's automations.
     case otherComputerRuns(String)
+    /// Another computer runs them, but triggers heard here aren't reaching it (why).
+    case triggersNotReaching(String, problem: String)
     /// Just opened: checking whether another computer runs them.
     case looking
     /// Live mode is off and the Actions setting holds sends. This computer runs the
@@ -333,9 +361,11 @@ enum HeldActionsBadgeReason: Equatable {
     /// This computer runs them; these computers have the dashboard open and are holding.
     case alsoOpenOn([String])
 
-    static func make(decision: AutomationRunnerDecision, isLive: Bool, policy: OutsideActionPolicy) -> HeldActionsBadgeReason? {
+    static func make(decision: AutomationRunnerDecision, isLive: Bool, policy: OutsideActionPolicy,
+                     handOffProblem: String? = nil) -> HeldActionsBadgeReason? {
         switch decision {
         case .heldBy(let name):
+            if let handOffProblem { return .triggersNotReaching(name, problem: handOffProblem) }
             return .otherComputerRuns(name)
         case .looking:
             return .looking
@@ -352,6 +382,8 @@ enum HeldActionsBadgeReason: Equatable {
         switch self {
         case .otherComputerRuns(let name):
             return "\(name) runs this dashboard\u{2019}s automations; sends from here are held"
+        case .triggersNotReaching(let name, let problem):
+            return "Triggers heard here aren\u{2019}t reaching \(name): \(problem)"
         case .looking:
             return "Checking whether another computer runs this dashboard\u{2019}s automations"
         case .editing(let others):

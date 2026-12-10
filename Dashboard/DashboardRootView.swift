@@ -1597,6 +1597,14 @@ var body: some View {
                 // A computer stopped answering (or answers again): decide again.
                 DispatchQueue.main.async { syncAutomationRunner() }
             }
+            .onReceive(lanService.$automationPeerHealth.dropFirst()) { _ in
+                // A computer said whether it trusts this one, or which Relay it runs.
+                DispatchQueue.main.async { syncAutomationRunner() }
+            }
+            .onReceive(lanService.$pairedDevices.dropFirst()) { _ in
+                // Linked or unlinked here: only linked computers hold this one.
+                DispatchQueue.main.async { syncAutomationRunner() }
+            }
             .onChange(of: lanSharingEnabled, initial: false) { _, _ in
                 syncAutomationRunner()
             }

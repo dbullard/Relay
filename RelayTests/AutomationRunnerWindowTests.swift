@@ -108,7 +108,11 @@ final class DepartedPeerTests: XCTestCase {
     private let dashboard = "DASH-1"
 
     private func service() -> LANSharedTabsService {
-        LANSharedTabsService(pairingSecretStore: InMemoryPairingSecretStore(), defaults: defaults)
+        // FOH is linked with this computer.
+        DevicePairingStore.save(
+            DevicePairingStore.setEnabled(true, deviceId: "foh-id", deviceName: "FOH", deviceKind: nil, in: [:]),
+            to: defaults)
+        return LANSharedTabsService(pairingSecretStore: InMemoryPairingSecretStore(), defaults: defaults)
     }
 
     private func peer(_ id: String, service name: String, host: String) -> LANSharedTabsService.Peer {

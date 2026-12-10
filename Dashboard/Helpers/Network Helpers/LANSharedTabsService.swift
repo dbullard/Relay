@@ -1772,22 +1772,38 @@ nonisolated static let automationPeerSilenceSeconds: TimeInterval = 15
 /// When each claiming computer first missed an answer, by device ID; cleared when it answers.
 private var automationPeerUnansweredSince: [String: Date] = [:]
 private var automationLivenessTask: Task<Void, Never>?
-/// Replaces the network check, so tests decide whether a computer answers.
-var automationPeerAnswersOverride: ((Peer) async -> Bool)?
+/// What each computer claiming a dashboard last said about itself (`GET /peer/v1`), by device
+/// ID: whether it trusts this one, and whether it can take the triggers heard here.
+@Published private(set) var automationPeerHealth: [String: PeerHealth] = [:]
+/// Replaces the network check, so tests decide what a computer answers.
+var automationPeerAnswersOverride: ((Peer) async -> PeerHealth)?
+
+/// What a computer that runs the automations needs to take triggers heard on one that holds.
+nonisolated static let triggerHandOffFeatures = ["wordTriggerHandoff", "triggerFireHandoff"]
 
 /// What the other Relays say about the dashboards they run, for `AutomationRunnerCoordinator`.
 /// None while sharing is off: this computer then runs its own automations, even though it keeps
-/// browsing. Computers that stopped answering are left out.
+/// browsing. Only linked computers count, both ways: one this computer doesn't trust, or that
+/// says it doesn't trust this one, couldn't take the triggers heard here, so it doesn't hold
+/// this one. Computers that stopped answering are left out.
 func automationAnnouncements(from peers: [Peer]? = nil) -> [AutomationPeerAnnouncement] {
     let sharing = defaults.object(forKey: SettingsKeys.sharingEnabled) as? Bool ?? true
     guard sharing, hostingAllowedByEntitlement else { return [] }
     return (peers ?? self.peers).compactMap { peer in
-        guard let id = peer.automationDashboardID, !silentAutomationPeerIDs.contains(peer.deviceId) else { return nil }
+        guard let id = peer.automationDashboardID, !silentAutomationPeerIDs.contains(peer.deviceId),
+              DevicePairingStore.isAuthorized(deviceId: peer.deviceId, in: pairedDevices) else { return nil }
+        let health = automationPeerHealth[peer.deviceId]
+        if health == .doesNotTrustThisComputer { return nil }
+        var takesHandOffs: Bool?
+        if case .connected(let report)? = health {
+            takesHandOffs = Set(Self.triggerHandOffFeatures).isSubset(of: report.features)
+        }
         return AutomationPeerAnnouncement(
             deviceID: peer.deviceId,
             deviceName: peer.deviceName ?? peer.deviceId,
             dashboardID: id,
-            claim: peer.automationClaim
+            claim: peer.automationClaim,
+            takesHandOffs: takesHandOffs
         )
     }
 }
@@ -1801,38 +1817,46 @@ func checkAutomationPeersOnce(at now: Date? = nil) async {
         claimants[peer.deviceId] = peer
     }
     let askedAt = now ?? Date()
-    let answers = await withTaskGroup(of: (String, Bool).self) { group in
+    let answers = await withTaskGroup(of: (String, PeerHealth).self) { group in
         for (id, peer) in claimants {
             group.addTask { @MainActor [weak self] in
-                (id, await self?.automationPeerAnswers(peer) ?? false)
+                (id, await self?.automationPeerAnswers(peer) ?? .unreachable)
             }
         }
-        var collected: [(String, Bool)] = []
+        var collected: [(String, PeerHealth)] = []
         for await answer in group { collected.append(answer) }
         return collected
     }
     let checkedAt = now ?? Date()
     // Computers no longer claiming start afresh if they claim again.
     automationPeerUnansweredSince = automationPeerUnansweredSince.filter { claimants[$0.key] != nil }
-    for (id, answered) in answers {
-        if answered {
+    var health = automationPeerHealth.filter { claimants[$0.key] != nil }
+    for (id, answer) in answers {
+        switch answer {
+        case .connected, .doesNotTrustThisComputer:
             automationPeerUnansweredSince[id] = nil
-        } else if automationPeerUnansweredSince[id] == nil {
-            automationPeerUnansweredSince[id] = askedAt
+            health[id] = answer
+        case .olderRelay, .unreachable:
+            // Linked Computers off there (404) or no answer: it stops holding after the timeout.
+            // What it last said about itself stays until it answers again.
+            if automationPeerUnansweredSince[id] == nil {
+                automationPeerUnansweredSince[id] = askedAt
+            }
         }
     }
+    setIfChanged(\.automationPeerHealth, health)
     let silent = Set(automationPeerUnansweredSince.filter {
         checkedAt.timeIntervalSince($0.value) >= Self.automationPeerSilenceSeconds
     }.keys)
     setIfChanged(\.silentAutomationPeerIDs, silent)
 }
 
-/// Any answer from its Relay with sharing on (`GET /peer/v1`, which strangers get too) counts.
-private func automationPeerAnswers(_ peer: Peer) async -> Bool {
+/// Its Relay's health report (`GET /peer/v1`, signed, so it says whether it trusts this one).
+private func automationPeerAnswers(_ peer: Peer) async -> PeerHealth {
     if let automationPeerAnswersOverride { return await automationPeerAnswersOverride(peer) }
-    guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/peer/v1") else { return false }
+    guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/peer/v1") else { return .unreachable }
     let response = try? await URLSession.shared.data(for: makePeerRequest(url: url))
-    return (response?.1 as? HTTPURLResponse)?.statusCode == 200
+    return PeerHealth.from(statusCode: (response?.1 as? HTTPURLResponse)?.statusCode, body: response?.0)
 }
 
 #if DEBUG
@@ -1854,30 +1878,57 @@ var onForwardedWordTrigger: ((ForwardedWordTrigger) -> Bool)?
 var onForwardedTriggerFire: ((ForwardedTriggerFire) -> Bool)?
 
 /// Passes a trigger word heard here to the linked computer that runs the automations.
-func sendForwardedWordTrigger(_ trigger: ForwardedWordTrigger, toDeviceID runnerID: String) {
+/// `finished` gets nil once it took it, or what went wrong.
+func sendForwardedWordTrigger(_ trigger: ForwardedWordTrigger, toDeviceID runnerID: String,
+                              finished: (@MainActor (String?) -> Void)? = nil) {
     sendToAutomationRunner(trigger, path: "/automation/wordTrigger/v1", toDeviceID: runnerID,
-                           label: "Word trigger \"\(trigger.phrase)\"")
+                           label: "Word trigger \"\(trigger.phrase)\"", finished: finished)
 }
 
 /// Passes a trigger only this computer received to the linked computer that runs the automations.
-func sendForwardedTriggerFire(_ fire: ForwardedTriggerFire, toDeviceID runnerID: String) {
+func sendForwardedTriggerFire(_ fire: ForwardedTriggerFire, toDeviceID runnerID: String,
+                              finished: (@MainActor (String?) -> Void)? = nil) {
     sendToAutomationRunner(fire, path: "/automation/triggerFire/v1", toDeviceID: runnerID,
-                           label: "\(fire.kind) trigger")
+                           label: "\(fire.kind) trigger", finished: finished)
 }
 
-private func sendToAutomationRunner<T: Encodable>(_ payload: T, path: String, toDeviceID runnerID: String, label: String) {
+private func sendToAutomationRunner<T: Encodable>(_ payload: T, path: String, toDeviceID runnerID: String, label: String,
+                                                  finished: (@MainActor (String?) -> Void)?) {
     guard let peer = peers.filter({ $0.deviceId == runnerID }).max(by: { $0.lastSeen < $1.lastSeen }),
           let url = makePeerURL(host: peer.host, port: peer.port, path: path),
           let body = try? JSONEncoder().encode(payload) else {
         print("🟠 \(label) not passed on: \(runnerID) isn't on the network")
+        finished?(Self.handOffProblem(status: nil, runnerName: pairedDevices[runnerID]?.deviceName ?? runnerID, onNetwork: false))
         return
     }
     let request = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
+    let runnerName = peer.deviceName ?? runnerID
     Task.detached {
         let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode
         if status != 202 {
-            print("🟠 \(label) passed to \(peer.deviceName ?? runnerID): status \(status.map(String.init) ?? "no answer")")
+            print("🟠 \(label) passed to \(runnerName): status \(status.map(String.init) ?? "no answer")")
         }
+        await MainActor.run { finished?(Self.handOffProblem(status: status, runnerName: runnerName)) }
+    }
+}
+
+/// What went wrong passing a trigger to the computer that runs the automations, for the Held
+/// badge; nil when it took it (202).
+nonisolated static func handOffProblem(status: Int?, runnerName: String, onNetwork: Bool = true) -> String? {
+    guard onNetwork else { return "\(runnerName) isn\u{2019}t on the network." }
+    switch status {
+    case 202:
+        return nil
+    case 401, 403:
+        return "\(runnerName) doesn\u{2019}t trust this computer. Link them again in Settings \u{2192} Linked Computers."
+    case 404:
+        return "\(runnerName) has Linked Computers turned off, or runs an older Relay."
+    case 409:
+        return "\(runnerName) doesn\u{2019}t run this dashboard\u{2019}s automations right now."
+    case nil:
+        return "\(runnerName) didn\u{2019}t answer."
+    case let code?:
+        return "\(runnerName) answered with an error (\(code))."
     }
 }
 

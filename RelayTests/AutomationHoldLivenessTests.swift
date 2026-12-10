@@ -13,8 +13,18 @@ final class AutomationHoldLivenessTests: XCTestCase {
     private var silence: TimeInterval { LANSharedTabsService.automationPeerSilenceSeconds }
 
     private func service() -> LANSharedTabsService {
-        LANSharedTabsService(pairingSecretStore: InMemoryPairingSecretStore(), defaults: defaults)
+        // FOH and BOH are linked with this computer.
+        var paired: [String: PairedDevice] = [:]
+        for (id, name) in [("foh-id", "FOH"), ("boh-id", "BOH")] {
+            paired = DevicePairingStore.setEnabled(true, deviceId: id, deviceName: name, deviceKind: nil, in: paired)
+        }
+        DevicePairingStore.save(paired, to: defaults)
+        return LANSharedTabsService(pairingSecretStore: InMemoryPairingSecretStore(), defaults: defaults)
     }
+
+    /// A linked computer running this Relay answers.
+    private let answering = PeerHealth.connected(PeerHealthReport(
+        version: "9.9", features: LANSharedTabsService.peerFeatures, trustsYou: true, sharesVariablesWithYou: false))
 
     private func peer(_ id: String, _ name: String, host: String = "192.0.2.1",
                       claim: AutomationRunnerClaim? = AutomationRunnerClaim(epoch: 0, since: 500)) -> LANSharedTabsService.Peer {
@@ -39,7 +49,7 @@ final class AutomationHoldLivenessTests: XCTestCase {
     func testAComputerThatAnswersKeepsHoldingThisOne() async {
         let service = service()
         service.addPeerForTesting(peer("foh-id", "FOH"))
-        service.automationPeerAnswersOverride = { _ in true }
+        service.automationPeerAnswersOverride = { [answering] _ in answering }
 
         for step in 0...6 {
             await service.checkAutomationPeersOnce(at: t0.addingTimeInterval(Double(step) * 5))
@@ -51,7 +61,7 @@ final class AutomationHoldLivenessTests: XCTestCase {
     func testAComputerThatStopsAnsweringStopsHoldingThisOneAfterTheTimeout() async {
         let service = service()
         service.addPeerForTesting(peer("foh-id", "FOH"))
-        service.automationPeerAnswersOverride = { _ in false }
+        service.automationPeerAnswersOverride = { _ in .unreachable }
 
         await service.checkAutomationPeersOnce(at: t0)
         XCTAssertEqual(decision(service), .heldBy("FOH"), "one missed answer isn't enough")
@@ -68,7 +78,7 @@ final class AutomationHoldLivenessTests: XCTestCase {
         let service = service()
         service.addPeerForTesting(peer("foh-id", "FOH"))
         var answers = false
-        service.automationPeerAnswersOverride = { _ in answers }
+        service.automationPeerAnswersOverride = { [answering] _ in answers ? answering : .unreachable }
         await service.checkAutomationPeersOnce(at: t0)
         await service.checkAutomationPeersOnce(at: t0.addingTimeInterval(silence))
         XCTAssertEqual(decision(service), .runs(alsoOpenOn: []))
@@ -85,7 +95,7 @@ final class AutomationHoldLivenessTests: XCTestCase {
         service.addPeerForTesting(peer("foh-id", "FOH"))
         service.addPeerForTesting(peer("boh-id", "BOH", host: "192.0.2.2", claim: nil))
         var asked: [String] = []
-        service.automationPeerAnswersOverride = { asked.append($0.deviceId); return true }
+        service.automationPeerAnswersOverride = { [answering] in asked.append($0.deviceId); return answering }
 
         await service.checkAutomationPeersOnce(at: t0)
 
@@ -96,7 +106,7 @@ final class AutomationHoldLivenessTests: XCTestCase {
         let service = service()
         let foh = peer("foh-id", "FOH")
         service.addPeerForTesting(foh)
-        service.automationPeerAnswersOverride = { _ in false }
+        service.automationPeerAnswersOverride = { _ in .unreachable }
         await service.checkAutomationPeersOnce(at: t0)
 
         // FOH stops claiming (it closed the dashboard), so its missed answers are forgotten…
@@ -115,7 +125,7 @@ final class AutomationHoldLivenessTests: XCTestCase {
         defaults.set(false, forKey: "lan_sharing_enabled")
         let service = service()
         service.addPeerForTesting(peer("foh-id", "FOH"))
-        service.automationPeerAnswersOverride = { _ in true }
+        service.automationPeerAnswersOverride = { [answering] _ in answering }
         await service.checkAutomationPeersOnce(at: t0)
 
         XCTAssertEqual(service.automationAnnouncements(), [])
