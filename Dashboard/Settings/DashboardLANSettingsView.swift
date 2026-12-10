@@ -222,7 +222,8 @@ struct DashboardLANSettingsView: View {
         case .runs:
             return "When the same dashboard is open on several linked computers, one runs its automations and the others hold."
         case .heldBy(let name):
-            return "\(name) runs the open dashboard's automations. This computer holds."
+            let held = "\(name) runs the open dashboard's automations. This computer holds and passes it the triggers only it gets."
+            return runner.handOffProblem.map { "\(held) \($0)" } ?? held
         case .looking:
             return "Checking whether another computer already runs the open dashboard's automations."
         }

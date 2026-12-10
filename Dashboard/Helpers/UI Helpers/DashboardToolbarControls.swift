@@ -194,7 +194,9 @@ struct HeldActionsBadge: View {
         Reason.make(
             decision: runner.decision,
             isLive: isLive,
-            policy: OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode
+            policy: OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode,
+            handOffProblem: runner.handOffProblem,
+            differentVersionOn: runner.differentVersionOn
         )
     }
 
@@ -229,18 +231,26 @@ struct HeldActionsBadge: View {
     }
 
     private func icon(for reason: Reason) -> String {
-        if case .alsoOpenOn = reason { return "desktopcomputer" }
-        return "pause.circle.fill"
+        switch reason {
+        case .alsoOpenOn: return "desktopcomputer"
+        case .triggersNotReaching, .differentVersion: return "exclamationmark.triangle.fill"
+        default: return "pause.circle.fill"
+        }
     }
 
     private func iconColor(for reason: Reason) -> Color {
-        if case .alsoOpenOn = reason { return .secondary }
-        return .orange
+        switch reason {
+        case .alsoOpenOn: return .secondary
+        case .triggersNotReaching: return .red
+        default: return .orange
+        }
     }
 
     private func title(for reason: Reason) -> String {
         switch reason {
         case .otherComputerRuns, .looking, .editing: return "Held"
+        case .triggersNotReaching(let name, _): return "Not Reaching \(name)"
+        case .differentVersion(let names, _): return "Differs on \(names[0])"
         case .alsoOpenOn(let names): return "Also on \(names[0])"
         }
     }
@@ -256,7 +266,52 @@ struct HeldActionsBadge: View {
             case .otherComputerRuns(let name):
                 Text("\(name) Runs the Automations")
                     .font(.headline)
-                Text("This dashboard is also open on \(name), which runs its automations. Sends to consoles and other devices from this computer are held so they don\u{2019}t go out twice. Fire buttons and Button tiles still send.")
+                Text("This dashboard is also open on \(name), which runs its automations. Sends to consoles and other devices from this computer are held so they don\u{2019}t go out twice. Triggers only this computer gets (trigger words, OSC, MIDI, dB levels, keystrokes) are passed to \(name), which sends them. Fire buttons and Button tiles still send.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    Button("Run Automations Here") {
+                        showingExplanation = false
+                        runner.runHere()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            case .differentVersion(let names, let thisComputerRuns):
+                let list = ListFormatter.localizedString(byJoining: names)
+                Text("Different Version on \(list)")
+                    .font(.headline)
+                Text("\(list) \(names.count == 1 ? "has" : "have") this dashboard open, but \(names.count == 1 ? "its" : "their") automations differ from this computer\u{2019}s: nodes were added, removed or rewired since the copy. \(thisComputerRuns ? "This computer runs the automations and \(list) \(names.count == 1 ? "holds" : "hold")" : "\(list) \(names.count == 1 ? "runs" : "run") the automations and this computer holds"), so nothing goes out twice, but only one version\u{2019}s automations run.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("If they\u{2019}re meant to be different dashboards, make this one separate and each computer runs its own. If not, open the same version on both.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    if let makeSeparate = runner.makeSeparate {
+                        Button("Make This a Separate Dashboard") {
+                            showingExplanation = false
+                            makeSeparate()
+                        }
+                    }
+                    if !thisComputerRuns {
+                        Button("Run Automations Here") {
+                            showingExplanation = false
+                            runner.runHere()
+                        }
+                    }
+                }
+            case .triggersNotReaching(let name, let problem):
+                Text("Triggers Heard Here Aren\u{2019}t Reaching \(name)")
+                    .font(.headline)
+                Text(problem)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("\(name) runs this dashboard\u{2019}s automations, so sends from this computer are held. Trigger words, OSC, MIDI, dB levels and keystrokes only this computer gets are passed to \(name) to send; until that works they aren\u{2019}t sent anywhere. To send from this computer instead, run the automations here.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -325,6 +380,11 @@ struct HeldActionsBadge: View {
 enum HeldActionsBadgeReason: Equatable {
     /// Another computer runs this dashboard's automations.
     case otherComputerRuns(String)
+    /// Another computer runs them, but triggers heard here aren't reaching it (why).
+    case triggersNotReaching(String, problem: String)
+    /// These linked computers have a different version of this dashboard open (its automations
+    /// were added to, removed or rewired since the copy).
+    case differentVersion([String], thisComputerRuns: Bool)
     /// Just opened: checking whether another computer runs them.
     case looking
     /// Live mode is off and the Actions setting holds sends. This computer runs the
@@ -333,9 +393,18 @@ enum HeldActionsBadgeReason: Equatable {
     /// This computer runs them; these computers have the dashboard open and are holding.
     case alsoOpenOn([String])
 
-    static func make(decision: AutomationRunnerDecision, isLive: Bool, policy: OutsideActionPolicy) -> HeldActionsBadgeReason? {
+    static func make(decision: AutomationRunnerDecision, isLive: Bool, policy: OutsideActionPolicy,
+                     handOffProblem: String? = nil, differentVersionOn: [String] = []) -> HeldActionsBadgeReason? {
+        if !differentVersionOn.isEmpty {
+            switch decision {
+            case .heldBy: return .differentVersion(differentVersionOn, thisComputerRuns: false)
+            case .runs: return .differentVersion(differentVersionOn, thisComputerRuns: true)
+            case .looking: break
+            }
+        }
         switch decision {
         case .heldBy(let name):
+            if let handOffProblem { return .triggersNotReaching(name, problem: handOffProblem) }
             return .otherComputerRuns(name)
         case .looking:
             return .looking
@@ -352,6 +421,10 @@ enum HeldActionsBadgeReason: Equatable {
         switch self {
         case .otherComputerRuns(let name):
             return "\(name) runs this dashboard\u{2019}s automations; sends from here are held"
+        case .triggersNotReaching(let name, let problem):
+            return "Triggers heard here aren\u{2019}t reaching \(name): \(problem)"
+        case .differentVersion(let names, _):
+            return "A different version of this dashboard is open on \(ListFormatter.localizedString(byJoining: names))"
         case .looking:
             return "Checking whether another computer runs this dashboard\u{2019}s automations"
         case .editing(let others):

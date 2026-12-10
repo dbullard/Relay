@@ -491,7 +491,7 @@ private var browserViewerNotification: ActiveBrowserViewerNotification? = nil
 @Published public private(set) var unlinkedByPeer: [String: String] = [:]
 
 /// What this Relay can share, reported by `GET /peer/v1`.
-nonisolated static let peerFeatures = ["syncedTabs", "mirror", "variables", "batteryNames", "timecode", "unlink"]
+nonisolated static let peerFeatures = ["syncedTabs", "mirror", "variables", "batteryNames", "timecode", "unlink", "wordTriggerHandoff", "triggerFireHandoff"]
 
 /// This app's version, reported by `GET /peer/v1`.
 nonisolated static var appVersion: String {
@@ -848,6 +848,9 @@ private func startPollingTasks() {
     healthTask?.cancel()
     healthTask = nil
 
+    automationLivenessTask?.cancel()
+    automationLivenessTask = nil
+
     // Periodic refresh: re-browse every ~10s in case the network stack misses updates.
     refreshTask = Task { [weak self] in
         guard let self else { return }
@@ -892,6 +895,15 @@ private func startPollingTasks() {
             try? await Task.sleep(nanoseconds: 5_000_000_000)
         }
     }
+
+    // Its own loop, so a slow health check doesn't stretch the time a gone computer holds this one.
+    automationLivenessTask = Task { [weak self] in
+        while !Task.isCancelled {
+            guard let self, self.backgroundPollingAllowed else { break }
+            await self.checkAutomationPeersOnce()
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+        }
+    }
 }
 
 /// Mirror and synced-tab polling: paused while this computer is editing.
@@ -906,6 +918,9 @@ private func stopPollingTasks() {
 
     healthTask?.cancel()
     healthTask = nil
+
+    automationLivenessTask?.cancel()
+    automationLivenessTask = nil
 
     refreshTask?.cancel()
     refreshTask = nil
@@ -1292,6 +1307,10 @@ public struct Peer: Identifiable, Hashable {
     public var automationDashboardID: String? = nil
     /// Its claim to run that dashboard's automations; nil while it holds its sends.
     var automationClaim: AutomationRunnerClaim? = nil
+    /// The shape of that dashboard's automations there (`AutomationDashboardIdentity.fingerprint`).
+    var automationFingerprint: String? = nil
+    /// Its Bonjour service name, so it's forgotten when Bonjour says the service left.
+    public var serviceName: String? = nil
 
     /// True when a persisted peer reference (e.g. a Notify node's target) points at this peer.
     /// Accepts the display name too: builds that browsed without TXT records stored the
@@ -1409,6 +1428,11 @@ private func recordLiveSubscriber(deviceId: String, groupID: String) {
 // What tile this device is currently editing and which tiles are selected (set via setLocalPresence).
 private var automationDashboardID: String? = nil
 private var automationClaim: AutomationRunnerClaim? = nil
+private var automationFingerprint: String? = nil
+/// What this computer says on the network about the dashboard it runs (`setAutomationAnnouncement`).
+var advertisedAutomationDashboardID: String? { automationDashboardID }
+var advertisedAutomationClaim: AutomationRunnerClaim? { automationClaim }
+var advertisedAutomationFingerprint: String? { automationFingerprint }
 private var localPresenceTileID: String? = nil
 private var localPresenceGroupID: String? = nil
 private var localPresenceSelectedTileIDs: [String] = []
@@ -1739,12 +1763,188 @@ public func setSyncedTabs(
 /// Updates which tile this device is editing and which tiles are currently selected.
 /// Call whenever editingTileID, selectedTileIDs, or the active tab changes.
 /// Pass `nil`/empty when inspector closes or tab switches.
+
+// MARK: Who runs a dashboard's automations
+
+/// A computer claiming a dashboard's automations that hasn't answered for this long no longer
+/// holds this one. Bonjour can keep listing a computer long after it quit, crashed or slept,
+/// and the stale-peer prune pauses while editing, so the list alone can't be trusted.
+nonisolated static let automationPeerSilenceSeconds: TimeInterval = 15
+
+/// Computers whose claim is ignored because they stopped answering, by device ID.
+@Published private(set) var silentAutomationPeerIDs: Set<String> = []
+/// When each claiming computer first missed an answer, by device ID; cleared when it answers.
+private var automationPeerUnansweredSince: [String: Date] = [:]
+private var automationLivenessTask: Task<Void, Never>?
+/// What each computer claiming a dashboard last said about itself (`GET /peer/v1`), by device
+/// ID: whether it trusts this one, and whether it can take the triggers heard here.
+@Published private(set) var automationPeerHealth: [String: PeerHealth] = [:]
+/// Replaces the network check, so tests decide what a computer answers.
+var automationPeerAnswersOverride: ((Peer) async -> PeerHealth)?
+
+/// What a computer that runs the automations needs to take triggers heard on one that holds.
+nonisolated static let triggerHandOffFeatures = ["wordTriggerHandoff", "triggerFireHandoff"]
+
+/// What the other Relays say about the dashboards they run, for `AutomationRunnerCoordinator`.
+/// None while sharing is off: this computer then runs its own automations, even though it keeps
+/// browsing. Only linked computers count, both ways: one this computer doesn't trust, or that
+/// says it doesn't trust this one, couldn't take the triggers heard here, so it doesn't hold
+/// this one. Computers that stopped answering are left out.
+func automationAnnouncements(from peers: [Peer]? = nil) -> [AutomationPeerAnnouncement] {
+    let sharing = defaults.object(forKey: SettingsKeys.sharingEnabled) as? Bool ?? true
+    guard sharing, hostingAllowedByEntitlement else { return [] }
+    return (peers ?? self.peers).compactMap { peer in
+        guard let id = peer.automationDashboardID, !silentAutomationPeerIDs.contains(peer.deviceId),
+              DevicePairingStore.isAuthorized(deviceId: peer.deviceId, in: pairedDevices) else { return nil }
+        let health = automationPeerHealth[peer.deviceId]
+        if health == .doesNotTrustThisComputer { return nil }
+        var takesHandOffs: Bool?
+        if case .connected(let report)? = health {
+            takesHandOffs = Set(Self.triggerHandOffFeatures).isSubset(of: report.features)
+        }
+        return AutomationPeerAnnouncement(
+            deviceID: peer.deviceId,
+            deviceName: peer.deviceName ?? peer.deviceId,
+            dashboardID: id,
+            claim: peer.automationClaim,
+            takesHandOffs: takesHandOffs,
+            fingerprint: peer.automationFingerprint
+        )
+    }
+}
+
+/// Asks each computer that claims a dashboard whether it's still there. Runs in every view
+/// (unlike the stale-peer prune), so a computer left alone stops holding.
+func checkAutomationPeersOnce(at now: Date? = nil) async {
+    var claimants: [String: Peer] = [:]
+    for peer in peers where peer.automationDashboardID != nil && peer.automationClaim != nil {
+        if let known = claimants[peer.deviceId], known.lastSeen >= peer.lastSeen { continue }
+        claimants[peer.deviceId] = peer
+    }
+    let askedAt = now ?? Date()
+    let answers = await withTaskGroup(of: (String, PeerHealth).self) { group in
+        for (id, peer) in claimants {
+            group.addTask { @MainActor [weak self] in
+                (id, await self?.automationPeerAnswers(peer) ?? .unreachable)
+            }
+        }
+        var collected: [(String, PeerHealth)] = []
+        for await answer in group { collected.append(answer) }
+        return collected
+    }
+    let checkedAt = now ?? Date()
+    // Computers no longer claiming start afresh if they claim again.
+    automationPeerUnansweredSince = automationPeerUnansweredSince.filter { claimants[$0.key] != nil }
+    var health = automationPeerHealth.filter { claimants[$0.key] != nil }
+    for (id, answer) in answers {
+        switch answer {
+        case .connected, .doesNotTrustThisComputer:
+            automationPeerUnansweredSince[id] = nil
+            health[id] = answer
+        case .olderRelay, .unreachable:
+            // Linked Computers off there (404) or no answer: it stops holding after the timeout.
+            // What it last said about itself stays until it answers again.
+            if automationPeerUnansweredSince[id] == nil {
+                automationPeerUnansweredSince[id] = askedAt
+            }
+        }
+    }
+    setIfChanged(\.automationPeerHealth, health)
+    let silent = Set(automationPeerUnansweredSince.filter {
+        checkedAt.timeIntervalSince($0.value) >= Self.automationPeerSilenceSeconds
+    }.keys)
+    setIfChanged(\.silentAutomationPeerIDs, silent)
+}
+
+/// Its Relay's health report (`GET /peer/v1`, signed, so it says whether it trusts this one).
+private func automationPeerAnswers(_ peer: Peer) async -> PeerHealth {
+    if let automationPeerAnswersOverride { return await automationPeerAnswersOverride(peer) }
+    guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/peer/v1") else { return .unreachable }
+    let response = try? await URLSession.shared.data(for: makePeerRequest(url: url))
+    return PeerHealth.from(statusCode: (response?.1 as? HTTPURLResponse)?.statusCode, body: response?.0)
+}
+
+#if DEBUG
+func addPeerForTesting(_ peer: Peer) {
+    peers.removeAll { $0.endpointKey == peer.endpointKey }
+    peers.append(peer)
+}
+#endif
+
+// MARK: Trigger words passed between computers
+
+/// Takes a trigger word a linked computer heard while this one runs the automations; returns
+/// false when this computer doesn't run them (`AutomationRunnerCoordinator.receiveForwarded`).
+var onForwardedWordTrigger: ((ForwardedWordTrigger) -> Bool)?
+
+/// Takes a trigger only a linked computer received (OSC, MIDI, a dB level, a keystroke) while
+/// this one runs the automations; returns false when this computer doesn't run them
+/// (`AutomationRunnerCoordinator.receiveForwardedFire`).
+var onForwardedTriggerFire: ((ForwardedTriggerFire) -> Bool)?
+
+/// Passes a trigger word heard here to the linked computer that runs the automations.
+/// `finished` gets nil once it took it, or what went wrong.
+func sendForwardedWordTrigger(_ trigger: ForwardedWordTrigger, toDeviceID runnerID: String,
+                              finished: (@MainActor (String?) -> Void)? = nil) {
+    sendToAutomationRunner(trigger, path: "/automation/wordTrigger/v1", toDeviceID: runnerID,
+                           label: "Word trigger \"\(trigger.phrase)\"", finished: finished)
+}
+
+/// Passes a trigger only this computer received to the linked computer that runs the automations.
+func sendForwardedTriggerFire(_ fire: ForwardedTriggerFire, toDeviceID runnerID: String,
+                              finished: (@MainActor (String?) -> Void)? = nil) {
+    sendToAutomationRunner(fire, path: "/automation/triggerFire/v1", toDeviceID: runnerID,
+                           label: "\(fire.kind) trigger", finished: finished)
+}
+
+private func sendToAutomationRunner<T: Encodable>(_ payload: T, path: String, toDeviceID runnerID: String, label: String,
+                                                  finished: (@MainActor (String?) -> Void)?) {
+    guard let peer = peers.filter({ $0.deviceId == runnerID }).max(by: { $0.lastSeen < $1.lastSeen }),
+          let url = makePeerURL(host: peer.host, port: peer.port, path: path),
+          let body = try? JSONEncoder().encode(payload) else {
+        print("🟠 \(label) not passed on: \(runnerID) isn't on the network")
+        finished?(Self.handOffProblem(status: nil, runnerName: pairedDevices[runnerID]?.deviceName ?? runnerID, onNetwork: false))
+        return
+    }
+    let request = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
+    let runnerName = peer.deviceName ?? runnerID
+    Task.detached {
+        let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode
+        if status != 202 {
+            print("🟠 \(label) passed to \(runnerName): status \(status.map(String.init) ?? "no answer")")
+        }
+        await MainActor.run { finished?(Self.handOffProblem(status: status, runnerName: runnerName)) }
+    }
+}
+
+/// What went wrong passing a trigger to the computer that runs the automations, for the Held
+/// badge; nil when it took it (202).
+nonisolated static func handOffProblem(status: Int?, runnerName: String, onNetwork: Bool = true) -> String? {
+    guard onNetwork else { return "\(runnerName) isn\u{2019}t on the network." }
+    switch status {
+    case 202:
+        return nil
+    case 401, 403:
+        return "\(runnerName) doesn\u{2019}t trust this computer. Link them again in Settings \u{2192} Linked Computers."
+    case 404:
+        return "\(runnerName) has Linked Computers turned off, or runs an older Relay."
+    case 409:
+        return "\(runnerName) doesn\u{2019}t run this dashboard\u{2019}s automations right now."
+    case nil:
+        return "\(runnerName) didn\u{2019}t answer."
+    case let code?:
+        return "\(runnerName) answered with an error (\(code))."
+    }
+}
+
 /// The dashboard open here and this computer's claim to run its automations, advertised so
 /// another Relay with the same dashboard open can hold its sends (`AutomationRunnerCoordinator`).
-func setAutomationAnnouncement(dashboardID: String?, claim: AutomationRunnerClaim?) {
-    guard dashboardID != automationDashboardID || claim != automationClaim else { return }
+func setAutomationAnnouncement(dashboardID: String?, claim: AutomationRunnerClaim?, fingerprint: String? = nil) {
+    guard dashboardID != automationDashboardID || claim != automationClaim
+        || fingerprint != automationFingerprint else { return }
     automationDashboardID = dashboardID
     automationClaim = claim
+    automationFingerprint = fingerprint
     // Before `start()` there is nothing to update: starting advertises the current values.
     guard isStarted else { return }
     updateServerState()
@@ -2565,6 +2765,9 @@ private func makeTXTRecord() -> NWTXTRecord {
         if let automationClaim {
             record[AutomationRunnerTXT.claimKey] = AutomationRunnerTXT.encode(automationClaim)
         }
+        if let automationFingerprint {
+            record[AutomationRunnerTXT.fingerprintKey] = automationFingerprint
+        }
     }
 
     return record
@@ -2902,6 +3105,39 @@ func route(request: String) -> Data {
             return http404()
         }
         return http200Image(data: imageData)
+    }
+
+    // A trigger word heard on a linked computer that holds while this one runs the automations.
+    if method == "POST", path == "/automation/wordTrigger/v1" {
+        guard fullRelaySharingEnabled else { return http404() }
+        guard isAuthorized(), let requesterID = headers["x-relay-device-id"] else { return http401() }
+        guard bodyData.count <= 16_384,
+              var trigger = try? JSONDecoder().decode(ForwardedWordTrigger.self, from: bodyData) else {
+            return http400(message: "invalid_word_trigger_payload")
+        }
+        trigger.fromDeviceName = PairingInputSanitizer.deviceName(
+            pairedDevices[requesterID]?.deviceName ?? peers.first { $0.deviceId == requesterID }?.deviceName ?? "Another computer")
+        guard onForwardedWordTrigger?(trigger) == true else {
+            return httpStatusOnly(409, "Conflict")
+        }
+        return http202(json: Data("{\"ok\":true}".utf8))
+    }
+
+    // A trigger only a linked computer received (OSC, MIDI, a dB level, a keystroke) while it
+    // holds and this one runs the automations.
+    if method == "POST", path == "/automation/triggerFire/v1" {
+        guard fullRelaySharingEnabled else { return http404() }
+        guard isAuthorized(), let requesterID = headers["x-relay-device-id"] else { return http401() }
+        guard bodyData.count <= 16_384,
+              var fire = try? JSONDecoder().decode(ForwardedTriggerFire.self, from: bodyData) else {
+            return http400(message: "invalid_trigger_fire_payload")
+        }
+        fire.fromDeviceName = PairingInputSanitizer.deviceName(
+            pairedDevices[requesterID]?.deviceName ?? peers.first { $0.deviceId == requesterID }?.deviceName ?? "Another computer")
+        guard onForwardedTriggerFire?(fire) == true else {
+            return httpStatusOnly(409, "Conflict")
+        }
+        return http202(json: Data("{\"ok\":true}".utf8))
     }
 
     if method == "POST", path == "/notify" {
@@ -3734,11 +3970,26 @@ private func startBrowse() {
         }
     }
 
-    browser?.browseResultsChangedHandler = { [weak self] results, _ in
+    let thisBrowser = browser
+    browser?.browseResultsChangedHandler = { [weak self, weak thisBrowser] results, changes in
+        let removed = changes.compactMap { change -> String? in
+            guard case let .removed(result) = change,
+                  case let .service(name: name, type: _, domain: _, interface: _) = result.endpoint else { return nil }
+            return name
+        }
+        let remaining = results.compactMap { result -> String? in
+            guard case let .service(name: name, type: _, domain: _, interface: _) = result.endpoint else { return nil }
+            return name
+        }
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.lastBrowseUpdateAt = Date()
             self.updatePeers(from: results)
+            // Only the browser now running: the 10 s re-browse replaces it, and a replaced
+            // browser's last word mustn't make computers that are still here disappear.
+            if let thisBrowser, self.browser === thisBrowser {
+                self.forgetPeers(departedServiceNames: Self.departedServiceNames(removed: removed, remaining: remaining))
+            }
         }
     }
 
@@ -3766,6 +4017,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
         var txtSharesTimecode = false
         var txtAutomationDashboardID: String? = nil
         var txtAutomationClaim: AutomationRunnerClaim? = nil
+        var txtAutomationFingerprint: String? = nil
 
         switch r.metadata {
         case .bonjour(let bonjour):
@@ -3784,6 +4036,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
             txtSharesTimecode = bonjour[LANKeys.timecode] == "1"
             txtAutomationDashboardID = bonjour[AutomationRunnerTXT.dashboardKey].flatMap { $0.isEmpty ? nil : $0 }
             txtAutomationClaim = AutomationRunnerTXT.decodeClaim(bonjour[AutomationRunnerTXT.claimKey])
+            txtAutomationFingerprint = bonjour[AutomationRunnerTXT.fingerprintKey].flatMap { $0.isEmpty ? nil : $0 }
         default:
             break
         }
@@ -3830,7 +4083,9 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
                             lastSeen: Date(),
                             sharesTimecode: txtSharesTimecode,
                             automationDashboardID: txtAutomationDashboardID,
-                            automationClaim: txtAutomationClaim
+                            automationClaim: txtAutomationClaim,
+                            automationFingerprint: txtAutomationFingerprint,
+                            serviceName: serviceName
                         )
                         self.mergePeer(peer)
                     }
@@ -3840,6 +4095,35 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
         }
         conn.start(queue: .global(qos: .userInitiated))
     }
+}
+
+/// Services Bonjour says left that it no longer lists on any network interface (a computer on
+/// Wi-Fi and Ethernet that drops one is still here).
+nonisolated static func departedServiceNames(removed: [String], remaining: [String]) -> Set<String> {
+    Set(removed).subtracting(remaining)
+}
+
+/// Forgets the computers whose Bonjour service left, at once and in every view (the stale-peer
+/// prune pauses while editing), with their tabs, presence and auth-failure flags.
+func forgetPeers(departedServiceNames names: Set<String>) {
+    guard !names.isEmpty else { return }
+    let departed = Set(peers.filter { $0.serviceName.map(names.contains) == true }.map(\.endpointKey))
+    guard !departed.isEmpty else { return }
+    let cleanup = Self.applyingPeerRemoval(
+        departedEndpointKeys: departed,
+        peers: peers,
+        peerManifests: peerManifests,
+        peerSyncedManifests: peerSyncedManifests,
+        peerPresence: peerPresence,
+        authFailedPeerEndpointKeys: authFailedPeerEndpointKeys
+    )
+    peers = cleanup.peers
+    peerManifests = cleanup.peerManifests
+    peerSyncedManifests = cleanup.peerSyncedManifests
+    peerPresence = cleanup.peerPresence
+    setIfChanged(\.authFailedPeerEndpointKeys, cleanup.authFailedPeerEndpointKeys)
+    rebuildSyncedRemoteManifests()
+    rebuildRemoteTabs()
 }
 
 private func mergePeer(_ peer: Peer) {
@@ -4572,9 +4856,37 @@ static func applyingStalePeerCleanup(
     guard !stale.isEmpty else {
         return (peers, peerManifests, peerSyncedManifests, peerPresence, authFailedPeerEndpointKeys, false)
     }
+    let removed = applyingPeerRemoval(
+        departedEndpointKeys: Set(stale.map(\.endpointKey)),
+        peers: peers,
+        peerManifests: peerManifests,
+        peerSyncedManifests: peerSyncedManifests,
+        peerPresence: peerPresence,
+        authFailedPeerEndpointKeys: authFailedPeerEndpointKeys
+    )
+    return (removed.peers, removed.peerManifests, removed.peerSyncedManifests, removed.peerPresence,
+            removed.authFailedPeerEndpointKeys, true)
+}
 
+/// Drops these computers with their cached manifests (mirror and synced), presence and
+/// auth-failure flags. Pure, so it can be tested without a network.
+static func applyingPeerRemoval(
+    departedEndpointKeys: Set<String>,
+    peers: [Peer],
+    peerManifests: [String: [LANSharedTabManifest]],
+    peerSyncedManifests: [String: [SyncedTabManifest]],
+    peerPresence: [String: SyncedPresencePayload],
+    authFailedPeerEndpointKeys: Set<String>
+) -> (
+    peers: [Peer],
+    peerManifests: [String: [LANSharedTabManifest]],
+    peerSyncedManifests: [String: [SyncedTabManifest]],
+    peerPresence: [String: SyncedPresencePayload],
+    authFailedPeerEndpointKeys: Set<String>
+) {
+    let stale = peers.filter { departedEndpointKeys.contains($0.endpointKey) }
     var newPeers = peers
-    newPeers.removeAll { $0.lastSeen < cutoff }
+    newPeers.removeAll { departedEndpointKeys.contains($0.endpointKey) }
 
     var newManifests = peerManifests
     var newSyncedManifests = peerSyncedManifests
@@ -4587,7 +4899,7 @@ static func applyingStalePeerCleanup(
         newAuthFailed.remove(dead.endpointKey)
     }
 
-    return (newPeers, newManifests, newSyncedManifests, newPresence, newAuthFailed, true)
+    return (newPeers, newManifests, newSyncedManifests, newPresence, newAuthFailed)
 }
 
     // MARK: - Device Kind Helper
