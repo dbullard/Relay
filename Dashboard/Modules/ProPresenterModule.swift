@@ -62,6 +62,9 @@ struct ProPresenterModuleConfig: Codable, Equatable, Hashable, Identifiable {
     var audienceMessageFlashIndefinite: Bool = false
     /// Show request/response/debug text inside the tile.
     var showDebugInfo: Bool = false
+    /// Show the connection's IP (or host name) and port under the profile name. Off by
+    /// default; tiles saved before this option existed decode with it off too.
+    var showHostAndPort: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -88,9 +91,29 @@ struct ProPresenterModuleConfig: Codable, Equatable, Hashable, Identifiable {
         case audienceMessageFlashRepeatCount
         case audienceMessageFlashIndefinite
         case showDebugInfo
+        case showHostAndPort
     }
 
     init() {}
+
+    /// "host:port" for the tile's address line, from a saved profile's host and port.
+    /// Accepts what people type in Settings: a scheme, a trailing slash, a port already in
+    /// the host, or a bare IPv6 address. nil when there is no host.
+    static func addressText(host: String, port: Int) -> String? {
+        var trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        // A bare IPv6 address isn't a valid URL host; bracket it before parsing.
+        if !trimmed.contains("://"), !trimmed.hasPrefix("["), trimmed.filter({ $0 == ":" }).count >= 2 {
+            trimmed = "[\(trimmed)]"
+        }
+        let candidate = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
+        guard let components = URLComponents(string: candidate),
+              let parsedHost = components.host, !parsedHost.isEmpty else {
+            return "\(trimmed):\(port)"
+        }
+        let shownHost = parsedHost.contains(":") && !parsedHost.hasPrefix("[") ? "[\(parsedHost)]" : parsedHost
+        return "\(shownHost):\(components.port ?? port)"
+    }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -124,6 +147,7 @@ struct ProPresenterModuleConfig: Codable, Equatable, Hashable, Identifiable {
         audienceMessageFlashRepeatCount = try container.decodeIfPresent(Int.self, forKey: .audienceMessageFlashRepeatCount) ?? 5
         audienceMessageFlashIndefinite = try container.decodeIfPresent(Bool.self, forKey: .audienceMessageFlashIndefinite) ?? false
         showDebugInfo = try container.decodeIfPresent(Bool.self, forKey: .showDebugInfo) ?? false
+        showHostAndPort = try container.decodeIfPresent(Bool.self, forKey: .showHostAndPort) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -150,6 +174,7 @@ struct ProPresenterModuleConfig: Codable, Equatable, Hashable, Identifiable {
         try container.encode(audienceMessageFlashRepeatCount, forKey: .audienceMessageFlashRepeatCount)
         try container.encode(audienceMessageFlashIndefinite, forKey: .audienceMessageFlashIndefinite)
         try container.encode(showDebugInfo, forKey: .showDebugInfo)
+        try container.encode(showHostAndPort, forKey: .showHostAndPort)
     }
 }
 
@@ -3004,7 +3029,25 @@ struct ProPresenterModuleView: View {
            let p = profiles.first(where: { $0.id == id }) {
             return p.name
         }
-        return sortedProfiles.isEmpty ? "No Profile Selected" : "Missing Profile"
+        // The setup card below says what's missing.
+        return "ProPresenter"
+    }
+
+    private var selectedProfile: ProPresenterConnectionProfile? {
+        guard let id = config.connectionProfileID else { return nil }
+        return profiles.first(where: { $0.id == id })
+    }
+
+    /// The "Show IP and Port" line: the selected connection's host and port.
+    private var addressLine: String? {
+        guard config.showHostAndPort, let profile = selectedProfile else { return nil }
+        return ProPresenterModuleConfig.addressText(host: profile.host, port: profile.port)
+    }
+
+    private var setupMessage: String {
+        sortedProfiles.isEmpty
+            ? "Add a ProPresenter connection in Settings, then choose it in this tile's settings."
+            : "This tile's connection was removed. Choose another in this tile's settings."
     }
 
     private var baseFontSize: CGFloat {
@@ -3262,6 +3305,18 @@ struct ProPresenterModuleView: View {
 		let connected = state.status.isConnected || (state.lastUpdated != nil && state.lastError == nil)
 		// Only a polling, live tile judges its data; otherwise the status reads as live.
 		let liveStatusActive = effectiveLiveMode && state.isPolling
+		let hasConnection = selectedProfile != nil
+		// Live, not connected, no error yet: the first poll hasn't answered.
+		let isConnecting = effectiveLiveMode && !connected && (state.lastError?.isEmpty ?? true)
+		let headerStatus: (icon: String, color: Color, text: String) = {
+			if !hasConnection { return ("questionmark.circle", resolvedSecondaryColor, "Not set up") }
+			if effectiveLiveMode {
+				if connected { return ("checkmark.circle.fill", .green, "Connected") }
+				if isConnecting { return ("circle.dotted", .yellow, "Connecting") }
+				return ("exclamationmark.triangle.fill", .red, "Offline")
+			}
+			return (probeIcon, probeColor, probeStatusText)
+		}()
 		let arrangementSuffix: String = {
 			guard config.showPresentationName, config.showArrangementName else { return "" }
 			let arrangement = state.status.arrangementName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -3289,7 +3344,8 @@ struct ProPresenterModuleView: View {
 		let headerInfo = proPresenterSlideNumberText(status: state.status, state: state)
 		let headerGroupText = proPresenterGroupText(status: state.status)
 		let fallbackGroupText = state.status.groupName ?? state.lastGroupName ?? headerGroupText
-		let headerTitle = "Current"
+		// "Next" on a Next Slide tile, which shows the next slide in its only card.
+		let headerTitle = config.dataMode.primaryLabel
         let showHeaderBar = config.dataMode.isSlideMode
         let showGroupName = config.showGroupName
         let showGroupColor = config.showGroupColor
@@ -3403,12 +3459,12 @@ struct ProPresenterModuleView: View {
         VStack(alignment: .leading, spacing: 10) {
             // Header
             HStack(spacing: 10) {
-                // Shape as well as colour says connected vs offline.
-                Image(systemName: effectiveLiveMode ? (connected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill") : probeIcon)
+                // Shape as well as colour says the state: set up, connecting, connected, offline.
+                Image(systemName: headerStatus.icon)
                     .font(.system(size: baseFontSize * 0.9, weight: .semibold))
-                    .foregroundStyle(effectiveLiveMode ? (connected ? .green : .red) : probeColor)
+                    .foregroundStyle(headerStatus.color)
                     .accessibilityLabel("ProPresenter connection")
-                    .accessibilityValue(effectiveLiveMode ? (connected ? "Connected" : "Offline") : probeStatusText)
+                    .accessibilityValue(headerStatus.text)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(applyCapitalization(resolvedProfileDisplay()))
@@ -3416,31 +3472,21 @@ struct ProPresenterModuleView: View {
                         .foregroundStyle(resolvedPrimaryColor)
                         .lineLimit(1)
 
-                    if config.showPresentationName {
-                        if let pres = state.status.presentationName, !pres.isEmpty {
-                            Text(applyCapitalization(pres) + arrangementSuffix)
-                                .font(.system(size: baseFontSize * 0.65, weight: .regular))
-                                .foregroundStyle(resolvedSecondaryColor)
-                                .lineLimit(1)
-                        } else {
-                            if config.dataMode.isSlideMode {
-                                // Fallback: show connection details if presentation name is unavailable.
-                                let hostPort = state.lastRequestDescription
-                                    .map { desc -> String in
-                                        if let range = desc.range(of: "  ") {
-                                            return String(desc[..<range.lowerBound])
-                                        }
-                                        return desc
-                                    }
+                    if config.showPresentationName,
+                       let pres = state.status.presentationName, !pres.isEmpty {
+                        Text(applyCapitalization(pres) + arrangementSuffix)
+                            .font(.system(size: baseFontSize * 0.65, weight: .regular))
+                            .foregroundStyle(resolvedSecondaryColor)
+                            .lineLimit(1)
+                    }
 
-                                if let hostPort, !hostPort.isEmpty {
-                                    Text(hostPort)
-                                        .font(.system(size: baseFontSize * 0.65, weight: .regular))
-                                        .foregroundStyle(resolvedSecondaryColor)
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
+                    if let addressLine {
+                        Text(addressLine)
+                            .font(.system(size: baseFontSize * 0.65, weight: .regular).monospacedDigit())
+                            .foregroundStyle(resolvedSecondaryColor)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .accessibilityLabel("Address \(addressLine)")
                     }
                 }
 
@@ -3460,8 +3506,21 @@ struct ProPresenterModuleView: View {
                     }
                 }
             }
+            if !hasConnection {
+                // Nothing to connect to: say what to do instead of a red error.
+                ProPresenterInfoCard(
+                    title: applyCapitalization("Not set up"),
+                    text: setupMessage,
+                    font: .system(size: baseFontSize * 0.65, weight: .regular),
+                    maxLines: 4,
+                    textColor: resolvedPrimaryColor,
+                    titleColor: resolvedSecondaryColor,
+                    headerFont: headerFont,
+                    textAlignment: resolvedTextAlignment,
+                    horizontalAlignment: resolvedHorizontalAlignment
+                )
+            } else if effectiveLiveMode || state.lastUpdated != nil {
             // Primary content — only shown in live mode or when frozen data exists
-            if effectiveLiveMode || state.lastUpdated != nil {
             VStack(alignment: .leading, spacing: 10) {
 			if shouldShowPrimaryCard {
 				let isTimerLike = (config.dataMode == .timerVideoCountdown || config.dataMode == .timersCurrent)
@@ -3595,25 +3654,31 @@ struct ProPresenterModuleView: View {
                     flashRepeatCount: messageFlashRepeatCount,
                     flashIndefinite: messageFlashIndefinite
                 )
-                }
-            } else if !connected {
-                let message = (state.lastError?.isEmpty == false) ? state.lastError! : "Connection error."
+            } else {
+                // Not connected and nothing to show: say why. (This used to sit in an
+                // unreachable branch, so an offline tile showed an empty body.)
+                let message = (state.lastError?.isEmpty == false)
+                    ? state.lastError!
+                    : (isConnecting ? "Waiting for ProPresenter…" : "Connection error.")
                 ProPresenterInfoCard(
                     title: applyCapitalization(config.dataMode.primaryLabel),
-                    text: applyCapitalization(message),
-                    font: .system(size: baseFontSize * 0.85, weight: primaryFontWeight),
+                    text: message,
+                    font: .system(size: baseFontSize * 0.7, weight: .regular),
                     maxLines: 3,
                     textColor: resolvedPrimaryColor,
                     titleColor: resolvedSecondaryColor,
+                    headerFont: headerFont,
                     textAlignment: resolvedTextAlignment,
                     horizontalAlignment: resolvedHorizontalAlignment
                 )
             }
+                }
 
             if config.dataMode == .stageMessage, let messageLastReceivedText {
+                // Tile text colour and scale, like the rest of the tile.
                 Text(messageLastReceivedText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: headerFontSize).monospacedDigit())
+                    .foregroundStyle(resolvedSecondaryColor)
             }
 
             // Next preview (slides only)
@@ -3705,6 +3770,9 @@ struct ProPresenterModuleView: View {
                 }
             }
             }
+            // Full width, so the status badge sits at the tile's trailing edge even when the
+            // content is narrow.
+            .frame(maxWidth: .infinity, alignment: .leading)
             // Slide content goes dim and badged when the last good poll is old or failed,
             // so an old slide never passes as "Current".
             .liveDataStatus(
@@ -3893,6 +3961,9 @@ struct ProPresenterModuleView: View {
             Spacer(minLength: 0)
         }
         .padding(10)
+        // Top-aligned and allowed to be shorter than its content: on a small tile the
+        // content runs off the bottom instead of pushing the status and name off the top.
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
             guard !isLANSnapshotRendering else { return }
             if effectiveLiveMode {
@@ -4101,8 +4172,6 @@ struct ProPresenterModuleEditView: View {
 
                 HStack {
                     Text("Profile")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     Spacer()
                     Picker(
                         "",
@@ -4133,6 +4202,8 @@ struct ProPresenterModuleEditView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    toggleRow("Show IP and Port", isOn: $config.showHostAndPort)
                 }
             }
 
@@ -4153,11 +4224,6 @@ struct ProPresenterModuleEditView: View {
                     .labelsHidden()
                     .frame(maxWidth: 220)
                 }
-
-                Text("This controls which ProPresenter endpoint the module polls (slides, timers, etc.).")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
 
 				// Timers picker (only in settings UI)
 				if config.dataMode == .timersCurrent {
