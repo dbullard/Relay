@@ -300,8 +300,9 @@ enum DashboardResizeSnappingHelper {
         var newWidth = max(minWidth, rawWidth)
         var newHeight = max(minHeight, rawHeight)
 
-        // Grid snapping for resize dimensions.
-        if isShiftDown, gridSize > 0, activeGuides.isEmpty {
+        // Grid snapping for resize dimensions: the Snap to Grid setting on its own
+        // (a touchscreen has no Shift key), or Shift as before.
+        if snapToGrid || isShiftDown, gridSize > 0, activeGuides.isEmpty {
             func snapDim(_ v: CGFloat) -> CGFloat { (v / gridSize).rounded() * gridSize }
 
             switch orientation {

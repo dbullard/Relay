@@ -118,7 +118,31 @@ struct DashboardTileContainer: View {
         }
     }
 
+    /// A move that began but whose gesture stopped tracking without `onEnded`
+    /// clearing `didBeginDrag` was cancelled. Left alone, the canvas would stay in
+    /// "dragging tiles" mode, which turns off the top toolbar's hit-testing, so
+    /// taps on the toolbar would fall through to the tile underneath it.
+    static func moveDragWasCancelled(gestureTracking: Bool, didBeginDrag: Bool) -> Bool {
+        !gestureTracking && didBeginDrag
+    }
+
     @GestureState private var dragOffset: CGSize = .zero
+    /// True while the move `DragGesture` is tracking. `@GestureState` resets when
+    /// the gesture ends *or* is cancelled, but `onEnded` runs only on a normal
+    /// release, so this is how a cancelled move gets cleaned up. See
+    /// `moveDragWasCancelled`.
+    @GestureState private var isMoveGestureTracking: Bool = false
+    /// Briefly masks the move gesture off, which makes SwiftUI cancel it. Set when
+    /// a move's release never arrived (see `lostReleaseMonitor`).
+    @State private var isMoveGestureSuspended: Bool = false
+    #if os(macOS)
+    /// Watches for a new press while this tile is moving. With one pointer that
+    /// can't happen unless the release that should have ended the move was lost,
+    /// as a touchscreen driver (FOH's UPDD, say) can. SwiftUI then keeps the
+    /// move alive with no end or cancel, the canvas stays in "dragging tiles" mode,
+    /// and taps on the top toolbar fall through to the tile underneath it.
+    @State private var lostReleaseMonitor: Any?
+    #endif
     @State private var lastDragTranslation: CGSize = .zero
     @State private var didBeginDrag: Bool = false
     @State private var isGroupResizeActive: Bool = false
@@ -240,7 +264,7 @@ struct DashboardTileContainer: View {
 
                 // Handles are already gated by isLiveMode and by `showsIndicator`.
                 // This layer is intentionally sized larger than the tile so the
-                // 28pt resize-handle hit halos remain reachable past the edges.
+                // 44pt resize-handle hit halos remain reachable past the edges.
                 resizeHandlesLayer(size: size, interactionSession: interactionSession)
             }
         }
@@ -364,6 +388,14 @@ struct DashboardTileContainer: View {
         }
         actions.draggingTilesChanged(false)
     }
+
+    #if os(macOS)
+    private func removeLostReleaseMonitor() {
+        guard let monitor = lostReleaseMonitor else { return }
+        NSEvent.removeMonitor(monitor)
+        lostReleaseMonitor = nil
+    }
+    #endif
 
     /// Applies the session's accumulated group-resize deltas to every
     /// follower tile's stored model exactly once, then resets the session.
@@ -836,6 +868,11 @@ struct DashboardTileContainer: View {
         }
 
         let interactiveTile = coreTile
+            // The tile body's hit shape. It must come before the overlays: applied
+            // after them it clipped hit-testing to the tile's rectangle, so the half
+            // of each resize handle's hit area that reaches past the edge never got
+            // a click or touch.
+            .contentShape(Rectangle())
             .overlay {
                 if isSelected || !activeSnapEdges.isEmpty {
                     selectionOutlineLayer(size: size)
@@ -845,6 +882,7 @@ struct DashboardTileContainer: View {
             .overlay {
                 if !remoteEditors.isEmpty && !isLiveMode {
                     remotePresenceOverlay(size: size)
+                        .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .top) {
@@ -856,7 +894,6 @@ struct DashboardTileContainer: View {
                 }
             }
             .animation(.easeOut(duration: 0.12), value: isTileResizeActive)
-            .contentShape(Rectangle())
             // This tile's OWN drag is rendered via `dragOffset`, SwiftUI's native
             // `@GestureState` -- private to this view instance, updated in lockstep
             // with the gesture recognizer, and never the cause of the invalidation
@@ -901,6 +938,25 @@ struct DashboardTileContainer: View {
                 interactionSession.reset()
                 actions.draggingTilesChanged(false)
             }
+            .onChange(of: isMoveGestureTracking) { _, tracking in
+                guard Self.moveDragWasCancelled(gestureTracking: tracking, didBeginDrag: didBeginDrag) else { return }
+                clearActiveSnapEdgesIfNeeded()
+                cancelMoveDrag()
+            }
+            #if os(macOS)
+            .onChange(of: didBeginDrag) { _, began in
+                removeLostReleaseMonitor()
+                guard began else { return }
+                lostReleaseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+                    // The move's release was lost: cancel the move (the gesture-state
+                    // reset above does the cleanup), then let the gesture work again.
+                    isMoveGestureSuspended = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { isMoveGestureSuspended = false }
+                    return event
+                }
+            }
+            .onDisappear { removeLostReleaseMonitor() }
+            #endif
             .onChange(of: isLiveMode) { _, isLive in
                 guard isLive,
                       isTileResizeActive
@@ -926,6 +982,9 @@ struct DashboardTileContainer: View {
                 state = snapResult.translation
 
                 updateActiveSnapEdgesIfNeeded(snapResult.snapEdges)
+            }
+            .updating($isMoveGestureTracking) { _, tracking, _ in
+                tracking = true
             }
                 .onChanged { value in
                     guard !isLiveMode, !draggingDisabled, !isPCORundownColumnResizeActive, !isTileResizeActive else {
@@ -1149,7 +1208,7 @@ struct DashboardTileContainer: View {
         let tileWithGestures = interactiveTile
             // Let explicit child controls, like rundown column resize handles,
             // own their drag gestures without also moving the entire tile.
-            .gesture(dragGesture, including: isLiveMode ? .subviews : .gesture)
+            .gesture(dragGesture, including: (isLiveMode || isMoveGestureSuspended) ? .subviews : .gesture)
             // One exclusive single-tap gesture handles both click and double-click.
             // Exclusive (`.gesture`), so a Button or text field inside the tile wins
             // its own clicks and they don't select or open the tile. Single-count,

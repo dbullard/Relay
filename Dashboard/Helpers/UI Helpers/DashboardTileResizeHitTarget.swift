@@ -7,13 +7,11 @@ import CoreGraphics
 /// points shrinks with the zoom: the old fixed 14pt radius was only 3.5pt on screen
 /// at 25%. The radius here is the on-screen target divided by the zoom.
 enum DashboardTileResizeHitTarget {
-    /// On-screen hit radius: a 28pt target on macOS, 44pt on iPad.
+    /// On-screen hit radius: a 44pt, finger-sized target. macOS needs it too: a Mac
+    /// with a touchscreen (FOH's UPDD driver) sends touches as mouse clicks, and the
+    /// old 28pt target was hard to hit with a finger.
     static var platformOnScreenRadius: CGFloat {
-        #if os(iOS)
-        return 22
-        #else
-        return 14
-        #endif
+        22
     }
 
     /// Hit radius in canvas points for a handle on a tile of `tileSize`.

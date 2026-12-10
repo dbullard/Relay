@@ -17,6 +17,11 @@ final class DashboardTileResizeHitTargetTests: XCTestCase {
         XCTAssertEqual(radius * 2 * 0.5, 44, accuracy: 0.0001)
     }
 
+    func testPlatformRadiusGivesAFingerSized44PointTarget() {
+        // The Mac drives touchscreens too (FOH), so its handles need the iPad's 44pt target.
+        XCTAssertEqual(DashboardTileResizeHitTarget.platformOnScreenRadius * 2, 44, accuracy: 0.0001)
+    }
+
     func testRadiusIsCappedOnSmallTilesSoTheyStayMovable() {
         // 25% zoom would want 56 canvas points; a 90pt tile caps at a third of its side.
         let radius = DashboardTileResizeHitTarget.hitRadius(viewportZoom: 0.25, tileSize: CGSize(width: 90, height: 300), onScreenRadius: 14)
