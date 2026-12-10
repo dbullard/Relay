@@ -112,17 +112,54 @@ final class PCORundownConfigTests: XCTestCase {
         XCTAssertEqual(decoded, PCOModuleConfig.rundownDefault())
     }
 
-    func testTimeFirstThenDotsIsSavedAndLoaded() throws {
+    func testDotsIsSavedAndLoaded() throws {
         var config = PCOModuleConfig.rundownDefault()
-        config.rundownServiceTimeCellStyle = .timeFirstThenDots
+        config.rundownServiceTimeCellStyle = .dots
 
         let data = try JSONEncoder().encode(config)
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(object["rundownServiceTimeCellStyle"] as? String, "timeFirstThenDots")
+        XCTAssertEqual(object["rundownServiceTimeCellStyle"] as? String, "dots")
 
         let decoded = try JSONDecoder().decode(PCOModuleConfig.self, from: data)
-        XCTAssertEqual(decoded.rundownServiceTimeCellStyle, .timeFirstThenDots)
+        XCTAssertEqual(decoded.rundownServiceTimeCellStyle, .dots)
         XCTAssertEqual(decoded, config)
+    }
+
+    /// Tiles saved with 2.2.2's "Time first, then dots" open as Dots, keep every other
+    /// setting, and save the new value from then on.
+    func testTimeFirstThenDotsTileMigratesToDots() throws {
+        var config = PCOModuleConfig.rundownDefault()
+        config.showRundownKeyColumn = false
+        config.rundownKeyColumnWidth = 77
+        let data = try JSONEncoder().encode(config)
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["rundownServiceTimeCellStyle"] = "timeFirstThenDots"
+        let saved222 = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(PCOModuleConfig.self, from: saved222)
+
+        XCTAssertEqual(decoded.rundownServiceTimeCellStyle, .dots)
+        XCTAssertFalse(decoded.showRundownKeyColumn)
+        XCTAssertEqual(decoded.rundownKeyColumnWidth, 77)
+
+        let resaved = try JSONEncoder().encode(decoded)
+        let resavedObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: resaved) as? [String: Any])
+        XCTAssertEqual(resavedObject["rundownServiceTimeCellStyle"] as? String, "dots")
+    }
+
+    func testCellStyleMigrationAndPicker() throws {
+        XCTAssertEqual(PCORundownServiceTimeCellStyle.migrated(fromStoredValue: "timeFirstThenDots"), .dots)
+        XCTAssertEqual(PCORundownServiceTimeCellStyle.migrated(fromStoredValue: "dots"), .dots)
+        XCTAssertEqual(PCORundownServiceTimeCellStyle.migrated(fromStoredValue: "timeInEveryColumn"), .timeInEveryColumn)
+        XCTAssertEqual(PCORundownServiceTimeCellStyle.migrated(fromStoredValue: nil), .timeInEveryColumn)
+        XCTAssertEqual(PCORundownServiceTimeCellStyle.migrated(fromStoredValue: "bogus"), .timeInEveryColumn)
+
+        // Decoding the style on its own migrates too.
+        let legacy = try JSONDecoder().decode([PCORundownServiceTimeCellStyle].self, from: Data(#"["timeFirstThenDots"]"#.utf8))
+        XCTAssertEqual(legacy, [.dots])
+
+        // The picker offers Times and Dots only.
+        XCTAssertEqual(PCORundownServiceTimeCellStyle.allCases.map(\.title), ["Times", "Dots"])
     }
 
     func testUnknownCellStyleFallsBackToTimesWithoutLosingTheModule() throws {
@@ -153,10 +190,15 @@ final class PCORundownConfigTests: XCTestCase {
         XCTAssertEqual(row.serviceTimeCell(columnIndex: 1, label: "10:30 AM", style: .timeInEveryColumn), .time("11:24 AM"))
         XCTAssertEqual(row.serviceTimeCell(columnIndex: 2, label: "12:00 PM", style: .timeInEveryColumn), .empty)
 
-        // Time first, then dots; blank where the item isn't in that service.
-        XCTAssertEqual(row.serviceTimeCell(columnIndex: 0, label: "9:00 AM", style: .timeFirstThenDots), .time("9:47 AM"))
-        XCTAssertEqual(row.serviceTimeCell(columnIndex: 1, label: "10:30 AM", style: .timeFirstThenDots), .dot)
-        XCTAssertEqual(row.serviceTimeCell(columnIndex: 2, label: "12:00 PM", style: .timeFirstThenDots), .empty)
-        XCTAssertEqual(row.serviceTimeCell(columnIndex: 0, label: "12:00 PM", style: .timeFirstThenDots), .empty)
+        // Dots in every column, the first included; blank where the item isn't in that service.
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 0, label: "9:00 AM", style: .dots), .dot)
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 1, label: "10:30 AM", style: .dots), .dot)
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 2, label: "12:00 PM", style: .dots), .empty)
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 0, label: "12:00 PM", style: .dots), .empty)
+
+        // A narrow tile keeps the first time and dots the rest (Times style only).
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 0, label: "9:00 AM", style: .timeInEveryColumn, fitShowsExtraTimesAsDots: true), .time("9:47 AM"))
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 1, label: "10:30 AM", style: .timeInEveryColumn, fitShowsExtraTimesAsDots: true), .dot)
+        XCTAssertEqual(row.serviceTimeCell(columnIndex: 0, label: "9:00 AM", style: .dots, fitShowsExtraTimesAsDots: true), .dot)
     }
 }

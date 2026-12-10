@@ -46,6 +46,8 @@ struct PCORundownFit: Equatable {
         var compactLeaderWidth: CGFloat
         /// Width of a service-time column showing dots.
         var dotColumnWidth: CGFloat
+        /// The Dots style: once the fit narrows dot columns, the first one narrows too.
+        var firstServiceTimeIsDot: Bool = false
         /// The empty indent before the first column.
         var indentWidth: CGFloat
         /// Space after the indent and after every column.
@@ -91,7 +93,9 @@ struct PCORundownFit: Equatable {
         var total: CGFloat = dropsIndent ? 0 : columns.indentWidth + gap
         let times = serviceTimeColumnCount(of: columns)
         if times > 0 {
-            total += minWidth(.time) + gap
+            let firstWidth = showsExtraTimesAsDots && columns.firstServiceTimeIsDot
+                ? columns.dotColumnWidth : minWidth(.time)
+            total += firstWidth + gap
             let extraWidth = showsExtraTimesAsDots ? columns.dotColumnWidth : minWidth(.time)
             total += CGFloat(times - 1) * (extraWidth + gap)
         }
@@ -167,7 +171,9 @@ extension PCORundownRow {
         capitalize: (String) -> String = { $0 }
     ) -> [String] {
         var parts: [String] = []
+        // The Dots style shows no item times, so none moves under the title either.
         if fit.stacksStartTime, config.showRundownServiceTimeColumn,
+           config.rundownServiceTimeCellStyle != .dots,
            let start = serviceTimeLabels.lazy.compactMap({ timeTextsByLabel[$0] }).first {
             parts.append(start)
         }
@@ -186,5 +192,163 @@ extension PCORundownRow {
         return parts
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+    }
+}
+
+// MARK: - Column resizing
+
+/// Sizes for the rundown header's column-resize handles and the widths they set.
+enum PCORundownColumnResize {
+    /// Grab width a handle aims for on screen: wide enough for a finger on the FOH touchscreen.
+    static let targetHitWidth: CGFloat = 40
+    /// Grab height a handle aims for on screen, centred on the header row.
+    static let targetHitHeight: CGFloat = 30
+    /// Share of a neighbouring column a handle may reach into. Under half, so the handles
+    /// on either side of a column never overlap.
+    static let maxNeighbourReach: CGFloat = 0.4
+    /// Room added to measured content when auto-fitting, so text doesn't touch the next column.
+    static let autoFitPadding: CGFloat = 6
+
+    /// A handle's grab width in the rundown's own (unscaled) points. The rundown is drawn
+    /// shrunk by `scale`, so the width grows as it shrinks to stay `targetHitWidth` on screen,
+    /// but never reaches more than `maxNeighbourReach` into the columns on either side.
+    static func hitWidth(
+        scale: CGFloat,
+        gapWidth: CGFloat,
+        leadingColumnWidth: CGFloat,
+        trailingColumnWidth: CGFloat?
+    ) -> CGFloat {
+        let desired = targetHitWidth / max(scale, 0.1)
+        let narrowest = min(leadingColumnWidth, trailingColumnWidth ?? leadingColumnWidth)
+        let limit = gapWidth + 2 * maxNeighbourReach * max(0, narrowest)
+        return max(gapWidth, min(desired, limit))
+    }
+
+    /// A handle's grab height in the rundown's own points: at least the header row, and
+    /// `targetHitHeight` on screen when the header is shorter.
+    static func hitHeight(scale: CGFloat, headerHeight: CGFloat) -> CGFloat {
+        max(headerHeight, targetHitHeight / max(scale, 0.1))
+    }
+
+    /// A column's width after a drag of `delta` (rundown points) from `startWidth`, kept within
+    /// the column's limits.
+    static func draggedWidth(startWidth: CGFloat, delta: CGFloat, column: PCORundownColumnWidthKey) -> CGFloat {
+        clamped(startWidth + delta, for: column)
+    }
+
+    /// The width that fits a column's widest content (`contentWidths`: the header and each
+    /// row's text, already measured), kept within the column's limits.
+    static func autoFitWidth(contentWidths: [CGFloat], column: PCORundownColumnWidthKey) -> CGFloat {
+        let widest = contentWidths.max() ?? 0
+        return clamped((widest + autoFitPadding).rounded(.up), for: column)
+    }
+
+    static func clamped(_ width: CGFloat, for column: PCORundownColumnWidthKey) -> CGFloat {
+        min(max(width, column.minWidth), column.maxWidth)
+    }
+
+    /// The readout shown while dragging, e.g. "Key 64 pt".
+    static func readout(title: String, width: CGFloat) -> String {
+        "\(title) \(Int(width.rounded())) pt"
+    }
+}
+
+extension PCOModuleConfig {
+    /// A column's saved width.
+    func rundownColumnWidth(_ column: PCORundownColumnWidthKey) -> Double {
+        switch column {
+        case .time: return rundownTimeColumnWidth
+        case .item: return rundownItemColumnWidth
+        case .leader: return rundownLeaderColumnWidth
+        case .key: return rundownKeyColumnWidth
+        case .type: return rundownTypeColumnWidth
+        case .length: return rundownLengthColumnWidth
+        case .arrangement: return rundownArrangementColumnWidth
+        case .bpm: return rundownBPMColumnWidth
+        case .ccli: return rundownCCLIColumnWidth
+        case .sequence: return rundownSequenceColumnWidth
+        case .notes: return rundownNotesColumnWidth
+        case .myNotes: return rundownMyNotesColumnWidth
+        }
+    }
+
+    /// Saves a column's width, kept within the column's limits.
+    mutating func setRundownColumnWidth(_ width: CGFloat, for column: PCORundownColumnWidthKey) {
+        let value = Double(PCORundownColumnResize.clamped(width, for: column))
+        switch column {
+        case .time: rundownTimeColumnWidth = value
+        case .item: rundownItemColumnWidth = value
+        case .leader: rundownLeaderColumnWidth = value
+        case .key: rundownKeyColumnWidth = value
+        case .type: rundownTypeColumnWidth = value
+        case .length: rundownLengthColumnWidth = value
+        case .arrangement: rundownArrangementColumnWidth = value
+        case .bpm: rundownBPMColumnWidth = value
+        case .ccli: rundownCCLIColumnWidth = value
+        case .sequence: rundownSequenceColumnWidth = value
+        case .notes: rundownNotesColumnWidth = value
+        case .myNotes: rundownMyNotesColumnWidth = value
+        }
+    }
+
+    /// Every column back to its default width (the Item column included).
+    mutating func resetRundownColumnWidths() {
+        for column in PCORundownColumnWidthKey.allCases {
+            setRundownColumnWidth(CGFloat(column.defaultWidth), for: column)
+        }
+    }
+
+    /// Whether any column has been resized away from its default.
+    var hasCustomRundownColumnWidths: Bool {
+        PCORundownColumnWidthKey.allCases.contains { rundownColumnWidth($0) != $0.defaultWidth }
+    }
+}
+
+// MARK: - Leader badges
+
+/// How a rundown row's leader photos or initials sit side by side. Badges never overlap:
+/// when a cell can't fit them all, it shows fewer and a "+N" count.
+enum PCOLeaderBadgeLayout {
+    /// Most badges a cell draws before "+N".
+    static let maxBadges = 3
+
+    /// Space between two badges.
+    static func spacing(badgeSize: CGFloat) -> CGFloat {
+        max(2, (badgeSize * 0.15).rounded())
+    }
+
+    /// Room for a "+N" count after the badges.
+    static func overflowWidth(badgeSize: CGFloat) -> CGFloat {
+        (badgeSize * 1.1).rounded(.up)
+    }
+
+    /// Width of `count` badges in a row, plus a "+N" count when `showsOverflow`.
+    static func width(count: Int, badgeSize: CGFloat, showsOverflow: Bool) -> CGFloat {
+        guard count > 0 else { return showsOverflow ? overflowWidth(badgeSize: badgeSize) : 0 }
+        let gap = spacing(badgeSize: badgeSize)
+        var total = CGFloat(count) * badgeSize + CGFloat(count - 1) * gap
+        if showsOverflow { total += gap + overflowWidth(badgeSize: badgeSize) }
+        return total
+    }
+
+    /// How many of `total` badges to draw in `availableWidth`: up to `maxBadges`, fewer when
+    /// they don't fit, leaving room for "+N" whenever some are left out (and `countsOverflow`).
+    /// At least one badge is drawn when there are any.
+    static func visibleCount(
+        total: Int,
+        badgeSize: CGFloat,
+        availableWidth: CGFloat?,
+        countsOverflow: Bool = true
+    ) -> Int {
+        guard total > 0 else { return 0 }
+        let cap = min(total, maxBadges)
+        guard let availableWidth else { return cap }
+        for count in stride(from: cap, through: 1, by: -1) {
+            let overflow = countsOverflow && count < total
+            if width(count: count, badgeSize: badgeSize, showsOverflow: overflow) <= availableWidth + 0.5 {
+                return count
+            }
+        }
+        return 1
     }
 }
