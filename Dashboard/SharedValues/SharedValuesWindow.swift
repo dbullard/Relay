@@ -24,6 +24,15 @@ struct SharedValuesWindow: View {
     @State private var planningCenterFilter: PlanningCenterVariableFilter = .all
     /// Not observed; just remembers organizer results between renders.
     @State private var planningCenterGroupsCache = PlanningCenterGroupsCache()
+    /// Not observed; the search results by category, worked out once per change instead of
+    /// once per count, section and row.
+    @State private var valuesIndex = SharedValuesWindowIndex()
+    #if os(macOS)
+    /// False while the window is closed. SwiftUI keeps a closed Window scene's views alive,
+    /// and this view redraws on every variable change (clocks tick each second), so a closed
+    /// window kept costing main-thread time until Relay quit.
+    @State private var isWindowOpen = true
+    #endif
     @State private var expandedRemoteGroups: Set<String> = []
     /// Wireless receivers and channels, rosters and rows, ProPresenter and transcription tiles.
     @State private var expandedSourceGroups: Set<String> = []
@@ -40,13 +49,21 @@ struct SharedValuesWindow: View {
     @Environment(\.dismiss) private var dismiss
     #endif
 
-    private var matchingValues: [SharedValue] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return store.snapshot.values.filter { value in
-            q.isEmpty || value.name.localizedCaseInsensitiveContains(q) ||
+    /// The search results, by category. Reads the store, so the view still redraws when
+    /// values change; the filtering itself runs once per change.
+    private var index: SharedValuesWindowIndex {
+        let devices = devices
+        valuesIndex.refresh(
+            values: store.snapshot.values,
+            query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+            syncedTabNames: SharedValueSourceCoordinator.shared.syncedTabNamesByID,
+            devices: devices.devices
+        ) { value, q in
+            value.name.localizedCaseInsensitiveContains(q) ||
                 sourceDescription(for: value.binding).localizedCaseInsensitiveContains(q) ||
                 SharedValueSearchTerms.matches(q, keywords: SharedValueSearchTerms.keywords(for: value.binding))
         }
+        return valuesIndex
     }
 
     private var groupOrganizer: SharedValueGroupOrganizer {
@@ -66,7 +83,7 @@ struct SharedValuesWindow: View {
     /// Groups for categories whose variables come in families (four per wireless channel,
     /// one per roster cell, six per ProPresenter tile); nil for the flat categories.
     private func sourceGroups(for category: SharedValueCategory) -> [SharedValueGroup]? {
-        let values = { matchingValues.filter { self.category(for: $0) == category } }
+        let values = { index.values(in: category) }
         switch category {
         case .wireless: return groupOrganizer.wireless(values())
         case .rosters: return groupOrganizer.rosters(values())
@@ -115,6 +132,12 @@ struct SharedValuesWindow: View {
     }
 
     private func category(for value: SharedValue) -> SharedValueCategory {
+        SharedValueCategory.of(value)
+    }
+}
+
+extension SharedValueCategory {
+    static func of(_ value: SharedValue) -> SharedValueCategory {
         switch value.binding {
         case .manual: return .manual
         case .computed: return .computed
@@ -132,11 +155,14 @@ struct SharedValuesWindow: View {
             return .integrations
         }
     }
+}
 
+extension SharedValuesWindow {
     private var visibleCategories: [SharedValueCategory] {
-        SharedValueCategory.allCases.filter { category in
+        let index = index
+        return SharedValueCategory.allCases.filter { category in
             if category == .syncedData || category == .computers { return true }
-            return matchingValues.contains(where: { self.category(for: $0) == category }) ||
+            return !index.values(in: category).isEmpty ||
                 (category == .computers && !linkedVariables.entries.isEmpty) ||
                 (category == .osc && !store.snapshot.recentOSCAddresses.isEmpty) ||
                 (category == .automation && !store.snapshot.recentTriggerValues.isEmpty)
@@ -183,7 +209,7 @@ struct SharedValuesWindow: View {
     }
 
     private var resultCount: Int {
-        matchingValues.filter { category(for: $0) != .planningCenter }.count + allMatchingPlanningCenterGroups.reduce(0) { $0 + $1.count } +
+        index.matching.count - index.values(in: .planningCenter).count + allMatchingPlanningCenterGroups.reduce(0) { $0 + $1.count } +
             matchingPeople.count + matchingLinkedVariables.count + matchingSyncedVariables.count + matchingOSC.count + matchingTriggers.count
     }
 
@@ -213,10 +239,10 @@ struct SharedValuesWindow: View {
 
     private func categoryCount(_ category: SharedValueCategory) -> Int {
         if category == .syncedData {
-            return matchingValues.filter { self.category(for: $0) == .syncedData || SharedValueSourceCoordinator.shared.syncedTabName(for: $0) != nil }.count + matchingPeople.count + matchingSyncedVariables.count
+            return index.synced.count + matchingPeople.count + matchingSyncedVariables.count
         }
         if category == .planningCenter { return allMatchingPlanningCenterGroups.reduce(0) { $0 + $1.count } }
-        return matchingValues.filter { self.category(for: $0) == category }.count +
+        return index.values(in: category).count +
             (category == .computers ? matchingLinkedVariables.count : 0) +
             (category == .osc ? matchingOSC.count : 0) +
             (category == .automation ? matchingTriggers.count : 0)
@@ -245,7 +271,7 @@ struct SharedValuesWindow: View {
     }
 
     private var matchingConsoleGroups: [ConsoleVariableGroup] {
-        let grouped = Dictionary(grouping: matchingValues.filter { category(for: $0) == .consoles }) { value -> String in
+        let grouped = Dictionary(grouping: index.values(in: .consoles)) { value -> String in
             guard case let .system(key) = value.binding else { return "unknown" }
             return String(key.split(separator: ":").dropFirst().first ?? "unknown")
         }
@@ -272,7 +298,7 @@ struct SharedValuesWindow: View {
         // re-renders every second as clock values tick. Organizing splits every Planning
         // Center key string, which pegged the main thread while this window was open, so
         // reuse the last result while the inputs are unchanged.
-        let values = matchingValues.filter { category(for: $0) == .planningCenter }
+        let values = index.values(in: .planningCenter)
         let cache = planningCenterGroupsCache
         if let entry = cache.entries[filter],
            entry.values == values,
@@ -311,9 +337,7 @@ struct SharedValuesWindow: View {
     }
 
     private var syncedComputerGroups: [RemoteComputerGroup] {
-        let local = matchingValues.filter {
-            category(for: $0) == .syncedData || SharedValueSourceCoordinator.shared.syncedTabName(for: $0) != nil
-        }.map(RemoteVariableItem.local)
+        let local = index.synced.map(RemoteVariableItem.local)
         return remoteComputerGroups(local + matchingPeople.map(RemoteVariableItem.person) +
             matchingSyncedVariables.map(RemoteVariableItem.synced))
     }
@@ -458,9 +482,9 @@ struct SharedValuesWindow: View {
                     } else if let groups = sourceGroups(for: category) {
                         ForEach(groups) { group in sourceGroupView(group) }
                     } else {
-                        ForEach(matchingValues.filter { self.category(for: $0) == category ||
-                            (category == .syncedData && SharedValueSourceCoordinator.shared.syncedTabName(for: $0) != nil)
-                        }) { value in variableRow(value) }
+                        ForEach(category == .syncedData ? index.synced : index.values(in: category)) { value in
+                            variableRow(value)
+                        }
                     }
                     if category == .syncedData {
                         Text("These values come from synced tabs. Other variables are stored on this computer.")
@@ -611,6 +635,24 @@ struct SharedValuesWindow: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        Group {
+            if isWindowOpen {
+                windowContent
+            } else {
+                // Reads nothing from the stores, so variable changes don't redraw it.
+                Color.clear.frame(minWidth: 580, minHeight: 500)
+            }
+        }
+        .background(WindowOpenStateReader { isWindowOpen = $0 })
+        .task { await store.load() }
+        #else
+        windowContent
+            .task { await store.load() }
+        #endif
+    }
+
+    private var windowContent: some View {
         Group {
             #if os(macOS)
             VStack(spacing: 0) {
@@ -675,7 +717,6 @@ struct SharedValuesWindow: View {
             }
             #endif
         }
-        .task { await store.load() }
         #if !os(macOS)
         // A field's Variables button armed it for this sheet only.
         .onDisappear { picker.disarm() }
@@ -914,6 +955,112 @@ private struct ConsoleVariableGroup: Identifiable {
     let name: String
     let values: [SharedValue]
 }
+
+/// The Variables window's search results by category. The window reads counts, sections and
+/// rows many times per redraw and redraws on every variable change, so filtering the values
+/// for each read made one redraw scan every value about thirty times. Not observed: it only
+/// remembers the last result while its inputs are unchanged.
+@MainActor
+final class SharedValuesWindowIndex {
+    private(set) var matching: [SharedValue] = []
+    /// Matching values per category, in `matching` order.
+    private(set) var byCategory: [SharedValueCategory: [SharedValue]] = [:]
+    /// Matching values for the "From Synced Tabs" category: synced data, plus roster and
+    /// Planning Center values of tabs joined from another computer.
+    private(set) var synced: [SharedValue] = []
+
+    private var key: (values: [SharedValue], query: String, syncedTabNames: [UUID: String], devices: [ExternalDeviceConfig])?
+    /// How many times the results were worked out (for tests).
+    private(set) var builds = 0
+
+    func values(in category: SharedValueCategory) -> [SharedValue] { byCategory[category] ?? [] }
+
+    /// Brings the results up to date. `query` is already trimmed; `matches` is only asked
+    /// when it isn't empty. Array comparisons are immediate while the arrays are untouched.
+    func refresh(
+        values: [SharedValue],
+        query: String,
+        syncedTabNames: [UUID: String],
+        devices: [ExternalDeviceConfig],
+        matches: (SharedValue, String) -> Bool
+    ) {
+        if let key, key.query == query, key.syncedTabNames == syncedTabNames,
+           key.values == values, key.devices == devices {
+            return
+        }
+        key = (values, query, syncedTabNames, devices)
+        builds += 1
+        matching = query.isEmpty ? values : values.filter { matches($0, query) }
+        var byCategory: [SharedValueCategory: [SharedValue]] = [:]
+        var synced: [SharedValue] = []
+        for value in matching {
+            let category = SharedValueCategory.of(value)
+            byCategory[category, default: []].append(value)
+            if category == .syncedData || SharedValueSourceCoordinator.syncedTabName(for: value, in: syncedTabNames) != nil {
+                synced.append(value)
+            }
+        }
+        self.byCategory = byCategory
+        self.synced = synced
+    }
+}
+
+#if os(macOS)
+/// Reports whether the hosting window is open: false once it closes, true again when it's
+/// shown (SwiftUI reopens a closed Window scene's window rather than making a new one).
+struct WindowOpenStateReader: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ nsView: ReaderView, context: Context) {
+        nsView.onChange = onChange
+    }
+
+    final class ReaderView: NSView {
+        var onChange: ((Bool) -> Void)?
+        private var observers: [NSObjectProtocol] = []
+        private var lastReported: Bool?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach { NotificationCenter.default.removeObserver($0) }
+            observers.removeAll()
+            guard let window else { return }
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.report(false) }
+            })
+            for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didBecomeKeyNotification] {
+                observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
+                    MainActor.assumeIsolated {
+                        guard let window, window.isVisible else { return }
+                        self?.report(true)
+                    }
+                })
+            }
+            if window.isVisible { report(true) }
+        }
+
+        private func report(_ open: Bool) {
+            guard open != lastReported else { return }
+            lastReported = open
+            let onChange = onChange
+            DispatchQueue.main.async { onChange?(open) }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        deinit {
+            observers.forEach { NotificationCenter.default.removeObserver($0) }
+        }
+    }
+}
+#endif
 
 final class PlanningCenterGroupsCache {
     struct Entry {
@@ -1201,7 +1348,7 @@ private extension LinkedDeviceVariableKind {
     }
 }
 
-private enum SharedValueCategory: String, CaseIterable, Identifiable {
+enum SharedValueCategory: String, CaseIterable, Identifiable {
     case syncedData, clock, computers, integrations, planningCenter, consoles, proPresenter, transcription, rosters
     case wireless, osc, automation, computed, manual
 

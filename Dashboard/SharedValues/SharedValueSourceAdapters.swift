@@ -157,19 +157,99 @@ final class SharedValueTriggerAdapter {
     }
 }
 
-/// The names a document's text mentions, remembered with that text. A running automation
-/// changes the document many times a second (a Counter step, a variable value) but rarely the
-/// text that names shared values, and reading the text for names is the costly part.
-struct SharedValueReferenceNamesCache {
-    private var text: String?
-    private var names: Set<String> = []
+/// The names a document mentions, remembered per tab. Reading names means encoding a tab to
+/// text and scanning every character, which on a big board took a fifth of the main thread
+/// whenever any tab changed (an edit, a tab switch). Only tabs that changed are read again.
+/// A running automation's results (a Counter step, a variable value) aren't references, so a
+/// tab whose only change is one of those isn't read again either.
+struct SharedValueReferenceIndex {
+    private struct Entry<Source: Equatable> {
+        /// What the caller passed last time: an unchanged tab matches here in O(1) while its
+        /// arrays and strings still share storage.
+        var source: Source
+        /// The same without automation results, for telling a result change from an edit.
+        var stripped: Source
+        var names: Set<String>
+    }
 
-    /// The names in `text`; `isNew` is false when the text is the same as last time.
-    mutating func names(for text: String, parse: (String) -> Set<String>) -> (names: Set<String>, isNew: Bool) {
-        if text == self.text { return (names, false) }
-        self.text = text
-        names = parse(text)
-        return (names, true)
+    private var tabEntries: [UUID: Entry<DashboardTab>] = [:]
+    private var graphEntry: Entry<DashboardGraph?>?
+    private var expressions: [String]?
+    private var expressionNames: Set<String> = []
+    private var combined: Set<String>?
+
+    /// How many tabs or graphs were encoded and scanned so far (for tests).
+    private(set) var reads = 0
+
+    /// The names in `tabs`, `universalGraph` and `expressions`; `isNew` is false when they're
+    /// the same as last time.
+    mutating func names(
+        tabs: [DashboardTab],
+        universalGraph: DashboardGraph?,
+        expressions: [String]
+    ) -> (names: Set<String>, isNew: Bool) {
+        var changed = false
+        var seen = Set<UUID>()
+        for tab in tabs {
+            seen.insert(tab.id)
+            if let entry = tabEntries[tab.id], entry.source == tab { continue }
+            var stripped = tab
+            stripped.graph = tab.graph.map(SharedValueWirelessUsage.withoutAutomationResults)
+            if var entry = tabEntries[tab.id], entry.stripped == stripped {
+                entry.source = tab
+                tabEntries[tab.id] = entry
+                continue
+            }
+            let names = read(stripped)
+            if tabEntries[tab.id]?.names != names { changed = true }
+            tabEntries[tab.id] = Entry(source: tab, stripped: stripped, names: names)
+        }
+        if tabEntries.count != seen.count {
+            tabEntries = tabEntries.filter { seen.contains($0.key) }
+            changed = true
+        }
+
+        if graphEntry == nil || graphEntry?.source != universalGraph {
+            let stripped = universalGraph.map(SharedValueWirelessUsage.withoutAutomationResults)
+            if var entry = graphEntry, entry.stripped == stripped {
+                entry.source = universalGraph
+                graphEntry = entry
+            } else {
+                var names = Set<String>()
+                if let stripped { names = read(stripped) }
+                if graphEntry?.names != names { changed = true }
+                graphEntry = Entry(source: universalGraph, stripped: stripped, names: names)
+            }
+        }
+
+        if expressions != self.expressions {
+            self.expressions = expressions
+            var names = Set<String>()
+            for expression in expressions {
+                names.formUnion(SharedValueWirelessUsage.referencedNames(in: expression))
+            }
+            if names != expressionNames { changed = true }
+            expressionNames = names
+        }
+
+        if let combined, !changed { return (combined, false) }
+        var all = expressionNames.union(graphEntry?.names ?? [])
+        for entry in tabEntries.values { all.formUnion(entry.names) }
+        let isNew = all != combined
+        combined = all
+        return (all, isNew)
+    }
+
+    private mutating func read<T: Encodable>(_ value: T) -> Set<String> {
+        reads += 1
+        return Self.names(in: value)
+    }
+
+    private static func names<T: Encodable>(in value: T) -> Set<String> {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8) else { return [] }
+        return SharedValueWirelessUsage.referencedNames(in: text)
     }
 }
 
@@ -405,6 +485,9 @@ final class SharedValueSourceCoordinator {
     private var sennheiserChannelCountCancellable: AnyCancellable?
     private var transcriptionCancellable: AnyCancellable?
     private var tabs: [DashboardTab] = []
+    /// Names of the tabs this computer joined from another computer's sync group, by tab id.
+    /// Rebuilt when tabs change; the Variables window reads it for every value it shows.
+    private(set) var syncedTabNamesByID: [UUID: String] = [:]
     var syncedTabIDs: Set<UUID> { Set(tabs.filter { $0.syncGroupID != nil && !$0.syncIsOwner }.map(\.id)) }
     private var disconnectedGroupIDs: Set<String> = []
     private var transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:]
@@ -413,9 +496,9 @@ final class SharedValueSourceCoordinator {
     /// Names the document mentions; nil when tabs, the universal graph or computed
     /// expressions changed and the next reconcile must rescan.
     private var referencedNames: Set<String>?
-    /// The text `referencedNames` was last read from, so a change that leaves it alone (a
-    /// running automation's Counter step) doesn't read it again.
-    private var referencedNamesCache = SharedValueReferenceNamesCache()
+    /// Names per tab, so a change to one tab (or a running automation's Counter step) doesn't
+    /// read the whole document again.
+    private var referenceIndex = SharedValueReferenceIndex()
     private var lastComputedExpressions: [String] = []
     /// Shure receivers this coordinator put into Live mode, so it can release them.
     private var liveShureDeviceIDs: Set<UUID> = []
@@ -475,7 +558,10 @@ final class SharedValueSourceCoordinator {
     }
 
     func updateTabs(_ tabs: [DashboardTab], disconnectedGroupIDs: Set<String>) {
-        if tabs != self.tabs { referencedNames = nil }
+        if tabs != self.tabs {
+            referencedNames = nil
+            syncedTabNamesByID = Self.syncedTabNames(in: tabs)
+        }
         self.tabs = tabs
         self.disconnectedGroupIDs = disconnectedGroupIDs
     }
@@ -487,11 +573,28 @@ final class SharedValueSourceCoordinator {
     }
 
     func syncedTabName(for value: SharedValue) -> String? {
-        guard case let .system(key) = value.binding else { return nil }
-        let parts = key.split(separator: ":")
-        guard parts.count > 1, (parts[0] == "roster" || parts[0] == "planningcenter"),
-              let tabID = UUID(uuidString: String(parts[1])) else { return nil }
-        return tabs.first(where: { $0.id == tabID && $0.syncGroupID != nil && !$0.syncIsOwner })?.name
+        Self.syncedTabName(for: value, in: syncedTabNamesByID)
+    }
+
+    /// The joined tab a roster or Planning Center value belongs to, from `syncedTabNamesByID`.
+    nonisolated static func syncedTabName(for value: SharedValue, in names: [UUID: String]) -> String? {
+        guard !names.isEmpty, case let .system(key) = value.binding else { return nil }
+        let prefix: Substring
+        if key.hasPrefix("roster:") { prefix = "roster:" }
+        else if key.hasPrefix("planningcenter:") { prefix = "planningcenter:" }
+        else { return nil }
+        let rest = key.dropFirst(prefix.count)
+        let idText = rest.prefix { $0 != ":" }
+        guard let tabID = UUID(uuidString: String(idText)) else { return nil }
+        return names[tabID]
+    }
+
+    nonisolated static func syncedTabNames(in tabs: [DashboardTab]) -> [UUID: String] {
+        var names: [UUID: String] = [:]
+        for tab in tabs where tab.syncGroupID != nil && !tab.syncIsOwner && names[tab.id] == nil {
+            names[tab.id] = tab.name
+        }
+        return names
     }
 
     func syncedComputerName(for value: SharedValue) -> String? {
@@ -721,8 +824,7 @@ final class SharedValueSourceCoordinator {
             }
         }
         if let referencedNames { return referencedNames }
-        let text = SharedValueWirelessUsage.referenceText(tabs: tabs, universalGraph: universalGraph, values: values)
-        let read = referencedNamesCache.names(for: text, parse: SharedValueWirelessUsage.referencedNames(in:))
+        let read = referenceIndex.names(tabs: tabs, universalGraph: universalGraph, expressions: lastComputedExpressions)
         referencedNames = read.names
         if read.isNew { referencedNamesVersion += 1 }
         return read.names
