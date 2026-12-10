@@ -247,12 +247,7 @@ struct HeldActionsBadge: View {
     }
 
     private func title(for reason: Reason) -> String {
-        switch reason {
-        case .otherComputerRuns, .looking, .editing: return "Held"
-        case .triggersNotReaching(let name, _): return "Not Reaching \(name)"
-        case .differentVersion(let names, _): return "Differs on \(names[0])"
-        case .alsoOpenOn(let names): return "Also on \(names[0])"
-        }
+        reason.title
     }
 
     private func help(for reason: Reason) -> String {
@@ -416,6 +411,20 @@ enum HeldActionsBadgeReason: Equatable {
         }
     }
 
+    /// The badge's label. Only another computer running the automations says "Held": Live
+    /// Mode being off said "Held" too, which read as Linked Computers holding this one even
+    /// with sharing off and no other computer around.
+    var title: String {
+        switch self {
+        case .otherComputerRuns(let name): return "Held by \(name)"
+        case .looking: return "Checking Network"
+        case .editing: return "Waiting for Live"
+        case .triggersNotReaching(let name, _): return "Not Reaching \(name)"
+        case .differentVersion(let names, _): return "Differs on \(names[0])"
+        case .alsoOpenOn(let names): return "Also on \(names[0])"
+        }
+    }
+
     /// The badge's tooltip and accessibility label.
     var help: String {
         switch self {
@@ -428,8 +437,8 @@ enum HeldActionsBadgeReason: Equatable {
         case .looking:
             return "Checking whether another computer runs this dashboard\u{2019}s automations"
         case .editing(let others):
-            if others.isEmpty { return "Automation sends held until Live Mode" }
-            return "Automation sends held until Live Mode; also open on \(ListFormatter.localizedString(byJoining: others)), which \(others.count == 1 ? "holds its" : "hold their") sends"
+            if others.isEmpty { return "Live Mode is off: automation sends wait until it\u{2019}s on" }
+            return "Live Mode is off: automation sends wait until it\u{2019}s on; also open on \(ListFormatter.localizedString(byJoining: others)), which \(others.count == 1 ? "holds its" : "hold their") sends"
         case .alsoOpenOn(let names):
             return "Also open on \(ListFormatter.localizedString(byJoining: names)), which holds its sends"
         }

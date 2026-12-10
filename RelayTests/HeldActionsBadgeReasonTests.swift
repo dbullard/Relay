@@ -39,8 +39,8 @@ final class HeldActionsBadgeReasonTests: XCTestCase {
     func testEditingHelpTextNamesTheOtherComputer() {
         XCTAssertEqual(
             HeldActionsBadgeReason.editing(alsoOpenOn: ["FOH’s Mac mini"]).help,
-            "Automation sends held until Live Mode; also open on FOH’s Mac mini, which holds its sends"
+            "Live Mode is off: automation sends wait until it\u{2019}s on; also open on FOH’s Mac mini, which holds its sends"
         )
-        XCTAssertEqual(HeldActionsBadgeReason.editing(alsoOpenOn: []).help, "Automation sends held until Live Mode")
+        XCTAssertEqual(HeldActionsBadgeReason.editing(alsoOpenOn: []).help, "Live Mode is off: automation sends wait until it\u{2019}s on")
     }
 }
