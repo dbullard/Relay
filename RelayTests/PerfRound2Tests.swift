@@ -103,6 +103,41 @@ final class PerfRound2Tests: XCTestCase {
         SpeechRecognizerPool.checkIn(d, key: key)
     }
 
+    // MARK: - Transcript filters
+
+    /// Filters are built for every transcript update; the regular expressions behind them are
+    /// compiled once per pattern.
+    func testSamePatternCompilesOnce() throws {
+        let pattern = "(?<![\\p{L}])perf-round-two-\(UUID().uuidString)(?![\\p{L}])"
+        let first = try XCTUnwrap(CompiledRegexCache.regex(pattern, options: [.caseInsensitive]))
+        let second = try XCTUnwrap(CompiledRegexCache.regex(pattern, options: [.caseInsensitive]))
+        XCTAssertTrue(first === second)
+        let caseSensitive = try XCTUnwrap(CompiledRegexCache.regex(pattern))
+        XCTAssertFalse(caseSensitive === first, "options are part of the key")
+    }
+
+    func testBadPatternIsntCached() {
+        let before = CompiledRegexCache.count
+        XCTAssertNil(CompiledRegexCache.regex("(unclosed-\(UUID().uuidString)"))
+        XCTAssertEqual(CompiledRegexCache.count, before)
+    }
+
+    func testRebuiltFiltersFilterTheSame() {
+        let profanity = LiveTranscriptionProfanitySettings(mode: .mask, includeDefaultList: true, customBlockedWords: ["gosh darn"])
+        let words = [WordReplacementFilter(from: "relay", to: "Relay")]
+        let text = "well shit, relay said gosh darn it twice"
+        let first = TranscriptTextFilter(wordFilters: words, profanitySettings: profanity).apply(to: text)
+        let second = TranscriptTextFilter(wordFilters: words, profanitySettings: profanity).apply(to: text)
+        XCTAssertEqual(first, second)
+        XCTAssertFalse(first.contains("shit"))
+        XCTAssertFalse(first.contains("gosh darn"))
+        XCTAssertTrue(first.contains("Relay said"))
+
+        let changed = LiveTranscriptionProfanitySettings(mode: .mask, includeDefaultList: true, customBlockedWords: [])
+        XCTAssertTrue(TranscriptTextFilter(wordFilters: words, profanitySettings: changed).apply(to: text).contains("gosh darn"),
+                      "a settings change still gives a different filter")
+    }
+
     func testSystemLocaleKeyFollowsTheSystemLocale() {
         XCTAssertEqual(SpeechRecognizerPool.key(for: "fr-FR"), "fr-FR")
         XCTAssertEqual(SpeechRecognizerPool.key(for: nil), "system:" + Locale.current.identifier)

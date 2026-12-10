@@ -1,5 +1,48 @@
 import Foundation
 
+// MARK: - Compiled pattern cache
+
+/// Compiled regular expressions by pattern and options. Transcript filters are built on demand for
+/// every transcript update (so a pipeline restart can't leave text unfiltered), and compiling the
+/// built-in profanity pattern each time was 15% of the main thread while speech came in. A pattern
+/// always compiles to the same expression, and `NSRegularExpression` is immutable and safe to share
+/// across threads, so only the compile is skipped. A pattern that fails to compile isn't cached.
+nonisolated enum CompiledRegexCache {
+    private struct Key: Hashable {
+        let pattern: String
+        let options: UInt
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var compiled: [Key: NSRegularExpression] = [:]
+    /// Patterns come from the built-in list and each input's words, so a few dozen at most; the
+    /// limit only guards against unbounded growth while words are being edited.
+    static let limit = 256
+
+    static func regex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
+        let key = Key(pattern: pattern, options: options.rawValue)
+        lock.lock()
+        if let regex = compiled[key] {
+            lock.unlock()
+            return regex
+        }
+        lock.unlock()
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        lock.lock()
+        if compiled.count >= limit { compiled.removeAll(keepingCapacity: true) }
+        compiled[key] = regex
+        lock.unlock()
+        return regex
+    }
+
+    /// How many patterns are cached (for tests).
+    static var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return compiled.count
+    }
+}
+
 // MARK: - Profanity Filter
 
 /// Masks or removes profanity from transcript text.
@@ -100,8 +143,8 @@ nonisolated struct ProfanityFilter {
         if alternatives.isEmpty {
             self.regex = nil
         } else {
-            self.regex = try? NSRegularExpression(
-                pattern: alternatives.joined(separator: "|"),
+            self.regex = CompiledRegexCache.regex(
+                alternatives.joined(separator: "|"),
                 options: [.caseInsensitive]
             )
         }
@@ -225,8 +268,8 @@ nonisolated struct TranscriptTextFilter {
         self.replacements = wordFilters.compactMap { filter in
             let from = filter.from.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !from.isEmpty,
-                  let regex = try? NSRegularExpression(
-                      pattern: TranscriptPhraseMatcher.wholeWordPattern(for: from),
+                  let regex = CompiledRegexCache.regex(
+                      TranscriptPhraseMatcher.wholeWordPattern(for: from),
                       options: [.caseInsensitive]
                   ) else { return nil }
             // The replacement is literal text: "$5" or "\" must not be read as a template.
