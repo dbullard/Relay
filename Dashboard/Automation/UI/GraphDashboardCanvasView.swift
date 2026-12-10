@@ -231,8 +231,46 @@ struct GraphNodePositioner: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .tutorialAnchor("graphNode.\(nodeId.uuidString)")
+            .modifier(GraphNodeCaptureAnchor(nodeId: nodeId))
             .position(store.dragPositions[nodeId] ?? persistedPosition)
+    }
+}
+
+/// Marks a node card as "graphNode.<id>" for the Learn Relay clip recorder, the only reader of
+/// those anchors (DEBUG builds launched for capture). Other launches leave it off: each anchor
+/// joins the tutorial preference tree even while anchors are switched off, and on big boards
+/// SwiftUI re-merged hundreds of empty node anchors on every graph update.
+private struct GraphNodeCaptureAnchor: ViewModifier {
+    let nodeId: UUID
+
+    func body(content: Content) -> some View {
+#if os(macOS) && DEBUG
+        if TutorialCaptureStage.shared.isActive {
+            content.tutorialAnchor("graphNode.\(nodeId.uuidString)")
+        } else {
+            content
+        }
+#else
+        content
+#endif
+    }
+}
+
+/// Gives the automation scene an empty Learn Relay anchor value. The dashboard root reads the
+/// anchor preference all the time, and without this SwiftUI combined it (empty) across every node
+/// view on each graph change: about 6% of main-thread time on big boards. Nothing in the scene is
+/// a spotlight target. The DEBUG clip recorder's node anchors still pass through while it runs.
+struct GraphSceneTutorialAnchorShield: ViewModifier {
+    func body(content: Content) -> some View {
+#if os(macOS) && DEBUG
+        if TutorialCaptureStage.shared.isActive {
+            content
+        } else {
+            content.preference(key: TutorialAnchorPreferenceKey.self, value: [:])
+        }
+#else
+        content.preference(key: TutorialAnchorPreferenceKey.self, value: [:])
+#endif
     }
 }
 

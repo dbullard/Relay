@@ -1,295 +1,96 @@
 import Foundation
 import CryptoKit
 
+/// Answers "is this trigger wired straight to a console node?" for `TriggerGraphNodeView`.
+///
+/// It reads `DashboardGraph` directly. An earlier version walked the graph with `Mirror`,
+/// once per trigger node per render, and on big boards that reflection walk took about
+/// 5% of main-thread time. The typed reads below look at the same fields the reflection
+/// walk found (`links`, `moduleGroupNodeInstances`, `consoleDeviceIdByNodeId`) and give the
+/// same answers.
 enum TriggerGraphLinkInspector {
     static func isDirectlyLinkedToConsoleNode(graph: DashboardGraph?, nodeId: UUID) -> Bool {
-        guard let g = graph else { return false }
-        let gm = Mirror(reflecting: g)
+        isDirectlyLinkedToConsoleNode(graph: graph, nodeId: nodeId, devices: ExternalDevicesStore.shared.devices)
+    }
 
-        var neighborIds = Set<UUID>()
-        let linkContainerAny: Any? =
-            gm.children.first(where: { $0.label == "links" })?.value
-            ?? gm.children.first(where: { $0.label == "graphLinks" })?.value
-            ?? gm.children.first(where: { $0.label == "edges" })?.value
-
-        if let linksAnyRaw = linkContainerAny {
-            let unwrappedLinksAny: Any = unwrapOptional(linksAnyRaw)
-            let lm = Mirror(reflecting: unwrappedLinksAny)
-
-            func visitLink(_ link: Any) {
-                let m = Mirror(reflecting: link)
-                if let en = m.children.first(where: { $0.label == "isEnabled" })?.value as? Bool, en == false {
-                    return
-                }
-
-                func childValue(_ labels: [String]) -> Any? {
-                    for l in labels {
-                        if let v = m.children.first(where: { $0.label == l })?.value { return v }
-                    }
-                    return nil
-                }
-
-                let fromId = uuidValue(childValue(["fromNodeId","fromTileId","sourceNodeId","sourceTileId","srcNodeId"]))
-                let toId = uuidValue(childValue(["toNodeId","toTileId","destNodeId","destinationNodeId","dstNodeId"]))
-                let fromPortStr = stringValue(childValue(["fromPortId","fromPortID","sourcePortId","sourcePortID","srcPortId","sourcePort"]))
-                let toPortStr = stringValue(childValue(["toPortId","toPortID","destPortId","destPortID","dstPortId","destPort","targetPortId","targetPort"]))
-
-                let resolvedFromId: UUID? = {
-                    if let fromId { return fromId }
-                    if let s = fromPortStr { return nodeIdFromPortString(s, graph: graph) }
-                    return nil
-                }()
-                let resolvedToId: UUID? = {
-                    if let toId { return toId }
-                    if let s = toPortStr { return nodeIdFromPortString(s, graph: graph) }
-                    return nil
-                }()
-
-                if let a = resolvedFromId, a == nodeId, let b = resolvedToId { neighborIds.insert(b) }
-                if let b = resolvedToId, b == nodeId, let a = resolvedFromId { neighborIds.insert(a) }
-            }
-
-            if lm.displayStyle == .collection || lm.displayStyle == .set {
-                for c in lm.children { visitLink(c.value) }
-            } else if lm.displayStyle == .dictionary {
-                for c in lm.children {
-                    let em = Mirror(reflecting: c.value)
-                    if let val = em.children.first(where: { $0.label == "value" })?.value { visitLink(val) }
-                }
-            }
-        }
-
+    static func isDirectlyLinkedToConsoleNode(graph: DashboardGraph?, nodeId: UUID, devices: [ExternalDeviceConfig]) -> Bool {
+        guard let graph else { return false }
+        let neighborIds = enabledNeighborIds(of: nodeId, in: graph)
         guard !neighborIds.isEmpty else { return false }
 
-        let derivedConsoleIds = derivedConsoleNodeIds()
-        if !derivedConsoleIds.isEmpty, !neighborIds.isDisjoint(with: derivedConsoleIds) {
+        let consoleDeviceIds = consoleDeviceIds(in: devices)
+        if !consoleDeviceIds.isEmpty,
+           !neighborIds.isDisjoint(with: consoleDeviceIds.map { derivedGraphNodeId(forExternalDeviceId: $0) }) {
             return true
         }
 
-        let neighborInstanceById = neighborInstancesById(graphMirror: gm, neighborIds: neighborIds)
-
-        for nid in neighborIds {
-            let inst = neighborInstanceById[nid]
-            if let extId = externalDeviceIdForNeighborNode(graphMirror: gm, nodeId: nid, nodeInstance: inst),
-               isConsoleExternalDevice(extId) {
+        let groupKeyByNeighborId = groupKeysByNodeId(in: graph, limitedTo: neighborIds)
+        for neighborId in neighborIds {
+            if let deviceId = graph.consoleDeviceIdByNodeId[neighborId.uuidString],
+               consoleDeviceIds.contains(deviceId) {
                 return true
             }
-
-            let keyStr = groupKeyForNodeId(nid, graphMirror: gm, neighborInstanceById: neighborInstanceById)
-            if !keyStr.isEmpty, looksLikeConsoleNodeKey(keyStr) {
+            if let key = groupKeyByNeighborId[neighborId], !key.isEmpty, looksLikeConsoleNodeKey(key) {
                 return true
             }
         }
-
         return false
     }
 
     static func directLinkedConsoleExternalDeviceIds(graph: DashboardGraph?, nodeId: UUID) -> [UUID] {
-        guard let g = graph else { return [] }
-        let gm = Mirror(reflecting: g)
-        var neighborIds = Set<UUID>()
-
-        let linkContainerAny: Any? =
-            gm.children.first(where: { $0.label == "links" })?.value
-            ?? gm.children.first(where: { $0.label == "graphLinks" })?.value
-            ?? gm.children.first(where: { $0.label == "edges" })?.value
-
-        if let linksAnyRaw = linkContainerAny {
-            let unwrappedLinksAny: Any = unwrapOptional(linksAnyRaw)
-            let lm = Mirror(reflecting: unwrappedLinksAny)
-
-            func visitLink(_ link: Any) {
-                let m = Mirror(reflecting: link)
-                if let en = m.children.first(where: { $0.label == "isEnabled" })?.value as? Bool, en == false {
-                    return
-                }
-
-                func childValue(_ labels: [String]) -> Any? {
-                    for l in labels {
-                        if let v = m.children.first(where: { $0.label == l })?.value { return v }
-                    }
-                    return nil
-                }
-
-                let fromId = uuidValue(childValue(["fromNodeId","fromTileId","sourceNodeId","sourceTileId","srcNodeId"]))
-                let toId = uuidValue(childValue(["toNodeId","toTileId","destNodeId","destinationNodeId","dstNodeId"]))
-                let fromPortStr = stringValue(childValue(["fromPortId","fromPortID","sourcePortId","sourcePortID","srcPortId","sourcePort"]))
-                let toPortStr = stringValue(childValue(["toPortId","toPortID","destPortId","destPortID","dstPortId","destPort","targetPortId","targetPort"]))
-
-                let resolvedFromId: UUID? = {
-                    if let fromId { return fromId }
-                    if let s = fromPortStr { return nodeIdFromPortString(s, graph: graph) }
-                    return nil
-                }()
-                let resolvedToId: UUID? = {
-                    if let toId { return toId }
-                    if let s = toPortStr { return nodeIdFromPortString(s, graph: graph) }
-                    return nil
-                }()
-
-                if let a = resolvedFromId, a == nodeId, let b = resolvedToId { neighborIds.insert(b) }
-                if let b = resolvedToId, b == nodeId, let a = resolvedFromId { neighborIds.insert(a) }
-            }
-
-            if lm.displayStyle == .collection || lm.displayStyle == .set {
-                for c in lm.children { visitLink(c.value) }
-            } else if lm.displayStyle == .dictionary {
-                for c in lm.children {
-                    let em = Mirror(reflecting: c.value)
-                    if let val = em.children.first(where: { $0.label == "value" })?.value { visitLink(val) }
-                }
-            }
-        }
-
+        guard let graph else { return [] }
+        let neighborIds = enabledNeighborIds(of: nodeId, in: graph)
         guard !neighborIds.isEmpty else { return [] }
 
+        let devices = ExternalDevicesStore.shared.devices
+        let consoleDeviceIds = consoleDeviceIds(in: devices)
         var out: [UUID] = []
         var seen = Set<UUID>()
 
-        for dev in ExternalDevicesStore.shared.devices {
-            let kindStr = String(describing: dev.kind).lowercased()
-            guard kindStr.contains("console") else { continue }
-            if neighborIds.contains(derivedGraphNodeId(forExternalDeviceId: dev.id)) {
-                if seen.insert(dev.id).inserted { out.append(dev.id) }
+        for device in devices where isConsole(device) {
+            if neighborIds.contains(derivedGraphNodeId(forExternalDeviceId: device.id)),
+               seen.insert(device.id).inserted {
+                out.append(device.id)
             }
         }
-
-        let neighborInstanceById = neighborInstancesById(graphMirror: gm, neighborIds: neighborIds)
-        for nid in neighborIds {
-            if let extId = externalDeviceIdForNeighborNode(graphMirror: gm, nodeId: nid, nodeInstance: neighborInstanceById[nid]),
-               isConsoleExternalDevice(extId),
-               seen.insert(extId).inserted {
-                out.append(extId)
+        for neighborId in neighborIds {
+            if let deviceId = graph.consoleDeviceIdByNodeId[neighborId.uuidString],
+               consoleDeviceIds.contains(deviceId),
+               seen.insert(deviceId).inserted {
+                out.append(deviceId)
             }
         }
-
         return out
     }
 
-    private static func neighborInstancesById(graphMirror gm: Mirror, neighborIds: Set<UUID>) -> [UUID: Any] {
-        var neighborInstanceById: [UUID: Any] = [:]
-        guard let instAnyRaw = gm.children.first(where: { $0.label == "moduleGroupNodeInstances" })?.value else {
-            return neighborInstanceById
+    /// The node at the other end of every enabled link that touches `nodeId`.
+    static func enabledNeighborIds(of nodeId: UUID, in graph: DashboardGraph) -> Set<UUID> {
+        var neighborIds = Set<UUID>()
+        for link in graph.links where link.isEnabled {
+            if link.fromTileId == nodeId { neighborIds.insert(link.toTileId) }
+            if link.toTileId == nodeId { neighborIds.insert(link.fromTileId) }
         }
-        let instAny: Any = unwrapOptional(instAnyRaw)
-        let im = Mirror(reflecting: instAny)
-        if im.displayStyle == .collection || im.displayStyle == .set {
-            for c in im.children {
-                let inst = c.value
-                let m = Mirror(reflecting: inst)
-                let id: UUID? =
-                    (m.children.first(where: { $0.label == "id" })?.value as? UUID)
-                    ?? (m.children.first(where: { $0.label == "nodeId" })?.value as? UUID)
-                    ?? uuidValue(m.children.first(where: { $0.label == "id" || $0.label == "nodeId" })?.value)
-                if let id, neighborIds.contains(id) {
-                    neighborInstanceById[id] = inst
-                }
-            }
-        }
-        return neighborInstanceById
+        return neighborIds
     }
 
-    private static func groupKeyForNodeId(_ nid: UUID, graphMirror gm: Mirror, neighborInstanceById: [UUID: Any]) -> String {
-        if let inst = neighborInstanceById[nid] {
-            let m = Mirror(reflecting: inst)
-            if let s = (m.children.first(where: { $0.label == "groupKey" })?.value as? String) { return s }
-            if let s = (m.children.first(where: { $0.label == "key" })?.value as? String) { return s }
-            if let s = (m.children.first(where: { $0.label == "kind" })?.value as? String) { return s }
+    private static func groupKeysByNodeId(in graph: DashboardGraph, limitedTo ids: Set<UUID>) -> [UUID: String] {
+        var keys: [UUID: String] = [:]
+        for instance in graph.moduleGroupNodeInstances where ids.contains(instance.id) {
+            keys[instance.id] = instance.groupKey
         }
-
-        let containerKeys = ["nodes","graphNodes","moduleGroupNodes","nodeInstances","allNodes"]
-        for key in containerKeys {
-            guard let child = gm.children.first(where: { $0.label == key }) else { continue }
-            let container = unwrapOptional(child.value)
-            let cm = Mirror(reflecting: container)
-
-            func matchNode(_ node: Any) -> String? {
-                let m = Mirror(reflecting: node)
-                let id: UUID? =
-                    (m.children.first(where: { $0.label == "id" })?.value as? UUID)
-                    ?? (m.children.first(where: { $0.label == "nodeId" })?.value as? UUID)
-                guard id == nid else { return nil }
-                if let s = (m.children.first(where: { $0.label == "groupKey" })?.value as? String) { return s }
-                if let s = (m.children.first(where: { $0.label == "key" })?.value as? String) { return s }
-                if let s = (m.children.first(where: { $0.label == "kind" })?.value as? String) { return s }
-                return nil
-            }
-
-            if cm.displayStyle == .collection || cm.displayStyle == .set {
-                for c in cm.children {
-                    if let s = matchNode(c.value) { return s }
-                }
-            } else if cm.displayStyle == .dictionary {
-                for c in cm.children {
-                    let em = Mirror(reflecting: c.value)
-                    if let val = em.children.first(where: { $0.label == "value" })?.value,
-                       let s = matchNode(val) {
-                        return s
-                    }
-                }
-            }
-        }
-
-        return ""
+        return keys
     }
 
-    private static func externalDeviceIdForNeighborNode(graphMirror gm: Mirror, nodeId: UUID, nodeInstance: Any?) -> UUID? {
-        let dictKeys = [
-            "consoleDeviceIdByNodeId",
-            "consoleExternalDeviceIdByNodeId",
-            "consoleExternalDeviceIDByNodeId",
-            "audioConsoleExternalDeviceIdByNodeId",
-            "audioConsoleExternalDeviceIDByNodeId",
-            "externalDeviceIdByNodeId",
-            "externalDeviceIDByNodeId",
-            "consoleNodeExternalDeviceIdByNodeId",
-            "consoleNodeExternalDeviceIDByNodeId"
-        ]
-
-        for key in dictKeys {
-            guard let child = gm.children.first(where: { $0.label == key }) else { continue }
-            if let dict = child.value as? [UUID: UUID], let v = dict[nodeId] { return v }
-            if let dict = child.value as? [String: UUID], let v = dict[nodeId.uuidString] { return v }
-            if let dict = child.value as? [UUID: Any], let any = dict[nodeId] { return uuidValue(any) }
-            if let dict = child.value as? [String: Any], let any = dict[nodeId.uuidString] { return uuidValue(any) }
-        }
-
-        if let inst = nodeInstance {
-            return extractExternalDeviceId(fromNodeInstance: inst)
-        }
-
-        return nil
+    private static func isConsole(_ device: ExternalDeviceConfig) -> Bool {
+        String(describing: device.kind).lowercased().contains("console")
     }
 
-    private static func extractExternalDeviceId(fromNodeInstance inst: Any) -> UUID? {
-        let m = Mirror(reflecting: inst)
-        let keys = [
-            "externalDeviceId", "externalDeviceID",
-            "deviceId", "deviceID",
-            "consoleExternalDeviceId", "consoleExternalDeviceID",
-            "audioConsoleExternalDeviceId", "audioConsoleExternalDeviceID"
-        ]
-        for k in keys {
-            guard let v = m.children.first(where: { $0.label == k })?.value else { continue }
-            if let u = uuidValue(v) { return u }
-        }
-        return nil
-    }
-
-    private static func isConsoleExternalDevice(_ id: UUID) -> Bool {
-        guard let dev = ExternalDevicesStore.shared.devices.first(where: { $0.id == id }) else { return false }
-        let kindStr = String(describing: dev.kind).lowercased()
-        return kindStr.contains("console")
-    }
-
-    private static func derivedConsoleNodeIds() -> Set<UUID> {
-        let consoles = ExternalDevicesStore.shared.devices.filter { String(describing: $0.kind).lowercased().contains("console") }
-        return Set(consoles.map { derivedGraphNodeId(forExternalDeviceId: $0.id) })
+    private static func consoleDeviceIds(in devices: [ExternalDeviceConfig]) -> Set<UUID> {
+        Set(devices.filter { isConsole($0) }.map(\.id))
     }
 
     private static func derivedGraphNodeId(forExternalDeviceId id: UUID) -> UUID {
-        let data = Data(id.uuidString.utf8)
-        let digest = SHA256.hash(data: data)
+        let digest = SHA256.hash(data: Data(id.uuidString.utf8))
         let byteArray = Array(digest.prefix(16))
         var uuidBytes: (UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8) =
             (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
@@ -299,7 +100,7 @@ enum TriggerGraphLinkInspector {
         return UUID(uuid: uuidBytes)
     }
 
-    private static func looksLikeConsoleNodeKey(_ keyStr: String) -> Bool {
+    static func looksLikeConsoleNodeKey(_ keyStr: String) -> Bool {
         let k = keyStr.lowercased()
         if k.contains("send") || k.contains("action") || k.contains("trigger") { return false }
         if k == "console" { return true }
@@ -308,40 +109,5 @@ enum TriggerGraphLinkInspector {
         if k.contains("x32") || k.contains("m32") { return true }
         if k.contains("ah") || k.contains("allen") { return true }
         return k.contains("console")
-    }
-
-    private static func nodeIdFromPortString(_ port: String, graph: DashboardGraph?) -> UUID? {
-        if let mapped = graph?.nodeIdByPortId[port] { return mapped }
-        if port.hasPrefix("node:") {
-            let raw = String(port.dropFirst("node:".count))
-            return UUID(uuidString: raw)
-        }
-        return UUID(uuidString: port)
-    }
-
-    private static func unwrapOptional(_ any: Any) -> Any {
-        let om = Mirror(reflecting: any)
-        if om.displayStyle == .optional, let child = om.children.first { return child.value }
-        return any
-    }
-
-    private static func uuidValue(_ v: Any?) -> UUID? {
-        guard let v else { return nil }
-        if let u = v as? UUID { return u }
-        if let s = v as? String, let u = UUID(uuidString: s) { return u }
-        let uv = unwrapOptional(v)
-        if let u = uv as? UUID { return u }
-        if let s = uv as? String, let u = UUID(uuidString: s) { return u }
-        return nil
-    }
-
-    private static func stringValue(_ v: Any?) -> String? {
-        guard let v else { return nil }
-        if let s = v as? String { return s }
-        if let u = v as? UUID { return u.uuidString }
-        let uv = unwrapOptional(v)
-        if let s = uv as? String { return s }
-        if let u = uv as? UUID { return u.uuidString }
-        return nil
     }
 }
