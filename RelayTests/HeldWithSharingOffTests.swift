@@ -4,8 +4,8 @@ import XCTest
 
 /// FOH on 2.2.3, with Linked Computers off and no other computer around, still showed "Held".
 /// Nothing was held by another computer: Live Mode was off, so automation sends waited for it,
-/// and that badge said "Held" too, like a linked computer holding this one. Only another
-/// computer running the automations says "Held" now.
+/// and that badge said "Held" too, like a linked computer holding this one. Edit mode shows no
+/// badge now: the Live button already says nothing goes out.
 @MainActor
 final class HeldWithSharingOffTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 10_000)
@@ -35,32 +35,15 @@ final class HeldWithSharingOffTests: XCTestCase {
                                            differentVersionOn: coordinator.differentVersionOn)
     }
 
-    func testLiveModeOffWithSharingOffDoesntSayHeld() throws {
-        let reason = try XCTUnwrap(badge(isLive: false))
-
-        XCTAssertEqual(reason, .editing(alsoOpenOn: []))
-        XCTAssertEqual(reason.title, "Waiting for Live")
-        XCTAssertFalse(reason.title.localizedCaseInsensitiveContains("held"))
-        XCTAssertFalse(reason.help.localizedCaseInsensitiveContains("held"))
+    func testLiveModeOffWithSharingOffShowsNoBadge() {
+        XCTAssertNil(badge(isLive: false))
     }
 
     func testLiveModeOnWithSharingOffShowsNoBadge() {
         XCTAssertNil(badge(isLive: true))
     }
 
-    func testSendingOutsideLiveModeWithSharingOffShowsNoBadge() {
-        XCTAssertNil(badge(isLive: false, policy: .alwaysSend))
-    }
-
-    func testOnlyAnotherComputerRunningTheAutomationsSaysHeld() {
-        XCTAssertEqual(HeldActionsBadgeReason.otherComputerRuns("FOH").title, "Held by FOH")
-        let others: [HeldActionsBadgeReason] = [
-            .looking, .editing(alsoOpenOn: []), .editing(alsoOpenOn: ["FOH"]), .alsoOpenOn(["FOH"]),
-            .triggersNotReaching("FOH", problem: "FOH didn\u{2019}t answer."),
-            .differentVersion(["FOH"], thisComputerRuns: true),
-        ]
-        for reason in others {
-            XCTAssertFalse(reason.title.localizedCaseInsensitiveContains("held"), "\(reason): \(reason.title)")
-        }
+    func testSendingAnywayWhileEditingWithSharingOffSaysSo() {
+        XCTAssertEqual(badge(isLive: false, policy: .alwaysSend), .sendingWhileEditing)
     }
 }

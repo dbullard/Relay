@@ -35,7 +35,7 @@ enum LiveModeWindowBehavior: String, CaseIterable {
     }
 }
 
-/// Backs the "Actions" setting in General settings' "Live Mode" group: whether automations
+/// Backs the "When Not Live" setting in General settings' "Live Mode" group: whether automations
 /// may send outside this computer (consoles, OSC/MIDI, lights, other apps) while Live mode is
 /// off. Automations keep running either way; only those sends wait. Firing a trigger with its
 /// Fire button or pressing a Button tile is on purpose and always sends.
@@ -48,8 +48,8 @@ enum OutsideActionPolicy: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .holdOutsideLiveMode: return "Hold Until Live Mode"
-        case .alwaysSend: return "Always Send"
+        case .holdOutsideLiveMode: return "Don\u{2019}t Send"
+        case .alwaysSend: return "Send Anyway"
         }
     }
 

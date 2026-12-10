@@ -70,7 +70,8 @@ enum GraphActionRunStatus: Equatable {
     case succeeded(String)
     /// The message is shown on the node as-is.
     case failed(String)
-    /// Not sent: Live mode is off, or another computer runs the dashboard. The detail says why.
+    /// Not sent: Live Mode is off, or another computer sends the dashboard. The node shows
+    /// "Not Sent" and the detail says why.
     case held(String)
 
     var isRunning: Bool {
@@ -89,7 +90,7 @@ enum GraphActionRunStatus: Equatable {
     }
 
     /// What a held send says on its node.
-    static let heldOutsideLiveMode = GraphActionRunStatus.held("Live mode is off")
+    static let heldOutsideLiveMode = GraphActionRunStatus.held("Live Mode is off")
 
     /// 2xx is success; anything else (or no response at all) is a failure.
     static func forHTTPStatus(_ statusCode: Int) -> GraphActionRunStatus {

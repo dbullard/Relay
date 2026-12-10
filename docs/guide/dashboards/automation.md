@@ -30,7 +30,7 @@ A dashboard has one automation board, shared by all its tabs. It runs whichever 
 
 ## Outside Live mode
 
-Automations keep running while you edit. Variables, counters, toggles, conditions and notices update as usual. Actions that send to another device wait instead, and the node shows **Held — Live mode is off**. Those actions include consoles, OSC, MIDI, HTTP, ProPresenter, wireless and lights. A **Held** badge next to Live shows while sends wait.
+Automations keep running while you edit. Variables, counters, toggles, conditions and notices update as usual. Actions that send to another device don't send, and the node shows **Not Sent — Live Mode is off**. Those actions include consoles, OSC, MIDI, HTTP, ProPresenter, wireless and lights. The **Live** button shows whether things go out; no other badge appears.
 
 These still send outside Live mode, because you press them on purpose:
 
@@ -38,7 +38,7 @@ These still send outside Live mode, because you press them on purpose:
 - Button tiles
 - Enter and Exit Live Mode triggers
 
-To send all the time, set **Settings → General → Live Mode → Actions** to **Always Send**.
+To send all the time, set **Settings → General → Live Mode → When Not Live** to **Send Anyway**. While you edit, a **Sending While Editing** badge next to Live reminds you.
 
 dB Reader and ProPresenter tiles only read their sources in Live mode, on every tab, so triggers that depend on them wait for Live mode too.
 
@@ -46,10 +46,10 @@ dB Reader and ProPresenter tiles only read their sources in Live mode, on every 
 
 When the same dashboard is open on two computers on one network, only one of them sends.
 
-- The computer that was running first keeps running and shows **Also on** with the other computer's name.
-- The other one holds its sends. Its toolbar shows **Held**, and its nodes say which computer runs automations. Press **Run Automations Here** to take over.
+- The computer that was running first keeps sending. In Live Mode its toolbar shows **Sends from Here**.
+- The other one doesn't send. Its toolbar names the computer that does, such as **FOH Sends**, and its nodes show **Not Sent — FOH sends instead**. Press **Run Automations Here** to take over.
 - A held computer takes over by itself when the running one leaves the network.
-- Just after a dashboard opens, Relay holds its sends while it looks for other computers. This lasts up to 10 seconds. **Run Automations Here** skips the wait.
+- Just after a dashboard opens, Relay waits to send while it looks for linked computers (**Finding Linked Computers…**). This lasts up to 10 seconds. **Run Automations Here** skips the wait.
 
 ## Known limits
 

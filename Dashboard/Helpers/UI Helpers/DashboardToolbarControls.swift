@@ -168,16 +168,19 @@ struct LiveModePill: View {
             .fixedSize()
         }
         .buttonStyle(LiveModePillButtonStyle(reduceMotion: reduceMotion))
-        .help(isLive ? "Exit Live Mode (⌘L)" : "Enter Live Mode (⌘L)")
+        .help(isLive ? "Leave Live Mode: automations stop sending to your gear (⌘L)"
+                     : "Go Live: automations send to your gear (⌘L)")
         .accessibilityLabel(isLive ? "Exit Live Mode" : "Enter Live Mode")
         .accessibilityValue(isLive ? "On air" : "")
         .accessibilityAddTraits(isLive ? .isSelected : [])
     }
 }
 
-/// Beside the Live button while Live Mode is off and the "Actions" setting holds sends
-/// outside this computer (`OutsideActionPolicy`): says automations are running but their
-/// sends wait. Opens a short explanation with a way to the setting. Hidden otherwise.
+/// Beside the Live button, only when where sends come from isn't what the Live button says:
+/// another computer sends this dashboard's automations (or this one does while others have it
+/// open), triggers can't reach the computer that sends, copies differ, or edit mode is set to
+/// send anyway. Edit mode on its own shows nothing: the Live button already says nothing goes
+/// out. Opens a short explanation with what to do.
 struct HeldActionsBadge: View {
     let isLive: Bool
     var height: CGFloat = 28
@@ -232,17 +235,18 @@ struct HeldActionsBadge: View {
 
     private func icon(for reason: Reason) -> String {
         switch reason {
-        case .alsoOpenOn: return "desktopcomputer"
+        case .otherComputerRuns, .alsoOpenOn: return "desktopcomputer"
+        case .looking: return "dot.radiowaves.left.and.right"
+        case .sendingWhileEditing: return "antenna.radiowaves.left.and.right"
         case .triggersNotReaching, .differentVersion: return "exclamationmark.triangle.fill"
-        default: return "pause.circle.fill"
         }
     }
 
     private func iconColor(for reason: Reason) -> Color {
         switch reason {
-        case .alsoOpenOn: return .secondary
+        case .otherComputerRuns, .alsoOpenOn, .looking: return .secondary
         case .triggersNotReaching: return .red
-        default: return .orange
+        case .differentVersion, .sendingWhileEditing: return .orange
         }
     }
 
@@ -259,9 +263,9 @@ struct HeldActionsBadge: View {
         VStack(alignment: .leading, spacing: 10) {
             switch reason {
             case .otherComputerRuns(let name):
-                Text("\(name) Runs the Automations")
+                Text("\(name) Sends")
                     .font(.headline)
-                Text("This dashboard is also open on \(name), which runs its automations. Sends to consoles and other devices from this computer are held so they don\u{2019}t go out twice. Triggers only this computer gets (trigger words, OSC, MIDI, dB levels, keystrokes) are passed to \(name), which sends them. Fire buttons and Button tiles still send.")
+                Text("This dashboard is also open on \(name), which runs its automations and sends to consoles and other devices. This computer doesn\u{2019}t, so nothing goes out twice. Triggers only this computer gets (trigger words, OSC, MIDI, dB levels, keystrokes) are passed to \(name), which sends them. Fire buttons and Button tiles still send.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -319,9 +323,9 @@ struct HeldActionsBadge: View {
                     .keyboardShortcut(.defaultAction)
                 }
             case .looking:
-                Text("Looking for Other Computers")
+                Text("Finding Linked Computers")
                     .font(.headline)
-                Text("Relay is checking whether another computer on the network already runs this dashboard\u{2019}s automations, so nothing goes out twice. Sends start in a few seconds if none does. Fire buttons and Button tiles still send.")
+                Text("Relay is checking whether a linked computer already sends this dashboard\u{2019}s automations, so nothing goes out twice. This computer starts sending in a few seconds if none does. Fire buttons and Button tiles still send.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -332,24 +336,13 @@ struct HeldActionsBadge: View {
                         runner.runHere()
                     }
                 }
-            case .editing(let others):
-                Text("Sends Wait for Live Mode")
+            case .sendingWhileEditing:
+                Text("Sending While Editing")
                     .font(.headline)
-                Text("Automations are running, but sends to consoles, wireless, OSC, MIDI, lights and other apps are held while you edit. Fire buttons and Button tiles still send.")
+                Text("Live Mode is off, but When Not Live is set to Send Anyway, so automations send to consoles, wireless, OSC, MIDI, lights and other apps while you edit.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if !others.isEmpty {
-                    Label {
-                        Text(HeldActionsBadgeReason.alsoOpenSentence(others))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "desktopcomputer")
-                            .foregroundStyle(.secondary)
-                    }
-                }
                 HStack {
                     Spacer()
                     Button("Change in Settings\u{2026}") {
@@ -359,9 +352,9 @@ struct HeldActionsBadge: View {
                 }
             case .alsoOpenOn(let names):
                 let list = ListFormatter.localizedString(byJoining: names)
-                Text("Also Open on \(list)")
+                Text("Sends from Here")
                     .font(.headline)
-                Text("This computer runs the dashboard\u{2019}s automations. \(list) \(names.count == 1 ? "has" : "have") it open and \(names.count == 1 ? "holds its" : "hold their") sends, so nothing goes out twice. To run them there instead, choose Run Automations Here on that computer.")
+                Text("This computer runs the dashboard\u{2019}s automations and sends them. \(list) \(names.count == 1 ? "has" : "have") it open but doesn\u{2019}t send, so nothing goes out twice. To run them there instead, choose Run Automations Here on that computer.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -382,10 +375,12 @@ enum HeldActionsBadgeReason: Equatable {
     case differentVersion([String], thisComputerRuns: Bool)
     /// Just opened: checking whether another computer runs them.
     case looking
-    /// Live mode is off and the Actions setting holds sends. This computer runs the
-    /// automations; the computers named also have the dashboard open and are holding.
-    case editing(alsoOpenOn: [String])
-    /// This computer runs them; these computers have the dashboard open and are holding.
+    /// Live Mode is off but When Not Live is set to Send Anyway: automations send while you
+    /// edit. The one edit-mode state worth a badge; the default, not sending, is what the Live
+    /// button already shows.
+    case sendingWhileEditing
+    /// This computer runs them, in Live Mode; these computers have the dashboard open and
+    /// don't send.
     case alsoOpenOn([String])
 
     static func make(decision: AutomationRunnerDecision, isLive: Bool, policy: OutsideActionPolicy,
@@ -404,24 +399,25 @@ enum HeldActionsBadgeReason: Equatable {
         case .looking:
             return .looking
         case .runs(let others):
-            if !isLive && policy == .holdOutsideLiveMode {
-                return .editing(alsoOpenOn: others)
+            if !isLive {
+                // Not sending while you edit is the default and the Live button shows it.
+                return policy == .alwaysSend ? .sendingWhileEditing : nil
             }
             return others.isEmpty ? nil : .alsoOpenOn(others)
         }
     }
 
-    /// The badge's label. Only another computer running the automations says "Held": Live
-    /// Mode being off said "Held" too, which read as Linked Computers holding this one even
-    /// with sharing off and no other computer around.
+    /// The badge's label: where sends come from, at a glance. No state says "Held": it meant
+    /// both "Live Mode is off" and "another computer sends", and read as Linked Computers
+    /// holding this one even with sharing off and no other computer around.
     var title: String {
         switch self {
-        case .otherComputerRuns(let name): return "Held by \(name)"
-        case .looking: return "Checking Network"
-        case .editing: return "Waiting for Live"
+        case .otherComputerRuns(let name): return "\(name) Sends"
+        case .alsoOpenOn: return "Sends from Here"
+        case .looking: return "Finding Linked Computers\u{2026}"
+        case .sendingWhileEditing: return "Sending While Editing"
         case .triggersNotReaching(let name, _): return "Not Reaching \(name)"
         case .differentVersion(let names, _): return "Differs on \(names[0])"
-        case .alsoOpenOn(let names): return "Also on \(names[0])"
         }
     }
 
@@ -429,25 +425,18 @@ enum HeldActionsBadgeReason: Equatable {
     var help: String {
         switch self {
         case .otherComputerRuns(let name):
-            return "\(name) runs this dashboard\u{2019}s automations; sends from here are held"
+            return "\(name) sends this dashboard\u{2019}s automations; this computer doesn\u{2019}t"
         case .triggersNotReaching(let name, let problem):
             return "Triggers heard here aren\u{2019}t reaching \(name): \(problem)"
         case .differentVersion(let names, _):
             return "A different version of this dashboard is open on \(ListFormatter.localizedString(byJoining: names))"
         case .looking:
-            return "Checking whether another computer runs this dashboard\u{2019}s automations"
-        case .editing(let others):
-            if others.isEmpty { return "Live Mode is off: automation sends wait until it\u{2019}s on" }
-            return "Live Mode is off: automation sends wait until it\u{2019}s on; also open on \(ListFormatter.localizedString(byJoining: others)), which \(others.count == 1 ? "holds its" : "hold their") sends"
+            return "Checking whether a linked computer already sends this dashboard\u{2019}s automations"
+        case .sendingWhileEditing:
+            return "Live Mode is off, but automations still send to your gear"
         case .alsoOpenOn(let names):
-            return "Also open on \(ListFormatter.localizedString(byJoining: names)), which holds its sends"
+            return "This computer sends this dashboard\u{2019}s automations; \(ListFormatter.localizedString(byJoining: names)) \(names.count == 1 ? "doesn\u{2019}t" : "don\u{2019}t")"
         }
-    }
-
-    /// The editing explanation's note that other computers have the dashboard open.
-    static func alsoOpenSentence(_ names: [String]) -> String {
-        let list = ListFormatter.localizedString(byJoining: names)
-        return "Also open on \(list), which \(names.count == 1 ? "holds its" : "hold their") sends. This computer runs the automations."
     }
 }
 
