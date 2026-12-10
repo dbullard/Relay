@@ -4,7 +4,7 @@ import XCTest
 
 /// Which other computers' claims count when deciding who runs a dashboard's automations
 /// (`LANSharedTabsService.automationAnnouncements`): a computer that stopped answering doesn't
-/// hold this one for long.
+/// hold this one for long, and while sharing is off no one holds it at all.
 @MainActor
 final class AutomationHoldLivenessTests: XCTestCase {
     private lazy var defaults: UserDefaults = TestDefaults.make("AutomationHoldLiveness", in: self)
@@ -105,6 +105,45 @@ final class AutomationHoldLivenessTests: XCTestCase {
         // …and when it claims again, one missed answer doesn't count as the whole timeout.
         service.addPeerForTesting(foh)
         await service.checkAutomationPeersOnce(at: t0.addingTimeInterval(silence + 1))
+
+        XCTAssertEqual(decision(service), .heldBy("FOH"))
+    }
+
+    // MARK: Sharing off
+
+    func testWhileSharingIsOffNoOtherComputerHoldsThisOne() async {
+        defaults.set(false, forKey: "lan_sharing_enabled")
+        let service = service()
+        service.addPeerForTesting(peer("foh-id", "FOH"))
+        service.automationPeerAnswersOverride = { _ in true }
+        await service.checkAutomationPeersOnce(at: t0)
+
+        XCTAssertEqual(service.automationAnnouncements(), [])
+        XCTAssertEqual(decision(service), .runs(alsoOpenOn: []))
+    }
+
+    func testSharingOffStaysOffWhenTheOtherComputerIsFoundAgain() {
+        let service = service()
+        service.addPeerForTesting(peer("foh-id", "FOH"))
+        XCTAssertEqual(decision(service), .heldBy("FOH"))
+
+        // What the toolbar does when sharing is turned off…
+        defaults.set(false, forKey: "lan_sharing_enabled")
+        service.clearDiscoveredState()
+        XCTAssertEqual(decision(service), .runs(alsoOpenOn: []))
+        // …and the network keeps being browsed, so FOH is found again a few seconds later.
+        service.addPeerForTesting(peer("foh-id", "FOH"))
+
+        XCTAssertEqual(decision(service), .runs(alsoOpenOn: []))
+    }
+
+    func testTurningSharingBackOnHoldsAgain() {
+        defaults.set(false, forKey: "lan_sharing_enabled")
+        let service = service()
+        service.addPeerForTesting(peer("foh-id", "FOH"))
+        XCTAssertEqual(decision(service), .runs(alsoOpenOn: []))
+
+        defaults.set(true, forKey: "lan_sharing_enabled")
 
         XCTAssertEqual(decision(service), .heldBy("FOH"))
     }

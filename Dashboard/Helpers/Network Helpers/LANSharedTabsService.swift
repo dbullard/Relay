@@ -1771,8 +1771,11 @@ private var automationLivenessTask: Task<Void, Never>?
 var automationPeerAnswersOverride: ((Peer) async -> Bool)?
 
 /// What the other Relays say about the dashboards they run, for `AutomationRunnerCoordinator`.
-/// Computers that stopped answering are left out.
+/// None while sharing is off: this computer then runs its own automations, even though it keeps
+/// browsing. Computers that stopped answering are left out.
 func automationAnnouncements(from peers: [Peer]? = nil) -> [AutomationPeerAnnouncement] {
+    let sharing = defaults.object(forKey: SettingsKeys.sharingEnabled) as? Bool ?? true
+    guard sharing, hostingAllowedByEntitlement else { return [] }
     return (peers ?? self.peers).compactMap { peer in
         guard let id = peer.automationDashboardID, !silentAutomationPeerIDs.contains(peer.deviceId) else { return nil }
         return AutomationPeerAnnouncement(

@@ -1596,6 +1596,9 @@ var body: some View {
                 // A computer stopped answering (or answers again): decide again.
                 DispatchQueue.main.async { syncAutomationRunner() }
             }
+            .onChange(of: lanSharingEnabled, initial: false) { _, _ in
+                syncAutomationRunner()
+            }
             .onReceive(SharedSecondTicker.shared.publisher) { _ in
                 SharedValueSourceCoordinator.shared.updateTabs(
                     tabs,
@@ -1920,9 +1923,10 @@ var body: some View {
         coordinator.update(
             deviceID: lanService.localDeviceID,
             dashboardID: dashboardID,
-            // Without computers that stopped answering.
+            // Empty while sharing is off, and without computers that stopped answering.
             peers: lanService.automationAnnouncements(from: peers),
-            discovering: true,
+            // Sharing off: no one else to wait for.
+            discovering: lanSharingEnabled,
             browsedAt: browsedAt ?? lanService.lastBrowseUpdateAt
         )
     }
