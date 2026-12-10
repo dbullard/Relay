@@ -157,6 +157,9 @@ private struct PCORundownResizeHandle: NSViewRepresentable {
     }
 
     let toolTip: String
+    /// The grab area's width in rundown points. Compared with its width in the window, it
+    /// gives the canvas zoom times the rundown's shrink-to-fit, so the edge follows the pointer.
+    let contentWidth: CGFloat
     let onHoverChanged: (Bool) -> Void
     let onDragBegan: () -> Void
     let onDragChanged: (CGFloat) -> Void
@@ -177,6 +180,7 @@ private struct PCORundownResizeHandle: NSViewRepresentable {
 
     private func update(_ view: ResizeHandleNSView) {
         view.toolTip = toolTip
+        view.contentWidth = contentWidth
         view.onHoverChanged = onHoverChanged
         view.onDragBegan = onDragBegan
         view.onDragChanged = onDragChanged
@@ -186,6 +190,7 @@ private struct PCORundownResizeHandle: NSViewRepresentable {
     }
 
     private final class ResizeHandleNSView: NSView {
+        var contentWidth: CGFloat = 0
         var onHoverChanged: ((Bool) -> Void)?
         var onDragBegan: (() -> Void)?
         var onDragChanged: ((CGFloat) -> Void)?
@@ -194,6 +199,8 @@ private struct PCORundownResizeHandle: NSViewRepresentable {
         var menuActions: [MenuAction] = []
 
         private var startLocationInWindow: NSPoint?
+        /// Window points per rundown point, measured when the drag starts.
+        private var dragScale: CGFloat = 1
         private var isDraggingHandle = false
         private var trackingArea: NSTrackingArea?
 
@@ -246,14 +253,17 @@ private struct PCORundownResizeHandle: NSViewRepresentable {
                 return
             }
             startLocationInWindow = event.locationInWindow
+            let widthInWindow = convert(bounds, to: nil).width
+            dragScale = contentWidth > 0 && widthInWindow > 0 ? widthInWindow / contentWidth : 1
             isDraggingHandle = true
             onDragBegan?()
         }
 
         override func mouseDragged(with event: NSEvent) {
             guard isDraggingHandle, let startLocationInWindow else { return }
+            // Reported in rundown points.
             let deltaX = event.locationInWindow.x - startLocationInWindow.x
-            onDragChanged?(deltaX)
+            onDragChanged?(deltaX / dragScale)
         }
 
         override func mouseUp(with event: NSEvent) {
@@ -2936,7 +2946,7 @@ struct PCOTileView: View {
                         Capsule().frame(width: 1, height: lineHeight * 0.75)
                         Capsule().frame(width: 1, height: lineHeight * 0.75)
                     }
-                    .foregroundStyle(resolvedPrimaryColor.opacity(0.45))
+                    .foregroundStyle(resolvedPrimaryColor.opacity(0.4))
                 }
             }
             .frame(width: rundownColumnGapWidth, height: lineHeight)
@@ -2960,7 +2970,7 @@ struct PCOTileView: View {
                 }
             }
             .overlay {
-                rundownResizeHitArea(for: column, title: displayTitle, hint: hint)
+                rundownResizeHitArea(for: column, title: displayTitle, hint: hint, contentWidth: hitWidth)
                     .frame(width: hitWidth, height: hitHeight)
             }
             .zIndex(emphasis == nil ? 0 : 1)
@@ -2976,11 +2986,17 @@ struct PCOTileView: View {
 
     /// The invisible grab area over a header handle.
     @ViewBuilder
-    private func rundownResizeHitArea(for column: PCORundownColumnWidthKey, title: String, hint: String) -> some View {
+    private func rundownResizeHitArea(
+        for column: PCORundownColumnWidthKey,
+        title: String,
+        hint: String,
+        contentWidth: CGFloat
+    ) -> some View {
         let hasCustomWidths = effectiveConfig.hasCustomRundownColumnWidths
         #if os(macOS)
         PCORundownResizeHandle(
             toolTip: hint,
+            contentWidth: contentWidth,
             onHoverChanged: { hovering in
                 if hovering {
                     hoveredRundownResizeColumn = column
@@ -2989,12 +3005,8 @@ struct PCOTileView: View {
                 }
             },
             onDragBegan: { beginRundownResize(for: column) },
-            onDragChanged: { deltaX in
-                // AppKit reports window points; the rundown is drawn scaled.
-                updateRundownResize(
-                    for: column,
-                    contentDelta: PCOTeamAssignmentsOverflow.unscaledDelta(deltaX, scale: rundownScale)
-                )
+            onDragChanged: { contentDelta in
+                updateRundownResize(for: column, contentDelta: contentDelta)
             },
             onDragEnded: { endRundownResize() },
             onDoubleClick: { autoFitRundownColumn(column) },
