@@ -62,6 +62,16 @@ struct ExternalDevicesSettingsView: View {
     @State private var recentDeletion: RecentExternalDeviceDeletion?
     /// What uses the open device page's device, for the Delete Device section.
     @State private var pageDeviceUsage: ExternalDeviceUsage?
+#if os(macOS)
+    /// Handle drag in Edit mode (macOS). The List's own drag-to-move starts a drag but
+    /// never drops between rows here, so rows move by their handle instead: the row being
+    /// dragged and an insertion line follow the pointer, and releasing moves it.
+    @State private var draggingDeviceID: ExternalDeviceConfig.ID?
+    /// Where the dragged row would land, as a `List.onMove` destination within its group.
+    @State private var dragDestination: Int?
+    /// Each row's vertical centre on screen while in Edit mode, to find the drop point.
+    @State private var rowMidY: [ExternalDeviceConfig.ID: CGFloat] = [:]
+#endif
     @State private var selectedDiscoveryKeys: Set<String> = []
     @FocusState private var isListFocused: Bool
     private let hiddenKinds: Set<ExternalDeviceKind> = {
@@ -1020,7 +1030,10 @@ struct ExternalDevicesSettingsView: View {
     }
 
     private var devicesList: some View {
-        List(selection: $selectedDeviceIDs) {
+        // macOS: in Edit mode the List gets no selection, or a press-and-drag on a row
+        // selects a range of rows and the drag handle never sees it. The tick marks show
+        // the selection then. iOS keeps it, since its edit mode uses the List selection.
+        List(selection: listSelection) {
             if devicesGroupedByKind.isEmpty {
                 emptyDevicesView
             } else {
@@ -1031,7 +1044,9 @@ struct ExternalDevicesSettingsView: View {
                         }
                         // Dragging only rearranges in Edit mode, so a stray drag while
                         // scrolling by touch can never reorder devices.
+#if os(iOS)
                         .onMove(perform: moveHandler(forKind: group.kind))
+#endif
                     } header: {
                         groupHeader(group)
                     }
@@ -1057,6 +1072,14 @@ struct ExternalDevicesSettingsView: View {
             guard detailDeviceID == nil else { return }
             deleteDevices(withIDs: Array(selectedDeviceIDs))
         }
+#endif
+    }
+
+    private var listSelection: Binding<Set<ExternalDeviceConfig.ID>>? {
+#if os(macOS)
+        isEditingList ? nil : $selectedDeviceIDs
+#else
+        $selectedDeviceIDs
 #endif
     }
 
@@ -1293,6 +1316,15 @@ struct ExternalDevicesSettingsView: View {
                     .foregroundStyle(isSearchEmpty ? .secondary : .quaternary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
+#if os(macOS)
+                    .overlay {
+                        ExternalDeviceDragHandle(
+                            isEnabled: isSearchEmpty,
+                            onChanged: { translation in dragChanged(device, translation: translation) },
+                            onEnded: { dragEnded(device) }
+                        )
+                    }
+#endif
                     .help(isSearchEmpty ? "Drag to change the order" : "Clear the search to change the order")
                     .accessibilityHidden(true)
             } else {
@@ -1307,6 +1339,17 @@ struct ExternalDevicesSettingsView: View {
         .padding(.vertical, 6)
         .frame(minHeight: 54)
         .contentShape(Rectangle())
+#if os(macOS)
+        .overlay(alignment: .top) { insertionLine(for: device, edge: .top) }
+        .overlay(alignment: .bottom) { insertionLine(for: device, edge: .bottom) }
+        .opacity(draggingDeviceID == device.id ? 0.55 : 1)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).midY
+        } action: { midY in
+            guard isEditingList else { return }
+            rowMidY[device.id] = midY
+        }
+#endif
         .onTapGesture {
             handleDeviceTap(device)
             isListFocused = true
@@ -1320,12 +1363,67 @@ struct ExternalDevicesSettingsView: View {
         .accessibilityAction(named: "Delete") {
             deleteDevices(withIDs: [device.id])
         }
+        .accessibilityAction(named: "Move Up") {
+            store.devices = ExternalDeviceListEditing.step(store.devices, id: device.id, by: -1)
+        }
+        .accessibilityAction(named: "Move Down") {
+            store.devices = ExternalDeviceListEditing.step(store.devices, id: device.id, by: 1)
+        }
         .contextMenu {
             deviceContextMenu(device)
         }
         .id(device.id)
         .tag(device.id)
     }
+
+#if os(macOS)
+    /// A handle drag moved by `translation` points (down is positive). The drop point is
+    /// the dragged row's centre plus that, among the other rows' centres.
+    private func dragChanged(_ device: ExternalDeviceConfig, translation: CGFloat) {
+        guard let startMidY = rowMidY[device.id] else { return }
+        draggingDeviceID = device.id
+        let group = store.devices.filter { $0.kind == device.kind }
+        dragDestination = ExternalDeviceListEditing.dropDestination(
+            pointerY: startMidY + translation,
+            rowMidYs: group.map { rowMidY[$0.id] }
+        )
+    }
+
+    private func dragEnded(_ device: ExternalDeviceConfig) {
+        defer {
+            draggingDeviceID = nil
+            dragDestination = nil
+        }
+        let group = store.devices.filter { $0.kind == device.kind }
+        guard let destination = dragDestination,
+              let from = group.firstIndex(where: { $0.id == device.id }),
+              destination != from, destination != from + 1 else { return }
+        moveDevices(ofKind: device.kind, fromOffsets: [from], toOffset: destination)
+    }
+
+    /// The accent line where a dragged row would land: above the row at the destination,
+    /// or below the last row when it goes to the end.
+    @ViewBuilder
+    private func insertionLine(for device: ExternalDeviceConfig, edge: VerticalEdge) -> some View {
+        if let draggingID = draggingDeviceID, let destination = dragDestination,
+           let dragged = store.devices.first(where: { $0.id == draggingID }), dragged.kind == device.kind {
+            let group = store.devices.filter { $0.kind == device.kind }
+            let from = group.firstIndex(where: { $0.id == draggingID }) ?? -1
+            let index = group.firstIndex(where: { $0.id == device.id }) ?? -1
+            let isNoOp = destination == from || destination == from + 1
+            let shows = !isNoOp && (edge == .top
+                ? destination == index
+                : destination == group.count && index == group.count - 1)
+            if shows {
+                Capsule()
+                    .fill(Color.accentColor)
+                    .frame(height: 3)
+                    .offset(y: edge == .top ? -4 : 4)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+#endif
 
     @ViewBuilder
     private func deviceContextMenu(_ device: ExternalDeviceConfig) -> some View {
@@ -1535,7 +1633,9 @@ struct ExternalDevicesSettingsView: View {
             Button(role: .destructive) {
                 deleteDevices(withIDs: [device.id])
             } label: {
+                // macOS draws a destructive bordered button in the normal text colour.
                 Label("Delete Device", systemImage: "trash")
+                    .foregroundStyle(.red)
             }
             .controlSize(.large)
             Text(deleteDeviceCaption)
@@ -1675,6 +1775,9 @@ struct ExternalDevicesSettingsView: View {
 
     private func stopEditingList() {
         isEditingList = false
+#if os(macOS)
+        rowMidY = [:]
+#endif
         selectedDeviceIDs = []
         selectedDeviceID = nil
     }
@@ -5345,3 +5448,61 @@ private struct DiGiCoSyncedChannelsSheet: View {
         .frame(minWidth: 400, minHeight: 500)
     }
 }
+
+#if os(macOS)
+/// The drag handle on a device row in Edit mode. An AppKit view takes the press itself:
+/// inside a List, a SwiftUI drag never starts because the table claims the press to
+/// select rows. Mouse and touchscreen (UPDD sends mouse events) work the same.
+private struct ExternalDeviceDragHandle: NSViewRepresentable {
+    var isEnabled: Bool
+    /// Vertical distance from the press, in points; down is positive.
+    var onChanged: (CGFloat) -> Void
+    var onEnded: () -> Void
+
+    func makeNSView(context: Context) -> HandleView { HandleView() }
+
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.isEnabled = isEnabled
+        view.onChanged = onChanged
+        view.onEnded = onEnded
+    }
+
+    final class HandleView: NSView {
+        var isEnabled = true
+        var onChanged: ((CGFloat) -> Void)?
+        var onEnded: (() -> Void)?
+        private var startY: CGFloat?
+        private var isDragging = false
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            guard isEnabled else {
+                super.mouseDown(with: event)
+                return
+            }
+            startY = event.locationInWindow.y
+            isDragging = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let startY else { return }
+            // Window coordinates grow upwards; the list grows downwards.
+            let translation = startY - event.locationInWindow.y
+            if !isDragging, abs(translation) < 3 { return }
+            isDragging = true
+            onChanged?(translation)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if isDragging { onEnded?() }
+            startY = nil
+            isDragging = false
+        }
+
+        override func resetCursorRects() {
+            if isEnabled { addCursorRect(bounds, cursor: .openHand) }
+        }
+    }
+}
+#endif
