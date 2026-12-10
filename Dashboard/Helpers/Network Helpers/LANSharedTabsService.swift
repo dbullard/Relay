@@ -1307,6 +1307,8 @@ public struct Peer: Identifiable, Hashable {
     public var automationDashboardID: String? = nil
     /// Its claim to run that dashboard's automations; nil while it holds its sends.
     var automationClaim: AutomationRunnerClaim? = nil
+    /// The shape of that dashboard's automations there (`AutomationDashboardIdentity.fingerprint`).
+    var automationFingerprint: String? = nil
     /// Its Bonjour service name, so it's forgotten when Bonjour says the service left.
     public var serviceName: String? = nil
 
@@ -1426,9 +1428,11 @@ private func recordLiveSubscriber(deviceId: String, groupID: String) {
 // What tile this device is currently editing and which tiles are selected (set via setLocalPresence).
 private var automationDashboardID: String? = nil
 private var automationClaim: AutomationRunnerClaim? = nil
+private var automationFingerprint: String? = nil
 /// What this computer says on the network about the dashboard it runs (`setAutomationAnnouncement`).
 var advertisedAutomationDashboardID: String? { automationDashboardID }
 var advertisedAutomationClaim: AutomationRunnerClaim? { automationClaim }
+var advertisedAutomationFingerprint: String? { automationFingerprint }
 private var localPresenceTileID: String? = nil
 private var localPresenceGroupID: String? = nil
 private var localPresenceSelectedTileIDs: [String] = []
@@ -1803,7 +1807,8 @@ func automationAnnouncements(from peers: [Peer]? = nil) -> [AutomationPeerAnnoun
             deviceName: peer.deviceName ?? peer.deviceId,
             dashboardID: id,
             claim: peer.automationClaim,
-            takesHandOffs: takesHandOffs
+            takesHandOffs: takesHandOffs,
+            fingerprint: peer.automationFingerprint
         )
     }
 }
@@ -1934,10 +1939,12 @@ nonisolated static func handOffProblem(status: Int?, runnerName: String, onNetwo
 
 /// The dashboard open here and this computer's claim to run its automations, advertised so
 /// another Relay with the same dashboard open can hold its sends (`AutomationRunnerCoordinator`).
-func setAutomationAnnouncement(dashboardID: String?, claim: AutomationRunnerClaim?) {
-    guard dashboardID != automationDashboardID || claim != automationClaim else { return }
+func setAutomationAnnouncement(dashboardID: String?, claim: AutomationRunnerClaim?, fingerprint: String? = nil) {
+    guard dashboardID != automationDashboardID || claim != automationClaim
+        || fingerprint != automationFingerprint else { return }
     automationDashboardID = dashboardID
     automationClaim = claim
+    automationFingerprint = fingerprint
     // Before `start()` there is nothing to update: starting advertises the current values.
     guard isStarted else { return }
     updateServerState()
@@ -2757,6 +2764,9 @@ private func makeTXTRecord() -> NWTXTRecord {
         record[AutomationRunnerTXT.dashboardKey] = automationDashboardID
         if let automationClaim {
             record[AutomationRunnerTXT.claimKey] = AutomationRunnerTXT.encode(automationClaim)
+        }
+        if let automationFingerprint {
+            record[AutomationRunnerTXT.fingerprintKey] = automationFingerprint
         }
     }
 
@@ -4007,6 +4017,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
         var txtSharesTimecode = false
         var txtAutomationDashboardID: String? = nil
         var txtAutomationClaim: AutomationRunnerClaim? = nil
+        var txtAutomationFingerprint: String? = nil
 
         switch r.metadata {
         case .bonjour(let bonjour):
@@ -4025,6 +4036,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
             txtSharesTimecode = bonjour[LANKeys.timecode] == "1"
             txtAutomationDashboardID = bonjour[AutomationRunnerTXT.dashboardKey].flatMap { $0.isEmpty ? nil : $0 }
             txtAutomationClaim = AutomationRunnerTXT.decodeClaim(bonjour[AutomationRunnerTXT.claimKey])
+            txtAutomationFingerprint = bonjour[AutomationRunnerTXT.fingerprintKey].flatMap { $0.isEmpty ? nil : $0 }
         default:
             break
         }
@@ -4072,6 +4084,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
                             sharesTimecode: txtSharesTimecode,
                             automationDashboardID: txtAutomationDashboardID,
                             automationClaim: txtAutomationClaim,
+                            automationFingerprint: txtAutomationFingerprint,
                             serviceName: serviceName
                         )
                         self.mergePeer(peer)

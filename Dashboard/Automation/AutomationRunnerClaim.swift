@@ -1,4 +1,5 @@
 import Combine
+import CryptoKit
 import Foundation
 
 // MARK: - Which computer runs a dashboard's automations
@@ -29,6 +30,96 @@ struct AutomationPeerAnnouncement: Equatable {
     /// Whether it can take the triggers heard on a computer that holds (an older Relay can't);
     /// nil until it has said.
     var takesHandOffs: Bool? = nil
+    /// The shape of its automations (`AutomationDashboardIdentity.fingerprint`); nil from an
+    /// older Relay.
+    var fingerprint: String? = nil
+}
+
+// MARK: - Which dashboard is open
+
+/// Tells the dashboards open on linked computers apart. Two computers count as having the same
+/// dashboard open when the same automation graphs run there: the shared graph (shared
+/// automation) and each tab's own graph (per-tab automation). A copy of a dashboard file keeps
+/// those, so a copy edited since counts too; the fingerprint shows when the automations differ.
+enum AutomationDashboardIdentity {
+    /// A graph whose automations run on this computer.
+    struct Part: Equatable {
+        let graph: DashboardGraph
+        /// The shared graph (shared automation), not a tab's own.
+        let isShared: Bool
+    }
+
+    /// The graphs with automations that run here: the shared graph when a tab uses it, and the
+    /// own graph of each tab with per-tab automation, except tabs joined from another computer
+    /// that keeps their automation (those run there).
+    static func parts(tabs: [DashboardTab], universalGraph: DashboardGraph?) -> [Part] {
+        var parts: [Part] = []
+        if let universalGraph, !universalGraph.links.isEmpty,
+           tabs.contains(where: { $0.automationMode == .universal }) {
+            parts.append(Part(graph: universalGraph, isShared: true))
+        }
+        for tab in tabs where tab.automationMode == .perTab {
+            guard let graph = tab.graph, !graph.links.isEmpty else { continue }
+            if tab.syncGroupID != nil && !tab.syncIsOwner { continue }
+            parts.append(Part(graph: graph, isShared: false))
+        }
+        return parts
+    }
+
+    /// The dashboard's id on the network; nil when nothing runs here. A dashboard with shared
+    /// automation only keeps its shared graph's id, as earlier Relays say it.
+    static func dashboardID(of parts: [Part]) -> String? {
+        guard !parts.isEmpty else { return nil }
+        if parts.count == 1, parts[0].isShared { return parts[0].graph.id.uuidString }
+        let ids = parts.map { ($0.isShared ? "s:" : "t:") + $0.graph.id.uuidString }.sorted()
+        return "d-" + hash(ids.joined(separator: ","), length: 32)
+    }
+
+    /// The shape of the automations: which nodes each graph has and how they're linked, not
+    /// their settings or where they sit (counters, toggles and sequences store their current
+    /// state in their settings, which differ between the computer that runs and one that
+    /// holds). Two copies of a dashboard whose automations were added to, removed or rewired
+    /// since get different fingerprints. Takes a moment on a big board: call it off the main
+    /// thread.
+    nonisolated static func fingerprint(of parts: [Part]) -> String? {
+        guard !parts.isEmpty else { return nil }
+        var lines: [String] = []
+        for part in parts {
+            let graph = part.graph
+            let prefix = graph.id.uuidString + ">"
+            for link in graph.links {
+                lines.append(prefix + "link:\(link.fromTileId)/\(link.fromPortId)->\(link.toTileId)/\(link.toPortId):\(link.kind):\(link.isEnabled)")
+            }
+            for node in graph.moduleGroupNodeInstances {
+                lines.append(prefix + "node:\(node.groupKey):\(node.id)")
+            }
+            // Every node with settings, from the graph's "...ByNodeId" tables.
+            if let data = try? JSONEncoder().encode(graph),
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for (table, value) in object where table.hasSuffix("ByNodeId") {
+                    guard let rows = value as? [String: Any] else { continue }
+                    for nodeId in rows.keys { lines.append(prefix + "\(table):\(nodeId)") }
+                }
+            }
+        }
+        return hash(lines.sorted().joined(separator: "\n"), length: 16)
+    }
+
+    /// New ids for the graphs that run here, so linked computers with the original dashboard
+    /// open see this one as a different dashboard ("Make This a Separate Dashboard").
+    static func separate(tabs: inout [DashboardTab], universalGraph: inout DashboardGraph?) {
+        for part in parts(tabs: tabs, universalGraph: universalGraph) {
+            if part.isShared {
+                universalGraph?.id = UUID()
+            } else if let index = tabs.firstIndex(where: { $0.graph?.id == part.graph.id }) {
+                tabs[index].graph?.id = UUID()
+            }
+        }
+    }
+
+    private nonisolated static func hash(_ text: String, length: Int) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined().prefix(length).description
+    }
 }
 
 enum AutomationRunnerDecision: Equatable {
@@ -131,6 +222,8 @@ struct AutomationRunnerState: Equatable {
 enum AutomationRunnerTXT {
     static let dashboardKey = "ad"
     static let claimKey = "ac"
+    /// The shape of the dashboard's automations, to show when copies differ.
+    static let fingerprintKey = "af"
 
     static func encode(_ claim: AutomationRunnerClaim) -> String {
         "\(claim.epoch):\(claim.since)"
@@ -201,6 +294,14 @@ final class AutomationRunnerCoordinator: ObservableObject {
     @Published private(set) var handOffProblem: String?
     /// The last hand-off that failed, until one to the same computer gets through.
     private var lastHandOffFailure: (runnerDeviceID: String, problem: String)?
+    /// Linked computers with this dashboard open whose automations differ from this one's
+    /// (added to, removed or rewired since the copy), by name.
+    @Published private(set) var differentVersionOn: [String] = []
+    /// The shape of this computer's automations (`AutomationDashboardIdentity.fingerprint`).
+    private(set) var fingerprint: String?
+    /// Gives the open dashboard new ids so it no longer counts as the one open on the other
+    /// computers; set by the window that talks to the network.
+    var makeSeparate: (() -> Void)?
 
     /// Says on the network which dashboard is open here and this computer's claim to it.
     var announce: ((_ dashboardID: String?, _ claim: AutomationRunnerClaim?) -> Void)?
@@ -222,7 +323,7 @@ final class AutomationRunnerCoordinator: ObservableObject {
 
     private var state: AutomationRunnerState?
     private var peers: [AutomationPeerAnnouncement] = []
-    private var announced: (dashboardID: String?, claim: AutomationRunnerClaim?)?
+    private var announced: (dashboardID: String?, claim: AutomationRunnerClaim?, fingerprint: String?)?
     private var discovering = false
     /// When the open dashboard was opened (or got its first automation).
     private var openedAt: Date?
@@ -262,8 +363,8 @@ final class AutomationRunnerCoordinator: ObservableObject {
     func connect(to service: LANSharedTabsService) {
         guard lanService == nil else { return }
         lanService = service
-        announce = { [weak service] dashboardID, claim in
-            service?.setAutomationAnnouncement(dashboardID: dashboardID, claim: claim)
+        announce = { [weak service, weak self] dashboardID, claim in
+            service?.setAutomationAnnouncement(dashboardID: dashboardID, claim: claim, fingerprint: self?.fingerprint)
         }
         sendToRunner = { [weak service, weak self] runnerID, trigger in
             service?.sendForwardedWordTrigger(trigger, toDeviceID: runnerID) { problem in
@@ -282,9 +383,14 @@ final class AutomationRunnerCoordinator: ObservableObject {
             self?.receiveForwardedFire(fire) ?? false
         }
         if let state {
-            announced = (state.dashboardID, state.claim)
-            service.setAutomationAnnouncement(dashboardID: state.dashboardID, claim: state.claim)
+            announced = (state.dashboardID, state.claim, fingerprint)
+            service.setAutomationAnnouncement(dashboardID: state.dashboardID, claim: state.claim, fingerprint: fingerprint)
         }
+    }
+
+    /// Whether `service` is the one this computer talks to the network through.
+    func isConnected(to service: LANSharedTabsService) -> Bool {
+        lanService === service
     }
 
     /// The window that owns `service` closed; a later `connect(to:)` takes over.
@@ -296,6 +402,7 @@ final class AutomationRunnerCoordinator: ObservableObject {
         announce = nil
         sendToRunner = nil
         sendFireToRunner = nil
+        makeSeparate = nil
     }
 
     /// A word heard here while another computer runs the dashboard: that computer sends it.
@@ -327,6 +434,17 @@ final class AutomationRunnerCoordinator: ObservableObject {
             lastHandOffFailure = nil
         }
         refreshHandOffProblem()
+    }
+
+    private func refreshDifferentVersions() {
+        var names: [String] = []
+        if let dashboardID = state?.dashboardID, let fingerprint {
+            names = Array(Set(peers.filter {
+                $0.dashboardID == dashboardID && $0.deviceID != state?.deviceID
+                    && $0.fingerprint != nil && $0.fingerprint != fingerprint
+            }.map(\.deviceName))).sorted()
+        }
+        if names != differentVersionOn { differentVersionOn = names }
     }
 
     private func refreshHandOffProblem() {
@@ -367,11 +485,13 @@ final class AutomationRunnerCoordinator: ObservableObject {
     func update(
         deviceID: String,
         dashboardID: String?,
+        fingerprint: String? = nil,
         peers: [AutomationPeerAnnouncement],
         discovering: Bool = false,
         browsedAt: Date? = nil,
         now: Date = Date()
     ) {
+        self.fingerprint = fingerprint
         if state?.deviceID != deviceID {
             state = AutomationRunnerState(deviceID: deviceID)
         }
@@ -423,8 +543,10 @@ final class AutomationRunnerCoordinator: ObservableObject {
         }
         runtime.setRunnerHold(decision.holdReason)
         refreshHandOffProblem()
-        let next = (dashboardID: state?.dashboardID, claim: state?.claim)
-        if announced?.dashboardID != next.dashboardID || announced?.claim != next.claim {
+        refreshDifferentVersions()
+        let next = (dashboardID: state?.dashboardID, claim: state?.claim, fingerprint: fingerprint)
+        if announced?.dashboardID != next.dashboardID || announced?.claim != next.claim
+            || announced?.fingerprint != next.fingerprint {
             announced = next
             announce?(next.dashboardID, next.claim)
         }

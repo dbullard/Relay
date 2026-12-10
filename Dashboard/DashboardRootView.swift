@@ -159,6 +159,11 @@ struct DashboardRootView: View {
     @EnvironmentObject var saveState: DashboardSaveState
     @State private var tabs: [DashboardTab]
     @State private var universalGraph: DashboardGraph? = nil
+    /// The automations that run here, and their shape, as said on the network
+    /// (`refreshRunnerFingerprint`).
+    @State private var runnerFingerprintParts: [AutomationDashboardIdentity.Part] = []
+    @State private var runnerFingerprint: String? = nil
+    @State private var runnerFingerprintGeneration = 0
     @State private var sharedRosters: [DashboardRoster]
     @State private var selectedTabIndex: Int = 0
     @State private var needsInitialTileCentering: Bool
@@ -1584,6 +1589,7 @@ var body: some View {
             .onChange(of: universalGraph, initial: false) { _, newGraph in
                 graphAutomationRuntime.setUniversalGraph(newGraph)
                 SharedValueSourceCoordinator.shared.updateUniversalGraph(newGraph)
+                refreshRunnerFingerprint(universalGraph: newGraph)
                 syncAutomationRunner(graph: newGraph)
             }
             .onReceive(lanService.$peers) { peers in
@@ -1914,17 +1920,53 @@ var body: some View {
         // Says this computer's claim and carries trigger hand-offs through this window's service,
         // unless another open window already does (it lets go when it closes).
         coordinator.connect(to: lanService)
-        let openGraph = graph ?? universalGraph
-        let dashboardID = openGraph.flatMap { $0.links.isEmpty ? nil : $0.id.uuidString }
+        if coordinator.isConnected(to: lanService) {
+            coordinator.makeSeparate = { makeDashboardSeparate() }
+        }
+        // The shared graph and each tab's own graph that run here (per-tab automation too).
+        let parts = AutomationDashboardIdentity.parts(tabs: tabs, universalGraph: graph ?? universalGraph)
         coordinator.update(
             deviceID: lanService.localDeviceID,
-            dashboardID: dashboardID,
+            dashboardID: AutomationDashboardIdentity.dashboardID(of: parts),
+            fingerprint: runnerFingerprint,
             // Empty while sharing is off, and without computers that stopped answering.
             peers: lanService.automationAnnouncements(from: peers),
             // Sharing off: no one else to wait for.
             discovering: lanSharingEnabled,
             browsedAt: browsedAt ?? lanService.lastBrowseUpdateAt
         )
+    }
+
+    /// Works out the shape of the automations that run here (`AutomationDashboardIdentity`)
+    /// when they change, off the main thread and a moment later, then says it on the network.
+    private func refreshRunnerFingerprint(universalGraph newGraph: DashboardGraph?? = nil) {
+        let parts = AutomationDashboardIdentity.parts(tabs: tabs, universalGraph: newGraph ?? universalGraph)
+        guard parts != runnerFingerprintParts else { return }
+        runnerFingerprintParts = parts
+        // Until it's worked out, an old one would show a version difference that isn't there.
+        runnerFingerprint = nil
+        runnerFingerprintGeneration &+= 1
+        let generation = runnerFingerprintGeneration
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            let fingerprint = AutomationDashboardIdentity.fingerprint(of: parts)
+            await MainActor.run {
+                guard generation == runnerFingerprintGeneration else { return }
+                runnerFingerprint = fingerprint
+                syncAutomationRunner()
+            }
+        }
+    }
+
+    /// "Make This a Separate Dashboard": new ids for the automations that run here, so linked
+    /// computers with the original open no longer hold for this one (or this one for them).
+    private func makeDashboardSeparate() {
+        var newTabs = tabs
+        var newGraph = universalGraph
+        AutomationDashboardIdentity.separate(tabs: &newTabs, universalGraph: &newGraph)
+        if newTabs != tabs { tabs = newTabs }
+        if newGraph != universalGraph { universalGraph = newGraph }
+        syncAutomationRunner(graph: .some(newGraph))
     }
 
     /// The effective automation graph for a tab: shared `universalGraph` in universal mode,
@@ -3884,6 +3926,9 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
 
                     // Cheap, and automation triggers read these right away: keep them per edit.
                     syncGraphAutomationRuntimeSnapshots()
+                    // A tab's own automations count toward which dashboard is open.
+                    refreshRunnerFingerprint()
+                    syncAutomationRunner()
 
                     // Keep automation runtime provider up-to-date (avoid stale tab copies).
                     graphAutomationRuntime.setActiveTabProvider { [weak lanService] in
