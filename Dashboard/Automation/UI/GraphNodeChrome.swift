@@ -449,6 +449,14 @@ final class GraphNodeLookupIndex {
 
     /// Enabled links in and out of each node, for node summary cards.
     let linkCounts = ArrayDerivedCache<[UUID: LinkCounts]>()
+    /// External devices by kind, in snapshot order. Module nodes are handed these lists, and
+    /// SwiftUI compares a node's old and new lists on every redraw: lists filtered again for
+    /// each node compared device by device, copying every device's settings each time.
+    let devicesByKind = ArrayDerivedCache<[ExternalDeviceKind: [ExternalDeviceConfig]]>()
+
+    static func devicesByKind(_ devices: [ExternalDeviceConfig]) -> [ExternalDeviceKind: [ExternalDeviceConfig]] {
+        Dictionary(grouping: devices, by: \.kind)
+    }
 
     struct LinkCounts: Equatable {
         var inbound = 0
