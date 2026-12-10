@@ -2958,51 +2958,11 @@ struct LiveTranscriptionTileView: View {
         model.sources.first(where: { $0.id == sourceId })?.color.swiftUIColor ?? Color.white
     }
 
+    /// The words this tile's transcript can fire, underlined: the same rules the runtime checks,
+    /// from the graph that runs (the shared graph under shared automation, where the tab's own
+    /// graph has none).
     private var underlineRules: [DashboardGraph.WordTriggerRule] {
-        guard let graph = tab.graph else { return [] }
-        let transcriptionNodeId = groupNodeId(for: tab.id, groupKey: "moduleGroup.transcription")
-
-        func resolvesToNodeId(_ link: GraphLink, target: UUID, graph: DashboardGraph) -> Bool {
-            let resolved = graph.nodeIdByPortId[link.toPortId] ?? link.toTileId
-            return resolved == target
-        }
-
-        func resolvesFromTranscriptionSource(_ link: GraphLink, graph: DashboardGraph) -> Bool {
-            let resolved = graph.nodeIdByPortId[link.fromPortId] ?? link.fromTileId
-            return resolved == tile.id || resolved == transcriptionNodeId
-        }
-
-        func isLinkedFromTranscription(toNodeId: UUID, graph: DashboardGraph) -> Bool {
-            for link in graph.links where link.isEnabled {
-                guard resolvesToNodeId(link, target: toNodeId, graph: graph) else { continue }
-                if resolvesFromTranscriptionSource(link, graph: graph) {
-                    return true
-                }
-            }
-            return false
-        }
-
-        var rules: [DashboardGraph.WordTriggerRule] = []
-        var hasLinkedWordTrigger = false
-
-        for (key, cfg) in graph.wordTriggerConfigByNodeId {
-            guard let nodeId = UUID(uuidString: key) else { continue }
-            if isLinkedFromTranscription(toNodeId: nodeId, graph: graph) {
-                hasLinkedWordTrigger = true
-                rules.append(contentsOf: cfg.rules)
-            } else if nodeId == transcriptionNodeId {
-                rules.append(contentsOf: cfg.rules)
-            }
-        }
-
-        if hasLinkedWordTrigger {
-            rules = rules.filter { !$0.phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            return rules
-        }
-
-        // Fallback: use the transcription node config if no linked word-trigger nodes are present.
-        let cfg = graph.wordTriggerConfigByNodeId[transcriptionNodeId.uuidString] ?? DashboardGraph.WordTriggerConfig()
-        return cfg.rules.filter { !$0.phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        GraphAutomationRuntime.shared.wordTriggerRules(heardBy: tile.id, on: tab)
     }
 
     private func updateModuleModel(_ model: LiveTranscriptionModuleModel) {
@@ -3248,18 +3208,6 @@ private func underlineMatches(pattern: String, in haystack: String, output: inou
         guard let matchRange = match?.range, let attrRange = Range(matchRange, in: output) else { return }
         output[attrRange].underlineStyle = .single
     }
-}
-
-private func groupNodeId(for tabId: UUID, groupKey: String) -> UUID {
-    let data = Data((tabId.uuidString + "|" + groupKey).utf8)
-    let digest = SHA256.hash(data: data)
-    let byteArray = Array(digest.prefix(16))
-    var uuidBytes: (UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8,UInt8) =
-        (0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0)
-    withUnsafeMutableBytes(of: &uuidBytes) { buf in
-        buf.copyBytes(from: byteArray)
-    }
-    return UUID(uuid: uuidBytes)
 }
 
 private struct ScrollOffsetPreferenceKey: PreferenceKey {

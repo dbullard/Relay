@@ -491,7 +491,7 @@ private var browserViewerNotification: ActiveBrowserViewerNotification? = nil
 @Published public private(set) var unlinkedByPeer: [String: String] = [:]
 
 /// What this Relay can share, reported by `GET /peer/v1`.
-nonisolated static let peerFeatures = ["syncedTabs", "mirror", "variables", "batteryNames", "timecode", "unlink"]
+nonisolated static let peerFeatures = ["syncedTabs", "mirror", "variables", "batteryNames", "timecode", "unlink", "wordTriggerHandoff"]
 
 /// This app's version, reported by `GET /peer/v1`.
 nonisolated static var appVersion: String {
@@ -1739,6 +1739,30 @@ public func setSyncedTabs(
 /// Updates which tile this device is editing and which tiles are currently selected.
 /// Call whenever editingTileID, selectedTileIDs, or the active tab changes.
 /// Pass `nil`/empty when inspector closes or tab switches.
+
+// MARK: Trigger words passed between computers
+
+/// Takes a trigger word a linked computer heard while this one runs the automations; returns
+/// false when this computer doesn't run them (`AutomationRunnerCoordinator.receiveForwarded`).
+var onForwardedWordTrigger: ((ForwardedWordTrigger) -> Bool)?
+
+/// Passes a trigger word heard here to the linked computer that runs the automations.
+func sendForwardedWordTrigger(_ trigger: ForwardedWordTrigger, toDeviceID runnerID: String) {
+    guard let peer = peers.filter({ $0.deviceId == runnerID }).max(by: { $0.lastSeen < $1.lastSeen }),
+          let url = makePeerURL(host: peer.host, port: peer.port, path: "/automation/wordTrigger/v1"),
+          let body = try? JSONEncoder().encode(trigger) else {
+        print("🟠 Word trigger \"\(trigger.phrase)\" not passed on: \(runnerID) isn't on the network")
+        return
+    }
+    let request = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
+    Task.detached {
+        let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode
+        if status != 202 {
+            print("🟠 Word trigger \"\(trigger.phrase)\" passed to \(peer.deviceName ?? runnerID): status \(status.map(String.init) ?? "no answer")")
+        }
+    }
+}
+
 /// The dashboard open here and this computer's claim to run its automations, advertised so
 /// another Relay with the same dashboard open can hold its sends (`AutomationRunnerCoordinator`).
 func setAutomationAnnouncement(dashboardID: String?, claim: AutomationRunnerClaim?) {
@@ -2902,6 +2926,22 @@ func route(request: String) -> Data {
             return http404()
         }
         return http200Image(data: imageData)
+    }
+
+    // A trigger word heard on a linked computer that holds while this one runs the automations.
+    if method == "POST", path == "/automation/wordTrigger/v1" {
+        guard fullRelaySharingEnabled else { return http404() }
+        guard isAuthorized(), let requesterID = headers["x-relay-device-id"] else { return http401() }
+        guard bodyData.count <= 16_384,
+              var trigger = try? JSONDecoder().decode(ForwardedWordTrigger.self, from: bodyData) else {
+            return http400(message: "invalid_word_trigger_payload")
+        }
+        trigger.fromDeviceName = PairingInputSanitizer.deviceName(
+            pairedDevices[requesterID]?.deviceName ?? peers.first { $0.deviceId == requesterID }?.deviceName ?? "Another computer")
+        guard onForwardedWordTrigger?(trigger) == true else {
+            return httpStatusOnly(409, "Conflict")
+        }
+        return http202(json: Data("{\"ok\":true}".utf8))
     }
 
     if method == "POST", path == "/notify" {

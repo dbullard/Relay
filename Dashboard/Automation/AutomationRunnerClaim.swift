@@ -58,6 +58,8 @@ struct AutomationRunnerState: Equatable {
     /// Until then, a computer that hasn't claimed the dashboard holds instead of claiming it,
     /// so it doesn't send before it has heard from one already running it. Nil: claim at once.
     var lookingUntil: Date?
+    /// The computer that runs the dashboard while this one holds; nil otherwise.
+    private(set) var runnerDeviceID: String?
 
     init(deviceID: String) {
         self.deviceID = deviceID
@@ -73,6 +75,7 @@ struct AutomationRunnerState: Equatable {
     /// Decides from what the other Relays on the network say, claiming the dashboard when no
     /// one else runs it and letting go when a computer with a stronger claim does.
     mutating func update(peers: [AutomationPeerAnnouncement], now: Date) -> AutomationRunnerDecision {
+        runnerDeviceID = nil
         guard let dashboardID else {
             claim = nil
             return .runs(alsoOpenOn: [])
@@ -87,6 +90,7 @@ struct AutomationRunnerState: Equatable {
                 return .runs(alsoOpenOn: Self.names(sameDashboard))
             }
             claim = nil
+            runnerDeviceID = strongest.deviceID
             return .heldBy(strongest.deviceName)
         }
         if claim == nil, let lookingUntil, now < lookingUntil {
@@ -136,6 +140,23 @@ enum AutomationRunnerTXT {
     }
 }
 
+/// A trigger word heard on a computer that holds, passed to the computer that runs the
+/// dashboard's automations so it does the send (`POST /automation/wordTrigger/v1`). The mic can
+/// be on any linked computer, and the running one still sends only once.
+struct ForwardedWordTrigger: Codable, Equatable {
+    /// The dashboard's automation graph id, so a computer with another dashboard open refuses it.
+    var dashboardID: String
+    let nodeId: UUID
+    let ruleId: UUID
+    let phrase: String
+    let sourceId: String
+    let sourceName: String
+    let matchedText: String
+    let timestamp: Date
+    /// Set by the computer that receives it, from its list of linked computers.
+    var fromDeviceName: String
+}
+
 // MARK: - Keeping this computer in step
 
 /// Feeds what the network says into `AutomationRunnerState`, tells the runtime to hold sends
@@ -154,7 +175,11 @@ final class AutomationRunnerCoordinator: ObservableObject {
 
     /// Says on the network which dashboard is open here and this computer's claim to it.
     var announce: ((_ dashboardID: String?, _ claim: AutomationRunnerClaim?) -> Void)?
-    var runtime: GraphAutomationRuntime = .shared
+    /// Sends a trigger word heard here to the computer that runs the dashboard.
+    var sendToRunner: ((_ runnerDeviceID: String, _ trigger: ForwardedWordTrigger) -> Void)?
+    var runtime: GraphAutomationRuntime = .shared {
+        didSet { connect(runtime) }
+    }
     /// Replaceable so tests control time.
     var clock: () -> Date = { Date() }
     var schedule: (_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> Void = { delay, work in
@@ -174,6 +199,35 @@ final class AutomationRunnerCoordinator: ObservableObject {
     private var firstBrowseAt: Date?
     /// When the last scheduled wake-up is due, so a changed wait schedules a new one.
     private var wakeupAt: Date?
+
+    init() {
+        connect(runtime)
+    }
+
+    private func connect(_ runtime: GraphAutomationRuntime) {
+        runtime.onHeldWordTrigger = { [weak self] trigger in
+            self?.passToRunner(trigger)
+        }
+    }
+
+    /// A word heard here while another computer runs the dashboard: that computer sends it.
+    private func passToRunner(_ trigger: ForwardedWordTrigger) {
+        guard case .heldBy = decision,
+              let runner = state?.runnerDeviceID,
+              let dashboardID = state?.dashboardID else { return }
+        var trigger = trigger
+        trigger.dashboardID = dashboardID
+        sendToRunner?(runner, trigger)
+    }
+
+    /// A word another computer heard, to send from here. Refused (false) unless this computer
+    /// runs that dashboard's automations.
+    func receiveForwarded(_ trigger: ForwardedWordTrigger) -> Bool {
+        guard case .runs = decision,
+              let dashboardID = state?.dashboardID,
+              trigger.dashboardID == dashboardID else { return false }
+        return runtime.receiveForwardedWordTrigger(trigger)
+    }
 
     /// `dashboardID` is nil when the open dashboard has no automations. `discovering` says this
     /// computer is looking for others on the network; `browsedAt` is when the network last

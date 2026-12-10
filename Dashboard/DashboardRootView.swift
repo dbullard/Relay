@@ -1901,6 +1901,16 @@ var body: some View {
                 service?.setAutomationAnnouncement(dashboardID: dashboardID, claim: claim)
             }
         }
+        if lanService.onForwardedWordTrigger == nil {
+            // Trigger words heard on one computer are sent by the one that runs the automations.
+            let service = lanService
+            coordinator.sendToRunner = { [weak service] runnerID, trigger in
+                service?.sendForwardedWordTrigger(trigger, toDeviceID: runnerID)
+            }
+            lanService.onForwardedWordTrigger = { [weak coordinator] trigger in
+                coordinator?.receiveForwarded(trigger) ?? false
+            }
+        }
         let openGraph = graph ?? universalGraph
         let dashboardID = openGraph.flatMap { $0.links.isEmpty ? nil : $0.id.uuidString }
         let announcements = (peers ?? lanService.peers).compactMap { peer -> AutomationPeerAnnouncement? in

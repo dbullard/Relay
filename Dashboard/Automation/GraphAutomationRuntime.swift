@@ -419,6 +419,17 @@ final class GraphAutomationRuntime: ObservableObject {
     private var lastWordTriggerMatchByRuleId: [UUID: TimeInterval] = [:]
     private var lastWordTriggerEntryIdByRuleId: [UUID: UUID] = [:]
     private var lastWordTriggerMatchCountByRuleId: [UUID: Int] = [:]
+    /// When a word passed from a holding computer last fired each rule here.
+    private var lastForwardedWordTriggerByRuleId: [UUID: TimeInterval] = [:]
+    /// Two computers transcribing the same voice finish the line at different moments, so a
+    /// word heard here and the same word passed from another computer count as one this long.
+    static let forwardedWordDedupeSeconds: TimeInterval = 3
+    /// The time word-trigger cooldowns are measured against. Replaceable so tests control time.
+    var wordTriggerClock: () -> Date = { Date() }
+
+    /// Called with each trigger word heard while another computer runs the automations, so
+    /// `AutomationRunnerCoordinator` can pass it to that computer.
+    var onHeldWordTrigger: ((ForwardedWordTrigger) -> Void)?
     private var lastDbThresholdFireByNodeId: [UUID: TimeInterval] = [:]
     private var wordTriggerRegexCache: [UUID: (pattern: String, regex: NSRegularExpression)] = [:]
     private var recentMidiSendBySignature: [String: TimeInterval] = [:]
@@ -1099,32 +1110,8 @@ final class GraphAutomationRuntime: ObservableObject {
 
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
-            var candidateNodeIds: [UUID] = graph.wordTriggerConfigByNodeId.keys.compactMap(UUID.init(uuidString:))
-
-            // Include canvas-backed transcription node (if present on this tab)
-            let transcriptionNodeId: UUID? = tab.tiles.contains(where: { tile in
-                (tile.modules ?? []).contains { module in
-                    if case .liveTranscription = module.kind { return true }
-                    return false
-                }
-            }) ? groupNodeId(for: tab.id, groupKey: "moduleGroup.transcription") : nil
-            if let transcriptionNodeId {
-                candidateNodeIds.append(transcriptionNodeId)
-            }
-
-            let otherTabsTranscriptionNodeIds = otherTabsCanvasNodeIds(groupKey: "moduleGroup.transcription", except: tab)
-            candidateNodeIds = Array(Set(candidateNodeIds).subtracting(otherTabsTranscriptionNodeIds))
-            guard !candidateNodeIds.isEmpty else { continue }
-
-            var sourceNodeIds: [UUID] = [tileId]
-            if let transcriptionNodeId { sourceNodeIds.append(transcriptionNodeId) }
-
-            let isUniversal = (tab.automationMode == .universal)
-            let eligibleNodeIds = candidateNodeIds.filter { nodeId in
-                // Per-tab graphs keep the explicit tile-link requirement.
-                nodeId == transcriptionNodeId || isUniversal
-                    || isLinked(fromNodeIds: sourceNodeIds, toNodeId: nodeId, graph: graph)
-            }
+            let eligibleNodeIds = wordTriggerNodeIds(heardBy: tileId, on: tab, graph: graph)
+            guard !eligibleNodeIds.isEmpty else { continue }
             for entry in changedEntries {
                 // Per-entry phrase dedup: prevents two configs with the same phrase (e.g. a
                 // standalone word trigger node + the canvas transcription node both having "hello")
@@ -1141,6 +1128,82 @@ final class GraphAutomationRuntime: ObservableObject {
                 }
             }
         }
+    }
+
+    /// The Word Trigger nodes that hear `tileId` (a Live Transcription tile on `tab`) in `graph`.
+    private func wordTriggerNodeIds(heardBy tileId: UUID, on tab: DashboardTab, graph: DashboardGraph) -> [UUID] {
+        var candidateNodeIds: [UUID] = graph.wordTriggerConfigByNodeId.keys.compactMap(UUID.init(uuidString:))
+
+        // Include canvas-backed transcription node (if present on this tab)
+        let transcriptionNodeId: UUID? = tab.tiles.contains(where: { tile in
+            (tile.modules ?? []).contains { module in
+                if case .liveTranscription = module.kind { return true }
+                return false
+            }
+        }) ? groupNodeId(for: tab.id, groupKey: "moduleGroup.transcription") : nil
+        if let transcriptionNodeId {
+            candidateNodeIds.append(transcriptionNodeId)
+        }
+
+        let otherTabsTranscriptionNodeIds = otherTabsCanvasNodeIds(groupKey: "moduleGroup.transcription", except: tab)
+        candidateNodeIds = Array(Set(candidateNodeIds).subtracting(otherTabsTranscriptionNodeIds))
+        guard !candidateNodeIds.isEmpty else { return [] }
+
+        var sourceNodeIds: [UUID] = [tileId]
+        if let transcriptionNodeId { sourceNodeIds.append(transcriptionNodeId) }
+
+        let isUniversal = (tab.automationMode == .universal)
+        return candidateNodeIds.filter { nodeId in
+            // Per-tab graphs keep the explicit tile-link requirement.
+            nodeId == transcriptionNodeId || isUniversal
+                || isLinked(fromNodeIds: sourceNodeIds, toNodeId: nodeId, graph: graph)
+        }
+    }
+
+    /// The rules a Live Transcription tile can fire, which it underlines: read from the graph
+    /// that runs (the shared graph under shared automation), not from the tab's own graph.
+    func wordTriggerRules(heardBy tileId: UUID, on tab: DashboardTab) -> [DashboardGraph.WordTriggerRule] {
+        guard let graph = effectiveGraph(for: tab) else { return [] }
+        return wordTriggerNodeIds(heardBy: tileId, on: tab, graph: graph)
+            .sorted { $0.uuidString < $1.uuidString }
+            .flatMap { graph.wordTriggerConfigByNodeId[$0.uuidString]?.rules ?? [] }
+            .filter { !$0.phrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// A trigger word another computer heard while this one runs the automations: fire it here,
+    /// unless this computer heard the same word itself a moment ago. Returns false when the
+    /// rule isn't on this dashboard.
+    func receiveForwardedWordTrigger(_ trigger: ForwardedWordTrigger) -> Bool {
+        guard isEnabled else { return false }
+        let graphs = [cachedUniversalGraphSnapshot()] + tabsToProcess().map { effectiveGraph(for: $0) }
+        guard let rule = graphs.lazy.compactMap({ graph in
+            graph?.wordTriggerConfigByNodeId[trigger.nodeId.uuidString]?.rules.first { $0.id == trigger.ruleId }
+        }).first else { return false }
+
+        let now = wordTriggerClock().timeIntervalSince1970
+        let window = max(rule.cooldownSeconds + 0.5, Self.forwardedWordDedupeSeconds)
+        if let last = lastWordTriggerFireByRuleId[rule.id], (now - last) < window { return true }
+        lastWordTriggerFireByRuleId[rule.id] = now
+        lastForwardedWordTriggerByRuleId[rule.id] = now
+
+        let info: [AnyHashable: Any] = [
+            TriggerNodeUserInfoKeys.triggerNodeId: trigger.nodeId,
+            "matchPhrase": rule.phrase,
+            "matchedRuleId": rule.id,
+            "sourceId": trigger.sourceId,
+            "sourceName": trigger.sourceName,
+            "matchedText": trigger.matchedText,
+            "timestamp": trigger.timestamp,
+            "forwardedFrom": trigger.fromDeviceName
+        ]
+        NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
+        return true
+    }
+
+    private func cachedUniversalGraphSnapshot() -> DashboardGraph? {
+        tabSnapshotLock.lock()
+        defer { tabSnapshotLock.unlock() }
+        return cachedUniversalGraph
     }
 
     /// Internal (not private) so tests can drive it.
@@ -1428,7 +1491,7 @@ final class GraphAutomationRuntime: ObservableObject {
     }
 
     private func shouldFireWordRule(_ rule: DashboardGraph.WordTriggerRule, entry: TranscriptEntry) -> Bool {
-        let now = Date().timeIntervalSince1970
+        let now = wordTriggerClock().timeIntervalSince1970
 
         if rule.finalOnly && !entry.isFinal { return false }
         if let minConfidence = rule.minimumConfidence, let confidence = entry.confidence, confidence < minConfidence { return false }
@@ -1439,6 +1502,9 @@ final class GraphAutomationRuntime: ObservableObject {
         // shortly after. A user setting of 0 gives an effective cooldown of 0.5s.
         let cooldown = rule.cooldownSeconds + 0.5
         if let last = lastWordTriggerFireByRuleId[rule.id], (now - last) < cooldown { return false }
+        // Already sent for a holding computer that heard it first.
+        if let passed = lastForwardedWordTriggerByRuleId[rule.id],
+           (now - passed) < max(cooldown, Self.forwardedWordDedupeSeconds) { return false }
 
         let debounce = max(0, rule.debounceSeconds)
         if debounce > 0 {
@@ -1525,6 +1591,20 @@ final class GraphAutomationRuntime: ObservableObject {
             "timestamp": entry.timestamp
         ]
         NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
+        // Held here because another computer runs the automations: that computer sends it.
+        if currentRunnerHold != nil, let onHeldWordTrigger {
+            onHeldWordTrigger(ForwardedWordTrigger(
+                dashboardID: "",
+                nodeId: nodeId,
+                ruleId: rule.id,
+                phrase: rule.phrase,
+                sourceId: entry.sourceId.uuidString,
+                sourceName: entry.sourceDisplayName,
+                matchedText: entry.displayText,
+                timestamp: entry.timestamp,
+                fromDeviceName: ""
+            ))
+        }
     }
 
     private func isLinked(fromNodeIds: [UUID], toNodeId: UUID, graph: DashboardGraph) -> Bool {
