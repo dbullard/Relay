@@ -4314,7 +4314,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 }
                 // The runtime is the only automation executor, in both Canvas and Automation view
                 // (the Automation view no longer runs triggers itself), so it stays enabled.
-                graphAutomationRuntime.isEnabled = true
+                graphAutomationRuntime.setEnabled(true)
                 registerAutomationRuntimeGraphUpdater()
                 syncGraphAutomationRuntimeSnapshots()
                 graphAutomationRuntime.setActiveTabProvider { [weak lanService] in

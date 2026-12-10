@@ -524,8 +524,11 @@ private func consoleDevice(forNodeId nodeId: UUID) -> ExternalDeviceConfig? {
     return externalDevicesSnapshot.first(where: { $0.id == deviceId })
 }
 
+/// Whether `nodeId` is a console node, as `consoleNodeIds.contains(nodeId)` would say. Reads the
+/// cached instance lookup: building `consoleNodeIds` filters every node, and node placement and
+/// collision checks asked this for every pair of nodes (O(N²) on the first Automation open).
 private func isConsoleNodeId(_ nodeId: UUID) -> Bool {
-    consoleNodeIds.contains(nodeId)
+    instanceGroupKeys(nodeId).contains("destination.console")
 }
 
 private func isCanvasBackedGroupNodeId(_ nodeId: UUID) -> Bool {
@@ -1110,7 +1113,7 @@ private func postGraphSelectionCount() {
     /// Links a node just added from a dropped wire to that wire's output, from inside
     /// `commitAddNode`. Returns why it couldn't, if it couldn't.
     private func linkAddedNode(_ nodeId: UUID, from link: PendingAddNodeLink) -> String? {
-        let sourceExists = consoleNodeIds.contains(link.fromNodeId)
+        let sourceExists = isConsoleNodeId(link.fromNodeId)
             || allVisibleGraphNodeIds.contains(link.fromNodeId)
         guard sourceExists else { return nil }
         let validation = linkValidation(fromNodeId: link.fromNodeId, toReceiverNodeId: nodeId)
@@ -2305,20 +2308,30 @@ private struct DestinationPickerState: Identifiable {
     let options: [DestinationPickerOption]
 }
 
+/// The snapshot's devices of one kind, in snapshot order. The same array is returned until the
+/// snapshot changes (see `GraphNodeLookupIndex.devicesByKind`).
+private func externalDevices(ofKind kind: ExternalDeviceKind) -> [ExternalDeviceConfig] {
+    let devices = externalDevicesSnapshot
+    let byKind = nodeLookup.devicesByKind.value(sources: [ArrayStorageToken(devices)]) {
+        GraphNodeLookupIndex.devicesByKind(devices)
+    }
+    return byKind[kind] ?? []
+}
+
 private var availableAudioConsoleDevices: [ExternalDeviceConfig] {
-    externalDevicesSnapshot.filter { $0.kind == .audioConsole }
+    externalDevices(ofKind: .audioConsole)
 }
 
 private var availableShureDevices: [ExternalDeviceConfig] {
-    externalDevicesSnapshot.filter { $0.kind == .shureWireless }
+    externalDevices(ofKind: .shureWireless)
 }
 
 private var availableSennheiserDevices: [ExternalDeviceConfig] {
-    externalDevicesSnapshot.filter { $0.kind == .sennheiserWireless }
+    externalDevices(ofKind: .sennheiserWireless)
 }
 
 private var availableKLANGDevices: [ExternalDeviceConfig] {
-    externalDevicesSnapshot.filter { $0.kind == .klangProcessor }
+    externalDevices(ofKind: .klangProcessor)
 }
 
 private var availableShureDestinationDevices: [ExternalDeviceConfig] {
@@ -9587,7 +9600,7 @@ private var graphLinkFeatureFlags: GraphLinkFeatureFlags {
 }
 
 private func linkNodeRole(for nodeId: UUID) -> GraphLinkNodeRole {
-    if consoleNodeIds.contains(nodeId) {
+    if isConsoleNodeId(nodeId) {
         return .consoleDestination
     }
     if isVistaNodeId(nodeId) {
@@ -11155,8 +11168,7 @@ private func nodeHitTestSize(for nodeId: UUID) -> CGSize {
         return CGSize(width: measured.width + 8, height: measured.height + 8)
     }
 
-    let consoleIds = Set(consoleNodeIds)
-    if consoleIds.contains(nodeId) {
+    if isConsoleNodeId(nodeId) {
         return CGSize(width: consoleNodeWidth, height: 320)
     }
     return CGSize(width: senderNodeWidth, height: 300)
@@ -11171,8 +11183,7 @@ private func nodeCollisionSize(for nodeId: UUID) -> CGSize {
     }
 
     // fallback until first measurement arrives
-    let consoleIds = Set(consoleNodeIds)
-    if consoleIds.contains(nodeId) {
+    if isConsoleNodeId(nodeId) {
         return CGSize(width: max(1, consoleNodeWidth - 24), height: 280)
     }
     return CGSize(width: max(1, senderNodeWidth - 32), height: 260)
@@ -11230,13 +11241,15 @@ private func resolveInitialPlacement(for nodeId: UUID, proposed: CGPoint) -> CGP
     let padding: CGFloat = 4
     var p = proposed
     let size = nodeCollisionSize(for: nodeId)
+    // Built once: the node list doesn't change while this runs.
+    let otherIds = allVisibleGraphNodeIds
 
     // Try a few nudges; prefer moving down.
     for _ in 0..<40 {
         let rect = nodeRect(center: p, size: size)
 
         var collided = false
-        for otherId in allVisibleGraphNodeIds where otherId != nodeId {
+        for otherId in otherIds where otherId != nodeId {
             let otherCenter = nodePosition(for: otherId)
             let otherSize = nodeCollisionSize(for: otherId)
             let otherRect = nodeRect(center: otherCenter, size: otherSize)
@@ -11261,13 +11274,15 @@ private func resolveCollisionsForMovedNode(_ movedNodeId: UUID, startingAt start
     var p = start
 
     let movedSize = nodeCollisionSize(for: movedNodeId)
+    // Built once: the node list doesn't change while this runs.
+    let otherIds = allVisibleGraphNodeIds
 
     // Iterate a few times in case we collide with multiple nodes.
     for _ in 0..<12 {
         var moved = false
         let movedRect = nodeRect(center: p, size: movedSize)
 
-        for otherId in allVisibleGraphNodeIds where otherId != movedNodeId {
+        for otherId in otherIds where otherId != movedNodeId {
             let otherCenter = nodePosition(for: otherId)
             let otherSize = nodeCollisionSize(for: otherId)
             let otherRect = nodeRect(center: otherCenter, size: otherSize)

@@ -384,7 +384,11 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
+    /// `isEnabled` is published, so writing even the same value redraws every view that
+    /// observes the runtime, the dashboard root included. The Automation view enables it each
+    /// time it appears, which cost about 55 ms per switch on a big board.
     func setEnabled(_ enabled: Bool) {
+        guard isEnabled != enabled else { return }
         isEnabled = enabled
     }
 

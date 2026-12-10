@@ -11,6 +11,61 @@ protocol SpeechTranscribing: AnyObject {
     func stop()
 }
 
+/// Speech recognizers are never freed once made: each keeps a dictation connection, and both
+/// leak (20 in five minutes on a board with a Live Transcription tile). Relay made a new one for
+/// every locale check and every session, so it reuses them instead.
+///
+/// Locale checks share one recognizer per locale and still ask it live, so a speech model
+/// downloaded later is noticed. Sessions check a recognizer out and return it when they stop, so
+/// two running sessions never share one; a new one is made only when none is free.
+enum SpeechRecognizerPool {
+    private static let lock = NSLock()
+    private static var probes: [String: SFSpeechRecognizer] = [:]
+    private static var idle: [String: [SFSpeechRecognizer]] = [:]
+
+    /// Without an identifier a recognizer follows the system locale, so that's part of the key.
+    static func key(for localeIdentifier: String?) -> String {
+        localeIdentifier ?? "system:" + Locale.current.identifier
+    }
+
+    private static func make(_ localeIdentifier: String?) -> SFSpeechRecognizer? {
+        if let localeIdentifier {
+            return SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier))
+        }
+        return SFSpeechRecognizer()
+    }
+
+    /// A recognizer for asking about a locale (on-device support). Not for running sessions.
+    static func probe(localeIdentifier: String?) -> SFSpeechRecognizer? {
+        let key = key(for: localeIdentifier)
+        lock.lock()
+        defer { lock.unlock() }
+        if let recognizer = probes[key] { return recognizer }
+        guard let recognizer = make(localeIdentifier) else { return nil }
+        probes[key] = recognizer
+        return recognizer
+    }
+
+    /// A recognizer no running session is using. Return it with `checkIn` when the session ends.
+    static func checkOut(localeIdentifier: String?) -> SFSpeechRecognizer? {
+        let key = key(for: localeIdentifier)
+        lock.lock()
+        if let recognizer = idle[key]?.popLast() {
+            lock.unlock()
+            return recognizer
+        }
+        lock.unlock()
+        return make(localeIdentifier)
+    }
+
+    static func checkIn(_ recognizer: SFSpeechRecognizer, key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !(idle[key]?.contains { $0 === recognizer } ?? false) else { return }
+        idle[key, default: []].append(recognizer)
+    }
+}
+
 final class SpeechTranscriber {
     struct Config {
         var publishHz: Double
@@ -22,6 +77,8 @@ final class SpeechTranscriber {
     private let throttler = TranscriptionThrottler()
     private let queue = DispatchQueue(label: "Relay.SpeechTranscriber")
     private var recognizer: SFSpeechRecognizer?
+    /// The pool key `recognizer` was checked out under.
+    private var recognizerKey: String?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     /// The request whose results are still wanted. Guarded by `currentRequestLock` (not
@@ -38,9 +95,7 @@ final class SpeechTranscriber {
     }
 
     static func supportsOnDevice(localeIdentifier: String?) -> Bool {
-        let locale = localeIdentifier.map { Locale(identifier: $0) }
-        let recognizer = locale != nil ? SFSpeechRecognizer(locale: locale!) : SFSpeechRecognizer()
-        return recognizer?.supportsOnDeviceRecognition ?? false
+        SpeechRecognizerPool.probe(localeIdentifier: localeIdentifier)?.supportsOnDeviceRecognition ?? false
     }
 
     static func resolvedLocaleIdentifier(preferred: String?) -> String? {
@@ -90,15 +145,19 @@ final class SpeechTranscriber {
 
     func start() throws {
         try TranscriptionAuthorization.ensureAuthorized()
-        let locale = config.localeIdentifier.map { Locale(identifier: $0) }
-        let recognizer = locale != nil ? SFSpeechRecognizer(locale: locale!) : SFSpeechRecognizer()
-        guard let recognizer else {
+        let key = SpeechRecognizerPool.key(for: config.localeIdentifier)
+        guard let recognizer = SpeechRecognizerPool.checkOut(localeIdentifier: config.localeIdentifier) else {
             throw TranscriptionFailure(code: .recognizerUnavailable, message: "Speech recognizer unavailable")
         }
         if !recognizer.isAvailable {
+            SpeechRecognizerPool.checkIn(recognizer, key: key)
             throw TranscriptionFailure(code: .recognizerUnavailable, message: "Speech recognizer unavailable")
         }
+        if let previous = self.recognizer, let previousKey = recognizerKey {
+            SpeechRecognizerPool.checkIn(previous, key: previousKey)
+        }
         self.recognizer = recognizer
+        recognizerKey = key
         startRecognition()
     }
 
@@ -122,7 +181,11 @@ final class SpeechTranscriber {
             self?.task?.cancel()
             self?.task = nil
             self?.request = nil
+            if let recognizer = self?.recognizer, let key = self?.recognizerKey {
+                SpeechRecognizerPool.checkIn(recognizer, key: key)
+            }
             self?.recognizer = nil
+            self?.recognizerKey = nil
         }
     }
 
