@@ -848,6 +848,9 @@ private func startPollingTasks() {
     healthTask?.cancel()
     healthTask = nil
 
+    automationLivenessTask?.cancel()
+    automationLivenessTask = nil
+
     // Periodic refresh: re-browse every ~10s in case the network stack misses updates.
     refreshTask = Task { [weak self] in
         guard let self else { return }
@@ -892,6 +895,15 @@ private func startPollingTasks() {
             try? await Task.sleep(nanoseconds: 5_000_000_000)
         }
     }
+
+    // Its own loop, so a slow health check doesn't stretch the time a gone computer holds this one.
+    automationLivenessTask = Task { [weak self] in
+        while !Task.isCancelled {
+            guard let self, self.backgroundPollingAllowed else { break }
+            await self.checkAutomationPeersOnce()
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+        }
+    }
 }
 
 /// Mirror and synced-tab polling: paused while this computer is editing.
@@ -906,6 +918,9 @@ private func stopPollingTasks() {
 
     healthTask?.cancel()
     healthTask = nil
+
+    automationLivenessTask?.cancel()
+    automationLivenessTask = nil
 
     refreshTask?.cancel()
     refreshTask = nil
@@ -1739,6 +1754,85 @@ public func setSyncedTabs(
 /// Updates which tile this device is editing and which tiles are currently selected.
 /// Call whenever editingTileID, selectedTileIDs, or the active tab changes.
 /// Pass `nil`/empty when inspector closes or tab switches.
+
+// MARK: Who runs a dashboard's automations
+
+/// A computer claiming a dashboard's automations that hasn't answered for this long no longer
+/// holds this one. Bonjour can keep listing a computer long after it quit, crashed or slept,
+/// and the stale-peer prune pauses while editing, so the list alone can't be trusted.
+nonisolated static let automationPeerSilenceSeconds: TimeInterval = 15
+
+/// Computers whose claim is ignored because they stopped answering, by device ID.
+@Published private(set) var silentAutomationPeerIDs: Set<String> = []
+/// When each claiming computer first missed an answer, by device ID; cleared when it answers.
+private var automationPeerUnansweredSince: [String: Date] = [:]
+private var automationLivenessTask: Task<Void, Never>?
+/// Replaces the network check, so tests decide whether a computer answers.
+var automationPeerAnswersOverride: ((Peer) async -> Bool)?
+
+/// What the other Relays say about the dashboards they run, for `AutomationRunnerCoordinator`.
+/// Computers that stopped answering are left out.
+func automationAnnouncements(from peers: [Peer]? = nil) -> [AutomationPeerAnnouncement] {
+    return (peers ?? self.peers).compactMap { peer in
+        guard let id = peer.automationDashboardID, !silentAutomationPeerIDs.contains(peer.deviceId) else { return nil }
+        return AutomationPeerAnnouncement(
+            deviceID: peer.deviceId,
+            deviceName: peer.deviceName ?? peer.deviceId,
+            dashboardID: id,
+            claim: peer.automationClaim
+        )
+    }
+}
+
+/// Asks each computer that claims a dashboard whether it's still there. Runs in every view
+/// (unlike the stale-peer prune), so a computer left alone stops holding.
+func checkAutomationPeersOnce(at now: Date? = nil) async {
+    var claimants: [String: Peer] = [:]
+    for peer in peers where peer.automationDashboardID != nil && peer.automationClaim != nil {
+        if let known = claimants[peer.deviceId], known.lastSeen >= peer.lastSeen { continue }
+        claimants[peer.deviceId] = peer
+    }
+    let askedAt = now ?? Date()
+    let answers = await withTaskGroup(of: (String, Bool).self) { group in
+        for (id, peer) in claimants {
+            group.addTask { @MainActor [weak self] in
+                (id, await self?.automationPeerAnswers(peer) ?? false)
+            }
+        }
+        var collected: [(String, Bool)] = []
+        for await answer in group { collected.append(answer) }
+        return collected
+    }
+    let checkedAt = now ?? Date()
+    // Computers no longer claiming start afresh if they claim again.
+    automationPeerUnansweredSince = automationPeerUnansweredSince.filter { claimants[$0.key] != nil }
+    for (id, answered) in answers {
+        if answered {
+            automationPeerUnansweredSince[id] = nil
+        } else if automationPeerUnansweredSince[id] == nil {
+            automationPeerUnansweredSince[id] = askedAt
+        }
+    }
+    let silent = Set(automationPeerUnansweredSince.filter {
+        checkedAt.timeIntervalSince($0.value) >= Self.automationPeerSilenceSeconds
+    }.keys)
+    setIfChanged(\.silentAutomationPeerIDs, silent)
+}
+
+/// Any answer from its Relay with sharing on (`GET /peer/v1`, which strangers get too) counts.
+private func automationPeerAnswers(_ peer: Peer) async -> Bool {
+    if let automationPeerAnswersOverride { return await automationPeerAnswersOverride(peer) }
+    guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/peer/v1") else { return false }
+    let response = try? await URLSession.shared.data(for: makePeerRequest(url: url))
+    return (response?.1 as? HTTPURLResponse)?.statusCode == 200
+}
+
+#if DEBUG
+func addPeerForTesting(_ peer: Peer) {
+    peers.removeAll { $0.endpointKey == peer.endpointKey }
+    peers.append(peer)
+}
+#endif
 
 // MARK: Trigger words passed between computers
 

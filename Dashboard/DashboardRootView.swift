@@ -1592,6 +1592,10 @@ var body: some View {
                 // A just-opened dashboard holds until the network first answers.
                 syncAutomationRunner(browsedAt: browsedAt)
             }
+            .onReceive(lanService.$silentAutomationPeerIDs.dropFirst()) { _ in
+                // A computer stopped answering (or answers again): decide again.
+                DispatchQueue.main.async { syncAutomationRunner() }
+            }
             .onReceive(SharedSecondTicker.shared.publisher) { _ in
                 SharedValueSourceCoordinator.shared.updateTabs(
                     tabs,
@@ -1913,19 +1917,11 @@ var body: some View {
         }
         let openGraph = graph ?? universalGraph
         let dashboardID = openGraph.flatMap { $0.links.isEmpty ? nil : $0.id.uuidString }
-        let announcements = (peers ?? lanService.peers).compactMap { peer -> AutomationPeerAnnouncement? in
-            guard let id = peer.automationDashboardID else { return nil }
-            return AutomationPeerAnnouncement(
-                deviceID: peer.deviceId,
-                deviceName: peer.deviceName ?? peer.deviceId,
-                dashboardID: id,
-                claim: peer.automationClaim
-            )
-        }
         coordinator.update(
             deviceID: lanService.localDeviceID,
             dashboardID: dashboardID,
-            peers: announcements,
+            // Without computers that stopped answering.
+            peers: lanService.automationAnnouncements(from: peers),
             discovering: true,
             browsedAt: browsedAt ?? lanService.lastBrowseUpdateAt
         )
