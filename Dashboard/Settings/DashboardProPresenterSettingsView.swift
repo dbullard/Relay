@@ -24,8 +24,12 @@ struct DashboardProPresenterSettingsView: View {
     /// - tcpip: ProPresenter TCP/IP JSON bridge (newline-delimited requests)
     @AppStorage("propresenter_transport") private var transportRaw: String = ProPresenterTransport.auto.rawValue
 
-    /// Optional password/token (if your ProPresenter configuration requires it).
-    @State private var password: String = ProPresenterKeychainStore.shared.password
+    /// Optional password/token (if your ProPresenter configuration requires it). Loaded from the
+    /// Keychain once, on appear: as this property's initial value it was read again every time
+    /// Settings re-created the view.
+    @State private var password: String = ""
+    /// What the Keychain holds (nil until loaded), so loading it doesn't write it straight back.
+    @State private var storedPassword: String? = nil
 
     /// Poll interval (seconds) for status updates when not using a streaming mode.
     @AppStorage("propresenter_pollInterval") private var pollInterval: Double = 0.5
@@ -305,6 +309,15 @@ struct DashboardProPresenterSettingsView: View {
         return new
     }
 
+    /// Reads the saved password from the Keychain the first time the page appears.
+    private func loadStoredPasswordIfNeeded() -> String {
+        if storedPassword != nil { return password }
+        let stored = ProPresenterKeychainStore.shared.password
+        storedPassword = stored
+        password = stored
+        return stored
+    }
+
     private func applyProfile(_ profile: ProPresenterConnectionProfile) {
         host = profile.host
         port = profile.port
@@ -396,8 +409,9 @@ struct DashboardProPresenterSettingsView: View {
         }
         .padding(24)
         .onAppear {
+            let currentPassword = loadStoredPasswordIfNeeded()
             if isDiscoveryEnabled {
-                discoveryService.startScan(password: password)
+                discoveryService.startScan(password: currentPassword)
             }
             Task { await testProfiles(profilesList) }
         }
@@ -405,6 +419,8 @@ struct DashboardProPresenterSettingsView: View {
             Task { await testProfiles(profilesList) }
         }
         .onChange(of: password, initial: false) { _, newValue in
+            guard newValue != storedPassword else { return }
+            storedPassword = newValue
             ProPresenterKeychainStore.shared.password = newValue
             if isDiscoveryEnabled {
                 discoveryService.updatePassword(newValue)

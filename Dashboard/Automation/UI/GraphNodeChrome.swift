@@ -384,6 +384,123 @@ extension View {
     }
 }
 
+// MARK: - Node lookups
+
+/// Identifies an array's storage, so a lookup table built from the array can be kept until
+/// the array changes. The token holds the array, which keeps its storage shared: any later
+/// edit by the owner copies it into new storage at a new address, so a token taken from the
+/// edited array never matches this one.
+struct ArrayStorageToken {
+    private let address: UnsafeRawPointer?
+    private let count: Int
+    private let owner: Any
+
+    init<Element>(_ array: [Element]) {
+        address = array.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) }
+        count = array.count
+        owner = array
+    }
+
+    func matches(_ other: ArrayStorageToken) -> Bool {
+        count == other.count && address == other.address
+    }
+}
+
+/// A value built from one or more arrays (and an optional extra key), rebuilt only when one
+/// of those arrays or the key changes. Checking costs O(1), so per-node lookups that used to
+/// scan every node (O(N) each, O(N²) per render on big boards) become dictionary reads.
+@MainActor
+final class ArrayDerivedCache<Value> {
+    private var sources: [ArrayStorageToken] = []
+    private var extra: AnyHashable?
+    private var value: Value?
+
+    func value(sources newSources: [ArrayStorageToken], extra newExtra: AnyHashable? = nil, build: () -> Value) -> Value {
+        if let value,
+           newExtra == extra,
+           newSources.count == sources.count,
+           zip(newSources, sources).allSatisfy({ $0.matches($1) }) {
+            return value
+        }
+        let built = build()
+        sources = newSources
+        extra = newExtra
+        value = built
+        return built
+    }
+}
+
+/// Lookup tables for `GraphDashboardView`'s per-node questions ("what kind of node is this?",
+/// "which canvas group backs it?", "what buttons does it have?"), each rebuilt only when the
+/// arrays it comes from change.
+@MainActor
+final class GraphNodeLookupIndex {
+    /// Graph-only node instance group keys by node id (normally one key per id).
+    let instanceGroupKeys = ArrayDerivedCache<[UUID: [String]]>()
+    /// Module groups (this tab's, then other board tabs') by board node id, in order.
+    let canvasGroups = ArrayDerivedCache<[UUID: [GraphDashboardView.ModuleGroup]]>()
+    /// Canvas Button modules by module id, from this tab's tiles then other board tabs'. First wins.
+    let buttonModules = ArrayDerivedCache<[UUID: ButtonModuleEntry]>()
+
+    struct ButtonModuleEntry {
+        let model: ButtonModuleModel
+        let tileName: String
+    }
+
+    /// Enabled links in and out of each node, for node summary cards.
+    let linkCounts = ArrayDerivedCache<[UUID: LinkCounts]>()
+
+    struct LinkCounts: Equatable {
+        var inbound = 0
+        var outbound = 0
+    }
+
+    /// Counts each enabled link once as inbound for its target and once as outbound for its
+    /// source. A link also counts for a node named by its port ("node:<uuid>", as
+    /// `UUID.uuidString` writes it), as the summary card's old per-node filter did.
+    static func linkCountsByNodeId(_ links: [GraphLink]) -> [UUID: LinkCounts] {
+        func portNodeId(_ port: String) -> UUID? {
+            guard port.hasPrefix("node:") else { return nil }
+            let raw = String(port.dropFirst("node:".count))
+            guard let id = UUID(uuidString: raw), id.uuidString == raw else { return nil }
+            return id
+        }
+        var counts: [UUID: LinkCounts] = [:]
+        for link in links where link.isEnabled {
+            counts[link.toTileId, default: LinkCounts()].inbound += 1
+            if let id = portNodeId(link.toPortId), id != link.toTileId {
+                counts[id, default: LinkCounts()].inbound += 1
+            }
+            counts[link.fromTileId, default: LinkCounts()].outbound += 1
+            if let id = portNodeId(link.fromPortId), id != link.fromTileId {
+                counts[id, default: LinkCounts()].outbound += 1
+            }
+        }
+        return counts
+    }
+
+    static func groupKeysById(_ instances: [DashboardGraph.ModuleGroupNodeInstance]) -> [UUID: [String]] {
+        var keys: [UUID: [String]] = [:]
+        keys.reserveCapacity(instances.count)
+        for instance in instances {
+            keys[instance.id, default: []].append(instance.groupKey)
+        }
+        return keys
+    }
+
+    static func buttonModulesById(_ tiles: [DashboardTileModel]) -> [UUID: ButtonModuleEntry] {
+        var byId: [UUID: ButtonModuleEntry] = [:]
+        for tile in tiles {
+            for module in tile.modules ?? [] {
+                if case .button(let model) = module.kind, byId[model.id] == nil {
+                    byId[model.id] = ButtonModuleEntry(model: model, tileName: tile.name)
+                }
+            }
+        }
+        return byId
+    }
+}
+
 // MARK: - Node link menus
 
 /// A node or link listed in a node's "Connect to…" / "Delete Link" menu.
