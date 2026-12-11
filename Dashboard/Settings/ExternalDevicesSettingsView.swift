@@ -63,14 +63,16 @@ struct ExternalDevicesSettingsView: View {
     /// What uses the open device page's device, for the Delete Device section.
     @State private var pageDeviceUsage: ExternalDeviceUsage?
 #if os(macOS)
-    /// Handle drag in Edit mode (macOS). The List's own drag-to-move starts a drag but
-    /// never drops between rows here, so rows move by their handle instead: the row being
-    /// dragged and an insertion line follow the pointer, and releasing moves it.
+    /// Handle drag in Edit mode (macOS). Rows move by their handle: the row being dragged
+    /// and an insertion line follow the pointer, and releasing moves it.
     @State private var draggingDeviceID: ExternalDeviceConfig.ID?
     /// Where the dragged row would land, as a `List.onMove` destination within its group.
     @State private var dragDestination: Int?
     /// Each row's vertical centre on screen while in Edit mode, to find the drop point.
     @State private var rowMidY: [ExternalDeviceConfig.ID: CGFloat] = [:]
+    /// When the last handle drag ended. The release can also count as a tap on the row,
+    /// which would tick the device just moved.
+    @State private var lastHandleDragEnd = Date.distantPast
 #endif
     @State private var selectedDiscoveryKeys: Set<String> = []
     @FocusState private var isListFocused: Bool
@@ -1029,11 +1031,69 @@ struct ExternalDevicesSettingsView: View {
         }
     }
 
+    @ViewBuilder
     private var devicesList: some View {
-        // macOS: in Edit mode the List gets no selection, or a press-and-drag on a row
-        // selects a range of rows and the drag handle never sees it. The tick marks show
-        // the selection then. iOS keeps it, since its edit mode uses the List selection.
-        List(selection: listSelection) {
+#if os(macOS)
+        // Edit mode draws a plain stack over the List. Inside a List the table claims a
+        // press on a row to select a range of rows, whatever its selection is set to, so
+        // a drag handle there never gets its drop. The List stays mounted underneath and
+        // keeps its scroll position for when Edit mode ends.
+        ZStack {
+            devicesTableList
+                .opacity(isEditingList ? 0 : 1)
+                .allowsHitTesting(!isEditingList)
+                .disabled(isEditingList)
+                .accessibilityHidden(isEditingList)
+            if isEditingList {
+                editingDevicesList
+            }
+        }
+#else
+        devicesTableList
+#endif
+    }
+
+#if os(macOS)
+    private var editingDevicesList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if devicesGroupedByKind.isEmpty {
+                    emptyDevicesView
+                } else {
+                    ForEach(devicesGroupedByKind, id: \.kind) { group in
+                        groupHeader(group)
+                            .padding(.top, 12)
+                            .padding(.bottom, 4)
+                        ForEach(group.devices) { device in
+                            deviceRow(device)
+                                .onGeometryChange(for: CGFloat.self) { proxy in
+                                    proxy.frame(in: .global).midY
+                                } action: { midY in
+                                    rowMidY[device.id] = midY
+                                }
+                            if device.id != group.devices.last?.id {
+                                // Lines up with the device name: tick 28 + icon 30 + gaps.
+                                Divider().padding(.leading, 78)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
+        .focusable(true)
+        .focusEffectDisabled()
+        .focused($isListFocused)
+        .onDeleteCommand {
+            guard detailDeviceID == nil else { return }
+            deleteDevices(withIDs: Array(selectedDeviceIDs))
+        }
+    }
+#endif
+
+    private var devicesTableList: some View {
+        List(selection: $selectedDeviceIDs) {
             if devicesGroupedByKind.isEmpty {
                 emptyDevicesView
             } else {
@@ -1072,14 +1132,6 @@ struct ExternalDevicesSettingsView: View {
             guard detailDeviceID == nil else { return }
             deleteDevices(withIDs: Array(selectedDeviceIDs))
         }
-#endif
-    }
-
-    private var listSelection: Binding<Set<ExternalDeviceConfig.ID>>? {
-#if os(macOS)
-        isEditingList ? nil : $selectedDeviceIDs
-#else
-        $selectedDeviceIDs
 #endif
     }
 
@@ -1343,12 +1395,6 @@ struct ExternalDevicesSettingsView: View {
         .overlay(alignment: .top) { insertionLine(for: device, edge: .top) }
         .overlay(alignment: .bottom) { insertionLine(for: device, edge: .bottom) }
         .opacity(draggingDeviceID == device.id ? 0.55 : 1)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.frame(in: .global).midY
-        } action: { midY in
-            guard isEditingList else { return }
-            rowMidY[device.id] = midY
-        }
 #endif
         .onTapGesture {
             handleDeviceTap(device)
@@ -1393,6 +1439,7 @@ struct ExternalDevicesSettingsView: View {
         defer {
             draggingDeviceID = nil
             dragDestination = nil
+            lastHandleDragEnd = Date()
         }
         let group = store.devices.filter { $0.kind == device.kind }
         guard let destination = dragDestination,
@@ -1784,6 +1831,7 @@ struct ExternalDevicesSettingsView: View {
 
     private func handleDeviceTap(_ device: ExternalDeviceConfig) {
 #if os(macOS)
+        if draggingDeviceID != nil || Date().timeIntervalSince(lastHandleDragEnd) < 0.4 { return }
         let modifierFlags = NSEvent.modifierFlags
         if modifierFlags.contains(.shift) {
             selectDeviceRange(endingAt: device.id, extendingExistingSelection: modifierFlags.contains(.command) || isEditingList)
@@ -5450,9 +5498,8 @@ private struct DiGiCoSyncedChannelsSheet: View {
 }
 
 #if os(macOS)
-/// The drag handle on a device row in Edit mode. An AppKit view takes the press itself:
-/// inside a List, a SwiftUI drag never starts because the table claims the press to
-/// select rows. Mouse and touchscreen (UPDD sends mouse events) work the same.
+/// The drag handle on a device row in Edit mode. An AppKit view takes the press itself,
+/// so mouse and touchscreen (UPDD sends mouse events) work the same.
 private struct ExternalDeviceDragHandle: NSViewRepresentable {
     var isEnabled: Bool
     /// Vertical distance from the press, in points; down is positive.
