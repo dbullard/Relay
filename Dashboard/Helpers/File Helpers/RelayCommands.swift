@@ -226,6 +226,16 @@ struct RelayCommands: Commands {
             }
             .disabled(!canEditCanvasTiles || menu.selectedTileCount == 0)
 
+            Button("Set as Default Style") {
+                post(.setDefaultTileStyleRequested)
+            }
+            .disabled(!canEditCanvasTiles || menu.selectedTileCount != 1)
+
+            Button("Clear Default Style") {
+                post(.clearDefaultTileStyleRequested)
+            }
+            .disabled(!canEditCanvasTiles || !menu.hasDefaultTileStyle)
+
             // The root view routes this to the graph's node delete in Automation view.
             Button(DashboardMenuTitles.deleteSelection(isAutomation: isAutomationView)) {
                 post(.prodLinkDeleteSelectionRequested)
@@ -582,6 +592,11 @@ extension Notification.Name {
     /// Edit ▸ Reset Style: gives tiles a new tile's look. object: `Set<UUID>` (a context
     /// menu's or the inspector's tiles), or nil for the selection.
     static let resetTileStyleRequested = Notification.Name("Relay.ResetTileStyleRequested")
+    /// Edit ▸ Set as Default Style: new tiles start with a tile's look. object: the tile's
+    /// `UUID` (a context menu or the inspector), or nil for the one selected tile.
+    static let setDefaultTileStyleRequested = Notification.Name("Relay.SetDefaultTileStyleRequested")
+    /// Edit ▸ Clear Default Style: new tiles start plain again.
+    static let clearDefaultTileStyleRequested = Notification.Name("Relay.ClearDefaultTileStyleRequested")
     /// After Paste Style or Reset Style changed tiles. object: `Set<UUID>`; an open inspector
     /// on one of them re-seeds its Formatting controls.
     static let tileStylePasted = Notification.Name("Relay.TileStylePasted")

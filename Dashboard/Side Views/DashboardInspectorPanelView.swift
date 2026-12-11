@@ -41,6 +41,8 @@ struct DashboardInspectorPanelView: View {
     /// Precomputed from RootView so this file doesn't need to know tile sizing rules.
     let tileHeightPoints: CGFloat
     let defaultTileSize: CGSize
+    /// The dashboard's default tile style (Set as Default Style), or nil for a plain look.
+    let defaultTileStyle: TileStyle?
 
     // Snapshot the size at the moment the inspector opens so reset stays stable.
     @State private var initialTileSizeWidthSnapshot: String = ""
@@ -102,7 +104,10 @@ struct DashboardInspectorPanelView: View {
         let styledTiles = isMultiTileEdit && tabs.indices.contains(selectedTabIndex)
             ? tabs[selectedTabIndex].tiles.filter { selectedTileIDs.contains($0.id) }
             : [tileValue]
-        let canResetStyle = styledTiles.contains { TileStyle(tile: $0) != .standard }
+        let resetStyle = defaultTileStyle ?? .standard
+        let canResetStyle = styledTiles.contains { TileStyle(tile: $0) != resetStyle }
+        let isDefaultStyle = defaultTileStyle.map { $0 == TileStyle(tile: tileValue) }
+            ?? (TileStyle(tile: tileValue) == .standard)
 
         // Only the Shure Overview settings list people; skip walking every tile in every
         // tab on each inspector redraw otherwise.
@@ -118,6 +123,8 @@ struct DashboardInspectorPanelView: View {
             isMultiTileEdit: isMultiTileEdit,
             mixedFormatting: mixedFormatting,
             canResetStyle: canResetStyle,
+            hasDefaultStyle: defaultTileStyle != nil,
+            isDefaultStyle: isDefaultStyle,
             // "Tile 3" for an unnamed tile, matching the Overview.
             tileName: TileEditorCopy.displayName(
                 tileName: tileValue.name,

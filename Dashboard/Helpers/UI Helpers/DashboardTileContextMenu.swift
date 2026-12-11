@@ -72,6 +72,14 @@ struct DashboardTileContextMenu: View {
                 Label(DashboardMenuTitles.resetStyle(count: targetCount), systemImage: "arrow.counterclockwise")
             }
 
+            if targetCount == 1 {
+                Button {
+                    NotificationCenter.default.post(name: .setDefaultTileStyleRequested, object: tile.id)
+                } label: {
+                    Label("Set as Default Style", systemImage: "star")
+                }
+            }
+
             Button {
                 // Same path as Edit ▸ Duplicate (⌘D), so copies land in a free spot beside
                 // the originals; this menu's targets, since right-clicking keeps the selection.

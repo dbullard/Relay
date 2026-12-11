@@ -22,6 +22,8 @@ struct DashboardMenuSnapshot: Equatable {
     var isEditableTabSelected: Bool = false
     /// The selected tab can be deleted (a local tab, and not the only tab).
     var canDeleteSelectedTab: Bool = false
+    /// The dashboard has a default tile style, for enabling Clear Default Style.
+    var hasDefaultTileStyle: Bool = false
 }
 
 /// Mirrors `DashboardMenuSnapshot` for `Commands`, which can't read the root view's state.

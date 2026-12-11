@@ -159,6 +159,9 @@ struct DashboardRootView: View {
     @EnvironmentObject var saveState: DashboardSaveState
     @State private var tabs: [DashboardTab]
     @State private var universalGraph: DashboardGraph? = nil
+    /// The look new tiles start with (Edit ▸ Set as Default Style); nil is a plain new
+    /// tile's look. Saved in the dashboard file, like `universalGraph`.
+    @State private var defaultTileStyle: TileStyle? = nil
     /// The automations that run here, and their shape, as said on the network
     /// (`refreshRunnerFingerprint`).
     @State private var runnerFingerprintParts: [AutomationDashboardIdentity.Part] = []
@@ -1154,6 +1157,7 @@ var body: some View {
                     tabs: $tabs,
                     selectedTabIndex: $selectedTabIndex,
                     universalGraph: $universalGraph,
+                    defaultTileStyle: $defaultTileStyle,
                     hasUnsavedChanges: hasUnsavedBinding
                 )
 
@@ -4458,7 +4462,8 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             isTileOverviewVisible: isTileOverviewVisible,
             hasTilesInTab: !(tab?.tiles.isEmpty ?? true),
             isEditableTabSelected: isLocalTabShowing && tab?.lanMirrorShareId == nil,
-            canDeleteSelectedTab: isLocalTabShowing && tabs.count > 1
+            canDeleteSelectedTab: isLocalTabShowing && tabs.count > 1,
+            hasDefaultTileStyle: defaultTileStyle != nil
         )
     }
 
@@ -4550,7 +4555,13 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 pasteTileStyle(onto: note.object as? Set<UUID>)
             }
             .onReceive(NotificationCenter.default.publisher(for: .resetTileStyleRequested)) { note in
-                applyTileStyle(.standard, to: note.object as? Set<UUID>, undoName: "Reset Style")
+                applyTileStyle(resetTileStyle, to: note.object as? Set<UUID>, undoName: "Reset Style")
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .setDefaultTileStyleRequested)) { note in
+                setDefaultTileStyle(from: note.object as? UUID)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .clearDefaultTileStyleRequested)) { _ in
+                clearDefaultTileStyle()
             }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAddItemRequested)) { _ in
                 guard !isLiveMode, selectedLANShareId == nil,
@@ -4727,7 +4738,19 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             items.append(.init(id: "edit.resetStyle", title: DashboardMenuTitles.resetStyle(count: selectionCount),
                                section: .commands, systemImage: "arrow.counterclockwise",
                                keywords: ["format", "look", "default", "clear"]) {
-                applyTileStyle(.standard, to: nil, undoName: "Reset Style")
+                applyTileStyle(resetTileStyle, to: nil, undoName: "Reset Style")
+            })
+        }
+        if canEdit && !isGraph && selectionCount == 1 {
+            items.append(.init(id: "edit.setDefaultStyle", title: "Set as Default Style", section: .commands,
+                               systemImage: "star", keywords: ["format", "look", "new tiles"]) {
+                setDefaultTileStyle(from: nil)
+            })
+        }
+        if canEdit && defaultTileStyle != nil {
+            items.append(.init(id: "edit.clearDefaultStyle", title: "Clear Default Style", section: .commands,
+                               systemImage: "star.slash", keywords: ["format", "look", "new tiles"]) {
+                clearDefaultTileStyle()
             })
         }
         if canEdit && selectionCount > 0 {
@@ -5177,6 +5200,34 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         let id = tileID ?? (selectedTileIDs.count == 1 ? selectedTileIDs.first : nil)
         guard let id, let tile = tab.tiles.first(where: { $0.id == id }) else { return }
         DashboardClipboard.copyTileStyle(TileStyle(tile: tile))
+    }
+
+    /// What Reset Style gives tiles: the dashboard's default style, or a new tile's look.
+    private var resetTileStyle: TileStyle { defaultTileStyle ?? .standard }
+
+    /// Edit ▸ Set as Default Style: new tiles in this dashboard start with the look of
+    /// `tileID` (or the one selected tile), and Reset Style returns tiles to it. One undo step.
+    private func setDefaultTileStyle(from tileID: UUID?) {
+        guard canApplyCanvasMenuEdit, let tab = selectedTabSafe else { return }
+        let id = tileID ?? (selectedTileIDs.count == 1 ? selectedTileIDs.first : nil)
+        guard let id, let tile = tab.tiles.first(where: { $0.id == id }) else { return }
+        let style = TileStyle(tile: tile)
+        // A plain new tile's look needs no default.
+        let newDefault: TileStyle? = style == .standard ? nil : style
+        guard newDefault != defaultTileStyle else { return }
+        pushUndoSnapshot("Set as Default Style")
+        defaultTileStyle = newDefault
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced(reconcileGraphNodes: false)
+    }
+
+    /// Edit ▸ Clear Default Style: new tiles go back to a plain look. One undo step.
+    private func clearDefaultTileStyle() {
+        guard canApplyCanvasMenuEdit, defaultTileStyle != nil else { return }
+        pushUndoSnapshot("Clear Default Style")
+        defaultTileStyle = nil
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced(reconcileGraphNodes: false)
     }
 
     /// Edit ▸ Paste Style: gives `ids` (or the selection) the copied look.
@@ -8017,7 +8068,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 showingPCOConfigForTab = true
             },
             tileHeightPoints: effectiveSize(for: tileValue).height,
-            defaultTileSize: defaultTileSize
+            defaultTileSize: defaultTileSize,
+            defaultTileStyle: defaultTileStyle
         )
         .id(tileValue.id)
     }
@@ -8844,12 +8896,13 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 canvasSize: canvas
             )
 
-            let new = DashboardTileModel(
+            var new = DashboardTileModel(
                 kind: .empty,
                 modules: module.map { [DashboardModuleModel.newModule(kind: $0, order: 0)] },
                 offset: foundOffset,
                 showsTitle: false
             )
+            defaultTileStyle?.apply(to: &new)
             
             tabs[selectedTabIndex].tiles.append(new)
             selectedTileIDs = [new.id]
@@ -9224,7 +9277,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             settings: captureSettingsSnapshot(),
             canvasGuides: selectedTabGuides,
             referenceCanvasSize: canvasSize,
-            universalGraph: universalGraph
+            universalGraph: universalGraph,
+            defaultTileStyle: defaultTileStyle
         )
     }
 
@@ -9778,7 +9832,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             settings: captureSettingsSnapshot(),
             canvasGuides: selectedTabGuides,
             referenceCanvasSize: canvasSize,
-            universalGraph: universalGraph
+            universalGraph: universalGraph,
+            defaultTileStyle: defaultTileStyle
         )
     }
 
@@ -10040,6 +10095,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
         tabs = tabsWithCorrectedOwnership
         universalGraph = payload.universalGraph
+        defaultTileStyle = payload.defaultTileStyle
         pendingButtonTriggerReconcile = true
         sharedRosters = migratedRosters.rosters
         if !payload.canvasGuides.isEmpty,
@@ -10560,6 +10616,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         // The shared ("All tabs") automation belongs to the document, like its tabs. Without
         // this, a new dashboard ran the previous one's shared graph.
         universalGraph = nil
+        defaultTileStyle = nil
         fitCanvasToViewport()
         lastSavedURL = nil
         restoredWorkingDocumentCandidate = nil

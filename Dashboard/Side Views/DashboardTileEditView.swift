@@ -57,6 +57,10 @@ struct DashboardTileEditView: View {
     /// Whether Reset Style would change anything: false when the tiles already have a new
     /// tile's look.
     let canResetStyle: Bool
+    /// The dashboard has a default tile style (Set as Default Style).
+    let hasDefaultStyle: Bool
+    /// This tile's look is already what new tiles get, so Set as Default Style would do nothing.
+    let isDefaultStyle: Bool
     /// The edited tile's display name (`TileEditorCopy.displayName`), shown in the header.
     let tileName: String
     /// How many tiles the inspector is editing; more than one shows "3 Tiles" in the header.
@@ -332,6 +336,8 @@ struct DashboardTileEditView: View {
         isMultiTileEdit: Bool = false,
         mixedFormatting: TileFormattingMixedState = TileFormattingMixedState(),
         canResetStyle: Bool = true,
+        hasDefaultStyle: Bool = false,
+        isDefaultStyle: Bool = false,
         tileName: String = "",
         selectedTileCount: Int = 1,
         initialPerson: PersonTileModel?,
@@ -417,6 +423,8 @@ struct DashboardTileEditView: View {
         self.isMultiTileEdit = isMultiTileEdit
         self.mixedFormatting = mixedFormatting
         self.canResetStyle = canResetStyle
+        self.hasDefaultStyle = hasDefaultStyle
+        self.isDefaultStyle = isDefaultStyle
         self.tileName = tileName
         self.selectedTileCount = selectedTileCount
         self.initialPerson = initialPerson
@@ -3131,39 +3139,89 @@ extension DashboardTileEditView {
             .onDisappear { flushPendingTileSizeEdit() }
         }
     }
-    /// Reset Style for the tile (or tiles) being edited, at the end of the Formatting tab.
-    /// Goes through the same path as Edit ▸ Reset Style: one undo step, and the controls
-    /// re-seed from the reset tiles.
+    /// The style actions at the end of the Formatting tab: Reset Style for the tile (or
+    /// tiles) being edited, and for one tile Set as Default Style / Clear Default Style.
+    /// They go through the same paths as the Edit menu: one undo step each, and the controls
+    /// re-seed from the changed tiles.
     var resetStyleSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
-                // nil is the selection, which is what a multi-tile inspector edits.
-                NotificationCenter.default.post(
-                    name: .resetTileStyleRequested,
-                    object: isMultiTileEdit ? nil : Set([tileID])
-                )
-            } label: {
-                Label(isMultiTileEdit ? "Reset Style of Tiles" : "Reset Style", systemImage: "arrow.counterclockwise")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                styleActionButton(
+                    isMultiTileEdit ? "Reset Style of Tiles" : "Reset Style",
+                    systemImage: "arrow.counterclockwise",
+                    help: hasDefaultStyle
+                        ? "Give the tile the dashboard's default style. Its size, module layout and modules stay."
+                        : "Give the tile a new tile's look. Its size, module layout and modules stay.",
+                    isEnabled: canResetStyle
+                ) {
+                    // nil is the selection, which is what a multi-tile inspector edits.
+                    NotificationCenter.default.post(
+                        name: .resetTileStyleRequested,
+                        object: isMultiTileEdit ? nil : Set([tileID])
+                    )
+                }
+
+                if !isMultiTileEdit {
+                    styleActionButton(
+                        "Set as Default Style",
+                        systemImage: "star",
+                        help: "New tiles in this dashboard start with this tile's look, and Reset Style returns tiles to it.",
+                        isEnabled: !isDefaultStyle
+                    ) {
+                        NotificationCenter.default.post(name: .setDefaultTileStyleRequested, object: tileID)
+                    }
+                }
             }
-            #if os(iOS)
-            .buttonStyle(.bordered)
-            #else
-            .buttonStyle(.link)
-            #endif
-            .disabled(!canResetStyle)
-#if os(macOS)
-            .help("Give the tile a new tile's look. Its size, module layout and modules stay.")
-#endif
-            Text("Size, module layout and modules stay. Undo puts the style back.")
+
+            Text(styleCaption)
                 #if os(iOS)
                 .font(secondaryLabelFont)
                 #else
                 .font(.caption2)
                 #endif
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if hasDefaultStyle {
+                styleActionButton(
+                    "Clear Default Style",
+                    systemImage: "star.slash",
+                    help: "New tiles start with a plain look again. Tiles keep the look they have.",
+                    isEnabled: true
+                ) {
+                    NotificationCenter.default.post(name: .clearDefaultTileStyleRequested, object: nil)
+                }
+            }
         }
         .padding(.horizontal, 4)
         .padding(.top, 4)
+    }
+
+    private var styleCaption: String {
+        hasDefaultStyle
+            ? "This dashboard has a default style: new tiles start with it, and Reset Style returns to it. Size, module layout and modules stay."
+            : "Size, module layout and modules stay. Undo puts the style back."
+    }
+
+    private func styleActionButton(
+        _ title: String,
+        systemImage: String,
+        help: String,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+        }
+        #if os(iOS)
+        .buttonStyle(.bordered)
+        #else
+        .buttonStyle(.link)
+        #endif
+        .disabled(!isEnabled)
+#if os(macOS)
+        .help(help)
+#endif
     }
 
     /// A Tile Size row: label, number field, "pt" and a reset for that dimension, which
