@@ -8280,23 +8280,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         /// Duplicates all currently selected tiles on the active tab, offsetting the
         /// copies slightly so they are visible, and updates the selection to the new copies.
         private func duplicatedModule(from module: DashboardModuleModel) -> DashboardModuleModel {
-            DashboardModuleModel(
-                kind: module.kind.duplicatedForCanvasCopy(),
-                order: module.order,
-                id: UUID(),
-                pcoConfig: module.pcoConfig,
-                shureConfig: module.shureConfig,
-                shureOverviewConfig: module.shureOverviewConfig,
-                sennheiserConfig: module.sennheiserConfig,
-                proPresenterConfig: module.proPresenterConfig,
-                resolumeConfig: module.resolumeConfig,
-                timeConfig: module.timeConfig,
-                timecodeConfig: module.timecodeConfig,
-                paddingTop: module.paddingTop,
-                paddingBottom: module.paddingBottom,
-                moduleScale: module.moduleScale,
-                moduleHeightPoints: module.moduleHeightPoints
-            )
+            module.duplicated()
         }
 
         private func duplicatedTile(
