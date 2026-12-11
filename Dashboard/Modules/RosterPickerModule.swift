@@ -242,7 +242,7 @@ struct RosterPickerModuleSettingsView: View {
     }
 
     var body: some View {
-        GroupBox("Picker Module") {
+        GroupBox("Roster") {
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Roster", selection: Binding(
                     get: { model.selectedRosterID?.uuidString ?? "" },
@@ -276,8 +276,9 @@ struct RosterPickerModuleSettingsView: View {
                 }
                 .pickerStyle(.menu)
 
-                if sharedRosters.isEmpty {
-                    Text("Create shared rosters in the Rosters panel to select them here.")
+                // One footnote: with no columns, the line below already says to open Rosters.
+                if sharedRosters.isEmpty && !resolvedColumns.isEmpty {
+                    Text("Create shared rosters in Rosters to choose one here.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -292,7 +293,7 @@ struct RosterPickerModuleSettingsView: View {
                 ))
 
                 if resolvedColumns.isEmpty {
-                    Text("Add roster columns and rows in Rosters before configuring this module.")
+                    Text("Add columns and rows in Rosters to choose a value here.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {

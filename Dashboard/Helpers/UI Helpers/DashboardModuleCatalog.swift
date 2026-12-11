@@ -118,7 +118,7 @@ enum DashboardModuleCatalog {
 
             .init(id: "text", title: "Text", subtitle: "Custom note or label", systemImage: "text.alignleft", category: .utility, kind: .text(TextModuleModel(header: nil, content: defaultText)), isPreview: false),
             .init(id: "image", title: "Image", subtitle: "Custom logo or image, imported and downsized", systemImage: "photo", category: .utility, kind: .image(ImageModuleModel()), isPreview: false),
-            .init(id: "rosterPicker", title: "Picker", subtitle: "Choose a value based on Roster list, setup in tab settings.", systemImage: "list.bullet.below.rectangle", category: .utility, kind: .rosterPicker(RosterPickerModuleModel()), isPreview: false),
+            .init(id: "rosterPicker", title: "Picker", subtitle: "Pick one value from a roster column", systemImage: "list.bullet.below.rectangle", category: .utility, kind: .rosterPicker(RosterPickerModuleModel()), isPreview: false),
             .init(id: "document", title: "Document", subtitle: "PDF or Word document", systemImage: "doc.richtext", category: .utility, kind: .document(DocumentModuleModel()), isPreview: false),
             .init(id: "webpage", title: "Webpage", subtitle: "Single webpage view with optional auto-refresh", systemImage: "globe", category: .utility, kind: .webpage(WebpageModuleModel()), isPreview: false),
             .init(id: "time", title: "Time", subtitle: "Clock/date, timers", systemImage: "clock", category: .utility, kind: .time, isPreview: false),

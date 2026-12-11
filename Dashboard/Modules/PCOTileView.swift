@@ -1246,7 +1246,7 @@ struct PCOModuleSettingsInspector: View {
                     Label("Planning Center Login Required", systemImage: "link.badge.plus")
                         .font(.headline)
 
-                    Text("Log into Planning Center in App Settings before configuring this module.")
+                    Text("Sign in to Planning Center in Settings › Planning Center to set up this module.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -3922,9 +3922,17 @@ struct PCOTileView: View {
 
     private var planningCenterModuleGuidanceText: String {
         if !hasPlanningCenterLogin {
-            return "Log into Planning Center in App Settings."
+            return "Sign in to Planning Center in Settings › Planning Center."
         }
         return "Configure service in Tab Settings."
+    }
+
+    /// With the rundown list shown, signed out or with no service chosen, the summary line
+    /// would only say what the guidance in the list area already says.
+    private var summaryRepeatsGuidance: Bool {
+        guard showsRundownList, !showLiveView else { return false }
+        let hasServiceType = !(tab.serviceTypeName ?? "").isEmpty
+        return !hasPlanningCenterLogin || (!hasServiceType && !hasCustomLiveURLOverride)
     }
 
     private var serviceSummary: String {
@@ -3934,7 +3942,7 @@ struct PCOTileView: View {
         }
 
         guard hasPlanningCenterLogin else {
-            return "Log into Planning Center in App Settings"
+            return "Sign in to Planning Center in Settings › Planning Center"
         }
 
         guard let type = tab.serviceTypeName, !type.isEmpty else {
@@ -4024,7 +4032,7 @@ struct PCOTileView: View {
                 }
 
                 let summary = serviceSummary
-                if effectiveConfig.showSummaryLine, !summary.isEmpty {
+                if effectiveConfig.showSummaryLine, !summary.isEmpty, !summaryRepeatsGuidance {
                     Text(summary)
                         .font(summaryFont)
                         .foregroundStyle(resolvedSecondaryColor)
@@ -4049,7 +4057,7 @@ struct PCOTileView: View {
                     Text(applyCapitalization(
                         hasPlanningCenterLogin
                         ? "Configure a service in Tab Settings or paste a Services Live URL in the module settings."
-                        : "Log into Planning Center in App Settings or paste a Services Live URL in the module settings."
+                        : "Sign in to Planning Center in Settings › Planning Center, or paste a Services Live URL in the module settings."
                     ))
                         .font(captionFont)
                         .foregroundStyle(resolvedSecondaryColor)
@@ -6981,7 +6989,7 @@ struct PCOTabServiceConfigView: View {
                 Label("Planning Center Login Required", systemImage: "person.crop.circle.badge.exclamationmark")
                     .font(.headline)
 
-                Text("Log into Planning Center in app settings before configuring tab-specific Planning Center selections.")
+                Text("Sign in to Planning Center in Settings › Planning Center to choose this tab’s service.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

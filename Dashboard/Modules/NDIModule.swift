@@ -582,9 +582,9 @@ struct NDIModuleSettingsView: View {
             Group {
                 #if os(macOS)
                 VStack(alignment: .leading, spacing: 4) {
-                    Picker("Network Interface", selection: interfaceSelectionTokenBinding) {
+                    Picker("Network interface", selection: interfaceSelectionTokenBinding) {
                         Text("Auto").tag("auto")
-                        Text("Use Global Preferred").tag("global")
+                        Text("Use global preferred").tag("global")
                         ForEach(discoveryService.interfaces) { iface in
                             Text("\(iface.displayName) • \(iface.statusSummary)").tag("specific:\(iface.id)")
                         }
@@ -784,7 +784,7 @@ struct DashboardNDISettingsView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
-            Picker("Preferred Interface", selection: $preferredInterfaceID) {
+            Picker("Preferred interface", selection: $preferredInterfaceID) {
                 Text("Auto").tag("")
                 ForEach(discoveryService.interfaces) { interface in
                     Text("\(interface.displayName) • \(interface.statusSummary)").tag(interface.id)
@@ -797,7 +797,7 @@ struct DashboardNDISettingsView: View {
                 .onChange(of: allowAutoFallback, initial: false) { _, _ in persist() }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Detected Interfaces")
+                Text("Detected interfaces")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 

@@ -99,7 +99,7 @@ struct DbReaderModuleModel: Codable, Equatable {
     init(
         isEnabled: Bool = true,
         inputID: UUID? = nil,
-        showsTitle: Bool = false,
+        showsTitle: Bool = true,
         weighting: DbWeighting = .a,
         timeWeighting: DbTimeWeighting = .fast,
         averagingEnabled: Bool = false,
@@ -213,6 +213,8 @@ struct DbReaderModuleModel: Codable, Equatable {
             }
         }
 
+        // New meters show their title, like the other modules; one saved without the setting
+        // keeps the title-less look it was saved with.
         showsTitle = try container.decodeIfPresent(Bool.self, forKey: .showsTitle) ?? false
         weighting = try container.decodeIfPresent(DbWeighting.self, forKey: .weighting) ?? .a
         timeWeighting = try container.decodeIfPresent(DbTimeWeighting.self, forKey: .timeWeighting) ?? .fast

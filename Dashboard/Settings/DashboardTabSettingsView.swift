@@ -265,7 +265,7 @@ private struct TabGeneralSettingsView: View {
                                 .foregroundStyle(.secondary)
 
                             if pairedEnabledDevices.isEmpty {
-                                Text("No linked computers yet. Link computers in Settings → Linked Computers.")
+                                Text("No linked computers yet. Link computers in Settings › Linked Computers.")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             } else {
@@ -290,7 +290,7 @@ private struct TabGeneralSettingsView: View {
                                 }
                             }
 
-                            Text("Manage linked computers in Settings → Linked Computers.")
+                            Text("Manage linked computers in Settings › Linked Computers.")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }

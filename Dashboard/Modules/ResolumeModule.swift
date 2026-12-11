@@ -574,11 +574,11 @@ public struct ResolumeModuleSettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 profileRow
                 layerRow
-                Toggle("Show Title", isOn: $config.showTitle)
-                Toggle("Show Thumbnails", isOn: $config.showThumbnails)
+                Toggle("Show title", isOn: $config.showTitle)
+                Toggle("Show thumbnails", isOn: $config.showThumbnails)
                 if config.showThumbnails {
                     HStack {
-                        Text("Thumbnail Size")
+                        Text("Thumbnail size")
                         Slider(value: $config.thumbnailSize, in: 24...96, step: 2)
                         Text(String(format: "%.0f", config.thumbnailSize))
                             .font(.caption)

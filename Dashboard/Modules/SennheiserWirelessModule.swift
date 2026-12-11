@@ -1592,7 +1592,7 @@ struct SennheiserWirelessTileView: View {
                 Text(applyCapitalization("No Sennheiser device configured."))
                     .font(contentFont)
                     .foregroundStyle(resolvedPrimaryColor)
-                Text(applyCapitalization("Add a Sennheiser Wireless device in Settings → External Devices."))
+                Text(applyCapitalization("Add a Sennheiser Wireless device in Settings › External Devices."))
                     .font(captionFont)
                     .foregroundStyle(resolvedSecondaryColor)
             }
@@ -2188,7 +2188,7 @@ struct SennheiserWirelessModuleInspector: View {
 
                 // Display Options
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Display Options")
+                    Text("Display options")
                         .font(.subheadline.weight(.semibold))
                         .opacity(0.9)
 
@@ -2214,7 +2214,7 @@ struct SennheiserWirelessModuleInspector: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("Device Name")
+                            Text("Device name")
                             TextField("", text: $config.demoDeviceName)
                                 .textFieldStyle(.roundedBorder)
                         }

@@ -1636,7 +1636,7 @@ struct ShureOverviewModuleSettingsInspector: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                     .frame(width: 12)
-                                Text("Channel Names")
+                                Text("Channel names")
                                     .foregroundStyle(.primary)
                                 Spacer()
                             }

@@ -26,7 +26,7 @@ The time counters update live over Resolume's WebSocket. If Resolume stops answe
 
 - **Profile** — which Resolume profile to read.
 - **Layer** — **All layers** shows every layer that is playing, top layer first. Pick one layer to always show it, even when nothing is playing on it. Use the reload button if you've added layers in Resolume.
-- **Show Title**, **Show Thumbnails**, and **Thumbnail Size**.
+- **Show title**, **Show thumbnails**, and **Thumbnail size**.
 - **Refresh** (1–10 s) — how often clip names and lengths are re-read. Time counters update live in between.
 
 ## The Resolume node

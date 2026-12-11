@@ -312,7 +312,7 @@ struct ConsoleMetersTileView: View {
                         showDynamics: model.showsDynamics(on: device)
                     )
                 } else {
-                    placeholder("\(device.name) is turned off in Settings > Devices.", systemImage: "power")
+                    placeholder("\(device.name) is turned off in Settings › External Devices.", systemImage: "power")
                 }
             } else if model.deviceID != nil {
                 placeholder("This console was removed. Pick another console in the module settings.", systemImage: "exclamationmark.triangle")

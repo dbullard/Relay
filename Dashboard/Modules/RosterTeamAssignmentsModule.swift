@@ -504,8 +504,9 @@ struct RosterTeamAssignmentsSettingsInspector: View {
             rosterPickerSection
             if let roster = resolvedRoster {
                 columnMappingSection(roster: roster)
-            } else {
-                Text("Create a People roster in the Rosters manager to configure this module.")
+            } else if !availablePeopleRosters.isEmpty {
+                // With none at all, the roster section above already says to create one.
+                Text("Choose a People roster to map its columns.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -518,10 +519,10 @@ struct RosterTeamAssignmentsSettingsInspector: View {
 
     @ViewBuilder
     private var rosterPickerSection: some View {
-        GroupBox("People Roster") {
+        GroupBox("People roster") {
             VStack(alignment: .leading, spacing: 8) {
                 if availablePeopleRosters.isEmpty {
-                    Text("No People rosters exist. Create one from the Rosters manager.")
+                    Text("No People rosters yet. Create one in Rosters.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -553,7 +554,7 @@ struct RosterTeamAssignmentsSettingsInspector: View {
 
     @ViewBuilder
     private func columnMappingSection(roster: DashboardRoster) -> some View {
-        GroupBox("Column Mapping") {
+        GroupBox("Column mapping") {
             VStack(alignment: .leading, spacing: 8) {
                 columnPicker(
                     label: "Name",

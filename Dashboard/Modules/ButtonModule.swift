@@ -1772,7 +1772,7 @@ struct ButtonModuleSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            inspectorCard(title: "Module Layout", subtitle: "Shared shape and spacing for all buttons in this module.") {
+            inspectorCard(title: "Module layout", subtitle: "Shared shape and spacing for all buttons in this module.") {
                 moduleLayoutSection
             }
 
@@ -1801,25 +1801,25 @@ struct ButtonModuleSettingsView: View {
     private var moduleLayoutSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Corner Radius")
+                Text("Corner radius")
                 Slider(value: $model.sharedStyle.cornerRadius, in: 0...40)
                 DeferredNumberField(value: $model.sharedStyle.cornerRadius, formatter: numberFormatter)
                     .frame(width: 48)
             }
             HStack {
-                Text("Horizontal Padding")
+                Text("Horizontal padding")
                 Slider(value: $model.sharedStyle.horizontalPadding, in: 0...40)
                 DeferredNumberField(value: $model.sharedStyle.horizontalPadding, formatter: numberFormatter)
                     .frame(width: 48)
             }
             HStack {
-                Text("Vertical Padding")
+                Text("Vertical padding")
                 Slider(value: $model.sharedStyle.verticalPadding, in: 0...30)
                 DeferredNumberField(value: $model.sharedStyle.verticalPadding, formatter: numberFormatter)
                     .frame(width: 48)
             }
             HStack {
-                Text("Button Spacing")
+                Text("Button spacing")
                 Slider(value: $model.sharedStyle.buttonSpacing, in: 0...24)
                 DeferredNumberField(value: $model.sharedStyle.buttonSpacing, formatter: numberFormatter)
                     .frame(width: 48)
@@ -1827,7 +1827,7 @@ struct ButtonModuleSettingsView: View {
 
             Divider()
 
-            Toggle("Fixed Columns Per Row", isOn: Binding(
+            Toggle("Fixed columns per row", isOn: Binding(
                 get: { model.layout.columnsPerRow != nil },
                 set: { enabled in
                     model.layout.columnsPerRow = enabled ? 2 : nil
@@ -1984,14 +1984,14 @@ struct ButtonModuleSettingsView: View {
             inspectorCard(title: "Commands", subtitle: "What this button does when pressed.") {
                 buttonCommandsSection(for: entry)
             }
-            inspectorCard(title: "Label & Icon", subtitle: "The visible label, subtitle, and icon.") {
+            inspectorCard(title: "Label & icon", subtitle: "The visible label, subtitle, and icon.") {
                 buttonBasicsSection(for: entry)
             }
             inspectorCard(title: "Color", subtitle: "Background tint, border, text, and icon colors for this button.") {
                 buttonColorSection(for: entry)
             }
-            inspectorCard(title: "State Display", subtitle: "Optional live state reflection.") {
-                tappableDisclosure(title: "Show State Options", isExpanded: stateExpanded(for: entry)) {
+            inspectorCard(title: "State display", subtitle: "Optional live state reflection.") {
+                tappableDisclosure(title: "Show state options", isExpanded: stateExpanded(for: entry)) {
                     buttonStateSection(for: entry)
                 }
             }
@@ -2132,7 +2132,7 @@ struct ButtonModuleSettingsView: View {
 
             if isExpanded.wrappedValue {
                 VStack(alignment: .leading, spacing: 10) {
-                    Picker("Command Type", selection: buttonCommandKindBinding(for: actionEntry)) {
+                    Picker("Command type", selection: buttonCommandKindBinding(for: actionEntry)) {
                         ForEach(ButtonModuleActionKind.allCases) { kind in
                             Text(kind.title).tag(kind)
                         }
@@ -2411,7 +2411,7 @@ struct ButtonModuleSettingsView: View {
             }
 
             if entry.wrappedValue.icon.source != .none {
-                Picker("Icon Placement", selection: entry.icon.placement) {
+                Picker("Icon placement", selection: entry.icon.placement) {
                     ForEach(ButtonModuleIconPlacement.allCases) { p in Text(p.title).tag(p) }
                 }
                 IconSizeSlider(size: entry.icon.size)
@@ -2423,7 +2423,7 @@ struct ButtonModuleSettingsView: View {
 
     private func buttonColorSection(for entry: Binding<ButtonConfig>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            colorRow(title: "Background Tint", color: Binding(
+            colorRow(title: "Background tint", color: Binding(
                 get: { entry.wrappedValue.color.backgroundColor.swiftUIColor },
                 set: { entry.wrappedValue.color.backgroundColor = CodableColor($0); onPersist() }
             ))
@@ -2431,11 +2431,11 @@ struct ButtonModuleSettingsView: View {
                 get: { entry.wrappedValue.color.borderColor.swiftUIColor },
                 set: { entry.wrappedValue.color.borderColor = CodableColor($0); onPersist() }
             ))
-            colorRow(title: "Title Text", color: Binding(
+            colorRow(title: "Title text", color: Binding(
                 get: { entry.wrappedValue.color.titleColor.swiftUIColor },
                 set: { entry.wrappedValue.color.titleColor = CodableColor($0); onPersist() }
             ))
-            colorRow(title: "Subtitle Text", color: Binding(
+            colorRow(title: "Subtitle text", color: Binding(
                 get: { entry.wrappedValue.color.subtitleColor.swiftUIColor },
                 set: { entry.wrappedValue.color.subtitleColor = CodableColor($0); onPersist() }
             ))
@@ -2450,7 +2450,7 @@ struct ButtonModuleSettingsView: View {
 
     private func buttonStateSection(for entry: Binding<ButtonConfig>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Visual State", selection: entry.statePresentation.source) {
+            Picker("Visual state", selection: entry.statePresentation.source) {
                 ForEach(ButtonModuleStateSource.allCases) { source in
                     Text(source.title).tag(source)
                 }
@@ -2465,7 +2465,7 @@ struct ButtonModuleSettingsView: View {
                 }
                 Toggle("Show state badge", isOn: entry.statePresentation.showsBadge)
 
-                tappableDisclosure(title: "Customize Active State", isExpanded: Binding(
+                tappableDisclosure(title: "Customize active state", isExpanded: Binding(
                     get: { expandedActiveOverrideIDs.contains(entry.wrappedValue.id)
                         || !entry.wrappedValue.statePresentation.activeTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || !entry.wrappedValue.statePresentation.activeSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2483,7 +2483,7 @@ struct ButtonModuleSettingsView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Active Overrides").font(.caption).foregroundStyle(.secondary)
+                        Text("Active overrides").font(.caption).foregroundStyle(.secondary)
                         TextField("Label override", text: entry.statePresentation.activeTitle).textFieldStyle(.roundedBorder)
                         TextField("Subtitle override", text: entry.statePresentation.activeSubtitle).textFieldStyle(.roundedBorder)
                         TextField("Icon override (SF Symbol name)", text: entry.statePresentation.activeIconToken).textFieldStyle(.roundedBorder)
@@ -2492,7 +2492,7 @@ struct ButtonModuleSettingsView: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.04)))
                 }
 
-                tappableDisclosure(title: "Customize Inactive State", isExpanded: Binding(
+                tappableDisclosure(title: "Customize inactive state", isExpanded: Binding(
                     get: { expandedInactiveOverrideIDs.contains(entry.wrappedValue.id)
                         || !entry.wrappedValue.statePresentation.inactiveTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || !entry.wrappedValue.statePresentation.inactiveSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2510,7 +2510,7 @@ struct ButtonModuleSettingsView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Inactive Overrides").font(.caption).foregroundStyle(.secondary)
+                        Text("Inactive overrides").font(.caption).foregroundStyle(.secondary)
                         TextField("Label override", text: entry.statePresentation.inactiveTitle).textFieldStyle(.roundedBorder)
                         TextField("Subtitle override", text: entry.statePresentation.inactiveSubtitle).textFieldStyle(.roundedBorder)
                         TextField("Icon override (SF Symbol name)", text: entry.statePresentation.inactiveIconToken).textFieldStyle(.roundedBorder)
@@ -2550,7 +2550,7 @@ struct ButtonModuleSettingsView: View {
             }
 
             HStack {
-                Text("Delay Between Commands")
+                Text("Delay between commands")
                 Slider(
                     value: Binding(
                         get: { Double(entry.wrappedValue.behavior.commandDelayMilliseconds) },
@@ -2569,10 +2569,10 @@ struct ButtonModuleSettingsView: View {
 
     private func buttonAvailabilitySection(for entry: Binding<ButtonConfig>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Live Mode Access", selection: entry.availability.liveModeRequirement) {
+            Picker("Live Mode access", selection: entry.availability.liveModeRequirement) {
                 ForEach(ButtonModuleLiveModeRequirement.allCases) { r in Text(r.title).tag(r) }
             }
-            Picker("State Requirement", selection: entry.availability.stateRequirement) {
+            Picker("State requirement", selection: entry.availability.stateRequirement) {
                 ForEach(ButtonModuleStateRequirement.allCases) { r in Text(r.title).tag(r) }
             }
             Toggle("Disable while running", isOn: entry.availability.disablesWhileRunning)
@@ -2590,7 +2590,7 @@ struct ButtonModuleSettingsView: View {
             Toggle("Show result badge", isOn: entry.feedback.showsResultBadge)
             if entry.wrappedValue.feedback.showsResultBadge {
                 HStack {
-                    Text("Result Badge Duration")
+                    Text("Result badge duration")
                     Slider(value: entry.feedback.resultBadgeDurationSeconds, in: 0.25...5, step: 0.25)
                     DeferredNumberField(value: entry.feedback.resultBadgeDurationSeconds, formatter: numberFormatter).frame(width: 48)
                     Text("sec").foregroundStyle(.secondary)
@@ -2798,7 +2798,7 @@ private struct IconSizeSlider: View {
 
     var body: some View {
         HStack {
-            Text("Icon Size")
+            Text("Icon size")
             Slider(value: $size, in: 8...72)
             DeferredNumberField(value: $size, formatter: Self.formatter)
                 .frame(width: 48)

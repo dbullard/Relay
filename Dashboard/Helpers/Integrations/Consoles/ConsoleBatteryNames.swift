@@ -1597,7 +1597,7 @@ final class ConsoleBatteryNameService: ObservableObject {
                !announcedDevices.contains(console.id) {
                 announcedDevices.insert(console.id)
                 announce("Mics linked to \(console.name)",
-                         "\(Self.list(added.map(\.baseName))) now pair with Shure channels. Turn on battery levels in Settings \u{2192} Devices \u{2192} \(console.name).")
+                         "\(Self.list(added.map(\.baseName))) now pair with Shure channels. Turn on battery levels in Settings › External Devices › \(console.name).")
             }
         }
 

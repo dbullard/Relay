@@ -1204,7 +1204,7 @@ struct PCOTeamAssignmentsSettingsInspector: View {
                 infoBanner(
                     title: "Planning Center Login Required",
                     systemImage: "link.badge.plus",
-                    message: "Log into Planning Center in App Settings before configuring this module."
+                    message: "Sign in to Planning Center in Settings › Planning Center to set up this module."
                 )
             } else if !hasPlanningCenterTabConfiguration {
                 infoBanner(
@@ -1254,6 +1254,9 @@ struct PCOTeamAssignmentsSettingsInspector: View {
                             }
                         }
                         .pickerStyle(.segmented)
+                        // The header above names it. With its own label showing too, the section
+                        // opened with a large empty gap.
+                        .labelsHidden()
                     }
 
                     VStack(alignment: .leading, spacing: 6) {

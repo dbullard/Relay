@@ -270,8 +270,6 @@ struct DashboardTileEditView: View {
     @State var liveTranscriptionProcessedPeak: Double = 0
     @StateObject var liveTranscriptionLevelMonitor = LiveTranscriptionLevelMonitor()
     @StateObject var audioInputDeviceCache = AudioInputDeviceCache.shared
-    @State var showsDbReaderCalibration: Bool = false
-    @State var dbReaderCalibrationTargetDb: Double = 94
     @State var showsDbReaderAdvanced: Bool = false
     @State var dbReaderLimitWarningText: String = ""
     @State var dbReaderLimitAlertText: String = ""
@@ -1401,266 +1399,6 @@ fileprivate struct TileFormattingInputs: Equatable {
     var titleStyle: TileTitleStyle?
 }
 
-struct DbReaderCalibrationSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Binding var targetDb: Double
-    let currentSpl: Double
-    let currentRawDbFS: Double
-    let currentOffset: Double
-    let liveSplProvider: (() -> Double)?
-    let liveRawDbFSProvider: (() -> Double)?
-    let onApply: (Double, Double?, Double?) -> Void
-    let onSetOffset: (Double) -> Void
-
-    @State private var targetText: String = ""
-    @State private var offsetText: String = ""
-    @State private var offsetDisplay: Double
-    @State private var isCapturing: Bool = false
-    @State private var captureValues: [Double] = []
-    @State private var captureRawValues: [Double] = []
-    @State private var captureRemaining: TimeInterval = 0
-    @State private var capturedSpl: Double? = nil
-    @State private var capturedRawDbFS: Double? = nil
-    @State private var warningText: String = ""
-    @State private var applyAfterCapture: Bool = false
-    @State private var captureTask: Task<Void, Never>? = nil
-
-    private let captureDuration: TimeInterval = 5
-    private let captureTick: TimeInterval = 0.1
-
-    init(
-        targetDb: Binding<Double>,
-        currentSpl: Double,
-        currentRawDbFS: Double,
-        currentOffset: Double,
-        liveSplProvider: (() -> Double)? = nil,
-        liveRawDbFSProvider: (() -> Double)? = nil,
-        onApply: @escaping (Double, Double?, Double?) -> Void,
-        onSetOffset: @escaping (Double) -> Void
-    ) {
-        _targetDb = targetDb
-        self.currentSpl = currentSpl
-        self.currentRawDbFS = currentRawDbFS
-        self.currentOffset = currentOffset
-        self.liveSplProvider = liveSplProvider
-        self.liveRawDbFSProvider = liveRawDbFSProvider
-        self.onApply = onApply
-        self.onSetOffset = onSetOffset
-        _targetText = State(initialValue: String(format: "%.1f", targetDb.wrappedValue))
-        _offsetText = State(initialValue: String(format: "%.1f", currentOffset))
-        _offsetDisplay = State(initialValue: currentOffset)
-    }
-
-    var body: some View {
-        let measuredRawDbFS = capturedRawDbFS
-            ?? liveRawDbFSProvider?()
-            ?? currentRawDbFS
-        let offsetRequired = targetDb - measuredRawDbFS
-        let captureProgress = isCapturing
-            ? max(0, min(1, 1 - (captureRemaining / max(0.01, captureDuration))))
-            : 1.0
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Calibration Progress")
-                    .font(.headline)
-                ProgressView(value: captureProgress)
-                    .progressViewStyle(.linear)
-                Text("\(Int(captureProgress * 100))%")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Text("Measured Level is: \(String(format: "%.1f", measuredRawDbFS)) dBFS RMS")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            if !warningText.isEmpty {
-                Text(warningText)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-
-            HStack {
-                Text("Set this value to:")
-                Spacer()
-                TextField("", text: $targetText)
-                .frame(width: 70)
-                .multilineTextAlignment(.trailing)
-                .textFieldStyle(.roundedBorder)
-                .onChange(of: targetText) { _, newValue in
-                    if let value = Double(newValue) {
-                        targetDb = value
-                    }
-                }
-                Text("dB")
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack {
-                Text("Offset required is:")
-                Spacer()
-                Text(String(format: "%.1f dB", offsetRequired))
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack {
-                Text("Mic sensitivity is:")
-                Spacer()
-                Text("NA")
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack {
-                Text("Current Offset")
-                Spacer()
-                Text(String(format: "%.1f dB", offsetDisplay))
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack {
-                TextField("Offset dB", text: $offsetText)
-                    .frame(width: 90)
-                    .multilineTextAlignment(.trailing)
-                    .textFieldStyle(.roundedBorder)
-
-                Button("Set Offset") {
-                    let value = Double(offsetText) ?? offsetDisplay
-                    offsetDisplay = value
-                    offsetText = String(format: "%.1f", value)
-                    onSetOffset(value)
-                }
-                .buttonStyle(.bordered)
-            }
-
-            HStack {
-                Spacer()
-                Button(isCapturing ? "Capturing…" : (capturedSpl == nil ? "Capture & Apply" : "Apply Calibration")) {
-                    handleApplyTap()
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isCapturing)
-            }
-
-            HStack {
-                Button("Cancel") {
-                    dismiss()
-                }
-                Spacer()
-                Button("Done") {
-                    if let value = Double(offsetText) {
-                        offsetDisplay = value
-                        offsetText = String(format: "%.1f", value)
-                        onSetOffset(value)
-                    }
-                    if let capturedSpl {
-                        onApply(targetDb, capturedSpl, capturedRawDbFS)
-                    }
-                    dismiss()
-                }
-                .buttonStyle(.bordered)
-            }
-        }
-        .padding(20)
-        .frame(minWidth: 320)
-        .onDisappear {
-            captureTask?.cancel()
-            captureTask = nil
-        }
-    }
-
-    private func startCapture() {
-        captureTask?.cancel()
-        captureValues.removeAll()
-        captureRawValues.removeAll()
-        capturedSpl = nil
-        capturedRawDbFS = nil
-        warningText = ""
-        let resetOffset = 0.0
-        offsetDisplay = resetOffset
-        offsetText = String(format: "%.1f", resetOffset)
-        onSetOffset(resetOffset)
-        captureRemaining = captureDuration
-        isCapturing = true
-        let start = Date()
-        captureTask = Task {
-            while !Task.isCancelled {
-                let elapsed = Date().timeIntervalSince(start)
-                await MainActor.run {
-                    captureRemaining = max(0, captureDuration - elapsed)
-                    if let live = liveSplProvider?() {
-                        captureValues.append(live)
-                    }
-                    if let liveRaw = liveRawDbFSProvider?() {
-                        captureRawValues.append(liveRaw)
-                    }
-                }
-                if elapsed >= captureDuration {
-                    break
-                }
-                let sleepNs = UInt64(captureTick * 1_000_000_000)
-                try? await Task.sleep(nanoseconds: sleepNs)
-            }
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                finishCapture()
-            }
-        }
-    }
-
-    private func finishCapture() {
-        isCapturing = false
-        guard !captureValues.isEmpty else {
-            capturedSpl = nil
-            capturedRawDbFS = nil
-            return
-        }
-        let minValue = captureValues.min() ?? 0
-        let maxValue = captureValues.max() ?? 0
-        let variance = maxValue - minValue
-        guard variance <= 2.0 else {
-            warningText = "Signal varied by \(String(format: "%.1f", variance)) dB. Keep it within ±1 dB."
-            capturedSpl = nil
-            capturedRawDbFS = nil
-            applyAfterCapture = false
-            return
-        }
-        capturedSpl = DecibelMath.powerMean(captureValues)
-        if !captureRawValues.isEmpty {
-            // Energy average: a plain mean of dB values reads low when the level fluctuates.
-            capturedRawDbFS = DecibelMath.powerMean(captureRawValues)
-        }
-        if applyAfterCapture {
-            applyAfterCapture = false
-            applyCalibration(usingCaptured: capturedSpl)
-        }
-    }
-
-    private func handleApplyTap() {
-        warningText = ""
-        if capturedSpl == nil {
-            applyAfterCapture = true
-            startCapture()
-            return
-        }
-        applyCalibration(usingCaptured: capturedSpl)
-    }
-
-    private func applyCalibration(usingCaptured captured: Double?) {
-        let currentSpl = captured ?? liveSplProvider?() ?? currentSpl
-        let currentRawDbFS = capturedRawDbFS ?? liveRawDbFSProvider?() ?? currentRawDbFS
-        let resetOffset = 0.0
-        offsetDisplay = resetOffset
-        offsetText = String(format: "%.1f", resetOffset)
-        onSetOffset(resetOffset)
-
-        let preCalibrated = currentRawDbFS.isFinite && currentRawDbFS != 0 ? currentRawDbFS : currentSpl
-        let newOffset = targetDb - preCalibrated
-        offsetDisplay = newOffset
-        offsetText = String(format: "%.1f", newOffset)
-        onApply(targetDb, captured, capturedRawDbFS)
-    }
-}
-
 struct DbReaderAdvancedSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: DbReaderModuleModel
@@ -1673,11 +1411,11 @@ struct DbReaderAdvancedSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Advanced Settings")
+            Text("Advanced settings")
                 .font(.headline)
 
             HStack {
-                Text("Publish Rate")
+                Text("Publish rate")
                 Spacer()
                 DeferredNumberField("", value: $draft.publishHz, formatter: publishRateFormatter)
                     .frame(width: 60)
@@ -1687,7 +1425,7 @@ struct DbReaderAdvancedSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("History Buffer")
+                Text("History buffer")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text("Stored for exporting and peak hold.")
@@ -2968,7 +2706,7 @@ extension DashboardTileEditView {
         )) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    formattingRowLabel("Show on Tile")
+                    formattingRowLabel("Show on tile")
                     Toggle("Show tile name", isOn: $showsTitle)
                         .labelsHidden()
                     mixedNote(\DashboardTileModel.showsTitle)
@@ -3074,7 +2812,7 @@ extension DashboardTileEditView {
 #endif
                     case .bar:
                         HStack {
-                            formattingRowLabel("Bar Color")
+                            formattingRowLabel("Bar color")
                             ColorPicker("Bar color", selection: barColor, supportsOpacity: true)
                                 .labelsHidden()
                         }
@@ -3108,7 +2846,7 @@ extension DashboardTileEditView {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
-                        formattingRowLabel("Background Color")
+                        formattingRowLabel("Background color")
                         // No opacity here: the Opacity row below sets how see-through the tile is.
                         ColorPicker("Background color", selection: $backgroundColor, supportsOpacity: false)
                             .labelsHidden()
@@ -3173,7 +2911,7 @@ extension DashboardTileEditView {
                     // Named for where each color sits in the chosen direction.
                     let ends = gradientDirection.startEndNames
                     HStack {
-                        formattingRowLabel("Gradient \(ends.start)")
+                        formattingRowLabel("Gradient \(ends.start.lowercased())")
                         ColorPicker("Gradient \(ends.start.lowercased()) color", selection: $gradientStartColor, supportsOpacity: true)
                             .labelsHidden()
                     }
@@ -3182,7 +2920,7 @@ extension DashboardTileEditView {
 #endif
 
                     HStack {
-                        formattingRowLabel("Gradient \(ends.end)")
+                        formattingRowLabel("Gradient \(ends.end.lowercased())")
                         ColorPicker("Gradient \(ends.end.lowercased()) color", selection: $gradientEndColor, supportsOpacity: true)
                             .labelsHidden()
                     }
@@ -3241,7 +2979,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    formattingRowLabel("Corner Radius")
+                    formattingRowLabel("Corner radius")
                     Slider(value: $cornerRadius, in: 0...40, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
                         DeferredNumberField(
@@ -3291,7 +3029,7 @@ extension DashboardTileEditView {
 
                 if useBorder {
                     HStack {
-                        formattingRowLabel("Border Color")
+                        formattingRowLabel("Border color")
                         ColorPicker("Border color", selection: $borderColor, supportsOpacity: true)
                             .labelsHidden()
                     }
@@ -3305,7 +3043,7 @@ extension DashboardTileEditView {
                         set: { borderWidth = min(widthRange.upperBound, max(widthRange.lowerBound, $0.rounded())) }
                     )
                     HStack {
-                        formattingRowLabel("Border Width")
+                        formattingRowLabel("Border width")
                         Slider(value: roundedBorderWidth, in: widthRange, onEditingChanged: handleContinuousEditChanged)
                             .accessibilityLabel("Border width")
                         HStack(spacing: 2) {
@@ -3352,7 +3090,7 @@ extension DashboardTileEditView {
 
                 if glowStrength != nil {
                     HStack {
-                        formattingRowLabel("Glow Color")
+                        formattingRowLabel("Glow color")
                         ColorPicker("Glow color", selection: $glowColor, supportsOpacity: true)
                             .labelsHidden()
                     }
@@ -3632,8 +3370,8 @@ extension DashboardTileEditView {
                 tileSpacingControls
 
                 HStack {
-                    formattingRowLabel("Module Layout")
-                    Picker("Module Layout", selection: mixedAware($moduleLayout, \DashboardTileModel.moduleLayout) { _ in
+                    formattingRowLabel("Module layout")
+                    Picker("Module layout", selection: mixedAware($moduleLayout, \DashboardTileModel.moduleLayout) { _ in
                         onSaveModuleLayout(moduleLayout)
                     }) {
                         ForEach(TileModuleLayout.allCases) { layout in
@@ -3672,7 +3410,7 @@ extension DashboardTileEditView {
     private var textFormattingControls: some View {
         VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    formattingRowLabel("Font Size")
+                    formattingRowLabel("Font size")
                     Slider(value: $textFontSize, in: 12...120, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
                         DeferredNumberField(
@@ -3711,7 +3449,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    formattingRowLabel("Font Weight")
+                    formattingRowLabel("Font weight")
                     Picker("Font weight", selection: mixedAware($textFontWeight, \DashboardTileModel.textFontWeight, save: pushTextFormattingLive)) {
                         ForEach(PersonFontWeight.allCases) { weight in
                             Text(weight.label).tag(weight)
@@ -3726,7 +3464,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    formattingRowLabel("Text Color")
+                    formattingRowLabel("Text color")
                     ColorPicker("Text color", selection: $textColor, supportsOpacity: true)
                         .labelsHidden()
                     mixedNote(\DashboardTileModel.textColor)
@@ -3768,7 +3506,7 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    formattingRowLabel("Vertical Align")
+                    formattingRowLabel("Vertical align")
                     Picker("Vertical alignment", selection: mixedAware($textVerticalAlignment, \DashboardTileModel.textVerticalAlignment, save: pushTextFormattingLive)) {
                         ForEach(TextVerticalAlignmentStyle.allCases) { style in
                             DashboardSymbolImage(style.inspectorSymbolName)
@@ -4454,20 +4192,6 @@ extension DashboardTileEditView {
         formatter.minimumFractionDigits = 0
         formatter.maximumFractionDigits = 1
         return formatter
-    }
-
-    func resolvedDbReaderZSlow(for moduleID: UUID, model: DbReaderModuleModel) -> Double {
-        let controller = DbReaderControllerStore.shared.controller(moduleId: moduleID, tileId: tileID, settings: model)
-        if controller.currentZSlow.isFinite, controller.currentZSlow != 0 { return controller.currentZSlow }
-        let payload = DbReaderOutputStore.shared.payload(for: moduleID)
-        return payload.isStale ? 0 : payload.spl
-    }
-
-    func resolvedDbReaderRawDbFS(for moduleID: UUID, model: DbReaderModuleModel) -> Double {
-        let controller = DbReaderControllerStore.shared.controller(moduleId: moduleID, tileId: tileID, settings: model)
-        if controller.rawDbFS.isFinite, controller.rawDbFS != 0 { return controller.rawDbFS }
-        let payload = DbReaderOutputStore.shared.payload(for: moduleID)
-        return payload.isStale ? 0 : payload.rawDbFS
     }
 
     private var publishRateNumberFormatter: NumberFormatter {

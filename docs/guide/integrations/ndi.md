@@ -17,7 +17,7 @@ The NDI Feed module brings low-latency video monitoring to your dashboard by cap
 The module's inspector is organized into four groups:
 
 - **Video** — a Quality control (**Poster** · **Preview** · **Live**) that trades frame rate for CPU and bandwidth: Poster runs at 1 fps for minimal impact, Preview at 15 fps for general monitoring, and Live at 30 fps for full quality. A Scale control (**Fit** · **Fill**) and a **Show overlay** toggle are also here.
-- **Network** — a Network Interface picker (**Auto**, **Global Preferred**, or a specific NIC) for routing NDI traffic over a particular network adapter, plus **Prefer low latency** and **Allow NIC fallback** toggles.
+- **Network** — a **Network interface** picker (**Auto**, **Use global preferred**, or a specific NIC) for routing NDI traffic over a particular network adapter, plus **Prefer low latency** and **Allow NIC fallback** toggles.
 - **Audio** — collapsed by default. **Enable audio**, and a **Mute in tile** toggle that appears once audio is on.
 - **Source** — the source picker described above.
 

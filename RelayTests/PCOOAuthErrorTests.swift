@@ -16,14 +16,14 @@ final class PCOOAuthErrorTests: XCTestCase {
     /// Points at the Settings page that has the fields, not at developer docs.
     func testNotConfiguredOAuthErrorPointsToTheSettingsPage() {
         let message = OAuthService.OAuthError.notConfigured.errorDescription ?? ""
-        XCTAssertTrue(message.contains("Settings > Planning Center"))
+        XCTAssertTrue(message.contains("Settings › Planning Center"))
         XCTAssertTrue(message.contains("App Registration"))
         XCTAssertFalse(message.contains("docs/"))
     }
 
     func testMissingYouTubeClientIDPointsToTheSettingsPage() {
         let message = YouTubeConfigurationError.missingClientID("YOUTUBE_OAUTH_CLIENT_ID_MACOS").errorDescription ?? ""
-        XCTAssertTrue(message.contains("Settings > Live Stream"))
+        XCTAssertTrue(message.contains("Settings › Live Stream"))
         XCTAssertTrue(message.contains("App Registration"))
         XCTAssertFalse(message.contains("xcconfig"))
     }

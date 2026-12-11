@@ -1977,7 +1977,7 @@ extension DashboardModuleKind {
     var unavailableInCurrentBuildMessage: String {
         switch self {
         case .shureOverview:
-            return "Shure Overview is a Preview feature. Turn on Settings > Preview Features and restart Relay to use it."
+            return "Shure Overview is a Preview feature. Turn on Settings › Preview Features and restart Relay to use it."
         case .unsupported(let payload):
             let what = payload.typeName.map { "This \"\($0)\" module" } ?? "This module"
             return "\(what) was made with a newer version of Relay, or its settings can't be read. Relay keeps it unchanged and saves it as it is. Update Relay to use it."

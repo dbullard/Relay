@@ -3746,7 +3746,7 @@ final class ShureWirelessService: ObservableObject {
 
     func connect() {
         guard let device = device else {
-            lastError = "No Shure device configured. Add one in Settings → External Devices."
+            lastError = "No Shure device configured. Add one in Settings › External Devices."
             return
         }
 
@@ -8826,7 +8826,7 @@ struct ShureWirelessModuleView: View {
                 Text(applyCapitalization("No Shure device configured."))
                     .font(contentFont)
                     .foregroundStyle(resolvedPrimaryColor)
-                Text(applyCapitalization("Add a Shure Wireless device in Settings → External Devices (kind = Shure Wireless)."))
+                Text(applyCapitalization("Add a Shure Wireless device in Settings › External Devices (kind = Shure Wireless)."))
                     .font(captionFont)
                     .foregroundStyle(resolvedSecondaryColor)
             }
@@ -10031,7 +10031,7 @@ struct ShureModuleSettingsInspector: View {
                         Text("No Shure channels found.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                        Text("Add a Shure Wireless device in Settings → External Devices.")
+                        Text("Add a Shure Wireless device in Settings › External Devices.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -10053,7 +10053,7 @@ struct ShureModuleSettingsInspector: View {
                     Divider()
                         .padding(.vertical, 4)
 
-                    Text("Display Options")
+                    Text("Display options")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -10140,13 +10140,13 @@ struct ShureModuleSettingsInspector: View {
                     }
                 }
 #if DEBUG
-                GroupBox("Demo Mode (Debug)") {
+                GroupBox("Demo mode (debug)") {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("Use Demo Data for Wireless Modules", isOn: $config.demoEnabled)
 
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text("Device Name")
+                                Text("Device name")
                                 TextField("", text: $config.demoDeviceName)
                                     .textFieldStyle(.roundedBorder)
                             }

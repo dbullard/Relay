@@ -34,9 +34,9 @@ A visual analysis module that breaks down your audio inputs into discrete freque
 ### Features
 - **Display Modes:** Choose between standard bar graphs or a filled-curve display.
 - **Resolution:** Six band resolutions from 1-octave (10 bands) up to 1/48-octave (478 bands), trading detail for a busier display: 1-octave, 1/3-octave (31 bands), 1/6-octave (61 bands), 1/12-octave (120 bands), 1/24-octave (240 bands), and 1/48-octave.
-- **Peak Hold:** Enable peak-hold to track the highest frequency levels over time, with a configurable decay rate in dB per second.
+- **Peak hold:** Enable peak-hold to track the highest frequency levels over time, with a configurable decay rate in dB per second.
 - **Time smoothing:** Fast or Slow smoothing controls how quickly the display responds to level changes.
-- **Range:** Set the visible frequency range and dB range independently, and apply A/C/Z/C-A weighting to the analysis.
+- **Range:** Set the visible frequency range and dB range independently, and apply A, C or Z weighting to the analysis.
 - **Warning colors:** Optional threshold-based coloring, same as the SPL Meter.
 - **No-input state:** Shows a clear "No audio input available" message instead of a blank tile when no input is selected.
 

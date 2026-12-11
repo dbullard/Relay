@@ -36,7 +36,7 @@ public final class OAuthService: NSObject {
         public var errorDescription: String? {
             switch self {
             case .notConfigured:
-                return "Planning Center sign-in needs your own Planning Center app. Add its client ID under App Registration in Settings > Planning Center."
+                return "Planning Center sign-in needs your own Planning Center app. Add its client ID under App Registration in Settings › Planning Center."
             case .missingCode:
                 return "Planning Center did not return an authorization code."
             case .cancelled:

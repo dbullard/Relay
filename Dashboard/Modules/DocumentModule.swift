@@ -196,7 +196,7 @@ struct DocumentModuleSettingsView: View {
             }
 
             HStack(spacing: 10) {
-                Button("Choose Document...") {
+                Button("Choose Document…") {
                     chooseDocument()
                 }
 #if os(iOS)

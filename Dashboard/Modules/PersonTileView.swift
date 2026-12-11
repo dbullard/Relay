@@ -1506,7 +1506,7 @@ struct PersonModuleSettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
 
                 // MARK: - Source (matches old inspector)
-                Picker("Person Source", selection: Binding(
+                Picker("Person source", selection: Binding(
                     get: { model.source },
                     set: { newValue in
                         // Only flip the source here. Persisting immediately can cause the inspector to
@@ -1760,9 +1760,9 @@ struct PersonModuleSettingsView: View {
 
                 // MARK: - Layout
                 HStack {
-                    Text("Header Position")
+                    Text("Header position")
                     Spacer()
-                    Picker("Header Position", selection: Binding(
+                    Picker("Header position", selection: Binding(
                         get: { model.headerPosition },
                         set: { newValue in
                             model.headerPosition = newValue
@@ -1825,7 +1825,7 @@ struct PersonModuleSettingsView: View {
                 if model.showPhotoBackground, !backgroundDisplayName.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("Background Image")
+                            Text("Background image")
                             Spacer()
                             Text(backgroundDisplayName)
                                 .font(.caption2)
@@ -1883,7 +1883,7 @@ struct PersonModuleSettingsView: View {
 
                 // Overlay
                 HStack {
-                    Text("Image Darken Overlay")
+                    Text("Image darken overlay")
                     Slider(value: Binding(
                         get: { model.imageOverlayOpacity },
                         set: { newValue in
@@ -1926,7 +1926,7 @@ struct PersonModuleSettingsView: View {
 
                 // Offsets
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Background Image Position")
+                    Text("Background image position")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 

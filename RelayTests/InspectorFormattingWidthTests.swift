@@ -18,10 +18,10 @@ final class InspectorFormattingWidthTests: XCTestCase {
         NSHostingView(rootView: view).fittingSize.width
     }
 
-    /// "Background Color" is the widest row label, so it sets the label column.
+    /// "Background color" is the widest row label, so it sets the label column.
     private func row<Control: View>(_ control: Control) -> some View {
         HStack {
-            Text("Background Color").lineLimit(1).fixedSize()
+            Text("Background color").lineLimit(1).fixedSize()
             control
         }
     }

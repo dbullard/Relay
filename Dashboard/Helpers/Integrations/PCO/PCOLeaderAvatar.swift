@@ -27,7 +27,7 @@ enum PersonPhotoSource: String, Codable, CaseIterable, Identifiable, Equatable {
     var usesLocalFolder: Bool { self != .planningCenter }
     var usesPlanningCenter: Bool { self != .localFolder }
 
-    static let settingsFootnote = "Photo folder matches image files to names, using the Person Images Folder in Dashboard Settings > General. Planning Center uses each person's profile photo."
+    static let settingsFootnote = "Photo folder matches image files to names, using the Person Images Folder in Dashboard Settings › General. Planning Center uses each person's profile photo."
 }
 
 /// Loads Planning Center avatar images (public links on avatars.planningcenteronline.com,

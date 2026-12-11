@@ -2873,7 +2873,7 @@ struct DAWTransportModuleSettingsHost: View {
                 }
             ))
 
-            Toggle("Show Counter", isOn: Binding(
+            Toggle("Show counter", isOn: Binding(
                 get: { config.showTimer },
                 set: { newValue in
                     config.showTimer = newValue
@@ -2942,7 +2942,7 @@ struct DAWTransportModuleSettingsHost: View {
                 }
             }
 
-            Picker("Counter Source", selection: Binding(
+            Picker("Counter source", selection: Binding(
                 get: { counterSourceSelection },
                 set: { newValue in
                     applyCounterSourceSelection(newValue)
@@ -2968,13 +2968,6 @@ struct DAWTransportModuleSettingsHost: View {
                         Text(setting.title).tag(setting)
                     }
                 }
-            }
-
-            HStack {
-                Text("Protocol")
-                Spacer()
-                Text(config.dawType.profileInfo.protocolLabel)
-                    .foregroundStyle(.secondary)
             }
 
             DisclosureGroup("Advanced") {

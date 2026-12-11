@@ -43,7 +43,7 @@ struct KLANGActionSettingsView: View {
             }
 
             if devices.isEmpty {
-                Label("Add a KLANG processor in Settings > Devices.", systemImage: "exclamationmark.triangle.fill")
+                Label("Add a KLANG processor in Settings › External Devices.", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.yellow)
             } else {

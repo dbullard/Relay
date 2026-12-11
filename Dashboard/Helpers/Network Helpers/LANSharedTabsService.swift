@@ -1925,7 +1925,7 @@ nonisolated static func handOffProblem(status: Int?, runnerName: String, onNetwo
     case 202:
         return nil
     case 401, 403:
-        return "\(runnerName) doesn\u{2019}t trust this computer. Link them again in Settings \u{2192} Linked Computers."
+        return "\(runnerName) doesn\u{2019}t trust this computer. Link them again in Settings › Linked Computers."
     case 404:
         return "\(runnerName) has Linked Computers turned off, or runs an older Relay."
     case 409:
@@ -2423,7 +2423,7 @@ public func fetchSharedTabPayload(shareId: String, from peer: Peer) async throws
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings › Linked Computers on the sharing device."]
         )
     }
 
@@ -2469,7 +2469,7 @@ public func fetchSharedTabImportBundle(shareId: String, from peer: Peer) async t
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings → Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings › Linked Computers on the sharing device."]
         )
     }
     guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/sharedTabBundle/\(shareId)") else {
@@ -2493,7 +2493,7 @@ public func fetchSharedTabImportBundle(shareId: String, from peer: Peer) async t
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings › Linked Computers on the sharing device."]
         )
     }
 
@@ -2556,7 +2556,7 @@ public func fetchSharedTabRender(shareId: String, from peer: Peer, attemptPairin
             throw NSError(
                 domain: "Relay.LAN",
                 code: 401,
-                userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings → Linked Computers on the sharing device."]
+                userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings › Linked Computers on the sharing device."]
             )
         }
     }
@@ -2571,7 +2571,7 @@ public func fetchSharedTabRender(shareId: String, from peer: Peer, attemptPairin
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings › Linked Computers on the sharing device."]
         )
     }
 
@@ -2596,7 +2596,7 @@ public func sendPeerNotification(_ notification: LANPeerNotificationRequest, to 
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings → Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings › Linked Computers on the sharing device."]
         )
     }
 

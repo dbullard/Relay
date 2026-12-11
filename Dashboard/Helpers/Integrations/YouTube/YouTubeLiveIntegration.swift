@@ -138,7 +138,7 @@ enum YouTubeConfigurationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingClientID:
-            return "YouTube sign-in needs your own Google OAuth client. Add its client ID under App Registration in Settings > Live Stream."
+            return "YouTube sign-in needs your own Google OAuth client. Add its client ID under App Registration in Settings › Live Stream."
         case .invalidRedirectURI(let uri):
             return "The YouTube OAuth redirect URI is invalid: \(uri)"
         }

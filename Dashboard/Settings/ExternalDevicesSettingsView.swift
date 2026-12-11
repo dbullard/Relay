@@ -4475,10 +4475,10 @@ private struct ExternalDeviceDetailEditor: View {
             return DiGiCoReadProblem(message: "The console didn't answer.", checks: [
                 "The console's IP address is right.",
                 "This Mac is set up under External Control on the console, with Rcv \(digicoConsolePort) and Send \(replyPort).",
-                "Relay has Local Network access (System Settings → Privacy & Security → Local Network).",
+                "Relay has Local Network access (System Settings › Privacy & Security › Local Network).",
             ])
         case .networkPermissionDenied:
-            return DiGiCoReadProblem(message: "Relay needs Local Network access. Turn it on in System Settings → Privacy & Security → Local Network.")
+            return DiGiCoReadProblem(message: "Relay needs Local Network access. Turn it on in System Settings › Privacy & Security › Local Network.")
         case .failed(let message):
             return DiGiCoReadProblem(message: message, checks: [
                 "The console's IP address and ports are right.",

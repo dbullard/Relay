@@ -636,7 +636,7 @@ private func unavailableAddNodeHelp(for group: AddableGroup) -> AddNodeHelpConte
     case "action.klang":
         return addNodeHelp(
             title: "No KLANG Processors",
-            message: "Add a KLANG processor in Settings > Devices before adding this action."
+            message: "Add a KLANG processor in Settings › External Devices before adding this action."
         )
     default:
         return addNodeHelp(

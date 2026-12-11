@@ -100,7 +100,6 @@ struct RTAModuleModel: Codable, Equatable {
     var showDBAxis: Bool
     var opacity: Double
     var isEnabled: Bool
-    var showsTitle: Bool
     /// dBFS, or calibrated dB SPL using each input's calibration offset.
     var levelScale: AudioLevelScale
     /// Band weighting: Z (none), A or C, applied at each band's centre frequency.
@@ -117,7 +116,7 @@ struct RTAModuleModel: Codable, Equatable {
         timeSmoothing: RTATimeSmoothing = .fast,
         frequencyRangeLow: Double = 20,
         frequencyRangeHigh: Double = 20000,
-        dBRangeLow: Double = -60,
+        dBRangeLow: Double = -90,
         dBRangeHigh: Double = 0,
         limitColorEnabled: Bool = false,
         limitColorNormal: CodableColor = CodableColor(.white),
@@ -129,7 +128,6 @@ struct RTAModuleModel: Codable, Equatable {
         showDBAxis: Bool = true,
         opacity: Double = 1.0,
         isEnabled: Bool = true,
-        showsTitle: Bool = false,
         levelScale: AudioLevelScale = .dbfs,
         weighting: DbWeighting = .z
     ) {
@@ -157,7 +155,6 @@ struct RTAModuleModel: Codable, Equatable {
         self.showDBAxis = showDBAxis
         self.opacity = max(0.1, min(1.0, opacity))
         self.isEnabled = isEnabled
-        self.showsTitle = showsTitle
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -165,7 +162,7 @@ struct RTAModuleModel: Codable, Equatable {
              timeSmoothing, frequencyRangeLow, frequencyRangeHigh, dBRangeLow, dBRangeHigh,
              limitColorEnabled, limitColorNormal, limitColorWarning, limitColorAlert,
              limitWarningDb, limitAlertDb, showFrequencyAxis, showDBAxis, opacity,
-             isEnabled, showsTitle, levelScale, weighting
+             isEnabled, levelScale, weighting
     }
 
     /// Decodes leniently with defaults for any field, so documents saved before a field
@@ -183,6 +180,8 @@ struct RTAModuleModel: Codable, Equatable {
         timeSmoothing = try c.decodeIfPresent(RTATimeSmoothing.self, forKey: .timeSmoothing) ?? .fast
         frequencyRangeLow = try c.decodeIfPresent(Double.self, forKey: .frequencyRangeLow) ?? 20
         frequencyRangeHigh = try c.decodeIfPresent(Double.self, forKey: .frequencyRangeHigh) ?? 20000
+        // New RTAs start at -90, like the Spectrograph; one saved without a floor keeps the
+        // -60 it was drawn with.
         dBRangeLow = try c.decodeIfPresent(Double.self, forKey: .dBRangeLow) ?? -60
         dBRangeHigh = try c.decodeIfPresent(Double.self, forKey: .dBRangeHigh) ?? 0
         limitColorEnabled = try c.decodeIfPresent(Bool.self, forKey: .limitColorEnabled) ?? false
@@ -196,7 +195,6 @@ struct RTAModuleModel: Codable, Equatable {
         let decodedOpacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
         opacity = max(0.1, min(1.0, decodedOpacity))
         isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
-        showsTitle = try c.decodeIfPresent(Bool.self, forKey: .showsTitle) ?? false
         levelScale = try c.decodeIfPresent(AudioLevelScale.self, forKey: .levelScale) ?? .dbfs
         let decodedWeighting = try c.decodeIfPresent(DbWeighting.self, forKey: .weighting) ?? .z
         weighting = decodedWeighting == .ca ? .z : decodedWeighting

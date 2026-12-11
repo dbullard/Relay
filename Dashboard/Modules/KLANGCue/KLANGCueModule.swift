@@ -117,7 +117,7 @@ struct KLANGCueTileView: View {
                 if device.isEnabled {
                     content(device: device)
                 } else {
-                    placeholder("\(device.name) is turned off in Settings > Devices.", systemImage: "power")
+                    placeholder("\(device.name) is turned off in Settings › External Devices.", systemImage: "power")
                 }
             } else if model.deviceID != nil {
                 placeholder("This processor was removed. Pick another in the module settings.", systemImage: "exclamationmark.triangle")
