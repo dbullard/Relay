@@ -83,4 +83,33 @@ final class TileStyleTests: XCTestCase {
         let data = try JSONEncoder().encode(style)
         XCTAssertEqual(try JSONDecoder().decode(TileStyle.self, from: data), style)
     }
+
+    // MARK: Reset Style
+
+    func test_resetStyle_givesANewTilesLook_andKeepsSizeLayoutAndModules() {
+        var tile = styledTile()
+        tile.size = CGSize(width: 400, height: 300)
+        tile.moduleLayout = .horizontal
+        tile.name = "Stage Left"
+
+        TileStyle.standard.apply(to: &tile)
+
+        let fresh = DashboardTileModel(id: UUID(), kind: .empty, offset: .zero)
+        XCTAssertEqual(TileStyle(tile: tile), TileStyle(tile: fresh))
+        XCTAssertEqual(tile.backgroundOpacity, 1)
+        XCTAssertEqual(tile.cornerRadius, 12)
+        XCTAssertNil(tile.backgroundCustomColor)
+        XCTAssertNil(tile.backgroundGradient)
+        XCTAssertFalse(tile.showsTitle)
+        XCTAssertNil(tile.textFontSize)
+        XCTAssertNil(tile.textColor)
+        XCTAssertEqual(tile.size, CGSize(width: 400, height: 300))
+        XCTAssertEqual(tile.moduleLayout, .horizontal)
+        XCTAssertEqual(tile.name, "Stage Left")
+    }
+
+    func test_newTile_alreadyHasTheStandardLook() {
+        XCTAssertEqual(TileStyle(tile: DashboardTileModel(id: UUID(), kind: .empty, offset: .zero)), .standard)
+        XCTAssertNotEqual(TileStyle(tile: styledTile()), .standard)
+    }
 }

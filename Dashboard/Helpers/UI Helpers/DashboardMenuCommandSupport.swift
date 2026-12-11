@@ -83,6 +83,10 @@ enum DashboardMenuTitles {
         count > 1 ? "Paste Style to \(count) Tiles" : "Paste Style"
     }
 
+    static func resetStyle(count: Int) -> String {
+        count > 1 ? "Reset Style of \(count) Tiles" : "Reset Style"
+    }
+
     static func duplicateTiles(count: Int) -> String {
         count > 1 ? "Duplicate \(count) Tiles" : "Duplicate Tile"
     }

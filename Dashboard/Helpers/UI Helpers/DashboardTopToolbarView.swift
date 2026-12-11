@@ -1519,6 +1519,14 @@ struct DashboardTopToolbarView: View {
         .disabled(isGraphMode || selectedTileIDs.isEmpty || !DashboardClipboard.hasTileStyle)
 
         Button {
+            NotificationCenter.default.post(name: .resetTileStyleRequested, object: nil)
+            resumeAfterMenuSelection()
+        } label: {
+            Label(DashboardMenuTitles.resetStyle(count: selectedTileIDs.count), systemImage: "arrow.counterclockwise")
+        }
+        .disabled(isGraphMode || selectedTileIDs.isEmpty)
+
+        Button {
             NotificationCenter.default.post(name: .createTileGroupRequested, object: nil)
             resumeAfterMenuSelection()
         } label: {
@@ -1678,6 +1686,17 @@ struct DashboardTopToolbarView: View {
                     disabledColor: menuDisabledColor
                 ) {
                     NotificationCenter.default.post(name: .pasteTileStyleRequested, object: nil)
+                    resumeAfterMenuSelection()
+                }
+
+                commandsMenuRow(
+                    DashboardMenuTitles.resetStyle(count: selectedTileIDs.count),
+                    systemImage: "arrow.counterclockwise",
+                    isEnabled: !isGraphMode && !selectedTileIDs.isEmpty,
+                    enabledColor: menuEnabledColor,
+                    disabledColor: menuDisabledColor
+                ) {
+                    NotificationCenter.default.post(name: .resetTileStyleRequested, object: nil)
                     resumeAfterMenuSelection()
                 }
 

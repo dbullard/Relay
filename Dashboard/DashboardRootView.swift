@@ -4549,6 +4549,9 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             .onReceive(NotificationCenter.default.publisher(for: .pasteTileStyleRequested)) { note in
                 pasteTileStyle(onto: note.object as? Set<UUID>)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .resetTileStyleRequested)) { note in
+                applyTileStyle(.standard, to: note.object as? Set<UUID>, undoName: "Reset Style")
+            }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAddItemRequested)) { _ in
                 guard !isLiveMode, selectedLANShareId == nil,
                       tabs.indices.contains(selectedTabIndex),
@@ -4718,6 +4721,13 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                                section: .commands, systemImage: "paintbrush.pointed", shortcut: "⌥⌘V",
                                keywords: ["format", "look"]) {
                 pasteTileStyle(onto: nil)
+            })
+        }
+        if canEdit && !isGraph && selectionCount > 0 {
+            items.append(.init(id: "edit.resetStyle", title: DashboardMenuTitles.resetStyle(count: selectionCount),
+                               section: .commands, systemImage: "arrow.counterclockwise",
+                               keywords: ["format", "look", "default", "clear"]) {
+                applyTileStyle(.standard, to: nil, undoName: "Reset Style")
             })
         }
         if canEdit && selectionCount > 0 {
@@ -5169,10 +5179,16 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         DashboardClipboard.copyTileStyle(TileStyle(tile: tile))
     }
 
-    /// Edit ▸ Paste Style: gives `ids` (or the selection) the copied look, as one undo step.
-    /// Their content, place, size and module layout stay.
+    /// Edit ▸ Paste Style: gives `ids` (or the selection) the copied look.
     private func pasteTileStyle(onto ids: Set<UUID>?) {
-        guard canApplyCanvasMenuEdit, let style = DashboardClipboard.pastedTileStyle() else { return }
+        guard let style = DashboardClipboard.pastedTileStyle() else { return }
+        applyTileStyle(style, to: ids, undoName: "Paste Style")
+    }
+
+    /// Gives `ids` (or the selection) `style`, as one undo step: Paste Style, and Reset Style
+    /// with a new tile's look. Their content, place, size and module layout stay.
+    private func applyTileStyle(_ style: TileStyle, to ids: Set<UUID>?, undoName: String) {
+        guard canApplyCanvasMenuEdit else { return }
         let targets = ids ?? selectedTileIDs
         guard !targets.isEmpty else { return }
         var tab = tabs[selectedTabIndex]
@@ -5180,7 +5196,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             style.apply(to: &tab.tiles[idx])
         }
         guard tab != tabs[selectedTabIndex] else { return }
-        pushUndoSnapshot("Paste Style")
+        pushUndoSnapshot(undoName)
         // Before the change lands, so an open inspector knows to re-seed when it does.
         NotificationCenter.default.post(name: .tileStylePasted, object: targets)
         tabs[selectedTabIndex] = tab

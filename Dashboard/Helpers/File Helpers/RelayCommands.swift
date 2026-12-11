@@ -220,6 +220,12 @@ struct RelayCommands: Commands {
             .keyboardShortcut("v", modifiers: [.command, .option])
             .disabled(!canEditCanvasTiles || menu.selectedTileCount == 0 || !menuState.hasCopiedTileStyle)
 
+            // No shortcut: rare, and one undo step if pressed by mistake.
+            Button(DashboardMenuTitles.resetStyle(count: menu.selectedTileCount)) {
+                post(.resetTileStyleRequested)
+            }
+            .disabled(!canEditCanvasTiles || menu.selectedTileCount == 0)
+
             // The root view routes this to the graph's node delete in Automation view.
             Button(DashboardMenuTitles.deleteSelection(isAutomation: isAutomationView)) {
                 post(.prodLinkDeleteSelectionRequested)
@@ -573,8 +579,11 @@ extension Notification.Name {
     static let copyTileStyleRequested = Notification.Name("Relay.CopyTileStyleRequested")
     /// Edit ▸ Paste Style. object: `Set<UUID>` (a context menu's tiles), or nil for the selection.
     static let pasteTileStyleRequested = Notification.Name("Relay.PasteTileStyleRequested")
-    /// After Paste Style changed tiles. object: `Set<UUID>`; an open inspector on one of them
-    /// re-seeds its Formatting controls.
+    /// Edit ▸ Reset Style: gives tiles a new tile's look. object: `Set<UUID>` (a context
+    /// menu's or the inspector's tiles), or nil for the selection.
+    static let resetTileStyleRequested = Notification.Name("Relay.ResetTileStyleRequested")
+    /// After Paste Style or Reset Style changed tiles. object: `Set<UUID>`; an open inspector
+    /// on one of them re-seeds its Formatting controls.
     static let tileStylePasted = Notification.Name("Relay.TileStylePasted")
     /// Cut / Copy from a tile's context menu. object: `DashboardTileClipboardRequest`.
     static let dashboardTileClipboardRequested = Notification.Name("Relay.TileClipboardRequested")

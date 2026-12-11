@@ -221,6 +221,9 @@ struct TileStyle: Codable, Equatable {
         textVerticalAlignment = tile.textVerticalAlignment
     }
 
+    /// The look a new tile starts with: what Reset Style puts back.
+    static let standard = TileStyle(tile: DashboardTileModel(kind: .empty, offset: .zero))
+
     func apply(to tile: inout DashboardTileModel) {
         tile.backgroundStyle = backgroundStyle
         tile.backgroundOpacity = backgroundOpacity

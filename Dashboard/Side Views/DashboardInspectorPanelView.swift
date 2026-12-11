@@ -99,6 +99,10 @@ struct DashboardInspectorPanelView: View {
                 defaultTileSize: defaultTileSize
             )
             : TileFormattingMixedState()
+        let styledTiles = isMultiTileEdit && tabs.indices.contains(selectedTabIndex)
+            ? tabs[selectedTabIndex].tiles.filter { selectedTileIDs.contains($0.id) }
+            : [tileValue]
+        let canResetStyle = styledTiles.contains { TileStyle(tile: $0) != .standard }
 
         // Only the Shure Overview settings list people; skip walking every tile in every
         // tab on each inspector redraw otherwise.
@@ -113,6 +117,7 @@ struct DashboardInspectorPanelView: View {
             tileHeightPoints: tileHeightPoints,
             isMultiTileEdit: isMultiTileEdit,
             mixedFormatting: mixedFormatting,
+            canResetStyle: canResetStyle,
             // "Tile 3" for an unnamed tile, matching the Overview.
             tileName: TileEditorCopy.displayName(
                 tileName: tileValue.name,

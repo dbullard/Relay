@@ -54,6 +54,9 @@ struct DashboardTileEditView: View {
     let isMultiTileEdit: Bool
     /// With several tiles selected, the values that differ between them (shown as "Mixed").
     let mixedFormatting: TileFormattingMixedState
+    /// Whether Reset Style would change anything: false when the tiles already have a new
+    /// tile's look.
+    let canResetStyle: Bool
     /// The edited tile's display name (`TileEditorCopy.displayName`), shown in the header.
     let tileName: String
     /// How many tiles the inspector is editing; more than one shows "3 Tiles" in the header.
@@ -328,6 +331,7 @@ struct DashboardTileEditView: View {
         tileHeightPoints: CGFloat? = nil,
         isMultiTileEdit: Bool = false,
         mixedFormatting: TileFormattingMixedState = TileFormattingMixedState(),
+        canResetStyle: Bool = true,
         tileName: String = "",
         selectedTileCount: Int = 1,
         initialPerson: PersonTileModel?,
@@ -412,6 +416,7 @@ struct DashboardTileEditView: View {
         self.tileHeightPoints = tileHeightPoints
         self.isMultiTileEdit = isMultiTileEdit
         self.mixedFormatting = mixedFormatting
+        self.canResetStyle = canResetStyle
         self.tileName = tileName
         self.selectedTileCount = selectedTileCount
         self.initialPerson = initialPerson
@@ -1700,6 +1705,7 @@ extension DashboardTileEditView {
                         tileSizeSection
                         moduleAppearanceSection
                         textFormattingSection
+                        resetStyleSection
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.top, 8)
@@ -1742,6 +1748,7 @@ extension DashboardTileEditView {
                             tileSizeSection
                             moduleAppearanceSection
                             textFormattingSection
+                            resetStyleSection
                         case .modules:
                             modulesReorderSection
                             selectedModuleDetailSection
@@ -1804,7 +1811,7 @@ extension DashboardTileEditView {
             noteUndoOrRedo(note)
         }
         .onReceive(NotificationCenter.default.publisher(for: .tileStylePasted)) { note in
-            // Paste Style changes this tile's formatting from outside the inspector: treat
+            // Paste or Reset Style changes this tile's formatting from outside the inspector: treat
             // it like an undo, so the controls re-seed instead of saving their old values
             // back over the pasted look on the next change.
             guard let ids = note.object as? Set<UUID>, ids.contains(tileID) else { return }
@@ -3014,6 +3021,9 @@ extension DashboardTileEditView {
                     mixedNote(\DashboardTileModel.showsTitle)
                 }
                     .onChange(of: showsTitle, initial: false) { _, _ in
+                        // Like the other controls: a re-seed (undo, Paste or Reset Style,
+                        // another tile) isn't an edit, and saving it would clear Redo.
+                        guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
                         hasEditedShowsTitle = true
                         onSaveShowsTitle(showsTitle)
                     }
@@ -3121,6 +3131,41 @@ extension DashboardTileEditView {
             .onDisappear { flushPendingTileSizeEdit() }
         }
     }
+    /// Reset Style for the tile (or tiles) being edited, at the end of the Formatting tab.
+    /// Goes through the same path as Edit ▸ Reset Style: one undo step, and the controls
+    /// re-seed from the reset tiles.
+    var resetStyleSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                // nil is the selection, which is what a multi-tile inspector edits.
+                NotificationCenter.default.post(
+                    name: .resetTileStyleRequested,
+                    object: isMultiTileEdit ? nil : Set([tileID])
+                )
+            } label: {
+                Label(isMultiTileEdit ? "Reset Style of Tiles" : "Reset Style", systemImage: "arrow.counterclockwise")
+            }
+            #if os(iOS)
+            .buttonStyle(.bordered)
+            #else
+            .buttonStyle(.link)
+            #endif
+            .disabled(!canResetStyle)
+#if os(macOS)
+            .help("Give the tile a new tile's look. Its size, module layout and modules stay.")
+#endif
+            Text("Size, module layout and modules stay. Undo puts the style back.")
+                #if os(iOS)
+                .font(secondaryLabelFont)
+                #else
+                .font(.caption2)
+                #endif
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+    }
+
     /// A Tile Size row: label, number field, "pt" and a reset for that dimension, which
     /// puts back the size the tile had when the inspector opened on it. With several tiles
     /// of different sizes the field starts empty with a "Mixed" prompt; left empty, each
