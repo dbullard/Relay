@@ -307,6 +307,13 @@ struct DashboardTileEditView: View {
     @State private var lastModuleDragEnd = Date.distantPast
     /// Where a ⇧-click range starts.
     @State private var moduleSelectionAnchorID: UUID?
+    /// This list's id with `InspectorDeleteRouting`, which hands it the Delete key after a
+    /// click on a row until the next click elsewhere.
+    @State private var moduleDeleteRoutingID = UUID()
+    @State private var isPointerOverModuleList = false
+#if os(macOS)
+    @State private var moduleListMouseMonitor: Any?
+#endif
     /// The last delete from the Modules tab, offered for undo until it times out.
     @State private var recentModuleDeletion: RecentModuleDeletion?
     /// Prevents initial state seeding / ColorPicker quirks from immediately saving a default color (e.g. white) on device.
@@ -2280,6 +2287,11 @@ extension DashboardTileEditView {
                 .frame(height: 1)
             moduleListFooter
         }
+        .onHover { isPointerOverModuleList = $0 }
+#if os(macOS)
+        .onAppear { installModuleListMouseMonitor() }
+        .onDisappear { removeModuleListMouseMonitor() }
+#endif
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
@@ -2367,6 +2379,42 @@ extension DashboardTileEditView {
         .accessibilityAction(named: "Move Down") { moveModuleDownInline(module) }
         .accessibilityAction(named: "Delete") { deleteModules([module.id]) }
     }
+
+#if os(macOS)
+    /// After a click on a row, Delete removes the highlighted modules instead of the tile.
+    private func claimDeleteKeyForModuleList() {
+        let ids = $selectedModuleIDs
+        InspectorDeleteRouting.shared.claim(owner: moduleDeleteRoutingID) {
+            let targets = ids.wrappedValue.isEmpty ? moduleFooterTargets : ids.wrappedValue
+            guard !targets.isEmpty else { return false }
+            deleteModules(targets)
+            return true
+        }
+    }
+
+    /// Any click outside the list gives Delete back to the canvas.
+    private func installModuleListMouseMonitor() {
+        guard moduleListMouseMonitor == nil else { return }
+        let routingID = moduleDeleteRoutingID
+        let isOverList = $isPointerOverModuleList
+        moduleListMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            MainActor.assumeIsolated {
+                if !isOverList.wrappedValue {
+                    InspectorDeleteRouting.shared.release(owner: routingID)
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeModuleListMouseMonitor() {
+        if let monitor = moduleListMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            moduleListMouseMonitor = nil
+        }
+        InspectorDeleteRouting.shared.release(owner: moduleDeleteRoutingID)
+    }
+#endif
 
     static let removeModuleUndoName = "Remove Module"
 
@@ -2602,6 +2650,7 @@ extension DashboardTileEditView {
     private func selectModuleRow(_ module: DashboardModuleModel) {
         if draggingModuleID != nil || Date().timeIntervalSince(lastModuleDragEnd) < 0.4 { return }
 #if os(macOS)
+        claimDeleteKeyForModuleList()
         let flags = NSEvent.modifierFlags
         if flags.contains(.shift),
            let anchor = moduleSelectionAnchorID ?? selectedModuleID,

@@ -353,6 +353,7 @@
 				"Helpers/UI Helpers/DashboardTileChromeViews.swift",
 				"Helpers/UI Helpers/DashboardTileContainer.swift",
 				"Helpers/UI Helpers/RowReorder.swift",
+				"Helpers/UI Helpers/InspectorDeleteRouting.swift",
 				"Helpers/UI Helpers/DashboardTileContextMenu.swift",
 				"Helpers/UI Helpers/DashboardTileGroupCreateSheet.swift",
 				"Helpers/UI Helpers/DashboardTileInteractionSession.swift",

@@ -239,6 +239,13 @@ struct DashboardRootView: View {
         return true
         #endif
     }
+    /// The Delete key and Edit ▸ Delete. After a click on the tile inspector's module list,
+    /// the list deletes its selected modules; otherwise the selected tiles go.
+    private func deleteSelectionFromKeyboard() {
+        guard !shouldBlockDelete else { return }
+        if InspectorDeleteRouting.shared.performDelete() { return }
+        deleteSelectedTiles()
+    }
     private var liveModeChromeHotZoneWidth: CGFloat {
         #if os(iOS)
         isIPad ? 260 : 0
@@ -820,8 +827,7 @@ var body: some View {
             tutorialController.stop()
         },
         onDelete: {
-            guard !shouldBlockDelete else { return }
-            deleteSelectedTiles()
+            deleteSelectionFromKeyboard()
         },
         onSelectAll: {
             guard layoutMode == .canvas else { return }
@@ -4420,8 +4426,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             }
             #if os(macOS)
             .onDeleteCommand {
-                guard !shouldBlockDelete else { return }
-                deleteSelectedTiles()
+                deleteSelectionFromKeyboard()
             }
             #endif
 
@@ -7403,10 +7408,9 @@ private func topToolbar() -> some View {
             deleteTiles(with: ids)
         },
         deleteSelectedTiles: {
-            // Same guard as the menu / Delete command: no deletes in Live Mode or
-            // while a text field has focus.
-            guard !shouldBlockDelete else { return }
-            deleteSelectedTiles()
+            // The toolbar's Delete key shortcut: same guard and routing as the Delete
+            // command (no deletes in Live Mode or while a text field has focus).
+            deleteSelectionFromKeyboard()
         },
         onTabInteractionChanged: { isActive in
             if isTabInteractionActive == isActive { return }
@@ -7503,10 +7507,9 @@ private func topToolbar() -> some View {
             deleteTiles(with: ids)
         },
         deleteSelectedTiles: {
-            // Same guard as the menu / Delete command: no deletes in Live Mode or
-            // while a text field has focus.
-            guard !shouldBlockDelete else { return }
-            deleteSelectedTiles()
+            // The toolbar's Delete key shortcut: same guard and routing as the Delete
+            // command (no deletes in Live Mode or while a text field has focus).
+            deleteSelectionFromKeyboard()
         },
         onTabInteractionChanged: { isActive in
             if isTabInteractionActive == isActive { return }
