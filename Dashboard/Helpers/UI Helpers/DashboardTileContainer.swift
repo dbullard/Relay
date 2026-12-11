@@ -1496,7 +1496,8 @@ struct DashboardTileContainer: View {
                 modules: modules,
                 layout: tile.moduleLayout,
                 tileSize: size,
-                contentPadding: tile.contentPadding ?? 12
+                contentPadding: tile.resolvedContentPadding,
+                spacing: tile.resolvedModuleSpacing
             )
 
             DashboardTileModuleStack(
@@ -1518,7 +1519,7 @@ struct DashboardTileContainer: View {
                 }
             )
         } else {
-            DashboardEmptyTilePlaceholder(contentPadding: tile.contentPadding ?? 12)
+            DashboardEmptyTilePlaceholder(contentPadding: tile.resolvedContentPadding)
         }
     }
 
