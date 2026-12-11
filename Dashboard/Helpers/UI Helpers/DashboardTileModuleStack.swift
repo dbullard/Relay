@@ -17,8 +17,8 @@ struct DashboardTileModuleStack<ModuleContent: View>: View {
                         moduleContent(module, allocatedHeight)
                             .frame(width: allocatedWidth, height: allocatedHeight, alignment: alignment)
                             .clipped()
-                            .padding(.top, module.paddingTop)
-                            .padding(.bottom, module.paddingBottom)
+                            .padding(.top, plan.paddingTop(for: module))
+                            .padding(.bottom, plan.paddingBottom(for: module))
                             .onAppear {
                                 onModuleAppear(module)
                             }
@@ -32,8 +32,8 @@ struct DashboardTileModuleStack<ModuleContent: View>: View {
                         moduleContent(module, allocatedHeight)
                             .frame(height: allocatedHeight, alignment: alignment)
                             .clipped()
-                            .padding(.top, module.paddingTop)
-                            .padding(.bottom, module.paddingBottom)
+                            .padding(.top, plan.paddingTop(for: module))
+                            .padding(.bottom, plan.paddingBottom(for: module))
                             .onAppear {
                                 onModuleAppear(module)
                             }

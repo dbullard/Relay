@@ -8334,6 +8334,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 textVerticalAlignment: tile.textVerticalAlignment,
                 showsTitle: tile.showsTitle,
                 contentPadding: tile.contentPadding,
+                moduleSpacing: tile.moduleSpacing,
                 isHidden: tile.isHidden
             )
         }

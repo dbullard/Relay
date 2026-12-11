@@ -31,64 +31,9 @@ struct DashboardTileEditView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
 
-    /// UI default shown in the Height slider when the module is in Auto mode (moduleHeightPoints == nil).
-    private func defaultModuleHeightDisplayPoints(for module: DashboardModuleModel) -> CGFloat {
-        let minHeight = minimumHeightPoints(for: module)
-        if case .separator = module.kind {
-            return max(minHeight, minHeight + 8)
-        }
-        let padded = minHeight + 40
-        return max(minHeight, padded)
-    }
-    /// Dynamic minimum height per module (pt). This is a UX safeguard to prevent accidental clipping.
-    /// Heuristic-based; can be refined or made measurement-driven later.
+    /// The least height a module needs before its content clips (shared with the layout).
     private func minimumHeightPoints(for module: DashboardModuleModel) -> CGFloat {
-        switch module.kind {
-        case .separator:
-            return 6
-        case .time, .timecode, .dawTransport:
-            return 60
-        case .rosterPicker:
-            return 72
-        case .person:
-            return 84
-        case .pcoRundown, .pcoTeamAssignments, .rosterTeamAssignments:
-            return 96
-        case .text:
-            return 72
-        case .shureWireless, .shureOverview, .sennheiserWireless:
-            return 110
-        case .proPresenter:
-            return 88
-        case .resolume:
-            return 72
-        case .liveTranscription:
-            return 160
-        case .dbReader:
-            return 180
-        case .image:
-            return 120
-        case .document:
-            return 120
-        case .ndi:
-            return 120
-        case .webpage:
-            return 120
-        case .youtubeStreamMonitor:
-            return 96
-        case .button:
-            return 64
-        case .rta:
-            return 120
-        case .spectrograph:
-            return 120
-        case .consoleMeters:
-            return 140
-        case .klangCue:
-            return 120
-        case .unsupported:
-            return 72
-        }
+        DashboardModuleSizing.minimumHeight(for: module.kind)
     }
 
     #if os(iOS)
@@ -121,6 +66,8 @@ struct DashboardTileEditView: View {
     let initialBackgroundColor: CodableColor?
     let initialBackgroundGradient: TileGradientBackground?
     let initialTileContentPaddingValue: CGFloat
+    /// The tile's gap between modules, in points.
+    let initialTileModuleSpacingValue: CGFloat
     let initialModuleLayout: TileModuleLayout
     let initialShureSelection: ExternalDevicesStore.ShureSelectedChannel?
     let onUpdatePCOModuleConfig: (UUID, PCOModuleConfig) -> Void
@@ -181,7 +128,10 @@ struct DashboardTileEditView: View {
     let initialTextJustification: TextJustificationStyle?
     let initialTextVerticalAlignment: TextVerticalAlignmentStyle?
     let onSaveTextFormatting: (Double?, PersonFontWeight?, CodableColor?, TextCapitalizationStyle?, TextJustificationStyle?, TextVerticalAlignmentStyle?) -> Void
-    let onSaveTileContentPadding: (CGFloat) -> Void
+    /// Saves the tile's edge padding and module gap together, as one undo step.
+    let onSaveTileSpacing: (CGFloat, CGFloat) -> Void
+    /// Writes several modules' Fixed heights at once (Fit to Tile).
+    let onFitModuleHeights: ([UUID: CGFloat]) -> Void
     let initialTileSizeWidthText: String
     let initialTileSizeHeightText: String
     let defaultTileSize: CGSize
@@ -223,6 +173,13 @@ struct DashboardTileEditView: View {
     @State private var gradientEndColor: Color = Color.blue.opacity(0.28)
     /// Padding between the tile edges and its internal modules.
     @State private var tileContentPadding: Double = 0
+    /// Gap between modules inside the tile.
+    @State private var tileModuleSpacing: Double = Double(DashboardModuleSizing.defaultModuleGap)
+    /// Custom chosen in the Spacing picker, so it stays selected even when the values
+    /// happen to match a preset.
+    @State private var isCustomSpacingSelected: Bool = false
+    /// Space above / below disclosure state per module; unset follows whether it has any.
+    @State private var modulePaddingDisclosure: [UUID: Bool] = [:]
     @State private var moduleLayout: TileModuleLayout = .vertical
     @State private var showsModuleCatalogModal: Bool = false
     @State private var showsTranscriptionLimitAlert: Bool = false
@@ -291,11 +248,7 @@ struct DashboardTileEditView: View {
     @State private var showsModuleSpacingHelp: Bool = false
 
     static let backgroundColorDisabledReason = "Turn off the gradient to pick a single color."
-    static let moduleSpacingHelpText = "Adjust the height and the extra space above and below this module inside the tile."
-    
-    /// Local per-module height (pt) cache so the slider can move immediately.
-    /// The real persistence still happens via `onUpdateModuleScale` (currently reused as height callback).
-    @State private var moduleHeightByID: [UUID: CGFloat] = [:]
+    static let moduleSpacingHelpText = "Auto modules share the free space in the tile and never get less than they need. A Fixed module keeps the height you set; if the tile is too short, every module shrinks by the same amount."
     
     @State private var selectedModuleIDs: Set<UUID> = []
     /// Dragging a module row by its handle: the row being dragged, where it would land (an
@@ -324,7 +277,7 @@ struct DashboardTileEditView: View {
 
     // Dirty flags so module settings edits don't inadvertently overwrite tile-level formatting.
     @State private var hasEditedTileAppearance: Bool = false
-    @State private var hasEditedTileContentPadding: Bool = false
+    @State private var hasEditedTileSpacing: Bool = false
     @State private var hasEditedModuleLayout: Bool = false
     @State private var hasEditedTextFormatting: Bool = false
     @State private var hasEditedShowsTitle: Bool = false
@@ -414,8 +367,10 @@ struct DashboardTileEditView: View {
         onPreviewTileAppearance: @escaping (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?) -> Void,
         // New: tile content padding initial value + callbacks
         initialTileContentPadding: CGFloat = 0,
+        initialTileModuleSpacing: CGFloat = DashboardModuleSizing.defaultModuleGap,
         onPreviewTileContentPadding: @escaping (CGFloat) -> Void = { _ in },
-        onSaveTileContentPadding: @escaping (CGFloat) -> Void = { _ in },
+        onSaveTileSpacing: @escaping (CGFloat, CGFloat) -> Void = { _, _ in },
+        onFitModuleHeights: @escaping ([UUID: CGFloat]) -> Void = { _ in },
         onSaveModuleLayout: @escaping (TileModuleLayout) -> Void = { _ in },
         onSaveShureSelection: @escaping (ExternalDevicesStore.ShureSelectedChannel?) -> Void,
         onDismiss: @escaping () -> Void,
@@ -464,6 +419,7 @@ struct DashboardTileEditView: View {
         self.initialBackgroundColor = initialBackgroundColor
         self.initialBackgroundGradient = initialBackgroundGradient
         self.initialTileContentPaddingValue = initialTileContentPadding
+        self.initialTileModuleSpacingValue = initialTileModuleSpacing
         self.initialModuleLayout = initialModuleLayout
         self.initialShureSelection = initialShureSelection
         self.modules = modules
@@ -495,7 +451,8 @@ struct DashboardTileEditView: View {
         self.onSaveTileAppearance = onSaveTileAppearance
         self.onPreviewTileAppearance = onPreviewTileAppearance
         self.onPreviewTileContentPadding = onPreviewTileContentPadding
-        self.onSaveTileContentPadding = onSaveTileContentPadding
+        self.onSaveTileSpacing = onSaveTileSpacing
+        self.onFitModuleHeights = onFitModuleHeights
         self.onSaveModuleLayout = onSaveModuleLayout
         self.onSaveShureSelection = onSaveShureSelection
         self.onDismiss = onDismiss
@@ -539,6 +496,11 @@ struct DashboardTileEditView: View {
         _gradientStartColor = State(initialValue: seedGradient.startColor.swiftUIColor)
         _gradientEndColor = State(initialValue: seedGradient.endColor.swiftUIColor)
         _tileContentPadding = State(initialValue: Double(initialTileContentPaddingValue))
+        _tileModuleSpacing = State(initialValue: Double(initialTileModuleSpacing))
+        _isCustomSpacingSelected = State(initialValue: TileSpacingPreset.matching(
+            edges: initialTileContentPaddingValue,
+            gap: initialTileModuleSpacing
+        ) == .custom)
         _moduleLayout = State(initialValue: initialModuleLayout)
 
         _textFontSize = State(initialValue: initialTextFontSize ?? 24)
@@ -1076,7 +1038,6 @@ private extension LiveTranscriptionLevelMonitor {
 private enum DashboardTileDefaults {
     static let backgroundOpacity: Double = 1.0
     static let cornerRadius: CGFloat = 12
-    static let contentPadding: CGFloat = 0
     static let textFontSize: Double = 24
 }
 
@@ -1188,9 +1149,9 @@ extension DashboardTileEditView {
             onSaveShowsTitle(showsTitle)
         }
 
-        // Tile content padding is persisted via this callback.
-        if hasEditedTileContentPadding {
-            onSaveTileContentPadding(CGFloat(tileContentPadding))
+        // Tile spacing (edge padding and module gap) is persisted via this callback.
+        if hasEditedTileSpacing {
+            onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing))
         }
 
         // Tile module layout is persisted via this callback.
@@ -1256,6 +1217,7 @@ extension DashboardTileEditView {
             backgroundColor: initialBackgroundColor,
             backgroundGradient: initialBackgroundGradient,
             contentPadding: initialTileContentPaddingValue,
+            moduleSpacing: initialTileModuleSpacingValue,
             moduleLayout: initialModuleLayout,
             textFontSize: initialTextFontSize,
             textFontWeight: initialTextFontWeight,
@@ -1289,6 +1251,11 @@ extension DashboardTileEditView {
         gradientStartColor = seedGradient.startColor.swiftUIColor
         gradientEndColor = seedGradient.endColor.swiftUIColor
         tileContentPadding = Double(initialTileContentPaddingValue)
+        tileModuleSpacing = Double(initialTileModuleSpacingValue)
+        isCustomSpacingSelected = TileSpacingPreset.matching(
+            edges: initialTileContentPaddingValue,
+            gap: initialTileModuleSpacingValue
+        ) == .custom
         moduleLayout = initialModuleLayout
 
         // Text formatting
@@ -1312,7 +1279,7 @@ extension DashboardTileEditView {
 
         // Reset dirty flags whenever we seed from the model.
         hasEditedTileAppearance = false
-        hasEditedTileContentPadding = false
+        hasEditedTileSpacing = false
         hasEditedModuleLayout = false
         hasEditedTextFormatting = false
         hasEditedShowsTitle = false
@@ -1333,6 +1300,7 @@ fileprivate struct TileFormattingInputs: Equatable {
     var backgroundColor: CodableColor?
     var backgroundGradient: TileGradientBackground?
     var contentPadding: CGFloat
+    var moduleSpacing: CGFloat
     var moduleLayout: TileModuleLayout
     var textFontSize: Double?
     var textFontWeight: PersonFontWeight?
@@ -1786,7 +1754,6 @@ extension DashboardTileEditView {
         .onAppear {
             // Seed the inspector state from the tile's current values.
             resetEditorStateFromInitialValues()
-            moduleHeightByID = Dictionary(uniqueKeysWithValues: modules.map { ($0.id, $0.moduleHeightPoints ?? defaultModuleHeightDisplayPoints(for: $0)) })
             syncModuleSelection(with: modules)
             consumePendingFirstModuleSelectionIfNeeded()
             consumePendingModuleSelectionIfNeeded()
@@ -1837,7 +1804,6 @@ extension DashboardTileEditView {
                 isDragging: isContinuousEditInProgress
             )
             editableModules = newValue
-            moduleHeightByID = Dictionary(uniqueKeysWithValues: newValue.map { ($0.id, $0.moduleHeightPoints ?? defaultModuleHeightDisplayPoints(for: $0)) })
             syncModuleSelection(with: newValue)
             if restoredByUndo {
                 lastUndoRedoAt = nil
@@ -1869,7 +1835,6 @@ extension DashboardTileEditView {
             endContinuousEditIfNeeded()
             // Switching tiles should re-seed inspector state; reset handles gating.
             resetEditorStateFromInitialValues()
-            moduleHeightByID = Dictionary(uniqueKeysWithValues: modules.map { ($0.id, $0.moduleHeightPoints ?? defaultModuleHeightDisplayPoints(for: $0)) })
             syncModuleSelection(with: modules)
             consumePendingFirstModuleSelectionIfNeeded()
             consumePendingModuleSelectionIfNeeded()
@@ -3045,10 +3010,10 @@ extension DashboardTileEditView {
             hasEditedTileAppearance = true
             pushTileAppearanceLive()
         }
-        .onChange(of: tileContentPadding, initial: false) { _, _ in
+        .onChange(of: [tileContentPadding, tileModuleSpacing], initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
-            hasEditedTileContentPadding = true
-            pushTileContentPaddingLive()
+            hasEditedTileSpacing = true
+            pushTileSpacingLive()
         }
         .onChange(of: moduleLayout, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
@@ -3143,43 +3108,11 @@ extension DashboardTileEditView {
     var moduleAppearanceSection: some View {
         GroupBox(label: sectionHeader(
             title: "Module Appearance",
-            helpText: "Control padding between the tile border and its modules, and choose the module layout.",
+            helpText: "Choose the space around and between this tile's modules, and how they stack.",
             isShowingHelp: $showsModuleAppearanceHelp
         )) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    formattingRowLabel("Module Padding")
-                    Slider(value: $tileContentPadding, in: 0...50, onEditingChanged: handleContinuousEditChanged)
-                    HStack(spacing: 2) {
-                        DeferredNumberField(
-                            value: $tileContentPadding,
-                            formatter: paddingNumberFormatter
-                        )
-                        .frame(width: 40)
-                        .multilineTextAlignment(.trailing)
-                        Text("pt")
-                    }
-                    #if os(iOS)
-                    .font(tertiaryLabelFont)
-                    #else
-                    .font(.caption2)
-                    #endif
-                    .foregroundStyle(.secondary)
-                    Button {
-                        tileContentPadding = Double(DashboardTileDefaults.contentPadding)
-                        pushTileContentPaddingLive()
-                    } label: {
-                        InspectorResetButtonLabel(font: .caption2)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Reset module padding")
-    #if os(macOS)
-                    .help("Reset padding to default")
-    #endif
-                }
-#if os(macOS)
-                .help("Adjust the margin between the tile border and its modules.")
-#endif
+                tileSpacingControls
 
                 HStack {
                     formattingRowLabel("Module Layout")
@@ -3449,11 +3382,179 @@ extension DashboardTileEditView {
 // MARK: - Live Preview Helpers
 
 extension DashboardTileEditView {
+    /// How a module's height is set.
+    private enum ModuleHeightMode: String, CaseIterable, Identifiable {
+        case auto
+        case fixed
+
+        var id: String { rawValue }
+        var label: String { self == .auto ? "Auto" : "Fixed" }
+    }
+
+    /// The tile's layout as the inspector currently has it, for live readouts. Nil when
+    /// the owner didn't pass the tile's height.
+    private var inspectorLayoutPlan: DashboardModuleLayoutPlan? {
+        guard let tileHeightPoints, tileHeightPoints > 0 else { return nil }
+        let width = (initialTileSize ?? defaultTileSize).width
+        return DashboardModuleLayoutPlan(
+            modules: editableModules,
+            layout: moduleLayout,
+            tileSize: CGSize(width: width, height: tileHeightPoints),
+            contentPadding: CGFloat(tileContentPadding),
+            spacing: CGFloat(tileModuleSpacing)
+        )
+    }
+
+    private static func points(_ value: CGFloat) -> String {
+        "\(Int(value.rounded())) pt"
+    }
+
+    @ViewBuilder
+    private func inspectorCaption(_ text: String) -> some View {
+        Text(text)
+            .monospacedDigit()
+            #if os(iOS)
+            .font(secondaryLabelFont)
+            #else
+            .font(.caption2)
+            #endif
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func inspectorWarning(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            #if os(iOS)
+            .font(secondaryLabelFont)
+            #else
+            .font(.caption2)
+            #endif
+            .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A slider with a typed value in points. `range` bounds the slider; `fieldMaximum`
+    /// bounds what can be typed. Values are whole points.
+    @ViewBuilder
+    private func pointsSliderRow(
+        _ title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        fieldMaximum: Double,
+        fieldWidth: CGFloat = 44
+    ) -> some View {
+        let lower = range.lowerBound
+        let rounded = Binding<Double>(
+            get: { value.wrappedValue },
+            set: { value.wrappedValue = min(fieldMaximum, max(lower, $0.rounded())) }
+        )
+        HStack {
+            Text(title)
+            // No `step:` here: on macOS it draws a tick for every point. The binding rounds.
+            Slider(value: rounded, in: range, onEditingChanged: handleContinuousEditChanged)
+                .accessibilityLabel(title)
+            HStack(spacing: 2) {
+                DeferredNumberField(title, value: rounded, formatter: pointsFormatter(maximum: fieldMaximum))
+                    .frame(width: fieldWidth)
+                    .multilineTextAlignment(.trailing)
+                Text("pt")
+            }
+            #if os(iOS)
+            .font(tertiaryLabelFont)
+            #else
+            .font(.caption2)
+            #endif
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func pointsFormatter(maximum: Double) -> NumberFormatter {
+        let formatter = NumberFormatter()
+        formatter.minimum = 0
+        formatter.maximum = NSNumber(value: maximum)
+        formatter.maximumFractionDigits = 0
+        return formatter
+    }
+
+    // MARK: Tile spacing
+
+    private var tileSpacingPresetBinding: Binding<TileSpacingPreset> {
+        Binding(
+            get: {
+                isCustomSpacingSelected
+                    ? .custom
+                    : TileSpacingPreset.matching(edges: CGFloat(tileContentPadding), gap: CGFloat(tileModuleSpacing))
+            },
+            set: { preset in
+                guard let values = preset.values else {
+                    isCustomSpacingSelected = true
+                    return
+                }
+                isCustomSpacingSelected = false
+                // Both change in one update, so they're saved as one undo step.
+                tileContentPadding = Double(values.edges)
+                tileModuleSpacing = Double(values.gap)
+            }
+        )
+    }
+
+    /// Spacing presets for the tile, with edge and between-module values under Custom.
+    @ViewBuilder
+    var tileSpacingControls: some View {
+        HStack {
+            formattingRowLabel("Spacing")
+            Picker("Spacing", selection: tileSpacingPresetBinding) {
+                ForEach(TileSpacingPreset.allCases) { preset in
+                    Text(preset.label).tag(preset)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+#if os(macOS)
+        .help("Space between the tile's edge and its modules, and between modules.")
+#endif
+
+        if tileSpacingPresetBinding.wrappedValue == .custom {
+            pointsSliderRow(
+                "Edges",
+                value: $tileContentPadding,
+                range: 0...50,
+                fieldMaximum: Double(DashboardModuleSizing.edgePaddingRange.upperBound)
+            )
+#if os(macOS)
+            .help("Space between the tile's edge and its modules.")
+#endif
+            pointsSliderRow(
+                "Between",
+                value: $tileModuleSpacing,
+                range: 0...40,
+                fieldMaximum: Double(DashboardModuleSizing.moduleGapRange.upperBound)
+            )
+#if os(macOS)
+            .help("Space between one module and the next.")
+#endif
+        } else {
+            inspectorCaption(
+                "Edges \(Self.points(CGFloat(tileContentPadding))) · between modules \(Self.points(CGFloat(tileModuleSpacing)))"
+            )
+        }
+    }
+
+    // MARK: Module size
+
     @ViewBuilder
     private func modulePaddingSection(for module: DashboardModuleModel) -> some View {
+        let current = editableModules.first(where: { $0.id == module.id }) ?? module
+        let plan = inspectorLayoutPlan
+        let minimum = minimumHeightPoints(for: current)
+        let rendered = plan?.renderedHeight(for: current)
+        let mode: ModuleHeightMode = current.moduleHeightPoints == nil ? .auto : .fixed
+
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text("Module Spacing")
+                Text("Size")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -3464,7 +3565,7 @@ extension DashboardTileEditView {
                     .help(Self.moduleSpacingHelpText)
 #else
                 sectionHelpButton(
-                    title: "Module Spacing",
+                    title: "Size",
                     helpText: Self.moduleSpacingHelpText,
                     isShowingHelp: $showsModuleSpacingHelp
                 )
@@ -3478,167 +3579,64 @@ extension DashboardTileEditView {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Height")
-
-                    // Height is stored in points. Nil means "auto".
-                    let heightBinding = Binding<Double>(
-                        get: {
-                            Double(moduleHeightByID[module.id] ?? defaultModuleHeightDisplayPoints(for: module))
-                        },
-                        set: { newValue in
-                            let minH = Double(minimumHeightPoints(for: module))
-                            let clamped = max(minH, min(2000.0, newValue))
-
-                            // Update local cache immediately so the slider doesn't snap back.
-                            moduleHeightByID[module.id] = CGFloat(clamped)
-
-                            // Keep the local editable copy in sync for other UI.
-                            if let idx = editableModules.firstIndex(where: { $0.id == module.id }) {
-                                editableModules[idx].moduleHeightPoints = CGFloat(clamped)
-                            }
-
-                            updateModuleHeightPoints(moduleID: module.id, heightPoints: CGFloat(clamped))
+                    Picker("Height", selection: Binding<ModuleHeightMode>(
+                        get: { mode },
+                        set: { newMode in setHeightMode(newMode, for: current, plan: plan) }
+                    )) {
+                        ForEach(ModuleHeightMode.allCases) { option in
+                            Text(option.label).tag(option)
                         }
-                    )
-
-                    Slider(
-                        value: heightBinding,
-                        in: Double(minimumHeightPoints(for: module))...Double(max(moduleHeightSliderMaxPoints(for: module), minimumHeightPoints(for: module) + 40)),
-                        onEditingChanged: handleContinuousEditChanged
-                    )
-
-                    HStack(spacing: 2) {
-                        DeferredNumberField(
-                            value: heightBinding,
-                            formatter: moduleHeightNumberFormatter
-                        )
-                        .frame(width: 54)
-                        .multilineTextAlignment(.trailing)
-                        Text("pt")
                     }
-                    #if os(iOS)
-                    .font(tertiaryLabelFont)
-                    #else
-                    .font(.caption2)
-                    #endif
-                    .foregroundStyle(.secondary)
-
-                    Button {
-                        moduleHeightByID[module.id] = defaultModuleHeightDisplayPoints(for: module)
-                        if let idx = editableModules.firstIndex(where: { $0.id == module.id }) {
-                            editableModules[idx].moduleHeightPoints = nil
-                        }
-                        updateModuleHeightPoints(moduleID: module.id, heightPoints: nil)
-                    } label: {
-                        InspectorResetButtonLabel(font: .caption2)
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    Spacer(minLength: 8)
+                    if mode == .auto, let rendered {
+                        inspectorCaption("Fills \(Self.points(rendered))")
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Reset height to Auto")
+                }
+
+                if let fixed = current.moduleHeightPoints {
+                    let largest = plan?.largestFixedHeight(for: current) ?? max(minimum + 120, 320)
+                    let upper = max(minimum + 40, largest, fixed)
+                    pointsSliderRow(
+                        "Fixed height",
+                        value: Binding<Double>(
+                            get: { Double(editableModules.first(where: { $0.id == module.id })?.moduleHeightPoints ?? fixed) },
+                            set: { setFixedHeight(CGFloat($0), for: current) }
+                        ),
+                        range: Double(minimum)...Double(upper),
+                        fieldMaximum: Double(DashboardModuleSizing.maximumModuleHeight),
+                        fieldWidth: 54
+                    )
+                    if plan != nil, let rendered, abs(rendered - fixed) >= 1 {
+                        inspectorCaption("Shown at \(Self.points(rendered)) · \(Self.points(minimum)) minimum")
+                    } else if plan != nil {
+                        inspectorCaption("\(Self.points(minimum)) minimum · up to \(Self.points(largest)) fits")
+                    }
+                }
+
+                if let plan, plan.isOverflowing {
+                    inspectorWarning(
+                        "Fixed heights need \(Self.points(plan.requestedFixedHeight + plan.autoMinimumHeight)), "
+                        + "but the tile has room for \(Self.points(plan.availableHeight)). "
+                        + "Every module is drawn smaller."
+                    )
+                    let fitted = plan.fittedFixedHeights
+                    if !fitted.isEmpty {
+                        Button("Fit to Tile") { fitModuleHeights(fitted) }
+                            .controlSize(.small)
 #if os(macOS)
-                    .help("Reset height to Auto")
+                            .help("Set each Fixed height to what fits, keeping their proportions.")
 #endif
-                }
-
-                // Warnings related to fixed heights.
-                let requested = moduleHeightByID[module.id] ?? defaultModuleHeightDisplayPoints(for: module)
-
-                // Too tall for the tile.
-                if let tileH = tileHeightPoints, requested > tileH {
-                    Label(
-                        "Height exceeds tile height (\(Int(tileH))pt). Module will be clipped.",
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                    #if os(iOS)
-                    .font(secondaryLabelFont)
-                    #else
-                    .font(.caption2)
-                    #endif
-                    .foregroundStyle(.orange)
-                }
-
-                // At/near minimum height: likely clipping of content.
-                let minWarn = minimumHeightPoints(for: module)
-                if requested <= (minWarn + 0.5) {
-                    Label(
-                        "Height is at the minimum (\(Int(minWarn))pt). Content may be clipped.",
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                    #if os(iOS)
-                    .font(secondaryLabelFont)
-                    #else
-                    .font(.caption2)
-                    #endif
-                    .foregroundStyle(.orange)
-                }
-
-                HStack {
-                    Text("Top padding")
-
-                    let topBinding = Binding<Double>(
-                        get: {
-                            Double(editableModules.first(where: { $0.id == module.id })?.paddingTop ?? 0)
-                        },
-                        set: { newValue in
-                            updateModulePadding(moduleID: module.id, top: CGFloat(newValue), bottom: nil)
-                        }
-                    )
-
-                    Slider(
-                        value: topBinding,
-                        in: 0...200,
-                        onEditingChanged: handleContinuousEditChanged
-                    )
-
-                    HStack(spacing: 2) {
-                        DeferredNumberField(
-                            value: topBinding,
-                            formatter: paddingNumberFormatter
-                        )
-                        .frame(width: 40)
-                        .multilineTextAlignment(.trailing)
-                        Text("pt")
                     }
-                    #if os(iOS)
-                    .font(tertiaryLabelFont)
-                    #else
-                    .font(.caption2)
-                    #endif
-                    .foregroundStyle(.secondary)
+                } else if let rendered, rendered + 0.5 < minimum {
+                    inspectorWarning(
+                        "The tile is too short for this module (\(Self.points(minimum)) minimum). Content may be clipped."
+                    )
                 }
 
-                HStack {
-                    Text("Bottom padding")
-
-                    let bottomBinding = Binding<Double>(
-                        get: {
-                            Double(editableModules.first(where: { $0.id == module.id })?.paddingBottom ?? 0)
-                        },
-                        set: { newValue in
-                            updateModulePadding(moduleID: module.id, top: nil, bottom: CGFloat(newValue))
-                        }
-                    )
-
-                    Slider(
-                        value: bottomBinding,
-                        in: 0...200,
-                        onEditingChanged: handleContinuousEditChanged
-                    )
-
-                    HStack(spacing: 2) {
-                        DeferredNumberField(
-                            value: bottomBinding,
-                            formatter: paddingNumberFormatter
-                        )
-                        .frame(width: 40)
-                        .multilineTextAlignment(.trailing)
-                        Text("pt")
-                    }
-                    #if os(iOS)
-                    .font(tertiaryLabelFont)
-                    #else
-                    .font(.caption2)
-                    #endif
-                    .foregroundStyle(.secondary)
-                }
+                modulePaddingDisclosure(for: current)
             }
         }
         .padding(12)
@@ -3652,7 +3650,84 @@ extension DashboardTileEditView {
                 )
         )
     }
+
+    @ViewBuilder
+    private func modulePaddingDisclosure(for module: DashboardModuleModel) -> some View {
+        let hasPadding = module.paddingTop > 0 || module.paddingBottom > 0
+        DisclosureGroup(
+            isExpanded: Binding(
+                get: { modulePaddingDisclosure[module.id] ?? hasPadding },
+                set: { modulePaddingDisclosure[module.id] = $0 }
+            )
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                pointsSliderRow(
+                    "Above",
+                    value: Binding<Double>(
+                        get: { Double(editableModules.first(where: { $0.id == module.id })?.paddingTop ?? 0) },
+                        set: { updateModulePadding(moduleID: module.id, top: CGFloat($0), bottom: nil) }
+                    ),
+                    range: 0...80,
+                    fieldMaximum: Double(DashboardModuleSizing.modulePaddingRange.upperBound)
+                )
+                pointsSliderRow(
+                    "Below",
+                    value: Binding<Double>(
+                        get: { Double(editableModules.first(where: { $0.id == module.id })?.paddingBottom ?? 0) },
+                        set: { updateModulePadding(moduleID: module.id, top: nil, bottom: CGFloat($0)) }
+                    ),
+                    range: 0...80,
+                    fieldMaximum: Double(DashboardModuleSizing.modulePaddingRange.upperBound)
+                )
+                if hasPadding {
+                    Button("Reset to None") {
+                        updateModulePadding(moduleID: module.id, top: 0, bottom: 0)
+                    }
+                    .controlSize(.small)
+                }
+            }
+            .padding(.top, 4)
+        } label: {
+            HStack {
+                Text("Space above and below")
+                Spacer(minLength: 8)
+                if !(modulePaddingDisclosure[module.id] ?? hasPadding) {
+                    inspectorCaption("\(Int(module.paddingTop.rounded())) / \(Int(module.paddingBottom.rounded())) pt")
+                }
+            }
+        }
+    }
+
+    /// Auto clears the fixed height. Fixed starts at the height the module is drawn at now,
+    /// so switching doesn't move anything.
+    private func setHeightMode(_ mode: ModuleHeightMode, for module: DashboardModuleModel, plan: DashboardModuleLayoutPlan?) {
+        switch mode {
+        case .auto:
+            guard module.moduleHeightPoints != nil else { return }
+            updateModuleHeightPoints(moduleID: module.id, heightPoints: nil)
+        case .fixed:
+            guard module.moduleHeightPoints == nil else { return }
+            let minimum = minimumHeightPoints(for: module)
+            let start = plan.map { $0.renderedHeight(for: module).rounded() } ?? (minimum + 40)
+            updateModuleHeightPoints(moduleID: module.id, heightPoints: max(minimum, start))
+        }
+    }
+
+    private func setFixedHeight(_ value: CGFloat, for module: DashboardModuleModel) {
+        let minimum = minimumHeightPoints(for: module)
+        let clamped = min(DashboardModuleSizing.maximumModuleHeight, max(minimum, value.rounded()))
+        updateModuleHeightPoints(moduleID: module.id, heightPoints: clamped)
+    }
+
+    private func fitModuleHeights(_ heights: [UUID: CGFloat]) {
+        guard !heights.isEmpty else { return }
+        for (id, height) in heights {
+            applyLocalModuleHeight(moduleID: id, heightPoints: height)
+        }
+        onFitModuleHeights(heights)
+    }
 }
+
 extension DashboardTileEditView {
     // Each of these updates `editableModules` first, like the module settings, so the
     // inspector can tell its own edits apart from an undo/redo restore.
@@ -3684,13 +3759,6 @@ extension DashboardTileEditView {
         editableModules[idx].moduleScale = nil
     }
 
-    private func moduleHeightSliderMaxPoints(for module: DashboardModuleModel) -> CGFloat {
-        let minHeight = minimumHeightPoints(for: module)
-        let tileCap = tileHeightPoints.map { max($0, minHeight + 40) }
-        let preferred = max(minHeight + 120, 320)
-        return max(preferred, tileCap ?? 0)
-    }
-    
     private func sortServiceTimeLabelsChronologically(_ labels: [String]) -> [String] {
         guard !labels.isEmpty else { return labels }
 
@@ -3743,22 +3811,6 @@ extension DashboardTileEditView {
         )
     }
 
-    /// Simple formatter for padding values so we can edit them via text fields.
-    private var paddingNumberFormatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.minimum = 0
-        formatter.maximum = 200
-        formatter.maximumFractionDigits = 0
-        return formatter
-    }
-    /// Formatter for module height values in points (minimum...2000).
-    private var moduleHeightNumberFormatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.minimum = 0
-        formatter.maximum = 2000
-        formatter.maximumFractionDigits = 0
-        return formatter
-    }
     /// Formatter for percentage-like values (0–100 or -100–100).
     private var percentNumberFormatter: NumberFormatter {
         let formatter = NumberFormatter()
@@ -3870,12 +3922,11 @@ extension DashboardTileEditView {
         )
     }
 
-    func pushTileContentPaddingLive() {
+    func pushTileSpacingLive() {
         guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
-        hasEditedTileContentPadding = true
-        let padding = CGFloat(tileContentPadding)
+        hasEditedTileSpacing = true
         // See `pushTextFormattingLive`: save writes, so don't preview first.
-        onSaveTileContentPadding(padding)
+        onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing))
     }
 
     private func beginTileSizeEditIfNeeded() {

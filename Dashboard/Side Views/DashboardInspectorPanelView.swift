@@ -293,7 +293,7 @@ struct DashboardInspectorPanelView: View {
 
             onUpdateModulePadding: { moduleID, top, bottom in
                 guard tileBinding.wrappedValue.modules?.contains(where: { $0.id == moduleID }) == true else { return }
-                commitTileEdit("Edit Module Padding", toSelection: false) { tile in
+                commitTileEdit("Edit Space Above and Below", toSelection: false) { tile in
                     guard let idx = tile.modules?.firstIndex(where: { $0.id == moduleID }) else { return }
                     if let top = top { tile.modules?[idx].paddingTop = top }
                     if let bottom = bottom { tile.modules?[idx].paddingBottom = bottom }
@@ -302,7 +302,7 @@ struct DashboardInspectorPanelView: View {
 
             onUpdateModuleScale: { moduleID, scale in
                 guard tileBinding.wrappedValue.modules?.contains(where: { $0.id == moduleID }) == true else { return }
-                commitTileEdit("Edit Module Scale", toSelection: false) { tile in
+                commitTileEdit("Edit Module Height", toSelection: false) { tile in
                     guard let mIdx = tile.modules?.firstIndex(where: { $0.id == moduleID }) else { return }
                     // Height is in points; nil means Auto.
                     tile.modules?[mIdx].moduleHeightPoints = scale
@@ -375,7 +375,8 @@ struct DashboardInspectorPanelView: View {
                 }
             },
 
-            initialTileContentPadding: tileValue.contentPadding ?? 0,
+            initialTileContentPadding: tileValue.resolvedContentPadding,
+            initialTileModuleSpacing: tileValue.resolvedModuleSpacing,
 
             onPreviewTileContentPadding: { padding in
                 if isMultiTileEdit {
@@ -392,9 +393,24 @@ struct DashboardInspectorPanelView: View {
                 }
             },
 
-            onSaveTileContentPadding: { padding in
-                commitTileEdit("Edit Tile Padding", toSelection: isMultiTileEdit) { tile in
-                    tile.contentPadding = padding
+            onSaveTileSpacing: { edges, gap in
+                commitTileEdit("Edit Tile Spacing", toSelection: isMultiTileEdit) { tile in
+                    tile.contentPadding = edges
+                    tile.moduleSpacing = gap
+                }
+            },
+
+            onFitModuleHeights: { heights in
+                guard !heights.isEmpty else { return }
+                commitTileEdit("Fit Modules to Tile", toSelection: false) { tile in
+                    guard var modules = tile.modules else { return }
+                    for idx in modules.indices {
+                        if let height = heights[modules[idx].id] {
+                            modules[idx].moduleHeightPoints = height
+                            modules[idx].moduleScale = nil
+                        }
+                    }
+                    tile.modules = modules
                 }
             },
 

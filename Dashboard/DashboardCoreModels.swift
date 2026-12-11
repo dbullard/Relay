@@ -2157,10 +2157,10 @@ struct DashboardModuleModel: Identifiable, Codable, Equatable {
         self.timecodeConfig = timecodeConfig
         self.dawTransportConfig = dawTransportConfig
         self.rosterTeamAssignmentsConfig = rosterTeamAssignmentsConfig
-        self.paddingTop = paddingTop
-        self.paddingBottom = paddingBottom
+        self.paddingTop = DashboardModuleSizing.clamp(paddingTop, to: DashboardModuleSizing.modulePaddingRange)
+        self.paddingBottom = DashboardModuleSizing.clamp(paddingBottom, to: DashboardModuleSizing.modulePaddingRange)
         self.moduleScale = moduleScale
-        self.moduleHeightPoints = moduleHeightPoints
+        self.moduleHeightPoints = DashboardModuleSizing.sanitizedHeight(moduleHeightPoints)
     }
 
     /// A module that won't decode (an unknown kind, or settings that no longer match) is kept
@@ -2222,10 +2222,15 @@ struct DashboardModuleModel: Identifiable, Codable, Equatable {
             ?? container.decodeIfPresent(DAWTransportModuleConfiguration.self, forKey: .legacyProToolsTransportConfig)
         self.rosterTeamAssignmentsConfig = try container.decodeIfPresent(RosterTeamAssignmentsConfig.self, forKey: .rosterTeamAssignmentsConfig)
 
-        self.paddingTop = try container.decodeIfPresent(CGFloat.self, forKey: .paddingTop) ?? 0
-        self.paddingBottom = try container.decodeIfPresent(CGFloat.self, forKey: .paddingBottom) ?? 0
+        // Negative, huge or non-numeric spacing from an old file or another computer is
+        // pulled into range; a height that isn't positive means Auto.
+        let range = DashboardModuleSizing.modulePaddingRange
+        self.paddingTop = DashboardModuleSizing.clamp(try container.decodeIfPresent(CGFloat.self, forKey: .paddingTop) ?? 0, to: range)
+        self.paddingBottom = DashboardModuleSizing.clamp(try container.decodeIfPresent(CGFloat.self, forKey: .paddingBottom) ?? 0, to: range)
         self.moduleScale = try container.decodeIfPresent(CGFloat.self, forKey: .moduleScale)
-        self.moduleHeightPoints = try container.decodeIfPresent(CGFloat.self, forKey: .moduleHeightPoints)
+        self.moduleHeightPoints = DashboardModuleSizing.sanitizedHeight(
+            try container.decodeIfPresent(CGFloat.self, forKey: .moduleHeightPoints)
+        )
 
         if case .time = self.kind,
            let timeConfig = self.timeConfig,
@@ -2426,7 +2431,11 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
 
     var showsTitle: Bool = false
     var isHidden: Bool
+    /// Space between the tile's edge and its modules. Nil on tiles saved before it was
+    /// stored: see `resolvedContentPadding`.
     var contentPadding: CGFloat?
+    /// Space between modules. Nil means the default 8 pt: see `resolvedModuleSpacing`.
+    var moduleSpacing: CGFloat? = nil
 
     init(
         id: UUID = UUID(),
@@ -2456,6 +2465,7 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         textVerticalAlignment: TextVerticalAlignmentStyle? = nil,
         showsTitle: Bool = false,
         contentPadding: CGFloat? = 0,
+        moduleSpacing: CGFloat? = nil,
         isHidden: Bool = false
     ) {
         self.id = id
@@ -2484,7 +2494,12 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         self.textJustification = textJustification
         self.textVerticalAlignment = textVerticalAlignment
         self.showsTitle = showsTitle
-        self.contentPadding = contentPadding
+        self.contentPadding = contentPadding.map {
+            DashboardModuleSizing.clamp($0, to: DashboardModuleSizing.edgePaddingRange)
+        }
+        self.moduleSpacing = moduleSpacing.map {
+            DashboardModuleSizing.clamp($0, to: DashboardModuleSizing.moduleGapRange)
+        }
         self.isHidden = isHidden
     }
 
@@ -2510,6 +2525,7 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         case textVerticalAlignment
         case showsTitle
         case contentPadding
+        case moduleSpacing
         case isHidden
     }
 
@@ -2579,7 +2595,13 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         self.textVerticalAlignment = try container.decodeIfPresent(TextVerticalAlignmentStyle.self, forKey: .textVerticalAlignment)
 
         self.showsTitle = try container.decodeIfPresent(Bool.self, forKey: .showsTitle) ?? false
-        self.contentPadding = try container.decodeIfPresent(CGFloat.self, forKey: .contentPadding)
+        // Out-of-range values from an old file or another computer are pulled into range.
+        self.contentPadding = try container.decodeIfPresent(CGFloat.self, forKey: .contentPadding).map {
+            DashboardModuleSizing.clamp($0, to: DashboardModuleSizing.edgePaddingRange)
+        }
+        self.moduleSpacing = try container.decodeIfPresent(CGFloat.self, forKey: .moduleSpacing).map {
+            DashboardModuleSizing.clamp($0, to: DashboardModuleSizing.moduleGapRange)
+        }
         self.isHidden = try container.decodeIfPresent(Bool.self, forKey: .isHidden) ?? false
     }
 
@@ -2617,6 +2639,7 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
 
         try container.encode(showsTitle, forKey: .showsTitle)
         try container.encodeIfPresent(contentPadding, forKey: .contentPadding)
+        try container.encodeIfPresent(moduleSpacing, forKey: .moduleSpacing)
         try container.encode(isHidden, forKey: .isHidden)
     }
 }
