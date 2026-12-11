@@ -249,7 +249,6 @@ struct DocumentModuleSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .toggleStyle(.switch)
         .onChange(of: model.cachedFilePath, initial: false) { _, _ in
             regenerateSnapshotIfNeeded()
         }

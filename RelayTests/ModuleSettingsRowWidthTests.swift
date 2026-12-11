@@ -41,6 +41,22 @@ final class ModuleSettingsRowWidthTests: XCTestCase {
         XCTAssertLessThanOrEqual(width(row), rowRoom, "row is \(width(row)) pt wide")
     }
 
+    /// DAW settings have the longest pop-up labels ("DAW Main Counter + MTC") of the modules that
+    /// can't be opened safely in a live check, so they are measured here for every DAW type.
+    func testTheDAWSettingsFitTheInspector() {
+        for dawType in DAWTransportType.selectableCases {
+            var config = DAWTransportModuleConfiguration()
+            config.dawType = dawType
+            let view = DAWTransportModuleSettingsHost(config: .constant(config), onPersist: {})
+            // Offer the inspector's width, as the panel does, so footnotes wrap; anything that
+            // can't shrink to fit (a long pop-up, a fixed-size row) still pushes past it.
+            let panelWidth: CGFloat = 380 - 2 * 24
+            let size = NSHostingController(rootView: view)
+                .sizeThatFits(in: CGSize(width: panelWidth, height: .greatestFiniteMagnitude))
+            XCTAssertLessThanOrEqual(size.width, panelWidth, "\(dawType.title) settings are \(size.width) pt wide")
+        }
+    }
+
     func testASwitchRowFits() {
         let row = Toggle("Link to RTA in this tab", isOn: .constant(true))
             .toggleStyle(ModuleSettingsSwitchStyle())

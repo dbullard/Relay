@@ -507,81 +507,64 @@ struct NDIModuleSettingsView: View {
     @State private var showManualSourceInfo: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-
-            // MARK: Source
-            settingsSectionHeader("NDI® Source")
-
-            Group {
-                Picker("NDI® Source", selection: sourceSelectionBinding) {
-                    Text("Unassigned").tag("")
-                    ForEach(discoveryService.sources) { source in
-                        Text(source.name).tag(source.id)
+        VStack(alignment: .leading, spacing: 12) {
+            ModuleSettingsSection("Source") {
+                ModuleSettingsRow("Source") {
+                    Picker("NDI® source", selection: sourceSelectionBinding) {
+                        Text("Unassigned").tag("")
+                        ForEach(discoveryService.sources) { source in
+                            Text(source.name).tag(source.id)
+                        }
                     }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
                 }
-                .pickerStyle(.menu)
 
                 Button {
                     discoveryService.requestSourceRefresh(preferredInterfaceID: preferredInterfaceIDForDiscovery)
                 } label: {
-                    Label("Refresh Sources", systemImage: "arrow.clockwise")
+                    Label("Refresh sources", systemImage: "arrow.clockwise")
                 }
-                .buttonStyle(.plain)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .dashboardLinkButtonStyle()
 
                 DisclosureGroup("Can't find your source?", isExpanded: $showManualSourceInfo) {
-                    Text("NDI discovery requires the source to be on the same network segment. Check that the sending device is on the same subnet as this Mac.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    ModuleSettingsFootnote("NDI discovery requires the source to be on the same network segment. Check that the sending device is on the same subnet as this Mac.")
                         .padding(.top, 4)
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
-            .padding(.bottom, 16)
 
-            // MARK: Video
-            settingsSectionHeader("Video")
-
-            Group {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Quality")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            ModuleSettingsSection("Video", footnote: qualityDescription) {
+                ModuleSettingsRow("Quality") {
                     Picker("Quality", selection: qualityBinding) {
                         ForEach(NDIModuleModel.QualityTier.allCases) { tier in
                             Text(tier.title).tag(tier)
                         }
                     }
                     .pickerStyle(.segmented)
-                    Text(qualityDescription)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .labelsHidden()
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Scale")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                ModuleSettingsRow("Scale") {
                     Picker("Scale", selection: displayModeBinding) {
                         ForEach(NDIModuleModel.DisplayMode.allCases) { mode in
                             Text(mode.rawValue.capitalized).tag(mode)
                         }
                     }
                     .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
 
                 Toggle("Show overlay", isOn: showOverlayBinding)
             }
-            .padding(.bottom, 16)
 
-            // MARK: Network
-            settingsSectionHeader("Network")
-
-            Group {
-                #if os(macOS)
-                VStack(alignment: .leading, spacing: 4) {
+            #if os(macOS)
+            ModuleSettingsSection(
+                "Network",
+                footnote: "Inherits the interface set in NDI global settings unless overridden here."
+            ) {
+                ModuleSettingsRow("Interface") {
                     Picker("Network interface", selection: interfaceSelectionTokenBinding) {
                         Text("Auto").tag("auto")
                         Text("Use global preferred").tag("global")
@@ -590,36 +573,29 @@ struct NDIModuleSettingsView: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    Text("Inherits the interface set in NDI global settings unless overridden here.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .labelsHidden()
                 }
                 Toggle("Allow NIC fallback", isOn: allowAutoFallbackBinding)
-                #else
-                Text("Network interface selection is managed automatically on iPad.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                #endif
-
                 Toggle("Prefer low latency", isOn: preferLowLatencyBinding)
             }
-            .padding(.bottom, 16)
+            #else
+            ModuleSettingsSection(
+                "Network",
+                footnote: "Network interface selection is managed automatically on iPad."
+            ) {
+                Toggle("Prefer low latency", isOn: preferLowLatencyBinding)
+            }
+            #endif
 
-            // MARK: Audio
-            settingsSectionHeader("Audio")
-
-            Group {
+            ModuleSettingsSection("Audio") {
                 Toggle("Enable audio", isOn: audioEnabledBinding)
                 if model.audioEnabled {
                     Toggle("Mute in tile", isOn: mutedBinding)
                 }
             }
-            .padding(.bottom, 24)
 
-            // MARK: NDI® Attribution
-            Divider()
             ndiAttributionFooter
-                .padding(.top, 12)
+                .padding(.top, 4)
         }
         .onAppear {
             discoveryService.refreshInterfaces()
@@ -635,13 +611,6 @@ struct NDIModuleSettingsView: View {
         .onChange(of: discoveryService.sources, initial: false) { _, _ in
             reconcileSourceSelection()
         }
-    }
-
-    private func settingsSectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.bottom, 8)
     }
 
     private var qualityDescription: String {

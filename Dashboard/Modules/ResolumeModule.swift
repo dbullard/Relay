@@ -570,25 +570,33 @@ public struct ResolumeModuleSettingsView: View {
     }
 
     public var body: some View {
-        GroupBox("Resolume") {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            ModuleSettingsSection("Source") {
                 profileRow
                 layerRow
+            }
+
+            ModuleSettingsSection("Display") {
                 Toggle("Show title", isOn: $config.showTitle)
                 Toggle("Show thumbnails", isOn: $config.showThumbnails)
                 if config.showThumbnails {
-                    HStack {
+                    HStack(spacing: 12) {
                         Text("Thumbnail size")
                         Slider(value: $config.thumbnailSize, in: 24...96, step: 2)
-                        Text(String(format: "%.0f", config.thumbnailSize))
-                            .font(.caption)
+                        Text(String(format: "%.0f pt", config.thumbnailSize))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
-                            .frame(width: 32, alignment: .trailing)
+                            .frame(minWidth: 40, alignment: .trailing)
                     }
                 }
-                HStack {
-                    Text("Refresh")
+            }
+
+            ModuleSettingsSection(
+                "Refresh",
+                footnote: "How often clip names and lengths are re-read. Time counters update live in between."
+            ) {
+                HStack(spacing: 12) {
+                    Text("Every")
                     Slider(
                         value: Binding(
                             get: { config.clampedPollIntervalSeconds },
@@ -598,17 +606,12 @@ public struct ResolumeModuleSettingsView: View {
                         step: 0.5
                     )
                     Text(String(format: "%.1f s", config.clampedPollIntervalSeconds))
-                        .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .frame(width: 44, alignment: .trailing)
+                        .frame(minWidth: 40, alignment: .trailing)
                 }
-                Text("How often clip names and lengths are re-read. Time counters update live in between.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
         }
-        .toggleStyle(.switch)
         .task(id: endpoint) { await loadLayers() }
     }
 
@@ -617,24 +620,27 @@ public struct ResolumeModuleSettingsView: View {
     @ViewBuilder
     private var profileRow: some View {
         if profilesStore.profiles.isEmpty {
-            Text("Add a Resolume profile in Settings › Resolume.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            ModuleSettingsFootnote("Add a Resolume profile in Settings › Resolume.")
         } else {
-            HStack {
-                Picker("Profile", selection: Binding<UUID?>(
-                    get: { config.profileID ?? ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id },
-                    set: { config.profileID = $0 }
-                )) {
-                    ForEach(profilesStore.profiles) { profile in
-                        Text(profile.name.isEmpty ? profile.displayHostPort : profile.name).tag(Optional(profile.id))
+            VStack(alignment: .leading, spacing: 4) {
+                ModuleSettingsRow("Profile") {
+                    Picker("Profile", selection: Binding<UUID?>(
+                        get: { config.profileID ?? ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id },
+                        set: { config.profileID = $0 }
+                    )) {
+                        ForEach(profilesStore.profiles) { profile in
+                            Text(profile.name.isEmpty ? profile.displayHostPort : profile.name).tag(Optional(profile.id))
+                        }
                     }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.menu)
                 Text(endpoint.display)
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .onAppear {
                 if config.profileID == nil {
@@ -667,7 +673,7 @@ public struct ResolumeModuleSettingsView: View {
 
     private var layerRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            ModuleSettingsRow("Layer") {
                 Picker("Layer", selection: Binding<ResolumeLayerSelection>(
                     get: { pickerSelection },
                     set: { config.layerSelection = $0 }
@@ -682,6 +688,8 @@ public struct ResolumeModuleSettingsView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
                 Button {
                     Task { await loadLayers() }
                 } label: {
@@ -693,9 +701,7 @@ public struct ResolumeModuleSettingsView: View {
                 .accessibilityLabel("Reload layers")
             }
             if let layerLoadError {
-                Text(layerLoadError)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                ModuleSettingsFootnote(layerLoadError)
             }
         }
     }

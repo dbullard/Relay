@@ -62,8 +62,11 @@ struct ModuleSettingsRow<Control: View>: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            // The label keeps its natural width first; a control that can shrink (a segmented
+            // picker, a pop-up) gives way before the label wraps a letter per line.
             Text(title)
                 .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             Spacer(minLength: 0)
             control
         }

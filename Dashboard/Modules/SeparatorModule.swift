@@ -251,11 +251,7 @@ struct SeparatorModuleSettingsView: View {
                         model = draft
                         onPersist()
                     }
-#if os(macOS)
                     .dashboardLinkButtonStyle()
-#else
-                    .buttonStyle(.borderless)
-#endif
                 }
 
                 ColorPicker(
