@@ -44,6 +44,24 @@ enum TileTitleHeader {
         let y = tapY - tileTopY
         return y >= 0 && y < headerHeight
     }
+
+    /// Where the name sits in its row. The header and the in-place editor share it, so
+    /// the text stays put when a double-click turns the name into a field.
+    static func frameAlignment(for alignment: TextJustificationStyle) -> Alignment {
+        switch alignment {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
+
+    static func textAlignment(for alignment: TextJustificationStyle) -> TextAlignment {
+        switch alignment {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
+        }
+    }
 }
 
 /// The tile's name as a row across the top of the tile. The modules sit below it, so it
@@ -56,21 +74,8 @@ struct DashboardTileTitleHeader: View {
 
     private var horizontalInset: CGFloat { max(10, contentPadding) }
 
-    private var frameAlignment: Alignment {
-        switch style.alignment {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
-
-    private var textAlignment: TextAlignment {
-        switch style.alignment {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
+    private var frameAlignment: Alignment { TileTitleHeader.frameAlignment(for: style.alignment) }
+    private var textAlignment: TextAlignment { TileTitleHeader.textAlignment(for: style.alignment) }
 
     var body: some View {
         let label = Text(text)

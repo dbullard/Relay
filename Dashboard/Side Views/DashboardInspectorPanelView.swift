@@ -149,9 +149,11 @@ struct DashboardInspectorPanelView: View {
             ),
             tileRawName: tileValue.name,
             onRenameTile: { tileID, name in
-                guard tabs.indices.contains(selectedTabIndex) else { return }
-                let tabID = tabs[selectedTabIndex].id
-                guard let renamed = DashboardTabIdentityMutation.renamedTile(tileID, tabID: tabID, to: name, in: tabs) else { return }
+                // The tile's own tab, not the selected one: switching tabs commits the
+                // typed name after the other tab is already selected.
+                let selectedTabID = tabs.indices.contains(selectedTabIndex) ? tabs[selectedTabIndex].id : nil
+                guard let tabID = DashboardTabIdentityMutation.tabID(containingTile: tileID, preferring: selectedTabID, in: tabs),
+                      let renamed = DashboardTabIdentityMutation.renamedTile(tileID, tabID: tabID, to: name, in: tabs) else { return }
                 pushUndoSnapshot("Rename Tile")
                 DashboardTabIdentityMutation.replaceTile(renamed, tabID: tabID, tileID: tileID, in: &tabs)
                 markUnsavedAndScheduleSave()

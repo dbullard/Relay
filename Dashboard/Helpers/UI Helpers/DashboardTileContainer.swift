@@ -1319,9 +1319,10 @@ struct DashboardTileContainer: View {
             .textFieldStyle(.plain)
             .font(.system(size: style.fontSize, weight: style.fontWeight.swiftUIFontWeight))
             .foregroundStyle(style.color.swiftUIColor)
+            .multilineTextAlignment(TileTitleHeader.textAlignment(for: style.alignment))
             .lineLimit(1)
             .padding(.horizontal, max(10, tile.resolvedContentPadding))
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: TileTitleHeader.frameAlignment(for: style.alignment))
             .frame(height: style.headerHeight)
             .background(style.style == .bar ? style.barColor.swiftUIColor : Color.black.opacity(0.6))
             .clipShape(UnevenRoundedRectangle(
@@ -1340,6 +1341,9 @@ struct DashboardTileContainer: View {
             // Deferred: asked for in onAppear itself, before the field is in the window,
             // macOS drops the request and the keys stay with whatever had focus.
             .onAppear { DispatchQueue.main.async { isTitleFieldFocused = true } }
+            // Live Mode (or anything else) taking the field away keeps the typed name,
+            // as clicking away does; otherwise the rename stayed pending until edit mode.
+            .onDisappear { finishTitleRename(commit: true) }
             .accessibilityLabel("Tile name")
     }
 

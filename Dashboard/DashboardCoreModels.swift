@@ -2954,6 +2954,20 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
     }
 }
 
+// MARK: - Blank dashboard
+
+/// A dashboard with nothing worth keeping: never saved, one tab, only empty tiles and no
+/// automation. Closing or quitting it doesn't ask to save. Automation nodes count as
+/// work, or a dashboard built only in the Automation view closed without asking.
+enum DashboardBlankDocument {
+    static func isBlank(hasAssociatedFile: Bool, tabs: [DashboardTab], universalGraph: DashboardGraph?) -> Bool {
+        guard !hasAssociatedFile, tabs.count == 1, let tab = tabs.first else { return false }
+        let tilesAreEmpty = tab.tiles.allSatisfy { $0.kind == .empty && ($0.modules?.isEmpty ?? true) }
+        let hasAutomation = (universalGraph?.hasAutomationContent ?? false) || (tab.graph?.hasAutomationContent ?? false)
+        return tilesAreEmpty && !hasAutomation
+    }
+}
+
 // MARK: - Button Trigger Auto-Mirroring
 
 extension DashboardGraph {
