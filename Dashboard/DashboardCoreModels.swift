@@ -1496,17 +1496,104 @@ enum TileBackgroundStyle: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-/// Per-tile vertical (top → bottom) gradient background. When set on a tile,
-/// it replaces the flat background color in the renderer.
+/// Per-tile gradient background, from `startColor` to `endColor` along `direction`. When
+/// set on a tile, it replaces the flat background color in the renderer.
 struct TileGradientBackground: Codable, Equatable, Hashable {
     var startColor: CodableColor
     var endColor: CodableColor
+    /// Older dashboards have no direction: their gradients run top to bottom.
+    var direction: TileGradientDirection = .down
+
+    init(startColor: CodableColor, endColor: CodableColor, direction: TileGradientDirection = .down) {
+        self.startColor = startColor
+        self.endColor = endColor
+        self.direction = direction
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case startColor, endColor, direction
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        startColor = try container.decode(CodableColor.self, forKey: .startColor)
+        endColor = try container.decode(CodableColor.self, forKey: .endColor)
+        // Missing, or one a newer app added: top to bottom.
+        direction = (try? container.decodeIfPresent(TileGradientDirection.self, forKey: .direction)) ?? .down
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(startColor, forKey: .startColor)
+        try container.encode(endColor, forKey: .endColor)
+        // Top to bottom writes nothing, so those tiles save exactly as before.
+        if direction != .down {
+            try container.encode(direction, forKey: .direction)
+        }
+    }
 
     /// Default matches the dark blue → black look used by the NDI module.
     static let defaultGradient = TileGradientBackground(
         startColor: CodableColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0),
         endColor: CodableColor(red: 0.0, green: 0.0, blue: 1.0, alpha: 0.28)
     )
+}
+
+/// Which way a tile's gradient runs, from its start color to its end color. Running it the
+/// other way is the same as swapping the colors, which the inspector does with one button.
+enum TileGradientDirection: String, CaseIterable, Identifiable, Codable {
+    case down
+    case right
+    case downRight
+    case downLeft
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .down: return "Top to bottom"
+        case .right: return "Left to right"
+        case .downRight: return "Top left to bottom right"
+        case .downLeft: return "Top right to bottom left"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .down: return "arrow.down"
+        case .right: return "arrow.right"
+        case .downRight: return "arrow.down.right"
+        case .downLeft: return "arrow.down.left"
+        }
+    }
+
+    var startPoint: UnitPoint {
+        switch self {
+        case .down: return .top
+        case .right: return .leading
+        case .downRight: return .topLeading
+        case .downLeft: return .topTrailing
+        }
+    }
+
+    var endPoint: UnitPoint {
+        switch self {
+        case .down: return .bottom
+        case .right: return .trailing
+        case .downRight: return .bottomTrailing
+        case .downLeft: return .bottomLeading
+        }
+    }
+
+    /// Where the start and end colors sit, for the inspector's color rows.
+    var startEndNames: (start: String, end: String) {
+        switch self {
+        case .down: return ("Top", "Bottom")
+        case .right: return ("Left", "Right")
+        case .downRight: return ("Top Left", "Bottom Right")
+        case .downLeft: return ("Top Right", "Bottom Left")
+        }
+    }
 }
 
 enum TileModuleLayout: String, CaseIterable, Identifiable, Codable {

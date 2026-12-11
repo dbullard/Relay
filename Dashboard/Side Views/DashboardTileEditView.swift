@@ -180,6 +180,7 @@ struct DashboardTileEditView: View {
     @State private var useGradientBackground: Bool = false
     @State private var gradientStartColor: Color = .black
     @State private var gradientEndColor: Color = Color.blue.opacity(0.28)
+    @State private var gradientDirection: TileGradientDirection = .down
     /// Padding between the tile edges and its internal modules.
     @State private var tileContentPadding: Double = 0
     /// Gap between modules inside the tile.
@@ -512,6 +513,7 @@ struct DashboardTileEditView: View {
         _useGradientBackground = State(initialValue: initialBackgroundGradient != nil)
         _gradientStartColor = State(initialValue: seedGradient.startColor.swiftUIColor)
         _gradientEndColor = State(initialValue: seedGradient.endColor.swiftUIColor)
+        _gradientDirection = State(initialValue: seedGradient.direction)
         _tileContentPadding = State(initialValue: Double(initialTileContentPaddingValue))
         _tileModuleSpacing = State(initialValue: Double(initialTileModuleSpacing))
         _isCustomSpacingSelected = State(initialValue: TileSpacingPreset.matching(
@@ -1197,12 +1199,6 @@ extension DashboardTileEditView {
         // Tile appearance persistence.
         if hasEditedTileAppearance {
             let resolvedColor = CodableColor(backgroundColor)
-            let resolvedGradient = useGradientBackground
-                ? TileGradientBackground(
-                    startColor: CodableColor(gradientStartColor),
-                    endColor: CodableColor(gradientEndColor)
-                )
-                : nil
             onSaveTileAppearance(initialBackgroundStyle, backgroundOpacity, CGFloat(cornerRadius), resolvedColor, resolvedGradient, [])
         }
     }
@@ -1273,6 +1269,7 @@ extension DashboardTileEditView {
         useGradientBackground = initialBackgroundGradient != nil
         gradientStartColor = seedGradient.startColor.swiftUIColor
         gradientEndColor = seedGradient.endColor.swiftUIColor
+        gradientDirection = seedGradient.direction
         tileContentPadding = Double(initialTileContentPaddingValue)
         tileModuleSpacing = Double(initialTileModuleSpacingValue)
         isCustomSpacingSelected = TileSpacingPreset.matching(
@@ -2911,26 +2908,56 @@ extension DashboardTileEditView {
                     mixedNote(\DashboardTileModel.backgroundGradient)
                 }
 #if os(macOS)
-                    .help("Replace the flat background with a top-to-bottom gradient.")
+                    .help("Replace the flat background with a gradient.")
 #endif
 
                 if useGradientBackground {
                     HStack {
-                        formattingRowLabel("Gradient Top")
-                        ColorPicker("Gradient top color", selection: $gradientStartColor, supportsOpacity: true)
+                        formattingRowLabel("Direction")
+                        Picker("Gradient direction", selection: $gradientDirection) {
+                            ForEach(TileGradientDirection.allCases) { direction in
+                                Image(systemName: direction.systemImage)
+                                    .accessibilityLabel(direction.label)
+                                    .tag(direction)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+#if os(macOS)
+                        .help("Which way the gradient runs.")
+#endif
+
+                        Button {
+                            swap(&gradientStartColor, &gradientEndColor)
+                        } label: {
+                            Image(systemName: "arrow.left.arrow.right")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Swap gradient colors")
+#if os(macOS)
+                        .help("Swap the two colors, to run the gradient the other way.")
+#endif
+                    }
+
+                    // Named for where each color sits in the chosen direction.
+                    let ends = gradientDirection.startEndNames
+                    HStack {
+                        formattingRowLabel("Gradient \(ends.start)")
+                        ColorPicker("Gradient \(ends.start.lowercased()) color", selection: $gradientStartColor, supportsOpacity: true)
                             .labelsHidden()
                     }
 #if os(macOS)
-                    .help("Color used at the top of the tile.")
+                    .help("Color used at the \(ends.start.lowercased()) of the tile.")
 #endif
 
                     HStack {
-                        formattingRowLabel("Gradient Bottom")
-                        ColorPicker("Gradient bottom color", selection: $gradientEndColor, supportsOpacity: true)
+                        formattingRowLabel("Gradient \(ends.end)")
+                        ColorPicker("Gradient \(ends.end.lowercased()) color", selection: $gradientEndColor, supportsOpacity: true)
                             .labelsHidden()
                     }
 #if os(macOS)
-                    .help("Color used at the bottom of the tile.")
+                    .help("Color used at the \(ends.end.lowercased()) of the tile.")
 #endif
                 }
 
@@ -3068,6 +3095,12 @@ extension DashboardTileEditView {
             pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
         }
         .onChange(of: gradientEndColor, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            guard useGradientBackground else { return }
+            hasEditedTileAppearance = true
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
+        }
+        .onChange(of: gradientDirection, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             guard useGradientBackground else { return }
             hasEditedTileAppearance = true
@@ -4169,16 +4202,20 @@ extension DashboardTileEditView {
         )
     }
 
+    /// The gradient the controls show, or nil with Gradient off.
+    private var resolvedGradient: TileGradientBackground? {
+        guard useGradientBackground else { return nil }
+        return TileGradientBackground(
+            startColor: CodableColor(gradientStartColor),
+            endColor: CodableColor(gradientEndColor),
+            direction: gradientDirection
+        )
+    }
+
     func pushTileAppearanceLive(changed: TileFieldSet = []) {
         guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
         hasEditedTileAppearance = true
         let codableColor = CodableColor(backgroundColor)
-        let resolvedGradient = useGradientBackground
-            ? TileGradientBackground(
-                startColor: CodableColor(gradientStartColor),
-                endColor: CodableColor(gradientEndColor)
-            )
-            : nil
         // See `pushTextFormattingLive`: save writes, so don't preview first.
         onSaveTileAppearance(
             initialBackgroundStyle,
