@@ -185,26 +185,7 @@ struct DashboardInspectorPanelView: View {
                     return
                 }
 
-                let source = modules[sourceIndex]
-                let copy = DashboardModuleModel(
-                    kind: source.kind.duplicatedForCanvasCopy(),
-                    order: source.order,
-                    id: UUID(),
-                    pcoConfig: source.pcoConfig,
-                    shureConfig: source.shureConfig,
-                    shureOverviewConfig: source.shureOverviewConfig,
-                    sennheiserConfig: source.sennheiserConfig,
-                    proPresenterConfig: source.proPresenterConfig,
-                    resolumeConfig: source.resolumeConfig,
-                    timeConfig: source.timeConfig,
-                    timecodeConfig: source.timecodeConfig,
-                    dawTransportConfig: source.dawTransportConfig,
-                    rosterTeamAssignmentsConfig: source.rosterTeamAssignmentsConfig,
-                    paddingTop: source.paddingTop,
-                    paddingBottom: source.paddingBottom,
-                    moduleScale: source.moduleScale,
-                    moduleHeightPoints: source.moduleHeightPoints
-                )
+                let copy = modules[sourceIndex].duplicated()
 
                 let insertIndex = min(sourceIndex + 1, modules.count)
                 modules.insert(copy, at: insertIndex)

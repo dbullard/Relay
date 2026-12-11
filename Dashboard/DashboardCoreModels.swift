@@ -2163,6 +2163,30 @@ struct DashboardModuleModel: Identifiable, Codable, Equatable {
         self.moduleHeightPoints = DashboardModuleSizing.sanitizedHeight(moduleHeightPoints)
     }
 
+    /// A copy with a new id and every setting carried over, for Duplicate Module and for
+    /// duplicating a tile or tab. When a module gets a new stored setting, copy it here.
+    func duplicated(id: UUID = UUID()) -> DashboardModuleModel {
+        DashboardModuleModel(
+            kind: kind.duplicatedForCanvasCopy(),
+            order: order,
+            id: id,
+            pcoConfig: pcoConfig,
+            shureConfig: shureConfig,
+            shureOverviewConfig: shureOverviewConfig,
+            sennheiserConfig: sennheiserConfig,
+            proPresenterConfig: proPresenterConfig,
+            resolumeConfig: resolumeConfig,
+            timeConfig: timeConfig,
+            timecodeConfig: timecodeConfig,
+            dawTransportConfig: dawTransportConfig,
+            rosterTeamAssignmentsConfig: rosterTeamAssignmentsConfig,
+            paddingTop: paddingTop,
+            paddingBottom: paddingBottom,
+            moduleScale: moduleScale,
+            moduleHeightPoints: moduleHeightPoints
+        )
+    }
+
     /// A module that won't decode (an unknown kind, or settings that no longer match) is kept
     /// as `.unsupported` with its JSON, so it shows as a placeholder and saves unchanged. It
     /// used to become a Time module, and the next save wrote the clock over it.
