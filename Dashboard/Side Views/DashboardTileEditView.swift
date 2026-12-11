@@ -61,6 +61,9 @@ struct DashboardTileEditView: View {
     let hasDefaultStyle: Bool
     /// This tile's look is already what new tiles get, so Set as Default Style would do nothing.
     let isDefaultStyle: Bool
+    let initialBorder: TileBorder?
+    let initialGlow: TileGlow?
+    let onSaveTileOutline: (TileBorder?, TileGlow?, TileFieldSet) -> Void
     /// The edited tile's display name (`TileEditorCopy.displayName`), shown in the header.
     let tileName: String
     /// How many tiles the inspector is editing; more than one shows "3 Tiles" in the header.
@@ -181,6 +184,12 @@ struct DashboardTileEditView: View {
     @State private var gradientStartColor: Color = .black
     @State private var gradientEndColor: Color = Color.blue.opacity(0.28)
     @State private var gradientDirection: TileGradientDirection = .down
+    @State private var useBorder: Bool = false
+    @State private var borderColor: Color = TileBorder.standard.color.swiftUIColor
+    @State private var borderWidth: Double = Double(TileBorder.standard.width)
+    @State private var glowStrength: TileGlow.Strength? = nil
+    @State private var glowColor: Color = TileGlow.standardColor.swiftUIColor
+    @State private var hasEditedTileOutline: Bool = false
     /// Padding between the tile edges and its internal modules.
     @State private var tileContentPadding: Double = 0
     /// Gap between modules inside the tile.
@@ -339,6 +348,9 @@ struct DashboardTileEditView: View {
         canResetStyle: Bool = true,
         hasDefaultStyle: Bool = false,
         isDefaultStyle: Bool = false,
+        initialBorder: TileBorder? = nil,
+        initialGlow: TileGlow? = nil,
+        onSaveTileOutline: @escaping (TileBorder?, TileGlow?, TileFieldSet) -> Void = { _, _, _ in },
         tileName: String = "",
         selectedTileCount: Int = 1,
         initialPerson: PersonTileModel?,
@@ -426,6 +438,9 @@ struct DashboardTileEditView: View {
         self.canResetStyle = canResetStyle
         self.hasDefaultStyle = hasDefaultStyle
         self.isDefaultStyle = isDefaultStyle
+        self.initialBorder = initialBorder
+        self.initialGlow = initialGlow
+        self.onSaveTileOutline = onSaveTileOutline
         self.tileName = tileName
         self.selectedTileCount = selectedTileCount
         self.initialPerson = initialPerson
@@ -514,6 +529,12 @@ struct DashboardTileEditView: View {
         _gradientStartColor = State(initialValue: seedGradient.startColor.swiftUIColor)
         _gradientEndColor = State(initialValue: seedGradient.endColor.swiftUIColor)
         _gradientDirection = State(initialValue: seedGradient.direction)
+        let seedBorder = initialBorder ?? TileBorder.standard
+        _useBorder = State(initialValue: initialBorder != nil)
+        _borderColor = State(initialValue: seedBorder.color.swiftUIColor)
+        _borderWidth = State(initialValue: Double(seedBorder.width))
+        _glowStrength = State(initialValue: initialGlow?.strength)
+        _glowColor = State(initialValue: (initialGlow?.color ?? TileGlow.standardColor).swiftUIColor)
         _tileContentPadding = State(initialValue: Double(initialTileContentPaddingValue))
         _tileModuleSpacing = State(initialValue: Double(initialTileModuleSpacing))
         _isCustomSpacingSelected = State(initialValue: TileSpacingPreset.matching(
@@ -1173,6 +1194,10 @@ extension DashboardTileEditView {
             onSaveShowsTitle(showsTitle)
         }
 
+        if hasEditedTileOutline {
+            onSaveTileOutline(resolvedGlowAndBorder.border, resolvedGlowAndBorder.glow, [])
+        }
+
         // Tile spacing (edge padding and module gap) is persisted via this callback.
         if hasEditedTileSpacing {
             onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing), [])
@@ -1244,7 +1269,9 @@ extension DashboardTileEditView {
             textCapitalization: initialTextCapitalization,
             textJustification: initialTextJustification,
             textVerticalAlignment: initialTextVerticalAlignment,
-            showsTitle: initialShowsTitle
+            showsTitle: initialShowsTitle,
+            border: initialBorder,
+            glow: initialGlow
         )
     }
 
@@ -1270,6 +1297,12 @@ extension DashboardTileEditView {
         gradientStartColor = seedGradient.startColor.swiftUIColor
         gradientEndColor = seedGradient.endColor.swiftUIColor
         gradientDirection = seedGradient.direction
+        let seedBorder = initialBorder ?? TileBorder.standard
+        useBorder = initialBorder != nil
+        borderColor = seedBorder.color.swiftUIColor
+        borderWidth = Double(seedBorder.width)
+        glowStrength = initialGlow?.strength
+        glowColor = (initialGlow?.color ?? TileGlow.standardColor).swiftUIColor
         tileContentPadding = Double(initialTileContentPaddingValue)
         tileModuleSpacing = Double(initialTileModuleSpacingValue)
         isCustomSpacingSelected = TileSpacingPreset.matching(
@@ -1303,6 +1336,7 @@ extension DashboardTileEditView {
         hasEditedModuleLayout = false
         hasEditedTextFormatting = false
         hasEditedShowsTitle = false
+        hasEditedTileOutline = false
 
         // Re-enable change handlers on the next runloop so SwiftUI state settles.
         DispatchQueue.main.async {
@@ -1329,6 +1363,8 @@ fileprivate struct TileFormattingInputs: Equatable {
     var textJustification: TextJustificationStyle?
     var textVerticalAlignment: TextVerticalAlignmentStyle?
     var showsTitle: Bool
+    var border: TileBorder?
+    var glow: TileGlow?
 }
 
 struct DbReaderCalibrationSheet: View {
@@ -3050,6 +3086,88 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
+                    formattingRowLabel("Border")
+                    Toggle("Tile border", isOn: $useBorder)
+                        .labelsHidden()
+                    mixedNote(\DashboardTileModel.border)
+                }
+#if os(macOS)
+                .help("Draw a line around the edge of the tile.")
+#endif
+
+                if useBorder {
+                    HStack {
+                        formattingRowLabel("Border Color")
+                        ColorPicker("Border color", selection: $borderColor, supportsOpacity: true)
+                            .labelsHidden()
+                    }
+#if os(macOS)
+                    .help("Color of the line around the tile.")
+#endif
+
+                    let widthRange = Double(TileBorder.widthRange.lowerBound)...Double(TileBorder.widthRange.upperBound)
+                    let roundedBorderWidth = Binding<Double>(
+                        get: { borderWidth },
+                        set: { borderWidth = min(widthRange.upperBound, max(widthRange.lowerBound, $0.rounded())) }
+                    )
+                    HStack {
+                        formattingRowLabel("Border Width")
+                        Slider(value: roundedBorderWidth, in: widthRange, onEditingChanged: handleContinuousEditChanged)
+                            .accessibilityLabel("Border width")
+                        HStack(spacing: 2) {
+                            DeferredNumberField(
+                                value: mixedAware(roundedBorderWidth, \DashboardTileModel.border, save: pushTileOutlineLive),
+                                formatter: pointsFormatter(maximum: widthRange.upperBound)
+                            )
+                            .frame(width: 40)
+                            .multilineTextAlignment(.trailing)
+                            Text("pt")
+                        }
+                        #if os(iOS)
+                        .font(tertiaryLabelFont)
+                        #else
+                        .font(.caption2)
+                        #endif
+                        .foregroundStyle(.secondary)
+                    }
+#if os(macOS)
+                    .help("How thick the line around the tile is.")
+#endif
+                }
+
+                HStack {
+                    formattingRowLabel("Glow")
+                    Picker("Tile glow", selection: $glowStrength) {
+                        Text("None").tag(TileGlow.Strength?.none)
+                        ForEach(TileGlow.Strength.allCases) { strength in
+                            Text(strength.label).tag(TileGlow.Strength?.some(strength))
+                        }
+                    }
+#if os(macOS)
+                    .pickerStyle(.menu)
+#else
+                    .pickerStyle(.segmented)
+#endif
+                    .labelsHidden()
+                    .fixedSize()
+                    mixedNote(\DashboardTileModel.glow)
+                }
+#if os(macOS)
+                .help("A soft halo of color around the tile, to lift it off the black canvas.")
+#endif
+
+                if glowStrength != nil {
+                    HStack {
+                        formattingRowLabel("Glow Color")
+                        ColorPicker("Glow color", selection: $glowColor, supportsOpacity: true)
+                            .labelsHidden()
+                    }
+#if os(macOS)
+                    .help("Color of the glow around the tile.")
+#endif
+                }
+
+                HStack {
                     formattingRowLabel("Show Tile Name")
                     Toggle("Show tile name", isOn: $showsTitle)
                         .labelsHidden()
@@ -3099,6 +3217,26 @@ extension DashboardTileEditView {
             guard useGradientBackground else { return }
             hasEditedTileAppearance = true
             pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
+        }
+        .onChange(of: useBorder, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.border])
+        }
+        .onChange(of: borderColor, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState, useBorder else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.border])
+        }
+        .onChange(of: borderWidth, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState, useBorder else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.border])
+        }
+        .onChange(of: glowStrength, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.glow])
+        }
+        .onChange(of: glowColor, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState, glowStrength != nil else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.glow])
         }
         .onChange(of: gradientDirection, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
@@ -4210,6 +4348,23 @@ extension DashboardTileEditView {
             endColor: CodableColor(gradientEndColor),
             direction: gradientDirection
         )
+    }
+
+    /// The border the controls show, or nil with Border off.
+    private var resolvedBorder: TileBorder? {
+        guard useBorder else { return nil }
+        return TileBorder(color: CodableColor(borderColor), width: CGFloat(borderWidth))
+    }
+
+    /// The border and glow the controls show.
+    private var resolvedGlowAndBorder: (border: TileBorder?, glow: TileGlow?) {
+        (resolvedBorder, glowStrength.map { TileGlow(strength: $0, color: CodableColor(glowColor)) })
+    }
+
+    func pushTileOutlineLive(changed: TileFieldSet = []) {
+        guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+        hasEditedTileOutline = true
+        onSaveTileOutline(resolvedGlowAndBorder.border, resolvedGlowAndBorder.glow, changed)
     }
 
     func pushTileAppearanceLive(changed: TileFieldSet = []) {

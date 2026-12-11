@@ -125,6 +125,15 @@ struct DashboardInspectorPanelView: View {
             canResetStyle: canResetStyle,
             hasDefaultStyle: defaultTileStyle != nil,
             isDefaultStyle: isDefaultStyle,
+            initialBorder: tileValue.border,
+            initialGlow: tileValue.glow,
+            onSaveTileOutline: { border, glow, changed in
+                let name = changed == [\DashboardTileModel.glow] ? "Edit Tile Glow" : "Edit Tile Border"
+                commitFormattingEdit(name, changed: changed, toSelection: isMultiTileEdit) { tile in
+                    tile.border = border
+                    tile.glow = glow
+                }
+            },
             // "Tile 3" for an unnamed tile, matching the Overview.
             tileName: TileEditorCopy.displayName(
                 tileName: tileValue.name,
@@ -827,6 +836,8 @@ struct TileFormattingMixedState: Equatable {
         }
         check(\DashboardTileModel.backgroundGradient) { $0.backgroundGradient }
         check(\DashboardTileModel.showsTitle) { $0.showsTitle }
+        check(\DashboardTileModel.border) { $0.border }
+        check(\DashboardTileModel.glow) { $0.glow }
         check(\DashboardTileModel.contentPadding) { $0.resolvedContentPadding }
         check(\DashboardTileModel.moduleSpacing) { $0.resolvedModuleSpacing }
         check(\DashboardTileModel.moduleLayout) { $0.moduleLayout }
@@ -872,6 +883,7 @@ enum TileFieldEdit {
     private static let fields: [Field] = [
         .value(\.backgroundStyle), .value(\.backgroundOpacity), .value(\.cornerRadius),
         .value(\.backgroundCustomColor), .value(\.backgroundGradient),
+        .value(\.border), .value(\.glow),
         .value(\.contentPadding), .value(\.moduleSpacing),
         .value(\.textFontSize), .value(\.textFontWeight), .value(\.textColor),
         .value(\.textCapitalization), .value(\.textJustification), .value(\.textVerticalAlignment)

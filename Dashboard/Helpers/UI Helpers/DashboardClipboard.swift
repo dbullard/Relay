@@ -203,6 +203,8 @@ struct TileStyle: Codable, Equatable {
     var textCapitalization: TextCapitalizationStyle?
     var textJustification: TextJustificationStyle?
     var textVerticalAlignment: TextVerticalAlignmentStyle?
+    var border: TileBorder?
+    var glow: TileGlow?
 
     init(tile: DashboardTileModel) {
         backgroundStyle = tile.backgroundStyle
@@ -219,6 +221,8 @@ struct TileStyle: Codable, Equatable {
         textCapitalization = tile.textCapitalization
         textJustification = tile.textJustification
         textVerticalAlignment = tile.textVerticalAlignment
+        border = tile.border
+        glow = tile.glow
     }
 
     /// The look a new tile starts with: what Reset Style puts back.
@@ -239,5 +243,7 @@ struct TileStyle: Codable, Equatable {
         tile.textCapitalization = textCapitalization
         tile.textJustification = textJustification
         tile.textVerticalAlignment = textVerticalAlignment
+        tile.border = border
+        tile.glow = glow
     }
 }

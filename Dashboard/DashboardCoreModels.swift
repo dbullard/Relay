@@ -1596,6 +1596,75 @@ enum TileGradientDirection: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// A line drawn just inside a tile's edge.
+struct TileBorder: Codable, Equatable, Hashable {
+    var color: CodableColor
+    var width: CGFloat
+
+    static let widthRange: ClosedRange<CGFloat> = 1...8
+
+    /// What turning Border on starts with: a thin light line that shows on any background.
+    static let standard = TileBorder(color: CodableColor(red: 1, green: 1, blue: 1, alpha: 0.35), width: 2)
+
+    init(color: CodableColor, width: CGFloat) {
+        self.color = color
+        self.width = min(Self.widthRange.upperBound, max(Self.widthRange.lowerBound, width))
+    }
+
+    private enum CodingKeys: String, CodingKey { case color, width }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // A width from an old file or another computer is pulled into range.
+        self.init(
+            color: try container.decode(CodableColor.self, forKey: .color),
+            width: try container.decode(CGFloat.self, forKey: .width)
+        )
+    }
+}
+
+/// A soft halo of color around a tile. Relay's canvas and Live Mode are black, so a dark
+/// drop shadow wouldn't show; a glow lifts a tile off the black instead.
+struct TileGlow: Codable, Equatable, Hashable {
+    enum Strength: String, CaseIterable, Identifiable, Codable {
+        case soft
+        case medium
+        case strong
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .soft: return "Soft"
+            case .medium: return "Medium"
+            case .strong: return "Strong"
+            }
+        }
+
+        var radius: CGFloat {
+            switch self {
+            case .soft: return 6
+            case .medium: return 12
+            case .strong: return 20
+            }
+        }
+
+        var opacity: Double {
+            switch self {
+            case .soft: return 0.5
+            case .medium: return 0.75
+            case .strong: return 1
+            }
+        }
+    }
+
+    var strength: Strength
+    var color: CodableColor
+
+    /// What picking a strength starts with: white, which shows on the black canvas.
+    static let standardColor = CodableColor(red: 1, green: 1, blue: 1, alpha: 0.6)
+}
+
 enum TileModuleLayout: String, CaseIterable, Identifiable, Codable {
     case vertical
     case horizontal
@@ -2530,6 +2599,10 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
     /// When non-nil, draws a top → bottom gradient instead of the flat
     /// background color/style. Opacity still applies on top of the gradient.
     var backgroundGradient: TileGradientBackground? = nil
+    /// A line around the tile's edge; nil draws none.
+    var border: TileBorder? = nil
+    /// A glow around the tile; nil draws none.
+    var glow: TileGlow? = nil
 
     // Per-tile Shure Wireless channel selection
     var shureChannelSelection: ExternalDevicesStore.ShureSelectedChannel? = nil
@@ -2649,6 +2722,8 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         case textJustification
         case textVerticalAlignment
         case showsTitle
+        case border
+        case glow
         case contentPadding
         case moduleSpacing
         case isHidden
@@ -2720,6 +2795,9 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         self.textVerticalAlignment = try container.decodeIfPresent(TextVerticalAlignmentStyle.self, forKey: .textVerticalAlignment)
 
         self.showsTitle = try container.decodeIfPresent(Bool.self, forKey: .showsTitle) ?? false
+        // One this version can't read (a newer app's glow strength, say) is dropped, not the tile.
+        self.border = (try? container.decodeIfPresent(TileBorder.self, forKey: .border)) ?? nil
+        self.glow = (try? container.decodeIfPresent(TileGlow.self, forKey: .glow)) ?? nil
         // Out-of-range values from an old file or another computer are pulled into range.
         self.contentPadding = try container.decodeIfPresent(CGFloat.self, forKey: .contentPadding).map {
             DashboardModuleSizing.clamp($0, to: DashboardModuleSizing.edgePaddingRange)
@@ -2763,6 +2841,8 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(textVerticalAlignment, forKey: .textVerticalAlignment)
 
         try container.encode(showsTitle, forKey: .showsTitle)
+        try container.encodeIfPresent(border, forKey: .border)
+        try container.encodeIfPresent(glow, forKey: .glow)
         try container.encodeIfPresent(contentPadding, forKey: .contentPadding)
         try container.encodeIfPresent(moduleSpacing, forKey: .moduleSpacing)
         try container.encode(isHidden, forKey: .isHidden)
