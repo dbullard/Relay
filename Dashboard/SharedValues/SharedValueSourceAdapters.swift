@@ -485,6 +485,10 @@ final class SharedValueSourceCoordinator {
     private var sennheiserChannelCountCancellable: AnyCancellable?
     private var transcriptionCancellable: AnyCancellable?
     private var tabs: [DashboardTab] = []
+    /// The open dashboard's tabs, as last handed over by the root view.
+    var openTabs: [DashboardTab] { tabs }
+    /// The open dashboard's universal automation graph, if it has one.
+    var openUniversalGraph: DashboardGraph? { universalGraph }
     /// Names of the tabs this computer joined from another computer's sync group, by tab id.
     /// Rebuilt when tabs change; the Variables window reads it for every value it shows.
     private(set) var syncedTabNamesByID: [UUID: String] = [:]
