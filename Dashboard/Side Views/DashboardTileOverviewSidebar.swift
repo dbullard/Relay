@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 #if os(macOS)
 import AppKit
 #endif
@@ -22,7 +23,10 @@ internal func sidebarCollapseButton(
     action: @escaping () -> Void,
     iconSize: CGFloat = 13,
     innerDiameter: CGFloat = 28,
-    hitPadding: CGFloat = 8
+    hitPadding: CGFloat = 8,
+    /// Tappable space around the glass circle that isn't drawn, so a small-looking button
+    /// still gets a 44 pt target on a touchscreen.
+    extraHitSlop: CGFloat = 0
 ) -> some View {
     Button(action: action) {
         Image(systemName: "chevron.left")
@@ -32,9 +36,11 @@ internal func sidebarCollapseButton(
             // Give the control a larger, more Apple-like tap target.
             .padding(hitPadding)
             .contentShape(Circle())
+            .dashboardGlassCircleButton()
+            .padding(extraHitSlop)
+            .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .dashboardGlassCircleButton()
     .accessibilityLabel("Hide Sidebar")
 }
 
@@ -77,25 +83,79 @@ struct DashboardTileOverviewSidebar: View {
     @State private var sizeEditorHeight: String = ""
     @State private var searchText: String = ""
     @State private var lastClickedTileID: UUID? = nil
+    /// The device list, for module details and missing-device checks. Follows the saved
+    /// device configs only, not the stores' busier telemetry. Starts from the store, so the
+    /// first frame doesn't show every device as removed.
+    @State private var devices: [ExternalDeviceConfig] = ExternalDevicesStore.shared.devices
+
+    /// Read so the list updates when a ProPresenter connection is added or removed.
+    @AppStorage(ProPresenterProfilesStore.profilesKey) private var proPresenterProfilesData: Data = Data()
+
+    private var lookup: TileOverviewLookup {
+        _ = proPresenterProfilesData
+        return TileOverviewLookup(devices: devices, proPresenterProfiles: ProPresenterProfilesStore.loadProfilesCached())
+    }
+
+    private var isSearching: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
+        // Worked out once per change, not once per row (and again for each row's
+        // accessibility text and menu).
+        let items = TileOverviewListItem.items(in: tab, lookup: lookup)
+        let shownItems = TileOverviewListItem.filter(items, query: searchText, in: tab)
+        // While searching the results stay a plain list.
+        let issues = isSearching ? [] : TileOverviewIssues.issues(in: items)
+        let itemsByID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
         List(selection: $selectedTileIDs) {
             OverviewSidebarSearchHeader(
                 placeholder: "Search tiles",
                 searchText: $searchText,
                 onCollapse: onCollapseSidebar
             )
-            Section {
-                ForEach(filteredTilesWithIndex, id: \.tile.id) { index, tile in
-                    tileRow(index: index, tile: tile)
+
+            if !issues.isEmpty {
+                Section {
+                    ForEach(issues) { issue in
+                        if let item = itemsByID[issue.tileID] {
+                            issueRow(issue, item: item)
+                        }
+                    }
+                } header: {
+                    OverviewSidebarSectionHeader(
+                        title: "Needs Attention",
+                        count: issues.count,
+                        systemImage: "exclamationmark.triangle.fill",
+                        tint: .yellow
+                    )
                 }
-                // Reordering is only enabled when not filtering; otherwise indices don't map cleanly.
-                .onMove { indices, newOffset in
-                    guard searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                    onReorderTiles(indices, newOffset)
+            }
+
+            Section {
+                if shownItems.isEmpty && isSearching {
+                    searchEmptyState
+                } else {
+                    ForEach(shownItems) { item in
+                        tileRow(item)
+                    }
+                    // Reordering is only enabled when not filtering; otherwise indices don't map cleanly.
+                    .onMove { indices, newOffset in
+                        guard !isSearching else { return }
+                        onReorderTiles(indices, newOffset)
+                    }
                 }
             } header: {
-                OverviewSidebarSectionHeader(title: "Tiles", count: tab.tiles.count)
+                OverviewSidebarSectionHeader(
+                    title: "Tiles",
+                    count: tab.tiles.count,
+                    countText: TileOverviewListItem.countText(
+                        shown: shownItems.count,
+                        total: tab.tiles.count,
+                        isSearching: isSearching
+                    )
+                )
             }
 
             if !tab.tileGroups.isEmpty {
@@ -114,6 +174,9 @@ struct DashboardTileOverviewSidebar: View {
         }
         .onChange(of: selectedTileIDs, initial: false) { _, newValue in
             onSelectionChanged(newValue)
+        }
+        .onReceive(ExternalDevicesStore.shared.$devices.removeDuplicates()) { newDevices in
+            devices = newDevices
         }
         .sheet(item: $sizeEditorTile) { sizeEditorTile in
             let tileID = sizeEditorTile.id
@@ -217,24 +280,13 @@ struct DashboardTileOverviewSidebar: View {
         }
     }
 
-    private func displayTitle(for tile: DashboardTileModel) -> String {
-        TileEditorCopy.displayName(
-            tileName: tile.name,
-            index: tab.tiles.firstIndex(where: { $0.id == tile.id })
-        )
-    }
-
-    private var filteredTilesWithIndex: [(index: Int, tile: DashboardTileModel)] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty {
-            return Array(tab.tiles.enumerated()).map { ($0.offset, $0.element) }
-        }
-
-        return Array(tab.tiles.enumerated()).filter { _, tile in
-            let title = displayTitle(for: tile).lowercased()
-            let summary = tileSummaryStatic(for: tile, in: tab).lowercased()
-            return title.contains(q) || summary.contains(q) || TileOverviewModules.matches(tile, query: q)
-        }.map { ($0.offset, $0.element) }
+    /// The rows the list shows, top to bottom (⇧-click selects a run of these).
+    private var shownTileIDs: [UUID] {
+        TileOverviewListItem.filter(
+            TileOverviewListItem.items(in: tab, lookup: lookup),
+            query: searchText,
+            in: tab
+        ).map(\.id)
     }
 
     private var groupsSorted: [DashboardTileGroup] {
@@ -247,7 +299,7 @@ struct DashboardTileOverviewSidebar: View {
         let flags = NSEvent.modifierFlags
         let isCommand = flags.contains(.command)
         let isShift = flags.contains(.shift)
-        let ids = filteredTilesWithIndex.map { $0.tile.id }
+        let ids = shownTileIDs
         newSelection = selectedTileIDs
 
         if isShift,
@@ -423,39 +475,143 @@ struct DashboardTileOverviewSidebar: View {
         }
     }
 
+    /// A Needs Attention row: the tile, what's wrong, and Fix, which opens that module in
+    /// the inspector (what double-clicking its module line does, as one finger-sized tap).
+    /// Tapping the row itself selects the tile.
+    private func issueRow(_ issue: TileOverviewIssue, item: TileOverviewListItem) -> some View {
+        let isSelected = selectedTileIDs.contains(issue.tileID)
+
+        return HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(sidebarAccentColor(for: item.tile))
+                .frame(width: 3)
+                .opacity(0.95)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(issue.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                onEditModule(issue.tileID, issue.moduleID)
+            } label: {
+                Text("Fix")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(minWidth: 50, minHeight: 44)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.primary.opacity(0.10))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(OverviewFixButtonStyle())
+            .help("Open \(issue.moduleTitle) in the inspector")
+            .accessibilityLabel("Fix \(issue.moduleTitle) on \(item.title)")
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 8))
+        .listRowBackground(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
+        .onTapGesture {
+            handleTileSelection(tileID: issue.tileID)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(item.title))
+        .accessibilityValue(Text(issue.summary))
+        .accessibilityAction(named: Text("Fix")) {
+            onEditModule(issue.tileID, issue.moduleID)
+        }
+        .accessibilityAction(named: Text("Select Tile")) {
+            handleTileSelection(tileID: issue.tileID)
+        }
+        .contextMenu {
+            Button {
+                onEditModule(issue.tileID, issue.moduleID)
+            } label: {
+                Label("Fix \(issue.moduleTitle)…", systemImage: "wrench.and.screwdriver")
+            }
+            Button {
+                handleTileSelection(tileID: issue.tileID)
+            } label: {
+                Label("Select Tile", systemImage: "scope")
+            }
+        }
+    }
+
+    /// Shown when a search matches no tile.
+    private var searchEmptyState: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("No results")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text("No tiles match \u{201C}\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))\u{201D}.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 8)
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+        .listRowBackground(Color.clear)
+        .accessibilityElement(children: .combine)
+    }
+
     /// One module under a tile: its symbol, kind and what it shows. Double-click opens
     /// its settings in the inspector (the tile's own double-click renames it).
     private func moduleLine(_ module: TileOverviewModuleRow, tile: DashboardTileModel) -> some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: module.systemImage)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .frame(width: 14)
                 .accessibilityHidden(true)
-            Text(module.title)
-                .foregroundStyle(tile.isHidden ? .tertiary : .secondary)
-                .layoutPriority(1)
-            if let detail = module.detail {
-                Text(detail)
-                    .foregroundStyle(.tertiary)
-            }
+            // One text, so a detail too long for the line wraps under the kind instead of
+            // being cut off. A detail that names a problem is yellow.
+            // The kind name usually fills the first line, so the detail gets two more.
+            moduleLineText(module, tile: tile)
+                .lineLimit(3)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .font(.caption)
-        .lineLimit(1)
-        .truncationMode(.tail)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
             onEditModule(tile.id, module.id)
         }
-        .help("Double-click to edit this module")
+        .help(module.problem.map { "\(module.title): \($0). Double-click to edit this module" }
+              ?? "Double-click to edit this module")
+    }
+
+    private func moduleLineText(_ module: TileOverviewModuleRow, tile: DashboardTileModel) -> Text {
+        let title = Text(module.title).foregroundStyle(tile.isHidden ? .tertiary : .secondary)
+        // A module with nothing to describe (a webpage with no address) still says what's wrong.
+        let problemAsDetail = module.problem.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        guard let detail = module.detail ?? problemAsDetail else { return title }
+        let detailText = module.problem == nil
+            ? Text(detail).foregroundStyle(.tertiary)
+            : Text(detail).foregroundStyle(.yellow)
+        return title + Text("  ") + detailText
     }
 
     /// Every module with what it shows, then the size: what the row shows, for VoiceOver.
-    private func tileAccessibilitySummary(for tile: DashboardTileModel) -> String {
-        let modules = TileOverviewModules.rows(for: tile)
+    private func tileAccessibilitySummary(for item: TileOverviewListItem) -> String {
+        let tile = item.tile
+        let modules = item.modules
         guard !modules.isEmpty else { return tileSummaryStatic(for: tile, in: tab) }
         var parts = modules.map { module in
-            module.detail.map { "\(module.title), \($0)" } ?? module.title
+            var part = module.detail.map { "\(module.title), \($0)" } ?? module.title
+            if let problem = module.problem { part += ", needs attention: \(problem)" }
+            return part
         }
         if let size = tileSizeLine(for: tile) { parts.append(size) }
         return parts.joined(separator: "; ")
@@ -473,7 +629,10 @@ struct DashboardTileOverviewSidebar: View {
     }
 
     @ViewBuilder
-    private func tileRow(index: Int, tile: DashboardTileModel) -> some View {
+    private func tileRow(_ item: TileOverviewListItem) -> some View {
+        let tile = item.tile
+        let index = item.index
+        let moduleRows = item.modules
         let isSelected = selectedTileIDs.contains(tile.id)
 
         HStack(spacing: 10) {
@@ -486,7 +645,7 @@ struct DashboardTileOverviewSidebar: View {
                 if editingTileID == tile.id {
                     // The field holds the tile's real name; an unnamed tile shows its
                     // "Tile 3" as the placeholder, so leaving it untouched keeps it unnamed.
-                    TextField("Tile name", text: $editingTitle, prompt: Text(displayTitle(for: tile)))
+                    TextField("Tile name", text: $editingTitle, prompt: Text(item.title))
                         .font(.subheadline)
                         .textFieldStyle(.plain)
                         .focused($focusedTileID, equals: tile.id)
@@ -500,15 +659,23 @@ struct DashboardTileOverviewSidebar: View {
                             finishRenamingTile(tile, save: true)
                         }
                 } else {
-                    Text(displayTitle(for: tile))
-                        .font(.subheadline)
-                        .foregroundStyle(tile.isHidden ? .secondary : .primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .layoutPriority(2)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(item.title)
+                            .font(.subheadline)
+                            .foregroundStyle(tile.isHidden ? .secondary : .primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        if item.hasProblem {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.yellow)
+                                .help("A module on this tile needs attention")
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .layoutPriority(2)
                 }
 
-                let moduleRows = TileOverviewModules.rows(for: tile)
                 if moduleRows.isEmpty {
                     Text(tileSummaryStatic(for: tile, in: tab))
                         .font(.caption2)
@@ -565,8 +732,8 @@ struct DashboardTileOverviewSidebar: View {
         .tag(tile.id)
 #endif
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(displayTitle(for: tile)))
-        .accessibilityValue(Text("\(tileAccessibilitySummary(for: tile))\(tile.isHidden ? ", hidden" : "")\(isSelected ? ", selected" : "")"))
+        .accessibilityLabel(Text(item.title))
+        .accessibilityValue(Text("\(tileAccessibilitySummary(for: item))\(tile.isHidden ? ", hidden" : "")\(isSelected ? ", selected" : "")"))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: Text("Select Tile")) {
             handleTileSelection(tileID: tile.id)
@@ -578,7 +745,7 @@ struct DashboardTileOverviewSidebar: View {
             beginEditingSize(for: tile)
         }
         .accessibilityActions {
-            ForEach(TileOverviewModules.rows(for: tile)) { module in
+            ForEach(moduleRows) { module in
                 Button("Edit \(module.title) Module") {
                     onEditModule(tile.id, module.id)
                 }
@@ -608,7 +775,6 @@ struct DashboardTileOverviewSidebar: View {
                 beginRenamingTile(tile)
             }
 
-            let moduleRows = TileOverviewModules.rows(for: tile)
             if !moduleRows.isEmpty {
                 Menu("Edit Module") {
                     ForEach(moduleRows) { module in
@@ -726,6 +892,18 @@ private func sidebarAccentColor(for tile: DashboardTileModel) -> Color {
     return baseColor.opacity(tile.backgroundOpacity)
 }
 
+/// The Needs Attention Fix button: dims and sinks a little on press, at once on touch-down.
+private struct OverviewFixButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(.spring(duration: 0.15, bounce: 0), value: configuration.isPressed)
+    }
+}
+
 // MARK: - Shared panel pieces (tile and node lists)
 
 /// The overview panel's first row: a search field that expands from a button, and the
@@ -741,7 +919,8 @@ struct OverviewSidebarSearchHeader: View {
 
     var body: some View {
         Section {
-            HStack(spacing: 10) {
+            // 5 pt plus the collapse button's 5 pt hit slop: the same 10 pt gap as drawn before.
+            HStack(spacing: 5) {
                 Group {
                     if isExpanded {
                         HStack(spacing: 8) {
@@ -796,16 +975,21 @@ struct OverviewSidebarSearchHeader: View {
                 }
                 .frame(maxWidth: .infinity)
 
+                // Draws at 34 pt, taps at 44 pt (U2).
                 sidebarCollapseButton(
                     action: onCollapse,
                     iconSize: 12,
                     innerDiameter: 22,
-                    hitPadding: 6
+                    hitPadding: 6,
+                    extraHitSlop: 5
                 )
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
+            // The collapse button's 5 pt slop takes 5 pt off each edge's padding, so the
+            // drawn button sits where it did.
+            .padding(.leading, 12)
+            .padding(.trailing, 7)
+            .padding(.top, 5)
+            .padding(.bottom, 1)
         }
         .textCase(nil)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
@@ -832,6 +1016,8 @@ struct OverviewSidebarSectionHeader: View {
     let count: Int
     var systemImage: String? = nil
     var tint: Color? = nil
+    /// Replaces the plain count, e.g. "1 of 5" while searching.
+    var countText: String? = nil
 
     var body: some View {
         HStack(spacing: 4) {
@@ -841,7 +1027,7 @@ struct OverviewSidebarSectionHeader: View {
             }
             Text(title)
             Spacer()
-            Text("\(count)")
+            Text(countText ?? "\(count)")
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }

@@ -16,6 +16,8 @@ struct TileOverviewModuleRow: Identifiable, Equatable {
     /// webpage's host, a file's name, button titles.
     let detail: String?
     let systemImage: String
+    /// Why the module can't work as it's set up (`TileOverviewIssues`), or nil.
+    var problem: String? = nil
 }
 
 enum TileOverviewModules {
@@ -30,6 +32,29 @@ enum TileOverviewModules {
                     title: title(for: module.kind),
                     detail: detail(for: module.kind),
                     systemImage: systemImage(for: module.kind)
+                )
+            }
+    }
+
+    /// The tile's modules in display order, with the detail the tile inspector shows
+    /// (receiver and channel, console, countdown…) and any problem. The overview panel's list.
+    static func rows(for tile: DashboardTileModel, lookup: TileOverviewLookup) -> [TileOverviewModuleRow] {
+        (tile.modules ?? [])
+            .sorted { $0.order < $1.order }
+            .map { module in
+                TileOverviewModuleRow(
+                    id: module.id,
+                    tileID: tile.id,
+                    title: title(for: module.kind),
+                    detail: detail(
+                        for: module,
+                        tileShureChannel: tile.shureSelectedChannel,
+                        deviceName: lookup.deviceName,
+                        proPresenterProfileName: lookup.proPresenterProfileName,
+                        devices: lookup.devices
+                    ),
+                    systemImage: systemImage(for: module.kind),
+                    problem: TileOverviewIssues.problem(for: module, in: tile, lookup: lookup)
                 )
             }
     }
@@ -131,7 +156,9 @@ enum TileOverviewModules {
     static func detail(
         for module: DashboardModuleModel,
         tileShureChannel: ExternalDevicesStore.ShureSelectedChannel? = nil,
-        deviceName: (UUID) -> String?
+        deviceName: (UUID) -> String?,
+        proPresenterProfileName: (UUID) -> String? = { ProPresenterProfilesStore.loadProfile(id: $0)?.name },
+        devices: [ExternalDeviceConfig]? = nil
     ) -> String? {
         switch module.kind {
         case .shureWireless:
@@ -152,9 +179,36 @@ enum TileOverviewModules {
                 return "Countdown · \(countdownText(seconds: config.countdownSeconds))"
             }
             return mode.title
+        case .consoleMeters(let model):
+            // With the device list, name the console the module really reads, which may be
+            // the only one set up when none is picked.
+            let resolved = devices.flatMap { model.resolvedDeviceID(in: $0) }
+            guard let id = resolved ?? model.deviceID else { return "No console chosen" }
+            var name = deviceName(id) ?? "Missing console"
+            if devices != nil, resolved == nil, deviceName(id) != nil { name += " (no meters)" }
+            guard let channels = channelsText(model.channels) else { return name }
+            return "\(name) · \(channels)"
+        case .klangCue(let model):
+            let resolved = devices.flatMap { model.resolvedDeviceID(in: $0) }
+            guard let id = resolved ?? model.deviceID else { return "No processor chosen" }
+            return deviceName(id) ?? "Missing processor"
+        case .proPresenter:
+            guard let id = module.proPresenterConfig?.connectionProfileID else { return "No connection chosen" }
+            return proPresenterProfileName(id) ?? "Missing connection"
         default:
             return detail(for: module.kind)
         }
+    }
+
+    /// "channel 3", "channels 1–16" for a run, or "5 channels" for a scattered pick.
+    static func channelsText(_ channels: [Int]) -> String? {
+        let sorted = channels.sorted()
+        guard let first = sorted.first, let last = sorted.last else { return nil }
+        if sorted.count == 1 { return "channel \(first)" }
+        if last - first + 1 == sorted.count, Set(sorted).count == sorted.count {
+            return "channels \(first)\u{2013}\(last)"
+        }
+        return "\(sorted.count) channels"
     }
 
     /// "5:00", or "1:05:00" past an hour.
@@ -173,9 +227,14 @@ enum TileOverviewModules {
 
     /// Text search over a tile's modules: kind names and details.
     static func matches(_ tile: DashboardTileModel, query: String) -> Bool {
+        matches(rows(for: tile), query: query)
+    }
+
+    /// Text search over the overview panel's module lines (kinds and fuller details).
+    static func matches(_ rows: [TileOverviewModuleRow], query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return true }
-        return rows(for: tile).contains { row in
+        return rows.contains { row in
             row.title.localizedCaseInsensitiveContains(q)
                 || (row.detail?.localizedCaseInsensitiveContains(q) ?? false)
         }
