@@ -51,7 +51,7 @@ enum PCOTeamAssignmentSortMode: String, CaseIterable, Codable, Identifiable {
         case .personName:
             return "Person"
         case .scheduleTime:
-            return "Schedule Time"
+            return "Schedule time"
         }
     }
 }
@@ -1154,42 +1154,45 @@ struct PCOModuleSettingsInspector: View {
     /// onto the plan.
     @ViewBuilder
     private var nowMarkerSettings: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Current item")
-                .font(.headline)
-
-            Picker("Highlight", selection: persistedBinding(for: \.rundownNowMarkerSource)) {
-                ForEach(PCORundownNowMarkerSource.allCases) { source in
-                    Text(source.title).tag(source)
+        ModuleSettingsSection("Current item", footnote: Self.nowMarkerFootnote(for: config.rundownNowMarkerSource)) {
+            ModuleSettingsRow("Highlight") {
+                Picker("Highlight", selection: persistedBinding(for: \.rundownNowMarkerSource)) {
+                    ForEach(PCORundownNowMarkerSource.allCases) { source in
+                        Text(source.title).tag(source)
+                    }
                 }
+                .labelsHidden()
+                .fixedSize()
             }
-            .fixedSize()
+        }
 
-            Text(Self.nowMarkerFootnote(for: config.rundownNowMarkerSource))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if config.rundownNowMarkerSource.usesTimecode {
+        if config.rundownNowMarkerSource.usesTimecode {
+            ModuleSettingsSection(
+                "Timecode",
+                footnote: config.rundownNowMarkerTimecodeMode == .timeOfDay
+                    ? "The timecode is read as a clock and compared with each item's start time in Planning Center, in whichever service time it falls."
+                    : "This timecode is the first item of the first service time; each item follows at its planned offset."
+            ) {
                 TimecodeSettingsView(
                     config: Binding(
                         get: { config.rundownNowMarkerTimecode },
                         set: { config.rundownNowMarkerTimecode = $0 }
                     ),
-                    title: "Timecode input",
                     onPersist: onPersist
                 )
 
-                Picker("Timecode is", selection: persistedBinding(for: \.rundownNowMarkerTimecodeMode)) {
-                    ForEach(PCORundownTimecodeMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+                ModuleSettingsRow("Timecode is") {
+                    Picker("Timecode is", selection: persistedBinding(for: \.rundownNowMarkerTimecodeMode)) {
+                        ForEach(PCORundownTimecodeMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
                     }
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
 
                 if config.rundownNowMarkerTimecodeMode == .fromServiceStart {
-                    LabeledContent("Service starts at") {
+                    ModuleSettingsRow("Service starts at") {
                         TextField("00:00:00:00", text: Binding(
                             get: { PCORundownNowMarker.timecodeText(seconds: config.rundownNowMarkerTimecodeOffsetSeconds) },
                             set: { text in
@@ -1200,16 +1203,10 @@ struct PCOModuleSettingsInspector: View {
                         ))
                         .textFieldStyle(.roundedBorder)
                         .font(.body.monospacedDigit())
+                        .multilineTextAlignment(.trailing)
                         .frame(width: 120)
                     }
                 }
-
-                Text(config.rundownNowMarkerTimecodeMode == .timeOfDay
-                     ? "The timecode is read as a clock and compared with each item's start time in Planning Center, in whichever service time it falls."
-                     : "This timecode is the first item of the first service time; each item follows at its planned offset.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -1242,345 +1239,80 @@ struct PCOModuleSettingsInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !hasPlanningCenterLogin {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("Planning Center Login Required", systemImage: "link.badge.plus")
-                        .font(.headline)
-
-                    Text("Sign in to Planning Center in Settings › Planning Center to set up this module.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                setupBanner(
+                    title: "Planning Center login required",
+                    systemImage: "link.badge.plus",
+                    message: "Sign in to Planning Center in Settings › Planning Center to set up this module."
                 )
             } else if !hasPlanningCenterTabConfiguration {
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("Planning Center Tab Setup Required", systemImage: "exclamationmark.triangle")
-                        .font(.headline)
-
-                    Text("Configure a service, plan, and time in Tab Settings before using this Planning Center module.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Button("Open Tab Settings") {
-                        onOpenTabSettings()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                setupBanner(
+                    title: "Planning Center tab setup required",
+                    systemImage: "exclamationmark.triangle",
+                    message: "Configure a service, plan, and time in Tab Settings before using this Planning Center module.",
+                    actionLabel: "Open Tab Settings",
+                    action: onOpenTabSettings
                 )
             }
 
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Show title", isOn: persistedBinding(for: \.showHeader))
-
-                    Toggle("Show summary line", isOn: persistedBinding(for: \.showSummaryLine))
-
-                    if config.showSummaryLine {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Summary line fields")
-                                .font(.headline)
-
-                            Text("Drag to reorder. Tap the eye to hide a field.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            HStack(spacing: 4) {
-                                ForEach(summaryLineOrderNormalized) { field in
-                                    let isHidden = summaryLineHiddenSet.contains(field)
-
-                                    HStack(spacing: 6) {
-                                        Text(field.title)
-                                            .font(.callout)
-
-                                        Button {
-                                            var updated = summaryLineHiddenSet
-                                            if isHidden {
-                                                updated.remove(field)
-                                            } else {
-                                                updated.insert(field)
-                                            }
-                                            config.summaryLineHidden = Array(updated)
-                                            onPersist()
-                                        } label: {
-                                            Image(systemName: isHidden ? "eye.slash" : "eye")
-                                                .foregroundStyle(.secondary)
-                                                .frame(width: 16, height: 16)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel(isHidden ? "Show \(field.title)" : "Hide \(field.title)")
-                                    }
-                                    .padding(.vertical, 6)
-                                    .padding(.horizontal, 4)
-                                    .background(Color.white.opacity(0.06))
-                                    .clipShape(.rect(cornerRadius: 12, style: .continuous))
-                                    .opacity(isHidden ? 0.45 : 1)
-                                    .overlay(alignment: dropIndicatorAfter ? .trailing : .leading) {
-                                        if dropIndicatorField == field {
-                                            Rectangle()
-                                                .fill(Color.accentColor.opacity(0.9))
-                                                .frame(width: 2)
-                                                .padding(.vertical, 2)
-                                        }
-                                    }
-                                    .onDrag {
-                                        draggingSummaryField = field
-                                        return NSItemProvider(object: field.id as NSString)
-                                    }
-                                    .onDrop(
-                                        of: [UTType.text],
-                                        delegate: SummaryFieldDropDelegate(
-                                            target: field,
-                                            order: summaryLineOrderBinding,
-                                            dragging: $draggingSummaryField,
-                                            indicatorField: $dropIndicatorField,
-                                            indicatorAfter: $dropIndicatorAfter
-                                        )
-                                    )
-                                }
-                            }
-                            .padding(.top, 2)
-                        }
-                        .padding(.top, 4)
-                    }
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("Show rundown list", isOn: persistedBinding(for: \.showRundownList))
-
-                        Text(config.showRundownList
-                             ? "Shows the plan's items below the title."
-                             : "The tile shows only the title and summary line.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if config.showRundownList {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text("Rundown columns")
-                                    .font(.headline)
-                                Spacer()
-                                Button("Reset Column Widths") {
-                                    config.resetRundownColumnWidths()
-                                    onPersist()
-                                }
-                                .buttonStyle(.borderless)
-                                .font(.caption)
-                                .disabled(!config.hasCustomRundownColumnWidths)
-                            }
-
-                            Text("Choose which columns this module renders. In Edit mode, drag the grips between the rundown's column headers to resize a column, or double-click one to fit its content.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], alignment: .leading, spacing: 8) {
-                                optionChip("Icons", isSelected: config.showRundownItemTypeIcons) {
-                                    toggleRundownColumn(\.showRundownItemTypeIcons)
-                                }
-                                optionChip("Service times", isSelected: config.showRundownServiceTimeColumn) {
-                                    toggleRundownColumn(\.showRundownServiceTimeColumn)
-                                }
-                                optionChip("Leader", isSelected: config.showRundownLeaderColumn) {
-                                    toggleRundownColumn(\.showRundownLeaderColumn)
-                                }
-                                optionChip("Key", isSelected: config.showRundownKeyColumn) {
-                                    toggleRundownColumn(\.showRundownKeyColumn)
-                                }
-                                optionChip("Type", isSelected: config.showRundownTypeColumn) {
-                                    toggleRundownColumn(\.showRundownTypeColumn)
-                                }
-                                optionChip("Length", isSelected: config.showRundownLengthColumn) {
-                                    toggleRundownColumn(\.showRundownLengthColumn)
-                                }
-                                optionChip("Arrangement", isSelected: config.showRundownArrangementColumn) {
-                                    toggleRundownColumn(\.showRundownArrangementColumn)
-                                }
-                                optionChip("BPM", isSelected: config.showRundownBPMColumn) {
-                                    toggleRundownColumn(\.showRundownBPMColumn)
-                                }
-                                optionChip("CCLI", isSelected: config.showRundownCCLIColumn) {
-                                    toggleRundownColumn(\.showRundownCCLIColumn)
-                                }
-                                optionChip("Sequence", isSelected: config.showRundownSequenceColumn) {
-                                    toggleRundownColumn(\.showRundownSequenceColumn)
-                                }
-                                optionChip("Notes", isSelected: config.showRundownNotesColumn) {
-                                    toggleRundownColumn(\.showRundownNotesColumn)
-                                }
-                                optionChip("My Notes", isSelected: config.showRundownMyNotesColumn) {
-                                    toggleRundownColumn(\.showRundownMyNotesColumn)
-                                }
-                            }
-
-                            if config.showRundownLeaderColumn {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Picker("Leader", selection: persistedBinding(for: \.rundownLeaderStyle)) {
-                                        ForEach(PCORundownLeaderStyle.allCases) { style in
-                                            Text(style.title).tag(style)
-                                        }
-                                    }
-                                    .fixedSize()
-
-                                    if !config.rundownLeaderStyle.showsBadges {
-                                        Toggle("Photo beside name", isOn: persistedBinding(for: \.rundownLeaderShowsPhotoWithName))
-                                    }
-
-                                    if config.rundownLeaderStyle == .photo
-                                        || (!config.rundownLeaderStyle.showsBadges && config.rundownLeaderShowsPhotoWithName) {
-                                        Picker("Photos from", selection: persistedBinding(for: \.rundownLeaderPhotoSource)) {
-                                            ForEach(PersonPhotoSource.allCases) { source in
-                                                Text(source.title).tag(source)
-                                            }
-                                        }
-                                        .fixedSize()
-                                    }
-
-                                    Text(Self.leaderStyleFootnote(for: config))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-
-                            if config.showRundownServiceTimeColumn {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Picker("Service times", selection: persistedBinding(for: \.rundownServiceTimeCellStyle)) {
-                                        ForEach(PCORundownServiceTimeCellStyle.allCases) { style in
-                                            Text(style.title).tag(style)
-                                        }
-                                    }
-                                    .pickerStyle(.segmented)
-                                    .fixedSize()
-
-                                    Text(config.rundownServiceTimeCellStyle.footnote)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-
-                            if config.showRundownNotesColumn {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack {
-                                        Text("Visible note categories")
-                                            .font(.headline)
-                                        Spacer()
-                                        if !usesDefaultRundownNoteCategorySelection {
-                                            Button("Show All") {
-                                                config.rundownVisibleNoteCategories = nil
-                                                onPersist()
-                                            }
-                                            .buttonStyle(.borderless)
-                                            .font(.caption)
-                                        }
-                                    }
-
-                                    if availableRundownNoteCategories.isEmpty {
-                                        Text("Refresh the rundown to load available note categories.")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    } else {
-                                        Text(usesDefaultRundownNoteCategorySelection
-                                             ? "All note categories are currently visible."
-                                             : "Only the selected note categories will appear in the Notes column. Clear all to show none.")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-
-                                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
-                                            ForEach(availableRundownNoteCategories, id: \.self) { category in
-                                                let isSelected = usesDefaultRundownNoteCategorySelection || selectedRundownNoteCategories.contains(category)
-                                                optionChip(category, isSelected: isSelected) {
-                                                    var updated = selectedRundownNoteCategories
-                                                    if usesDefaultRundownNoteCategorySelection {
-                                                        updated = Set(availableRundownNoteCategories)
-                                                    }
-                                                    if updated.contains(category) {
-                                                        updated.remove(category)
-                                                    } else {
-                                                        updated.insert(category)
-                                                    }
-                                                    updateRundownNoteCategorySelection(updated)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                .padding(.top, 4)
-                            }
-                        }
-                        .padding(.top, 6)
-                    }
-
-                    if config.showRundownList {
-                        Divider()
-                        nowMarkerSettings
-                    }
-
-                    Divider()
-
-                    Toggle("Show Services Live (web)", isOn: Binding(
-                        get: { config.showLiveView },
-                        set: { newValue in
-                            config.showLiveView = newValue
-                            if newValue, liveWarningShown == false {
-                                liveWarningShown = true
-                                showLiveWarning = true
-                            }
-                            onPersist()
-                        }
-                    ))
-
-                    if config.showLiveView {
-                        Toggle("Use custom Live URL", isOn: persistedBinding(for: \.liveUseCustomURL))
-
-                        if config.liveUseCustomURL {
-                            TextField("Services Live URL", text: Binding(
-                                get: { config.liveURLOverride ?? "" },
-                                set: { newValue in
-                                    config.liveURLOverride = newValue
-                                    onPersist()
-                                }
-                            ))
-                            .textFieldStyle(.roundedBorder)
-                        }
-
-                        Text(config.liveUseCustomURL
-                             ? "Paste a Services Live link from Planning Center."
-                             : "Uses the selected plan Live link automatically.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
+            ModuleSettingsSection(
+                "Display",
+                footnote: config.showRundownList
+                    ? "Shows the plan's items below the title."
+                    : "The tile shows only the title and summary line."
+            ) {
+                Toggle("Show title", isOn: persistedBinding(for: \.showHeader))
+                Toggle("Show summary line", isOn: persistedBinding(for: \.showSummaryLine))
+                if config.showSummaryLine {
+                    summaryLineFields
                 }
-                .toggleStyle(.switch)
-            } label: {
-                HStack(spacing: 8) {
-                    Text("Planning Center")
-                    Spacer()
-                    Image(systemName: hasPlanningCenterLogin ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(hasPlanningCenterLogin ? .green : .yellow)
-                        .imageScale(.small)
-                        .accessibilityLabel(hasPlanningCenterLogin ? "Connected" : "Not connected")
+                Toggle("Show rundown list", isOn: persistedBinding(for: \.showRundownList))
+            }
+
+            if config.showRundownList {
+                rundownColumnsSection
+                if config.showRundownLeaderColumn {
+                    leaderColumnSection
+                }
+                if config.showRundownServiceTimeColumn {
+                    serviceTimesColumnSection
+                }
+                if config.showRundownNotesColumn {
+                    notesColumnSection
+                }
+                nowMarkerSettings
+            }
+
+            ModuleSettingsSection(
+                "Services Live",
+                footnote: config.showLiveView
+                    ? (config.liveUseCustomURL
+                        ? "Paste a Services Live link from Planning Center."
+                        : "Uses the selected plan's Live link automatically.")
+                    : nil
+            ) {
+                Toggle("Show Services Live", isOn: Binding(
+                    get: { config.showLiveView },
+                    set: { newValue in
+                        config.showLiveView = newValue
+                        if newValue, liveWarningShown == false {
+                            liveWarningShown = true
+                            showLiveWarning = true
+                        }
+                        onPersist()
+                    }
+                ))
+                if config.showLiveView {
+                    Toggle("Use custom URL", isOn: persistedBinding(for: \.liveUseCustomURL))
+                    if config.liveUseCustomURL {
+                        TextField("Services Live URL", text: Binding(
+                            get: { config.liveURLOverride ?? "" },
+                            set: { newValue in
+                                config.liveURLOverride = newValue
+                                onPersist()
+                            }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                    }
                 }
             }
         }
@@ -1589,6 +1321,234 @@ struct PCOModuleSettingsInspector: View {
         } message: {
             Text("You’ll need to log in to Planning Center Live inside the embedded view the first time.")
         }
+    }
+
+    /// The summary line's fields: drag to reorder, eye to hide.
+    private var summaryLineFields: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Summary line fields")
+            HStack(spacing: 4) {
+                ForEach(summaryLineOrderNormalized) { field in
+                    let isHidden = summaryLineHiddenSet.contains(field)
+
+                    HStack(spacing: 6) {
+                        Text(field.title)
+                            .font(.callout)
+
+                        Button {
+                            var updated = summaryLineHiddenSet
+                            if isHidden {
+                                updated.remove(field)
+                            } else {
+                                updated.insert(field)
+                            }
+                            config.summaryLineHidden = Array(updated)
+                            onPersist()
+                        } label: {
+                            Image(systemName: isHidden ? "eye.slash" : "eye")
+                                .foregroundStyle(.secondary)
+                                .frame(width: 16, height: 16)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isHidden ? "Show \(field.title)" : "Hide \(field.title)")
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 4)
+                    .background(Color.primary.opacity(0.06))
+                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                    .opacity(isHidden ? 0.45 : 1)
+                    .overlay(alignment: dropIndicatorAfter ? .trailing : .leading) {
+                        if dropIndicatorField == field {
+                            Rectangle()
+                                .fill(Color.accentColor.opacity(0.9))
+                                .frame(width: 2)
+                                .padding(.vertical, 2)
+                        }
+                    }
+                    .onDrag {
+                        draggingSummaryField = field
+                        return NSItemProvider(object: field.id as NSString)
+                    }
+                    .onDrop(
+                        of: [UTType.text],
+                        delegate: SummaryFieldDropDelegate(
+                            target: field,
+                            order: summaryLineOrderBinding,
+                            dragging: $draggingSummaryField,
+                            indicatorField: $dropIndicatorField,
+                            indicatorAfter: $dropIndicatorAfter
+                        )
+                    )
+                }
+            }
+            ModuleSettingsFootnote("Drag to reorder. Click the eye to hide a field.")
+        }
+    }
+
+    private var rundownColumnsSection: some View {
+        ModuleSettingsSection(
+            "Columns",
+            footnote: "In Edit mode, drag the grips between the rundown's column headers to resize a column, or double-click one to fit its content."
+        ) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], alignment: .leading, spacing: 8) {
+                optionChip("Icons", isSelected: config.showRundownItemTypeIcons) {
+                    toggleRundownColumn(\.showRundownItemTypeIcons)
+                }
+                optionChip("Service times", isSelected: config.showRundownServiceTimeColumn) {
+                    toggleRundownColumn(\.showRundownServiceTimeColumn)
+                }
+                optionChip("Leader", isSelected: config.showRundownLeaderColumn) {
+                    toggleRundownColumn(\.showRundownLeaderColumn)
+                }
+                optionChip("Key", isSelected: config.showRundownKeyColumn) {
+                    toggleRundownColumn(\.showRundownKeyColumn)
+                }
+                optionChip("Type", isSelected: config.showRundownTypeColumn) {
+                    toggleRundownColumn(\.showRundownTypeColumn)
+                }
+                optionChip("Length", isSelected: config.showRundownLengthColumn) {
+                    toggleRundownColumn(\.showRundownLengthColumn)
+                }
+                optionChip("Arrangement", isSelected: config.showRundownArrangementColumn) {
+                    toggleRundownColumn(\.showRundownArrangementColumn)
+                }
+                optionChip("BPM", isSelected: config.showRundownBPMColumn) {
+                    toggleRundownColumn(\.showRundownBPMColumn)
+                }
+                optionChip("CCLI", isSelected: config.showRundownCCLIColumn) {
+                    toggleRundownColumn(\.showRundownCCLIColumn)
+                }
+                optionChip("Sequence", isSelected: config.showRundownSequenceColumn) {
+                    toggleRundownColumn(\.showRundownSequenceColumn)
+                }
+                optionChip("Notes", isSelected: config.showRundownNotesColumn) {
+                    toggleRundownColumn(\.showRundownNotesColumn)
+                }
+                optionChip("My notes", isSelected: config.showRundownMyNotesColumn) {
+                    toggleRundownColumn(\.showRundownMyNotesColumn)
+                }
+            }
+
+            Button("Reset column widths") {
+                config.resetRundownColumnWidths()
+                onPersist()
+            }
+            .dashboardLinkButtonStyle()
+            .disabled(!config.hasCustomRundownColumnWidths)
+        }
+    }
+
+    private var leaderColumnSection: some View {
+        ModuleSettingsSection("Leader column", footnote: Self.leaderStyleFootnote(for: config)) {
+            ModuleSettingsRow("Show") {
+                Picker("Show", selection: persistedBinding(for: \.rundownLeaderStyle)) {
+                    ForEach(PCORundownLeaderStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+
+            if !config.rundownLeaderStyle.showsBadges {
+                Toggle("Photo beside name", isOn: persistedBinding(for: \.rundownLeaderShowsPhotoWithName))
+            }
+
+            if config.rundownLeaderStyle == .photo
+                || (!config.rundownLeaderStyle.showsBadges && config.rundownLeaderShowsPhotoWithName) {
+                ModuleSettingsRow("Photos from") {
+                    Picker("Photos from", selection: persistedBinding(for: \.rundownLeaderPhotoSource)) {
+                        ForEach(PersonPhotoSource.allCases) { source in
+                            Text(source.title).tag(source)
+                        }
+                    }
+                    .labelsHidden()
+                }
+            }
+        }
+    }
+
+    private var serviceTimesColumnSection: some View {
+        ModuleSettingsSection("Service times column", footnote: config.rundownServiceTimeCellStyle.footnote) {
+            ModuleSettingsRow("Show") {
+                Picker("Show", selection: persistedBinding(for: \.rundownServiceTimeCellStyle)) {
+                    ForEach(PCORundownServiceTimeCellStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+        }
+    }
+
+    private var notesColumnSection: some View {
+        ModuleSettingsSection(
+            "Notes column",
+            footnote: availableRundownNoteCategories.isEmpty
+                ? "Refresh the rundown to load available note categories."
+                : (usesDefaultRundownNoteCategorySelection
+                    ? "All note categories are visible."
+                    : "Only the selected note categories appear in the Notes column. Clear all to show none.")
+        ) {
+            if !availableRundownNoteCategories.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(availableRundownNoteCategories, id: \.self) { category in
+                        let isSelected = usesDefaultRundownNoteCategorySelection || selectedRundownNoteCategories.contains(category)
+                        optionChip(category, isSelected: isSelected) {
+                            var updated = selectedRundownNoteCategories
+                            if usesDefaultRundownNoteCategorySelection {
+                                updated = Set(availableRundownNoteCategories)
+                            }
+                            if updated.contains(category) {
+                                updated.remove(category)
+                            } else {
+                                updated.insert(category)
+                            }
+                            updateRundownNoteCategorySelection(updated)
+                        }
+                    }
+                }
+                if !usesDefaultRundownNoteCategorySelection {
+                    Button("Show all") {
+                        config.rundownVisibleNoteCategories = nil
+                        onPersist()
+                    }
+                    .dashboardLinkButtonStyle()
+                }
+            }
+        }
+    }
+
+    /// The "not signed in" and "tab not set up" notices above the sections.
+    @ViewBuilder
+    private func setupBanner(
+        title: String,
+        systemImage: String,
+        message: String,
+        actionLabel: String? = nil,
+        action: (() -> Void)? = nil
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: systemImage).font(.headline)
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let actionLabel, let action {
+                Button(actionLabel, action: action).buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+        )
     }
 }
 

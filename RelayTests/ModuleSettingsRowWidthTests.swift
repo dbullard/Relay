@@ -16,6 +16,18 @@ final class ModuleSettingsRowWidthTests: XCTestCase {
         NSHostingView(rootView: view).fittingSize.width
     }
 
+    /// The inspector panel less its side padding.
+    private let panelWidth: CGFloat = 380 - 2 * 24
+
+    /// A whole settings view's width when offered the panel's width, as the inspector does, so
+    /// footnotes wrap; anything that can't shrink to fit (a long pop-up, a fixed-size row)
+    /// still pushes past it.
+    private func fittedWidth<V: View>(_ view: V) -> CGFloat {
+        NSHostingController(rootView: view)
+            .sizeThatFits(in: CGSize(width: panelWidth, height: .greatestFiniteMagnitude))
+            .width
+    }
+
     func testTheSPLWeightingRowFits() {
         let row = ModuleSettingsRow("Weighting") {
             Picker("Weighting", selection: .constant(DbWeighting.ca)) {
@@ -48,12 +60,28 @@ final class ModuleSettingsRowWidthTests: XCTestCase {
             var config = DAWTransportModuleConfiguration()
             config.dawType = dawType
             let view = DAWTransportModuleSettingsHost(config: .constant(config), onPersist: {})
-            // Offer the inspector's width, as the panel does, so footnotes wrap; anything that
-            // can't shrink to fit (a long pop-up, a fixed-size row) still pushes past it.
-            let panelWidth: CGFloat = 380 - 2 * 24
-            let size = NSHostingController(rootView: view)
-                .sizeThatFits(in: CGSize(width: panelWidth, height: .greatestFiniteMagnitude))
-            XCTAssertLessThanOrEqual(size.width, panelWidth, "\(dawType.title) settings are \(size.width) pt wide")
+            XCTAssertLessThanOrEqual(fittedWidth(view), panelWidth, "\(dawType.title) settings are \(fittedWidth(view)) pt wide")
+        }
+    }
+
+    /// Person settings with each source, and with long Planning Center names in the pop-ups.
+    func testThePersonSettingsFitTheInspector() {
+        let longTeam = "Production Team – Audio, Video and Lighting"
+        let longPosition = "Front of House Audio Engineer (Main Service)"
+        for source in [PersonTileSource.custom, .pcoTeam] {
+            var model = PersonTileModel(name: "Alexandra Montgomery-Whitfield", role: "Worship Leader", initials: "")
+            model.source = source
+            model.pcoTeamName = longTeam
+            model.pcoPositionName = longPosition
+            let view = PersonModuleSettingsView(
+                model: .constant(model),
+                isPCOConfigured: true,
+                availablePositions: [longPosition],
+                availablePositionsByTeamName: [longTeam: [longPosition]],
+                assignmentCandidatesByLookupKey: [:],
+                onPersist: {}
+            )
+            XCTAssertLessThanOrEqual(fittedWidth(view), panelWidth, "\(source) settings are \(fittedWidth(view)) pt wide")
         }
     }
 
