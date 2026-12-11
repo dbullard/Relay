@@ -858,6 +858,11 @@ struct DashboardTileContainer: View {
         )
         let coreTile = DashboardTileShell(
             tile: tile,
+            titleText: TileTitleHeader.text(
+                name: tile.name,
+                index: tab.tiles.firstIndex(where: { $0.id == tile.id }),
+                capitalization: (tile.titleStyle ?? .standard).capitalization
+            ),
             size: size,
             cornerRadius: tileCornerRadius,
             activeSnapEdges: activeSnapEdges,
@@ -1495,7 +1500,8 @@ struct DashboardTileContainer: View {
             let plan = DashboardModuleLayoutPlan(
                 modules: modules,
                 layout: tile.moduleLayout,
-                tileSize: size,
+                // The modules get the space below the name's header row.
+                tileSize: tile.moduleAreaSize(for: size),
                 contentPadding: tile.resolvedContentPadding,
                 spacing: tile.resolvedModuleSpacing
             )

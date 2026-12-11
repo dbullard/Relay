@@ -121,4 +121,13 @@ final class TileTitleStyleTests: XCTestCase {
         XCTAssertEqual(other.titleStyle, barStyle)
         XCTAssertEqual(other.name, "Keep")
     }
+
+    func test_headerText_fallsBackToPosition() {
+        XCTAssertEqual(TileTitleHeader.text(name: "  ", index: 2, capitalization: .normal), "Tile 3")
+    }
+
+    func test_headerText_appliesCapitalization() {
+        XCTAssertEqual(TileTitleHeader.text(name: "Pastor Mic", index: 0, capitalization: .uppercase), "PASTOR MIC")
+        XCTAssertEqual(TileTitleHeader.text(name: "Pastor Mic", index: 0, capitalization: .normal), "Pastor Mic")
+    }
 }

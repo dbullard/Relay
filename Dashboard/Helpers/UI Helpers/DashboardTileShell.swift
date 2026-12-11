@@ -6,10 +6,13 @@ struct DashboardTileShell<Content: View>: View {
     let cornerRadius: CGFloat
     let activeSnapEdges: Set<DashboardTileSnapEdge>
     let isLiveMode: Bool
+    /// What the header row shows when the tile's name is on.
+    let titleText: String
     let content: Content
 
     init(
         tile: DashboardTileModel,
+        titleText: String,
         size: CGSize,
         cornerRadius: CGFloat,
         activeSnapEdges: Set<DashboardTileSnapEdge>,
@@ -17,6 +20,7 @@ struct DashboardTileShell<Content: View>: View {
         @ViewBuilder content: () -> Content
     ) {
         self.tile = tile
+        self.titleText = titleText
         self.size = size
         self.cornerRadius = cornerRadius
         self.activeSnapEdges = activeSnapEdges
@@ -25,7 +29,19 @@ struct DashboardTileShell<Content: View>: View {
     }
 
     var body: some View {
-        content
+        // One VStack whether or not the name shows, so turning it on or off doesn't
+        // rebuild the modules.
+        VStack(spacing: 0) {
+            if tile.showsTitle {
+                DashboardTileTitleHeader(
+                    text: titleText,
+                    style: tile.titleStyle ?? .standard,
+                    contentPadding: tile.resolvedContentPadding
+                )
+            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
             .frame(
                 width: size.width,
                 height: size.height,
@@ -56,11 +72,6 @@ struct DashboardTileShell<Content: View>: View {
                     activeEdges: activeSnapEdges,
                     isLiveMode: isLiveMode
                 )
-            }
-            .overlay(alignment: .topLeading) {
-                if tile.showsTitle {
-                    DashboardTileTitleBadge(name: tile.name)
-                }
             }
     }
 }
