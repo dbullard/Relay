@@ -9722,15 +9722,14 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     /// True when the document is still the auto-generated blank state —
     /// one tab with no user-added tiles (or an empty canvas with no associated file).
     /// In this state, opening a file should never prompt to save.
+    /// The default "Tab 1" the app creates on fresh launch, untouched: one tab of empty
+    /// tiles and no automation nodes.
     private var isDefaultBlankDocument: Bool {
-        guard !saveState.hasAssociatedFile else { return false }
-        // Blank if there's exactly one tab containing only auto-placed empty tiles
-        // (the default "Tab 1" the app creates on fresh launch).
-        if tabs.count == 1 {
-            let tile = tabs[0].tiles
-            return tile.isEmpty || tile.allSatisfy { $0.kind == .empty && ($0.modules?.isEmpty ?? true) }
-        }
-        return false
+        DashboardBlankDocument.isBlank(
+            hasAssociatedFile: saveState.hasAssociatedFile,
+            tabs: tabs,
+            universalGraph: universalGraph
+        )
     }
 
     private func requestNewDashboard() {
