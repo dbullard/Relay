@@ -307,6 +307,8 @@ struct DashboardTileEditView: View {
     @State private var lastModuleDragEnd = Date.distantPast
     /// Where a ⇧-click range starts.
     @State private var moduleSelectionAnchorID: UUID?
+    /// The last delete from the Modules tab, offered for undo until it times out.
+    @State private var recentModuleDeletion: RecentModuleDeletion?
     /// Prevents initial state seeding / ColorPicker quirks from immediately saving a default color (e.g. white) on device.
     @State private var hasInitializedInspectorState: Bool = false
     /// True while we are programmatically seeding inspector @State from the selected tile.
@@ -2062,76 +2064,17 @@ extension DashboardTileEditView {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    // The list's + button adds modules once there are any; until then
+                    // adding one is the main thing to do here.
+                    addModuleLargeButton
                 } else {
                     moduleOrderList
-
-                    // Delete sits at the far end, away from Duplicate. It's also in each
-                    // row's context menu (and swipe/Delete key on macOS).
-                    HStack(spacing: 12) {
-                        Button {
-                            duplicateModules(selectedModuleIDs)
-                        } label: {
-                            Label("Duplicate", systemImage: "doc.on.doc")
-                        }
-                        .disabled(selectedModuleIDs.isEmpty)
-
-                        if selectedModuleIDs.isEmpty {
-                            Text("Select a module")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer(minLength: 12)
-
-                        Button(role: .destructive) {
-                            deleteModules(selectedModuleIDs)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                        .foregroundStyle(selectedModuleIDs.isEmpty ? Color.secondary : Color.red)
-                        .disabled(selectedModuleIDs.isEmpty)
+                    if let deletion = recentModuleDeletion,
+                       dashboardUndoManager?.undoActionName == Self.removeModuleUndoName {
+                        moduleDeletionUndoBar(deletion)
                     }
-                    .font(.callout)
                 }
 
-                // Add Module button styled like the dashboard "+" menu rows
-                Button {
-                    showsModuleCatalogModal = true
-                } label: {
-                    HStack(spacing: 14) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.accentColor.opacity(0.22))
-                            DashboardSymbolImage("square.grid.2x2")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(colorScheme == .dark ? Color.white : Color.accentColor)
-                        }
-                        .frame(width: 36, height: 36)
-
-                        Text("Add Module")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-
-                        Spacer(minLength: 0)
-
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.70 : 0.16))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(inspectorSectionStrokeColor, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 10)
             }
         }
         .sheet(isPresented: $showsModuleCatalogModal) {
@@ -2332,6 +2275,10 @@ extension DashboardTileEditView {
             ForEach(Array(modules.enumerated()), id: \.element.id) { index, module in
                 moduleOrderRow(module, index: index, count: modules.count)
             }
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(height: 1)
+            moduleListFooter
         }
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -2419,6 +2366,136 @@ extension DashboardTileEditView {
         .accessibilityAction(named: "Move Up") { moveModuleUpInline(module) }
         .accessibilityAction(named: "Move Down") { moveModuleDownInline(module) }
         .accessibilityAction(named: "Delete") { deleteModules([module.id]) }
+    }
+
+    static let removeModuleUndoName = "Remove Module"
+
+    /// What the footer's Delete and Duplicate act on: the highlighted rows.
+    private var moduleFooterTargets: Set<UUID> {
+        if !selectedModuleIDs.isEmpty { return selectedModuleIDs }
+        return activeSelectedModule.map { [$0.id] } ?? []
+    }
+
+    /// + / − / Duplicate along the bottom edge of the list, as under lists in System Settings.
+    private var moduleListFooter: some View {
+        let targets = moduleFooterTargets
+        let deleteTitle = targets.count > 1 ? "Delete \(targets.count) Modules" : "Delete Module"
+        let duplicateTitle = targets.count > 1 ? "Duplicate \(targets.count) Modules" : "Duplicate Module"
+        return HStack(spacing: 0) {
+            moduleFooterButton("plus", title: "Add Module") {
+                showsModuleCatalogModal = true
+            }
+            moduleFooterButton("minus", title: deleteTitle) {
+                deleteModules(targets)
+            }
+            .disabled(targets.isEmpty)
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(width: 1, height: 16)
+                .padding(.horizontal, 4)
+            moduleFooterButton("plus.square.on.square", title: duplicateTitle) {
+                duplicateModules(targets)
+            }
+            .disabled(targets.isEmpty)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func moduleFooterButton(_ systemImage: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+#if os(macOS)
+                .frame(width: 32, height: 28)
+#else
+                .frame(width: 44, height: 44)
+#endif
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    /// Shown after a delete until it is undone, replaced or times out.
+    private func moduleDeletionUndoBar(_ deletion: RecentModuleDeletion) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "trash")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(deletion.title)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Button("Undo") { undoRecentModuleDeletion() }
+            Button {
+                recentModuleDeletion = nil
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Dismiss")
+            .help("Dismiss")
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .task(id: deletion.id) {
+            try? await Task.sleep(for: .seconds(8))
+            if recentModuleDeletion?.id == deletion.id { recentModuleDeletion = nil }
+        }
+    }
+
+    /// Undoes the delete only while it is still the last thing done.
+    private func undoRecentModuleDeletion() {
+        defer { recentModuleDeletion = nil }
+        guard let manager = dashboardUndoManager,
+              manager.canUndo,
+              manager.undoActionName == Self.removeModuleUndoName else { return }
+        manager.undo()
+    }
+
+    /// The big Add Module button, shown while the tile has no modules.
+    private var addModuleLargeButton: some View {
+        Button {
+            showsModuleCatalogModal = true
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.22))
+                    DashboardSymbolImage("square.grid.2x2")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(colorScheme == .dark ? Color.white : Color.accentColor)
+                }
+                .frame(width: 36, height: 36)
+
+                Text("Add Module")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.70 : 0.16))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(inspectorSectionStrokeColor, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
     }
 
     @ViewBuilder
@@ -3763,8 +3840,14 @@ extension DashboardTileEditView {
         if let current = selectedModuleID, ids.contains(current) {
             selectedModuleID = nil
         }
+        let names = sortedModules.filter { ids.contains($0.id) }.map { TileOverviewModules.title(for: $0.kind) }
+        // Each removal registers an undo step; one event groups them, so one Undo
+        // brings them all back.
         ids.forEach { onRemoveModule($0) }
         selectedModuleIDs.subtract(ids)
+        recentModuleDeletion = RecentModuleDeletion(
+            title: names.count == 1 ? "\(names[0]) deleted" : "\(names.count) modules deleted"
+        )
     }
 
     private func duplicateModules(_ ids: Set<UUID>) {
@@ -3963,4 +4046,10 @@ private struct InspectorResetButtonLabel: View {
             .frame(minWidth: Self.minimumHitSize, minHeight: Self.minimumHitSize)
             .contentShape(Rectangle())
     }
+}
+
+/// A delete in the tile inspector's Modules tab that can still be undone.
+struct RecentModuleDeletion: Equatable {
+    let id = UUID()
+    let title: String
 }
