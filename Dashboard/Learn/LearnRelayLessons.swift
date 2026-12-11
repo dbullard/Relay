@@ -166,7 +166,7 @@ enum LearnRelayCatalog {
                 shortcuts: [
                     LearnShortcut(keys: "⌘G", action: "Group"),
                     LearnShortcut(keys: "⌘⇧H", action: "Hide or show"),
-                    LearnShortcut(keys: "⌘⌥G", action: "Snap to grid"),
+                    LearnShortcut(keys: "⌘⇧'", action: "Snap to grid"),
                     LearnShortcut(keys: "⌘;", action: "Guides")
                 ],
                 showMe: nil,
@@ -318,7 +318,7 @@ enum LearnRelayCatalog {
                     "Pick a category or type in the search field to narrow the list.",
                     "Add your own with New Variable, then use them in Text modules and automations."
                 ],
-                shortcuts: [LearnShortcut(keys: "⌥⌘V", action: "Variables")],
+                shortcuts: [LearnShortcut(keys: "⌃⌘V", action: "Variables")],
                 showMe: .variables,
                 clipDescription: "The Variables window shows the Wireless category, with each sample receiver's channels. \"battery\" is typed in the search field and the list narrows to each channel's battery level."
             ),

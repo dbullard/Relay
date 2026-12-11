@@ -14,8 +14,8 @@ struct DashboardKeyboardShortcutsView: View {
             title: "Tabs",
             items: [
                 ("Cmd + T", "New Tab", nil),
-                ("Cmd + [", "Select Previous Tab", "Works in Live Mode"),
-                ("Cmd + ]", "Select Next Tab", "Works in Live Mode"),
+                ("Cmd + [", "Select Previous Tab", "Also Cmd + Shift + [ or Control + Shift + Tab. Works in Live Mode"),
+                ("Cmd + ]", "Select Next Tab", "Also Cmd + Shift + ] or Control + Tab. Works in Live Mode"),
                 ("Cmd + Option + [", "Select First Tab", "Works in Live Mode"),
                 ("Cmd + Option + ]", "Select Last Tab", "Works in Live Mode")
             ]
@@ -32,16 +32,17 @@ struct DashboardKeyboardShortcutsView: View {
                 ("Cmd + + or Cmd + =", "Zoom In", nil),
                 ("Cmd + -", "Zoom Out", nil),
                 ("Cmd + 0", "Actual Size", nil),
-                ("Cmd + '", "Toggle Show Guides", nil),
-                ("Cmd + Option + G", "Toggle Snap to Grid", nil),
-                ("Cmd + Control + M", "Toggle Auto-Hide Toolbar", nil)
+                ("Cmd + '", "Toggle Show Grid", nil),
+                ("Cmd + Shift + '", "Toggle Snap to Grid", nil),
+                ("Cmd + ;", "Toggle Show Guides", nil),
+                ("Cmd + Option + T", "Toggle Auto-Hide Toolbar", nil)
             ]
         ),
         SectionModel(
             title: "Window",
             items: [
-                ("Cmd + Option + V", "Show Variables", "Mac only"),
-                ("Cmd + Option + R", "Show Rosters", "Mac only")
+                ("Cmd + Control + V", "Show Variables", "Mac only"),
+                ("Cmd + Control + R", "Show Rosters", "Mac only")
             ]
         ),
         SectionModel(
@@ -53,6 +54,8 @@ struct DashboardKeyboardShortcutsView: View {
                 ("Cmd + V", "Paste Tiles or Nodes", "Works across tabs and dashboards"),
                 ("Cmd + A", "Select All Tiles or Nodes", nil),
                 ("Cmd + D", "Duplicate Selected Tile or Node", nil),
+                ("Cmd + Option + C", "Copy Style", "The selected tile's look, without its size or modules"),
+                ("Cmd + Option + V", "Paste Style", "Onto the selected tiles. Doesn't change the clipboard"),
                 ("Cmd + G", "Group Selected Tiles", nil),
                 ("Delete", "Delete Selected Tiles or Nodes", "Edit Mode only"),
                 ("Cmd + Shift + H", "Hide or Show Selected", nil)

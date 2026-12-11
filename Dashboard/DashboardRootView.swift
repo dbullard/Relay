@@ -4520,6 +4520,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 toggleVisibility(forTileIDs: ids)
             }
             .background(zoomInAlternateShortcut)
+            .background(tabSwitchAlternateShortcuts)
 
         let c = b
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAlignSelectionRequested)) { note in
@@ -4714,7 +4715,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         }
         if canEdit && !isGraph && selectionCount > 0 && DashboardClipboard.hasTileStyle {
             items.append(.init(id: "edit.pasteStyle", title: DashboardMenuTitles.pasteStyle(count: selectionCount),
-                               section: .commands, systemImage: "paintbrush.pointed", shortcut: "⌥⇧⌘V",
+                               section: .commands, systemImage: "paintbrush.pointed", shortcut: "⌥⌘V",
                                keywords: ["format", "look"]) {
                 pasteTileStyle(onto: nil)
             })
@@ -4859,15 +4860,15 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             items.append(.init(id: "view.actualSize", title: "Actual Size", section: .commands, systemImage: "1.magnifyingglass", shortcut: "⌘0", keywords: ["zoom", "100%"]) {
                 post(.dashboardViewportZoomRequested, ViewportZoomCommand.actualSize)
             })
-            items.append(.init(id: "view.grid", title: showGridEnabled ? "Hide Grid" : "Show Grid", section: .commands, systemImage: "grid") {
+            items.append(.init(id: "view.grid", title: showGridEnabled ? "Hide Grid" : "Show Grid", section: .commands, systemImage: "grid", shortcut: "⌘'") {
                 showGridEnabled.toggle()
             })
             items.append(.init(id: "view.snap", title: snapToGridEnabled ? "Turn Off Snap to Grid" : "Turn On Snap to Grid",
-                               section: .commands, systemImage: "dot.square", shortcut: "⌥⌘G") {
+                               section: .commands, systemImage: "dot.square", shortcut: "⇧⌘'") {
                 snapToGridEnabled.toggle()
             })
             items.append(.init(id: "view.guides", title: showGuidesEnabled ? "Hide Guides" : "Show Guides",
-                               section: .commands, systemImage: "ruler", shortcut: "⌘'") {
+                               section: .commands, systemImage: "ruler", shortcut: "⌘;") {
                 showGuidesEnabled.toggle()
             })
         }
@@ -4880,7 +4881,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             showSystemUsage.toggle()
         })
         #if os(macOS)
-        let variablesShortcut: String? = "⌥⌘V"
+        let variablesShortcut: String? = "⌃⌘V"
         #else
         let variablesShortcut: String? = nil
         #endif
@@ -4888,7 +4889,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             post(.relayShowSharedValues)
         })
         #if os(macOS)
-        items.append(.init(id: "window.rosters", title: "Rosters", section: .commands, systemImage: "person.3", shortcut: "⌥⌘R", keywords: ["people", "team"]) {
+        items.append(.init(id: "window.rosters", title: "Rosters", section: .commands, systemImage: "person.3", shortcut: "⌃⌘R", keywords: ["people", "team"]) {
             post(.dashboardShowRostersRequested)
         })
         #endif
@@ -5304,6 +5305,35 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         .opacity(0)
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
+    }
+
+    /// The tab-switching keys of Safari, Finder and Xcode (⇧⌘[ ⇧⌘] and ⌃⇧Tab ⌃Tab), alongside
+    /// the Tabs menu's ⌘[ and ⌘] (a menu item takes only one shortcut). Like those, they work in
+    /// Live Mode.
+    private var tabSwitchAlternateShortcuts: some View {
+        ZStack {
+            tabSwitchShortcut("Select Previous Tab", .dashboardSelectPreviousTabRequested, "[", [.command, .shift])
+            tabSwitchShortcut("Select Next Tab", .dashboardSelectNextTabRequested, "]", [.command, .shift])
+            tabSwitchShortcut("Select Previous Tab", .dashboardSelectPreviousTabRequested, .tab, [.control, .shift])
+            tabSwitchShortcut("Select Next Tab", .dashboardSelectNextTabRequested, .tab, [.control])
+        }
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
+    private func tabSwitchShortcut(
+        _ title: String,
+        _ request: Notification.Name,
+        _ key: KeyEquivalent,
+        _ modifiers: EventModifiers
+    ) -> some View {
+        Button(title) {
+            NotificationCenter.default.post(name: request, object: nil)
+        }
+        .keyboardShortcut(key, modifiers: modifiers)
+        .buttonStyle(.plain)
+        .opacity(0)
+        .frame(width: 0, height: 0)
     }
 
     /// View ▸ Zoom In / Zoom Out / Actual Size on the canvas viewport, with the same limits

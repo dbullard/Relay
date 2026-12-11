@@ -207,7 +207,7 @@ struct RelayCommands: Commands {
             }
             .keyboardShortcut("d", modifiers: [.command])
 
-            // ⌥⌘C as in Keynote and Pages. Their ⌥⌘V is Window ▸ Variables here.
+            // ⌥⌘C and ⌥⌘V, as in Keynote, Pages and Numbers.
             Button("Copy Style") {
                 post(.copyTileStyleRequested)
             }
@@ -217,7 +217,7 @@ struct RelayCommands: Commands {
             Button(DashboardMenuTitles.pasteStyle(count: menu.selectedTileCount)) {
                 post(.pasteTileStyleRequested)
             }
-            .keyboardShortcut("v", modifiers: [.command, .option, .shift])
+            .keyboardShortcut("v", modifiers: [.command, .option])
             .disabled(!canEditCanvasTiles || menu.selectedTileCount == 0 || !menuState.hasCopiedTileStyle)
 
             // The root view routes this to the graph's node delete in Automation view.
@@ -381,23 +381,26 @@ struct RelayCommands: Commands {
 
             Divider()
 
+            // Grid ⌘', snap ⇧⌘' and guides ⌘;, as in Adobe's apps. ⌥⌘G is Group in Keynote, so
+            // snapping stays off it. Relay has no Spelling menu, so ⌘; doesn't take Check Spelling.
+            // Keep DashboardKeyboardShortcutsView, the command palette and the Learn lessons in sync.
             Toggle("Show Grid", isOn: $showGridEnabled)
+                .keyboardShortcut("'", modifiers: [.command])
 
             Toggle("Snap to Grid", isOn: $snapToGridEnabled)
-                .keyboardShortcut("g", modifiers: [.command, .option])
+                .keyboardShortcut("'", modifiers: [.command, .shift])
 
-            // Cmd+; is the system Check Spelling shortcut and Option+Cmd+M is Minimize All,
-            // so these use free combinations instead (keep DashboardKeyboardShortcutsView in sync).
             Toggle("Show Guides", isOn: $showGuidesEnabled)
-                .keyboardShortcut("'", modifiers: [.command])
+                .keyboardShortcut(";", modifiers: [.command])
 
             Divider()
 
             Toggle("Live Mode", isOn: $liveModeEnabled)
                 .keyboardShortcut("l", modifiers: [.command])
 
+            // ⌥⌘T is the Mac's Show/Hide Toolbar shortcut. (⌥⌘M is Minimize All.)
             Toggle("Auto-Hide Toolbar", isOn: $toolbarAutoHideEnabled)
-                .keyboardShortcut("m", modifiers: [.command, .control])
+                .keyboardShortcut("t", modifiers: [.command, .option])
 
             Divider()
 
@@ -408,16 +411,17 @@ struct RelayCommands: Commands {
 
 #if os(macOS)
         // Window menu: the floating panels. (iPadOS has no window-list placement.)
+        // ⌃⌘: ⌥⌘V is Paste Style.
         CommandGroup(before: .windowList) {
             Button("Variables") {
                 post(.relayShowSharedValues)
             }
-            .keyboardShortcut("v", modifiers: [.command, .option])
+            .keyboardShortcut("v", modifiers: [.command, .control])
 
             Button("Rosters") {
                 post(.dashboardShowRostersRequested)
             }
-            .keyboardShortcut("r", modifiers: [.command, .option])
+            .keyboardShortcut("r", modifiers: [.command, .control])
 
             Divider()
         }
