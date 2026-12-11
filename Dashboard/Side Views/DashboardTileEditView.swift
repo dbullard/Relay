@@ -3617,10 +3617,13 @@ extension DashboardTileEditView {
                 }
 
                 if let plan, plan.isOverflowing {
+                    let needed = Self.points(plan.requestedFixedHeight + plan.autoMinimumHeight)
+                    let room = Self.points(plan.availableHeight)
                     inspectorWarning(
-                        "Fixed heights need \(Self.points(plan.requestedFixedHeight + plan.autoMinimumHeight)), "
-                        + "but the tile has room for \(Self.points(plan.availableHeight)). "
-                        + "Every module is drawn smaller."
+                        plan.requestedFixedHeight > 0
+                            ? "Fixed heights need \(needed), but the tile has room for \(room). Every module is drawn smaller."
+                            : "The modules need at least \(needed), but the tile has room for \(room). "
+                                + "Make the tile taller or use less spacing."
                     )
                     let fitted = plan.fittedFixedHeights
                     if !fitted.isEmpty {
