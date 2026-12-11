@@ -4571,6 +4571,9 @@ extension DashboardTileEditView {
                 nameDraft = tileRawName
                 nameDraftTileID = newID
             }
+            // Closing the inspector or picking another tile rebuilds it without a focus
+            // change, so keep a typed name as the size fields do. Unchanged is a no-op.
+            .onDisappear { commitNameDraft() }
             .onReceive(NotificationCenter.default.publisher(for: .focusTileNameFieldRequested)) { note in
                 guard (note.object as? UUID) == tileID else { return }
                 isNameFieldFocused = true
