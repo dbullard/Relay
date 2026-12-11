@@ -117,3 +117,14 @@ enum ViewportZoomCommand: String {
         }
     }
 }
+
+/// Which tile an open inspector edits once a command replaces the selection with
+/// `selection` (in tab order): the copy of the tile it was editing, when the command made
+/// copies; else that tile, if still selected; else the first selected tile. Nil closes it.
+enum InspectorTileFollow {
+    static func editingTile(selection: [UUID], previous: UUID?, copyOf: [UUID: UUID] = [:]) -> UUID? {
+        if let previous, let copy = copyOf[previous], selection.contains(copy) { return copy }
+        if let previous, selection.contains(previous) { return previous }
+        return selection.first
+    }
+}

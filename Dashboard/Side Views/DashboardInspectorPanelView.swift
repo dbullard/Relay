@@ -323,8 +323,8 @@ struct DashboardInspectorPanelView: View {
                 markUnsavedAndScheduleSave()
             },
 
-            onSaveTileAppearance: { style, opacity, radius, color, gradient in
-                commitTileEdit("Edit Tile Appearance", toSelection: isMultiTileEdit) { tile in
+            onSaveTileAppearance: { style, opacity, radius, color, gradient, changed in
+                commitFormattingEdit("Edit Tile Appearance", changed: changed, toSelection: isMultiTileEdit) { tile in
                     tile.backgroundStyle = style
                     tile.backgroundOpacity = opacity
                     tile.cornerRadius = radius
@@ -374,8 +374,8 @@ struct DashboardInspectorPanelView: View {
                 }
             },
 
-            onSaveTileSpacing: { edges, gap in
-                commitTileEdit("Edit Tile Spacing", toSelection: isMultiTileEdit) { tile in
+            onSaveTileSpacing: { edges, gap, changed in
+                commitFormattingEdit("Edit Tile Spacing", changed: changed, toSelection: isMultiTileEdit) { tile in
                     tile.contentPadding = edges
                     tile.moduleSpacing = gap
                 }
@@ -460,8 +460,8 @@ struct DashboardInspectorPanelView: View {
             initialTextJustification: tileValue.textJustification,
             initialTextVerticalAlignment: tileValue.textVerticalAlignment,
 
-            onSaveTextFormatting: { size, weight, color, caps, justification, verticalAlignment in
-                commitTileEdit("Edit Text Formatting", toSelection: isMultiTileEdit) { tile in
+            onSaveTextFormatting: { size, weight, color, caps, justification, verticalAlignment, changed in
+                commitFormattingEdit("Edit Text Formatting", changed: changed, toSelection: isMultiTileEdit) { tile in
                     tile.textFontSize = size
                     tile.textFontWeight = weight
                     tile.textColor = color
@@ -664,6 +664,27 @@ struct DashboardInspectorPanelView: View {
         markUnsavedAndScheduleSave()
     }
 
+    /// A Formatting section's save. The inspector sends every value of the section, seeded
+    /// from the one tile it shows; with several tiles selected, writing them all gave every
+    /// tile that tile's values (changing opacity also copied its corner radius and colour).
+    /// So copy only the fields the person changed (`changed`); one tile takes them all.
+    private func commitFormattingEdit(
+        _ actionName: String,
+        changed: TileFieldSet,
+        toSelection: Bool,
+        _ change: (inout DashboardTileModel) -> Void
+    ) {
+        guard toSelection else {
+            commitTileEdit(actionName, toSelection: false, change)
+            return
+        }
+        var edited = tileBinding.wrappedValue
+        change(&edited)
+        commitTileEdit(actionName, toSelection: true) { tile in
+            TileFieldEdit.copy(changed, from: edited, onto: &tile)
+        }
+    }
+
     /// Applies `change` to one module of the edited tile through the same coalescing
     /// undo path, so a drag or a burst of typing in its settings is one undo step.
     private func commitModuleEdit(
@@ -751,5 +772,36 @@ extension View {
 #else
         self
 #endif
+    }
+}
+
+/// Tile fields a Formatting control changed, named by key path.
+typealias TileFieldSet = Set<PartialKeyPath<DashboardTileModel>>
+
+/// The tile fields the Formatting controls write, for copying only the changed ones onto
+/// the other selected tiles (see `commitFormattingEdit`).
+enum TileFieldEdit {
+    private struct Field {
+        let keyPath: PartialKeyPath<DashboardTileModel>
+        let copy: (DashboardTileModel, inout DashboardTileModel) -> Void
+
+        static func value<V>(_ keyPath: WritableKeyPath<DashboardTileModel, V>) -> Field {
+            Field(keyPath: keyPath, copy: { source, tile in tile[keyPath: keyPath] = source[keyPath: keyPath] })
+        }
+    }
+
+    private static let fields: [Field] = [
+        .value(\.backgroundStyle), .value(\.backgroundOpacity), .value(\.cornerRadius),
+        .value(\.backgroundCustomColor), .value(\.backgroundGradient),
+        .value(\.contentPadding), .value(\.moduleSpacing),
+        .value(\.textFontSize), .value(\.textFontWeight), .value(\.textColor),
+        .value(\.textCapitalization), .value(\.textJustification), .value(\.textVerticalAlignment)
+    ]
+
+    /// Copies each field in `changed` from `source` onto `tile`.
+    static func copy(_ changed: TileFieldSet, from source: DashboardTileModel, onto tile: inout DashboardTileModel) {
+        for field in fields where changed.contains(field.keyPath) {
+            field.copy(source, &tile)
+        }
     }
 }

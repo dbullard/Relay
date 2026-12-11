@@ -2709,6 +2709,18 @@ var body: some View {
             }
         }
     }
+    /// After Duplicate, Paste or a search reveal replaces the selection, points an open
+    /// inspector at the new tiles. Without this it kept editing the old tile: duplicating
+    /// selected the copy, but its formatting changes went to the original.
+    private func followSelectionInInspector(ordered: [UUID], copyOf: [UUID: UUID] = [:]) {
+        guard isInspectorVisible else { return }
+        if let id = InspectorTileFollow.editingTile(selection: ordered, previous: editingTileID, copyOf: copyOf) {
+            editingTileID = id
+        } else {
+            editingTileID = nil
+            isInspectorVisible = false
+        }
+    }
     private var shouldForceToolbarVisible: Bool {
         isTabInteractionActive || isTextInputActive
     }
@@ -5003,7 +5015,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     /// Selects a tile and centres the canvas on it at the current zoom.
     private func revealTile(id: UUID) {
         guard let tile = selectedTabSafe?.tiles.first(where: { $0.id == id }) else { return }
-        if !isLiveMode { selectedTileIDs = [id] }
+        if !isLiveMode {
+            selectedTileIDs = [id]
+            followSelectionInInspector(ordered: [id])
+        }
         let size = effectiveTileSize(for: tile)
         let center = CGPoint(x: tile.offset.width + size.width / 2, y: tile.offset.height + size.height / 2)
         let zoom = max(0.0001, canvasViewportZoom)
@@ -5190,6 +5205,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         pushUndoSnapshot(pasted.count == 1 ? "Paste Tile" : "Paste Tiles")
         tabs[selectedTabIndex].tiles.append(contentsOf: pasted)
         selectedTileIDs = Set(pasted.map(\.id))
+        followSelectionInInspector(
+            ordered: pasted.map(\.id),
+            copyOf: Dictionary(zip(copied.map(\.id), pasted.map(\.id)), uniquingKeysWith: { first, _ in first })
+        )
         saveState.hasUnsavedChanges = true
         scheduleTabsSaveDebounced()
     }
@@ -8335,6 +8354,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             
             // We'll collect the IDs of the new copies to select them afterward.
             var newSelection: Set<UUID> = []
+            var copies: [(original: UUID, copy: UUID)] = []
             
             // Copies go in the nearest free spot beside the originals (as a group, so their
             // arrangement holds); a slight offset when the canvas has no room for that.
@@ -8361,11 +8381,16 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 let newTile = duplicatedTile(from: tile, offset: newOffset)
                 
                 newSelection.insert(newTile.id)
+                copies.append((tile.id, newTile.id))
                 tiles.append(newTile)
             }
             
             tabs[selectedTabIndex].tiles = tiles
             selectedTileIDs = newSelection
+            followSelectionInInspector(
+                ordered: copies.map(\.copy),
+                copyOf: Dictionary(copies, uniquingKeysWith: { first, _ in first })
+            )
             
             saveState.hasUnsavedChanges = true
             scheduleTabsSaveDebounced()

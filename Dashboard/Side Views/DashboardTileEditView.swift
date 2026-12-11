@@ -127,9 +127,9 @@ struct DashboardTileEditView: View {
     let initialTextCapitalization: TextCapitalizationStyle?
     let initialTextJustification: TextJustificationStyle?
     let initialTextVerticalAlignment: TextVerticalAlignmentStyle?
-    let onSaveTextFormatting: (Double?, PersonFontWeight?, CodableColor?, TextCapitalizationStyle?, TextJustificationStyle?, TextVerticalAlignmentStyle?) -> Void
+    let onSaveTextFormatting: (Double?, PersonFontWeight?, CodableColor?, TextCapitalizationStyle?, TextJustificationStyle?, TextVerticalAlignmentStyle?, TileFieldSet) -> Void
     /// Saves the tile's edge padding and module gap together, as one undo step.
-    let onSaveTileSpacing: (CGFloat, CGFloat) -> Void
+    let onSaveTileSpacing: (CGFloat, CGFloat, TileFieldSet) -> Void
     /// Writes several modules' Fixed heights at once (Fit to Tile).
     let onFitModuleHeights: ([UUID: CGFloat]) -> Void
     let initialTileSizeWidthText: String
@@ -146,7 +146,7 @@ struct DashboardTileEditView: View {
     @Binding var tab: DashboardTab
     let sharedRosters: [DashboardRoster]
     let onSavePerson: (PersonTileModel?) -> Void
-    let onSaveTileAppearance: (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?) -> Void
+    let onSaveTileAppearance: (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?, TileFieldSet) -> Void
     let onSaveShureSelection: (ExternalDevicesStore.ShureSelectedChannel?) -> Void
     var allPersonNames: [String]
 
@@ -363,13 +363,13 @@ struct DashboardTileEditView: View {
         onUpdateModuleScale: @escaping (UUID, CGFloat?) -> Void = { _, _ in },
         tab: Binding<DashboardTab>,
         onSavePerson: @escaping (PersonTileModel?) -> Void,
-        onSaveTileAppearance: @escaping (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?) -> Void,
+        onSaveTileAppearance: @escaping (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?, TileFieldSet) -> Void,
         onPreviewTileAppearance: @escaping (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?) -> Void,
         // New: tile content padding initial value + callbacks
         initialTileContentPadding: CGFloat = 0,
         initialTileModuleSpacing: CGFloat = DashboardModuleSizing.defaultModuleGap,
         onPreviewTileContentPadding: @escaping (CGFloat) -> Void = { _ in },
-        onSaveTileSpacing: @escaping (CGFloat, CGFloat) -> Void = { _, _ in },
+        onSaveTileSpacing: @escaping (CGFloat, CGFloat, TileFieldSet) -> Void = { _, _, _ in },
         onFitModuleHeights: @escaping ([UUID: CGFloat]) -> Void = { _ in },
         onSaveModuleLayout: @escaping (TileModuleLayout) -> Void = { _ in },
         onSaveShureSelection: @escaping (ExternalDevicesStore.ShureSelectedChannel?) -> Void,
@@ -381,7 +381,7 @@ struct DashboardTileEditView: View {
         initialTextCapitalization: TextCapitalizationStyle?,
         initialTextJustification: TextJustificationStyle?,
         initialTextVerticalAlignment: TextVerticalAlignmentStyle?,
-        onSaveTextFormatting: @escaping (Double?, PersonFontWeight?, CodableColor?, TextCapitalizationStyle?, TextJustificationStyle?, TextVerticalAlignmentStyle?) -> Void,
+        onSaveTextFormatting: @escaping (Double?, PersonFontWeight?, CodableColor?, TextCapitalizationStyle?, TextJustificationStyle?, TextVerticalAlignmentStyle?, TileFieldSet) -> Void,
         initialTileSizeWidthText: String = "",
         initialTileSizeHeightText: String = "",
         defaultTileSize: CGSize = CGSize(width: 260, height: 200),
@@ -1151,7 +1151,7 @@ extension DashboardTileEditView {
 
         // Tile spacing (edge padding and module gap) is persisted via this callback.
         if hasEditedTileSpacing {
-            onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing))
+            onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing), [])
         }
 
         // Tile module layout is persisted via this callback.
@@ -1167,7 +1167,8 @@ extension DashboardTileEditView {
                 CodableColor(textColor),
                 textCapitalization,
                 textJustification,
-                textVerticalAlignment
+                textVerticalAlignment,
+                []
             )
         }
 
@@ -1180,7 +1181,7 @@ extension DashboardTileEditView {
                     endColor: CodableColor(gradientEndColor)
                 )
                 : nil
-            onSaveTileAppearance(initialBackgroundStyle, backgroundOpacity, CGFloat(cornerRadius), resolvedColor, resolvedGradient)
+            onSaveTileAppearance(initialBackgroundStyle, backgroundOpacity, CGFloat(cornerRadius), resolvedColor, resolvedGradient, [])
         }
     }
 
@@ -1783,6 +1784,14 @@ extension DashboardTileEditView {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { note in
             noteUndoOrRedo(note)
+        }
+        // Here rather than on the Formatting tab's sections: the Modules tab's size warning
+        // also changes the layout ("Stack Vertically"), and a handler on a section that
+        // isn't on screen never runs, so the tile stayed horizontal.
+        .onChange(of: moduleLayout, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            hasEditedModuleLayout = true
+            onSaveModuleLayout(moduleLayout)
         }
         .onChange(of: formattingInputs, initial: false) { _, _ in
             // The tile's formatting changed. Right after an undo/redo that is a restore:
@@ -2981,44 +2990,46 @@ extension DashboardTileEditView {
         .onChange(of: backgroundOpacity, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundOpacity])
         }
         .onChange(of: cornerRadius, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.cornerRadius])
         }
         .onChange(of: backgroundColor, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundCustomColor])
         }
         .onChange(of: useGradientBackground, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
         }
         .onChange(of: gradientStartColor, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             guard useGradientBackground else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
         }
         .onChange(of: gradientEndColor, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             guard useGradientBackground else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
         }
-        .onChange(of: [tileContentPadding, tileModuleSpacing], initial: false) { _, _ in
+        // Separate handlers so each names its own field: with several tiles selected,
+        // moving Edges must not also copy Between (a preset changes both).
+        .onChange(of: tileContentPadding, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileSpacing = true
-            pushTileSpacingLive()
+            pushTileSpacingLive(changed: [\DashboardTileModel.contentPadding])
         }
-        .onChange(of: moduleLayout, initial: false) { _, _ in
+        .onChange(of: tileModuleSpacing, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
-            hasEditedModuleLayout = true
-            onSaveModuleLayout(moduleLayout)
+            hasEditedTileSpacing = true
+            pushTileSpacingLive(changed: [\DashboardTileModel.moduleSpacing])
         }
     }
 
@@ -3269,32 +3280,32 @@ extension DashboardTileEditView {
         .onChange(of: textFontSize, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textFontSize])
         }
         .onChange(of: textFontWeight, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textFontWeight])
         }
         .onChange(of: textColor, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textColor])
         }
         .onChange(of: textCapitalization, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textCapitalization])
         }
         .onChange(of: textJustification, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textJustification])
         }
         .onChange(of: textVerticalAlignment, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textVerticalAlignment])
         }
     }
 
@@ -3909,7 +3920,7 @@ extension DashboardTileEditView {
         return String(format: "%d:%02d", minutes, seconds)
     }
 
-    func pushTextFormattingLive() {
+    func pushTextFormattingLive(changed: TileFieldSet = []) {
         guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
         hasEditedTextFormatting = true
         let codableColor = CodableColor(textColor)
@@ -3921,11 +3932,12 @@ extension DashboardTileEditView {
             codableColor,
             textCapitalization,
             textJustification,
-            textVerticalAlignment
+            textVerticalAlignment,
+            changed
         )
     }
 
-    func pushTileAppearanceLive() {
+    func pushTileAppearanceLive(changed: TileFieldSet = []) {
         guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
         hasEditedTileAppearance = true
         let codableColor = CodableColor(backgroundColor)
@@ -3941,15 +3953,16 @@ extension DashboardTileEditView {
             backgroundOpacity,
             CGFloat(cornerRadius),
             codableColor,
-            resolvedGradient
+            resolvedGradient,
+            changed
         )
     }
 
-    func pushTileSpacingLive() {
+    func pushTileSpacingLive(changed: TileFieldSet = []) {
         guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
         hasEditedTileSpacing = true
         // See `pushTextFormattingLive`: save writes, so don't preview first.
-        onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing))
+        onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing), changed)
     }
 
     private func beginTileSizeEditIfNeeded() {
