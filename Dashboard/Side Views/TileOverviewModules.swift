@@ -50,7 +50,8 @@ enum TileOverviewModules {
                         for: module,
                         tileShureChannel: tile.shureSelectedChannel,
                         deviceName: lookup.deviceName,
-                        proPresenterProfileName: lookup.proPresenterProfileName
+                        proPresenterProfileName: lookup.proPresenterProfileName,
+                        devices: lookup.devices
                     ),
                     systemImage: systemImage(for: module.kind),
                     problem: TileOverviewIssues.problem(for: module, in: tile, lookup: lookup)
@@ -156,7 +157,8 @@ enum TileOverviewModules {
         for module: DashboardModuleModel,
         tileShureChannel: ExternalDevicesStore.ShureSelectedChannel? = nil,
         deviceName: (UUID) -> String?,
-        proPresenterProfileName: (UUID) -> String? = { ProPresenterProfilesStore.loadProfile(id: $0)?.name }
+        proPresenterProfileName: (UUID) -> String? = { ProPresenterProfilesStore.loadProfile(id: $0)?.name },
+        devices: [ExternalDeviceConfig]? = nil
     ) -> String? {
         switch module.kind {
         case .shureWireless:
@@ -178,12 +180,17 @@ enum TileOverviewModules {
             }
             return mode.title
         case .consoleMeters(let model):
-            guard let id = model.deviceID else { return "No console chosen" }
-            let name = deviceName(id) ?? "Missing console"
+            // With the device list, name the console the module really reads, which may be
+            // the only one set up when none is picked.
+            let resolved = devices.flatMap { model.resolvedDeviceID(in: $0) }
+            guard let id = resolved ?? model.deviceID else { return "No console chosen" }
+            var name = deviceName(id) ?? "Missing console"
+            if devices != nil, resolved == nil, deviceName(id) != nil { name += " (no meters)" }
             guard let channels = channelsText(model.channels) else { return name }
             return "\(name) · \(channels)"
         case .klangCue(let model):
-            guard let id = model.deviceID else { return "No processor chosen" }
+            let resolved = devices.flatMap { model.resolvedDeviceID(in: $0) }
+            guard let id = resolved ?? model.deviceID else { return "No processor chosen" }
             return deviceName(id) ?? "Missing processor"
         case .proPresenter:
             guard let id = module.proPresenterConfig?.connectionProfileID else { return "No connection chosen" }

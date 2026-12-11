@@ -9,11 +9,23 @@ final class TileOverviewIssuesTests: XCTestCase {
     private let processorID = UUID()
     private let profileID = UUID()
 
+    private func device(_ id: UUID, _ name: String, _ kind: ExternalDeviceKind, model: String? = nil) -> ExternalDeviceConfig {
+        var device = ExternalDeviceConfig(name: name, kind: kind, host: "192.0.2.30", port: 9000)
+        device.id = id
+        device.consoleModelIdentifier = model
+        return device
+    }
+
+    private var devices: [ExternalDeviceConfig] {
+        [
+            device(receiverID, "ULXD4Q Stage", .shureWireless),
+            device(consoleID, "Main Console", .audioConsole, model: "Behringer_X32"),
+            device(processorID, "KLANG Vokal", .klangProcessor),
+        ]
+    }
+
     private var lookup: TileOverviewLookup {
-        TileOverviewLookup(
-            deviceNames: [receiverID: "ULXD4Q Stage", consoleID: "Main Console", processorID: "KLANG Vokal"],
-            proPresenterProfileNames: [profileID: "Lyrics Mac"]
-        )
+        TileOverviewLookup(devices: devices, proPresenterProfileNames: [profileID: "Lyrics Mac"])
     }
 
     private func tile(_ modules: [DashboardModuleModel]) -> DashboardTileModel {
@@ -69,13 +81,36 @@ final class TileOverviewIssuesTests: XCTestCase {
     }
 
     func testConsoleMetersAndKLANGCueNeedTheirDevice() {
-        XCTAssertEqual(problem(DashboardModuleModel(kind: .consoleMeters(ConsoleMetersModuleModel()), order: 0)), "no console chosen")
-        XCTAssertEqual(problem(DashboardModuleModel(kind: .consoleMeters(ConsoleMetersModuleModel(deviceID: UUID())), order: 0)), "its console was removed")
-        XCTAssertNil(problem(DashboardModuleModel(kind: .consoleMeters(ConsoleMetersModuleModel(deviceID: consoleID)), order: 0)))
+        func meters(_ deviceID: UUID?) -> DashboardModuleModel {
+            DashboardModuleModel(kind: .consoleMeters(ConsoleMetersModuleModel(deviceID: deviceID)), order: 0)
+        }
+        func cue(_ deviceID: UUID?) -> DashboardModuleModel {
+            DashboardModuleModel(kind: .klangCue(KLANGCueModuleModel(deviceID: deviceID)), order: 0)
+        }
+        XCTAssertNil(problem(meters(consoleID)))
+        XCTAssertEqual(problem(meters(UUID())), "its console was removed")
+        // KLANG processors feed meters too, so the X32 and the KLANG are two candidates.
+        XCTAssertEqual(problem(meters(nil)), "no console chosen")
+        // With none picked and only one candidate, the module reads it, like the tile does.
+        let onlyX32 = TileOverviewLookup(devices: [device(consoleID, "Main Console", .audioConsole, model: "Behringer_X32")])
+        XCTAssertNil(TileOverviewIssues.problem(for: meters(nil), in: tile([meters(nil)]), lookup: onlyX32))
+        XCTAssertNil(problem(cue(processorID)))
+        XCTAssertEqual(problem(cue(UUID())), "its processor was removed")
+        XCTAssertNil(problem(cue(nil)))
+        XCTAssertEqual(problem(cue(consoleID)), "its device isn’t a KLANG processor")
 
-        XCTAssertEqual(problem(DashboardModuleModel(kind: .klangCue(KLANGCueModuleModel()), order: 0)), "no processor chosen")
-        XCTAssertEqual(problem(DashboardModuleModel(kind: .klangCue(KLANGCueModuleModel(deviceID: UUID())), order: 0)), "its processor was removed")
-        XCTAssertNil(problem(DashboardModuleModel(kind: .klangCue(KLANGCueModuleModel(deviceID: processorID)), order: 0)))
+        // Two candidates and none picked: the module can't choose.
+        let secondConsole = device(UUID(), "Monitor Console", .audioConsole, model: "Midas_M32")
+        let secondProcessor = device(UUID(), "KLANG Two", .klangProcessor)
+        let crowded = TileOverviewLookup(devices: devices + [secondConsole, secondProcessor])
+        XCTAssertEqual(TileOverviewIssues.problem(for: meters(nil), in: tile([meters(nil)]), lookup: crowded), "no console chosen")
+        XCTAssertEqual(TileOverviewIssues.problem(for: cue(nil), in: tile([cue(nil)]), lookup: crowded), "no processor chosen")
+
+        // A console whose model Relay can't meter (no model set, or a Yamaha) reads as unusable.
+        let unmetered = device(UUID(), "Yamaha", .audioConsole)
+        let withUnmetered = TileOverviewLookup(devices: devices + [unmetered])
+        XCTAssertEqual(TileOverviewIssues.problem(for: meters(unmetered.id), in: tile([meters(unmetered.id)]), lookup: withUnmetered),
+                       "its console can’t show meters")
     }
 
     func testProPresenterNeedsAConnectionThatStillExists() {
@@ -172,14 +207,23 @@ final class TileOverviewIssuesTests: XCTestCase {
             TileOverviewModules.detail(
                 for: module,
                 deviceName: lookup.deviceName,
-                proPresenterProfileName: lookup.proPresenterProfileName
+                proPresenterProfileName: lookup.proPresenterProfileName,
+                devices: lookup.devices
             )
         }
         XCTAssertEqual(detail(DashboardModuleModel(kind: .consoleMeters(ConsoleMetersModuleModel(deviceID: consoleID, firstChannel: 1, channelCount: 12)), order: 0)),
                        "Main Console · channels 1\u{2013}12")
         XCTAssertEqual(detail(DashboardModuleModel(kind: .consoleMeters(ConsoleMetersModuleModel(deviceID: UUID())), order: 0)),
                        "Missing console · channels 1\u{2013}16")
+        // None picked and two candidates (the X32 and the KLANG): nothing to name.
         XCTAssertEqual(detail(DashboardModuleModel(kind: .consoleMeters(ConsoleMetersModuleModel()), order: 0)), "No console chosen")
+        // None picked and one candidate: names the console the module reads.
+        let onlyX32 = [devices[1]]
+        XCTAssertEqual(TileOverviewModules.detail(
+            for: DashboardModuleModel(kind: .consoleMeters(ConsoleMetersModuleModel()), order: 0),
+            deviceName: { $0 == self.consoleID ? "Main Console" : nil }, devices: onlyX32
+        ), "Main Console · channels 1\u{2013}16")
+        XCTAssertEqual(detail(DashboardModuleModel(kind: .klangCue(KLANGCueModuleModel()), order: 0)), "KLANG Vokal")
 
         XCTAssertEqual(detail(DashboardModuleModel(kind: .klangCue(KLANGCueModuleModel(deviceID: processorID)), order: 0)), "KLANG Vokal")
         XCTAssertEqual(detail(DashboardModuleModel(kind: .klangCue(KLANGCueModuleModel(deviceID: UUID())), order: 0)), "Missing processor")

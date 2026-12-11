@@ -13,21 +13,28 @@ import Foundation
 /// The devices and connections a module can point at, by id, so modules can be checked
 /// and described without touching the live stores.
 struct TileOverviewLookup: Equatable {
+    /// Every device in Settings > Devices. Console Meters and KLANG Cue resolve their device
+    /// from this the same way the modules do (only supported consoles; the only one when
+    /// none is picked), so the panel and the tile agree.
+    var devices: [ExternalDeviceConfig] = []
     var deviceNames: [UUID: String] = [:]
     var proPresenterProfileNames: [UUID: String] = [:]
 
     func deviceName(_ id: UUID) -> String? { deviceNames[id] }
     func proPresenterProfileName(_ id: UUID) -> String? { proPresenterProfileNames[id] }
 
-    init(deviceNames: [UUID: String] = [:], proPresenterProfileNames: [UUID: String] = [:]) {
-        self.deviceNames = deviceNames
+    init(devices: [ExternalDeviceConfig] = [], proPresenterProfileNames: [UUID: String] = [:]) {
+        self.devices = devices
+        self.deviceNames = Dictionary(devices.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         self.proPresenterProfileNames = proPresenterProfileNames
     }
 
     init(devices: [ExternalDeviceConfig], proPresenterProfiles: [ProPresenterConnectionProfile]) {
-        self.deviceNames = Dictionary(devices.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        self.proPresenterProfileNames = Dictionary(
-            proPresenterProfiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }
+        self.init(
+            devices: devices,
+            proPresenterProfileNames: Dictionary(
+                proPresenterProfiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }
+            )
         )
     }
 }
@@ -66,11 +73,13 @@ enum TileOverviewIssues {
             guard let id = module.sennheiserConfig?.externalDeviceID else { return "no channel chosen" }
             return lookup.deviceName(id) == nil ? "its receiver was removed" : nil
         case .consoleMeters(let model):
+            if model.resolvedDeviceID(in: lookup.devices) != nil { return nil }
             guard let id = model.deviceID else { return "no console chosen" }
-            return lookup.deviceName(id) == nil ? "its console was removed" : nil
+            return lookup.deviceName(id) == nil ? "its console was removed" : "its console can’t show meters"
         case .klangCue(let model):
+            if model.resolvedDeviceID(in: lookup.devices) != nil { return nil }
             guard let id = model.deviceID else { return "no processor chosen" }
-            return lookup.deviceName(id) == nil ? "its processor was removed" : nil
+            return lookup.deviceName(id) == nil ? "its processor was removed" : "its device isn’t a KLANG processor"
         case .proPresenter:
             guard let id = module.proPresenterConfig?.connectionProfileID else { return "no connection chosen" }
             return lookup.proPresenterProfileName(id) == nil ? "its connection was removed" : nil

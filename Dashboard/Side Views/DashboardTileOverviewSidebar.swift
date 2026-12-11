@@ -83,24 +83,17 @@ struct DashboardTileOverviewSidebar: View {
     @State private var sizeEditorHeight: String = ""
     @State private var searchText: String = ""
     @State private var lastClickedTileID: UUID? = nil
-    /// Every external device's name by id, for module details and missing-device checks.
-    /// Follows the device list only, not the stores' busier telemetry.
-    /// Starts from the store, so the first frame doesn't show every device as removed.
-    @State private var deviceNames: [UUID: String] = Self.deviceNames(ExternalDevicesStore.shared.devices)
+    /// The device list, for module details and missing-device checks. Follows the saved
+    /// device configs only, not the stores' busier telemetry. Starts from the store, so the
+    /// first frame doesn't show every device as removed.
+    @State private var devices: [ExternalDeviceConfig] = ExternalDevicesStore.shared.devices
 
-    nonisolated private static func deviceNames(_ devices: [ExternalDeviceConfig]) -> [UUID: String] {
-        Dictionary(devices.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    }
     /// Read so the list updates when a ProPresenter connection is added or removed.
     @AppStorage(ProPresenterProfilesStore.profilesKey) private var proPresenterProfilesData: Data = Data()
 
     private var lookup: TileOverviewLookup {
         _ = proPresenterProfilesData
-        let profiles = ProPresenterProfilesStore.loadProfilesCached()
-        return TileOverviewLookup(
-            deviceNames: deviceNames,
-            proPresenterProfileNames: Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        )
+        return TileOverviewLookup(devices: devices, proPresenterProfiles: ProPresenterProfilesStore.loadProfilesCached())
     }
 
     private var isSearching: Bool {
@@ -182,12 +175,8 @@ struct DashboardTileOverviewSidebar: View {
         .onChange(of: selectedTileIDs, initial: false) { _, newValue in
             onSelectionChanged(newValue)
         }
-        .onReceive(
-            ExternalDevicesStore.shared.$devices
-                .map(Self.deviceNames)
-                .removeDuplicates()
-        ) { names in
-            deviceNames = names
+        .onReceive(ExternalDevicesStore.shared.$devices.removeDuplicates()) { newDevices in
+            devices = newDevices
         }
         .sheet(item: $sizeEditorTile) { sizeEditorTile in
             let tileID = sizeEditorTile.id
@@ -588,8 +577,9 @@ struct DashboardTileOverviewSidebar: View {
                 .accessibilityHidden(true)
             // One text, so a detail too long for the line wraps under the kind instead of
             // being cut off. A detail that names a problem is yellow.
+            // The kind name usually fills the first line, so the detail gets two more.
             moduleLineText(module, tile: tile)
-                .lineLimit(2)
+                .lineLimit(3)
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -604,7 +594,9 @@ struct DashboardTileOverviewSidebar: View {
 
     private func moduleLineText(_ module: TileOverviewModuleRow, tile: DashboardTileModel) -> Text {
         let title = Text(module.title).foregroundStyle(tile.isHidden ? .tertiary : .secondary)
-        guard let detail = module.detail else { return title }
+        // A module with nothing to describe (a webpage with no address) still says what's wrong.
+        let problemAsDetail = module.problem.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        guard let detail = module.detail ?? problemAsDetail else { return title }
         let detailText = module.problem == nil
             ? Text(detail).foregroundStyle(.tertiary)
             : Text(detail).foregroundStyle(.yellow)
