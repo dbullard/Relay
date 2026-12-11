@@ -6133,6 +6133,23 @@ struct PCOTileView: View {
             itemTimesByItemID[itemID] = existing
         }
 
+        // Item times have no clock time until LIVE runs; work out the planned starts.
+        var plannedStartsByItemID: [String: [String: Date]] = [:]
+        for tuple in activePlanTimes {
+            guard let serviceStart = tuple.startsAt else { continue }
+            let entries = itemsAndTimes.items.data.compactMap { item -> PCOItemSchedule.Entry? in
+                guard itemTimesByItemID[item.id]?.keys.contains(tuple.id) == true else { return nil }
+                return PCOItemSchedule.Entry(
+                    itemID: item.id,
+                    position: item.attributes.service_position,
+                    lengthSeconds: item.attributes.length ?? 0
+                )
+            }
+            for (itemID, start) in PCOItemSchedule.plannedStarts(entries, serviceStart: serviceStart) {
+                plannedStartsByItemID[itemID, default: [:]][tuple.id] = start
+            }
+        }
+
         var rows: [PCORundownRow] = []
         var displayOrder = 1
         for item in itemsAndTimes.items.data {
@@ -6163,7 +6180,10 @@ struct PCOTileView: View {
                 let itemPlanTimes = itemTimesByItemID[item.id] ?? [:]
                 for tuple in activePlanTimes {
                     guard itemPlanTimes.keys.contains(tuple.id) else { continue }
-                    let rawDate = itemPlanTimes[tuple.id] ?? tuple.startsAt
+                    // LIVE's actual start, else the planned start, else the service start.
+                    let rawDate = (itemPlanTimes[tuple.id] ?? nil)
+                        ?? plannedStartsByItemID[item.id]?[tuple.id]
+                        ?? tuple.startsAt
                     timeTextsByLabel[tuple.label] = snapshotToLocalHM(rawDate) ?? tuple.label
                     if let rawDate { startDatesByLabel[tuple.label] = rawDate }
                 }
@@ -6456,6 +6476,26 @@ struct PCOTileView: View {
             byTime[key] = sorted
         }
 
+        // Planned starts per plan time (item times have no clock time until LIVE runs).
+        var plannedStartsByItemID: [String: [String: Date]] = [:]
+        for pt in planTimeTuples where selectedIDs.contains(pt.id) {
+            guard let serviceStart = pt.startsAt else { continue }
+            let included = Set((byTime[pt.id] ?? []).compactMap { entry -> String? in
+                (entry["exclude"] as? Bool) == true ? nil : entry["_itemID"] as? String
+            })
+            let entries = items.data.compactMap { item -> PCOItemSchedule.Entry? in
+                guard included.contains(item.id) else { return nil }
+                return PCOItemSchedule.Entry(
+                    itemID: item.id,
+                    position: item.attributes.service_position,
+                    lengthSeconds: item.attributes.length ?? 0
+                )
+            }
+            for (itemID, start) in PCOItemSchedule.plannedStarts(entries, serviceStart: serviceStart) {
+                plannedStartsByItemID[itemID, default: [:]][pt.id] = start
+            }
+        }
+
         // Build a per-item map of service-time label -> time string.
         var timesByItemID: [String: [String: String]] = [:]
         var startDatesByItemID: [String: [String: Date]] = [:]
@@ -6470,7 +6510,7 @@ struct PCOTileView: View {
 
                 // Prefer an item-specific clock time when available, otherwise
                 // fall back to the plan time's label (e.g. "9:00 AM").
-                let itemTimeDate = sortDate(from: it)
+                let itemTimeDate = sortDate(from: it) ?? plannedStartsByItemID[itemID]?[pt.id]
                 let itemTimeHM = toLocalHM(itemTimeDate)
                 let timeText = itemTimeHM ?? planTimeLabel
 

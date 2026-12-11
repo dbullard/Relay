@@ -82,3 +82,41 @@ enum PCOServiceWindowBuilder {
             .filter { !$0.isEmpty }
     }
 }
+
+/// When each item starts in one service time, the way Planning Center works it out: item
+/// times carry no clock time of their own (only a LIVE start once LIVE has run), so "during"
+/// items follow the service start by the lengths before them, "pre" items count back from it
+/// and "post" items follow the last "during" item.
+enum PCOItemSchedule {
+    struct Entry: Equatable {
+        let itemID: String
+        /// Planning Center's `service_position`: "pre", "during" (the default) or "post".
+        let position: String?
+        let lengthSeconds: Int
+    }
+
+    /// Item ID -> planned start. `entries` are the service time's items (excluded ones left
+    /// out) in plan order.
+    static func plannedStarts(_ entries: [Entry], serviceStart: Date) -> [String: Date] {
+        var starts: [String: Date] = [:]
+        func position(_ entry: Entry) -> String { (entry.position ?? "during").lowercased() }
+
+        let pre = entries.filter { position($0) == "pre" }
+        var preOffset = -pre.reduce(0) { $0 + max(0, $1.lengthSeconds) }
+        for entry in pre {
+            starts[entry.itemID] = serviceStart.addingTimeInterval(TimeInterval(preOffset))
+            preOffset += max(0, entry.lengthSeconds)
+        }
+
+        var offset = 0
+        for entry in entries where position(entry) != "pre" && position(entry) != "post" {
+            starts[entry.itemID] = serviceStart.addingTimeInterval(TimeInterval(offset))
+            offset += max(0, entry.lengthSeconds)
+        }
+        for entry in entries where position(entry) == "post" {
+            starts[entry.itemID] = serviceStart.addingTimeInterval(TimeInterval(offset))
+            offset += max(0, entry.lengthSeconds)
+        }
+        return starts
+    }
+}

@@ -163,6 +163,75 @@ final class PCORundownNowMarkerTests: XCTestCase {
         XCTAssertEqual(PCOLiveCurrentItem(envelope: envelope), .notRunning)
     }
 
+    // MARK: Planned starts
+
+    func testPlannedStartsFollowPlanningCenter() {
+        let start = date("2026-12-06T14:30:00Z")
+        let starts = PCOItemSchedule.plannedStarts([
+            .init(itemID: "countdown", position: "pre", lengthSeconds: 300),
+            .init(itemID: "header", position: "during", lengthSeconds: 0),
+            .init(itemID: "song", position: "during", lengthSeconds: 301),
+            .init(itemID: "welcome", position: nil, lengthSeconds: 240),
+            .init(itemID: "outro", position: "post", lengthSeconds: 120),
+            .init(itemID: "message", position: "during", lengthSeconds: 600),
+        ], serviceStart: start)
+        XCTAssertEqual(starts["countdown"], date("2026-12-06T14:25:00Z"), "pre items count back from the start")
+        XCTAssertEqual(starts["header"], start)
+        XCTAssertEqual(starts["song"], start)
+        XCTAssertEqual(starts["welcome"], date("2026-12-06T14:35:01Z"))
+        XCTAssertEqual(starts["message"], date("2026-12-06T14:39:01Z"))
+        XCTAssertEqual(starts["outro"], date("2026-12-06T14:49:01Z"), "post items follow the last during item")
+    }
+
+    /// Shaped like the real Sunday plan: item times carry only `exclude` and `length` (no
+    /// clock time, LIVE never run), so starts come from the service start and item lengths.
+    func testSnapshotRowsGetPlannedStartsWithoutLive() throws {
+        let itemsJSON = """
+        {"data":[
+          {"type":"Item","id":"cd","attributes":{"title":"Countdown","item_type":"item","length":300,"service_position":"pre"},
+           "relationships":{"item_times":{"data":[{"type":"ItemTime","id":"t1"}]}}},
+          {"type":"Item","id":"h","attributes":{"title":"Worship","item_type":"header","length":0,"service_position":"during"},
+           "relationships":{"item_times":{"data":[]}}},
+          {"type":"Item","id":"s1","attributes":{"title":"The Joy","item_type":"song","length":301,"service_position":"during"},
+           "relationships":{"item_times":{"data":[{"type":"ItemTime","id":"t2"}]}}},
+          {"type":"Item","id":"skip","attributes":{"title":"Baptism","item_type":"item","length":60,"service_position":"during"},
+           "relationships":{"item_times":{"data":[{"type":"ItemTime","id":"t3"}]}}},
+          {"type":"Item","id":"w","attributes":{"title":"Welcome","item_type":"item","length":240,"service_position":"during"},
+           "relationships":{"item_times":{"data":[{"type":"ItemTime","id":"t4"}]}}}
+        ],
+        "included":[
+          {"type":"ItemTime","id":"t1","attributes":{"exclude":false,"length":0},"relationships":{"item":{"data":{"type":"Item","id":"cd"}},"plan_time":{"data":{"type":"PlanTime","id":"pt"}}}},
+          {"type":"ItemTime","id":"t2","attributes":{"exclude":false,"length":0},"relationships":{"item":{"data":{"type":"Item","id":"s1"}},"plan_time":{"data":{"type":"PlanTime","id":"pt"}}}},
+          {"type":"ItemTime","id":"t3","attributes":{"exclude":true,"length":0},"relationships":{"item":{"data":{"type":"Item","id":"skip"}},"plan_time":{"data":{"type":"PlanTime","id":"pt"}}}},
+          {"type":"ItemTime","id":"t4","attributes":{"exclude":false,"length":0,"live_start_at":null},"relationships":{"item":{"data":{"type":"Item","id":"w"}},"plan_time":{"data":{"type":"PlanTime","id":"pt"}}}}
+        ]}
+        """
+        let timesJSON = """
+        {"data":[{"type":"PlanTime","id":"pt","attributes":{"name":null,"starts_at":"2026-12-06T14:30:00Z","ends_at":"2026-12-06T15:30:00Z","time_type":"service"}}]}
+        """
+        let items = try JSONDecoder().decode(PCOCollection<ItemAttr>.self, from: Data(itemsJSON.utf8))
+        let times = try JSONDecoder().decode(PCOCollection<PlanTimeAttr>.self, from: Data(timesJSON.utf8))
+        let rows = PCOTileView.makeTabSnapshotRundownRows(
+            itemsAndTimes: PCOClient.ItemsAndTimes(items: items, planTimes: times),
+            rawSelectedLabels: nil
+        )
+        func start(_ id: String) -> Date? { rows.first { $0.id == id }?.startDatesByLabel.values.first }
+        XCTAssertEqual(start("cd"), date("2026-12-06T14:25:00Z"))
+        XCTAssertEqual(start("s1"), date("2026-12-06T14:30:00Z"))
+        XCTAssertEqual(start("w"), date("2026-12-06T14:35:01Z"), "the excluded item takes no time")
+        XCTAssertNil(rows.first { $0.id == "skip" }, "excluded from the only service time")
+        XCTAssertEqual(rows.first { $0.id == "w" }?.lengthSeconds, 240)
+
+        // And the marker follows them: 08:36 local is Welcome.
+        let local = Calendar.current.dateComponents([.hour, .minute], from: date("2026-12-06T14:36:00Z"))
+        let tc = String(format: "%02d:%02d:00:00", local.hour ?? 0, local.minute ?? 0)
+        XCTAssertEqual(
+            PCORundownNowMarker.resolve(source: .timecode, liveItemID: nil, timecodeText: tc,
+                                        timecodeMode: .timeOfDay, timecodeOffsetSeconds: 0, rows: rows)?.itemID,
+            "w"
+        )
+    }
+
     // MARK: Settings and cached rows
 
     func testMarkerSettingsDefaultOffAndRoundTrip() throws {

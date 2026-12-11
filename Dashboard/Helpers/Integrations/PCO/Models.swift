@@ -91,6 +91,8 @@ public struct ItemAttr: Decodable, Hashable {
     public let description: String?
     public let html_details: String?
     public let sequence: Int?
+    /// "pre", "during" or "post" the service.
+    public let service_position: String?
     public let custom_arrangement_sequence: [String]?
     public let custom_arrangement_sequence_full: [String]?
     public let custom_arrangement_sequence_short: [String]?
