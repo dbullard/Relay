@@ -69,6 +69,30 @@ struct ShureModuleConfig: Codable, Equatable {
         )
     }
 
+    /// The config a module without one starts with. The tile-level display settings only
+    /// carry over from a tile that held a Shure channel before modules existed; a new
+    /// module takes the module defaults, whose IP:port line is off.
+    static func seeded(
+        legacySelection: ExternalDevicesStore.ShureSelectedChannel?,
+        showDeviceName: Bool,
+        showChannelName: Bool,
+        showIPPort: Bool,
+        showFrequency: Bool,
+        showBattery: Bool,
+        showRFStrength: Bool
+    ) -> ShureModuleConfig {
+        var config = ShureModuleConfig.default()
+        guard let legacySelection else { return config }
+        config.selectedChannel = legacySelection
+        config.showDeviceName = showDeviceName
+        config.showChannelName = showChannelName
+        config.showIPPort = showIPPort
+        config.showFrequency = showFrequency
+        config.showBattery = showBattery
+        config.showRFStrength = showRFStrength
+        return config
+    }
+
     private enum CodingKeys: String, CodingKey {
         case selectedChannel
         case showDeviceName

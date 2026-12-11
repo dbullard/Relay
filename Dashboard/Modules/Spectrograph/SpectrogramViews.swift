@@ -28,7 +28,11 @@ struct SpectrogramTileView: View {
     var body: some View {
         let model = effectiveModel(Self.resolveModel(module: module))
         GeometryReader { geo in
-            let axisH: CGFloat = model.showFrequencyAxis ? 20 : 0
+            // With no input there is nothing to label: the axis and grid only framed the
+            // "No audio input selected" placeholder.
+            let hasInput = model.inputID != nil
+            let showsAxis = model.showFrequencyAxis && hasInput
+            let axisH: CGFloat = showsAxis ? 20 : 0
             let imageH: CGFloat = max(1, geo.size.height - axisH)
 
             VStack(spacing: 0) {
@@ -44,7 +48,9 @@ struct SpectrogramTileView: View {
                         Color.black
                     }
                     // Frequency grid lines drawn over image
-                    frequencyGridOverlay(width: geo.size.width, height: imageH, model: model)
+                    if hasInput {
+                        frequencyGridOverlay(width: geo.size.width, height: imageH, model: model)
+                    }
 
                     // Cursor crosshair / readout
                     cursorOverlay(width: geo.size.width, height: imageH, model: model)
@@ -73,7 +79,7 @@ struct SpectrogramTileView: View {
                 .modifier(SpectrogramCursorGestureModifier(isEnabled: isLiveMode, cursorLocation: $cursorLocation))
 
                 // ── Frequency axis label strip ───────────────────────
-                if model.showFrequencyAxis {
+                if showsAxis {
                     ZStack {
                         Color.black
                         frequencyAxisRow(width: geo.size.width, model: model)

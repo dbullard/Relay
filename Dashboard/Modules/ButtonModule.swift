@@ -96,10 +96,11 @@ struct ButtonModuleModel: Identifiable, Equatable, Codable {
             var legacyActions: [ButtonActionEntry]
             if let entries = try container.decodeIfPresent([ButtonActionEntry].self, forKey: .actions) {
                 legacyActions = entries
-            } else {
-                let a = try container.decodeIfPresent(ButtonModuleAction.self, forKey: .action) ?? .internalCommand(.resetSpl)
+            } else if let a = try container.decodeIfPresent(ButtonModuleAction.self, forKey: .action) {
                 let o = try container.decodeIfPresent(AppControlRefreshDeviceOptions.self, forKey: .appControlRefreshDeviceOptions) ?? AppControlRefreshDeviceOptions()
                 legacyActions = [ButtonActionEntry(action: a, appControlRefreshDeviceOptions: o)]
+            } else {
+                legacyActions = []
             }
 
             // CRITICAL: use the module's id as the config id to preserve existing canvas wiring
@@ -340,7 +341,9 @@ struct ButtonConfig: Identifiable, Equatable, Codable {
         id: UUID = UUID(),
         title: String = "Button",
         subtitle: String = "",
-        actions: [ButtonActionEntry] = [ButtonActionEntry()],
+        // A new button does nothing until a command is chosen: pressing a fresh one used to
+        // clear the SPL meters.
+        actions: [ButtonActionEntry] = [],
         icon: ButtonModuleIcon = ButtonModuleIcon(),
         behavior: ButtonModuleBehavior = ButtonModuleBehavior(),
         availability: ButtonModuleAvailability = ButtonModuleAvailability(),
@@ -381,10 +384,12 @@ struct ButtonConfig: Identifiable, Equatable, Codable {
         color = try container.decodeIfPresent(ButtonConfigColor.self, forKey: .color) ?? .default
         if let entries = try container.decodeIfPresent([ButtonActionEntry].self, forKey: .actions) {
             actions = entries
-        } else {
-            let legacyAction = try container.decodeIfPresent(ButtonModuleAction.self, forKey: .action) ?? .internalCommand(.resetSpl)
+        } else if let legacyAction = try container.decodeIfPresent(ButtonModuleAction.self, forKey: .action) {
             let legacyOptions = try container.decodeIfPresent(AppControlRefreshDeviceOptions.self, forKey: .appControlRefreshDeviceOptions) ?? AppControlRefreshDeviceOptions()
             actions = [ButtonActionEntry(action: legacyAction, appControlRefreshDeviceOptions: legacyOptions)]
+        } else {
+            // No saved command at all: none, rather than an invented one.
+            actions = []
         }
     }
 

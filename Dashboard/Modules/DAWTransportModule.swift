@@ -465,7 +465,7 @@ struct DAWTransportModuleConfiguration: Codable, Equatable {
     var showHeader: Bool = true
     var showTimer: Bool = true
     var showTransportButtons: Bool = true
-    var showDebugUI: Bool = true
+    var showDebugUI: Bool = false
 
     static func `default`() -> DAWTransportModuleConfiguration {
         var configuration = DAWTransportModuleConfiguration()
@@ -516,7 +516,7 @@ struct DAWTransportModuleConfiguration: Codable, Equatable {
         showHeader = try container.decodeIfPresent(Bool.self, forKey: .showHeader) ?? true
         showTimer = try container.decodeIfPresent(Bool.self, forKey: .showTimer) ?? true
         showTransportButtons = try container.decodeIfPresent(Bool.self, forKey: .showTransportButtons) ?? true
-        showDebugUI = try container.decodeIfPresent(Bool.self, forKey: .showDebugUI) ?? true
+        showDebugUI = try container.decodeIfPresent(Bool.self, forKey: .showDebugUI) ?? false
     }
 
     func encode(to encoder: Encoder) throws {

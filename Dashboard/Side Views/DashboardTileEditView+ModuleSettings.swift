@@ -265,14 +265,15 @@ extension DashboardTileEditView {
             // Seed module-owned config once (migration from tile-level initial values).
             guard let currentIdx = editableModules.firstIndex(where: { $0.id == moduleID }) else { return }
             if editableModules[currentIdx].shureConfig == nil {
-                var seeded = ShureModuleConfig.default()
-                seeded.selectedChannel = initialShureSelection
-                seeded.showDeviceName = initialShureShowDeviceName
-                seeded.showChannelName = initialShureShowChannelName
-                seeded.showIPPort = initialShureShowIPPort
-                seeded.showFrequency = initialShureShowFrequency
-                seeded.showBattery = initialShureShowBattery
-                seeded.showRFStrength = initialShureShowRFStrength
+                let seeded = ShureModuleConfig.seeded(
+                    legacySelection: initialShureSelection,
+                    showDeviceName: initialShureShowDeviceName,
+                    showChannelName: initialShureShowChannelName,
+                    showIPPort: initialShureShowIPPort,
+                    showFrequency: initialShureShowFrequency,
+                    showBattery: initialShureShowBattery,
+                    showRFStrength: initialShureShowRFStrength
+                )
 
                 // A one-time migration, not an edit: write it without an undo step (like the
                 // ProPresenter/Resolume seeding). Undoing it would only re-seed on appear.

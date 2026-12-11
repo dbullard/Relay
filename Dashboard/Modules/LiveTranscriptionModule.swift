@@ -191,7 +191,7 @@ struct LiveTranscriptionModuleModel: Codable, Equatable {
     init(
         isEnabled: Bool = true,
         label: String = "Live Transcription",
-        showsDiagnostics: Bool = true,
+        showsDiagnostics: Bool = false,
         sources: [LiveTranscriptionSourceConfig]? = nil,
         retention: LiveTranscriptionRetentionSettings = LiveTranscriptionRetentionSettings(),
         profanity: LiveTranscriptionProfanitySettings = LiveTranscriptionProfanitySettings(),
@@ -954,6 +954,10 @@ final class LiveTranscriptionController: ObservableObject {
     @Published private(set) var inputWarning: String?
     /// Per-input problems the operator should see in Live mode, such as a missing device.
     @Published private(set) var sourceWarning: String?
+    /// How the current run is set up when that differs from what the operator might expect,
+    /// such as the input cap or server-based recognition. Shown on the tile while listening,
+    /// whether or not diagnostics are on.
+    @Published private(set) var configurationNotice: String?
 
     private let tileId: UUID
     private let tabId: UUID
@@ -1597,6 +1601,10 @@ final class LiveTranscriptionController: ObservableObject {
         let newSourceWarning = runtimeWarnings.isEmpty ? nil : runtimeWarnings.joined(separator: "\n")
         if sourceWarning != newSourceWarning {
             sourceWarning = newSourceWarning
+        }
+        let newConfigurationNotice = configurationWarnings.isEmpty ? nil : configurationWarnings.joined(separator: "\n")
+        if configurationNotice != newConfigurationNotice {
+            configurationNotice = newConfigurationNotice
         }
     }
 
@@ -2806,6 +2814,17 @@ struct LiveTranscriptionTileView: View {
                         .font(.caption2)
                         .foregroundStyle(.orange)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                // Diagnostics include it too; this keeps it visible with them off.
+                if let notice = controller.configurationNotice,
+                   controller.state == .listening,
+                   !model.showsDiagnostics {
+                    Text(notice)
+                        .font(.caption2)
+                        .foregroundStyle(chromeTextColor.opacity(0.75))
+                        .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 

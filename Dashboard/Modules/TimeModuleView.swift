@@ -28,6 +28,8 @@ struct TimeModuleView: View {
             case .timer:      return "Timer"
             }
         }
+        /// Whether the tile draws a title in this mode, which is what "Show title" controls.
+        var showsTitle: Bool { self != .clock }
         var id: String { rawValue }
     }
 
@@ -946,13 +948,16 @@ struct TimeModuleSettingsHost: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Toggle("Show title", isOn: Binding(
-                get: { config.showHeader },
-                set: { newValue in
-                    config.showHeader = newValue
-                    onPersist()
-                }
-            ))
+            // The clock has no title to show; only Countdown and Timer draw one.
+            if selectedMode.showsTitle {
+                Toggle("Show title", isOn: Binding(
+                    get: { config.showHeader },
+                    set: { newValue in
+                        config.showHeader = newValue
+                        onPersist()
+                    }
+                ))
+            }
 
             TimeModePicker(config: $config, onPersist: onPersist)
 
