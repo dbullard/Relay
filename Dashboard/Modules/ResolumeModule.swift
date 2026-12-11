@@ -573,7 +573,10 @@ public struct ResolumeModuleSettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             ModuleSettingsSection("Source") {
                 profileRow
-                layerRow
+                // With no profiles the module still reads its own address, so its layer can be picked.
+                if profilesStore.profiles.isEmpty {
+                    layerRow
+                }
             }
 
             ModuleSettingsSection("Display") {
@@ -619,35 +622,31 @@ public struct ResolumeModuleSettingsView: View {
 
     @ViewBuilder
     private var profileRow: some View {
-        if profilesStore.profiles.isEmpty {
-            ModuleSettingsFootnote("Add a Resolume profile in Settings › Resolume.")
-        } else {
-            VStack(alignment: .leading, spacing: 4) {
-                ModuleSettingsRow("Profile") {
-                    Picker("Profile", selection: Binding<UUID?>(
-                        get: { config.profileID ?? ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id },
-                        set: { config.profileID = $0 }
-                    )) {
-                        ForEach(profilesStore.profiles) { profile in
-                            Text(profile.name.isEmpty ? profile.displayHostPort : profile.name).tag(Optional(profile.id))
-                        }
+        ModuleSourcePicker(
+            "Profile",
+            options: profilesStore.profiles.map {
+                ModuleSourceOption(id: $0.id, name: $0.name.isEmpty ? $0.displayHostPort : $0.name)
+            },
+            selection: Binding<UUID?>(
+                get: { config.profileID ?? ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id },
+                set: { config.profileID = $0 }
+            ),
+            allowsNone: false,
+            emptyMessage: "No Resolume profiles yet, so this reads \(endpoint.display).",
+            page: .resolume
+        ) {
+            Text(endpoint.display)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .onAppear {
+                    if config.profileID == nil {
+                        config.profileID = ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id
+                            ?? profilesStore.profiles.first?.id
                     }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
                 }
-                Text(endpoint.display)
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .onAppear {
-                if config.profileID == nil {
-                    config.profileID = ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id
-                        ?? profilesStore.profiles.first?.id
-                }
-            }
+            layerRow
         }
     }
 

@@ -22,6 +22,10 @@ enum DashboardSettingsInitialSelection {
     case planningCenter
     /// The External Devices page.
     case externalDevices
+    /// The ProPresenter page (connection profiles).
+    case proPresenter
+    /// The Resolume page (connection profiles).
+    case resolume
     /// The Linked Computers page.
     case lan
 
@@ -30,6 +34,8 @@ enum DashboardSettingsInitialSelection {
     static let planningCenterPageValue = "planningCenter"
     static let externalDevicesPageValue = "externalDevices"
     static let lanPageValue = "lan"
+    static let proPresenterPageValue = "proPresenter"
+    static let resolumePageValue = "resolume"
 
     /// The page a `.openSettingsRequested` page value names, if it names one.
     init?(notificationPageValue value: String?) {
@@ -37,6 +43,8 @@ enum DashboardSettingsInitialSelection {
         case Self.planningCenterPageValue: self = .planningCenter
         case Self.externalDevicesPageValue: self = .externalDevices
         case Self.lanPageValue: self = .lan
+        case Self.proPresenterPageValue: self = .proPresenter
+        case Self.resolumePageValue: self = .resolume
         default: return nil
         }
     }
@@ -190,6 +198,12 @@ struct DashboardSettingsView: View {
             _initialAudioTab = State(initialValue: .measurement)
         case .lan:
             _selection = State(initialValue: .lan)
+            _initialAudioTab = State(initialValue: .measurement)
+        case .proPresenter:
+            _selection = State(initialValue: .proPresenter)
+            _initialAudioTab = State(initialValue: .measurement)
+        case .resolume:
+            _selection = State(initialValue: .resolume)
             _initialAudioTab = State(initialValue: .measurement)
         }
     }

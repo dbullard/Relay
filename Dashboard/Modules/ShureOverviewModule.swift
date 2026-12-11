@@ -1610,7 +1610,7 @@ struct ShureOverviewModuleSettingsInspector: View {
             if config.deviceScope == .selectedDevices {
                 let devices = externalStore.devices.filter { ShureOverviewModuleConfig.shows(kind: $0.kind, includeSennheiser: config.includeSennheiser) }
                 if devices.isEmpty {
-                    ModuleSettingsOpenDevicesButton()
+                    ModuleSourceSettingsLink(page: .externalDevices)
                 }
                 ForEach(devices) { device in
                     Toggle(device.name, isOn: Binding(

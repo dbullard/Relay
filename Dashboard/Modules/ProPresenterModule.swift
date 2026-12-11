@@ -4134,38 +4134,24 @@ struct ProPresenterModuleEditView: View {
     }
 
     private var connectionSection: some View {
-        ModuleSettingsSection(
-            "Connection",
-            footnote: sortedProfiles.isEmpty
-                ? "Create a ProPresenter connection profile in Settings › ProPresenter before using this module."
-                : nil
-        ) {
-            ModuleSettingsRow("Profile") {
-                Picker(
-                    "Profile",
-                    selection: Binding<String>(
-                        get: {
-                            if let id = config.connectionProfileID,
-                               profiles.contains(where: { $0.id == id }) {
-                                return id.uuidString
-                            }
-                            return sortedProfiles.first?.id.uuidString ?? ""
-                        },
-                        set: { newValue in
-                            config.connectionProfileID = UUID(uuidString: newValue)
+        ModuleSettingsSection("Connection") {
+            ModuleSourcePicker(
+                "Profile",
+                options: sortedProfiles.map { ModuleSourceOption(id: $0.id, name: $0.name) },
+                selection: Binding<UUID?>(
+                    get: {
+                        if let id = config.connectionProfileID,
+                           profiles.contains(where: { $0.id == id }) {
+                            return id
                         }
-                    )
-                ) {
-                    ForEach(sortedProfiles) { p in
-                        Text(p.name).tag(p.id.uuidString)
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: 220)
-            }
-            .disabled(sortedProfiles.isEmpty)
-
-            if !sortedProfiles.isEmpty {
+                        return sortedProfiles.first?.id
+                    },
+                    set: { config.connectionProfileID = $0 }
+                ),
+                allowsNone: false,
+                emptyMessage: "Add a ProPresenter connection profile.",
+                page: .proPresenter
+            ) {
                 Toggle("Show IP and port", isOn: $config.showHostAndPort)
             }
         }

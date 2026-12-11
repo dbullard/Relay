@@ -2129,7 +2129,10 @@ extension DashboardTileEditView {
         let detail = TileOverviewModules.detail(
             for: module,
             tileShureChannel: initialShureSelection,
-            deviceName: { id in ExternalDevicesStore.shared.devices.first(where: { $0.id == id })?.name }
+            deviceName: { id in ExternalDevicesStore.shared.devices.first(where: { $0.id == id })?.name },
+            // So Console Meters and KLANG Cue name the only console or processor they read
+            // when none is picked, as their settings do.
+            devices: ExternalDevicesStore.shared.devices
         )
         return HStack(spacing: 10) {
             DashboardSymbolImage(TileOverviewModules.systemImage(for: module.kind))

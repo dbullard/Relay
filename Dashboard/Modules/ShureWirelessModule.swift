@@ -10018,25 +10018,14 @@ struct ShureModuleSettingsInspector: View {
         )
 
         return VStack(alignment: .leading, spacing: 12) {
-            ModuleSettingsSection(
-                "Channel",
-                footnote: channels.isEmpty ? "No Shure channels yet. Add a Shure receiver or transmitter in Settings." : nil
-            ) {
-                if channels.isEmpty {
-                    ModuleSettingsOpenDevicesButton()
-                } else {
-                    ModuleSettingsRow("Channel") {
-                        Picker("Channel", selection: selectionBinding) {
-                            Text("None").tag(Optional<ShureChannelDescriptor>.none)
-                            ForEach(channels) { channel in
-                                Text(channelLabel(channel))
-                                    .tag(Optional<ShureChannelDescriptor>(channel))
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(maxWidth: 220)
-                    }
-                }
+            ModuleSettingsSection("Channel") {
+                ModuleSourcePicker(
+                    "Channel",
+                    options: channels.map { ModuleSourceOption(id: $0, name: channelLabel($0)) },
+                    selection: selectionBinding,
+                    emptyMessage: "No Shure channels yet. Add a Shure receiver or transmitter to pick one.",
+                    page: .externalDevices
+                )
             }
 
             if !channels.isEmpty {

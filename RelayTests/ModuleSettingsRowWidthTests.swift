@@ -117,6 +117,30 @@ final class ModuleSettingsRowWidthTests: XCTestCase {
         XCTAssertLessThanOrEqual(fittedWidth(view), panelWidth, "Shure Overview settings are \(fittedWidth(view)) pt wide")
     }
 
+    /// The shared source picker with a long option name (a Shure channel label), with notes
+    /// under it, and with nothing to pick. Built from plain options, so nothing here connects.
+    func testTheSourcePickerFitsTheInspector() {
+        let longName = "Worship Leader Vocal — AD4Q Rack Stage Left — CH 4"
+        let picker = ModuleSourcePicker(
+            "Channel",
+            options: [ModuleSourceOption(id: 1, name: longName), ModuleSourceOption(id: 2, name: "CH 2")],
+            selection: .constant(Optional(1)),
+            emptyMessage: "No Shure channels yet. Add a Shure receiver or transmitter to pick one.",
+            page: .externalDevices
+        ) {
+            ModuleSettingsFootnote("Plays a mix on the processor\u{2019}s cue output, as KLANG:app\u{2019}s Engineer Cue does.")
+        }
+        let empty = ModuleSourcePicker(
+            "Input",
+            options: [ModuleSourceOption<UUID>](),
+            selection: .constant(nil),
+            emptyMessage: "No audio inputs are set up yet.",
+            page: .audioInputs
+        )
+        let view = ModuleSettingsSection("Channel") { picker; empty }
+        XCTAssertLessThanOrEqual(fittedWidth(view), panelWidth, "source picker is \(fittedWidth(view)) pt wide")
+    }
+
     func testASwitchRowFits() {
         let row = Toggle("Link to RTA in this tab", isOn: .constant(true))
             .toggleStyle(ModuleSettingsSwitchStyle())

@@ -2144,27 +2144,17 @@ struct SennheiserWirelessModuleInspector: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ModuleSettingsSection(
-                "Channel",
-                footnote: sennDevices.isEmpty ? "No Sennheiser receivers yet. Add one in Settings." : nil
-            ) {
-                if sennDevices.isEmpty {
-                    ModuleSettingsOpenDevicesButton()
-                } else {
-                    ModuleSettingsRow("Channel") {
-                        Picker("Channel", selection: Binding<ChannelOption?>(
-                            get: { selectedChannelOption },
-                            set: { select($0) }
-                        )) {
-                            Text("None").tag(Optional<ChannelOption>.none)
-                            ForEach(channelOptions) { opt in
-                                Text(label(for: opt)).tag(Optional(opt))
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(maxWidth: 220)
-                    }
-
+            ModuleSettingsSection("Channel") {
+                ModuleSourcePicker(
+                    "Channel",
+                    options: channelOptions.map { ModuleSourceOption(id: $0, name: label(for: $0)) },
+                    selection: Binding<ChannelOption?>(
+                        get: { selectedChannelOption },
+                        set: { select($0) }
+                    ),
+                    emptyMessage: "No Sennheiser receivers yet. Add one to pick a channel.",
+                    page: .externalDevices
+                ) {
                     if config.externalDeviceID != nil {
                         ModuleSettingsRow("Status") {
                             Text(statusText)

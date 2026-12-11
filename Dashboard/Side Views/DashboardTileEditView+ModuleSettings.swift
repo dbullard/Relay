@@ -748,22 +748,10 @@ extension DashboardTileEditView {
         updateModel: @escaping (DbReaderModuleModel) -> Void
     ) -> some View {
         settingsSection("Input") {
-            let inputs = AudioInputsConfigStore.shared.inputs
-            ModuleSettingsRow("Input") {
-                Picker("Input", selection: Binding(
-                    get: { currentModel.inputID },
-                    set: { v in var u = currentModel; u.inputID = v; updateModel(u) }
-                )) {
-                    Text("None").tag(nil as UUID?)
-                    ForEach(inputs) { input in
-                        HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
-                            .tag(input.id as UUID?)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-            }
-            configureInputsButton
+            audioInputPicker(selection: Binding(
+                get: { currentModel.inputID },
+                set: { v in var u = currentModel; u.inputID = v; updateModel(u) }
+            ))
         }
     }
 
@@ -1096,27 +1084,15 @@ extension DashboardTileEditView {
             }
             // Input
             settingsSection("Input") {
-                let inputs = AudioInputsConfigStore.shared.inputs
-                ModuleSettingsRow("Input") {
-                    Picker("Input", selection: Binding(
-                        get: { currentModel.inputID },
-                        set: { v in
-                            var u = currentModel
-                            u.inputID = v
-                            if let v { u.additionalInputIDs.removeAll { $0 == v } }
-                            update(u)
-                        }
-                    )) {
-                        Text("None").tag(nil as UUID?)
-                        ForEach(inputs) { input in
-                            HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
-                                .tag(input.id as UUID?)
-                        }
+                audioInputPicker(selection: Binding(
+                    get: { currentModel.inputID },
+                    set: { v in
+                        var u = currentModel
+                        u.inputID = v
+                        if let v { u.additionalInputIDs.removeAll { $0 == v } }
+                        update(u)
                     }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                }
-                configureInputsButton
+                ))
             }
             // Additional Sources (overlaid as colored traces)
             if AudioInputsConfigStore.shared.inputs.count > 1 {
@@ -1361,22 +1337,10 @@ extension DashboardTileEditView {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    let inputs = AudioInputsConfigStore.shared.inputs
-                    ModuleSettingsRow("Input") {
-                        Picker("Input", selection: Binding(
-                            get: { currentModel.inputID },
-                            set: { v in var u = currentModel; u.inputID = v; update(u) }
-                        )) {
-                            Text("None").tag(nil as UUID?)
-                            ForEach(inputs) { input in
-                                HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
-                                    .tag(input.id as UUID?)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                    }
-                    configureInputsButton
+                    audioInputPicker(selection: Binding(
+                        get: { currentModel.inputID },
+                        set: { v in var u = currentModel; u.inputID = v; update(u) }
+                    ))
                 }
             }
             // Display
@@ -1983,19 +1947,19 @@ extension DashboardTileEditView {
     // MARK: - Shared helpers
 
     /// A small tappable link that opens the Audio Inputs configuration sheet.
-    @ViewBuilder var configureInputsButton: some View {
-        Button {
-            NotificationCenter.default.post(name: .showAudioInputsConfigRequested, object: nil)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.caption)
-                Text("Configure Inputs…")
-                    .font(.caption)
-            }
-            .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
+    /// The Input row SPL, RTA and Spectrograph share: the audio inputs set up in Settings ›
+    /// Audio, with None. None stays a real choice (a meter with no input), so a new tile isn't
+    /// pointed at an input on its own.
+    func audioInputPicker(selection: Binding<UUID?>) -> some View {
+        ModuleSourcePicker(
+            "Input",
+            options: AudioInputsConfigStore.shared.inputs.map {
+                ModuleSourceOption(id: $0.id, name: $0.name, color: $0.color.swiftUIColor)
+            },
+            selection: selection,
+            emptyMessage: "No audio inputs are set up yet.",
+            page: .audioInputs
+        )
     }
 
     // MARK: - Console Meters Module Settings
@@ -2024,33 +1988,25 @@ extension DashboardTileEditView {
 
         VStack(alignment: .leading, spacing: 12) {
             settingsSection("Console") {
-                if consoles.isEmpty {
-                    Text("Add an X32, M32, DiGiCo or KLANG processor in Settings › External Devices.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Console", selection: Binding<UUID?>(
+                ModuleSourcePicker(
+                    "Console",
+                    options: consoles.map { ModuleSourceOption(id: $0.id, name: $0.name) },
+                    selection: Binding<UUID?>(
                         get: { currentModel.resolvedDeviceID(in: ExternalDevicesStore.shared.devices) },
                         set: { v in var u = currentModel; u.deviceID = v; update(u) }
-                    )) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(consoles) { device in
-                            Text(device.name).tag(UUID?.some(device.id))
-                        }
-                    }
+                    ),
+                    emptyMessage: "Add an X32, M32, WING or DiGiCo console, or a KLANG processor.",
+                    page: .externalDevices
+                ) {
                     if let selectedConsole {
                         ConsoleMeterStatusLine(
                             device: selectedConsole,
                             display: ConsoleMeterHub.shared.display(for: selectedConsole.id)
                         )
                         if case .digico(_, let port, let replyPort)? = ConsoleMetersModuleModel.meterEndpoint(for: selectedConsole) {
-                            Text("Uses this Mac's DiGiCo Pad entry: console port \(String(port)), reply port \(String(replyPort)).")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            ModuleSettingsFootnote("Uses this Mac's DiGiCo Pad entry: console port \(String(port)), reply port \(String(replyPort)).")
                         } else if ConsoleMetersModuleModel.isKLANG(selectedConsole) {
-                            Text("One meter per in-ear mix: the louder side of its output.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            ModuleSettingsFootnote("One meter per in-ear mix: the louder side of its output.")
                         }
                     }
                 }
@@ -2131,30 +2087,23 @@ extension DashboardTileEditView {
 
         VStack(alignment: .leading, spacing: 12) {
             settingsSection("Processor") {
-                if processors.isEmpty {
-                    Text("Add a KLANG processor in Settings › External Devices.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Processor", selection: Binding<UUID?>(
+                ModuleSourcePicker(
+                    "Processor",
+                    options: processors.map { ModuleSourceOption(id: $0.id, name: $0.name) },
+                    selection: Binding<UUID?>(
                         get: { currentModel.resolvedDeviceID(in: ExternalDevicesStore.shared.devices) },
                         set: { v in var u = currentModel; u.deviceID = v; update(u) }
-                    )) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(processors) { device in
-                            Text(device.name).tag(UUID?.some(device.id))
-                        }
-                    }
+                    ),
+                    emptyMessage: "Add a KLANG processor.",
+                    page: .externalDevices
+                ) {
                     if let cueProblem {
                         Label(cueProblem, systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(.yellow)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("Plays a mix on the processor\u{2019}s cue output, as KLANG:app\u{2019}s Engineer Cue does. The processor doesn\u{2019}t report its cue, so a cue set in KLANG:app doesn\u{2019}t light here.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ModuleSettingsFootnote("Plays a mix on the processor\u{2019}s cue output, as KLANG:app\u{2019}s Engineer Cue does. The processor doesn\u{2019}t report its cue, so a cue set in KLANG:app doesn\u{2019}t light here.")
                 }
             }
             settingsSection("Mixes") {

@@ -101,20 +101,140 @@ struct ModuleSettingsSwitchStyle: ToggleStyle {
     }
 }
 
-/// A link that opens Settings at External Devices, where receivers and consoles are added.
-/// Use it in a module's empty state instead of spelling out the Settings path.
-struct ModuleSettingsOpenDevicesButton: View {
-    var body: some View {
-        Button("Open External Devices…") {
-            NotificationCenter.default.post(
-                name: .openSettingsRequested,
-                object: nil,
-                userInfo: [
-                    DashboardSettingsInitialSelection.notificationPageKey:
-                        DashboardSettingsInitialSelection.externalDevicesPageValue
-                ]
-            )
+/// Where a module's source is set up: the page the link under its source picker opens.
+enum ModuleSourceSettingsPage {
+    case externalDevices
+    case proPresenter
+    case resolume
+    case audioInputs
+
+    var linkTitle: String {
+        switch self {
+        case .externalDevices: return "Open External Devices…"
+        case .proPresenter: return "Open ProPresenter Settings…"
+        case .resolume: return "Open Resolume Settings…"
+        case .audioInputs: return "Configure Inputs…"
         }
-        .dashboardLinkButtonStyle()
+    }
+
+    func open() {
+        let pageValue: String
+        switch self {
+        case .audioInputs:
+            NotificationCenter.default.post(name: .showAudioInputsConfigRequested, object: nil)
+            return
+        case .externalDevices: pageValue = DashboardSettingsInitialSelection.externalDevicesPageValue
+        case .proPresenter: pageValue = DashboardSettingsInitialSelection.proPresenterPageValue
+        case .resolume: pageValue = DashboardSettingsInitialSelection.resolumePageValue
+        }
+        NotificationCenter.default.post(
+            name: .openSettingsRequested,
+            object: nil,
+            userInfo: [DashboardSettingsInitialSelection.notificationPageKey: pageValue]
+        )
+    }
+}
+
+/// A link that opens the page where a module's source is set up.
+struct ModuleSourceSettingsLink: View {
+    let page: ModuleSourceSettingsPage
+
+    var body: some View {
+        Button(page.linkTitle) { page.open() }
+            .dashboardLinkButtonStyle()
+    }
+}
+
+/// One choice in a `ModuleSourcePicker`.
+struct ModuleSourceOption<ID: Hashable>: Identifiable {
+    let id: ID
+    let name: String
+    /// A colour dot before the name, as audio inputs have.
+    var color: Color? = nil
+}
+
+/// The one way a module picks its source (a device, a connection profile or an audio input):
+/// a pop-up row, any status or notes under it, then a link to the Settings page where sources
+/// are set up. With nothing to pick, a line saying what to add takes the pop-up's place.
+struct ModuleSourcePicker<ID: Hashable, Details: View>: View {
+    private let title: String
+    private let options: [ModuleSourceOption<ID>]
+    @Binding private var selection: ID?
+    private let allowsNone: Bool
+    private let emptyMessage: String
+    private let page: ModuleSourceSettingsPage
+    private let details: Details
+
+    init(
+        _ title: String,
+        options: [ModuleSourceOption<ID>],
+        selection: Binding<ID?>,
+        allowsNone: Bool = true,
+        emptyMessage: String,
+        page: ModuleSourceSettingsPage,
+        @ViewBuilder details: () -> Details
+    ) {
+        self.title = title
+        self.options = options
+        self._selection = selection
+        self.allowsNone = allowsNone
+        self.emptyMessage = emptyMessage
+        self.page = page
+        self.details = details()
+    }
+
+    var body: some View {
+        if options.isEmpty {
+            ModuleSettingsFootnote(emptyMessage)
+        } else {
+            ModuleSettingsRow(title) {
+                Picker(title, selection: $selection) {
+                    if allowsNone || selection == nil {
+                        Text("None").tag(ID?.none)
+                    }
+                    ForEach(options) { option in
+                        optionLabel(option).tag(ID?.some(option.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(maxWidth: 220)
+            }
+            details
+        }
+        ModuleSourceSettingsLink(page: page)
+    }
+
+    @ViewBuilder
+    private func optionLabel(_ option: ModuleSourceOption<ID>) -> some View {
+        if let color = option.color {
+            HStack {
+                Circle().fill(color).frame(width: 8, height: 8)
+                Text(option.name)
+            }
+        } else {
+            Text(option.name)
+        }
+    }
+}
+
+extension ModuleSourcePicker where Details == EmptyView {
+    init(
+        _ title: String,
+        options: [ModuleSourceOption<ID>],
+        selection: Binding<ID?>,
+        allowsNone: Bool = true,
+        emptyMessage: String,
+        page: ModuleSourceSettingsPage
+    ) {
+        self.init(
+            title,
+            options: options,
+            selection: selection,
+            allowsNone: allowsNone,
+            emptyMessage: emptyMessage,
+            page: page,
+            details: { EmptyView() }
+        )
     }
 }
