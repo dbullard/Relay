@@ -270,6 +270,7 @@
 				Helpers/Integrations/PCO/PCOLeaderAvatar.swift,
 				Helpers/Integrations/PCO/PCOLiveWebView.swift,
 				Helpers/Integrations/PCO/PCOServiceWindows.swift,
+				Helpers/Integrations/PCO/PCORundownNowMarker.swift,
 				Helpers/Integrations/PCO/TokenStore.swift,
 				Helpers/Integrations/QuDiscoveryService.swift,
 				Helpers/Integrations/ShureProtocol.swift,

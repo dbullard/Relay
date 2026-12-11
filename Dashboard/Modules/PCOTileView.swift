@@ -426,6 +426,13 @@ struct PCOModuleConfig: Codable, Equatable {
     var rundownLeaderPhotoSource: PersonPhotoSource = .planningCenter
     /// Leading SF Symbol on each item title showing its Planning Center item type.
     var showRundownItemTypeIcons: Bool = true
+    /// What highlights the rundown's current item (off by default).
+    var rundownNowMarkerSource: PCORundownNowMarkerSource = .off
+    /// The timecode stream the marker follows (same choices as a Timecode tile).
+    var rundownNowMarkerTimecode: TimecodeModuleConfig = TimecodeModuleConfig()
+    var rundownNowMarkerTimecodeMode: PCORundownTimecodeMode = .timeOfDay
+    /// In From service start mode, the timecode at which the first service time starts.
+    var rundownNowMarkerTimecodeOffsetSeconds: Int = 0
     /// When false, the rundown tile shows only its title and summary line, without the item list.
     var showRundownList: Bool = true
     var showSummaryLine: Bool
@@ -550,6 +557,10 @@ struct PCOModuleConfig: Codable, Equatable {
         case rundownLeaderShowsPhotoWithName
         case rundownLeaderPhotoSource
         case showRundownItemTypeIcons
+        case rundownNowMarkerSource
+        case rundownNowMarkerTimecode
+        case rundownNowMarkerTimecodeMode
+        case rundownNowMarkerTimecodeOffsetSeconds
         case showRundownList
         case showSummaryLine
         case summaryLineOrder
@@ -713,6 +724,10 @@ struct PCOModuleConfig: Codable, Equatable {
             .flatMap { $0 }
             .flatMap(PersonPhotoSource.init(rawValue:)) ?? .planningCenter
         self.showRundownItemTypeIcons = try container.decodeIfPresent(Bool.self, forKey: .showRundownItemTypeIcons) ?? true
+        self.rundownNowMarkerSource = (try? container.decodeIfPresent(PCORundownNowMarkerSource.self, forKey: .rundownNowMarkerSource)) ?? .off
+        self.rundownNowMarkerTimecode = (try? container.decodeIfPresent(TimecodeModuleConfig.self, forKey: .rundownNowMarkerTimecode)) ?? TimecodeModuleConfig()
+        self.rundownNowMarkerTimecodeMode = (try? container.decodeIfPresent(PCORundownTimecodeMode.self, forKey: .rundownNowMarkerTimecodeMode)) ?? .timeOfDay
+        self.rundownNowMarkerTimecodeOffsetSeconds = max(0, (try? container.decodeIfPresent(Int.self, forKey: .rundownNowMarkerTimecodeOffsetSeconds)) ?? 0)
         self.showRundownList = try container.decodeIfPresent(Bool.self, forKey: .showRundownList) ?? true
         self.showSummaryLine = try container.decodeIfPresent(Bool.self, forKey: .showSummaryLine) ?? true
         self.summaryLineOrder = try container.decodeIfPresent([PCOSummaryField].self, forKey: .summaryLineOrder) ?? PCOSummaryField.defaultOrder
@@ -764,6 +779,10 @@ struct PCOModuleConfig: Codable, Equatable {
         try container.encode(rundownLeaderShowsPhotoWithName, forKey: .rundownLeaderShowsPhotoWithName)
         try container.encode(rundownLeaderPhotoSource, forKey: .rundownLeaderPhotoSource)
         try container.encode(showRundownItemTypeIcons, forKey: .showRundownItemTypeIcons)
+        try container.encode(rundownNowMarkerSource, forKey: .rundownNowMarkerSource)
+        try container.encode(rundownNowMarkerTimecode, forKey: .rundownNowMarkerTimecode)
+        try container.encode(rundownNowMarkerTimecodeMode, forKey: .rundownNowMarkerTimecodeMode)
+        try container.encode(rundownNowMarkerTimecodeOffsetSeconds, forKey: .rundownNowMarkerTimecodeOffsetSeconds)
         try container.encode(showRundownList, forKey: .showRundownList)
         try container.encode(showSummaryLine, forKey: .showSummaryLine)
         try container.encode(summaryLineOrder, forKey: .summaryLineOrder)
@@ -805,6 +824,11 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
     let leaderText: String
     /// The same leaders with their Planning Center photo links, for the Leader column.
     let leaders: [PCOItemLeaders.Leader]
+    /// Service-time label -> when the item starts in that service (the same time the time
+    /// columns show), for the "now" marker. Empty for headers and older cached rows.
+    let startDatesByLabel: [String: Date]
+    /// The item's planned length in seconds, if it has one.
+    let lengthSeconds: Int?
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -823,6 +847,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         case isHeader
         case leaderText
         case leaders
+        case startDatesByLabel
+        case lengthSeconds
     }
 
     init(
@@ -841,7 +867,9 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         timeTextsByLabel: [String: String],
         isHeader: Bool,
         leaderText: String? = nil,
-        leaders: [PCOItemLeaders.Leader] = []
+        leaders: [PCOItemLeaders.Leader] = [],
+        startDatesByLabel: [String: Date] = [:],
+        lengthSeconds: Int? = nil
     ) {
         self.id = id
         self.order = order
@@ -859,6 +887,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         self.isHeader = isHeader
         self.leaderText = leaderText ?? PCOItemLeaders.Leader.text(for: leaders)
         self.leaders = leaders
+        self.startDatesByLabel = startDatesByLabel
+        self.lengthSeconds = lengthSeconds
     }
 
     init(from decoder: Decoder) throws {
@@ -880,6 +910,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         leaders = (try? container.decodeIfPresent([PCOItemLeaders.Leader].self, forKey: .leaders)) ?? []
         leaderText = try container.decodeIfPresent(String.self, forKey: .leaderText)
             ?? PCOItemLeaders.Leader.text(for: leaders)
+        startDatesByLabel = (try? container.decodeIfPresent([String: Date].self, forKey: .startDatesByLabel)) ?? [:]
+        lengthSeconds = try? container.decodeIfPresent(Int.self, forKey: .lengthSeconds)
     }
 
     func filteredNotesText(visibleCategories: Set<String>?) -> String {
@@ -1116,6 +1148,83 @@ struct PCOModuleSettingsInspector: View {
         }
         guard usesPhotos else { return what }
         return what + " " + PersonPhotoSource.settingsFootnote
+    }
+
+    /// Current-item highlight: where it comes from and, for timecode, how the timecode maps
+    /// onto the plan.
+    @ViewBuilder
+    private var nowMarkerSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Current item")
+                .font(.headline)
+
+            Picker("Highlight", selection: persistedBinding(for: \.rundownNowMarkerSource)) {
+                ForEach(PCORundownNowMarkerSource.allCases) { source in
+                    Text(source.title).tag(source)
+                }
+            }
+            .fixedSize()
+
+            Text(Self.nowMarkerFootnote(for: config.rundownNowMarkerSource))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if config.rundownNowMarkerSource.usesTimecode {
+                TimecodeSettingsView(
+                    config: Binding(
+                        get: { config.rundownNowMarkerTimecode },
+                        set: { config.rundownNowMarkerTimecode = $0 }
+                    ),
+                    title: "Timecode input",
+                    onPersist: onPersist
+                )
+
+                Picker("Timecode is", selection: persistedBinding(for: \.rundownNowMarkerTimecodeMode)) {
+                    ForEach(PCORundownTimecodeMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+
+                if config.rundownNowMarkerTimecodeMode == .fromServiceStart {
+                    LabeledContent("Service starts at") {
+                        TextField("00:00:00:00", text: Binding(
+                            get: { PCORundownNowMarker.timecodeText(seconds: config.rundownNowMarkerTimecodeOffsetSeconds) },
+                            set: { text in
+                                guard let seconds = PCORundownNowMarker.timecodeSeconds(text) else { return }
+                                config.rundownNowMarkerTimecodeOffsetSeconds = seconds
+                                onPersist()
+                            }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospacedDigit())
+                        .frame(width: 120)
+                    }
+                }
+
+                Text(config.rundownNowMarkerTimecodeMode == .timeOfDay
+                     ? "The timecode is read as a clock and compared with each item's start time in Planning Center, in whichever service time it falls."
+                     : "This timecode is the first item of the first service time; each item follows at its planned offset.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    static func nowMarkerFootnote(for source: PCORundownNowMarkerSource) -> String {
+        switch source {
+        case .off:
+            return "No row is highlighted."
+        case .pcoLive:
+            return "Highlights the item a Services LIVE controller is on. Nothing is highlighted while nobody runs LIVE."
+        case .timecode:
+            return "Highlights the item the timecode falls in. Nothing is highlighted without timecode lock."
+        case .pcoLiveThenTimecode:
+            return "Follows Services LIVE while someone runs it, and the timecode otherwise."
+        }
     }
 
     private func persistedBinding<Value>(
@@ -1420,6 +1529,11 @@ struct PCOModuleSettingsInspector: View {
                             }
                         }
                         .padding(.top, 6)
+                    }
+
+                    if config.showRundownList {
+                        Divider()
+                        nowMarkerSettings
                     }
 
                     Divider()
@@ -1998,6 +2112,9 @@ struct PCOTileView: View {
     @State private var activeRundownResizeColumn: PCORundownColumnWidthKey?
     /// Column whose header handle the pointer is over (Mac, or iPad with a pointer).
     @State private var hoveredRundownResizeColumn: PCORundownColumnWidthKey?
+    /// The marker's timecode, sampled twice a second while locked (nil otherwise).
+    @State private var nowMarkerTimecodeText: String?
+    @ObservedObject private var liveStatus = PCOLiveStatusService.shared
     @State private var activeRundownResizeStartWidth: CGFloat = 0
     @State private var activeRundownResizeStartX: CGFloat = 0
     /// Plan item whose My Notes popover is open, and its unsaved text.
@@ -2723,6 +2840,74 @@ struct PCOTileView: View {
 
     /// Handles show in Edit mode on a tile that can save its widths. Live mode keeps the
     /// rundown clean and still, like tile moves and resizes.
+    // MARK: - Current item marker
+
+    /// Whether this tile draws a current-item marker at all.
+    private var nowMarkerActive: Bool {
+        effectiveConfig.rundownNowMarkerSource != .off && showsRundownList && !isLANSnapshotRendering
+    }
+
+    /// "serviceTypeID|planID" while the marker follows LIVE; nil stops the polling.
+    private var nowMarkerLiveKey: String? {
+        guard nowMarkerActive,
+              effectiveConfig.rundownNowMarkerSource.usesPCOLive,
+              let serviceTypeID = tab.serviceTypeID,
+              let planID = tab.planID else { return nil }
+        return PCOLiveStatusService.key(serviceTypeID: serviceTypeID, planID: planID)
+    }
+
+    /// The timecode stream while the marker follows timecode; nil stops sampling.
+    private var nowMarkerTimecodeStreamID: String? {
+        guard nowMarkerActive, effectiveConfig.rundownNowMarkerSource.usesTimecode else { return nil }
+        return effectiveConfig.rundownNowMarkerTimecode.streamID
+    }
+
+    private var nowMarker: PCORundownNowMarker.Result? {
+        guard nowMarkerActive else { return nil }
+        var liveItemID: String?
+        if let serviceTypeID = tab.serviceTypeID, let planID = tab.planID {
+            liveItemID = liveStatus.currentItem(serviceTypeID: serviceTypeID, planID: planID)?.itemID
+        }
+        return PCORundownNowMarker.resolve(
+            source: effectiveConfig.rundownNowMarkerSource,
+            liveItemID: liveItemID,
+            timecodeText: nowMarkerTimecodeText,
+            timecodeMode: effectiveConfig.rundownNowMarkerTimecodeMode,
+            timecodeOffsetSeconds: effectiveConfig.rundownNowMarkerTimecodeOffsetSeconds,
+            rows: displayedRundownRows
+        )
+    }
+
+    /// Items already done: dimmed, so the eye lands on the current one.
+    private var nowMarkerPastRowIDs: Set<String> {
+        PCORundownNowMarker.pastItemIDs(before: nowMarker?.itemID, rows: displayedRundownRows)
+    }
+
+    /// Accent wash and a leading bar behind the current row.
+    @ViewBuilder
+    private func nowMarkerHighlight(for row: PCORundownRow) -> some View {
+        if let marker = nowMarker, marker.itemID == row.id {
+            // Kept inside the row on the leading side: the rundown is clipped at its edge. The
+            // bar sits in the indent, so a narrow tile that drops the indent goes without it.
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Color.accentColor.opacity(0.3))
+                .overlay(alignment: .leading) {
+                    if !rundownFit.dropsIndent {
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .frame(width: 3)
+                            .padding(.vertical, 2)
+                    }
+                }
+                .padding(.trailing, -3)
+                .padding(.vertical, -1)
+                .accessibilityElement()
+                .accessibilityLabel("Current item")
+                .accessibilityValue("From \(marker.driver.title)")
+                .help("Current item, from \(marker.driver.title)")
+        }
+    }
+
     private var rundownResizeHandlesEnabled: Bool {
         moduleConfigBinding != nil && !isLiveMode && !isLANSnapshotRendering
     }
@@ -4121,6 +4306,8 @@ struct PCOTileView: View {
                                         rundownColumnGap(after: .myNotes)
                                     }
                                 }
+                                .opacity(nowMarkerPastRowIDs.contains(row.id) ? 0.5 : 1)
+                                .background { nowMarkerHighlight(for: row) }
                                 .modifier(RundownNoteInteraction(
                                     isEnabled: canEditRundownNotes,
                                     isEditing: noteEditorBinding(for: row),
@@ -4335,6 +4522,33 @@ struct PCOTileView: View {
                     return
                 }
             }
+        }
+        .task(id: nowMarkerLiveKey) {
+            guard let key = nowMarkerLiveKey else { return }
+            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return }
+            liveStatus.subscribe(serviceTypeID: parts[0], planID: parts[1])
+            // Held until the key changes or the tile goes away.
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+            liveStatus.unsubscribe(serviceTypeID: parts[0], planID: parts[1])
+        }
+        .task(id: nowMarkerTimecodeStreamID) {
+            guard nowMarkerTimecodeStreamID != nil else {
+                nowMarkerTimecodeText = nil
+                return
+            }
+            // Not observed: the channel changes every frame, the marker needs it twice a second.
+            let channel = effectiveConfig.rundownNowMarkerTimecode.resolvedChannel
+            channel.displayAppeared()
+            while !Task.isCancelled {
+                let text = channel.isLocked ? channel.timecodeString : nil
+                if nowMarkerTimecodeText != text { nowMarkerTimecodeText = text }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            channel.displayDisappeared()
+            nowMarkerTimecodeText = nil
         }
         // isPCOConfigOpen is part of the id so closing the config sheet starts the refresh;
         // otherwise entering live mode with the sheet open left it never running.
@@ -5944,12 +6158,14 @@ struct PCOTileView: View {
             )
 
             var timeTextsByLabel: [String: String] = [:]
+            var startDatesByLabel: [String: Date] = [:]
             if !isHeader {
                 let itemPlanTimes = itemTimesByItemID[item.id] ?? [:]
                 for tuple in activePlanTimes {
                     guard itemPlanTimes.keys.contains(tuple.id) else { continue }
                     let rawDate = itemPlanTimes[tuple.id] ?? tuple.startsAt
                     timeTextsByLabel[tuple.label] = snapshotToLocalHM(rawDate) ?? tuple.label
+                    if let rawDate { startDatesByLabel[tuple.label] = rawDate }
                 }
             }
 
@@ -5969,7 +6185,9 @@ struct PCOTileView: View {
                     noteTextsByCategory: supplemental.noteTextsByCategory,
                     timeTextsByLabel: timeTextsByLabel,
                     isHeader: isHeader,
-                    leaders: isHeader ? [] : (leadersByItemID[item.id] ?? [])
+                    leaders: isHeader ? [] : (leadersByItemID[item.id] ?? []),
+                    startDatesByLabel: startDatesByLabel,
+                    lengthSeconds: isHeader ? nil : attr.length
                 )
             )
         }
@@ -6078,7 +6296,9 @@ struct PCOTileView: View {
                     notesText: supplemental.notesText,
                     noteTextsByCategory: supplemental.noteTextsByCategory,
                     timeTextsByLabel: isHeader ? [:] : entry.timeTextsByLabel,
-                    isHeader: isHeader
+                    isHeader: isHeader,
+                    startDatesByLabel: isHeader ? [:] : entry.startDatesByLabel,
+                    lengthSeconds: isHeader ? nil : attr.length
                 )
             )
         }
@@ -6134,6 +6354,8 @@ struct PCOTileView: View {
         let item: PCOResource<ItemAttr>
         /// Map of service-time label -> localized time string for that service.
         let timeTextsByLabel: [String: String]
+        /// Map of service-time label -> the item's start in that service.
+        var startDatesByLabel: [String: Date] = [:]
     }
 
     private func filterItemsForSelectedTime(itemsAndTimes: PCOClient.ItemsAndTimes) -> [FilteredRundownItem] {
@@ -6236,6 +6458,7 @@ struct PCOTileView: View {
 
         // Build a per-item map of service-time label -> time string.
         var timesByItemID: [String: [String: String]] = [:]
+        var startDatesByItemID: [String: [String: Date]] = [:]
         var selectedIDSet = Set<String>()
 
         for pt in planTimeTuples where selectedIDs.contains(pt.id) {
@@ -6254,6 +6477,9 @@ struct PCOTileView: View {
                 var map = timesByItemID[itemID] ?? [:]
                 map[planTimeLabel] = timeText
                 timesByItemID[itemID] = map
+                if let start = itemTimeDate ?? pt.startsAt {
+                    startDatesByItemID[itemID, default: [:]][planTimeLabel] = start
+                }
                 selectedIDSet.insert(item.id)
             }
         }
@@ -6297,7 +6523,11 @@ struct PCOTileView: View {
                 headerHasSelection = true
             }
 
-            result.append(FilteredRundownItem(item: item, timeTextsByLabel: timeMap))
+            result.append(FilteredRundownItem(
+                item: item,
+                timeTextsByLabel: timeMap,
+                startDatesByLabel: startDatesByItemID[item.id] ?? [:]
+            ))
         }
 
         // If, for some reason, we didn't manage to build any rows with the

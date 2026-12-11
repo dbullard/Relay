@@ -24,27 +24,34 @@ struct TimecodeModuleView: View {
             tileTextFormatting: tileTextFormatting,
             tileCornerRadius: tileCornerRadius
         )
-        .id(streamID)
+        .id(config.streamID)
     }
 
-    private var streamID: String {
-        if let deviceID = config.linkSourceDeviceID { return "link:\(deviceID)" }
+    private var channel: TimecodeChannel { config.resolvedChannel }
+}
+
+extension TimecodeModuleConfig {
+    /// Identifies the chosen stream; changes when the source does.
+    var streamID: String {
+        if let deviceID = linkSourceDeviceID { return "link:\(deviceID)" }
         #if os(macOS)
-        if let ltc = config.ltcInput { return ltc.storedValue }
+        if let ltc = ltcInput { return ltc.storedValue }
         #endif
-        return "midi:\(config.timecodeMIDISourceID)"
+        return "midi:\(timecodeMIDISourceID)"
     }
 
-    private var channel: TimecodeChannel {
-        if let deviceID = config.linkSourceDeviceID {
-            return LinkTimecodeHub.shared.channel(forDeviceID: deviceID, name: config.linkSourceName)
+    /// The stream for the chosen source: another Relay device, an LTC input or MIDI.
+    @MainActor
+    var resolvedChannel: TimecodeChannel {
+        if let deviceID = linkSourceDeviceID {
+            return LinkTimecodeHub.shared.channel(forDeviceID: deviceID, name: linkSourceName)
         }
         #if os(macOS)
-        if let ltc = config.ltcInput {
+        if let ltc = ltcInput {
             return LTCInputService.shared.channel(for: ltc)
         }
         #endif
-        return TimecodeService.shared.channel(forStoredSourceID: config.timecodeMIDISourceID)
+        return TimecodeService.shared.channel(forStoredSourceID: timecodeMIDISourceID)
     }
 }
 
@@ -184,8 +191,11 @@ private struct TimecodeReadout: View {
     }
 }
 
-private struct TimecodeSettingsView: View {
+/// The source picker for a timecode stream: a Timecode tile's settings, and the PCO
+/// rundown's current-item marker.
+struct TimecodeSettingsView: View {
     @Binding var config: TimecodeModuleConfig
+    var title: String = "Timecode"
     let onPersist: () -> Void
 
     @ObservedObject private var service = TimecodeService.shared
@@ -255,7 +265,7 @@ private struct TimecodeSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Timecode")
+            Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
