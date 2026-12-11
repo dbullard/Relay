@@ -159,19 +159,6 @@ enum ExternalDeviceListEditing {
         return move(devices, kind: device.kind, fromOffsets: [index], toOffset: delta > 0 ? target + 1 : target)
     }
 
-    /// Where a row dragged to `pointerY` lands, as an "insert before" offset within its
-    /// group: the number of rows whose centre is above the pointer. Rows with no known
-    /// centre (scrolled out of view) count as above if they come before every known row.
-    static func dropDestination(pointerY: CGFloat, rowMidYs: [CGFloat?]) -> Int {
-        guard let firstKnown = rowMidYs.firstIndex(where: { $0 != nil }) else { return 0 }
-        var destination = firstKnown
-        for index in firstKnown..<rowMidYs.count {
-            guard let midY = rowMidYs[index] else { break }
-            if pointerY > midY { destination = index + 1 } else { break }
-        }
-        return destination
-    }
-
     static func canStep(_ devices: [ExternalDeviceConfig], id: UUID, by delta: Int) -> Bool {
         guard let device = devices.first(where: { $0.id == id }) else { return false }
         let group = devices.filter { $0.kind == device.kind }

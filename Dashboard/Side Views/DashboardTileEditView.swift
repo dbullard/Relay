@@ -298,6 +298,17 @@ struct DashboardTileEditView: View {
     @State private var moduleHeightByID: [UUID: CGFloat] = [:]
     
     @State private var selectedModuleIDs: Set<UUID> = []
+    /// Dragging a module row by its handle: the row being dragged, where it would land (an
+    /// "insert before" offset into `sortedModules`), and each row's centre on screen.
+    @State private var draggingModuleID: UUID?
+    @State private var moduleDragDestination: Int?
+    @State private var moduleRowMidY: [UUID: CGFloat] = [:]
+    /// The release of a drag can also count as a tap on the row; taps just after are ignored.
+    @State private var lastModuleDragEnd = Date.distantPast
+    /// Where a ⇧-click range starts.
+    @State private var moduleSelectionAnchorID: UUID?
+    /// The last delete from the Modules tab, offered for undo until it times out.
+    @State private var recentModuleDeletion: RecentModuleDeletion?
     /// Prevents initial state seeding / ColorPicker quirks from immediately saving a default color (e.g. white) on device.
     @State private var hasInitializedInspectorState: Bool = false
     /// True while we are programmatically seeding inspector @State from the selected tile.
@@ -2053,158 +2064,17 @@ extension DashboardTileEditView {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    // The list's + button adds modules once there are any; until then
+                    // adding one is the main thing to do here.
+                    addModuleLargeButton
                 } else {
-                    #if os(iOS)
-                    VStack(spacing: 8) {
-                        ForEach(sortedModules, id: \.id) { module in
-                            moduleInspectorRow(module)
-                        }
+                    moduleOrderList
+                    if let deletion = recentModuleDeletion,
+                       dashboardUndoManager?.undoActionName == Self.removeModuleUndoName {
+                        moduleDeletionUndoBar(deletion)
                     }
-                    #else
-                    List(selection: $selectedModuleIDs) {
-                        ForEach(sortedModules, id: \.id) { module in
-                            HStack(spacing: 8) {
-                                Image(systemName: "line.3.horizontal")
-                                    .foregroundStyle(.secondary)
-                                    .font(.callout)
-                                Text(moduleLabel(for: module))
-                                    .font(.title3)
-                                Spacer()
-                            }
-                            .tag(module.id)
-                            .contextMenu {
-                                Button("Duplicate") {
-                                    let targets = selectedModuleIDs.contains(module.id)
-                                        ? selectedModuleIDs
-                                        : Set([module.id])
-                                    if !selectedModuleIDs.contains(module.id) {
-                                        selectedModuleIDs = targets
-                                    }
-                                    duplicateModules(targets)
-                                }
-                                Button("Delete", role: .destructive) {
-                                    let targets = selectedModuleIDs.contains(module.id)
-                                        ? selectedModuleIDs
-                                        : Set([module.id])
-                                    if !selectedModuleIDs.contains(module.id) {
-                                        selectedModuleIDs = targets
-                                    }
-                                    deleteModules(targets)
-                                }
-                            }
-#if os(iOS)
-                            .listRowSeparator(.visible)
-#endif
-                        }
-                        .onMove { indices, newOffset in
-                            let modulesArray = sortedModules
-                            guard let source = indices.first,
-                                  modulesArray.indices.contains(source) else { return }
-
-                            let fromID = modulesArray[source].id
-                            let rawTarget = (newOffset > source) ? (newOffset - 1) : newOffset
-                            let maxIndex = max(0, modulesArray.count - 1)
-                            let targetIndex = min(max(0, rawTarget), maxIndex)
-
-                            onMoveModule(fromID, targetIndex)
-                        }
-                        .onDelete { indices in
-                            let modulesArray = sortedModules
-                            let idsToDelete: [UUID] = indices.compactMap { idx in
-                                modulesArray.indices.contains(idx) ? modulesArray[idx].id : nil
-                            }
-                            deleteModules(Set(idsToDelete))
-                        }
-                    }
-#if os(iOS)
-                    .listStyle(.insetGrouped)
-#else
-                    .listStyle(.inset)
-#endif
-#if os(iOS)
-                    .background(Color.clear)
-                    .frame(minHeight: 120, idealHeight: 160, maxHeight: isIPadRegularWidth ? 220 : 200)
-                    .scrollContentBackground(.hidden)
-                    .environment(\.editMode, .constant(.active))
-#else
-                    .frame(minHeight: 140, idealHeight: 200, maxHeight: 280)
-#endif
-                    .onChange(of: selectedModuleIDs) { _, newValue in
-                        if newValue.count == 1 {
-                            selectedModuleID = newValue.first
-                        } else if newValue.isEmpty {
-                            selectedModuleID = nil
-                        }
-                    }
-                    #endif
-
-                    // Delete sits at the far end, away from Duplicate. It's also in each
-                    // row's context menu (and swipe/Delete key on macOS).
-                    HStack(spacing: 12) {
-                        Button {
-                            duplicateModules(selectedModuleIDs)
-                        } label: {
-                            Label("Duplicate", systemImage: "doc.on.doc")
-                        }
-                        .disabled(selectedModuleIDs.isEmpty)
-
-                        if selectedModuleIDs.isEmpty {
-                            Text("Select a module")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer(minLength: 12)
-
-                        Button(role: .destructive) {
-                            deleteModules(selectedModuleIDs)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                        .foregroundStyle(selectedModuleIDs.isEmpty ? Color.secondary : Color.red)
-                        .disabled(selectedModuleIDs.isEmpty)
-                    }
-                    .font(.callout)
                 }
 
-                // Add Module button styled like the dashboard "+" menu rows
-                Button {
-                    showsModuleCatalogModal = true
-                } label: {
-                    HStack(spacing: 14) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.accentColor.opacity(0.22))
-                            DashboardSymbolImage("square.grid.2x2")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(colorScheme == .dark ? Color.white : Color.accentColor)
-                        }
-                        .frame(width: 36, height: 36)
-
-                        Text("Add Module")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-
-                        Spacer(minLength: 0)
-
-                        Image(systemName: "plus")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.70 : 0.16))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(inspectorSectionStrokeColor, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 10)
             }
         }
         .sheet(isPresented: $showsModuleCatalogModal) {
@@ -2358,15 +2228,6 @@ extension DashboardTileEditView {
         }
     }
 
-    private func isModuleSelected(_ module: DashboardModuleModel) -> Bool {
-        if let id = selectedModuleID {
-            return module.id == id
-        }
-        // When nothing is explicitly selected, treat the first module
-        // as the active one for highlighting/details.
-        return module.id == sortedModules.first?.id
-    }
-
     private var sortedModules: [DashboardModuleModel] {
         editableModules.sorted { $0.order < $1.order }
     }
@@ -2390,6 +2251,384 @@ extension DashboardTileEditView {
         }
 
         shureChannelDescriptors = out
+    }
+
+    // MARK: - Module order list
+
+    /// The modules as rows in a plain stack. A List would claim a press on a row to select
+    /// rows on macOS, and its drag handle would never get the drop.
+    @ViewBuilder
+    private var moduleOrderList: some View {
+        let modules = sortedModules
+        if modules.count > 1 {
+            Label(
+                moduleLayout == .horizontal ? "Left to right, as on the tile" : "Top to bottom, as on the tile",
+                systemImage: moduleLayout == .horizontal ? "arrow.right" : "arrow.down"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            if moduleLayout == .horizontal {
+                moduleOrderStrip(modules)
+            }
+        }
+        VStack(spacing: 0) {
+            ForEach(Array(modules.enumerated()), id: \.element.id) { index, module in
+                moduleOrderRow(module, index: index, count: modules.count)
+            }
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(height: 1)
+            moduleListFooter
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
+        )
+    }
+
+    private func moduleOrderRow(_ module: DashboardModuleModel, index: Int, count: Int) -> some View {
+        let isSelected = isModuleRowHighlighted(module)
+        let detail = TileOverviewModules.detail(
+            for: module,
+            tileShureChannel: initialShureSelection,
+            deviceName: { id in ExternalDevicesStore.shared.devices.first(where: { $0.id == id })?.name }
+        )
+        return HStack(spacing: 10) {
+            DashboardSymbolImage(TileOverviewModules.systemImage(for: module.kind))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.16))
+                )
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(TileOverviewModules.title(for: module.kind))
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Image(systemName: "line.3.horizontal")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .overlay {
+                    RowReorderDragHandle(
+                        isEnabled: count > 1,
+                        onChanged: { translation in moduleDragChanged(module, translation: translation) },
+                        onEnded: { moduleDragEnded(module) }
+                    )
+                }
+                .help("Drag to change the order")
+                .accessibilityHidden(true)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 2)
+        .frame(minHeight: 48)
+        .background(isSelected ? Color.accentColor.opacity(colorScheme == .dark ? 0.28 : 0.16) : Color.clear)
+        .overlay(alignment: .top) {
+            if index > 0 {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(height: 1)
+                    .padding(.leading, 46)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .top) { moduleInsertionLine(at: index) }
+        .overlay(alignment: .bottom) {
+            if index == count - 1 { moduleInsertionLine(at: count) }
+        }
+        .opacity(draggingModuleID == module.id ? 0.5 : 1)
+        .contentShape(Rectangle())
+        .onTapGesture { selectModuleRow(module) }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.frame(in: .global).midY
+        } action: { midY in
+            moduleRowMidY[module.id] = midY
+        }
+        .contextMenu { moduleRowContextMenu(module, index: index, count: count) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint("Shows this module\u{2019}s settings")
+        .accessibilityAction { selectModuleRow(module) }
+        .accessibilityAction(named: "Move Up") { moveModuleUpInline(module) }
+        .accessibilityAction(named: "Move Down") { moveModuleDownInline(module) }
+        .accessibilityAction(named: "Delete") { deleteModules([module.id]) }
+    }
+
+    static let removeModuleUndoName = "Remove Module"
+
+    /// What the footer's Delete and Duplicate act on: the highlighted rows.
+    private var moduleFooterTargets: Set<UUID> {
+        if !selectedModuleIDs.isEmpty { return selectedModuleIDs }
+        return activeSelectedModule.map { [$0.id] } ?? []
+    }
+
+    /// + / − / Duplicate along the bottom edge of the list, as under lists in System Settings.
+    private var moduleListFooter: some View {
+        let targets = moduleFooterTargets
+        let deleteTitle = targets.count > 1 ? "Delete \(targets.count) Modules" : "Delete Module"
+        let duplicateTitle = targets.count > 1 ? "Duplicate \(targets.count) Modules" : "Duplicate Module"
+        return HStack(spacing: 0) {
+            moduleFooterButton("plus", title: "Add Module") {
+                showsModuleCatalogModal = true
+            }
+            moduleFooterButton("minus", title: deleteTitle) {
+                deleteModules(targets)
+            }
+            .disabled(targets.isEmpty)
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(width: 1, height: 16)
+                .padding(.horizontal, 4)
+            moduleFooterButton("plus.square.on.square", title: duplicateTitle) {
+                duplicateModules(targets)
+            }
+            .disabled(targets.isEmpty)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func moduleFooterButton(_ systemImage: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .semibold))
+#if os(macOS)
+                .frame(width: 32, height: 28)
+#else
+                .frame(width: 44, height: 44)
+#endif
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    /// Shown after a delete until it is undone, replaced or times out.
+    private func moduleDeletionUndoBar(_ deletion: RecentModuleDeletion) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "trash")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(deletion.title)
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Button("Undo") { undoRecentModuleDeletion() }
+            Button {
+                recentModuleDeletion = nil
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Dismiss")
+            .help("Dismiss")
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .task(id: deletion.id) {
+            try? await Task.sleep(for: .seconds(8))
+            if recentModuleDeletion?.id == deletion.id { recentModuleDeletion = nil }
+        }
+    }
+
+    /// Undoes the delete only while it is still the last thing done.
+    private func undoRecentModuleDeletion() {
+        defer { recentModuleDeletion = nil }
+        guard let manager = dashboardUndoManager,
+              manager.canUndo,
+              manager.undoActionName == Self.removeModuleUndoName else { return }
+        manager.undo()
+    }
+
+    /// The big Add Module button, shown while the tile has no modules.
+    private var addModuleLargeButton: some View {
+        Button {
+            showsModuleCatalogModal = true
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.22))
+                    DashboardSymbolImage("square.grid.2x2")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(colorScheme == .dark ? Color.white : Color.accentColor)
+                }
+                .frame(width: 36, height: 36)
+
+                Text("Add Module")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.70 : 0.16))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(inspectorSectionStrokeColor, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func moduleRowContextMenu(_ module: DashboardModuleModel, index: Int, count: Int) -> some View {
+        // Duplicate and Delete act on the selection when the row is part of it.
+        let targets = selectedModuleIDs.contains(module.id) ? selectedModuleIDs : Set([module.id])
+        Button(targets.count > 1 ? "Duplicate \(targets.count) Modules" : "Duplicate") {
+            if !selectedModuleIDs.contains(module.id) { setModuleSelection(targets, anchor: module.id) }
+            duplicateModules(targets)
+        }
+        Divider()
+        Button("Move Up") { moveModuleUpInline(module) }
+            .disabled(index == 0)
+        Button("Move Down") { moveModuleDownInline(module) }
+            .disabled(index == count - 1)
+        Divider()
+        Button(targets.count > 1 ? "Delete \(targets.count) Modules" : "Delete", role: .destructive) {
+            if !selectedModuleIDs.contains(module.id) { setModuleSelection(targets, anchor: module.id) }
+            deleteModules(targets)
+        }
+    }
+
+    /// A sketch of a horizontal tile: one box per module, left to right, with the drop
+    /// point while a row is dragged.
+    private func moduleOrderStrip(_ modules: [DashboardModuleModel]) -> some View {
+        HStack(spacing: 4) {
+            ForEach(Array(modules.enumerated()), id: \.element.id) { index, module in
+                if showsModuleInsertion(at: index) { moduleStripGap }
+                Text(TileOverviewModules.title(for: module.kind))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, minHeight: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.primary.opacity(0.08))
+                    )
+                    .opacity(draggingModuleID == module.id ? 0.45 : 1)
+            }
+            if showsModuleInsertion(at: modules.count) { moduleStripGap }
+        }
+        .padding(5)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.black.opacity(colorScheme == .dark ? 0.3 : 0.06))
+        )
+        .accessibilityHidden(true)
+    }
+
+    private var moduleStripGap: some View {
+        Capsule()
+            .fill(Color.accentColor)
+            .frame(width: 3, height: 26)
+    }
+
+    @ViewBuilder
+    private func moduleInsertionLine(at destination: Int) -> some View {
+        if showsModuleInsertion(at: destination) {
+            Capsule()
+                .fill(Color.accentColor)
+                .frame(height: 3)
+                .padding(.horizontal, 6)
+                .offset(y: destination < sortedModules.count ? -1.5 : 1.5)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// Whether the drop point of the row being dragged is before `destination`.
+    private func showsModuleInsertion(at destination: Int) -> Bool {
+        guard let draggingModuleID, let moduleDragDestination, moduleDragDestination == destination,
+              let from = sortedModules.firstIndex(where: { $0.id == draggingModuleID }) else { return false }
+        return !RowReorder.isNoOp(from: from, destination: destination)
+    }
+
+    private func moduleDragChanged(_ module: DashboardModuleModel, translation: CGFloat) {
+        guard let startMidY = moduleRowMidY[module.id] else { return }
+        draggingModuleID = module.id
+        moduleDragDestination = RowReorder.dropDestination(
+            pointerY: startMidY + translation,
+            rowMidYs: sortedModules.map { moduleRowMidY[$0.id] }
+        )
+    }
+
+    private func moduleDragEnded(_ module: DashboardModuleModel) {
+        defer {
+            draggingModuleID = nil
+            moduleDragDestination = nil
+            lastModuleDragEnd = Date()
+        }
+        guard let destination = moduleDragDestination,
+              let from = sortedModules.firstIndex(where: { $0.id == module.id }),
+              !RowReorder.isNoOp(from: from, destination: destination) else { return }
+        onMoveModule(module.id, RowReorder.finalIndex(from: from, destination: destination))
+    }
+
+    private func isModuleRowHighlighted(_ module: DashboardModuleModel) -> Bool {
+        if selectedModuleIDs.count > 1 { return selectedModuleIDs.contains(module.id) }
+        return activeSelectedModule?.id == module.id
+    }
+
+    /// A click selects the row and shows its settings. On macOS ⌘-click adds or removes a
+    /// row and ⇧-click selects a range, for Duplicate and Delete.
+    private func selectModuleRow(_ module: DashboardModuleModel) {
+        if draggingModuleID != nil || Date().timeIntervalSince(lastModuleDragEnd) < 0.4 { return }
+#if os(macOS)
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift),
+           let anchor = moduleSelectionAnchorID ?? selectedModuleID,
+           let from = sortedModules.firstIndex(where: { $0.id == anchor }),
+           let to = sortedModules.firstIndex(where: { $0.id == module.id }) {
+            let range = sortedModules[min(from, to)...max(from, to)].map(\.id)
+            setModuleSelection(Set(range), anchor: anchor)
+            return
+        }
+        if flags.contains(.command) {
+            var ids = selectedModuleIDs
+            if ids.contains(module.id) { ids.remove(module.id) } else { ids.insert(module.id) }
+            setModuleSelection(ids, anchor: module.id)
+            return
+        }
+#endif
+        setModuleSelection([module.id], anchor: module.id)
+    }
+
+    private func setModuleSelection(_ ids: Set<UUID>, anchor: UUID?) {
+        selectedModuleIDs = ids
+        moduleSelectionAnchorID = anchor
+        if ids.count == 1 {
+            selectedModuleID = ids.first
+        } else if ids.isEmpty {
+            selectedModuleID = nil
+        }
     }
 
     private func moveModuleUpInline(_ module: DashboardModuleModel) {
@@ -2486,76 +2725,6 @@ extension DashboardTileEditView {
         selectedModuleIDs = [first.id]
     }
 
-    #if os(iOS)
-    @ViewBuilder
-    private func moduleInspectorRow(_ module: DashboardModuleModel) -> some View {
-        let isSelected = isModuleSelected(module)
-
-        VStack(spacing: 0) {
-            Button {
-                selectedModuleID = module.id
-                selectedModuleIDs = [module.id]
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "square.stack.3d.up")
-                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                        .font(.callout.weight(.semibold))
-
-                    Text(moduleLabel(for: module))
-                        .font(.body.weight(isSelected ? .semibold : .regular))
-                        .foregroundStyle(.primary)
-
-                    Spacer(minLength: 12)
-
-                    HStack(spacing: 6) {
-                        Button {
-                            moveModuleUpInline(module)
-                        } label: {
-                            Image(systemName: "chevron.up")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Move Module Up")
-                        .disabled(sortedModules.first?.id == module.id)
-
-                        Button {
-                            moveModuleDownInline(module)
-                        } label: {
-                            Image(systemName: "chevron.down")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Move Module Down")
-                        .disabled(sortedModules.last?.id == module.id)
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(isSelected ? Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14) : inspectorSectionFillColor)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(isSelected ? Color.accentColor.opacity(0.45) : inspectorSectionStrokeColor, lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
-                Button("Duplicate") {
-                    selectedModuleID = module.id
-                    selectedModuleIDs = [module.id]
-                    duplicateModules(Set([module.id]))
-                }
-                Button("Delete", role: .destructive) {
-                    selectedModuleID = module.id
-                    selectedModuleIDs = [module.id]
-                    deleteModules(Set([module.id]))
-                }
-            }
-        }
-    }
-    #endif
 
     private func moduleLabel(for module: DashboardModuleModel) -> String {
         switch module.kind {
@@ -3671,8 +3840,14 @@ extension DashboardTileEditView {
         if let current = selectedModuleID, ids.contains(current) {
             selectedModuleID = nil
         }
+        let names = sortedModules.filter { ids.contains($0.id) }.map { TileOverviewModules.title(for: $0.kind) }
+        // Each removal registers an undo step; one event groups them, so one Undo
+        // brings them all back.
         ids.forEach { onRemoveModule($0) }
         selectedModuleIDs.subtract(ids)
+        recentModuleDeletion = RecentModuleDeletion(
+            title: names.count == 1 ? "\(names[0]) deleted" : "\(names.count) modules deleted"
+        )
     }
 
     private func duplicateModules(_ ids: Set<UUID>) {
@@ -3871,4 +4046,10 @@ private struct InspectorResetButtonLabel: View {
             .frame(minWidth: Self.minimumHitSize, minHeight: Self.minimumHitSize)
             .contentShape(Rectangle())
     }
+}
+
+/// A delete in the tile inspector's Modules tab that can still be undone.
+struct RecentModuleDeletion: Equatable {
+    let id = UUID()
+    let title: String
 }

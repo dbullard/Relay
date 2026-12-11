@@ -1370,7 +1370,7 @@ struct ExternalDevicesSettingsView: View {
                     .contentShape(Rectangle())
 #if os(macOS)
                     .overlay {
-                        ExternalDeviceDragHandle(
+                        RowReorderDragHandle(
                             isEnabled: isSearchEmpty,
                             onChanged: { translation in dragChanged(device, translation: translation) },
                             onEnded: { dragEnded(device) }
@@ -1429,7 +1429,7 @@ struct ExternalDevicesSettingsView: View {
         guard let startMidY = rowMidY[device.id] else { return }
         draggingDeviceID = device.id
         let group = store.devices.filter { $0.kind == device.kind }
-        dragDestination = ExternalDeviceListEditing.dropDestination(
+        dragDestination = RowReorder.dropDestination(
             pointerY: startMidY + translation,
             rowMidYs: group.map { rowMidY[$0.id] }
         )
@@ -1444,7 +1444,7 @@ struct ExternalDevicesSettingsView: View {
         let group = store.devices.filter { $0.kind == device.kind }
         guard let destination = dragDestination,
               let from = group.firstIndex(where: { $0.id == device.id }),
-              destination != from, destination != from + 1 else { return }
+              !RowReorder.isNoOp(from: from, destination: destination) else { return }
         moveDevices(ofKind: device.kind, fromOffsets: [from], toOffset: destination)
     }
 
@@ -1457,7 +1457,7 @@ struct ExternalDevicesSettingsView: View {
             let group = store.devices.filter { $0.kind == device.kind }
             let from = group.firstIndex(where: { $0.id == draggingID }) ?? -1
             let index = group.firstIndex(where: { $0.id == device.id }) ?? -1
-            let isNoOp = destination == from || destination == from + 1
+            let isNoOp = RowReorder.isNoOp(from: from, destination: destination)
             let shows = !isNoOp && (edge == .top
                 ? destination == index
                 : destination == group.count && index == group.count - 1)
@@ -5496,60 +5496,3 @@ private struct DiGiCoSyncedChannelsSheet: View {
         .frame(minWidth: 400, minHeight: 500)
     }
 }
-
-#if os(macOS)
-/// The drag handle on a device row in Edit mode. An AppKit view takes the press itself,
-/// so mouse and touchscreen (UPDD sends mouse events) work the same.
-private struct ExternalDeviceDragHandle: NSViewRepresentable {
-    var isEnabled: Bool
-    /// Vertical distance from the press, in points; down is positive.
-    var onChanged: (CGFloat) -> Void
-    var onEnded: () -> Void
-
-    func makeNSView(context: Context) -> HandleView { HandleView() }
-
-    func updateNSView(_ view: HandleView, context: Context) {
-        view.isEnabled = isEnabled
-        view.onChanged = onChanged
-        view.onEnded = onEnded
-    }
-
-    final class HandleView: NSView {
-        var isEnabled = true
-        var onChanged: ((CGFloat) -> Void)?
-        var onEnded: (() -> Void)?
-        private var startY: CGFloat?
-        private var isDragging = false
-
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-        override func mouseDown(with event: NSEvent) {
-            guard isEnabled else {
-                super.mouseDown(with: event)
-                return
-            }
-            startY = event.locationInWindow.y
-            isDragging = false
-        }
-
-        override func mouseDragged(with event: NSEvent) {
-            guard let startY else { return }
-            // Window coordinates grow upwards; the list grows downwards.
-            let translation = startY - event.locationInWindow.y
-            if !isDragging, abs(translation) < 3 { return }
-            isDragging = true
-            onChanged?(translation)
-        }
-
-        override func mouseUp(with event: NSEvent) {
-            if isDragging { onEnded?() }
-            startY = nil
-            isDragging = false
-        }
-
-        override func resetCursorRects() {
-            if isEnabled { addCursorRect(bounds, cursor: .openHand) }
-        }
-    }
-}
-#endif

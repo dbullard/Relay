@@ -126,6 +126,46 @@ enum TileOverviewModules {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// The detail line in the tile inspector's module list: `detail(for:)` plus what only a
+    /// module's settings say, so two modules of the same kind can be told apart.
+    static func detail(
+        for module: DashboardModuleModel,
+        tileShureChannel: ExternalDevicesStore.ShureSelectedChannel? = nil,
+        deviceName: (UUID) -> String?
+    ) -> String? {
+        switch module.kind {
+        case .shureWireless:
+            // A module with no channel yet takes the tile's older, tile-wide one when shown.
+            guard let channel = module.shureConfig?.selectedChannel ?? tileShureChannel else {
+                return "No channel chosen"
+            }
+            return "\(deviceName(channel.deviceID) ?? "Missing receiver") · channel \(channel.channelIndex)"
+        case .sennheiserWireless:
+            guard let config = module.sennheiserConfig, let id = config.externalDeviceID else {
+                return "No channel chosen"
+            }
+            return "\(deviceName(id) ?? "Missing receiver") · channel \(config.channelIndex)"
+        case .time:
+            let config = module.timeConfig ?? TimeModuleConfig()
+            let mode = TimeModuleView.TimeDisplayMode(rawValue: config.modeRaw) ?? .clock
+            if mode == .countdown {
+                return "Countdown · \(countdownText(seconds: config.countdownSeconds))"
+            }
+            return mode.title
+        default:
+            return detail(for: module.kind)
+        }
+    }
+
+    /// "5:00", or "1:05:00" past an hour.
+    static func countdownText(seconds: Int) -> String {
+        let total = max(0, seconds)
+        let hours = total / 3600, minutes = (total % 3600) / 60, secs = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
+            : String(format: "%d:%02d", minutes, secs)
+    }
+
     private static func firstLine(of text: String) -> String {
         let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         return line.count > 60 ? String(line.prefix(60)) + "…" : line

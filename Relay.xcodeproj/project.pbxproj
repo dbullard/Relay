@@ -352,6 +352,7 @@
 				"Helpers/UI Helpers/DashboardTileCanvas.swift",
 				"Helpers/UI Helpers/DashboardTileChromeViews.swift",
 				"Helpers/UI Helpers/DashboardTileContainer.swift",
+				"Helpers/UI Helpers/RowReorder.swift",
 				"Helpers/UI Helpers/DashboardTileContextMenu.swift",
 				"Helpers/UI Helpers/DashboardTileGroupCreateSheet.swift",
 				"Helpers/UI Helpers/DashboardTileInteractionSession.swift",
