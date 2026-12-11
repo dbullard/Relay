@@ -147,6 +147,15 @@ struct DashboardInspectorPanelView: View {
                     ? tabs[selectedTabIndex].tiles.firstIndex(where: { $0.id == tileValue.id })
                     : nil
             ),
+            tileRawName: tileValue.name,
+            onRenameTile: { tileID, name in
+                guard tabs.indices.contains(selectedTabIndex) else { return }
+                let tabID = tabs[selectedTabIndex].id
+                guard let renamed = DashboardTabIdentityMutation.renamedTile(tileID, tabID: tabID, to: name, in: tabs) else { return }
+                pushUndoSnapshot("Rename Tile")
+                DashboardTabIdentityMutation.replaceTile(renamed, tabID: tabID, tileID: tileID, in: &tabs)
+                markUnsavedAndScheduleSave()
+            },
             selectedTileCount: selectedTileIDs.count,
             initialPerson: initialPerson,
             hasPCORundown: hasPCORundown,

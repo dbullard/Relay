@@ -26,6 +26,14 @@ struct DashboardTileContextMenu: View {
             }
         }
 
+        if !isLiveMode && targetCount == 1 {
+            Button {
+                NotificationCenter.default.post(name: .renameTileRequested, object: tile.id)
+            } label: {
+                Label("Rename Tile…", systemImage: "pencil")
+            }
+        }
+
         if !isLiveMode {
             if !isEmptyTile {
                 Divider()

@@ -971,17 +971,7 @@ var body: some View {
                                         }
                                     },
                                     onRenameTile: { tileID, newName in
-                                        guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs),
-                                              var tile = tabs[tabIndex].tiles.first(where: { $0.id == tileID }) else {
-                                            RelayDiagnosticsStore.shared.incrementCounter("ui.overview.renameTile.rejected")
-                                            return
-                                        }
-
-                                        pushUndoSnapshot("Rename Tile")
-                                        tile.name = newName
-                                        DashboardTabIdentityMutation.replaceTile(tile, tabID: overviewTabID, tileID: tileID, in: &tabs)
-                                        saveState.hasUnsavedChanges = true
-                                        scheduleTabsSaveDebounced()
+                                        renameTile(tileID, inTab: overviewTabID, to: newName)
                                     },
                                     onUpdateTileSize: { tileID, newSize in
                                         pushUndoSnapshot("Resize Tile")
@@ -4551,6 +4541,9 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             .onReceive(NotificationCenter.default.publisher(for: .copyTileStyleRequested)) { note in
                 copyTileStyle(from: note.object as? UUID)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .renameTileRequested)) { note in
+                beginRenameTile(note.object as? UUID)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .pasteTileStyleRequested)) { note in
                 pasteTileStyle(onto: note.object as? Set<UUID>)
             }
@@ -4719,6 +4712,12 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         if canEdit && (isGraph ? DashboardClipboard.hasGraphNodes : DashboardClipboard.hasTiles) {
             items.append(.init(id: "edit.paste", title: "Paste", section: .commands, systemImage: "doc.on.clipboard", shortcut: "⌘V") {
                 clipboardCommand(.paste)
+            })
+        }
+        if canEdit && !isGraph && selectionCount == 1 {
+            items.append(.init(id: "edit.renameTile", title: "Rename Tile…", section: .commands,
+                               systemImage: "pencil", keywords: ["name", "title"]) {
+                beginRenameTile(nil)
             })
         }
         if !isGraph && selectionCount == 1 {
@@ -8082,6 +8081,30 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             undoBridge.registerUndo(actionName: actionName, undoManager: systemUndoManager)
         }
 
+        /// Every rename (inspector, the tile itself, Rename Tile…, the Overview) comes here:
+        /// one "Rename Tile" undo step, and nothing at all when the name didn't change.
+        private func renameTile(_ tileID: UUID, inTab tabID: UUID, to name: String) {
+            guard let renamed = DashboardTabIdentityMutation.renamedTile(tileID, tabID: tabID, to: name, in: tabs) else { return }
+            pushUndoSnapshot("Rename Tile")
+            DashboardTabIdentityMutation.replaceTile(renamed, tabID: tabID, tileID: tileID, in: &tabs)
+            saveState.hasUnsavedChanges = true
+            scheduleTabsSaveDebounced()
+        }
+
+        /// Rename Tile…: opens the inspector on the tile (the one selected tile when nil)
+        /// and puts the cursor in its name field.
+        private func beginRenameTile(_ tileID: UUID?) {
+            guard !isLiveMode, layoutMode != .graph else { return }
+            guard let id = tileID ?? (selectedTileIDs.count == 1 ? selectedTileIDs.first : nil),
+                  tabs.indices.contains(selectedTabIndex),
+                  tabs[selectedTabIndex].tiles.contains(where: { $0.id == id }) else { return }
+            canvasActions.editRequested(tileID: id, selectFirstModule: false)
+            // The inspector may still be appearing; give it a moment to build its field.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                NotificationCenter.default.post(name: .focusTileNameFieldRequested, object: id)
+            }
+        }
+
         private func undo() { systemUndoManager?.undo() }
         private func redo() { systemUndoManager?.redo() }
         /// Binding for the tile currently being edited in the inspector sidebar.
@@ -10302,6 +10325,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
         canvasActions.onUndoSnapshot = { title in
             pushUndoSnapshot(title)
+        }
+        canvasActions.onRenameTile = { tileID, name in
+            renameTile(tileID, inTab: tabBinding.wrappedValue.id, to: name)
         }
         canvasActions.onResizeBegan = {
             pushUndoSnapshot("Resize Tile")

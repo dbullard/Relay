@@ -163,6 +163,10 @@ struct DashboardTileContainer: View {
     /// Recognises a double-click from two single taps, so one exclusive tap gesture
     /// handles both (see the tap gesture in `tileContainerView`).
     @State private var tapSequence = DashboardTileTapSequence()
+    /// Renaming the tile in place, after a double-click on its name row.
+    @State private var isRenamingTitle = false
+    @State private var titleDraft = ""
+    @FocusState private var isTitleFieldFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func moduleKindDiagnosticsKey(_ kind: DashboardModuleKind) -> String {
@@ -873,6 +877,11 @@ struct DashboardTileContainer: View {
         }
 
         let interactiveTile = coreTile
+            .overlay(alignment: .top) {
+                if isRenamingTitle && !isLiveMode {
+                    inlineTitleEditor
+                }
+            }
             // The tile body's hit shape. It must come before the overlays: applied
             // after them it clipped hit-testing to the tile's rectangle, so the half
             // of each resize handle's hit area that reaches past the edge never got
@@ -1213,7 +1222,8 @@ struct DashboardTileContainer: View {
         let tileWithGestures = interactiveTile
             // Let explicit child controls, like rundown column resize handles,
             // own their drag gestures without also moving the entire tile.
-            .gesture(dragGesture, including: (isLiveMode || isMoveGestureSuspended) ? .subviews : .gesture)
+            // Not while renaming in place, so dragging across the name selects text.
+            .gesture(dragGesture, including: (isLiveMode || isMoveGestureSuspended || isRenamingTitle) ? .subviews : .gesture)
             // One exclusive single-tap gesture handles both click and double-click.
             // Exclusive (`.gesture`), so a Button or text field inside the tile wins
             // its own clicks and they don't select or open the tile. Single-count,
@@ -1221,7 +1231,7 @@ struct DashboardTileContainer: View {
             // every click wait ~300ms for it to fail. `tapSequence` spots the
             // second click of a double-click instead.
             .gesture(
-                TapGesture().onEnded { handleTileTap() },
+                SpatialTapGesture().onEnded { value in handleTileTap(at: value.location) },
                 including: editingGestureMask
             )
             .contextMenu {
@@ -1271,17 +1281,70 @@ struct DashboardTileContainer: View {
         #endif
     }
 
-    private func handleTileTap() {
+    private func handleTileTap(at location: CGPoint) {
         guard tapSequence.registerTap(at: Date(), doubleTapInterval: Self.doubleTapInterval) == .double else {
             handleSingleTap()
             return
         }
         pendingSelectionCollapse?.cancel()
         pendingSelectionCollapse = nil
+        // A double-click on the name row renames the tile there, rather than opening it.
+        if !isLiveMode, tile.showsTitle, location.y >= 0, location.y < tile.titleHeaderHeight {
+            actions.primarySelect(tileID: tile.id)
+            titleDraft = tile.name
+            isRenamingTitle = true
+            return
+        }
         if !isInMultiSelection {
             actions.primarySelect(tileID: tile.id)
         }
         actions.editRequested(tileID: tile.id, selectFirstModule: true)
+    }
+
+    /// The name row as a text field, drawn over the header in its own style.
+    private var inlineTitleEditor: some View {
+        let style = tile.titleStyle ?? .standard
+        return TextField(
+            TileTitleHeader.text(
+                name: "",
+                index: tab.tiles.firstIndex(where: { $0.id == tile.id }),
+                capitalization: .normal
+            ),
+            text: $titleDraft
+        )
+            .textFieldStyle(.plain)
+            .font(.system(size: style.fontSize, weight: style.fontWeight.swiftUIFontWeight))
+            .foregroundStyle(style.color.swiftUIColor)
+            .lineLimit(1)
+            .padding(.horizontal, max(10, tile.resolvedContentPadding))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: style.headerHeight)
+            .background(style.style == .bar ? style.barColor.swiftUIColor : Color.black.opacity(0.6))
+            .clipShape(UnevenRoundedRectangle(
+                topLeadingRadius: tileCornerRadius,
+                topTrailingRadius: tileCornerRadius,
+                style: .continuous
+            ))
+            .focused($isTitleFieldFocused)
+            .onSubmit { finishTitleRename(commit: true) }
+            #if os(macOS)
+            .onExitCommand { finishTitleRename(commit: false) }
+            #endif
+            .onChange(of: isTitleFieldFocused) { _, focused in
+                if !focused { finishTitleRename(commit: true) }
+            }
+            .onAppear { isTitleFieldFocused = true }
+            .accessibilityLabel("Tile name")
+    }
+
+    /// Ends in-place renaming; Return or clicking away keeps the name, Esc drops it.
+    private func finishTitleRename(commit: Bool) {
+        guard isRenamingTitle else { return }
+        isRenamingTitle = false
+        isTitleFieldFocused = false
+        if commit {
+            actions.renameTile(tileID: tile.id, name: titleDraft)
+        }
     }
 
     private func handleSingleTap() {

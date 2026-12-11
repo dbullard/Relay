@@ -207,6 +207,11 @@ struct RelayCommands: Commands {
             }
             .keyboardShortcut("d", modifiers: [.command])
 
+            Button("Rename Tile…") {
+                post(.renameTileRequested)
+            }
+            .disabled(isAutomationView || !canEditCanvasTiles || menu.selectedTileCount != 1)
+
             // ⌥⌘C and ⌥⌘V, as in Keynote, Pages and Numbers.
             Button("Copy Style") {
                 post(.copyTileStyleRequested)
@@ -576,6 +581,11 @@ private struct CheckForUpdatesCommandView: View {
 #endif
 extension Notification.Name {
     static let saveDashboardRequested = Notification.Name("saveDashboardRequested")
+    /// Rename Tile… (Edit menu, right-click, palette). Object: the tile's UUID, or nil for
+    /// the one selected tile.
+    static let renameTileRequested = Notification.Name("Relay.RenameTileRequested")
+    /// Focuses the inspector's name field for the tile whose UUID is the object.
+    static let focusTileNameFieldRequested = Notification.Name("Relay.FocusTileNameFieldRequested")
 }
 extension Notification.Name {
     static let openDashboardRequested = Notification.Name("openDashboardRequested")

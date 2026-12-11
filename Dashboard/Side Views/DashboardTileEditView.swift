@@ -68,6 +68,11 @@ struct DashboardTileEditView: View {
     let onSaveTileTitleStyle: (TileTitleStyle?, TileFieldSet) -> Void
     /// The edited tile's display name (`TileEditorCopy.displayName`), shown in the header.
     let tileName: String
+    /// The name as stored (empty when the tile has none), for the editable header field.
+    let tileRawName: String
+    /// Renames the tile with the given ID. The ID travels with the name so a name typed
+    /// for one tile can't land on the next one selected.
+    let onRenameTile: (UUID, String) -> Void
     /// How many tiles the inspector is editing; more than one shows "3 Tiles" in the header.
     let selectedTileCount: Int
     let initialPerson: PersonTileModel?
@@ -232,6 +237,10 @@ struct DashboardTileEditView: View {
     /// the time the typed size is flushed the inspector may show a different tile.
     @State private var tileSizeEditTarget: TileSizeEditTarget?
     @FocusState private var tileSizeFieldFocus: TileSizeField?
+    /// The header's name field: what's typed, and which tile it was typed for.
+    @State private var nameDraft: String = ""
+    @State private var nameDraftTileID: UUID = UUID()
+    @FocusState private var isNameFieldFocused: Bool
     
     @State private var selectedInspectorTab: TileInspectorTab = .modules
     /// Width of the Formatting tab's label column: the widest row label, so every
@@ -360,6 +369,8 @@ struct DashboardTileEditView: View {
         initialTitleStyle: TileTitleStyle? = nil,
         onSaveTileTitleStyle: @escaping (TileTitleStyle?, TileFieldSet) -> Void = { _, _ in },
         tileName: String = "",
+        tileRawName: String = "",
+        onRenameTile: @escaping (UUID, String) -> Void = { _, _ in },
         selectedTileCount: Int = 1,
         initialPerson: PersonTileModel?,
         hasPCORundown: Bool,
@@ -452,6 +463,10 @@ struct DashboardTileEditView: View {
         self.initialTitleStyle = initialTitleStyle
         self.onSaveTileTitleStyle = onSaveTileTitleStyle
         self.tileName = tileName
+        self.tileRawName = tileRawName
+        self.onRenameTile = onRenameTile
+        _nameDraft = State(initialValue: tileRawName)
+        _nameDraftTileID = State(initialValue: tileID)
         self.selectedTileCount = selectedTileCount
         self.initialPerson = initialPerson
         self.hasPCORundown = hasPCORundown
@@ -1735,14 +1750,18 @@ extension DashboardTileEditView {
             #endif
         }()) {
             HStack {
-                Text(TileEditorCopy.headerTitle(
-                    tileName: tileName,
-                    selectedTileCount: isMultiTileEdit ? selectedTileCount : 1
-                ))
-                    .font(.title2.bold())
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityAddTraits(.isHeader)
+                if isMultiTileEdit {
+                    Text(TileEditorCopy.headerTitle(
+                        tileName: tileName,
+                        selectedTileCount: selectedTileCount
+                    ))
+                        .font(.title2.bold())
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityAddTraits(.isHeader)
+                } else {
+                    tileNameField
+                }
                 Spacer(minLength: 8)
                 Button("Close") {
                     onDismiss()
@@ -4519,6 +4538,49 @@ extension DashboardTileEditView {
     /// The border and glow the controls show.
     private var resolvedGlowAndBorder: (border: TileBorder?, glow: TileGlow?) {
         (resolvedBorder, glowStrength.map { TileGlow(strength: $0, color: CodableColor(glowColor)) })
+    }
+
+    /// The tile's name, editable in place. An unnamed tile shows "Tile 3" as the hint.
+    /// Return or clicking away renames; Esc puts the name back.
+    private var tileNameField: some View {
+        TextField(tileName, text: $nameDraft)
+            .textFieldStyle(.plain)
+            .font(.title2.bold())
+            .lineLimit(1)
+            .focused($isNameFieldFocused)
+            .onSubmit { commitNameDraft() }
+            .onChange(of: isNameFieldFocused) { _, focused in
+                if !focused { commitNameDraft() }
+            }
+            #if os(macOS)
+            .onExitCommand {
+                nameDraft = tileRawName
+                isNameFieldFocused = false
+            }
+            .help("Click to rename the tile.")
+            #endif
+            .onChange(of: tileRawName) { _, newName in
+                // Undo, the Overview or the tile itself renamed it: follow along.
+                if !isNameFieldFocused { nameDraft = newName }
+            }
+            .onChange(of: tileID) { _, newID in
+                nameDraft = tileRawName
+                nameDraftTileID = newID
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .focusTileNameFieldRequested)) { note in
+                guard (note.object as? UUID) == tileID else { return }
+                isNameFieldFocused = true
+            }
+            .accessibilityLabel("Tile name")
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func commitNameDraft() {
+        onRenameTile(nameDraftTileID, nameDraft)
+        if nameDraftTileID != tileID {
+            nameDraft = tileRawName
+            nameDraftTileID = tileID
+        }
     }
 
     /// The title style to save: nil for the default look, so an unstyled tile saves as before.
