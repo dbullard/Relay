@@ -426,6 +426,19 @@ public final class PCOClient {
         return ItemsAndTimes(items: items, planTimes: times)
     }
 
+    /// The item a Services LIVE controller is on for this plan; `notRunning` when no session
+    /// has a current item.
+    @MainActor
+    func fetchLiveCurrentItem(serviceTypeID: String, planID: String) async throws -> PCOLiveCurrentItem {
+        let base = "https://api.planningcenteronline.com/services/v2/service_types/\(serviceTypeID)/plans/\(planID)/live"
+        guard let url = URL(string: base) else {
+            throw NSError(domain: "PCOClient", code: -2,
+                          userInfo: [NSLocalizedDescriptionKey: "Invalid URL constructed from API data: \(base)"])
+        }
+        let envelope: PCOLiveEnvelope = try await get(url, query: ["include": "current_item_time"])
+        return PCOLiveCurrentItem(envelope: envelope)
+    }
+
     // MARK: - Item leaders
 
     private struct LeaderLookupEntry<Value> {

@@ -140,33 +140,69 @@ enum PCORundownColumnWidthKey: String, CaseIterable, Hashable {
 }
 
 #if os(macOS)
+private typealias PlatformFontWeightForMeasuring = NSFont.Weight
+#else
+private typealias PlatformFontWeightForMeasuring = UIFont.Weight
+#endif
+
+#if os(macOS)
+/// The AppKit grab area of a rundown column-resize handle. AppKit, not a SwiftUI drag, so the
+/// press can't start a tile move, and so it gets a resize cursor, hover tracking, double-click
+/// and a right-click menu. Touchscreens (UPDD) arrive here as mouse events too.
 private struct PCORundownResizeHandle: NSViewRepresentable {
+    struct MenuAction {
+        let title: String
+        let isEnabled: Bool
+        let perform: () -> Void
+    }
+
+    let toolTip: String
+    /// The grab area's width in rundown points. Compared with its width in the window, it
+    /// gives the canvas zoom times the rundown's shrink-to-fit, so the edge follows the pointer.
+    let contentWidth: CGFloat
+    let onHoverChanged: (Bool) -> Void
     let onDragBegan: () -> Void
     let onDragChanged: (CGFloat) -> Void
     let onDragEnded: () -> Void
+    let onDoubleClick: () -> Void
+    let menuActions: [MenuAction]
 
     func makeNSView(context: Context) -> NSView {
         let view = ResizeHandleNSView()
-        view.onDragBegan = onDragBegan
-        view.onDragChanged = onDragChanged
-        view.onDragEnded = onDragEnded
+        update(view)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         guard let view = nsView as? ResizeHandleNSView else { return }
+        update(view)
+    }
+
+    private func update(_ view: ResizeHandleNSView) {
+        view.toolTip = toolTip
+        view.contentWidth = contentWidth
+        view.onHoverChanged = onHoverChanged
         view.onDragBegan = onDragBegan
         view.onDragChanged = onDragChanged
         view.onDragEnded = onDragEnded
+        view.onDoubleClick = onDoubleClick
+        view.menuActions = menuActions
     }
 
     private final class ResizeHandleNSView: NSView {
+        var contentWidth: CGFloat = 0
+        var onHoverChanged: ((Bool) -> Void)?
         var onDragBegan: (() -> Void)?
         var onDragChanged: ((CGFloat) -> Void)?
         var onDragEnded: (() -> Void)?
+        var onDoubleClick: (() -> Void)?
+        var menuActions: [MenuAction] = []
 
         private var startLocationInWindow: NSPoint?
+        /// Window points per rundown point, measured when the drag starts.
+        private var dragScale: CGFloat = 1
         private var isDraggingHandle = false
+        private var trackingArea: NSTrackingArea?
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -179,24 +215,55 @@ private struct PCORundownResizeHandle: NSViewRepresentable {
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
-            bounds.contains(point) ? self : nil
+            // `point` is in the superview's coordinates.
+            frame.contains(point) ? self : nil
         }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func resetCursorRects() {
             discardCursorRects()
             addCursorRect(bounds, cursor: .resizeLeftRight)
         }
 
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea { removeTrackingArea(trackingArea) }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            trackingArea = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            onHoverChanged?(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            onHoverChanged?(false)
+        }
+
         override func mouseDown(with event: NSEvent) {
+            if event.clickCount >= 2 {
+                onDoubleClick?()
+                return
+            }
             startLocationInWindow = event.locationInWindow
+            let widthInWindow = convert(bounds, to: nil).width
+            dragScale = contentWidth > 0 && widthInWindow > 0 ? widthInWindow / contentWidth : 1
             isDraggingHandle = true
             onDragBegan?()
         }
 
         override func mouseDragged(with event: NSEvent) {
             guard isDraggingHandle, let startLocationInWindow else { return }
+            // Reported in rundown points.
             let deltaX = event.locationInWindow.x - startLocationInWindow.x
-            onDragChanged?(deltaX)
+            onDragChanged?(deltaX / dragScale)
         }
 
         override func mouseUp(with event: NSEvent) {
@@ -205,6 +272,29 @@ private struct PCORundownResizeHandle: NSViewRepresentable {
             startLocationInWindow = nil
             onDragEnded?()
         }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            guard !menuActions.isEmpty else { return nil }
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            for action in menuActions {
+                let item = NSMenuItem(title: action.title, action: #selector(performMenuAction(_:)), keyEquivalent: "")
+                item.target = self
+                item.isEnabled = action.isEnabled
+                item.representedObject = MenuActionBox(action.perform)
+                menu.addItem(item)
+            }
+            return menu
+        }
+
+        @objc private func performMenuAction(_ sender: NSMenuItem) {
+            (sender.representedObject as? MenuActionBox)?.perform()
+        }
+    }
+
+    private final class MenuActionBox: NSObject {
+        let perform: () -> Void
+        init(_ perform: @escaping () -> Void) { self.perform = perform }
     }
 }
 #endif
@@ -213,18 +303,41 @@ private struct PCORundownResizeHandle: NSViewRepresentable {
 enum PCORundownServiceTimeCellStyle: String, Codable, CaseIterable, Identifiable {
     /// Each service column shows the item's start time in that service.
     case timeInEveryColumn
-    /// The first service column shows the start time; the others show a dot
-    /// where the item is in that service.
-    case timeFirstThenDots
+    /// Each service column shows a dot where the item is in that service. The column
+    /// header already names the service time, so the cells only say "in" or "not in".
+    case dots
 
     static let defaultStyle: PCORundownServiceTimeCellStyle = .timeInEveryColumn
+
+    /// The 2.2.2 "time first, then dots" style, stored by tiles saved before Dots replaced it.
+    static let legacyTimeFirstThenDotsRawValue = "timeFirstThenDots"
+
+    /// The style a saved value means: the retired "time first, then dots" opens as Dots, and
+    /// a missing or unknown value (from a newer version) as the default.
+    static func migrated(fromStoredValue rawValue: String?) -> PCORundownServiceTimeCellStyle {
+        guard let rawValue else { return defaultStyle }
+        if rawValue == legacyTimeFirstThenDotsRawValue { return .dots }
+        return PCORundownServiceTimeCellStyle(rawValue: rawValue) ?? defaultStyle
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        self = Self.migrated(fromStoredValue: try? container.decode(String.self))
+    }
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .timeInEveryColumn: return "Times in every column"
-        case .timeFirstThenDots: return "Time first, then dots"
+        case .timeInEveryColumn: return "Times"
+        case .dots: return "Dots"
+        }
+    }
+
+    var footnote: String {
+        switch self {
+        case .timeInEveryColumn: return "Each service column shows the item's start time in that service."
+        case .dots: return "Each service column shows a dot where the item is in that service."
         }
     }
 }
@@ -239,17 +352,19 @@ enum PCORundownServiceTimeCell: Equatable {
 extension PCORundownRow {
     /// The cell for the service-time column at `columnIndex`, labelled `label`.
     /// An item that isn't in that service gets an empty cell in every style.
+    /// `fitShowsExtraTimesAsDots`: a narrow tile turned the columns after the first into dots.
     func serviceTimeCell(
         columnIndex: Int,
         label: String,
-        style: PCORundownServiceTimeCellStyle
+        style: PCORundownServiceTimeCellStyle,
+        fitShowsExtraTimesAsDots: Bool = false
     ) -> PCORundownServiceTimeCell {
         guard let text = timeTextsByLabel[label] else { return .empty }
         switch style {
+        case .dots:
+            return .dot
         case .timeInEveryColumn:
-            return .time(text)
-        case .timeFirstThenDots:
-            return columnIndex == 0 ? .time(text) : .dot
+            return fitShowsExtraTimesAsDots && columnIndex > 0 ? .dot : .time(text)
         }
     }
 }
@@ -311,6 +426,13 @@ struct PCOModuleConfig: Codable, Equatable {
     var rundownLeaderPhotoSource: PersonPhotoSource = .planningCenter
     /// Leading SF Symbol on each item title showing its Planning Center item type.
     var showRundownItemTypeIcons: Bool = true
+    /// What highlights the rundown's current item (off by default).
+    var rundownNowMarkerSource: PCORundownNowMarkerSource = .off
+    /// The timecode stream the marker follows (same choices as a Timecode tile).
+    var rundownNowMarkerTimecode: TimecodeModuleConfig = TimecodeModuleConfig()
+    var rundownNowMarkerTimecodeMode: PCORundownTimecodeMode = .timeOfDay
+    /// In From service start mode, the timecode at which the first service time starts.
+    var rundownNowMarkerTimecodeOffsetSeconds: Int = 0
     /// When false, the rundown tile shows only its title and summary line, without the item list.
     var showRundownList: Bool = true
     var showSummaryLine: Bool
@@ -435,6 +557,10 @@ struct PCOModuleConfig: Codable, Equatable {
         case rundownLeaderShowsPhotoWithName
         case rundownLeaderPhotoSource
         case showRundownItemTypeIcons
+        case rundownNowMarkerSource
+        case rundownNowMarkerTimecode
+        case rundownNowMarkerTimecodeMode
+        case rundownNowMarkerTimecodeOffsetSeconds
         case showRundownList
         case showSummaryLine
         case summaryLineOrder
@@ -560,10 +686,11 @@ struct PCOModuleConfig: Codable, Equatable {
 
         // Column flags default to `true` so existing saved configs behave as before.
         self.showRundownServiceTimeColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownServiceTimeColumn) ?? true
-        // Stored as its raw string; missing or unknown values fall back to showing times.
-        self.rundownServiceTimeCellStyle = (try? container.decodeIfPresent(String.self, forKey: .rundownServiceTimeCellStyle))
-            .flatMap { $0 }
-            .flatMap(PCORundownServiceTimeCellStyle.init(rawValue:)) ?? .defaultStyle
+        // Stored as its raw string; missing or unknown values fall back to showing times,
+        // and the retired "time first, then dots" opens as Dots.
+        self.rundownServiceTimeCellStyle = PCORundownServiceTimeCellStyle.migrated(
+            fromStoredValue: (try? container.decodeIfPresent(String.self, forKey: .rundownServiceTimeCellStyle)).flatMap { $0 }
+        )
         self.showRundownKeyColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownKeyColumn) ?? true
         self.showRundownTypeColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownTypeColumn) ?? true
         self.showRundownLengthColumn = try container.decodeIfPresent(Bool.self, forKey: .showRundownLengthColumn) ?? true
@@ -597,6 +724,10 @@ struct PCOModuleConfig: Codable, Equatable {
             .flatMap { $0 }
             .flatMap(PersonPhotoSource.init(rawValue:)) ?? .planningCenter
         self.showRundownItemTypeIcons = try container.decodeIfPresent(Bool.self, forKey: .showRundownItemTypeIcons) ?? true
+        self.rundownNowMarkerSource = (try? container.decodeIfPresent(PCORundownNowMarkerSource.self, forKey: .rundownNowMarkerSource)) ?? .off
+        self.rundownNowMarkerTimecode = (try? container.decodeIfPresent(TimecodeModuleConfig.self, forKey: .rundownNowMarkerTimecode)) ?? TimecodeModuleConfig()
+        self.rundownNowMarkerTimecodeMode = (try? container.decodeIfPresent(PCORundownTimecodeMode.self, forKey: .rundownNowMarkerTimecodeMode)) ?? .timeOfDay
+        self.rundownNowMarkerTimecodeOffsetSeconds = max(0, (try? container.decodeIfPresent(Int.self, forKey: .rundownNowMarkerTimecodeOffsetSeconds)) ?? 0)
         self.showRundownList = try container.decodeIfPresent(Bool.self, forKey: .showRundownList) ?? true
         self.showSummaryLine = try container.decodeIfPresent(Bool.self, forKey: .showSummaryLine) ?? true
         self.summaryLineOrder = try container.decodeIfPresent([PCOSummaryField].self, forKey: .summaryLineOrder) ?? PCOSummaryField.defaultOrder
@@ -648,6 +779,10 @@ struct PCOModuleConfig: Codable, Equatable {
         try container.encode(rundownLeaderShowsPhotoWithName, forKey: .rundownLeaderShowsPhotoWithName)
         try container.encode(rundownLeaderPhotoSource, forKey: .rundownLeaderPhotoSource)
         try container.encode(showRundownItemTypeIcons, forKey: .showRundownItemTypeIcons)
+        try container.encode(rundownNowMarkerSource, forKey: .rundownNowMarkerSource)
+        try container.encode(rundownNowMarkerTimecode, forKey: .rundownNowMarkerTimecode)
+        try container.encode(rundownNowMarkerTimecodeMode, forKey: .rundownNowMarkerTimecodeMode)
+        try container.encode(rundownNowMarkerTimecodeOffsetSeconds, forKey: .rundownNowMarkerTimecodeOffsetSeconds)
         try container.encode(showRundownList, forKey: .showRundownList)
         try container.encode(showSummaryLine, forKey: .showSummaryLine)
         try container.encode(summaryLineOrder, forKey: .summaryLineOrder)
@@ -689,6 +824,11 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
     let leaderText: String
     /// The same leaders with their Planning Center photo links, for the Leader column.
     let leaders: [PCOItemLeaders.Leader]
+    /// Service-time label -> when the item starts in that service (the same time the time
+    /// columns show), for the "now" marker. Empty for headers and older cached rows.
+    let startDatesByLabel: [String: Date]
+    /// The item's planned length in seconds, if it has one.
+    let lengthSeconds: Int?
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -707,6 +847,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         case isHeader
         case leaderText
         case leaders
+        case startDatesByLabel
+        case lengthSeconds
     }
 
     init(
@@ -725,7 +867,9 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         timeTextsByLabel: [String: String],
         isHeader: Bool,
         leaderText: String? = nil,
-        leaders: [PCOItemLeaders.Leader] = []
+        leaders: [PCOItemLeaders.Leader] = [],
+        startDatesByLabel: [String: Date] = [:],
+        lengthSeconds: Int? = nil
     ) {
         self.id = id
         self.order = order
@@ -743,6 +887,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         self.isHeader = isHeader
         self.leaderText = leaderText ?? PCOItemLeaders.Leader.text(for: leaders)
         self.leaders = leaders
+        self.startDatesByLabel = startDatesByLabel
+        self.lengthSeconds = lengthSeconds
     }
 
     init(from decoder: Decoder) throws {
@@ -764,6 +910,8 @@ struct PCORundownRow: Identifiable, Codable, Equatable {
         leaders = (try? container.decodeIfPresent([PCOItemLeaders.Leader].self, forKey: .leaders)) ?? []
         leaderText = try container.decodeIfPresent(String.self, forKey: .leaderText)
             ?? PCOItemLeaders.Leader.text(for: leaders)
+        startDatesByLabel = (try? container.decodeIfPresent([String: Date].self, forKey: .startDatesByLabel)) ?? [:]
+        lengthSeconds = try? container.decodeIfPresent(Int.self, forKey: .lengthSeconds)
     }
 
     func filteredNotesText(visibleCategories: Set<String>?) -> String {
@@ -1002,6 +1150,83 @@ struct PCOModuleSettingsInspector: View {
         return what + " " + PersonPhotoSource.settingsFootnote
     }
 
+    /// Current-item highlight: where it comes from and, for timecode, how the timecode maps
+    /// onto the plan.
+    @ViewBuilder
+    private var nowMarkerSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Current item")
+                .font(.headline)
+
+            Picker("Highlight", selection: persistedBinding(for: \.rundownNowMarkerSource)) {
+                ForEach(PCORundownNowMarkerSource.allCases) { source in
+                    Text(source.title).tag(source)
+                }
+            }
+            .fixedSize()
+
+            Text(Self.nowMarkerFootnote(for: config.rundownNowMarkerSource))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if config.rundownNowMarkerSource.usesTimecode {
+                TimecodeSettingsView(
+                    config: Binding(
+                        get: { config.rundownNowMarkerTimecode },
+                        set: { config.rundownNowMarkerTimecode = $0 }
+                    ),
+                    title: "Timecode input",
+                    onPersist: onPersist
+                )
+
+                Picker("Timecode is", selection: persistedBinding(for: \.rundownNowMarkerTimecodeMode)) {
+                    ForEach(PCORundownTimecodeMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+
+                if config.rundownNowMarkerTimecodeMode == .fromServiceStart {
+                    LabeledContent("Service starts at") {
+                        TextField("00:00:00:00", text: Binding(
+                            get: { PCORundownNowMarker.timecodeText(seconds: config.rundownNowMarkerTimecodeOffsetSeconds) },
+                            set: { text in
+                                guard let seconds = PCORundownNowMarker.timecodeSeconds(text) else { return }
+                                config.rundownNowMarkerTimecodeOffsetSeconds = seconds
+                                onPersist()
+                            }
+                        ))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospacedDigit())
+                        .frame(width: 120)
+                    }
+                }
+
+                Text(config.rundownNowMarkerTimecodeMode == .timeOfDay
+                     ? "The timecode is read as a clock and compared with each item's start time in Planning Center, in whichever service time it falls."
+                     : "This timecode is the first item of the first service time; each item follows at its planned offset.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    static func nowMarkerFootnote(for source: PCORundownNowMarkerSource) -> String {
+        switch source {
+        case .off:
+            return "No row is highlighted."
+        case .pcoLive:
+            return "Highlights the item a Services LIVE controller is on. Nothing is highlighted while nobody runs LIVE."
+        case .timecode:
+            return "Highlights the item the timecode falls in. Nothing is highlighted without timecode lock."
+        case .pcoLiveThenTimecode:
+            return "Follows Services LIVE while someone runs it, and the timecode otherwise."
+        }
+    }
+
     private func persistedBinding<Value>(
         for keyPath: WritableKeyPath<PCOModuleConfig, Value>
     ) -> Binding<Value> {
@@ -1155,25 +1380,16 @@ struct PCOModuleSettingsInspector: View {
                                 Text("Rundown columns")
                                     .font(.headline)
                                 Spacer()
-                                Button("Reset widths") {
-                                    config.rundownTimeColumnWidth = PCORundownColumnWidthKey.time.defaultWidth
-                                    config.rundownKeyColumnWidth = PCORundownColumnWidthKey.key.defaultWidth
-                                    config.rundownTypeColumnWidth = PCORundownColumnWidthKey.type.defaultWidth
-                                    config.rundownLengthColumnWidth = PCORundownColumnWidthKey.length.defaultWidth
-                                    config.rundownArrangementColumnWidth = PCORundownColumnWidthKey.arrangement.defaultWidth
-                                    config.rundownBPMColumnWidth = PCORundownColumnWidthKey.bpm.defaultWidth
-                                    config.rundownCCLIColumnWidth = PCORundownColumnWidthKey.ccli.defaultWidth
-                                    config.rundownSequenceColumnWidth = PCORundownColumnWidthKey.sequence.defaultWidth
-                                    config.rundownNotesColumnWidth = PCORundownColumnWidthKey.notes.defaultWidth
-                                    config.rundownMyNotesColumnWidth = PCORundownColumnWidthKey.myNotes.defaultWidth
-                                    config.rundownLeaderColumnWidth = PCORundownColumnWidthKey.leader.defaultWidth
+                                Button("Reset Column Widths") {
+                                    config.resetRundownColumnWidths()
                                     onPersist()
                                 }
                                 .buttonStyle(.borderless)
                                 .font(.caption)
+                                .disabled(!config.hasCustomRundownColumnWidths)
                             }
 
-                            Text("Choose which columns this module renders. Drag a column edge in the rundown header to resize it.")
+                            Text("Choose which columns this module renders. In Edit mode, drag the grips between the rundown's column headers to resize a column, or double-click one to fit its content.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
 
@@ -1256,9 +1472,7 @@ struct PCOModuleSettingsInspector: View {
                                     .pickerStyle(.segmented)
                                     .fixedSize()
 
-                                    Text(config.rundownServiceTimeCellStyle == .timeFirstThenDots
-                                         ? "The first service shows each item's start time. The other services show a dot where the item is in that service."
-                                         : "Each service column shows the item's start time in that service.")
+                                    Text(config.rundownServiceTimeCellStyle.footnote)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -1315,6 +1529,11 @@ struct PCOModuleSettingsInspector: View {
                             }
                         }
                         .padding(.top, 6)
+                    }
+
+                    if config.showRundownList {
+                        Divider()
+                        nowMarkerSettings
                     }
 
                     Divider()
@@ -1891,6 +2110,11 @@ struct PCOTileView: View {
     @State private var teamAssignments: [PCOTeamAssignmentRow] = []
     @State private var sortedTeamAssignments: [PCOTeamAssignmentRow] = []
     @State private var activeRundownResizeColumn: PCORundownColumnWidthKey?
+    /// Column whose header handle the pointer is over (Mac, or iPad with a pointer).
+    @State private var hoveredRundownResizeColumn: PCORundownColumnWidthKey?
+    /// The marker's timecode, sampled twice a second while locked (nil otherwise).
+    @State private var nowMarkerTimecodeText: String?
+    @ObservedObject private var liveStatus = PCOLiveStatusService.shared
     @State private var activeRundownResizeStartWidth: CGFloat = 0
     @State private var activeRundownResizeStartX: CGFloat = 0
     /// Plan item whose My Notes popover is open, and its unsaved text.
@@ -2209,9 +2433,21 @@ struct PCOTileView: View {
         effectiveConfig.showRundownServiceTimeColumn && !rundownFit.stacksStartTime
     }
 
-    /// The tile's own style, or dots after the first service when the fit needs the room.
+    /// The tile's own service-time style. A narrow tile can still turn the columns after the
+    /// first into dots (`PCORundownFit.showsExtraTimesAsDots`).
     private var rundownServiceTimeCellStyle: PCORundownServiceTimeCellStyle {
-        rundownFit.showsExtraTimesAsDots ? .timeFirstThenDots : effectiveConfig.rundownServiceTimeCellStyle
+        effectiveConfig.rundownServiceTimeCellStyle
+    }
+
+    /// The service-time column at `index` draws dots (the Dots style, or a column after the
+    /// first once the fit needs the room).
+    private func isDotServiceTimeColumn(at index: Int) -> Bool {
+        rundownServiceTimeCellStyle == .dots || (index > 0 && rundownFit.showsExtraTimesAsDots)
+    }
+
+    /// The fit narrowed the column at `index` to a dot column with a short header ("10:30").
+    private func isNarrowDotServiceTimeColumn(at index: Int) -> Bool {
+        rundownFit.showsExtraTimesAsDots && (index > 0 || rundownServiceTimeCellStyle == .dots)
     }
 
     /// The service-time labels drawn as columns at the current fit.
@@ -2221,7 +2457,7 @@ struct PCOTileView: View {
 
     /// A dot column the fit made is narrower than a time column.
     private func displayedServiceTimeColumnWidth(at index: Int) -> CGFloat {
-        index > 0 && rundownFit.showsExtraTimesAsDots ? rundownDotColumnWidth : displayedTimeColumnWidth
+        isNarrowDotServiceTimeColumn(at: index) ? rundownDotColumnWidth : displayedTimeColumnWidth
     }
 
     /// Room for a short label like "10:30" over a dot.
@@ -2254,6 +2490,7 @@ struct PCOTileView: View {
             minWidths: minimums,
             compactLeaderWidth: compactLeader,
             dotColumnWidth: rundownDotColumnWidth,
+            firstServiceTimeIsDot: config.rundownServiceTimeCellStyle == .dots,
             indentWidth: orderColumnWidth,
             gapWidth: rundownColumnGapWidth
         )
@@ -2307,13 +2544,18 @@ struct PCOTileView: View {
 
     /// Dot columns centre their header so it sits over the dots.
     private func serviceTimeColumnAlignment(columnIndex: Int) -> Alignment {
-        rundownServiceTimeCellStyle == .timeFirstThenDots && columnIndex > 0 ? .center : .leading
+        isDotServiceTimeColumn(at: columnIndex) ? .center : .leading
     }
 
     @ViewBuilder
     private func rundownServiceTimeCell(for row: PCORundownRow, columnIndex: Int, label: String) -> some View {
         Group {
-            switch row.serviceTimeCell(columnIndex: columnIndex, label: label, style: rundownServiceTimeCellStyle) {
+            switch row.serviceTimeCell(
+                columnIndex: columnIndex,
+                label: label,
+                style: rundownServiceTimeCellStyle,
+                fitShowsExtraTimesAsDots: rundownFit.showsExtraTimesAsDots
+            ) {
             case .time(let text):
                 Text(text)
                     .font(numericFont)
@@ -2454,7 +2696,7 @@ struct PCOTileView: View {
         let fit = rundownFit
         let drawnTimeColumns = showRundownServiceTimeColumn ? displayedServiceTimeLabels.count : 0
         // Dot columns the fit made have a fixed width; the rest share what's left.
-        let dotColumnCount = fit.showsExtraTimesAsDots ? max(0, drawnTimeColumns - 1) : 0
+        let dotColumnCount = (0..<drawnTimeColumns).filter(isNarrowDotServiceTimeColumn(at:)).count
         let timeColumnCount = drawnTimeColumns - dotColumnCount
         let trailingColumns = visibleRundownTrailingColumns
         let indentWidth = fit.dropsIndent ? 0 : orderColumnWidth + rundownColumnGapWidth
@@ -2585,59 +2827,116 @@ struct PCOTileView: View {
     }
 
     private func setWidth(_ width: CGFloat, for column: PCORundownColumnWidthKey) {
-        let clamped = min(max(width, column.minWidth), column.maxWidth)
-        mutateModuleConfig { config in
-            switch column {
-            case .time: config.rundownTimeColumnWidth = Double(clamped)
-            case .item: config.rundownItemColumnWidth = Double(clamped)
-            case .leader: config.rundownLeaderColumnWidth = Double(clamped)
-            case .key: config.rundownKeyColumnWidth = Double(clamped)
-            case .type: config.rundownTypeColumnWidth = Double(clamped)
-            case .length: config.rundownLengthColumnWidth = Double(clamped)
-            case .arrangement: config.rundownArrangementColumnWidth = Double(clamped)
-            case .bpm: config.rundownBPMColumnWidth = Double(clamped)
-            case .ccli: config.rundownCCLIColumnWidth = Double(clamped)
-            case .sequence: config.rundownSequenceColumnWidth = Double(clamped)
-            case .notes: config.rundownNotesColumnWidth = Double(clamped)
-            case .myNotes: config.rundownMyNotesColumnWidth = Double(clamped)
-            }
-        }
+        mutateModuleConfig { $0.setRundownColumnWidth(width, for: column) }
     }
 
     private func resetRundownColumnWidths() {
-        mutateModuleConfig { config in
-            config.rundownTimeColumnWidth = PCORundownColumnWidthKey.time.defaultWidth
-            config.rundownItemColumnWidth = PCORundownColumnWidthKey.item.defaultWidth
-            config.rundownKeyColumnWidth = PCORundownColumnWidthKey.key.defaultWidth
-            config.rundownTypeColumnWidth = PCORundownColumnWidthKey.type.defaultWidth
-            config.rundownLengthColumnWidth = PCORundownColumnWidthKey.length.defaultWidth
-            config.rundownArrangementColumnWidth = PCORundownColumnWidthKey.arrangement.defaultWidth
-            config.rundownBPMColumnWidth = PCORundownColumnWidthKey.bpm.defaultWidth
-            config.rundownCCLIColumnWidth = PCORundownColumnWidthKey.ccli.defaultWidth
-            config.rundownSequenceColumnWidth = PCORundownColumnWidthKey.sequence.defaultWidth
-            config.rundownNotesColumnWidth = PCORundownColumnWidthKey.notes.defaultWidth
-            config.rundownMyNotesColumnWidth = PCORundownColumnWidthKey.myNotes.defaultWidth
-            config.rundownLeaderColumnWidth = PCORundownColumnWidthKey.leader.defaultWidth
+        mutateModuleConfig { $0.resetRundownColumnWidths() }
+    }
+
+    // MARK: - Column resizing
+
+    private enum RundownResizeEmphasis { case hover, active }
+
+    /// Handles show in Edit mode on a tile that can save its widths. Live mode keeps the
+    /// rundown clean and still, like tile moves and resizes.
+    // MARK: - Current item marker
+
+    /// Whether this tile draws a current-item marker at all.
+    private var nowMarkerActive: Bool {
+        effectiveConfig.rundownNowMarkerSource != .off && showsRundownList && !isLANSnapshotRendering
+    }
+
+    /// "serviceTypeID|planID" while the marker follows LIVE; nil stops the polling.
+    private var nowMarkerLiveKey: String? {
+        guard nowMarkerActive,
+              effectiveConfig.rundownNowMarkerSource.usesPCOLive,
+              let serviceTypeID = tab.serviceTypeID,
+              let planID = tab.planID else { return nil }
+        return PCOLiveStatusService.key(serviceTypeID: serviceTypeID, planID: planID)
+    }
+
+    /// The timecode stream while the marker follows timecode; nil stops sampling.
+    private var nowMarkerTimecodeStreamID: String? {
+        guard nowMarkerActive, effectiveConfig.rundownNowMarkerSource.usesTimecode else { return nil }
+        return effectiveConfig.rundownNowMarkerTimecode.streamID
+    }
+
+    private var nowMarker: PCORundownNowMarker.Result? {
+        guard nowMarkerActive else { return nil }
+        var liveItemID: String?
+        if let serviceTypeID = tab.serviceTypeID, let planID = tab.planID {
+            liveItemID = liveStatus.currentItem(serviceTypeID: serviceTypeID, planID: planID)?.itemID
+        }
+        return PCORundownNowMarker.resolve(
+            source: effectiveConfig.rundownNowMarkerSource,
+            liveItemID: liveItemID,
+            timecodeText: nowMarkerTimecodeText,
+            timecodeMode: effectiveConfig.rundownNowMarkerTimecodeMode,
+            timecodeOffsetSeconds: effectiveConfig.rundownNowMarkerTimecodeOffsetSeconds,
+            rows: displayedRundownRows
+        )
+    }
+
+    /// Items already done: dimmed, so the eye lands on the current one.
+    private var nowMarkerPastRowIDs: Set<String> {
+        PCORundownNowMarker.pastItemIDs(before: nowMarker?.itemID, rows: displayedRundownRows)
+    }
+
+    /// Accent wash and a leading bar behind the current row.
+    @ViewBuilder
+    private func nowMarkerHighlight(for row: PCORundownRow) -> some View {
+        if let marker = nowMarker, marker.itemID == row.id {
+            // Kept inside the row on the leading side: the rundown is clipped at its edge. The
+            // bar sits in the indent, so a narrow tile that drops the indent goes without it.
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Color.accentColor.opacity(0.3))
+                .overlay(alignment: .leading) {
+                    if !rundownFit.dropsIndent {
+                        Capsule()
+                            .fill(Color.accentColor)
+                            .frame(width: 3)
+                            .padding(.vertical, 2)
+                    }
+                }
+                .padding(.trailing, -3)
+                .padding(.vertical, -1)
+                .accessibilityElement()
+                .accessibilityLabel("Current item")
+                .accessibilityValue("From \(marker.driver.title)")
+                .help("Current item, from \(marker.driver.title)")
         }
     }
 
-    private func rundownResizeGesture(for column: PCORundownColumnWidthKey) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named("pcoRundownResizeSpace"))
-            .onChanged { value in
-                if activeRundownResizeColumn != column {
-                    activeRundownResizeColumn = column
-                    activeRundownResizeStartWidth = width(for: column)
-                    activeRundownResizeStartX = value.startLocation.x
-                    onRundownColumnResizeActiveChanged?(true)
-                }
-                let deltaX = value.location.x - activeRundownResizeStartX
-                setWidth(activeRundownResizeStartWidth + deltaX, for: column)
-            }
-            .onEnded { _ in
-                activeRundownResizeColumn = nil
-                activeRundownResizeStartX = 0
-                onRundownColumnResizeActiveChanged?(false)
-            }
+    private var rundownResizeHandlesEnabled: Bool {
+        moduleConfigBinding != nil && !isLiveMode && !isLANSnapshotRendering
+    }
+
+    /// Whether a column's handle is being dragged or hovered (drag wins).
+    private func rundownResizeEmphasis(for column: PCORundownColumnWidthKey) -> RundownResizeEmphasis? {
+        if activeRundownResizeColumn == column { return .active }
+        if activeRundownResizeColumn == nil, hoveredRundownResizeColumn == column { return .hover }
+        return nil
+    }
+
+    /// Dot columns the fit narrowed have a fixed width, so they get no handle.
+    private func isResizableServiceTimeColumn(at index: Int) -> Bool {
+        !isNarrowDotServiceTimeColumn(at: index)
+    }
+
+    /// The narrowest column drawn, which caps how far a handle reaches into its neighbours.
+    private var narrowestDrawnRundownColumnWidth: CGFloat {
+        var widths: [CGFloat] = [displayedItemColumnWidth]
+        if showRundownServiceTimeColumn {
+            widths += displayedServiceTimeLabels.indices.map(displayedServiceTimeColumnWidth(at:))
+        }
+        widths += visibleRundownTrailingColumns.map { resolvedRundownWidths[$0] ?? width(for: $0) }
+        return widths.min() ?? displayedItemColumnWidth
+    }
+
+    /// One line of header text, which sets the handle's drawn height.
+    private var rundownHeaderLineHeight: CGFloat {
+        (baseFontSize * 0.6 * 1.2).rounded(.up)
     }
 
     private func beginRundownResize(for column: PCORundownColumnWidthKey) {
@@ -2647,19 +2946,142 @@ struct PCOTileView: View {
         onRundownColumnResizeActiveChanged?(true)
     }
 
-    private func updateRundownResize(for column: PCORundownColumnWidthKey, deltaX: CGFloat) {
+    private func updateRundownResize(for column: PCORundownColumnWidthKey, contentDelta: CGFloat) {
         if activeRundownResizeColumn != column {
             beginRundownResize(for: column)
         }
-        // The AppKit handle reports window points; the table is drawn scaled.
-        let contentDelta = PCOTeamAssignmentsOverflow.unscaledDelta(deltaX, scale: rundownScale)
-        setWidth(activeRundownResizeStartWidth + contentDelta, for: column)
+        setWidth(
+            PCORundownColumnResize.draggedWidth(startWidth: activeRundownResizeStartWidth, delta: contentDelta, column: column),
+            for: column
+        )
     }
 
     private func endRundownResize() {
         activeRundownResizeColumn = nil
         activeRundownResizeStartX = 0
         onRundownColumnResizeActiveChanged?(false)
+    }
+
+    #if os(iOS)
+    private func rundownResizeGesture(for column: PCORundownColumnWidthKey) -> some Gesture {
+        // Measured in the header's own space, which is already unscaled rundown points.
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("pcoRundownResizeSpace"))
+            .onChanged { value in
+                if activeRundownResizeColumn != column {
+                    beginRundownResize(for: column)
+                    activeRundownResizeStartX = value.startLocation.x
+                }
+                updateRundownResize(for: column, contentDelta: value.location.x - activeRundownResizeStartX)
+            }
+            .onEnded { _ in
+                endRundownResize()
+            }
+    }
+    #endif
+
+    /// The tile's text weight as a platform font weight, for measuring text.
+    private var measuringFontWeight: PlatformFontWeightForMeasuring {
+        switch tileTextFormatting?.fontWeight ?? .semibold {
+        case .thin: return .thin
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        }
+    }
+
+    /// How wide `text` draws in the tile's system font at `size`.
+    private func measuredRundownTextWidth(_ text: String, size: CGFloat, monospacedDigits: Bool = false) -> CGFloat {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        #if os(macOS)
+        let font = monospacedDigits
+            ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: measuringFontWeight)
+            : NSFont.systemFont(ofSize: size, weight: measuringFontWeight)
+        #else
+        let font = monospacedDigits
+            ? UIFont.monospacedDigitSystemFont(ofSize: size, weight: measuringFontWeight)
+            : UIFont.systemFont(ofSize: size, weight: measuringFontWeight)
+        #endif
+        return ceil((trimmed as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    /// Measured widths of everything a column shows: its header and each displayed row.
+    private func rundownColumnContentWidths(_ column: PCORundownColumnWidthKey) -> [CGFloat] {
+        let caption = baseFontSize * 0.6
+        let rows = displayedRundownRows.filter { !$0.isHeader }
+        func text(_ string: String, numeric: Bool = false) -> CGFloat {
+            measuredRundownTextWidth(string, size: caption, monospacedDigits: numeric)
+        }
+        switch column {
+        case .time:
+            var widths = displayedServiceTimeLabels.enumerated()
+                .filter { isResizableServiceTimeColumn(at: $0.offset) }
+                .map { text($0.element) }
+            if rundownServiceTimeCellStyle == .timeInEveryColumn {
+                widths += rows.flatMap { row in displayedServiceTimeLabels.compactMap { row.timeTextsByLabel[$0] } }
+                    .map { text($0, numeric: true) }
+            }
+            return widths
+        case .item:
+            let content = baseFontSize * 0.7
+            let icon = showRundownItemTypeIcons ? content + 4 : 0
+            return [text(applyCapitalization("Item"))] + rows.map {
+                measuredRundownTextWidth(applyCapitalization($0.title), size: content) + icon
+            }
+        case .leader:
+            let photoSize = max(12, baseFontSize * 0.7)
+            let photos = effectiveConfig.rundownLeaderShowsPhotoWithName
+            return [text("Leader")] + rows.map { row in
+                var width = text(leaderDisplayText(for: row, style: rundownLeaderStyle))
+                if photos, !row.leaders.isEmpty {
+                    let count = min(row.leaders.count, PCOLeaderBadgeLayout.maxBadges)
+                    width += PCOLeaderBadgeLayout.width(count: count, badgeSize: photoSize, showsOverflow: false) + 4
+                }
+                return width
+            }
+        case .key: return [text("Key")] + rows.map { text($0.keyText) }
+        case .type: return [text("Type")] + rows.map { text(applyCapitalization($0.type)) }
+        case .length: return [text("Length")] + rows.map { text($0.lengthText, numeric: true) }
+        case .arrangement: return [text("Arrangement")] + rows.map { text(applyCapitalization($0.arrangementText)) }
+        case .bpm: return [text("BPM")] + rows.map { text($0.bpmText, numeric: true) }
+        case .ccli: return [text("CCLI")] + rows.map { text($0.ccliText, numeric: true) }
+        case .sequence: return [text("Sequence")] + rows.map { text(applyCapitalization($0.sequenceText)) }
+        case .notes:
+            return [text("Notes")] + rows.map {
+                text(applyCapitalization($0.filteredNotesText(visibleCategories: visibleRundownNoteCategories)))
+            }
+        case .myNotes:
+            let pencil = caption + 4
+            let notes = rows.compactMap { row -> String? in
+                guard let planID = currentNotesPlanID,
+                      let note = tab.pcoItemNotes.note(planID: planID, itemID: row.id) else { return nil }
+                return PCOItemNotesStore.singleLine(note)
+            }
+            return [text("My Notes")] + notes.map { text($0) + pencil }
+        }
+    }
+
+    /// Sets a column to fit its widest content (double-click a handle).
+    private func autoFitRundownColumn(_ column: PCORundownColumnWidthKey) {
+        setWidth(PCORundownColumnResize.autoFitWidth(contentWidths: rundownColumnContentWidths(column), column: column), for: column)
+    }
+
+    /// Fits every column the rundown draws that has a handle.
+    private func autoFitAllRundownColumns() {
+        var columns: [PCORundownColumnWidthKey] = [.item]
+        if showRundownServiceTimeColumn,
+           displayedServiceTimeLabels.indices.contains(where: isResizableServiceTimeColumn(at:)) {
+            columns.append(.time)
+        }
+        columns += visibleRundownTrailingColumns.filter { !($0 == .leader && leaderColumnUsesBadges) }
+        let widths = columns.map { ($0, PCORundownColumnResize.autoFitWidth(contentWidths: rundownColumnContentWidths($0), column: $0)) }
+        mutateModuleConfig { config in
+            for (column, width) in widths { config.setRundownColumnWidth(width, for: column) }
+        }
     }
 
     private func resizableRundownHeaderCell(
@@ -2675,41 +3097,129 @@ struct PCOTileView: View {
             .lineLimit(1)
     }
 
+    /// The gap after a header cell. In Edit mode it holds a grip ("‖") that turns into an
+    /// accent bar on hover or drag, with a wide grab area, a width readout while dragging,
+    /// double-click to fit, and a menu with Fit and Reset.
     @ViewBuilder
     private func rundownHeaderDivider(
         for column: PCORundownColumnWidthKey,
-        title: String
+        title: String,
+        resizable: Bool = true
     ) -> some View {
-        if moduleConfigBinding != nil, !(column == .leader && leaderColumnUsesBadges) {
+        if rundownResizeHandlesEnabled, resizable, !(column == .leader && leaderColumnUsesBadges) {
+            let emphasis = rundownResizeEmphasis(for: column)
+            let lineHeight = rundownHeaderLineHeight
+            let scale = max(rundownScale, 0.1)
+            let hitWidth = PCORundownColumnResize.hitWidth(
+                scale: scale,
+                gapWidth: rundownColumnGapWidth,
+                leadingColumnWidth: column == .time ? displayedTimeColumnWidth : (resolvedRundownWidths[column] ?? width(for: column)),
+                trailingColumnWidth: narrowestDrawnRundownColumnWidth
+            )
+            let hitHeight = PCORundownColumnResize.hitHeight(scale: scale, headerHeight: lineHeight)
+            let displayTitle = column == .time ? "Service times" : title
+            let hint = "Drag to resize \(displayTitle). Double-click to fit."
+
             ZStack {
-                Color.clear
-                Rectangle()
-                    .fill(activeRundownResizeColumn == column ? Color.accentColor : resolvedSecondaryColor.opacity(0.45))
-                    .frame(width: 2, height: 14)
-            }
-            .frame(width: rundownColumnGapWidth)
-            .contentShape(Rectangle())
-            .help("Drag to resize \(title)")
-            #if os(macOS)
-            .overlay {
-                PCORundownResizeHandle(
-                    onDragBegan: {
-                        beginRundownResize(for: column)
-                    },
-                    onDragChanged: { deltaX in
-                        updateRundownResize(for: column, deltaX: deltaX)
-                    },
-                    onDragEnded: {
-                        endRundownResize()
+                if let emphasis {
+                    Capsule()
+                        .fill(Color.accentColor.opacity(emphasis == .active ? 1 : 0.8))
+                        .frame(width: 3, height: lineHeight)
+                } else {
+                    // Two hairlines read as a grip, not just a separator.
+                    HStack(spacing: 2) {
+                        Capsule().frame(width: 1, height: lineHeight * 0.75)
+                        Capsule().frame(width: 1, height: lineHeight * 0.75)
                     }
-                )
+                    .foregroundStyle(resolvedPrimaryColor.opacity(0.4))
+                }
             }
-            #else
-            .highPriorityGesture(rundownResizeGesture(for: column))
-            #endif
+            .frame(width: rundownColumnGapWidth, height: lineHeight)
+            .animation(.easeOut(duration: 0.12), value: emphasis)
+            .overlay(alignment: .leading) {
+                // Beside the handle, over the next header: the rundown is clipped at its top edge.
+                if emphasis == .active {
+                    Text(PCORundownColumnResize.readout(
+                        title: displayTitle,
+                        width: column == .time ? displayedTimeColumnWidth : (resolvedRundownWidths[column] ?? width(for: column))
+                    ))
+                    .font(.system(size: max(11, baseFontSize * 0.45) , weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.accentColor))
+                    .fixedSize()
+                    .offset(x: rundownColumnGapWidth / 2 + 4)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .overlay {
+                rundownResizeHitArea(for: column, title: displayTitle, hint: hint, contentWidth: hitWidth)
+                    .frame(width: hitWidth, height: hitHeight)
+            }
+            .zIndex(emphasis == nil ? 0 : 1)
+            .accessibilityElement()
+            .accessibilityLabel("Resize \(displayTitle)")
+            .accessibilityHint(hint)
+            .accessibilityAction(named: "Fit to Content") { autoFitRundownColumn(column) }
+            .accessibilityAction(named: "Reset Column Widths") { resetRundownColumnWidths() }
         } else {
             Color.clear.frame(width: rundownColumnGapWidth)
         }
+    }
+
+    /// The invisible grab area over a header handle.
+    @ViewBuilder
+    private func rundownResizeHitArea(
+        for column: PCORundownColumnWidthKey,
+        title: String,
+        hint: String,
+        contentWidth: CGFloat
+    ) -> some View {
+        let hasCustomWidths = effectiveConfig.hasCustomRundownColumnWidths
+        #if os(macOS)
+        PCORundownResizeHandle(
+            toolTip: hint,
+            contentWidth: contentWidth,
+            onHoverChanged: { hovering in
+                if hovering {
+                    hoveredRundownResizeColumn = column
+                } else if hoveredRundownResizeColumn == column {
+                    hoveredRundownResizeColumn = nil
+                }
+            },
+            onDragBegan: { beginRundownResize(for: column) },
+            onDragChanged: { contentDelta in
+                updateRundownResize(for: column, contentDelta: contentDelta)
+            },
+            onDragEnded: { endRundownResize() },
+            onDoubleClick: { autoFitRundownColumn(column) },
+            menuActions: [
+                .init(title: "Fit \(title) to Content", isEnabled: true) { autoFitRundownColumn(column) },
+                .init(title: "Fit All Columns to Content", isEnabled: true) { autoFitAllRundownColumns() },
+                .init(title: "Reset Column Widths", isEnabled: hasCustomWidths) { resetRundownColumnWidths() }
+            ]
+        )
+        #else
+        Color.clear
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering {
+                    hoveredRundownResizeColumn = column
+                } else if hoveredRundownResizeColumn == column {
+                    hoveredRundownResizeColumn = nil
+                }
+            }
+            .highPriorityGesture(rundownResizeGesture(for: column))
+            .simultaneousGesture(TapGesture(count: 2).onEnded { autoFitRundownColumn(column) })
+            .contextMenu {
+                Button("Fit \(title) to Content") { autoFitRundownColumn(column) }
+                Button("Fit All Columns to Content") { autoFitAllRundownColumns() }
+                Button("Reset Column Widths") { resetRundownColumnWidths() }
+                    .disabled(!hasCustomWidths)
+            }
+        #endif
     }
 
     // MARK: - Rundown styling
@@ -2785,17 +3295,17 @@ struct PCOTileView: View {
     /// Badge diameter for the Initials and Photo styles, about one text line tall.
     private var leaderBadgeSize: CGFloat { max(14, baseFontSize * 0.8) }
 
-    /// Most badges a cell draws before "+N".
-    private static let maxLeaderBadges = 3
-
     /// The Leader column's width in the Initials and Photo styles: room for the most
-    /// leaders any shown row has (up to three, plus "+N"), and for the "Leader" header.
+    /// leaders any shown row has (up to three side by side, plus "+N"), and for the
+    /// "Leader" header.
     private var compactLeaderColumnWidth: CGFloat {
         let most = displayedRundownRows.map(\.leaders.count).max() ?? 1
-        let shown = min(max(most, 1), Self.maxLeaderBadges)
-        let size = leaderBadgeSize
-        var width = size + CGFloat(shown - 1) * size * 0.7
-        if most > Self.maxLeaderBadges { width += size * 1.1 }
+        let shown = min(max(most, 1), PCOLeaderBadgeLayout.maxBadges)
+        let width = PCOLeaderBadgeLayout.width(
+            count: shown,
+            badgeSize: leaderBadgeSize,
+            showsOverflow: most > PCOLeaderBadgeLayout.maxBadges
+        )
         return max(width, baseFontSize * 2.2).rounded(.up)
     }
 
@@ -2812,29 +3322,34 @@ struct PCOTileView: View {
             .joined(separator: ", ")
     }
 
-    /// Overlapping leader badges, the first on top (up to three, then "+N" when
-    /// `showsOverflowCount`; beside names the names already list everyone).
+    /// Leader badges side by side, never overlapping: as many as fit `availableWidth` (up to
+    /// three), then "+N" when `showsOverflowCount` (beside names the names already list everyone).
     private func leaderBadges(
         _ leaders: [PCOItemLeaders.Leader],
         size: CGFloat,
         showsPhoto: Bool,
+        availableWidth: CGFloat?,
         showsOverflowCount: Bool = true
     ) -> some View {
-        HStack(spacing: 2) {
-            HStack(spacing: -size * 0.3) {
-                ForEach(Array(leaders.prefix(Self.maxLeaderBadges).enumerated()), id: \.offset) { index, leader in
-                    PCOLeaderAvatar(
-                        leader: leader,
-                        size: size,
-                        tint: resolvedPrimaryColor,
-                        photoSource: effectiveConfig.rundownLeaderPhotoSource,
-                        showsPhoto: showsPhoto
-                    )
-                    .zIndex(Double(-index))
-                }
+        let gap = PCOLeaderBadgeLayout.spacing(badgeSize: size)
+        let visible = PCOLeaderBadgeLayout.visibleCount(
+            total: leaders.count,
+            badgeSize: size,
+            availableWidth: availableWidth,
+            countsOverflow: showsOverflowCount
+        )
+        return HStack(spacing: gap) {
+            ForEach(Array(leaders.prefix(visible).enumerated()), id: \.offset) { _, leader in
+                PCOLeaderAvatar(
+                    leader: leader,
+                    size: size,
+                    tint: resolvedPrimaryColor,
+                    photoSource: effectiveConfig.rundownLeaderPhotoSource,
+                    showsPhoto: showsPhoto
+                )
             }
-            if showsOverflowCount, leaders.count > Self.maxLeaderBadges {
-                Text("+\(leaders.count - Self.maxLeaderBadges)")
+            if showsOverflowCount, leaders.count > visible {
+                Text("+\(leaders.count - visible)")
                     .font(captionFont)
                     .monospacedDigit()
                     .foregroundStyle(resolvedSecondaryColor)
@@ -2857,7 +3372,12 @@ struct PCOTileView: View {
                     .lineLimit(1)
                     .help(row.leaderText)
             } else {
-                leaderBadges(row.leaders, size: leaderBadgeSize, showsPhoto: style == .photo)
+                leaderBadges(
+                    row.leaders,
+                    size: leaderBadgeSize,
+                    showsPhoto: style == .photo,
+                    availableWidth: displayedLeaderColumnWidth
+                )
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(row.leaderText)
                     .help(row.leaderText)
@@ -2866,7 +3386,14 @@ struct PCOTileView: View {
             let photoSize = max(12, baseFontSize * 0.7)
             HStack(spacing: 4) {
                 if effectiveConfig.rundownLeaderShowsPhotoWithName, !row.leaders.isEmpty {
-                    leaderBadges(row.leaders, size: photoSize, showsPhoto: true, showsOverflowCount: false)
+                    // Photos take at most half the column, so the names keep room.
+                    leaderBadges(
+                        row.leaders,
+                        size: photoSize,
+                        showsPhoto: true,
+                        availableWidth: displayedLeaderColumnWidth * 0.5,
+                        showsOverflowCount: false
+                    )
                         .accessibilityHidden(true)
                 }
                 Text(leaderDisplayText(for: row, style: style))
@@ -2941,8 +3468,22 @@ struct PCOTileView: View {
         tab.pcoItemNotes.setNote(noteDraft, planID: planID, itemID: itemID)
     }
 
-    private func rundownColumnGap() -> some View {
-        Color.clear.frame(width: rundownColumnGapWidth)
+    /// The space after a column. While its header handle is hovered or dragged, a guide line
+    /// runs down the rows here so you can see the edge you're moving.
+    private func rundownColumnGap(after column: PCORundownColumnWidthKey? = nil, resizable: Bool = true) -> some View {
+        Color.clear
+            .frame(width: rundownColumnGapWidth)
+            .overlay {
+                if let column, resizable, rundownResizeHandlesEnabled,
+                   let emphasis = rundownResizeEmphasis(for: column) {
+                    Rectangle()
+                        .fill(Color.accentColor.opacity(emphasis == .active ? 0.85 : 0.4))
+                        .frame(width: 1)
+                        // Bridges the 2 pt between rows so the guide reads as one line.
+                        .padding(.vertical, -1)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 
     private var visibleRundownNoteCategories: Set<String>? {
@@ -3552,13 +4093,17 @@ struct PCOTileView: View {
                             if showRundownServiceTimeColumn, !displayedServiceTimeLabels.isEmpty {
                                 ForEach(Array(displayedServiceTimeLabels.enumerated()), id: \.offset) { index, label in
                                     resizableRundownHeaderCell(
-                                        index > 0 && rundownFit.showsExtraTimesAsDots
+                                        isNarrowDotServiceTimeColumn(at: index)
                                             ? PCORundownFit.compactServiceTimeLabel(label) : label,
                                         width: displayedServiceTimeColumnWidth(at: index),
                                         alignment: serviceTimeColumnAlignment(columnIndex: index),
                                         column: .time
                                     )
-                                    rundownHeaderDivider(for: .time, title: label)
+                                    rundownHeaderDivider(
+                                        for: .time,
+                                        title: label,
+                                        resizable: isResizableServiceTimeColumn(at: index)
+                                    )
                                 }
                             }
 
@@ -3647,7 +4192,7 @@ struct PCOTileView: View {
                                     if showRundownServiceTimeColumn, !displayedServiceTimeLabels.isEmpty {
                                         ForEach(Array(displayedServiceTimeLabels.enumerated()), id: \.offset) { index, label in
                                             rundownServiceTimeCell(for: row, columnIndex: index, label: label)
-                                            rundownColumnGap()
+                                            rundownColumnGap(after: .time, resizable: isResizableServiceTimeColumn(at: index))
                                         }
                                     }
 
@@ -3671,14 +4216,14 @@ struct PCOTileView: View {
                                     }
                                     .frame(width: displayedItemColumnWidth, alignment: resolvedHorizontalAlignment)
                                     if hasVisibleRundownTrailingColumns {
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .item)
                                     }
 
                                     // Item leaders (Planning Center's "Song leader").
                                     if showRundownLeaderColumn {
                                         leaderCell(for: row)
                                             .frame(width: displayedLeaderColumnWidth, alignment: .leading)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .leader)
                                     }
 
                                     // Musical key (if available and enabled).
@@ -3688,7 +4233,7 @@ struct PCOTileView: View {
                                             .foregroundStyle(resolvedSecondaryColor)
                                             .frame(width: displayedKeyColumnWidth, alignment: .center)
                                             .lineLimit(1)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .key)
                                     }
 
                                     // Type / length on the right (optional)
@@ -3698,7 +4243,7 @@ struct PCOTileView: View {
                                             .foregroundStyle(resolvedSecondaryColor)
                                             .frame(width: displayedTypeColumnWidth, alignment: .trailing)
                                             .lineLimit(1)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .type)
                                     }
 
                                     if showRundownLengthColumn {
@@ -3707,7 +4252,7 @@ struct PCOTileView: View {
                                             .foregroundStyle(resolvedSecondaryColor)
                                             .frame(width: displayedLengthColumnWidth, alignment: .trailing)
                                             .lineLimit(1)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .length)
                                     }
 
                                     if showRundownArrangementColumn {
@@ -3716,7 +4261,7 @@ struct PCOTileView: View {
                                             .foregroundStyle(resolvedSecondaryColor)
                                             .frame(width: displayedArrangementColumnWidth, alignment: .leading)
                                             .lineLimit(1)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .arrangement)
                                     }
 
                                     if showRundownBPMColumn {
@@ -3725,7 +4270,7 @@ struct PCOTileView: View {
                                             .foregroundStyle(resolvedSecondaryColor)
                                             .frame(width: displayedBPMColumnWidth, alignment: .trailing)
                                             .lineLimit(1)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .bpm)
                                     }
 
                                     if showRundownCCLIColumn {
@@ -3734,7 +4279,7 @@ struct PCOTileView: View {
                                             .foregroundStyle(resolvedSecondaryColor)
                                             .frame(width: displayedCCLIColumnWidth, alignment: .trailing)
                                             .lineLimit(1)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .ccli)
                                     }
 
                                     if showRundownSequenceColumn {
@@ -3743,7 +4288,7 @@ struct PCOTileView: View {
                                             .foregroundStyle(resolvedSecondaryColor)
                                             .frame(width: displayedSequenceColumnWidth, alignment: .leading)
                                             .lineLimit(1)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .sequence)
                                     }
 
                                     if showRundownNotesColumn {
@@ -3752,15 +4297,17 @@ struct PCOTileView: View {
                                             .foregroundStyle(resolvedSecondaryColor)
                                             .frame(width: displayedNotesColumnWidth, alignment: .leading)
                                             .lineLimit(1)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .notes)
                                     }
 
                                     if showRundownMyNotesColumn {
                                         myNotesCell(for: row)
                                             .frame(width: displayedMyNotesColumnWidth, alignment: .leading)
-                                        rundownColumnGap()
+                                        rundownColumnGap(after: .myNotes)
                                     }
                                 }
+                                .opacity(nowMarkerPastRowIDs.contains(row.id) ? 0.5 : 1)
+                                .background { nowMarkerHighlight(for: row) }
                                 .modifier(RundownNoteInteraction(
                                     isEnabled: canEditRundownNotes,
                                     isEditing: noteEditorBinding(for: row),
@@ -3975,6 +4522,33 @@ struct PCOTileView: View {
                     return
                 }
             }
+        }
+        .task(id: nowMarkerLiveKey) {
+            guard let key = nowMarkerLiveKey else { return }
+            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return }
+            liveStatus.subscribe(serviceTypeID: parts[0], planID: parts[1])
+            // Held until the key changes or the tile goes away.
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+            liveStatus.unsubscribe(serviceTypeID: parts[0], planID: parts[1])
+        }
+        .task(id: nowMarkerTimecodeStreamID) {
+            guard nowMarkerTimecodeStreamID != nil else {
+                nowMarkerTimecodeText = nil
+                return
+            }
+            // Not observed: the channel changes every frame, the marker needs it twice a second.
+            let channel = effectiveConfig.rundownNowMarkerTimecode.resolvedChannel
+            channel.displayAppeared()
+            while !Task.isCancelled {
+                let text = channel.isLocked ? channel.timecodeString : nil
+                if nowMarkerTimecodeText != text { nowMarkerTimecodeText = text }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            channel.displayDisappeared()
+            nowMarkerTimecodeText = nil
         }
         // isPCOConfigOpen is part of the id so closing the config sheet starts the refresh;
         // otherwise entering live mode with the sheet open left it never running.
@@ -5559,6 +6133,23 @@ struct PCOTileView: View {
             itemTimesByItemID[itemID] = existing
         }
 
+        // Item times have no clock time until LIVE runs; work out the planned starts.
+        var plannedStartsByItemID: [String: [String: Date]] = [:]
+        for tuple in activePlanTimes {
+            guard let serviceStart = tuple.startsAt else { continue }
+            let entries = itemsAndTimes.items.data.compactMap { item -> PCOItemSchedule.Entry? in
+                guard itemTimesByItemID[item.id]?.keys.contains(tuple.id) == true else { return nil }
+                return PCOItemSchedule.Entry(
+                    itemID: item.id,
+                    position: item.attributes.service_position,
+                    lengthSeconds: item.attributes.length ?? 0
+                )
+            }
+            for (itemID, start) in PCOItemSchedule.plannedStarts(entries, serviceStart: serviceStart) {
+                plannedStartsByItemID[itemID, default: [:]][tuple.id] = start
+            }
+        }
+
         var rows: [PCORundownRow] = []
         var displayOrder = 1
         for item in itemsAndTimes.items.data {
@@ -5584,12 +6175,17 @@ struct PCOTileView: View {
             )
 
             var timeTextsByLabel: [String: String] = [:]
+            var startDatesByLabel: [String: Date] = [:]
             if !isHeader {
                 let itemPlanTimes = itemTimesByItemID[item.id] ?? [:]
                 for tuple in activePlanTimes {
                     guard itemPlanTimes.keys.contains(tuple.id) else { continue }
-                    let rawDate = itemPlanTimes[tuple.id] ?? tuple.startsAt
+                    // LIVE's actual start, else the planned start, else the service start.
+                    let rawDate = (itemPlanTimes[tuple.id] ?? nil)
+                        ?? plannedStartsByItemID[item.id]?[tuple.id]
+                        ?? tuple.startsAt
                     timeTextsByLabel[tuple.label] = snapshotToLocalHM(rawDate) ?? tuple.label
+                    if let rawDate { startDatesByLabel[tuple.label] = rawDate }
                 }
             }
 
@@ -5609,7 +6205,9 @@ struct PCOTileView: View {
                     noteTextsByCategory: supplemental.noteTextsByCategory,
                     timeTextsByLabel: timeTextsByLabel,
                     isHeader: isHeader,
-                    leaders: isHeader ? [] : (leadersByItemID[item.id] ?? [])
+                    leaders: isHeader ? [] : (leadersByItemID[item.id] ?? []),
+                    startDatesByLabel: startDatesByLabel,
+                    lengthSeconds: isHeader ? nil : attr.length
                 )
             )
         }
@@ -5718,7 +6316,9 @@ struct PCOTileView: View {
                     notesText: supplemental.notesText,
                     noteTextsByCategory: supplemental.noteTextsByCategory,
                     timeTextsByLabel: isHeader ? [:] : entry.timeTextsByLabel,
-                    isHeader: isHeader
+                    isHeader: isHeader,
+                    startDatesByLabel: isHeader ? [:] : entry.startDatesByLabel,
+                    lengthSeconds: isHeader ? nil : attr.length
                 )
             )
         }
@@ -5774,6 +6374,8 @@ struct PCOTileView: View {
         let item: PCOResource<ItemAttr>
         /// Map of service-time label -> localized time string for that service.
         let timeTextsByLabel: [String: String]
+        /// Map of service-time label -> the item's start in that service.
+        var startDatesByLabel: [String: Date] = [:]
     }
 
     private func filterItemsForSelectedTime(itemsAndTimes: PCOClient.ItemsAndTimes) -> [FilteredRundownItem] {
@@ -5874,8 +6476,29 @@ struct PCOTileView: View {
             byTime[key] = sorted
         }
 
+        // Planned starts per plan time (item times have no clock time until LIVE runs).
+        var plannedStartsByItemID: [String: [String: Date]] = [:]
+        for pt in planTimeTuples where selectedIDs.contains(pt.id) {
+            guard let serviceStart = pt.startsAt else { continue }
+            let included = Set((byTime[pt.id] ?? []).compactMap { entry -> String? in
+                (entry["exclude"] as? Bool) == true ? nil : entry["_itemID"] as? String
+            })
+            let entries = items.data.compactMap { item -> PCOItemSchedule.Entry? in
+                guard included.contains(item.id) else { return nil }
+                return PCOItemSchedule.Entry(
+                    itemID: item.id,
+                    position: item.attributes.service_position,
+                    lengthSeconds: item.attributes.length ?? 0
+                )
+            }
+            for (itemID, start) in PCOItemSchedule.plannedStarts(entries, serviceStart: serviceStart) {
+                plannedStartsByItemID[itemID, default: [:]][pt.id] = start
+            }
+        }
+
         // Build a per-item map of service-time label -> time string.
         var timesByItemID: [String: [String: String]] = [:]
+        var startDatesByItemID: [String: [String: Date]] = [:]
         var selectedIDSet = Set<String>()
 
         for pt in planTimeTuples where selectedIDs.contains(pt.id) {
@@ -5887,13 +6510,16 @@ struct PCOTileView: View {
 
                 // Prefer an item-specific clock time when available, otherwise
                 // fall back to the plan time's label (e.g. "9:00 AM").
-                let itemTimeDate = sortDate(from: it)
+                let itemTimeDate = sortDate(from: it) ?? plannedStartsByItemID[itemID]?[pt.id]
                 let itemTimeHM = toLocalHM(itemTimeDate)
                 let timeText = itemTimeHM ?? planTimeLabel
 
                 var map = timesByItemID[itemID] ?? [:]
                 map[planTimeLabel] = timeText
                 timesByItemID[itemID] = map
+                if let start = itemTimeDate ?? pt.startsAt {
+                    startDatesByItemID[itemID, default: [:]][planTimeLabel] = start
+                }
                 selectedIDSet.insert(item.id)
             }
         }
@@ -5937,7 +6563,11 @@ struct PCOTileView: View {
                 headerHasSelection = true
             }
 
-            result.append(FilteredRundownItem(item: item, timeTextsByLabel: timeMap))
+            result.append(FilteredRundownItem(
+                item: item,
+                timeTextsByLabel: timeMap,
+                startDatesByLabel: startDatesByItemID[item.id] ?? [:]
+            ))
         }
 
         // If, for some reason, we didn't manage to build any rows with the
