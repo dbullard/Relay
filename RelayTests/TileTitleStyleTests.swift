@@ -130,4 +130,13 @@ final class TileTitleStyleTests: XCTestCase {
         XCTAssertEqual(TileTitleHeader.text(name: "Pastor Mic", index: 0, capitalization: .uppercase), "PASTOR MIC")
         XCTAssertEqual(TileTitleHeader.text(name: "Pastor Mic", index: 0, capitalization: .normal), "Pastor Mic")
     }
+
+    // Measured live: a tap 20 pt into the name row of a tile placed at y 337.4
+    // arrived with y 357.5, because the tap gesture sits outside the tile's offset.
+    func test_tapInNameRow_takesOutTheTilesCanvasOffset() {
+        XCTAssertTrue(TileTitleHeader.isInNameRow(tapY: 357.5, tileTopY: 337.4, headerHeight: 39))
+        XCTAssertFalse(TileTitleHeader.isInNameRow(tapY: 380, tileTopY: 337.4, headerHeight: 39))
+        XCTAssertFalse(TileTitleHeader.isInNameRow(tapY: 330, tileTopY: 337.4, headerHeight: 39))
+        XCTAssertFalse(TileTitleHeader.isInNameRow(tapY: 357.5, tileTopY: 337.4, headerHeight: 0))
+    }
 }

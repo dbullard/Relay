@@ -1289,7 +1289,11 @@ struct DashboardTileContainer: View {
         pendingSelectionCollapse?.cancel()
         pendingSelectionCollapse = nil
         // A double-click on the name row renames the tile there, rather than opening it.
-        if !isLiveMode, tile.showsTitle, location.y >= 0, location.y < tile.titleHeaderHeight {
+        // The tap gesture sits outside the `.offset` that places the tile on the canvas,
+        // so its location includes that offset.
+        let tileTopY = tile.offset.height + dragOffset.height + groupResizeRenderOffsetYDelta
+        if !isLiveMode, tile.showsTitle,
+           TileTitleHeader.isInNameRow(tapY: location.y, tileTopY: tileTopY, headerHeight: tile.titleHeaderHeight) {
             actions.primarySelect(tileID: tile.id)
             titleDraft = tile.name
             isRenamingTitle = true
@@ -1333,7 +1337,9 @@ struct DashboardTileContainer: View {
             .onChange(of: isTitleFieldFocused) { _, focused in
                 if !focused { finishTitleRename(commit: true) }
             }
-            .onAppear { isTitleFieldFocused = true }
+            // Deferred: asked for in onAppear itself, before the field is in the window,
+            // macOS drops the request and the keys stay with whatever had focus.
+            .onAppear { DispatchQueue.main.async { isTitleFieldFocused = true } }
             .accessibilityLabel("Tile name")
     }
 

@@ -37,6 +37,13 @@ enum TileTitleHeader {
         case .titlecase: return shown.capitalized
         }
     }
+
+    /// Whether a tap lands in the name row. `tapY` and `tileTopY` share one space:
+    /// the tile's tap gesture sits outside the offset that places it on the canvas.
+    static func isInNameRow(tapY: CGFloat, tileTopY: CGFloat, headerHeight: CGFloat) -> Bool {
+        let y = tapY - tileTopY
+        return y >= 0 && y < headerHeight
+    }
 }
 
 /// The tile's name as a row across the top of the tile. The modules sit below it, so it
