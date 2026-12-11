@@ -4548,7 +4548,11 @@ extension DashboardTileEditView {
             .font(.title2.bold())
             .lineLimit(1)
             .focused($isNameFieldFocused)
-            .onSubmit { commitNameDraft() }
+            .onSubmit {
+                commitNameDraft()
+                // Let go of the field, so ⌘Z undoes the rename rather than the typing.
+                isNameFieldFocused = false
+            }
             .onChange(of: isNameFieldFocused) { _, focused in
                 if !focused { commitNameDraft() }
             }
