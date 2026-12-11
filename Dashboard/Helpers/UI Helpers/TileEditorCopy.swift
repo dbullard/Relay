@@ -15,6 +15,19 @@ enum TileEditorCopy {
         return "Tile \(index + 1)"
     }
 
+    /// A new tile's name: "Tile N", one past both the tab's tile count and the highest
+    /// "Tile N" already used, so it never repeats a name another tile shows.
+    static func nextTileName(in tiles: [DashboardTileModel]) -> String {
+        let highestUsed = tiles.compactMap { tile -> Int? in
+            let name = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard name.hasPrefix("Tile ") else { return nil }
+            let digits = name.dropFirst("Tile ".count)
+            guard !digits.isEmpty, digits.allSatisfy(\.isASCII), digits.allSatisfy(\.isNumber) else { return nil }
+            return Int(digits)
+        }.max() ?? 0
+        return "Tile \(max(tiles.count, highestUsed) + 1)"
+    }
+
     /// The editor header: the tile's display name, or "3 Tiles" when several tiles are selected.
     static func headerTitle(tileName: String, tileIndex: Int? = nil, selectedTileCount: Int) -> String {
         if selectedTileCount > 1 {

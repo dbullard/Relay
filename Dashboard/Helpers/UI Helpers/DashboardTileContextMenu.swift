@@ -26,6 +26,14 @@ struct DashboardTileContextMenu: View {
             }
         }
 
+        if !isLiveMode && targetCount == 1 {
+            Button {
+                NotificationCenter.default.post(name: .renameTileRequested, object: tile.id)
+            } label: {
+                Label("Rename Tile…", systemImage: "pencil")
+            }
+        }
+
         if !isLiveMode {
             if !isEmptyTile {
                 Divider()
@@ -47,6 +55,37 @@ struct DashboardTileContextMenu: View {
                 )
             } label: {
                 Label("Copy", systemImage: "doc.on.doc")
+            }
+
+            // Copy Style takes one tile's look; Paste Style gives it to this menu's tiles.
+            if targetCount == 1 {
+                Button {
+                    NotificationCenter.default.post(name: .copyTileStyleRequested, object: tile.id)
+                } label: {
+                    Label("Copy Style", systemImage: "paintbrush")
+                }
+            }
+
+            DashboardPasteMenuItem(
+                title: DashboardMenuTitles.pasteStyle(count: targetCount),
+                systemImage: "paintbrush.pointed",
+                isAvailable: { DashboardClipboard.hasTileStyle }
+            ) {
+                NotificationCenter.default.post(name: .pasteTileStyleRequested, object: targetTileIDs)
+            }
+
+            Button {
+                NotificationCenter.default.post(name: .resetTileStyleRequested, object: targetTileIDs)
+            } label: {
+                Label(DashboardMenuTitles.resetStyle(count: targetCount), systemImage: "arrow.counterclockwise")
+            }
+
+            if targetCount == 1 {
+                Button {
+                    NotificationCenter.default.post(name: .setDefaultTileStyleRequested, object: tile.id)
+                } label: {
+                    Label("Set as Default Style", systemImage: "star")
+                }
             }
 
             Button {

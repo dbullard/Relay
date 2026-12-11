@@ -10,7 +10,8 @@ import Foundation
 
 /// Records canvas edits as whole-document undo steps on the window's `UndoManager`.
 ///
-/// A step snapshots the tabs, the selected tab and the shared automation graph. The shared
+/// A step snapshots the tabs, the selected tab, the shared automation graph and the default
+/// tile style (both document-wide, outside `tabs`). The shared
 /// graph lives outside `tabs` (`universalGraph`), and canvas edits such as Delete Tiles prune
 /// links and node settings from it, so a snapshot of `tabs` alone could not put them back.
 ///
@@ -21,22 +22,26 @@ final class DashboardCanvasUndoBridge: NSObject {
         var tabs: [DashboardTab]
         var selectedTabIndex: Int
         var universalGraph: DashboardGraph?
+        var defaultTileStyle: TileStyle? = nil
     }
 
     private var tabs: Binding<[DashboardTab]>?
     private var selectedTabIndex: Binding<Int>?
     private var universalGraph: Binding<DashboardGraph?>?
+    private var defaultTileStyle: Binding<TileStyle?>?
     private var hasUnsavedChanges: Binding<Bool>?
 
     func bind(
         tabs: Binding<[DashboardTab]>,
         selectedTabIndex: Binding<Int>,
         universalGraph: Binding<DashboardGraph?>,
+        defaultTileStyle: Binding<TileStyle?>? = nil,
         hasUnsavedChanges: Binding<Bool>
     ) {
         self.tabs = tabs
         self.selectedTabIndex = selectedTabIndex
         self.universalGraph = universalGraph
+        self.defaultTileStyle = defaultTileStyle
         self.hasUnsavedChanges = hasUnsavedChanges
     }
 
@@ -46,7 +51,8 @@ final class DashboardCanvasUndoBridge: NSObject {
         return Snapshot(
             tabs: tabs.wrappedValue,
             selectedTabIndex: selectedTabIndex.wrappedValue,
-            universalGraph: universalGraph?.wrappedValue
+            universalGraph: universalGraph?.wrappedValue,
+            defaultTileStyle: defaultTileStyle?.wrappedValue
         )
     }
 
@@ -77,6 +83,9 @@ final class DashboardCanvasUndoBridge: NSObject {
         }
         if let universalGraph, universalGraph.wrappedValue != snapshot.universalGraph {
             universalGraph.wrappedValue = snapshot.universalGraph
+        }
+        if let defaultTileStyle, defaultTileStyle.wrappedValue != snapshot.defaultTileStyle {
+            defaultTileStyle.wrappedValue = snapshot.defaultTileStyle
         }
         hasUnsavedChanges?.wrappedValue = true
     }

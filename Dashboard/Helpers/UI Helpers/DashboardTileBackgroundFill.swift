@@ -25,8 +25,8 @@ struct DashboardTileBackgroundFill: View {
                 .fill(
                     LinearGradient(
                         colors: [gradient.startColor.swiftUIColor, gradient.endColor.swiftUIColor],
-                        startPoint: .top,
-                        endPoint: .bottom
+                        startPoint: gradient.direction.startPoint,
+                        endPoint: gradient.direction.endPoint
                     )
                 )
                 .opacity(tile.backgroundOpacity)

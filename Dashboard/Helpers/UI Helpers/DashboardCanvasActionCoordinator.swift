@@ -38,6 +38,7 @@ final class DashboardCanvasActionCoordinator {
     var onUndoSnapshot: ((String) -> Void)?
     var onResizeBegan: (() -> Void)?
     var onEditRequested: ((UUID, Bool) -> Void)?
+    var onRenameTile: ((UUID, String) -> Void)?
     var onDraggingTilesChanged: ((Bool) -> Void)?
 
     // MARK: Tile/tab mutation (previously the write side of @Binding var tile/tab)
@@ -76,6 +77,7 @@ final class DashboardCanvasActionCoordinator {
     func undoSnapshot(_ title: String) { onUndoSnapshot?(title) }
     func resizeBegan() { onResizeBegan?() }
     func editRequested(tileID: UUID, selectFirstModule: Bool) { onEditRequested?(tileID, selectFirstModule) }
+    func renameTile(tileID: UUID, name: String) { onRenameTile?(tileID, name) }
     func draggingTilesChanged(_ isDragging: Bool) { onDraggingTilesChanged?(isDragging) }
 
     func setTile(tabID: UUID, tileID: UUID, to newValue: DashboardTileModel) { onSetTile?(tabID, tileID, newValue) }

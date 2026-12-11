@@ -22,6 +22,8 @@ struct DashboardMenuSnapshot: Equatable {
     var isEditableTabSelected: Bool = false
     /// The selected tab can be deleted (a local tab, and not the only tab).
     var canDeleteSelectedTab: Bool = false
+    /// The dashboard has a default tile style, for enabling Clear Default Style.
+    var hasDefaultTileStyle: Bool = false
 }
 
 /// Mirrors `DashboardMenuSnapshot` for `Commands`, which can't read the root view's state.
@@ -36,6 +38,16 @@ final class DashboardMenuState: ObservableObject {
         guard newValue != snapshot else { return }
         objectWillChange.send()
         snapshot = newValue
+    }
+
+    /// Whether Copy Style has put a style on its pasteboard, for enabling Paste Style. Read
+    /// from the pasteboard once, then set by `DashboardClipboard.copyTileStyle`.
+    private(set) lazy var hasCopiedTileStyle: Bool = DashboardClipboard.hasTileStyle
+
+    func setHasCopiedTileStyle(_ value: Bool) {
+        guard value != hasCopiedTileStyle else { return }
+        objectWillChange.send()
+        hasCopiedTileStyle = value
     }
 }
 
@@ -67,6 +79,14 @@ enum DashboardMenuTitles {
 
     static func editTiles(count: Int) -> String {
         count > 1 ? "Edit \(count) Tiles…" : "Edit Tile…"
+    }
+
+    static func pasteStyle(count: Int) -> String {
+        count > 1 ? "Paste Style to \(count) Tiles" : "Paste Style"
+    }
+
+    static func resetStyle(count: Int) -> String {
+        count > 1 ? "Reset Style of \(count) Tiles" : "Reset Style"
     }
 
     static func duplicateTiles(count: Int) -> String {
@@ -115,5 +135,16 @@ enum ViewportZoomCommand: String {
         case .actualSize:
             return ViewportPanZoomControls.actualSizeViewport(contentSize: contentSize, viewportSize: viewportSize)
         }
+    }
+}
+
+/// Which tile an open inspector edits once a command replaces the selection with
+/// `selection` (in tab order): the copy of the tile it was editing, when the command made
+/// copies; else that tile, if still selected; else the first selected tile. Nil closes it.
+enum InspectorTileFollow {
+    static func editingTile(selection: [UUID], previous: UUID?, copyOf: [UUID: UUID] = [:]) -> UUID? {
+        if let previous, let copy = copyOf[previous], selection.contains(copy) { return copy }
+        if let previous, selection.contains(previous) { return previous }
+        return selection.first
     }
 }

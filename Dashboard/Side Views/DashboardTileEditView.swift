@@ -52,8 +52,27 @@ struct DashboardTileEditView: View {
     /// When present, we can warn if a module's fixed Height exceeds the tile height.
     let tileHeightPoints: CGFloat?
     let isMultiTileEdit: Bool
+    /// With several tiles selected, the values that differ between them (shown as "Mixed").
+    let mixedFormatting: TileFormattingMixedState
+    /// Whether Reset Style would change anything: false when the tiles already have a new
+    /// tile's look.
+    let canResetStyle: Bool
+    /// The dashboard has a default tile style (Set as Default Style).
+    let hasDefaultStyle: Bool
+    /// This tile's look is already what new tiles get, so Set as Default Style would do nothing.
+    let isDefaultStyle: Bool
+    let initialBorder: TileBorder?
+    let initialGlow: TileGlow?
+    let onSaveTileOutline: (TileBorder?, TileGlow?, TileFieldSet) -> Void
+    let initialTitleStyle: TileTitleStyle?
+    let onSaveTileTitleStyle: (TileTitleStyle?, TileFieldSet) -> Void
     /// The edited tile's display name (`TileEditorCopy.displayName`), shown in the header.
     let tileName: String
+    /// The name as stored (empty when the tile has none), for the editable header field.
+    let tileRawName: String
+    /// Renames the tile with the given ID. The ID travels with the name so a name typed
+    /// for one tile can't land on the next one selected.
+    let onRenameTile: (UUID, String) -> Void
     /// How many tiles the inspector is editing; more than one shows "3 Tiles" in the header.
     let selectedTileCount: Int
     let initialPerson: PersonTileModel?
@@ -127,9 +146,9 @@ struct DashboardTileEditView: View {
     let initialTextCapitalization: TextCapitalizationStyle?
     let initialTextJustification: TextJustificationStyle?
     let initialTextVerticalAlignment: TextVerticalAlignmentStyle?
-    let onSaveTextFormatting: (Double?, PersonFontWeight?, CodableColor?, TextCapitalizationStyle?, TextJustificationStyle?, TextVerticalAlignmentStyle?) -> Void
+    let onSaveTextFormatting: (Double?, PersonFontWeight?, CodableColor?, TextCapitalizationStyle?, TextJustificationStyle?, TextVerticalAlignmentStyle?, TileFieldSet) -> Void
     /// Saves the tile's edge padding and module gap together, as one undo step.
-    let onSaveTileSpacing: (CGFloat, CGFloat) -> Void
+    let onSaveTileSpacing: (CGFloat, CGFloat, TileFieldSet) -> Void
     /// Writes several modules' Fixed heights at once (Fit to Tile).
     let onFitModuleHeights: ([UUID: CGFloat]) -> Void
     let initialTileSizeWidthText: String
@@ -146,7 +165,7 @@ struct DashboardTileEditView: View {
     @Binding var tab: DashboardTab
     let sharedRosters: [DashboardRoster]
     let onSavePerson: (PersonTileModel?) -> Void
-    let onSaveTileAppearance: (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?) -> Void
+    let onSaveTileAppearance: (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?, TileFieldSet) -> Void
     let onSaveShureSelection: (ExternalDevicesStore.ShureSelectedChannel?) -> Void
     var allPersonNames: [String]
 
@@ -171,6 +190,17 @@ struct DashboardTileEditView: View {
     @State private var useGradientBackground: Bool = false
     @State private var gradientStartColor: Color = .black
     @State private var gradientEndColor: Color = Color.blue.opacity(0.28)
+    @State private var gradientDirection: TileGradientDirection = .down
+    @State private var useBorder: Bool = false
+    @State private var borderColor: Color = TileBorder.standard.color.swiftUIColor
+    @State private var borderWidth: Double = Double(TileBorder.standard.width)
+    @State private var glowStrength: TileGlow.Strength? = nil
+    @State private var glowColor: Color = TileGlow.standardColor.swiftUIColor
+    @State private var hasEditedTileOutline: Bool = false
+    /// How the tile's name looks in its header row, as the Tile Name controls show it.
+    @State private var titleStyleDraft: TileTitleStyle = .standard
+    @State private var hasEditedTitleStyle: Bool = false
+    @State private var showsTileNameHelp: Bool = false
     /// Padding between the tile edges and its internal modules.
     @State private var tileContentPadding: Double = 0
     /// Gap between modules inside the tile.
@@ -207,8 +237,12 @@ struct DashboardTileEditView: View {
     /// the time the typed size is flushed the inspector may show a different tile.
     @State private var tileSizeEditTarget: TileSizeEditTarget?
     @FocusState private var tileSizeFieldFocus: TileSizeField?
+    /// The header's name field: what's typed, and which tile it was typed for.
+    @State private var nameDraft: String = ""
+    @State private var nameDraftTileID: UUID = UUID()
+    @FocusState private var isNameFieldFocused: Bool
     
-    @State private var selectedInspectorTab: InspectorTab = .modules
+    @State private var selectedInspectorTab: TileInspectorTab = .modules
     /// Width of the Formatting tab's label column: the widest row label, so every
     /// slider, menu and swatch starts at the same x (see `formattingRowLabel`).
     @State private var formattingLabelWidth: CGFloat = 0
@@ -325,7 +359,18 @@ struct DashboardTileEditView: View {
         tileID: UUID,
         tileHeightPoints: CGFloat? = nil,
         isMultiTileEdit: Bool = false,
+        mixedFormatting: TileFormattingMixedState = TileFormattingMixedState(),
+        canResetStyle: Bool = true,
+        hasDefaultStyle: Bool = false,
+        isDefaultStyle: Bool = false,
+        initialBorder: TileBorder? = nil,
+        initialGlow: TileGlow? = nil,
+        onSaveTileOutline: @escaping (TileBorder?, TileGlow?, TileFieldSet) -> Void = { _, _, _ in },
+        initialTitleStyle: TileTitleStyle? = nil,
+        onSaveTileTitleStyle: @escaping (TileTitleStyle?, TileFieldSet) -> Void = { _, _ in },
         tileName: String = "",
+        tileRawName: String = "",
+        onRenameTile: @escaping (UUID, String) -> Void = { _, _ in },
         selectedTileCount: Int = 1,
         initialPerson: PersonTileModel?,
         hasPCORundown: Bool,
@@ -363,13 +408,13 @@ struct DashboardTileEditView: View {
         onUpdateModuleScale: @escaping (UUID, CGFloat?) -> Void = { _, _ in },
         tab: Binding<DashboardTab>,
         onSavePerson: @escaping (PersonTileModel?) -> Void,
-        onSaveTileAppearance: @escaping (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?) -> Void,
+        onSaveTileAppearance: @escaping (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?, TileFieldSet) -> Void,
         onPreviewTileAppearance: @escaping (TileBackgroundStyle, Double, CGFloat, CodableColor?, TileGradientBackground?) -> Void,
         // New: tile content padding initial value + callbacks
         initialTileContentPadding: CGFloat = 0,
         initialTileModuleSpacing: CGFloat = DashboardModuleSizing.defaultModuleGap,
         onPreviewTileContentPadding: @escaping (CGFloat) -> Void = { _ in },
-        onSaveTileSpacing: @escaping (CGFloat, CGFloat) -> Void = { _, _ in },
+        onSaveTileSpacing: @escaping (CGFloat, CGFloat, TileFieldSet) -> Void = { _, _, _ in },
         onFitModuleHeights: @escaping ([UUID: CGFloat]) -> Void = { _ in },
         onSaveModuleLayout: @escaping (TileModuleLayout) -> Void = { _ in },
         onSaveShureSelection: @escaping (ExternalDevicesStore.ShureSelectedChannel?) -> Void,
@@ -381,7 +426,7 @@ struct DashboardTileEditView: View {
         initialTextCapitalization: TextCapitalizationStyle?,
         initialTextJustification: TextJustificationStyle?,
         initialTextVerticalAlignment: TextVerticalAlignmentStyle?,
-        onSaveTextFormatting: @escaping (Double?, PersonFontWeight?, CodableColor?, TextCapitalizationStyle?, TextJustificationStyle?, TextVerticalAlignmentStyle?) -> Void,
+        onSaveTextFormatting: @escaping (Double?, PersonFontWeight?, CodableColor?, TextCapitalizationStyle?, TextJustificationStyle?, TextVerticalAlignmentStyle?, TileFieldSet) -> Void,
         initialTileSizeWidthText: String = "",
         initialTileSizeHeightText: String = "",
         defaultTileSize: CGSize = CGSize(width: 260, height: 200),
@@ -408,7 +453,20 @@ struct DashboardTileEditView: View {
         self.tileID = tileID
         self.tileHeightPoints = tileHeightPoints
         self.isMultiTileEdit = isMultiTileEdit
+        self.mixedFormatting = mixedFormatting
+        self.canResetStyle = canResetStyle
+        self.hasDefaultStyle = hasDefaultStyle
+        self.isDefaultStyle = isDefaultStyle
+        self.initialBorder = initialBorder
+        self.initialGlow = initialGlow
+        self.onSaveTileOutline = onSaveTileOutline
+        self.initialTitleStyle = initialTitleStyle
+        self.onSaveTileTitleStyle = onSaveTileTitleStyle
         self.tileName = tileName
+        self.tileRawName = tileRawName
+        self.onRenameTile = onRenameTile
+        _nameDraft = State(initialValue: tileRawName)
+        _nameDraftTileID = State(initialValue: tileID)
         self.selectedTileCount = selectedTileCount
         self.initialPerson = initialPerson
         self.hasPCORundown = hasPCORundown
@@ -495,6 +553,14 @@ struct DashboardTileEditView: View {
         _useGradientBackground = State(initialValue: initialBackgroundGradient != nil)
         _gradientStartColor = State(initialValue: seedGradient.startColor.swiftUIColor)
         _gradientEndColor = State(initialValue: seedGradient.endColor.swiftUIColor)
+        _gradientDirection = State(initialValue: seedGradient.direction)
+        let seedBorder = initialBorder ?? TileBorder.standard
+        _useBorder = State(initialValue: initialBorder != nil)
+        _borderColor = State(initialValue: seedBorder.color.swiftUIColor)
+        _borderWidth = State(initialValue: Double(seedBorder.width))
+        _glowStrength = State(initialValue: initialGlow?.strength)
+        _glowColor = State(initialValue: (initialGlow?.color ?? TileGlow.standardColor).swiftUIColor)
+        _titleStyleDraft = State(initialValue: initialTitleStyle ?? .standard)
         _tileContentPadding = State(initialValue: Double(initialTileContentPaddingValue))
         _tileModuleSpacing = State(initialValue: Double(initialTileModuleSpacing))
         _isCustomSpacingSelected = State(initialValue: TileSpacingPreset.matching(
@@ -514,7 +580,12 @@ struct DashboardTileEditView: View {
 
 
 
-        _selectedInspectorTab = State(initialValue: isMultiTileEdit ? .formatting : .modules)
+        _selectedInspectorTab = State(initialValue: TileInspectorTabChoice.initialTab(
+            isMultiTileEdit: isMultiTileEdit,
+            hasModules: !modules.isEmpty,
+            wantsModules: pendingModuleCatalogTileID.wrappedValue == tileID || pendingModuleSelectID.wrappedValue != nil,
+            lastPicked: TileInspectorTabChoice.lastPicked
+        ))
         _editableModules = State(initialValue: modules)
     }
 }
@@ -1149,9 +1220,17 @@ extension DashboardTileEditView {
             onSaveShowsTitle(showsTitle)
         }
 
+        if hasEditedTileOutline {
+            onSaveTileOutline(resolvedGlowAndBorder.border, resolvedGlowAndBorder.glow, [])
+        }
+
+        if hasEditedTitleStyle {
+            onSaveTileTitleStyle(resolvedTitleStyle, [])
+        }
+
         // Tile spacing (edge padding and module gap) is persisted via this callback.
         if hasEditedTileSpacing {
-            onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing))
+            onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing), [])
         }
 
         // Tile module layout is persisted via this callback.
@@ -1167,20 +1246,15 @@ extension DashboardTileEditView {
                 CodableColor(textColor),
                 textCapitalization,
                 textJustification,
-                textVerticalAlignment
+                textVerticalAlignment,
+                []
             )
         }
 
         // Tile appearance persistence.
         if hasEditedTileAppearance {
             let resolvedColor = CodableColor(backgroundColor)
-            let resolvedGradient = useGradientBackground
-                ? TileGradientBackground(
-                    startColor: CodableColor(gradientStartColor),
-                    endColor: CodableColor(gradientEndColor)
-                )
-                : nil
-            onSaveTileAppearance(initialBackgroundStyle, backgroundOpacity, CGFloat(cornerRadius), resolvedColor, resolvedGradient)
+            onSaveTileAppearance(initialBackgroundStyle, backgroundOpacity, CGFloat(cornerRadius), resolvedColor, resolvedGradient, [])
         }
     }
 
@@ -1225,7 +1299,10 @@ extension DashboardTileEditView {
             textCapitalization: initialTextCapitalization,
             textJustification: initialTextJustification,
             textVerticalAlignment: initialTextVerticalAlignment,
-            showsTitle: initialShowsTitle
+            showsTitle: initialShowsTitle,
+            border: initialBorder,
+            glow: initialGlow,
+            titleStyle: initialTitleStyle
         )
     }
 
@@ -1250,6 +1327,14 @@ extension DashboardTileEditView {
         useGradientBackground = initialBackgroundGradient != nil
         gradientStartColor = seedGradient.startColor.swiftUIColor
         gradientEndColor = seedGradient.endColor.swiftUIColor
+        gradientDirection = seedGradient.direction
+        let seedBorder = initialBorder ?? TileBorder.standard
+        useBorder = initialBorder != nil
+        borderColor = seedBorder.color.swiftUIColor
+        borderWidth = Double(seedBorder.width)
+        glowStrength = initialGlow?.strength
+        glowColor = (initialGlow?.color ?? TileGlow.standardColor).swiftUIColor
+        titleStyleDraft = initialTitleStyle ?? .standard
         tileContentPadding = Double(initialTileContentPaddingValue)
         tileModuleSpacing = Double(initialTileModuleSpacingValue)
         isCustomSpacingSelected = TileSpacingPreset.matching(
@@ -1283,6 +1368,8 @@ extension DashboardTileEditView {
         hasEditedModuleLayout = false
         hasEditedTextFormatting = false
         hasEditedShowsTitle = false
+        hasEditedTileOutline = false
+        hasEditedTitleStyle = false
 
         // Re-enable change handlers on the next runloop so SwiftUI state settles.
         DispatchQueue.main.async {
@@ -1309,6 +1396,9 @@ fileprivate struct TileFormattingInputs: Equatable {
     var textJustification: TextJustificationStyle?
     var textVerticalAlignment: TextVerticalAlignmentStyle?
     var showsTitle: Bool
+    var border: TileBorder?
+    var glow: TileGlow?
+    var titleStyle: TileTitleStyle?
 }
 
 struct DbReaderCalibrationSheet: View {
@@ -1660,14 +1750,18 @@ extension DashboardTileEditView {
             #endif
         }()) {
             HStack {
-                Text(TileEditorCopy.headerTitle(
-                    tileName: tileName,
-                    selectedTileCount: isMultiTileEdit ? selectedTileCount : 1
-                ))
-                    .font(.title2.bold())
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityAddTraits(.isHeader)
+                if isMultiTileEdit {
+                    Text(TileEditorCopy.headerTitle(
+                        tileName: tileName,
+                        selectedTileCount: selectedTileCount
+                    ))
+                        .font(.title2.bold())
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityAddTraits(.isHeader)
+                } else {
+                    tileNameField
+                }
                 Spacer(minLength: 8)
                 Button("Close") {
                     onDismiss()
@@ -1686,10 +1780,12 @@ extension DashboardTileEditView {
                 // Scrollable content for multi-tile edit
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 12) {
+                        tileNameSection
                         tileAppearanceSection
                         tileSizeSection
                         moduleAppearanceSection
                         textFormattingSection
+                        resetStyleSection
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .padding(.top, 8)
@@ -1702,8 +1798,15 @@ extension DashboardTileEditView {
                 #endif
             } else {
                 // Tab selector for the inspector content
-                Picker("Inspector section", selection: $selectedInspectorTab) {
-                    ForEach(InspectorTab.allCases) { tab in
+                // A tab picked here is remembered for the next tile (`TileInspectorTabChoice`).
+                Picker("Inspector section", selection: Binding(
+                    get: { selectedInspectorTab },
+                    set: { tab in
+                        selectedInspectorTab = tab
+                        TileInspectorTabChoice.lastPicked = tab
+                    }
+                )) {
+                    ForEach(TileInspectorTab.allCases) { tab in
                         Text(tab.label).tag(tab)
                     }
                 }
@@ -1721,10 +1824,12 @@ extension DashboardTileEditView {
                     VStack(alignment: .leading, spacing: 12) {
                         switch selectedInspectorTab {
                         case .formatting:
+                            tileNameSection
                             tileAppearanceSection
                             tileSizeSection
                             moduleAppearanceSection
                             textFormattingSection
+                            resetStyleSection
                         case .modules:
                             modulesReorderSection
                             selectedModuleDetailSection
@@ -1759,6 +1864,7 @@ extension DashboardTileEditView {
             consumePendingModuleSelectionIfNeeded()
             rebuildShureChannelDescriptors()
             if pendingModuleCatalogTileID == tileID {
+                selectedInspectorTab = .modules
                 showsModuleCatalogModal = true
                 pendingModuleCatalogTileID = nil
             }
@@ -1768,6 +1874,7 @@ extension DashboardTileEditView {
         }
         .onChange(of: tileID, initial: false) { _, _ in
             if pendingModuleCatalogTileID == tileID {
+                selectedInspectorTab = .modules
                 showsModuleCatalogModal = true
                 pendingModuleCatalogTileID = nil
             }
@@ -1783,6 +1890,21 @@ extension DashboardTileEditView {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { note in
             noteUndoOrRedo(note)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .tileStylePasted)) { note in
+            // Paste or Reset Style changes this tile's formatting from outside the inspector: treat
+            // it like an undo, so the controls re-seed instead of saving their old values
+            // back over the pasted look on the next change.
+            guard let ids = note.object as? Set<UUID>, ids.contains(tileID) else { return }
+            lastFormattingUndoRedoAt = Date()
+        }
+        // Here rather than on the Formatting tab's sections: the Modules tab's size warning
+        // also changes the layout ("Stack Vertically"), and a handler on a section that
+        // isn't on screen never runs, so the tile stayed horizontal.
+        .onChange(of: moduleLayout, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            hasEditedModuleLayout = true
+            onSaveModuleLayout(moduleLayout)
         }
         .onChange(of: formattingInputs, initial: false) { _, _ in
             // The tile's formatting changed. Right after an undo/redo that is a restore:
@@ -1827,8 +1949,9 @@ extension DashboardTileEditView {
         }
         .onChange(of: currentTileSize, initial: false) { _, newValue in
             guard tileSizeFieldFocus == nil else { return }
-            tileSizeWidthText = String(Int(newValue.width.rounded()))
-            tileSizeHeightText = String(Int(newValue.height.rounded()))
+            // A size that still differs between the selected tiles stays empty ("Mixed").
+            tileSizeWidthText = mixedFormatting.isWidthMixed ? "" : String(Int(newValue.width.rounded()))
+            tileSizeHeightText = mixedFormatting.isHeightMixed ? "" : String(Int(newValue.height.rounded()))
             hasStartedTileSizeEdit = false
         }
         .onChange(of: tileID, initial: false) { _, _ in
@@ -2729,6 +2852,8 @@ extension DashboardTileEditView {
         pendingModuleSelectID = nil
         selectedModuleID = moduleID
         selectedModuleIDs = [moduleID]
+        // Chosen to be edited: show it, whichever tab was open.
+        selectedInspectorTab = .modules
     }
 
     private func consumePendingFirstModuleSelectionIfNeeded() {
@@ -2820,19 +2945,175 @@ extension DashboardTileEditView {
             return "Unsupported module"
         }
     }
+    /// The tile's name on the tile: whether it shows, and how its header row looks.
+    var tileNameSection: some View {
+        let fontSize = Binding<Double>(
+            get: { Double(titleStyleDraft.fontSize) },
+            set: { titleStyleDraft.fontSize = CGFloat($0.rounded()) }
+        )
+        let sizeRange = Double(TileTitleStyle.fontSizeRange.lowerBound)...Double(TileTitleStyle.fontSizeRange.upperBound)
+        let textColor = Binding<Color>(
+            get: { titleStyleDraft.color.swiftUIColor },
+            set: { titleStyleDraft.color = CodableColor($0) }
+        )
+        let barColor = Binding<Color>(
+            get: { titleStyleDraft.barColor.swiftUIColor },
+            set: { titleStyleDraft.barColor = CodableColor($0) }
+        )
+        let field = \DashboardTileModel.titleStyle
+        return GroupBox(label: sectionHeader(
+            title: "Tile Name",
+            helpText: "Show the tile's name in a row across the top of the tile, above its modules, and choose how it looks.",
+            isShowingHelp: $showsTileNameHelp
+        )) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    formattingRowLabel("Show on Tile")
+                    Toggle("Show tile name", isOn: $showsTitle)
+                        .labelsHidden()
+                    mixedNote(\DashboardTileModel.showsTitle)
+                }
+#if os(macOS)
+                .help("Show the tile's name in a row across the top of the tile.")
+#endif
+
+                if showsTitle {
+                    HStack {
+                        formattingRowLabel("Style")
+                        Picker("Name style", selection: mixedAware($titleStyleDraft.style, field, save: pushTileTitleStyleLive)) {
+                            ForEach(TileTitleStyle.Kind.allCases) { kind in
+                                Text(kind.label).tag(kind)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        mixedNote(field)
+                    }
+#if os(macOS)
+                    .help("Text shows the name on the tile's background. Bar puts it on a colored strip.")
+#endif
+
+                    HStack {
+                        formattingRowLabel("Size")
+                        Slider(value: fontSize, in: sizeRange, onEditingChanged: handleContinuousEditChanged)
+                            .accessibilityLabel("Name size")
+                        HStack(spacing: 2) {
+                            DeferredNumberField(
+                                value: mixedAware(fontSize, field, save: pushTileTitleStyleLive),
+                                formatter: pointsFormatter(maximum: sizeRange.upperBound)
+                            )
+                            .frame(width: 40)
+                            .multilineTextAlignment(.trailing)
+                            Text("pt")
+                        }
+                        #if os(iOS)
+                        .font(tertiaryLabelFont)
+                        #else
+                        .font(.caption2)
+                        #endif
+                        .foregroundStyle(.secondary)
+                    }
+#if os(macOS)
+                    .help("How big the tile's name is.")
+#endif
+
+                    HStack {
+                        formattingRowLabel("Weight")
+                        Picker("Name weight", selection: mixedAware($titleStyleDraft.fontWeight, field, save: pushTileTitleStyleLive)) {
+                            ForEach(PersonFontWeight.allCases) { weight in
+                                Text(weight.label).tag(weight)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+
+                    HStack {
+                        formattingRowLabel("Color")
+                        ColorPicker("Name color", selection: textColor, supportsOpacity: true)
+                            .labelsHidden()
+                    }
+
+                    HStack {
+                        formattingRowLabel("Alignment")
+                        Picker("Name alignment", selection: mixedAware($titleStyleDraft.alignment, field, save: pushTileTitleStyleLive)) {
+                            ForEach(TextJustificationStyle.allCases) { style in
+                                DashboardSymbolImage(style.systemImageName)
+                                    .accessibilityLabel(style.accessibilityLabel)
+                                    .tag(style)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+
+                    HStack {
+                        formattingRowLabel("Capitalization")
+                        Picker("Name capitalization", selection: mixedAware($titleStyleDraft.capitalization, field, save: pushTileTitleStyleLive)) {
+                            ForEach(TextCapitalizationStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+
+                    switch titleStyleDraft.style {
+                    case .text:
+                        HStack {
+                            formattingRowLabel("Divider")
+                            Toggle("Line under the name", isOn: mixedAware($titleStyleDraft.showsDivider, field, save: pushTileTitleStyleLive))
+                                .labelsHidden()
+                        }
+#if os(macOS)
+                        .help("Draw a thin line between the name and the modules.")
+#endif
+                    case .bar:
+                        HStack {
+                            formattingRowLabel("Bar Color")
+                            ColorPicker("Bar color", selection: barColor, supportsOpacity: true)
+                                .labelsHidden()
+                        }
+#if os(macOS)
+                        .help("Color of the strip behind the name.")
+#endif
+                    }
+                }
+            }
+            .toggleStyle(SwitchToggleStyle())
+        }
+        .onChange(of: showsTitle, initial: false) { _, _ in
+            // Like the other controls: a re-seed (undo, Paste or Reset Style,
+            // another tile) isn't an edit, and saving it would clear Redo.
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            hasEditedShowsTitle = true
+            onSaveShowsTitle(showsTitle)
+        }
+        .onChange(of: titleStyleDraft, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            pushTileTitleStyleLive(changed: [\DashboardTileModel.titleStyle])
+        }
+    }
+
     var tileAppearanceSection: some View {
         GroupBox(label: sectionHeader(
             title: "Tile Appearance",
-            helpText: "Adjust the tile background, opacity, corner radius, and title visibility.",
+            helpText: "Adjust the tile background, opacity, corner radius, border, and glow.",
             isShowingHelp: $showsTileAppearanceHelp
         )) {
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         formattingRowLabel("Background Color")
+                        // No opacity here: the Opacity row below sets how see-through the tile is.
                         ColorPicker("Background color", selection: $backgroundColor, supportsOpacity: false)
                             .labelsHidden()
                             .disabled(useGradientBackground)
+                        mixedNote(\DashboardTileModel.backgroundCustomColor)
                     }
                     if useGradientBackground {
                         Text(Self.backgroundColorDisabledReason)
@@ -2845,35 +3126,68 @@ extension DashboardTileEditView {
                     }
                 }
 #if os(macOS)
-                .help(useGradientBackground ? Self.backgroundColorDisabledReason : "Set the tile background color.")
+                .help(useGradientBackground
+                      ? Self.backgroundColorDisabledReason
+                      : "Set the tile background color. Opacity, below, makes it see-through.")
 #endif
 
                 HStack {
                     formattingRowLabel("Gradient")
                     Toggle("Gradient background", isOn: $useGradientBackground)
                         .labelsHidden()
+                    mixedNote(\DashboardTileModel.backgroundGradient)
                 }
 #if os(macOS)
-                    .help("Replace the flat background with a top-to-bottom gradient.")
+                    .help("Replace the flat background with a gradient.")
 #endif
 
                 if useGradientBackground {
                     HStack {
-                        formattingRowLabel("Gradient Top")
-                        ColorPicker("Gradient top color", selection: $gradientStartColor, supportsOpacity: true)
+                        formattingRowLabel("Direction")
+                        Picker("Gradient direction", selection: $gradientDirection) {
+                            ForEach(TileGradientDirection.allCases) { direction in
+                                Image(systemName: direction.systemImage)
+                                    .accessibilityLabel(direction.label)
+                                    .tag(direction)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+#if os(macOS)
+                        .help("Which way the gradient runs.")
+#endif
+
+                        Button {
+                            swap(&gradientStartColor, &gradientEndColor)
+                        } label: {
+                            Image(systemName: "arrow.left.arrow.right")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Swap gradient colors")
+#if os(macOS)
+                        .help("Swap the two colors, to run the gradient the other way.")
+#endif
+                    }
+
+                    // Named for where each color sits in the chosen direction.
+                    let ends = gradientDirection.startEndNames
+                    HStack {
+                        formattingRowLabel("Gradient \(ends.start)")
+                        ColorPicker("Gradient \(ends.start.lowercased()) color", selection: $gradientStartColor, supportsOpacity: true)
                             .labelsHidden()
                     }
 #if os(macOS)
-                    .help("Color used at the top of the tile.")
+                    .help("Color used at the \(ends.start.lowercased()) of the tile.")
 #endif
 
                     HStack {
-                        formattingRowLabel("Gradient Bottom")
-                        ColorPicker("Gradient bottom color", selection: $gradientEndColor, supportsOpacity: true)
+                        formattingRowLabel("Gradient \(ends.end)")
+                        ColorPicker("Gradient \(ends.end.lowercased()) color", selection: $gradientEndColor, supportsOpacity: true)
                             .labelsHidden()
                     }
 #if os(macOS)
-                    .help("Color used at the bottom of the tile.")
+                    .help("Color used at the \(ends.end.lowercased()) of the tile.")
 #endif
                 }
 
@@ -2886,18 +3200,19 @@ extension DashboardTileEditView {
                     let opacityPercentBinding = Binding<Double>(
                         get: { backgroundOpacity * 100.0 },
                         set: { newValue in
-                            let clamped = max(0.0, min(100.0, newValue))
-                            // Map back into 0.2–1.0 slider range, clamping to that as well.
-                            let asFraction = clamped / 100.0
-                            backgroundOpacity = max(0.2, min(1.0, asFraction))
+                            // The field only accepts 20–100; clamp anyway for the slider's range.
+                            backgroundOpacity = max(0.2, min(1.0, newValue / 100.0))
                         }
                     )
 
                     HStack(spacing: 2) {
+                        // 20–100, the slider's range: a number outside it reverts with a
+                        // "from 20 to 100" hint instead of quietly becoming 20.
                         DeferredNumberField(
-                            value: opacityPercentBinding,
-                            formatter: percentNumberFormatter
+                            value: mixedAware(opacityPercentBinding, \DashboardTileModel.backgroundOpacity, save: pushTileAppearanceLive),
+                            formatter: opacityPercentFormatter
                         )
+                        .mixed(mixedFormatting.contains(\DashboardTileModel.backgroundOpacity))
                         .frame(width: 40)
                         .multilineTextAlignment(.trailing)
                         Text("%")
@@ -2911,7 +3226,7 @@ extension DashboardTileEditView {
 
                     Button {
                         backgroundOpacity = DashboardTileDefaults.backgroundOpacity
-                        pushTileAppearanceLive()
+                        pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundOpacity])
                     } label: {
                         InspectorResetButtonLabel(font: .caption2)
                     }
@@ -2930,9 +3245,10 @@ extension DashboardTileEditView {
                     Slider(value: $cornerRadius, in: 0...40, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
                         DeferredNumberField(
-                            value: $cornerRadius,
+                            value: mixedAware($cornerRadius, \DashboardTileModel.cornerRadius, save: pushTileAppearanceLive),
                             formatter: dimensionNumberFormatter
                         )
+                        .mixed(mixedFormatting.contains(\DashboardTileModel.cornerRadius))
                         .frame(width: 40)
                         .multilineTextAlignment(.trailing)
                         Text("pt")
@@ -2945,7 +3261,7 @@ extension DashboardTileEditView {
                     .foregroundStyle(.secondary)
                     Button {
                         cornerRadius = Double(DashboardTileDefaults.cornerRadius)
-                        pushTileAppearanceLive()
+                        pushTileAppearanceLive(changed: [\DashboardTileModel.cornerRadius])
                     } label: {
                         #if os(iOS)
                         InspectorResetButtonLabel(font: tertiaryLabelFont)
@@ -2964,61 +3280,158 @@ extension DashboardTileEditView {
 #endif
 
                 HStack {
-                    formattingRowLabel("Show Tile Name")
-                    Toggle("Show tile name", isOn: $showsTitle)
+                    formattingRowLabel("Border")
+                    Toggle("Tile border", isOn: $useBorder)
                         .labelsHidden()
+                    mixedNote(\DashboardTileModel.border)
                 }
-                    .onChange(of: showsTitle, initial: false) { _, _ in
-                        hasEditedShowsTitle = true
-                        onSaveShowsTitle(showsTitle)
+#if os(macOS)
+                .help("Draw a line around the edge of the tile.")
+#endif
+
+                if useBorder {
+                    HStack {
+                        formattingRowLabel("Border Color")
+                        ColorPicker("Border color", selection: $borderColor, supportsOpacity: true)
+                            .labelsHidden()
                     }
 #if os(macOS)
-                    .help("Show or hide the tile title in the header.")
+                    .help("Color of the line around the tile.")
 #endif
+
+                    let widthRange = Double(TileBorder.widthRange.lowerBound)...Double(TileBorder.widthRange.upperBound)
+                    let roundedBorderWidth = Binding<Double>(
+                        get: { borderWidth },
+                        set: { borderWidth = min(widthRange.upperBound, max(widthRange.lowerBound, $0.rounded())) }
+                    )
+                    HStack {
+                        formattingRowLabel("Border Width")
+                        Slider(value: roundedBorderWidth, in: widthRange, onEditingChanged: handleContinuousEditChanged)
+                            .accessibilityLabel("Border width")
+                        HStack(spacing: 2) {
+                            DeferredNumberField(
+                                value: mixedAware(roundedBorderWidth, \DashboardTileModel.border, save: pushTileOutlineLive),
+                                formatter: pointsFormatter(maximum: widthRange.upperBound)
+                            )
+                            .frame(width: 40)
+                            .multilineTextAlignment(.trailing)
+                            Text("pt")
+                        }
+                        #if os(iOS)
+                        .font(tertiaryLabelFont)
+                        #else
+                        .font(.caption2)
+                        #endif
+                        .foregroundStyle(.secondary)
+                    }
+#if os(macOS)
+                    .help("How thick the line around the tile is.")
+#endif
+                }
+
+                HStack {
+                    formattingRowLabel("Glow")
+                    Picker("Tile glow", selection: $glowStrength) {
+                        Text("None").tag(TileGlow.Strength?.none)
+                        ForEach(TileGlow.Strength.allCases) { strength in
+                            Text(strength.label).tag(TileGlow.Strength?.some(strength))
+                        }
+                    }
+#if os(macOS)
+                    .pickerStyle(.menu)
+#else
+                    .pickerStyle(.segmented)
+#endif
+                    .labelsHidden()
+                    .fixedSize()
+                    mixedNote(\DashboardTileModel.glow)
+                }
+#if os(macOS)
+                .help("A soft halo of color around the tile, to lift it off the black canvas.")
+#endif
+
+                if glowStrength != nil {
+                    HStack {
+                        formattingRowLabel("Glow Color")
+                        ColorPicker("Glow color", selection: $glowColor, supportsOpacity: true)
+                            .labelsHidden()
+                    }
+#if os(macOS)
+                    .help("Color of the glow around the tile.")
+#endif
+                }
             }
             .toggleStyle(SwitchToggleStyle())
         }
         .onChange(of: backgroundOpacity, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundOpacity])
         }
         .onChange(of: cornerRadius, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.cornerRadius])
         }
         .onChange(of: backgroundColor, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundCustomColor])
         }
         .onChange(of: useGradientBackground, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
         }
         .onChange(of: gradientStartColor, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             guard useGradientBackground else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
         }
         .onChange(of: gradientEndColor, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             guard useGradientBackground else { return }
             hasEditedTileAppearance = true
-            pushTileAppearanceLive()
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
         }
-        .onChange(of: [tileContentPadding, tileModuleSpacing], initial: false) { _, _ in
+        .onChange(of: useBorder, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.border])
+        }
+        .onChange(of: borderColor, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState, useBorder else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.border])
+        }
+        .onChange(of: borderWidth, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState, useBorder else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.border])
+        }
+        .onChange(of: glowStrength, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.glow])
+        }
+        .onChange(of: glowColor, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState, glowStrength != nil else { return }
+            pushTileOutlineLive(changed: [\DashboardTileModel.glow])
+        }
+        .onChange(of: gradientDirection, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            guard useGradientBackground else { return }
+            hasEditedTileAppearance = true
+            pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundGradient])
+        }
+        // Separate handlers so each names its own field: with several tiles selected,
+        // moving Edges must not also copy Between (a preset changes both).
+        .onChange(of: tileContentPadding, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTileSpacing = true
-            pushTileSpacingLive()
+            pushTileSpacingLive(changed: [\DashboardTileModel.contentPadding])
         }
-        .onChange(of: moduleLayout, initial: false) { _, _ in
+        .onChange(of: tileModuleSpacing, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
-            hasEditedModuleLayout = true
-            onSaveModuleLayout(moduleLayout)
+            hasEditedTileSpacing = true
+            pushTileSpacingLive(changed: [\DashboardTileModel.moduleSpacing])
         }
     }
 
@@ -3029,43 +3442,9 @@ extension DashboardTileEditView {
             isShowingHelp: $showsTileSizeHelp
         )) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("Width")
-                    TextField("Width", text: $tileSizeWidthText)
-                        .frame(width: 56)
-                        .textFieldStyle(.roundedBorder)
-                        .monospacedDigit()
-                        .focused($tileSizeFieldFocus, equals: .width)
-                        .onSubmit { commitTileSizeFields() }
-
-                    Text("Height")
-                        .padding(.leading, 4)
-                    TextField("Height", text: $tileSizeHeightText)
-                        .frame(width: 56)
-                        .textFieldStyle(.roundedBorder)
-                        .monospacedDigit()
-                        .focused($tileSizeFieldFocus, equals: .height)
-                        .onSubmit { commitTileSizeFields() }
-
-                    Text("pt")
-                        .foregroundStyle(.secondary)
-
-                    Spacer(minLength: 0)
-
-                    Button {
-                        tileSizeWidthText = initialTileSizeWidthText
-                        tileSizeHeightText = initialTileSizeHeightText
-                        tileSizeInputHint = nil
-                        applyTileSizeEdits()
-                    } label: {
-                        InspectorResetButtonLabel(font: .body)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Reset tile size")
-#if os(macOS)
-                    .help("Reset tile size")
-#endif
-                }
+                // One row per dimension, in the shared label column like the other sections.
+                tileSizeRow(.width)
+                tileSizeRow(.height)
                 // Typing used to resize the tile on every keystroke; the size now
                 // applies when you press Return or leave the field.
                 .onChange(of: tileSizeFieldFocus, initial: false) { oldFocus, newFocus in
@@ -3090,21 +3469,159 @@ extension DashboardTileEditView {
                         .transition(.opacity)
                 }
 
-                let labelPrefix = (initialTileSize == nil) ? "Default" : "Original"
-                let labelSize = initialTileSize ?? defaultTileSize
-                Text("\(labelPrefix) \(Int(labelSize.width))×\(Int(labelSize.height)) pt")
-                    #if os(iOS)
-                    .font(secondaryLabelFont)
-                    #else
-                    .font(.caption2)
-                    #endif
-                    .foregroundStyle(.secondary)
+                // With differing sizes there's no one original size to show.
+                if !mixedFormatting.isWidthMixed, !mixedFormatting.isHeightMixed {
+                    let labelPrefix = (initialTileSize == nil) ? "Default" : "Original"
+                    let labelSize = initialTileSize ?? defaultTileSize
+                    Text("\(labelPrefix) \(Int(labelSize.width))×\(Int(labelSize.height)) pt")
+                        #if os(iOS)
+                        .font(secondaryLabelFont)
+                        #else
+                        .font(.caption2)
+                        #endif
+                        .foregroundStyle(.secondary)
+                }
             }
             // Closing the inspector or switching its tab removes the fields before
             // they report losing focus.
             .onDisappear { flushPendingTileSizeEdit() }
         }
     }
+    /// The style actions at the end of the Formatting tab: Reset Style for the tile (or
+    /// tiles) being edited, and for one tile Set as Default Style / Clear Default Style.
+    /// They go through the same paths as the Edit menu: one undo step each, and the controls
+    /// re-seed from the changed tiles.
+    var resetStyleSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                styleActionButton(
+                    isMultiTileEdit ? "Reset Style of Tiles" : "Reset Style",
+                    systemImage: "arrow.counterclockwise",
+                    help: hasDefaultStyle
+                        ? "Give the tile the dashboard's default style. Its size, module layout and modules stay."
+                        : "Give the tile a new tile's look. Its size, module layout and modules stay.",
+                    isEnabled: canResetStyle
+                ) {
+                    // nil is the selection, which is what a multi-tile inspector edits.
+                    NotificationCenter.default.post(
+                        name: .resetTileStyleRequested,
+                        object: isMultiTileEdit ? nil : Set([tileID])
+                    )
+                }
+
+                if !isMultiTileEdit {
+                    styleActionButton(
+                        "Set as Default Style",
+                        systemImage: "star",
+                        help: "New tiles in this dashboard start with this tile's look, and Reset Style returns tiles to it.",
+                        isEnabled: !isDefaultStyle
+                    ) {
+                        NotificationCenter.default.post(name: .setDefaultTileStyleRequested, object: tileID)
+                    }
+                }
+            }
+
+            Text(styleCaption)
+                #if os(iOS)
+                .font(secondaryLabelFont)
+                #else
+                .font(.caption2)
+                #endif
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if hasDefaultStyle {
+                styleActionButton(
+                    "Clear Default Style",
+                    systemImage: "star.slash",
+                    help: "New tiles start with a plain look again. Tiles keep the look they have.",
+                    isEnabled: true
+                ) {
+                    NotificationCenter.default.post(name: .clearDefaultTileStyleRequested, object: nil)
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+    }
+
+    private var styleCaption: String {
+        hasDefaultStyle
+            ? "This dashboard has a default style: new tiles start with it, and Reset Style returns to it. Size, module layout and modules stay."
+            : "Size, module layout and modules stay. Undo puts the style back."
+    }
+
+    private func styleActionButton(
+        _ title: String,
+        systemImage: String,
+        help: String,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+        }
+        #if os(iOS)
+        .buttonStyle(.bordered)
+        #else
+        .buttonStyle(.link)
+        #endif
+        .disabled(!isEnabled)
+#if os(macOS)
+        .help(help)
+#endif
+    }
+
+    /// A Tile Size row: label, number field, "pt" and a reset for that dimension, which
+    /// puts back the size the tile had when the inspector opened on it. With several tiles
+    /// of different sizes the field starts empty with a "Mixed" prompt; left empty, each
+    /// tile keeps its own value.
+    private func tileSizeRow(_ field: TileSizeField) -> some View {
+        let isWidth = field == .width
+        let title = isWidth ? "Width" : "Height"
+        let isMixed = isWidth ? mixedFormatting.isWidthMixed : mixedFormatting.isHeightMixed
+        return HStack {
+            formattingRowLabel(title)
+            HStack(spacing: 2) {
+                TextField(title, text: isWidth ? $tileSizeWidthText : $tileSizeHeightText, prompt: isMixed ? Text("Mixed") : nil)
+                    .frame(width: 56)
+                    .textFieldStyle(.roundedBorder)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .focused($tileSizeFieldFocus, equals: field)
+                    .onSubmit { commitTileSizeFields() }
+                Text("pt")
+                    #if os(iOS)
+                    .font(tertiaryLabelFont)
+                    #else
+                    .font(.caption2)
+                    #endif
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button {
+                if isWidth {
+                    tileSizeWidthText = initialTileSizeWidthText
+                } else {
+                    tileSizeHeightText = initialTileSizeHeightText
+                }
+                tileSizeInputHint = nil
+                applyTileSizeEdits()
+            } label: {
+                #if os(iOS)
+                InspectorResetButtonLabel(font: tertiaryLabelFont)
+                #else
+                InspectorResetButtonLabel(font: .caption2)
+                #endif
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Reset tile \(title.lowercased())")
+#if os(macOS)
+            .help("Reset the tile's \(title.lowercased()) to its size when you opened it")
+#endif
+        }
+    }
+
     var moduleAppearanceSection: some View {
         GroupBox(label: sectionHeader(
             title: "Module Appearance",
@@ -3116,18 +3633,27 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Module Layout")
-                    Picker("Module Layout", selection: $moduleLayout) {
+                    Picker("Module Layout", selection: mixedAware($moduleLayout, \DashboardTileModel.moduleLayout) { _ in
+                        onSaveModuleLayout(moduleLayout)
+                    }) {
                         ForEach(TileModuleLayout.allCases) { layout in
                             Text(layout.label).tag(layout)
                         }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.moduleLayout)
                 }
 #if os(macOS)
                 .help("Choose how modules stack inside the tile.")
 #endif
+                if let plan = inspectorLayoutPlan {
+                    horizontalWidthWarning(plan)
+                }
             }
+            // The spacing menu doesn't stretch, so fill the row width here to
+            // keep this box as wide as the other formatting sections.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .toggleStyle(SwitchToggleStyle())
         }
     }
@@ -3150,9 +3676,10 @@ extension DashboardTileEditView {
                     Slider(value: $textFontSize, in: 12...120, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
                         DeferredNumberField(
-                            value: $textFontSize,
+                            value: mixedAware($textFontSize, \DashboardTileModel.textFontSize, save: pushTextFormattingLive),
                             formatter: dimensionNumberFormatter
                         )
+                        .mixed(mixedFormatting.contains(\DashboardTileModel.textFontSize))
                         .frame(width: 40)
                         .multilineTextAlignment(.trailing)
                         Text("pt")
@@ -3165,7 +3692,7 @@ extension DashboardTileEditView {
                     .foregroundStyle(.secondary)
                     Button {
                         textFontSize = DashboardTileDefaults.textFontSize
-                        pushTextFormattingLive()
+                        pushTextFormattingLive(changed: [\DashboardTileModel.textFontSize])
                     } label: {
                         #if os(iOS)
                         InspectorResetButtonLabel(font: tertiaryLabelFont)
@@ -3185,13 +3712,14 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Font Weight")
-                    Picker("Font weight", selection: $textFontWeight) {
+                    Picker("Font weight", selection: mixedAware($textFontWeight, \DashboardTileModel.textFontWeight, save: pushTextFormattingLive)) {
                         ForEach(PersonFontWeight.allCases) { weight in
                             Text(weight.label).tag(weight)
                         }
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.textFontWeight)
                 }
 #if os(macOS)
                 .help("Set the font weight for text in the tile.")
@@ -3201,6 +3729,7 @@ extension DashboardTileEditView {
                     formattingRowLabel("Text Color")
                     ColorPicker("Text color", selection: $textColor, supportsOpacity: true)
                         .labelsHidden()
+                    mixedNote(\DashboardTileModel.textColor)
                 }
 #if os(macOS)
                 .help("Pick the text color used in the tile.")
@@ -3208,13 +3737,14 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Capitalization")
-                    Picker("Capitalization", selection: $textCapitalization) {
+                    Picker("Capitalization", selection: mixedAware($textCapitalization, \DashboardTileModel.textCapitalization, save: pushTextFormattingLive)) {
                         ForEach(TextCapitalizationStyle.allCases) { style in
                             Text(style.label).tag(style)
                         }
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.textCapitalization)
                 }
 #if os(macOS)
                 .help("Control how text is capitalized in the tile.")
@@ -3222,7 +3752,7 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Alignment")
-                    Picker("Alignment", selection: $textJustification) {
+                    Picker("Alignment", selection: mixedAware($textJustification, \DashboardTileModel.textJustification, save: pushTextFormattingLive)) {
                         ForEach(TextJustificationStyle.allCases) { style in
                             DashboardSymbolImage(style.systemImageName)
                                 .accessibilityLabel(style.accessibilityLabel)
@@ -3231,6 +3761,7 @@ extension DashboardTileEditView {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.textJustification)
                 }
 #if os(macOS)
                 .help("Set the text alignment for the tile.")
@@ -3238,7 +3769,7 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Vertical Align")
-                    Picker("Vertical alignment", selection: $textVerticalAlignment) {
+                    Picker("Vertical alignment", selection: mixedAware($textVerticalAlignment, \DashboardTileModel.textVerticalAlignment, save: pushTextFormattingLive)) {
                         ForEach(TextVerticalAlignmentStyle.allCases) { style in
                             DashboardSymbolImage(style.inspectorSymbolName)
                                 .accessibilityLabel(style.inspectorAccessibilityLabel)
@@ -3247,6 +3778,7 @@ extension DashboardTileEditView {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.textVerticalAlignment)
                 }
 #if os(macOS)
                 .help("Set the vertical alignment for text in the tile.")
@@ -3263,33 +3795,74 @@ extension DashboardTileEditView {
         .onChange(of: textFontSize, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textFontSize])
         }
         .onChange(of: textFontWeight, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textFontWeight])
         }
         .onChange(of: textColor, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textColor])
         }
         .onChange(of: textCapitalization, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textCapitalization])
         }
         .onChange(of: textJustification, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textJustification])
         }
         .onChange(of: textVerticalAlignment, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             hasEditedTextFormatting = true
-            pushTextFormattingLive()
+            pushTextFormattingLive(changed: [\DashboardTileModel.textVerticalAlignment])
         }
+    }
+
+    /// "Mixed" after a control whose value differs between the selected tiles (the control
+    /// shows one tile's value). `always` shows it without checking `field`.
+    @ViewBuilder
+    private func mixedNote(_ field: PartialKeyPath<DashboardTileModel>, always: Bool = false) -> some View {
+        if always || mixedFormatting.contains(field) {
+            Text("Mixed")
+                #if os(iOS)
+                .font(tertiaryLabelFont)
+                #else
+                .font(.caption2)
+                #endif
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .accessibilityLabel("Mixed: the selected tiles differ")
+        }
+    }
+
+    private var isSpacingMixed: Bool {
+        mixedFormatting.contains(\DashboardTileModel.contentPadding)
+            || mixedFormatting.contains(\DashboardTileModel.moduleSpacing)
+    }
+
+    /// A control's binding while its value may differ between the selected tiles. Picking
+    /// the value the inspector already shows leaves its state unchanged, so `onChange`
+    /// wouldn't save it; while the field is mixed, that pick is saved through `save`, so it
+    /// still reaches every selected tile.
+    private func mixedAware<V: Equatable>(
+        _ binding: Binding<V>,
+        _ field: PartialKeyPath<DashboardTileModel>,
+        save: @escaping (TileFieldSet) -> Void
+    ) -> Binding<V> {
+        Binding(
+            get: { binding.wrappedValue },
+            set: { newValue in
+                let isSame = binding.wrappedValue == newValue
+                binding.wrappedValue = newValue
+                if isSame, mixedFormatting.contains(field) { save([field]) }
+            }
+        )
     }
 
     /// A Formatting row's label, in a column as wide as the widest label so the
@@ -3396,10 +3969,12 @@ extension DashboardTileEditView {
     private var inspectorLayoutPlan: DashboardModuleLayoutPlan? {
         guard let tileHeightPoints, tileHeightPoints > 0 else { return nil }
         let width = (initialTileSize ?? defaultTileSize).width
+        // The modules get the height below the name's header row.
+        let headerHeight = showsTitle ? titleStyleDraft.headerHeight : 0
         return DashboardModuleLayoutPlan(
             modules: editableModules,
             layout: moduleLayout,
-            tileSize: CGSize(width: width, height: tileHeightPoints),
+            tileSize: CGSize(width: width, height: max(0, tileHeightPoints - headerHeight)),
             contentPadding: CGFloat(tileContentPadding),
             spacing: CGFloat(tileModuleSpacing)
         )
@@ -3422,6 +3997,24 @@ extension DashboardTileEditView {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// Horizontal tiles too narrow for their modules side by side: what's needed, and a
+    /// one-click way back to a vertical stack.
+    @ViewBuilder
+    private func horizontalWidthWarning(_ plan: DashboardModuleLayoutPlan) -> some View {
+        if plan.layout == .horizontal, plan.isWidthOverflowing {
+            inspectorWarning(
+                "Side by side, these modules need \(Self.points(plan.minimumTotalWidth)) of width, "
+                    + "but the tile has room for \(Self.points(plan.horizontalRoom)). "
+                    + "Make the tile wider or stack the modules vertically."
+            )
+            Button("Stack Vertically") { moduleLayout = .vertical }
+                .controlSize(.small)
+#if os(macOS)
+                .help("Switch this tile's Module Layout to Vertical.")
+#endif
+        }
+    }
+
     @ViewBuilder
     private func inspectorWarning(_ text: String) -> some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
@@ -3442,7 +4035,8 @@ extension DashboardTileEditView {
         value: Binding<Double>,
         range: ClosedRange<Double>,
         fieldMaximum: Double,
-        fieldWidth: CGFloat = 44
+        fieldWidth: CGFloat = 44,
+        isMixed: Bool = false
     ) -> some View {
         let lower = range.lowerBound
         let rounded = Binding<Double>(
@@ -3456,6 +4050,7 @@ extension DashboardTileEditView {
                 .accessibilityLabel(title)
             HStack(spacing: 2) {
                 DeferredNumberField(title, value: rounded, formatter: pointsFormatter(maximum: fieldMaximum))
+                    .mixed(isMixed)
                     .frame(width: fieldWidth)
                     .multilineTextAlignment(.trailing)
                 Text("pt")
@@ -3492,9 +4087,15 @@ extension DashboardTileEditView {
                     return
                 }
                 isCustomSpacingSelected = false
+                let isSame = tileContentPadding == Double(values.edges) && tileModuleSpacing == Double(values.gap)
                 // Both change in one update, so they're saved as one undo step.
                 tileContentPadding = Double(values.edges)
                 tileModuleSpacing = Double(values.gap)
+                // The preset the inspector already shows: nothing changed for `onChange` to
+                // save, but with differing tiles selected it should still reach all of them.
+                if isSame, isSpacingMixed {
+                    pushTileSpacingLive(changed: [\DashboardTileModel.contentPadding, \DashboardTileModel.moduleSpacing])
+                }
             }
         )
     }
@@ -3504,13 +4105,10 @@ extension DashboardTileEditView {
     var tileSpacingControls: some View {
         HStack {
             formattingRowLabel("Spacing")
-            Picker("Spacing", selection: tileSpacingPresetBinding) {
-                ForEach(TileSpacingPreset.allCases) { preset in
-                    Text(preset.label).tag(preset)
-                }
+            TileSpacingPresetPicker(selection: tileSpacingPresetBinding)
+            if isSpacingMixed {
+                mixedNote(\DashboardTileModel.contentPadding, always: true)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
         }
 #if os(macOS)
         .help("Space between the tile's edge and its modules, and between modules.")
@@ -3519,22 +4117,26 @@ extension DashboardTileEditView {
         if tileSpacingPresetBinding.wrappedValue == .custom {
             pointsSliderRow(
                 "Edges",
-                value: $tileContentPadding,
+                value: mixedAware($tileContentPadding, \DashboardTileModel.contentPadding, save: pushTileSpacingLive),
                 range: 0...50,
-                fieldMaximum: Double(DashboardModuleSizing.edgePaddingRange.upperBound)
+                fieldMaximum: Double(DashboardModuleSizing.edgePaddingRange.upperBound),
+                isMixed: mixedFormatting.contains(\DashboardTileModel.contentPadding)
             )
 #if os(macOS)
             .help("Space between the tile's edge and its modules.")
 #endif
             pointsSliderRow(
                 "Between",
-                value: $tileModuleSpacing,
+                value: mixedAware($tileModuleSpacing, \DashboardTileModel.moduleSpacing, save: pushTileSpacingLive),
                 range: 0...40,
-                fieldMaximum: Double(DashboardModuleSizing.moduleGapRange.upperBound)
+                fieldMaximum: Double(DashboardModuleSizing.moduleGapRange.upperBound),
+                isMixed: mixedFormatting.contains(\DashboardTileModel.moduleSpacing)
             )
 #if os(macOS)
             .help("Space between one module and the next.")
 #endif
+        } else if isSpacingMixed {
+            inspectorCaption("The selected tiles use different spacing. Pick one to use it for all of them.")
         } else {
             inspectorCaption(
                 "Edges \(Self.points(CGFloat(tileContentPadding))) · between modules \(Self.points(CGFloat(tileModuleSpacing)))"
@@ -3633,6 +4235,8 @@ extension DashboardTileEditView {
                             .help("Set each Fixed height to what fits, keeping their proportions.")
 #endif
                     }
+                } else if let plan, plan.isWidthOverflowing {
+                    horizontalWidthWarning(plan)
                 } else if let rendered, rendered + 0.5 < minimum {
                     inspectorWarning(
                         "The tile is too short for this module (\(Self.points(minimum)) minimum). Content may be clipped."
@@ -3815,6 +4419,15 @@ extension DashboardTileEditView {
     }
 
     /// Formatter for percentage-like values (0–100 or -100–100).
+    /// The Opacity field: 20–100, the slider's range.
+    private var opacityPercentFormatter: NumberFormatter {
+        let formatter = NumberFormatter()
+        formatter.minimum = 20
+        formatter.maximum = 100
+        formatter.maximumFractionDigits = 0
+        return formatter
+    }
+
     private var percentNumberFormatter: NumberFormatter {
         let formatter = NumberFormatter()
         formatter.minimum = -100
@@ -3889,7 +4502,7 @@ extension DashboardTileEditView {
         return String(format: "%d:%02d", minutes, seconds)
     }
 
-    func pushTextFormattingLive() {
+    func pushTextFormattingLive(changed: TileFieldSet = []) {
         guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
         hasEditedTextFormatting = true
         let codableColor = CodableColor(textColor)
@@ -3901,35 +4514,119 @@ extension DashboardTileEditView {
             codableColor,
             textCapitalization,
             textJustification,
-            textVerticalAlignment
+            textVerticalAlignment,
+            changed
         )
     }
 
-    func pushTileAppearanceLive() {
+    /// The gradient the controls show, or nil with Gradient off.
+    private var resolvedGradient: TileGradientBackground? {
+        guard useGradientBackground else { return nil }
+        return TileGradientBackground(
+            startColor: CodableColor(gradientStartColor),
+            endColor: CodableColor(gradientEndColor),
+            direction: gradientDirection
+        )
+    }
+
+    /// The border the controls show, or nil with Border off.
+    private var resolvedBorder: TileBorder? {
+        guard useBorder else { return nil }
+        return TileBorder(color: CodableColor(borderColor), width: CGFloat(borderWidth))
+    }
+
+    /// The border and glow the controls show.
+    private var resolvedGlowAndBorder: (border: TileBorder?, glow: TileGlow?) {
+        (resolvedBorder, glowStrength.map { TileGlow(strength: $0, color: CodableColor(glowColor)) })
+    }
+
+    /// The tile's name, editable in place. An unnamed tile shows "Tile 3" as the hint.
+    /// Return or clicking away renames; Esc puts the name back.
+    private var tileNameField: some View {
+        TextField(tileName, text: $nameDraft)
+            .textFieldStyle(.plain)
+            .font(.title2.bold())
+            .lineLimit(1)
+            .focused($isNameFieldFocused)
+            .onSubmit {
+                commitNameDraft()
+                // Let go of the field, so ⌘Z undoes the rename rather than the typing.
+                isNameFieldFocused = false
+            }
+            .onChange(of: isNameFieldFocused) { _, focused in
+                if !focused { commitNameDraft() }
+            }
+            #if os(macOS)
+            .onExitCommand {
+                nameDraft = tileRawName
+                isNameFieldFocused = false
+            }
+            .help("Click to rename the tile.")
+            #endif
+            .onChange(of: tileRawName) { _, newName in
+                // Undo, the Overview or the tile itself renamed it: follow along.
+                if !isNameFieldFocused { nameDraft = newName }
+            }
+            .onChange(of: tileID) { _, newID in
+                nameDraft = tileRawName
+                nameDraftTileID = newID
+            }
+            // Closing the inspector or picking another tile rebuilds it without a focus
+            // change, so keep a typed name as the size fields do. Unchanged is a no-op.
+            .onDisappear { commitNameDraft() }
+            .onReceive(NotificationCenter.default.publisher(for: .focusTileNameFieldRequested)) { note in
+                guard (note.object as? UUID) == tileID else { return }
+                isNameFieldFocused = true
+            }
+            .accessibilityLabel("Tile name")
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func commitNameDraft() {
+        onRenameTile(nameDraftTileID, nameDraft)
+        if nameDraftTileID != tileID {
+            nameDraft = tileRawName
+            nameDraftTileID = tileID
+        }
+    }
+
+    /// The title style to save: nil for the default look, so an unstyled tile saves as before.
+    private var resolvedTitleStyle: TileTitleStyle? {
+        titleStyleDraft == .standard ? nil : titleStyleDraft
+    }
+
+    func pushTileTitleStyleLive(changed: TileFieldSet = []) {
+        guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+        hasEditedTitleStyle = true
+        onSaveTileTitleStyle(resolvedTitleStyle, changed)
+    }
+
+    func pushTileOutlineLive(changed: TileFieldSet = []) {
+        guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+        hasEditedTileOutline = true
+        onSaveTileOutline(resolvedGlowAndBorder.border, resolvedGlowAndBorder.glow, changed)
+    }
+
+    func pushTileAppearanceLive(changed: TileFieldSet = []) {
         guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
         hasEditedTileAppearance = true
         let codableColor = CodableColor(backgroundColor)
-        let resolvedGradient = useGradientBackground
-            ? TileGradientBackground(
-                startColor: CodableColor(gradientStartColor),
-                endColor: CodableColor(gradientEndColor)
-            )
-            : nil
         // See `pushTextFormattingLive`: save writes, so don't preview first.
         onSaveTileAppearance(
             initialBackgroundStyle,
             backgroundOpacity,
             CGFloat(cornerRadius),
             codableColor,
-            resolvedGradient
+            resolvedGradient,
+            changed
         )
     }
 
-    func pushTileSpacingLive() {
+    func pushTileSpacingLive(changed: TileFieldSet = []) {
         guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
         hasEditedTileSpacing = true
         // See `pushTextFormattingLive`: save writes, so don't preview first.
-        onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing))
+        onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing), changed)
     }
 
     private func beginTileSizeEditIfNeeded() {
@@ -4104,7 +4801,49 @@ private struct FormattingLabelWidthKey: PreferenceKey {
     }
 }
 
-private enum InspectorTab: String, CaseIterable, Identifiable {
+/// The tile's Spacing preset. On macOS it's a pop-up menu: a four-segment control is 316 pt
+/// wide and can't shrink, so next to the row label it pushed the Formatting tab past the
+/// inspector's fixed width and the panel jumped wider whenever that tab was shown.
+struct TileSpacingPresetPicker: View {
+    @Binding var selection: TileSpacingPreset
+
+    var body: some View {
+        Picker("Spacing", selection: $selection) {
+            ForEach(TileSpacingPreset.allCases) { preset in
+                Text(preset.label).tag(preset)
+            }
+        }
+#if os(macOS)
+        .pickerStyle(.menu)
+#else
+        .pickerStyle(.segmented)
+#endif
+        .labelsHidden()
+    }
+}
+
+/// Which tab the tile inspector opens on. It stays on the tab last picked by hand as you
+/// move from tile to tile (formatting several tiles in turn no longer means re-picking
+/// Formatting each time), except where Modules is wanted: an empty tile, one about to show
+/// the module catalog, or a module chosen from the overview. Several tiles at once only
+/// have Formatting.
+enum TileInspectorTabChoice {
+    /// The tab last picked in the inspector's Modules/Formatting control, this session.
+    @MainActor static var lastPicked: TileInspectorTab = .modules
+
+    static func initialTab(
+        isMultiTileEdit: Bool,
+        hasModules: Bool,
+        wantsModules: Bool,
+        lastPicked: TileInspectorTab
+    ) -> TileInspectorTab {
+        if isMultiTileEdit { return .formatting }
+        if !hasModules || wantsModules { return .modules }
+        return lastPicked
+    }
+}
+
+enum TileInspectorTab: String, CaseIterable, Identifiable {
     case modules
     case formatting
 

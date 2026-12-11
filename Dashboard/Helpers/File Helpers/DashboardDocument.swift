@@ -103,6 +103,10 @@ struct DashboardDocument: FileDocument {
         /// Universal automation graph shared across all tabs (version 5+).
         var universalGraph: DashboardGraph? = nil
 
+        /// The look new tiles start with, from Edit ▸ Set as Default Style; nil is a plain
+        /// new tile's look. Reset Style also returns tiles to it.
+        var defaultTileStyle: TileStyle? = nil
+
         init(
             version: Int = 5,
             tabs: [DashboardTab],
@@ -113,7 +117,8 @@ struct DashboardDocument: FileDocument {
             canvasGuides: [CanvasGuide] = [],
             canvasSize: CGSize? = nil,
             referenceCanvasSize: CGSize? = nil,
-            universalGraph: DashboardGraph? = nil
+            universalGraph: DashboardGraph? = nil,
+            defaultTileStyle: TileStyle? = nil
         ) {
             self.version = version
             self.tabs = tabs
@@ -125,6 +130,7 @@ struct DashboardDocument: FileDocument {
             self.canvasSize = canvasSize
             self.referenceCanvasSize = referenceCanvasSize
             self.universalGraph = universalGraph
+            self.defaultTileStyle = defaultTileStyle
         }
         
         private enum CodingKeys: String, CodingKey {
@@ -138,6 +144,7 @@ struct DashboardDocument: FileDocument {
             case canvasSize
             case referenceCanvasSize
             case universalGraph
+            case defaultTileStyle
         }
 
         private static func normalizeLegacyButtonModuleIDs(in tabs: [DashboardTab]) -> [DashboardTab] {
@@ -196,6 +203,9 @@ struct DashboardDocument: FileDocument {
             // The universal graph holds canvas-backed nodes from every tab, so its retired
             // canvas-backed node ids may come from any tab.
             universalGraph?.removeRetiredCanvasNodes(tabIds: tabs.map(\.id))
+            // A style that doesn't decode (a newer app's) leaves new tiles plain rather
+            // than failing to open the dashboard.
+            defaultTileStyle = try? container.decodeIfPresent(TileStyle.self, forKey: .defaultTileStyle)
         }
         
         func encode(to encoder: Encoder) throws {
@@ -215,6 +225,7 @@ struct DashboardDocument: FileDocument {
             try container.encodeIfPresent(referenceCanvasSize ?? canvasSize, forKey: .referenceCanvasSize)
 
             try container.encodeIfPresent(universalGraph, forKey: .universalGraph)
+            try container.encodeIfPresent(defaultTileStyle, forKey: .defaultTileStyle)
         }
     }
 
@@ -231,7 +242,8 @@ struct DashboardDocument: FileDocument {
         settings: DashboardSettingsSnapshot? = nil,
         canvasGuides: [CanvasGuide] = [],
         referenceCanvasSize: CGSize? = nil,
-        universalGraph: DashboardGraph? = nil
+        universalGraph: DashboardGraph? = nil,
+        defaultTileStyle: TileStyle? = nil
     ) {
         self.payload = Payload(
             version: 5,
@@ -242,7 +254,8 @@ struct DashboardDocument: FileDocument {
             settings: settings,
             canvasGuides: canvasGuides,
             referenceCanvasSize: referenceCanvasSize,
-            universalGraph: universalGraph
+            universalGraph: universalGraph,
+            defaultTileStyle: defaultTileStyle
         )
     }
 

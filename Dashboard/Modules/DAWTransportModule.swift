@@ -2351,7 +2351,6 @@ struct DAWTransportTileView: View {
     let isLiveMode: Bool
 
     @Environment(\.tileTextFormatting) private var tileTextFormatting
-    @Environment(\.tileCornerRadius) private var tileCornerRadius
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @StateObject private var viewModel: DAWTransportViewModel
@@ -2422,42 +2421,39 @@ struct DAWTransportTileView: View {
                 Text("DAW Transport")
                     .font(.system(size: baseFontSize * 0.82, weight: titleWeight))
                     .foregroundStyle(secondaryColor)
+                    .minimumScaleFactor(0.6)
             }
 
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(viewModel.connectionLabel.title)
-                        .font(.system(size: baseFontSize * 0.58, weight: .medium))
-                        .foregroundStyle(secondaryColor)
-
-                    if let subtitle = viewModel.connectionLabel.subtitle {
-                        Text(subtitle)
-                            .font(.system(size: baseFontSize * 0.42, weight: .regular))
-                            .foregroundStyle(secondaryColor.opacity(0.82))
-                    }
+            // Side by side where there's room; in a narrow column the status goes under the
+            // connection name instead of pushing the whole module wider than the column.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 8) {
+                    connectionLabel
+                    Spacer(minLength: 0)
+                    statusBadges
                 }
-                Spacer()
-                if viewModel.isRecordEnabled {
-                    recordingBadge
+                VStack(alignment: .leading, spacing: 6) {
+                    connectionLabel
+                    statusBadges
                 }
-                statusIndicator
             }
 
             if config.showTimer {
                 ZStack(alignment: alignment) {
+                    // One line that shrinks: a timecode never wraps mid-number.
                     Text(viewModel.displayPlaceholder)
                         .font(.system(size: baseFontSize * 1.35, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .multilineTextAlignment(textAlignment)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.65)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.3)
                         .opacity(0)
                     Text(viewModel.displayedTimecode)
                         .font(.system(size: baseFontSize * 1.35, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .multilineTextAlignment(textAlignment)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.65)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.3)
                         .foregroundStyle(
                             viewModel.isRecordEnabled
                             ? Color.red
@@ -2467,34 +2463,27 @@ struct DAWTransportTileView: View {
             }
 
             if config.showTransportButtons {
-                HStack(spacing: 8) {
-                    ForEach(DAWTransportCommand.allCases) { command in
-                        Button {
-                            handleTransportTap(command)
-                        } label: {
-                            VStack(spacing: 4) {
-                                Image(systemName: buttonSystemImage(for: command))
-                                    .font(.system(size: buttonIconSize, weight: .semibold))
-                                Text(buttonTitle(for: command))
-                                    .font(.system(size: buttonLabelSize, weight: .medium))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: buttonMinHeight)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(
-                                        buttonBackgroundColor(for: command)
-                                    )
-                            )
+                // Five labelled buttons need ~150 pt. Narrower, the labels go (the icons and
+                // their help still say what each does), then the buttons wrap onto more rows.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(DAWTransportCommand.allCases) { command in
+                            transportButton(command, showsTitle: true)
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(!isLiveMode || !viewModel.isOutputConnected)
-                        .tint(buttonTintColor(for: command))
-                        .help(isLiveMode ? buttonHelp(for: command) : "Switch to Live Mode to control transport.")
-                        .accessibilityLabel(command.title)
-                        .accessibilityValue(buttonAccessibilityValue(for: command))
-                        .accessibilityAddTraits(isCommandActive(command) ? .isSelected : [])
+                    }
+                    HStack(spacing: 6) {
+                        ForEach(DAWTransportCommand.allCases) { command in
+                            transportButton(command, showsTitle: false)
+                        }
+                    }
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: Self.compactButtonWidth), spacing: 6)],
+                        alignment: .leading,
+                        spacing: 6
+                    ) {
+                        ForEach(DAWTransportCommand.allCases) { command in
+                            transportButton(command, showsTitle: false)
+                        }
                     }
                 }
                 .task(id: recordArmGate.armedUntil) {
@@ -2541,7 +2530,10 @@ struct DAWTransportTileView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: alignment)
-        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
+        // Its full height for the width it's given. Squeezed shorter, each line of text is
+        // given less than a line's height and drawn centred on it, so the header spilled
+        // over the module's top; the tile clips the bottom instead (`TopAnchoredOverflow`).
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             viewModel.updateConfiguration(config)
             viewModel.tileDidAppear()
@@ -2556,6 +2548,63 @@ struct DAWTransportTileView: View {
 
     private var isRecordArmed: Bool {
         recordArmGate.isArmed(at: Date())
+    }
+
+    /// The narrowest an icon-only transport button gets before the row wraps.
+    static let compactButtonWidth: CGFloat = 30
+
+    private var connectionLabel: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(viewModel.connectionLabel.title)
+                .font(.system(size: baseFontSize * 0.58, weight: .medium))
+                .foregroundStyle(secondaryColor)
+
+            if let subtitle = viewModel.connectionLabel.subtitle {
+                Text(subtitle)
+                    .font(.system(size: baseFontSize * 0.42, weight: .regular))
+                    .foregroundStyle(secondaryColor.opacity(0.82))
+            }
+        }
+    }
+
+    private var statusBadges: some View {
+        HStack(spacing: 6) {
+            if viewModel.isRecordEnabled {
+                recordingBadge
+            }
+            statusIndicator
+        }
+    }
+
+    private func transportButton(_ command: DAWTransportCommand, showsTitle: Bool) -> some View {
+        Button {
+            handleTransportTap(command)
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: buttonSystemImage(for: command))
+                    .font(.system(size: buttonIconSize, weight: .semibold))
+                if showsTitle {
+                    Text(buttonTitle(for: command))
+                        .font(.system(size: buttonLabelSize, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: buttonMinHeight)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(
+                        buttonBackgroundColor(for: command)
+                    )
+            )
+        }
+        .buttonStyle(.bordered)
+        .disabled(!isLiveMode || !viewModel.isOutputConnected)
+        .tint(buttonTintColor(for: command))
+        .help(isLiveMode ? buttonHelp(for: command) : "Switch to Live Mode to control transport.")
+        .accessibilityLabel(command.title)
+        .accessibilityValue(buttonAccessibilityValue(for: command))
+        .accessibilityAddTraits(isCommandActive(command) ? .isSelected : [])
     }
 
     private func handleTransportTap(_ command: DAWTransportCommand) {

@@ -31,12 +31,14 @@ struct DashboardTileClipboardRequest {
 /// Paste in a context menu. Its own view so whether there's anything to paste is read when
 /// the menu opens, not when the view around it last redrew.
 struct DashboardPasteMenuItem: View {
+    var title: String = "Paste"
+    var systemImage: String = "doc.on.clipboard"
     let isAvailable: () -> Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Label("Paste", systemImage: "doc.on.clipboard")
+            Label(title, systemImage: systemImage)
         }
         .disabled(!isAvailable())
     }
@@ -82,6 +84,40 @@ enum DashboardClipboard {
     }
 
     static var hasGraphNodes: Bool { contains(type: graphNodesType) }
+
+    // MARK: Tile style
+
+    /// Copy Style has its own pasteboard, as in Keynote and Pages: copying a style doesn't
+    /// replace what Copy put on the clipboard. Named, so it still reaches another tab or
+    /// dashboard.
+    static let tileStyleType = "app.relay.Relay.tile-style"
+
+    static func copyTileStyle(_ style: TileStyle) {
+        guard let data = try? JSONEncoder().encode(style) else { return }
+        #if os(macOS)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name(tileStyleType))
+        pasteboard.clearContents()
+        pasteboard.setData(data, forType: NSPasteboard.PasteboardType(tileStyleType))
+        #else
+        UIPasteboard(name: UIPasteboard.Name(tileStyleType), create: true)?
+            .setData(data, forPasteboardType: tileStyleType)
+        #endif
+        DashboardMenuState.shared.setHasCopiedTileStyle(true)
+    }
+
+    static func pastedTileStyle() -> TileStyle? {
+        #if os(macOS)
+        let data = NSPasteboard(name: NSPasteboard.Name(tileStyleType))
+            .data(forType: NSPasteboard.PasteboardType(tileStyleType))
+        #else
+        let data = UIPasteboard(name: UIPasteboard.Name(tileStyleType), create: false)?
+            .data(forPasteboardType: tileStyleType)
+        #endif
+        guard let data else { return nil }
+        return try? JSONDecoder().decode(TileStyle.self, from: data)
+    }
+
+    static var hasTileStyle: Bool { pastedTileStyle() != nil }
 
     // MARK: Pasteboard
 
@@ -146,5 +182,71 @@ enum DashboardClipboard {
             x = Int(point.x.rounded())
             y = Int(point.y.rounded())
         }
+    }
+}
+
+/// A tile's look: what Edit ▸ Copy Style takes and Paste Style gives other tiles. Everything
+/// on the inspector's Formatting tab except the tile's size and its module layout, which
+/// depend on what's in the tile. A default (nil) is part of the look and is pasted too.
+struct TileStyle: Codable, Equatable {
+    var backgroundStyle: TileBackgroundStyle
+    var backgroundOpacity: Double
+    var cornerRadius: CGFloat
+    var backgroundCustomColor: CodableColor?
+    var backgroundGradient: TileGradientBackground?
+    var showsTitle: Bool
+    var contentPadding: CGFloat?
+    var moduleSpacing: CGFloat?
+    var textFontSize: Double?
+    var textFontWeight: PersonFontWeight?
+    var textColor: CodableColor?
+    var textCapitalization: TextCapitalizationStyle?
+    var textJustification: TextJustificationStyle?
+    var textVerticalAlignment: TextVerticalAlignmentStyle?
+    var border: TileBorder?
+    var glow: TileGlow?
+    var titleStyle: TileTitleStyle?
+
+    init(tile: DashboardTileModel) {
+        backgroundStyle = tile.backgroundStyle
+        backgroundOpacity = tile.backgroundOpacity
+        cornerRadius = tile.cornerRadius
+        backgroundCustomColor = tile.backgroundCustomColor
+        backgroundGradient = tile.backgroundGradient
+        showsTitle = tile.showsTitle
+        contentPadding = tile.contentPadding
+        moduleSpacing = tile.moduleSpacing
+        textFontSize = tile.textFontSize
+        textFontWeight = tile.textFontWeight
+        textColor = tile.textColor
+        textCapitalization = tile.textCapitalization
+        textJustification = tile.textJustification
+        textVerticalAlignment = tile.textVerticalAlignment
+        border = tile.border
+        glow = tile.glow
+        titleStyle = tile.titleStyle
+    }
+
+    /// The look a new tile starts with: what Reset Style puts back.
+    static let standard = TileStyle(tile: DashboardTileModel(kind: .empty, offset: .zero))
+
+    func apply(to tile: inout DashboardTileModel) {
+        tile.backgroundStyle = backgroundStyle
+        tile.backgroundOpacity = backgroundOpacity
+        tile.cornerRadius = cornerRadius
+        tile.backgroundCustomColor = backgroundCustomColor
+        tile.backgroundGradient = backgroundGradient
+        tile.showsTitle = showsTitle
+        tile.contentPadding = contentPadding
+        tile.moduleSpacing = moduleSpacing
+        tile.textFontSize = textFontSize
+        tile.textFontWeight = textFontWeight
+        tile.textColor = textColor
+        tile.textCapitalization = textCapitalization
+        tile.textJustification = textJustification
+        tile.textVerticalAlignment = textVerticalAlignment
+        tile.border = border
+        tile.glow = glow
+        tile.titleStyle = titleStyle
     }
 }

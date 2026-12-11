@@ -7090,6 +7090,62 @@ var body: some View {
 }
 
 
+/// The Add Node list as the current state draws it: the nodes added most recently (until you
+/// search or pick a category), then every node that matches.
+private func addNodeListRows() -> (recents: [AddableGroup], candidates: [AddableGroup]) {
+    let query = addNodeSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+    // After a wire is dropped on empty canvas, offer only nodes that wire can link to.
+    let linkableRoles: Set<GraphLinkNodeRole>? = pendingAddNodeAnchor?.link.map {
+        GraphLinkPolicy.allowedReceiverRoles(for: linkNodeRole(for: $0.fromNodeId), features: graphLinkFeatureFlags)
+    }
+
+    var candidates = addableGroups.filter { $0.isEnabled }
+    if let linkableRoles {
+        candidates = candidates.filter { linkableRoles.contains(linkNodeRole(forAddableGroupKey: $0.id)) }
+    }
+    if addNodeSelectedCategory != "All" {
+        candidates = candidates.filter { $0.category == addNodeSelectedCategory }
+    }
+    if !query.isEmpty {
+        candidates = candidates.filter { g in
+            g.title.lowercased().contains(query) ||
+            g.id.lowercased().contains(query) ||
+            g.category.lowercased().contains(query)
+        }
+    }
+    if addNodeSelectedCategory == "All" {
+        candidates = candidates.sorted { lhs, rhs in
+            lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+        }
+    }
+
+    let recents: [AddableGroup] = (query.isEmpty && addNodeSelectedCategory == "All")
+        ? Array(recentAddNodeKeys.compactMap { key in candidates.first { $0.id == key } }.prefix(4))
+        : []
+    return (recents, candidates)
+}
+
+/// What the arrow keys move through, top to bottom: recents, then the list.
+private func addNodeKeyboardRows() -> [AddableGroup] {
+    let rows = addNodeListRows()
+    return rows.recents + rows.candidates
+}
+
+private func addHighlightedNode(canvasSize: CGSize) {
+    let rows = addNodeKeyboardRows()
+    guard !rows.isEmpty else { return }
+    handleAddNodeSelection(rows[min(addNodeHighlightedIndex, rows.count - 1)], canvasSize: canvasSize)
+}
+
+private func moveAddNodeHighlight(by step: Int) -> KeyPress.Result {
+    let rows = addNodeKeyboardRows()
+    guard !rows.isEmpty else { return .ignored }
+    let current = min(addNodeHighlightedIndex, rows.count - 1)
+    addNodeHighlightedIndex = min(max(current + step, 0), rows.count - 1)
+    return .handled
+}
+
 @ViewBuilder
 private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup]) -> some View {
     let query = addNodeSearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -7099,42 +7155,11 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
         return ["All"] + cats
     }()
 
-    // After a wire is dropped on empty canvas, offer only nodes that wire can link to.
     let linkSource = pendingAddNodeAnchor?.link
-    let linkableRoles: Set<GraphLinkNodeRole>? = linkSource.map {
-        GraphLinkPolicy.allowedReceiverRoles(for: linkNodeRole(for: $0.fromNodeId), features: graphLinkFeatureFlags)
-    }
-
-        let candidates: [AddableGroup] = {
-            var base = addableGroups.filter { $0.isEnabled }
-        if let linkableRoles {
-            base = base.filter { linkableRoles.contains(linkNodeRole(forAddableGroupKey: $0.id)) }
-        }
-        if addNodeSelectedCategory != "All" {
-            base = base.filter { $0.category == addNodeSelectedCategory }
-        }
-        if !query.isEmpty {
-            base = base.filter { g in
-                g.title.lowercased().contains(query) ||
-                g.id.lowercased().contains(query) ||
-                g.category.lowercased().contains(query)
-            }
-        }
-        if addNodeSelectedCategory == "All" {
-            base = base.sorted { lhs, rhs in
-                lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
-            }
-        }
-        return base
-    }()
-
-    // The nodes added most recently, above the full list until you search or pick a category.
-    let recents: [AddableGroup] = (query.isEmpty && addNodeSelectedCategory == "All")
-        ? Array(recentAddNodeKeys.compactMap { key in candidates.first { $0.id == key } }.prefix(4))
-        : []
-    // What the arrow keys move through, top to bottom: recents, then the list.
-    let keyboardRows = recents + candidates
-    let highlightedIndex = min(addNodeHighlightedIndex, max(0, keyboardRows.count - 1))
+    let listRows = addNodeListRows()
+    let candidates = listRows.candidates
+    let recents = listRows.recents
+    let highlightedIndex = min(addNodeHighlightedIndex, max(0, recents.count + candidates.count - 1))
 
     ZStack {
         // Dimmed backdrop (tap to dismiss)
@@ -7190,22 +7215,14 @@ private func addNodePopover(in canvasSize: CGSize, currentGroups: [ModuleGroup])
                 TextField("Search nodes", text: $addNodeSearchText)
                     .textFieldStyle(.plain)
                     .focused($addNodeSearchIsFocused)
-                    .onSubmit {
-                        // Return adds the highlighted row (the top one until you press an arrow key).
-                        if keyboardRows.indices.contains(highlightedIndex) {
-                            handleAddNodeSelection(keyboardRows[highlightedIndex], canvasSize: canvasSize)
-                        }
-                    }
-                    .onKeyPress(.downArrow) {
-                        guard !keyboardRows.isEmpty else { return .ignored }
-                        addNodeHighlightedIndex = min(highlightedIndex + 1, keyboardRows.count - 1)
-                        return .handled
-                    }
-                    .onKeyPress(.upArrow) {
-                        guard !keyboardRows.isEmpty else { return .ignored }
-                        addNodeHighlightedIndex = max(highlightedIndex - 1, 0)
-                        return .handled
-                    }
+                    // Return adds the highlighted row (the top one until you press an arrow key).
+                    // These read the rows and highlight when the key arrives, not when the
+                    // closure was made: a submit action can be an earlier body's, which still
+                    // held the top row after the arrow keys had moved on. Only onSubmit takes
+                    // Return: an onKeyPress(.return) as well ran the add twice, which undid it.
+                    .onSubmit { addHighlightedNode(canvasSize: canvasSize) }
+                    .onKeyPress(.downArrow) { moveAddNodeHighlight(by: 1) }
+                    .onKeyPress(.upArrow) { moveAddNodeHighlight(by: -1) }
                     .onKeyPress(.escape) {
                         showAddNodePopover = false
                         return .handled

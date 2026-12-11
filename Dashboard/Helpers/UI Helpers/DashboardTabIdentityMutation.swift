@@ -19,6 +19,17 @@ enum DashboardTabIdentityMutation {
         return true
     }
 
+    /// The tile renamed to `name` (trimmed), or nil when the tile is gone or the name
+    /// wouldn't change, so committing an untouched name field adds no undo step.
+    static func renamedTile(_ tileID: UUID, tabID: UUID, to name: String, in tabs: [DashboardTab]) -> DashboardTileModel? {
+        guard let tabIndex = index(of: tabID, in: tabs),
+              var tile = tabs[tabIndex].tiles.first(where: { $0.id == tileID }) else { return nil }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != tile.name else { return nil }
+        tile.name = trimmed
+        return tile
+    }
+
     @discardableResult
     static func replaceTile(_ newValue: DashboardTileModel, tabID: UUID, tileID: UUID, in tabs: inout [DashboardTab]) -> Bool {
         guard let tabIndex = index(of: tabID, in: tabs),

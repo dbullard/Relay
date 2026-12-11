@@ -1439,6 +1439,20 @@ extension EnvironmentValues {
     }
 }
 
+// How far a module's text overlays (axis labels, readouts) have to stay from its edges to
+// keep clear of the tile's edge and rounded corners. Set for every module; modules whose
+// picture runs to the edge use it, the others are already inset.
+private struct ModuleOverlayLayoutKey: EnvironmentKey {
+    static let defaultValue = ModuleOverlayLayout()
+}
+
+extension EnvironmentValues {
+    var moduleOverlayLayout: ModuleOverlayLayout {
+        get { self[ModuleOverlayLayoutKey.self] }
+        set { self[ModuleOverlayLayoutKey.self] = newValue }
+    }
+}
+
 private struct TileTextFormattingKey: EnvironmentKey {
     static let defaultValue: TileTextFormatting? = nil
 }
@@ -1482,17 +1496,273 @@ enum TileBackgroundStyle: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-/// Per-tile vertical (top → bottom) gradient background. When set on a tile,
-/// it replaces the flat background color in the renderer.
+/// Per-tile gradient background, from `startColor` to `endColor` along `direction`. When
+/// set on a tile, it replaces the flat background color in the renderer.
 struct TileGradientBackground: Codable, Equatable, Hashable {
     var startColor: CodableColor
     var endColor: CodableColor
+    /// Older dashboards have no direction: their gradients run top to bottom.
+    var direction: TileGradientDirection = .down
+
+    init(startColor: CodableColor, endColor: CodableColor, direction: TileGradientDirection = .down) {
+        self.startColor = startColor
+        self.endColor = endColor
+        self.direction = direction
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case startColor, endColor, direction
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        startColor = try container.decode(CodableColor.self, forKey: .startColor)
+        endColor = try container.decode(CodableColor.self, forKey: .endColor)
+        // Missing, or one a newer app added: top to bottom.
+        direction = (try? container.decodeIfPresent(TileGradientDirection.self, forKey: .direction)) ?? .down
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(startColor, forKey: .startColor)
+        try container.encode(endColor, forKey: .endColor)
+        // Top to bottom writes nothing, so those tiles save exactly as before.
+        if direction != .down {
+            try container.encode(direction, forKey: .direction)
+        }
+    }
 
     /// Default matches the dark blue → black look used by the NDI module.
     static let defaultGradient = TileGradientBackground(
         startColor: CodableColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0),
         endColor: CodableColor(red: 0.0, green: 0.0, blue: 1.0, alpha: 0.28)
     )
+}
+
+/// Which way a tile's gradient runs, from its start color to its end color. Running it the
+/// other way is the same as swapping the colors, which the inspector does with one button.
+enum TileGradientDirection: String, CaseIterable, Identifiable, Codable {
+    case down
+    case right
+    case downRight
+    case downLeft
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .down: return "Top to bottom"
+        case .right: return "Left to right"
+        case .downRight: return "Top left to bottom right"
+        case .downLeft: return "Top right to bottom left"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .down: return "arrow.down"
+        case .right: return "arrow.right"
+        case .downRight: return "arrow.down.right"
+        case .downLeft: return "arrow.down.left"
+        }
+    }
+
+    var startPoint: UnitPoint {
+        switch self {
+        case .down: return .top
+        case .right: return .leading
+        case .downRight: return .topLeading
+        case .downLeft: return .topTrailing
+        }
+    }
+
+    var endPoint: UnitPoint {
+        switch self {
+        case .down: return .bottom
+        case .right: return .trailing
+        case .downRight: return .bottomTrailing
+        case .downLeft: return .bottomLeading
+        }
+    }
+
+    /// Where the start and end colors sit, for the inspector's color rows.
+    var startEndNames: (start: String, end: String) {
+        switch self {
+        case .down: return ("Top", "Bottom")
+        case .right: return ("Left", "Right")
+        case .downRight: return ("Top Left", "Bottom Right")
+        case .downLeft: return ("Top Right", "Bottom Left")
+        }
+    }
+}
+
+/// A line drawn just inside a tile's edge.
+struct TileBorder: Codable, Equatable, Hashable {
+    var color: CodableColor
+    var width: CGFloat
+
+    static let widthRange: ClosedRange<CGFloat> = 1...8
+
+    /// What turning Border on starts with: a thin light line that shows on any background.
+    static let standard = TileBorder(color: CodableColor(red: 1, green: 1, blue: 1, alpha: 0.35), width: 2)
+
+    init(color: CodableColor, width: CGFloat) {
+        self.color = color
+        self.width = min(Self.widthRange.upperBound, max(Self.widthRange.lowerBound, width))
+    }
+
+    private enum CodingKeys: String, CodingKey { case color, width }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        // A width from an old file or another computer is pulled into range.
+        self.init(
+            color: try container.decode(CodableColor.self, forKey: .color),
+            width: try container.decode(CGFloat.self, forKey: .width)
+        )
+    }
+}
+
+/// A soft halo of color around a tile. Relay's canvas and Live Mode are black, so a dark
+/// drop shadow wouldn't show; a glow lifts a tile off the black instead.
+struct TileGlow: Codable, Equatable, Hashable {
+    enum Strength: String, CaseIterable, Identifiable, Codable {
+        case soft
+        case medium
+        case strong
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .soft: return "Soft"
+            case .medium: return "Medium"
+            case .strong: return "Strong"
+            }
+        }
+
+        var radius: CGFloat {
+            switch self {
+            case .soft: return 6
+            case .medium: return 12
+            case .strong: return 20
+            }
+        }
+
+        var opacity: Double {
+            switch self {
+            case .soft: return 0.5
+            case .medium: return 0.75
+            case .strong: return 1
+            }
+        }
+    }
+
+    var strength: Strength
+    var color: CodableColor
+
+    /// What picking a strength starts with: white, which shows on the black canvas.
+    static let standardColor = CodableColor(red: 1, green: 1, blue: 1, alpha: 0.6)
+}
+
+/// How a tile's name looks in the header row at the top of the tile. Nil on a tile means
+/// the default look, so plain tiles save exactly as before.
+struct TileTitleStyle: Codable, Equatable, Hashable {
+    enum Kind: String, CaseIterable, Identifiable, Codable {
+        case text
+        case bar
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .text: return "Text"
+            case .bar: return "Bar"
+            }
+        }
+    }
+
+    static let fontSizeRange: ClosedRange<CGFloat> = 10...32
+
+    var style: Kind
+    var fontSize: CGFloat {
+        didSet { fontSize = Self.clampedFontSize(fontSize) }
+    }
+    var fontWeight: PersonFontWeight
+    var color: CodableColor
+    var alignment: TextJustificationStyle
+    var capitalization: TextCapitalizationStyle
+    var showsDivider: Bool
+    var barColor: CodableColor
+
+    /// The default look: 16 pt bold white, left-aligned, with a divider.
+    static let standard = TileTitleStyle(
+        style: .text,
+        fontSize: 16,
+        fontWeight: .bold,
+        color: CodableColor(red: 1, green: 1, blue: 1, alpha: 1),
+        alignment: .leading,
+        capitalization: .normal,
+        showsDivider: true,
+        barColor: CodableColor(red: 0x1F / 255.0, green: 0x4F / 255.0, blue: 0x8F / 255.0, alpha: 1)
+    )
+
+    init(
+        style: Kind,
+        fontSize: CGFloat,
+        fontWeight: PersonFontWeight,
+        color: CodableColor,
+        alignment: TextJustificationStyle,
+        capitalization: TextCapitalizationStyle,
+        showsDivider: Bool,
+        barColor: CodableColor
+    ) {
+        self.style = style
+        self.fontSize = Self.clampedFontSize(fontSize)
+        self.fontWeight = fontWeight
+        self.color = color
+        self.alignment = alignment
+        self.capitalization = capitalization
+        self.showsDivider = showsDivider
+        self.barColor = barColor
+    }
+
+    private static func clampedFontSize(_ size: CGFloat) -> CGFloat {
+        guard size.isFinite else { return standardFontSize }
+        return min(fontSizeRange.upperBound, max(fontSizeRange.lowerBound, size))
+    }
+
+    private static let standardFontSize: CGFloat = 16
+
+    /// The header row's height. Drawing and module layout both use it, so the modules
+    /// get exactly the space below the header.
+    var headerHeight: CGFloat {
+        let line = ceil(fontSize * 1.25)
+        switch style {
+        case .text: return line + 18 + (showsDivider ? 1 : 0)
+        case .bar: return line + 18
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case style, fontSize, fontWeight, color, alignment, capitalization, showsDivider, barColor
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let standard = Self.standard
+        // A size from an old file or another computer is pulled into range.
+        self.init(
+            style: try container.decode(Kind.self, forKey: .style),
+            fontSize: try container.decodeIfPresent(CGFloat.self, forKey: .fontSize) ?? standard.fontSize,
+            fontWeight: try container.decodeIfPresent(PersonFontWeight.self, forKey: .fontWeight) ?? standard.fontWeight,
+            color: try container.decodeIfPresent(CodableColor.self, forKey: .color) ?? standard.color,
+            alignment: try container.decodeIfPresent(TextJustificationStyle.self, forKey: .alignment) ?? standard.alignment,
+            capitalization: try container.decodeIfPresent(TextCapitalizationStyle.self, forKey: .capitalization) ?? standard.capitalization,
+            showsDivider: try container.decodeIfPresent(Bool.self, forKey: .showsDivider) ?? standard.showsDivider,
+            barColor: try container.decodeIfPresent(CodableColor.self, forKey: .barColor) ?? standard.barColor
+        )
+    }
 }
 
 enum TileModuleLayout: String, CaseIterable, Identifiable, Codable {
@@ -2429,6 +2699,12 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
     /// When non-nil, draws a top → bottom gradient instead of the flat
     /// background color/style. Opacity still applies on top of the gradient.
     var backgroundGradient: TileGradientBackground? = nil
+    /// A line around the tile's edge; nil draws none.
+    var border: TileBorder? = nil
+    /// A glow around the tile; nil draws none.
+    var glow: TileGlow? = nil
+    /// How the name looks in the header row; nil is the default look.
+    var titleStyle: TileTitleStyle? = nil
 
     // Per-tile Shure Wireless channel selection
     var shureChannelSelection: ExternalDevicesStore.ShureSelectedChannel? = nil
@@ -2548,6 +2824,9 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         case textJustification
         case textVerticalAlignment
         case showsTitle
+        case border
+        case glow
+        case titleStyle
         case contentPadding
         case moduleSpacing
         case isHidden
@@ -2619,6 +2898,10 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         self.textVerticalAlignment = try container.decodeIfPresent(TextVerticalAlignmentStyle.self, forKey: .textVerticalAlignment)
 
         self.showsTitle = try container.decodeIfPresent(Bool.self, forKey: .showsTitle) ?? false
+        // One this version can't read (a newer app's glow strength, say) is dropped, not the tile.
+        self.border = (try? container.decodeIfPresent(TileBorder.self, forKey: .border)) ?? nil
+        self.glow = (try? container.decodeIfPresent(TileGlow.self, forKey: .glow)) ?? nil
+        self.titleStyle = (try? container.decodeIfPresent(TileTitleStyle.self, forKey: .titleStyle)) ?? nil
         // Out-of-range values from an old file or another computer are pulled into range.
         self.contentPadding = try container.decodeIfPresent(CGFloat.self, forKey: .contentPadding).map {
             DashboardModuleSizing.clamp($0, to: DashboardModuleSizing.edgePaddingRange)
@@ -2662,6 +2945,9 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(textVerticalAlignment, forKey: .textVerticalAlignment)
 
         try container.encode(showsTitle, forKey: .showsTitle)
+        try container.encodeIfPresent(border, forKey: .border)
+        try container.encodeIfPresent(glow, forKey: .glow)
+        try container.encodeIfPresent(titleStyle, forKey: .titleStyle)
         try container.encodeIfPresent(contentPadding, forKey: .contentPadding)
         try container.encodeIfPresent(moduleSpacing, forKey: .moduleSpacing)
         try container.encode(isHidden, forKey: .isHidden)

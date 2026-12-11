@@ -41,6 +41,8 @@ struct DashboardInspectorPanelView: View {
     /// Precomputed from RootView so this file doesn't need to know tile sizing rules.
     let tileHeightPoints: CGFloat
     let defaultTileSize: CGSize
+    /// The dashboard's default tile style (Set as Default Style), or nil for a plain look.
+    let defaultTileStyle: TileStyle?
 
     // Snapshot the size at the moment the inspector opens so reset stays stable.
     @State private var initialTileSizeWidthSnapshot: String = ""
@@ -91,6 +93,21 @@ struct DashboardInspectorPanelView: View {
         }()
 
         let isMultiTileEdit = selectedTileIDs.count > 1
+        // With several tiles selected, the inspector shows one tile's values; these are the
+        // ones that differ between them, shown as "Mixed".
+        let mixedFormatting: TileFormattingMixedState = isMultiTileEdit && tabs.indices.contains(selectedTabIndex)
+            ? TileFormattingMixedState(
+                tiles: tabs[selectedTabIndex].tiles.filter { selectedTileIDs.contains($0.id) },
+                defaultTileSize: defaultTileSize
+            )
+            : TileFormattingMixedState()
+        let styledTiles = isMultiTileEdit && tabs.indices.contains(selectedTabIndex)
+            ? tabs[selectedTabIndex].tiles.filter { selectedTileIDs.contains($0.id) }
+            : [tileValue]
+        let resetStyle = defaultTileStyle ?? .standard
+        let canResetStyle = styledTiles.contains { TileStyle(tile: $0) != resetStyle }
+        let isDefaultStyle = defaultTileStyle.map { $0 == TileStyle(tile: tileValue) }
+            ?? (TileStyle(tile: tileValue) == .standard)
 
         // Only the Shure Overview settings list people; skip walking every tile in every
         // tab on each inspector redraw otherwise.
@@ -104,6 +121,25 @@ struct DashboardInspectorPanelView: View {
             tileID: tileValue.id,
             tileHeightPoints: tileHeightPoints,
             isMultiTileEdit: isMultiTileEdit,
+            mixedFormatting: mixedFormatting,
+            canResetStyle: canResetStyle,
+            hasDefaultStyle: defaultTileStyle != nil,
+            isDefaultStyle: isDefaultStyle,
+            initialBorder: tileValue.border,
+            initialGlow: tileValue.glow,
+            onSaveTileOutline: { border, glow, changed in
+                let name = changed == [\DashboardTileModel.glow] ? "Edit Tile Glow" : "Edit Tile Border"
+                commitFormattingEdit(name, changed: changed, toSelection: isMultiTileEdit) { tile in
+                    tile.border = border
+                    tile.glow = glow
+                }
+            },
+            initialTitleStyle: tileValue.titleStyle,
+            onSaveTileTitleStyle: { style, changed in
+                commitFormattingEdit("Edit Tile Name Style", changed: changed, toSelection: isMultiTileEdit) { tile in
+                    tile.titleStyle = style
+                }
+            },
             // "Tile 3" for an unnamed tile, matching the Overview.
             tileName: TileEditorCopy.displayName(
                 tileName: tileValue.name,
@@ -111,6 +147,15 @@ struct DashboardInspectorPanelView: View {
                     ? tabs[selectedTabIndex].tiles.firstIndex(where: { $0.id == tileValue.id })
                     : nil
             ),
+            tileRawName: tileValue.name,
+            onRenameTile: { tileID, name in
+                guard tabs.indices.contains(selectedTabIndex) else { return }
+                let tabID = tabs[selectedTabIndex].id
+                guard let renamed = DashboardTabIdentityMutation.renamedTile(tileID, tabID: tabID, to: name, in: tabs) else { return }
+                pushUndoSnapshot("Rename Tile")
+                DashboardTabIdentityMutation.replaceTile(renamed, tabID: tabID, tileID: tileID, in: &tabs)
+                markUnsavedAndScheduleSave()
+            },
             selectedTileCount: selectedTileIDs.count,
             initialPerson: initialPerson,
             hasPCORundown: hasPCORundown,
@@ -323,8 +368,8 @@ struct DashboardInspectorPanelView: View {
                 markUnsavedAndScheduleSave()
             },
 
-            onSaveTileAppearance: { style, opacity, radius, color, gradient in
-                commitTileEdit("Edit Tile Appearance", toSelection: isMultiTileEdit) { tile in
+            onSaveTileAppearance: { style, opacity, radius, color, gradient, changed in
+                commitFormattingEdit("Edit Tile Appearance", changed: changed, toSelection: isMultiTileEdit) { tile in
                     tile.backgroundStyle = style
                     tile.backgroundOpacity = opacity
                     tile.cornerRadius = radius
@@ -374,8 +419,8 @@ struct DashboardInspectorPanelView: View {
                 }
             },
 
-            onSaveTileSpacing: { edges, gap in
-                commitTileEdit("Edit Tile Spacing", toSelection: isMultiTileEdit) { tile in
+            onSaveTileSpacing: { edges, gap, changed in
+                commitFormattingEdit("Edit Tile Spacing", changed: changed, toSelection: isMultiTileEdit) { tile in
                     tile.contentPadding = edges
                     tile.moduleSpacing = gap
                 }
@@ -460,8 +505,8 @@ struct DashboardInspectorPanelView: View {
             initialTextJustification: tileValue.textJustification,
             initialTextVerticalAlignment: tileValue.textVerticalAlignment,
 
-            onSaveTextFormatting: { size, weight, color, caps, justification, verticalAlignment in
-                commitTileEdit("Edit Text Formatting", toSelection: isMultiTileEdit) { tile in
+            onSaveTextFormatting: { size, weight, color, caps, justification, verticalAlignment, changed in
+                commitFormattingEdit("Edit Text Formatting", changed: changed, toSelection: isMultiTileEdit) { tile in
                     tile.textFontSize = size
                     tile.textFontWeight = weight
                     tile.textColor = color
@@ -664,6 +709,27 @@ struct DashboardInspectorPanelView: View {
         markUnsavedAndScheduleSave()
     }
 
+    /// A Formatting section's save. The inspector sends every value of the section, seeded
+    /// from the one tile it shows; with several tiles selected, writing them all gave every
+    /// tile that tile's values (changing opacity also copied its corner radius and colour).
+    /// So copy only the fields the person changed (`changed`); one tile takes them all.
+    private func commitFormattingEdit(
+        _ actionName: String,
+        changed: TileFieldSet,
+        toSelection: Bool,
+        _ change: (inout DashboardTileModel) -> Void
+    ) {
+        guard toSelection else {
+            commitTileEdit(actionName, toSelection: false, change)
+            return
+        }
+        var edited = tileBinding.wrappedValue
+        change(&edited)
+        commitTileEdit(actionName, toSelection: true) { tile in
+            TileFieldEdit.copy(changed, from: edited, onto: &tile)
+        }
+    }
+
     /// Applies `change` to one module of the edited tile through the same coalescing
     /// undo path, so a drag or a burst of typing in its settings is one undo step.
     private func commitModuleEdit(
@@ -709,8 +775,10 @@ struct DashboardInspectorPanelView: View {
         if let first = sizes.first {
             let fallbackWidth = Int(first.width.rounded())
             let fallbackHeight = Int(first.height.rounded())
-            initialTileSizeWidthSnapshot = widths.count == 1 ? String(widths.first ?? fallbackWidth) : String(fallbackWidth)
-            initialTileSizeHeightSnapshot = heights.count == 1 ? String(heights.first ?? fallbackHeight) : String(fallbackHeight)
+            // Sizes that differ start empty (shown as "Mixed"): an empty field leaves each
+            // tile's own value, where the first tile's number would have been copied to all.
+            initialTileSizeWidthSnapshot = widths.count == 1 ? String(widths.first ?? fallbackWidth) : ""
+            initialTileSizeHeightSnapshot = heights.count == 1 ? String(heights.first ?? fallbackHeight) : ""
 
             if widths.count == 1, heights.count == 1,
                let width = widths.first, let height = heights.first {
@@ -751,5 +819,97 @@ extension View {
 #else
         self
 #endif
+    }
+}
+
+/// Tile fields a Formatting control changed, named by key path.
+typealias TileFieldSet = Set<PartialKeyPath<DashboardTileModel>>
+
+/// Which Formatting values differ between the selected tiles. Values are compared as the
+/// inspector shows them: a setting left at its default (nil) matches the same value set
+/// explicitly. The defaults here are the inspector's (`DashboardTileEditView` seeding).
+struct TileFormattingMixedState: Equatable {
+    var fields: TileFieldSet = []
+    var isWidthMixed = false
+    var isHeightMixed = false
+
+    init() {}
+
+    init(tiles: [DashboardTileModel], defaultTileSize: CGSize) {
+        guard let first = tiles.first, tiles.count > 1 else { return }
+        var mixed: TileFieldSet = []
+        func check<V: Equatable>(_ keyPath: PartialKeyPath<DashboardTileModel>, _ value: (DashboardTileModel) -> V) {
+            let shown = value(first)
+            if tiles.dropFirst().contains(where: { value($0) != shown }) { mixed.insert(keyPath) }
+        }
+        check(\DashboardTileModel.backgroundOpacity) { $0.backgroundOpacity }
+        check(\DashboardTileModel.cornerRadius) { $0.cornerRadius }
+        // The colour as drawn: a custom colour, else the style's. Saving any appearance
+        // change stores the style's colour as a custom one, so the two must compare equal.
+        check(\DashboardTileModel.backgroundCustomColor) { tile in
+            ShownColor(tile.backgroundCustomColor ?? CodableColor(tile.backgroundStyle.color))
+        }
+        check(\DashboardTileModel.backgroundGradient) { $0.backgroundGradient }
+        check(\DashboardTileModel.showsTitle) { $0.showsTitle }
+        check(\DashboardTileModel.border) { $0.border }
+        check(\DashboardTileModel.glow) { $0.glow }
+        // As drawn: no style is the default look.
+        check(\DashboardTileModel.titleStyle) { $0.titleStyle ?? .standard }
+        check(\DashboardTileModel.contentPadding) { $0.resolvedContentPadding }
+        check(\DashboardTileModel.moduleSpacing) { $0.resolvedModuleSpacing }
+        check(\DashboardTileModel.moduleLayout) { $0.moduleLayout }
+        check(\DashboardTileModel.textFontSize) { $0.textFontSize ?? 24 }
+        check(\DashboardTileModel.textFontWeight) { $0.textFontWeight ?? .semibold }
+        check(\DashboardTileModel.textColor) { ShownColor($0.textColor ?? CodableColor(.white)) }
+        check(\DashboardTileModel.textCapitalization) { $0.textCapitalization ?? .normal }
+        check(\DashboardTileModel.textJustification) { $0.textJustification ?? .leading }
+        check(\DashboardTileModel.textVerticalAlignment) { $0.textVerticalAlignment ?? .top }
+        fields = mixed
+
+        let sizes = tiles.map { DashboardTileMetrics.effectiveSize(for: $0, defaultTileSize: defaultTileSize) }
+        isWidthMixed = Set(sizes.map { Int($0.width.rounded()) }).count > 1
+        isHeightMixed = Set(sizes.map { Int($0.height.rounded()) }).count > 1
+    }
+
+    func contains(_ keyPath: PartialKeyPath<DashboardTileModel>) -> Bool {
+        fields.contains(keyPath)
+    }
+
+    /// A colour rounded to what can be seen, so conversion noise doesn't read as Mixed.
+    private struct ShownColor: Equatable {
+        let components: [Int]
+
+        init(_ color: CodableColor) {
+            components = [color.red, color.green, color.blue, color.alpha].map { Int(($0 * 255).rounded()) }
+        }
+    }
+}
+
+/// The tile fields the Formatting controls write, for copying only the changed ones onto
+/// the other selected tiles (see `commitFormattingEdit`).
+enum TileFieldEdit {
+    private struct Field {
+        let keyPath: PartialKeyPath<DashboardTileModel>
+        let copy: (DashboardTileModel, inout DashboardTileModel) -> Void
+
+        static func value<V>(_ keyPath: WritableKeyPath<DashboardTileModel, V>) -> Field {
+            Field(keyPath: keyPath, copy: { source, tile in tile[keyPath: keyPath] = source[keyPath: keyPath] })
+        }
+    }
+
+    private static let fields: [Field] = [
+        .value(\.backgroundStyle), .value(\.backgroundOpacity), .value(\.cornerRadius),
+        .value(\.backgroundCustomColor), .value(\.backgroundGradient),
+        .value(\.border), .value(\.glow), .value(\.titleStyle),
+        .value(\.contentPadding), .value(\.moduleSpacing),
+        .value(\.textFontSize), .value(\.textFontWeight), .value(\.textColor),
+        .value(\.textCapitalization), .value(\.textJustification), .value(\.textVerticalAlignment)
+    ]
+
+    /// Copies each field in `changed` from `source` onto `tile`.
+    static func copy(_ changed: TileFieldSet, from source: DashboardTileModel, onto tile: inout DashboardTileModel) {
+        for field in fields where changed.contains(field.keyPath) {
+            field.copy(source, &tile)
+        }
     }
 }

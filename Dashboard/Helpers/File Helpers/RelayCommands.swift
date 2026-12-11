@@ -207,6 +207,40 @@ struct RelayCommands: Commands {
             }
             .keyboardShortcut("d", modifiers: [.command])
 
+            Button("Rename Tile…") {
+                post(.renameTileRequested)
+            }
+            .disabled(isAutomationView || !canEditCanvasTiles || menu.selectedTileCount != 1)
+
+            // ⌥⌘C and ⌥⌘V, as in Keynote, Pages and Numbers.
+            Button("Copy Style") {
+                post(.copyTileStyleRequested)
+            }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+            .disabled(isAutomationView || !menu.isEditableTabSelected || menu.selectedTileCount != 1)
+
+            Button(DashboardMenuTitles.pasteStyle(count: menu.selectedTileCount)) {
+                post(.pasteTileStyleRequested)
+            }
+            .keyboardShortcut("v", modifiers: [.command, .option])
+            .disabled(!canEditCanvasTiles || menu.selectedTileCount == 0 || !menuState.hasCopiedTileStyle)
+
+            // No shortcut: rare, and one undo step if pressed by mistake.
+            Button(DashboardMenuTitles.resetStyle(count: menu.selectedTileCount)) {
+                post(.resetTileStyleRequested)
+            }
+            .disabled(!canEditCanvasTiles || menu.selectedTileCount == 0)
+
+            Button("Set as Default Style") {
+                post(.setDefaultTileStyleRequested)
+            }
+            .disabled(!canEditCanvasTiles || menu.selectedTileCount != 1)
+
+            Button("Clear Default Style") {
+                post(.clearDefaultTileStyleRequested)
+            }
+            .disabled(!canEditCanvasTiles || !menu.hasDefaultTileStyle)
+
             // The root view routes this to the graph's node delete in Automation view.
             Button(DashboardMenuTitles.deleteSelection(isAutomation: isAutomationView)) {
                 post(.prodLinkDeleteSelectionRequested)
@@ -368,23 +402,26 @@ struct RelayCommands: Commands {
 
             Divider()
 
+            // Grid ⌘', snap ⇧⌘' and guides ⌘;, as in Adobe's apps. ⌥⌘G is Group in Keynote, so
+            // snapping stays off it. Relay has no Spelling menu, so ⌘; doesn't take Check Spelling.
+            // Keep DashboardKeyboardShortcutsView, the command palette and the Learn lessons in sync.
             Toggle("Show Grid", isOn: $showGridEnabled)
+                .keyboardShortcut("'", modifiers: [.command])
 
             Toggle("Snap to Grid", isOn: $snapToGridEnabled)
-                .keyboardShortcut("g", modifiers: [.command, .option])
+                .keyboardShortcut("'", modifiers: [.command, .shift])
 
-            // Cmd+; is the system Check Spelling shortcut and Option+Cmd+M is Minimize All,
-            // so these use free combinations instead (keep DashboardKeyboardShortcutsView in sync).
             Toggle("Show Guides", isOn: $showGuidesEnabled)
-                .keyboardShortcut("'", modifiers: [.command])
+                .keyboardShortcut(";", modifiers: [.command])
 
             Divider()
 
             Toggle("Live Mode", isOn: $liveModeEnabled)
                 .keyboardShortcut("l", modifiers: [.command])
 
+            // ⌥⌘T is the Mac's Show/Hide Toolbar shortcut. (⌥⌘M is Minimize All.)
             Toggle("Auto-Hide Toolbar", isOn: $toolbarAutoHideEnabled)
-                .keyboardShortcut("m", modifiers: [.command, .control])
+                .keyboardShortcut("t", modifiers: [.command, .option])
 
             Divider()
 
@@ -395,16 +432,17 @@ struct RelayCommands: Commands {
 
 #if os(macOS)
         // Window menu: the floating panels. (iPadOS has no window-list placement.)
+        // ⌃⌘: ⌥⌘V is Paste Style.
         CommandGroup(before: .windowList) {
             Button("Variables") {
                 post(.relayShowSharedValues)
             }
-            .keyboardShortcut("v", modifiers: [.command, .option])
+            .keyboardShortcut("v", modifiers: [.command, .control])
 
             Button("Rosters") {
                 post(.dashboardShowRostersRequested)
             }
-            .keyboardShortcut("r", modifiers: [.command, .option])
+            .keyboardShortcut("r", modifiers: [.command, .control])
 
             Divider()
         }
@@ -543,6 +581,11 @@ private struct CheckForUpdatesCommandView: View {
 #endif
 extension Notification.Name {
     static let saveDashboardRequested = Notification.Name("saveDashboardRequested")
+    /// Rename Tile… (Edit menu, right-click, palette). Object: the tile's UUID, or nil for
+    /// the one selected tile.
+    static let renameTileRequested = Notification.Name("Relay.RenameTileRequested")
+    /// Focuses the inspector's name field for the tile whose UUID is the object.
+    static let focusTileNameFieldRequested = Notification.Name("Relay.FocusTileNameFieldRequested")
 }
 extension Notification.Name {
     static let openDashboardRequested = Notification.Name("openDashboardRequested")
@@ -552,6 +595,21 @@ extension Notification.Name {
 }
 extension Notification.Name {
     static let duplicateTileRequested = Notification.Name("duplicateTileRequested")
+    /// Edit ▸ Copy Style. object: the tile's `UUID` (a context menu), or nil for the selection.
+    static let copyTileStyleRequested = Notification.Name("Relay.CopyTileStyleRequested")
+    /// Edit ▸ Paste Style. object: `Set<UUID>` (a context menu's tiles), or nil for the selection.
+    static let pasteTileStyleRequested = Notification.Name("Relay.PasteTileStyleRequested")
+    /// Edit ▸ Reset Style: gives tiles a new tile's look. object: `Set<UUID>` (a context
+    /// menu's or the inspector's tiles), or nil for the selection.
+    static let resetTileStyleRequested = Notification.Name("Relay.ResetTileStyleRequested")
+    /// Edit ▸ Set as Default Style: new tiles start with a tile's look. object: the tile's
+    /// `UUID` (a context menu or the inspector), or nil for the one selected tile.
+    static let setDefaultTileStyleRequested = Notification.Name("Relay.SetDefaultTileStyleRequested")
+    /// Edit ▸ Clear Default Style: new tiles start plain again.
+    static let clearDefaultTileStyleRequested = Notification.Name("Relay.ClearDefaultTileStyleRequested")
+    /// After Paste Style or Reset Style changed tiles. object: `Set<UUID>`; an open inspector
+    /// on one of them re-seeds its Formatting controls.
+    static let tileStylePasted = Notification.Name("Relay.TileStylePasted")
     /// Cut / Copy from a tile's context menu. object: `DashboardTileClipboardRequest`.
     static let dashboardTileClipboardRequested = Notification.Name("Relay.TileClipboardRequested")
     /// View ▸ Command Palette (⌘K): opens the palette, or closes it when it's open.

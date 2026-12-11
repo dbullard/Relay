@@ -159,6 +159,9 @@ struct DashboardRootView: View {
     @EnvironmentObject var saveState: DashboardSaveState
     @State private var tabs: [DashboardTab]
     @State private var universalGraph: DashboardGraph? = nil
+    /// The look new tiles start with (Edit ▸ Set as Default Style); nil is a plain new
+    /// tile's look. Saved in the dashboard file, like `universalGraph`.
+    @State private var defaultTileStyle: TileStyle? = nil
     /// The automations that run here, and their shape, as said on the network
     /// (`refreshRunnerFingerprint`).
     @State private var runnerFingerprintParts: [AutomationDashboardIdentity.Part] = []
@@ -968,17 +971,7 @@ var body: some View {
                                         }
                                     },
                                     onRenameTile: { tileID, newName in
-                                        guard let tabIndex = DashboardTabIdentityMutation.index(of: overviewTabID, in: tabs),
-                                              var tile = tabs[tabIndex].tiles.first(where: { $0.id == tileID }) else {
-                                            RelayDiagnosticsStore.shared.incrementCounter("ui.overview.renameTile.rejected")
-                                            return
-                                        }
-
-                                        pushUndoSnapshot("Rename Tile")
-                                        tile.name = newName
-                                        DashboardTabIdentityMutation.replaceTile(tile, tabID: overviewTabID, tileID: tileID, in: &tabs)
-                                        saveState.hasUnsavedChanges = true
-                                        scheduleTabsSaveDebounced()
+                                        renameTile(tileID, inTab: overviewTabID, to: newName)
                                     },
                                     onUpdateTileSize: { tileID, newSize in
                                         pushUndoSnapshot("Resize Tile")
@@ -1154,6 +1147,7 @@ var body: some View {
                     tabs: $tabs,
                     selectedTabIndex: $selectedTabIndex,
                     universalGraph: $universalGraph,
+                    defaultTileStyle: $defaultTileStyle,
                     hasUnsavedChanges: hasUnsavedBinding
                 )
 
@@ -2709,6 +2703,18 @@ var body: some View {
             }
         }
     }
+    /// After Duplicate, Paste or a search reveal replaces the selection, points an open
+    /// inspector at the new tiles. Without this it kept editing the old tile: duplicating
+    /// selected the copy, but its formatting changes went to the original.
+    private func followSelectionInInspector(ordered: [UUID], copyOf: [UUID: UUID] = [:]) {
+        guard isInspectorVisible else { return }
+        if let id = InspectorTileFollow.editingTile(selection: ordered, previous: editingTileID, copyOf: copyOf) {
+            editingTileID = id
+        } else {
+            editingTileID = nil
+            isInspectorVisible = false
+        }
+    }
     private var shouldForceToolbarVisible: Bool {
         isTabInteractionActive || isTextInputActive
     }
@@ -3994,7 +4000,13 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             }
 #if os(macOS)
             .onReceive(NotificationCenter.default.publisher(for: .dashboardCloseWindowRequested)) { note in
-                if let window = note.object as? NSWindow {
+                let window = note.object as? NSWindow
+                // ⌘W in another window (Variables) closes that window, with no save prompt.
+                if let window, !windowCloseCoordinator.isDashboardWindow(window) {
+                    window.performClose(nil)
+                    return
+                }
+                if let window {
                     windowCloseCoordinator.markPendingClose(window: window)
                 }
                 requestCloseWindow()
@@ -4446,7 +4458,8 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             isTileOverviewVisible: isTileOverviewVisible,
             hasTilesInTab: !(tab?.tiles.isEmpty ?? true),
             isEditableTabSelected: isLocalTabShowing && tab?.lanMirrorShareId == nil,
-            canDeleteSelectedTab: isLocalTabShowing && tabs.count > 1
+            canDeleteSelectedTab: isLocalTabShowing && tabs.count > 1,
+            hasDefaultTileStyle: defaultTileStyle != nil
         )
     }
 
@@ -4508,6 +4521,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 toggleVisibility(forTileIDs: ids)
             }
             .background(zoomInAlternateShortcut)
+            .background(tabSwitchAlternateShortcuts)
 
         let c = b
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAlignSelectionRequested)) { note in
@@ -4529,6 +4543,24 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             .onReceive(NotificationCenter.default.publisher(for: .dashboardTileClipboardRequested)) { note in
                 guard let request = note.object as? DashboardTileClipboardRequest else { return }
                 handleTileClipboardRequest(request)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .copyTileStyleRequested)) { note in
+                copyTileStyle(from: note.object as? UUID)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .renameTileRequested)) { note in
+                beginRenameTile(note.object as? UUID)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pasteTileStyleRequested)) { note in
+                pasteTileStyle(onto: note.object as? Set<UUID>)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .resetTileStyleRequested)) { note in
+                applyTileStyle(resetTileStyle, to: note.object as? Set<UUID>, undoName: "Reset Style")
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .setDefaultTileStyleRequested)) { note in
+                setDefaultTileStyle(from: note.object as? UUID)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .clearDefaultTileStyleRequested)) { _ in
+                clearDefaultTileStyle()
             }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAddItemRequested)) { _ in
                 guard !isLiveMode, selectedLANShareId == nil,
@@ -4688,6 +4720,44 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 clipboardCommand(.paste)
             })
         }
+        if canEdit && !isGraph && selectionCount == 1 {
+            items.append(.init(id: "edit.renameTile", title: "Rename Tile…", section: .commands,
+                               systemImage: "pencil", keywords: ["name", "title"]) {
+                beginRenameTile(nil)
+            })
+        }
+        if !isGraph && selectionCount == 1 {
+            items.append(.init(id: "edit.copyStyle", title: "Copy Style", section: .commands,
+                               systemImage: "paintbrush", shortcut: "⌥⌘C", keywords: ["format", "look"]) {
+                copyTileStyle(from: nil)
+            })
+        }
+        if canEdit && !isGraph && selectionCount > 0 && DashboardClipboard.hasTileStyle {
+            items.append(.init(id: "edit.pasteStyle", title: DashboardMenuTitles.pasteStyle(count: selectionCount),
+                               section: .commands, systemImage: "paintbrush.pointed", shortcut: "⌥⌘V",
+                               keywords: ["format", "look"]) {
+                pasteTileStyle(onto: nil)
+            })
+        }
+        if canEdit && !isGraph && selectionCount > 0 {
+            items.append(.init(id: "edit.resetStyle", title: DashboardMenuTitles.resetStyle(count: selectionCount),
+                               section: .commands, systemImage: "arrow.counterclockwise",
+                               keywords: ["format", "look", "default", "clear"]) {
+                applyTileStyle(resetTileStyle, to: nil, undoName: "Reset Style")
+            })
+        }
+        if canEdit && !isGraph && selectionCount == 1 {
+            items.append(.init(id: "edit.setDefaultStyle", title: "Set as Default Style", section: .commands,
+                               systemImage: "star", keywords: ["format", "look", "new tiles"]) {
+                setDefaultTileStyle(from: nil)
+            })
+        }
+        if canEdit && defaultTileStyle != nil {
+            items.append(.init(id: "edit.clearDefaultStyle", title: "Clear Default Style", section: .commands,
+                               systemImage: "star.slash", keywords: ["format", "look", "new tiles"]) {
+                clearDefaultTileStyle()
+            })
+        }
         if canEdit && selectionCount > 0 {
             items.append(.init(id: "edit.duplicate", title: isGraph ? "Duplicate Node" : "Duplicate Tile", section: .commands,
                                systemImage: "square.on.square", shortcut: "⌘D", keywords: ["copy"]) {
@@ -4828,15 +4898,15 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             items.append(.init(id: "view.actualSize", title: "Actual Size", section: .commands, systemImage: "1.magnifyingglass", shortcut: "⌘0", keywords: ["zoom", "100%"]) {
                 post(.dashboardViewportZoomRequested, ViewportZoomCommand.actualSize)
             })
-            items.append(.init(id: "view.grid", title: showGridEnabled ? "Hide Grid" : "Show Grid", section: .commands, systemImage: "grid") {
+            items.append(.init(id: "view.grid", title: showGridEnabled ? "Hide Grid" : "Show Grid", section: .commands, systemImage: "grid", shortcut: "⌘'") {
                 showGridEnabled.toggle()
             })
             items.append(.init(id: "view.snap", title: snapToGridEnabled ? "Turn Off Snap to Grid" : "Turn On Snap to Grid",
-                               section: .commands, systemImage: "dot.square", shortcut: "⌥⌘G") {
+                               section: .commands, systemImage: "dot.square", shortcut: "⇧⌘'") {
                 snapToGridEnabled.toggle()
             })
             items.append(.init(id: "view.guides", title: showGuidesEnabled ? "Hide Guides" : "Show Guides",
-                               section: .commands, systemImage: "ruler", shortcut: "⌘'") {
+                               section: .commands, systemImage: "ruler", shortcut: "⌘;") {
                 showGuidesEnabled.toggle()
             })
         }
@@ -4849,7 +4919,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             showSystemUsage.toggle()
         })
         #if os(macOS)
-        let variablesShortcut: String? = "⌥⌘V"
+        let variablesShortcut: String? = "⌃⌘V"
         #else
         let variablesShortcut: String? = nil
         #endif
@@ -4857,7 +4927,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             post(.relayShowSharedValues)
         })
         #if os(macOS)
-        items.append(.init(id: "window.rosters", title: "Rosters", section: .commands, systemImage: "person.3", shortcut: "⌥⌘R", keywords: ["people", "team"]) {
+        items.append(.init(id: "window.rosters", title: "Rosters", section: .commands, systemImage: "person.3", shortcut: "⌃⌘R", keywords: ["people", "team"]) {
             post(.dashboardShowRostersRequested)
         })
         #endif
@@ -5003,7 +5073,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     /// Selects a tile and centres the canvas on it at the current zoom.
     private func revealTile(id: UUID) {
         guard let tile = selectedTabSafe?.tiles.first(where: { $0.id == id }) else { return }
-        if !isLiveMode { selectedTileIDs = [id] }
+        if !isLiveMode {
+            selectedTileIDs = [id]
+            followSelectionInInspector(ordered: [id])
+        }
         let size = effectiveTileSize(for: tile)
         let center = CGPoint(x: tile.offset.width + size.width / 2, y: tile.offset.height + size.height / 2)
         let zoom = max(0.0001, canvasViewportZoom)
@@ -5126,6 +5199,67 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         DashboardClipboard.copyTiles(tabs[selectedTabIndex].tiles.filter { ids.contains($0.id) })
     }
 
+    /// Edit ▸ Copy Style: the look of `tileID`, or of the one selected tile.
+    private func copyTileStyle(from tileID: UUID?) {
+        guard layoutMode == .canvas, let tab = selectedTabSafe else { return }
+        let id = tileID ?? (selectedTileIDs.count == 1 ? selectedTileIDs.first : nil)
+        guard let id, let tile = tab.tiles.first(where: { $0.id == id }) else { return }
+        DashboardClipboard.copyTileStyle(TileStyle(tile: tile))
+    }
+
+    /// What Reset Style gives tiles: the dashboard's default style, or a new tile's look.
+    private var resetTileStyle: TileStyle { defaultTileStyle ?? .standard }
+
+    /// Edit ▸ Set as Default Style: new tiles in this dashboard start with the look of
+    /// `tileID` (or the one selected tile), and Reset Style returns tiles to it. One undo step.
+    private func setDefaultTileStyle(from tileID: UUID?) {
+        guard canApplyCanvasMenuEdit, let tab = selectedTabSafe else { return }
+        let id = tileID ?? (selectedTileIDs.count == 1 ? selectedTileIDs.first : nil)
+        guard let id, let tile = tab.tiles.first(where: { $0.id == id }) else { return }
+        let style = TileStyle(tile: tile)
+        // A plain new tile's look needs no default.
+        let newDefault: TileStyle? = style == .standard ? nil : style
+        guard newDefault != defaultTileStyle else { return }
+        pushUndoSnapshot("Set as Default Style")
+        defaultTileStyle = newDefault
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced(reconcileGraphNodes: false)
+    }
+
+    /// Edit ▸ Clear Default Style: new tiles go back to a plain look. One undo step.
+    private func clearDefaultTileStyle() {
+        guard canApplyCanvasMenuEdit, defaultTileStyle != nil else { return }
+        pushUndoSnapshot("Clear Default Style")
+        defaultTileStyle = nil
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced(reconcileGraphNodes: false)
+    }
+
+    /// Edit ▸ Paste Style: gives `ids` (or the selection) the copied look.
+    private func pasteTileStyle(onto ids: Set<UUID>?) {
+        guard let style = DashboardClipboard.pastedTileStyle() else { return }
+        applyTileStyle(style, to: ids, undoName: "Paste Style")
+    }
+
+    /// Gives `ids` (or the selection) `style`, as one undo step: Paste Style, and Reset Style
+    /// with a new tile's look. Their content, place, size and module layout stay.
+    private func applyTileStyle(_ style: TileStyle, to ids: Set<UUID>?, undoName: String) {
+        guard canApplyCanvasMenuEdit else { return }
+        let targets = ids ?? selectedTileIDs
+        guard !targets.isEmpty else { return }
+        var tab = tabs[selectedTabIndex]
+        for idx in tab.tiles.indices where targets.contains(tab.tiles[idx].id) {
+            style.apply(to: &tab.tiles[idx])
+        }
+        guard tab != tabs[selectedTabIndex] else { return }
+        pushUndoSnapshot(undoName)
+        // Before the change lands, so an open inspector knows to re-seed when it does.
+        NotificationCenter.default.post(name: .tileStylePasted, object: targets)
+        tabs[selectedTabIndex] = tab
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced()
+    }
+
     /// Pastes copied tiles (from any tab or dashboard) as new tiles: centred on the pointer
     /// when it's over the empty canvas, otherwise where they were copied from, stepping
     /// down and right while that spot is taken. Selects them; one undo step.
@@ -5190,6 +5324,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         pushUndoSnapshot(pasted.count == 1 ? "Paste Tile" : "Paste Tiles")
         tabs[selectedTabIndex].tiles.append(contentsOf: pasted)
         selectedTileIDs = Set(pasted.map(\.id))
+        followSelectionInInspector(
+            ordered: pasted.map(\.id),
+            copyOf: Dictionary(zip(copied.map(\.id), pasted.map(\.id)), uniquingKeysWith: { first, _ in first })
+        )
         saveState.hasUnsavedChanges = true
         scheduleTabsSaveDebounced()
     }
@@ -5227,18 +5365,56 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         scheduleTabsSaveDebounced(reconcileGraphNodes: false)
     }
 
-    /// ⌘= for Zoom In alongside the menu item's ⌘+ (a menu item takes only one shortcut),
-    /// so zooming in doesn't need Shift on layouts where + is shifted.
+    /// ⌘= and ⇧⌘= for Zoom In alongside the menu item's ⌘+ (a menu item takes only one
+    /// shortcut). ⌘= zooms without Shift on layouts where + is shifted; ⇧⌘= is how ⌘+ is
+    /// typed there, and the menu's ⌘+ never matches it (tested with real keys).
     private var zoomInAlternateShortcut: some View {
+        ZStack {
+            zoomInShortcut([.command])
+            zoomInShortcut([.command, .shift])
+        }
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
+    private func zoomInShortcut(_ modifiers: EventModifiers) -> some View {
         Button("Zoom In") {
             guard !isLiveMode else { return }
             NotificationCenter.default.post(name: .dashboardViewportZoomRequested, object: ViewportZoomCommand.zoomIn)
         }
-        .keyboardShortcut("=", modifiers: [.command])
+        .keyboardShortcut("=", modifiers: modifiers)
         .buttonStyle(.plain)
         .opacity(0)
         .frame(width: 0, height: 0)
+    }
+
+    /// The tab-switching keys of Safari, Finder and Xcode (⇧⌘[ ⇧⌘] and ⌃⇧Tab ⌃Tab), alongside
+    /// the Tabs menu's ⌘[ and ⌘] (a menu item takes only one shortcut). Like those, they work in
+    /// Live Mode.
+    private var tabSwitchAlternateShortcuts: some View {
+        ZStack {
+            tabSwitchShortcut("Select Previous Tab", .dashboardSelectPreviousTabRequested, "[", [.command, .shift])
+            tabSwitchShortcut("Select Next Tab", .dashboardSelectNextTabRequested, "]", [.command, .shift])
+            tabSwitchShortcut("Select Previous Tab", .dashboardSelectPreviousTabRequested, .tab, [.control, .shift])
+            tabSwitchShortcut("Select Next Tab", .dashboardSelectNextTabRequested, .tab, [.control])
+        }
+        .frame(width: 0, height: 0)
         .accessibilityHidden(true)
+    }
+
+    private func tabSwitchShortcut(
+        _ title: String,
+        _ request: Notification.Name,
+        _ key: KeyEquivalent,
+        _ modifiers: EventModifiers
+    ) -> some View {
+        Button(title) {
+            NotificationCenter.default.post(name: request, object: nil)
+        }
+        .keyboardShortcut(key, modifiers: modifiers)
+        .buttonStyle(.plain)
+        .opacity(0)
+        .frame(width: 0, height: 0)
     }
 
     /// View ▸ Zoom In / Zoom Out / Actual Size on the canvas viewport, with the same limits
@@ -7906,7 +8082,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 showingPCOConfigForTab = true
             },
             tileHeightPoints: effectiveSize(for: tileValue).height,
-            defaultTileSize: defaultTileSize
+            defaultTileSize: defaultTileSize,
+            defaultTileStyle: defaultTileStyle
         )
         .id(tileValue.id)
     }
@@ -7917,6 +8094,30 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         /// Call before a canvas edit to record it as one undo step (see `DashboardCanvasUndoBridge`).
         private func pushUndoSnapshot(_ actionName: String = "Edit Dashboard") {
             undoBridge.registerUndo(actionName: actionName, undoManager: systemUndoManager)
+        }
+
+        /// Every rename (inspector, the tile itself, Rename Tile…, the Overview) comes here:
+        /// one "Rename Tile" undo step, and nothing at all when the name didn't change.
+        private func renameTile(_ tileID: UUID, inTab tabID: UUID, to name: String) {
+            guard let renamed = DashboardTabIdentityMutation.renamedTile(tileID, tabID: tabID, to: name, in: tabs) else { return }
+            pushUndoSnapshot("Rename Tile")
+            DashboardTabIdentityMutation.replaceTile(renamed, tabID: tabID, tileID: tileID, in: &tabs)
+            saveState.hasUnsavedChanges = true
+            scheduleTabsSaveDebounced()
+        }
+
+        /// Rename Tile…: opens the inspector on the tile (the one selected tile when nil)
+        /// and puts the cursor in its name field.
+        private func beginRenameTile(_ tileID: UUID?) {
+            guard !isLiveMode, layoutMode != .graph else { return }
+            guard let id = tileID ?? (selectedTileIDs.count == 1 ? selectedTileIDs.first : nil),
+                  tabs.indices.contains(selectedTabIndex),
+                  tabs[selectedTabIndex].tiles.contains(where: { $0.id == id }) else { return }
+            canvasActions.editRequested(tileID: id, selectFirstModule: false)
+            // The inspector may still be appearing; give it a moment to build its field.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                NotificationCenter.default.post(name: .focusTileNameFieldRequested, object: id)
+            }
         }
 
         private func undo() { systemUndoManager?.undo() }
@@ -8335,6 +8536,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             
             // We'll collect the IDs of the new copies to select them afterward.
             var newSelection: Set<UUID> = []
+            var copies: [(original: UUID, copy: UUID)] = []
             
             // Copies go in the nearest free spot beside the originals (as a group, so their
             // arrangement holds); a slight offset when the canvas has no room for that.
@@ -8361,11 +8563,16 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 let newTile = duplicatedTile(from: tile, offset: newOffset)
                 
                 newSelection.insert(newTile.id)
+                copies.append((tile.id, newTile.id))
                 tiles.append(newTile)
             }
             
             tabs[selectedTabIndex].tiles = tiles
             selectedTileIDs = newSelection
+            followSelectionInInspector(
+                ordered: copies.map(\.copy),
+                copyOf: Dictionary(copies, uniquingKeysWith: { first, _ in first })
+            )
             
             saveState.hasUnsavedChanges = true
             scheduleTabsSaveDebounced()
@@ -8727,12 +8934,14 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 canvasSize: canvas
             )
 
-            let new = DashboardTileModel(
+            var new = DashboardTileModel(
+                name: TileEditorCopy.nextTileName(in: tabs[selectedTabIndex].tiles),
                 kind: .empty,
                 modules: module.map { [DashboardModuleModel.newModule(kind: $0, order: 0)] },
                 offset: foundOffset,
                 showsTitle: false
             )
+            defaultTileStyle?.apply(to: &new)
             
             tabs[selectedTabIndex].tiles.append(new)
             selectedTileIDs = [new.id]
@@ -9107,7 +9316,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             settings: captureSettingsSnapshot(),
             canvasGuides: selectedTabGuides,
             referenceCanvasSize: canvasSize,
-            universalGraph: universalGraph
+            universalGraph: universalGraph,
+            defaultTileStyle: defaultTileStyle
         )
     }
 
@@ -9661,7 +9871,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             settings: captureSettingsSnapshot(),
             canvasGuides: selectedTabGuides,
             referenceCanvasSize: canvasSize,
-            universalGraph: universalGraph
+            universalGraph: universalGraph,
+            defaultTileStyle: defaultTileStyle
         )
     }
 
@@ -9923,6 +10134,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
         tabs = tabsWithCorrectedOwnership
         universalGraph = payload.universalGraph
+        defaultTileStyle = payload.defaultTileStyle
         pendingButtonTriggerReconcile = true
         sharedRosters = migratedRosters.rosters
         if !payload.canvasGuides.isEmpty,
@@ -10128,6 +10340,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
         canvasActions.onUndoSnapshot = { title in
             pushUndoSnapshot(title)
+        }
+        canvasActions.onRenameTile = { tileID, name in
+            renameTile(tileID, inTab: tabBinding.wrappedValue.id, to: name)
         }
         canvasActions.onResizeBegan = {
             pushUndoSnapshot("Resize Tile")
@@ -10443,6 +10658,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         // The shared ("All tabs") automation belongs to the document, like its tabs. Without
         // this, a new dashboard ran the previous one's shared graph.
         universalGraph = nil
+        defaultTileStyle = nil
         fitCanvasToViewport()
         lastSavedURL = nil
         restoredWorkingDocumentCandidate = nil
@@ -10491,7 +10707,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         let tiles: [DashboardTileModel] = candidates.map { candidate in
             let rect = frames[candidate.id] ?? CGRect(origin: .zero, size: CGSize(width: 320, height: 240))
             let (offset, size) = OnboardingReviewLayout.offsetAndSize(for: rect)
-            return DashboardTileModel(kind: .empty, modules: [candidate.module], offset: offset, size: size, showsTitle: true)
+            // Named after what the wizard showed for it, so its header row isn't blank.
+            return DashboardTileModel(name: candidate.title, kind: .empty, modules: [candidate.module], offset: offset, size: size, showsTitle: true)
         }
 
         canvasBoundsStore.size = canvasSize

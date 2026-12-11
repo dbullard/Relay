@@ -32,7 +32,6 @@ struct TimeModuleView: View {
     }
 
     @Environment(\.tileTextFormatting) private var tileTextFormatting
-    @Environment(\.tileCornerRadius) private var tileCornerRadius
     @Environment(\.dashboardIsTextInputActive) private var isTextInputActive
     // MARK: - Text Formatting Helpers
 
@@ -279,7 +278,6 @@ struct TimeModuleView: View {
         }
         .multilineTextAlignment(resolvedTextAlignment)
         .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
-        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
         // Timer receives moved to per-mode subviews for performance.
         .onChange(of: countdownSeconds, initial: false) { _, newValue in
             // When the configured countdown duration changes (from the Tile Edit view),
@@ -371,6 +369,9 @@ struct TimeModuleView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(clockTimeString)
                 .font(timeFont)
+                .lineLimit(1)
+                // A clock never wraps mid-number: in a narrow module it shrinks to fit.
+                .minimumScaleFactor(0.3)
                 .foregroundStyle(resolvedPrimaryColor)
 
             if clockShowsDate {
@@ -417,6 +418,8 @@ struct TimeModuleView: View {
                     }
                     Text(isCountdownOver ? "+" + formatSeconds(overrunSeconds) : formatSeconds(remainingSeconds))
                         .font(timeFont)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.3)
                         .foregroundStyle(isCountdownOver ? Color.red : resolvedPrimaryColor)
                         .contentTransition(.numericText())
                 }
@@ -511,6 +514,8 @@ struct TimeModuleView: View {
 
             Text(formatSeconds(timerSeconds))
                 .font(timeFont)
+                .lineLimit(1)
+                .minimumScaleFactor(0.3)
                 .foregroundStyle(resolvedTimerColor)
         }
         .multilineTextAlignment(resolvedTextAlignment)

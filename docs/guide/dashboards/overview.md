@@ -50,11 +50,13 @@ Define a value once and reuse it across text inputs and automations. See [Shared
 | `Cmd-G` | Group selected tiles |
 | `Cmd-Shift-H` | Hide/show selected tiles |
 | `Delete` | Delete selected tiles |
-| `Cmd-Option-G` | Toggle snap to grid |
+| `Cmd-Option-C` / `Cmd-Option-V` | Copy / paste a tile's style |
+| `Cmd-'` | Toggle grid |
+| `Cmd-Shift-'` | Toggle snap to grid |
 | `Cmd-;` | Toggle guides |
-| `Cmd-Option-M` | Toggle auto-hide menu |
+| `Cmd-Option-T` | Toggle auto-hide toolbar |
 | `Cmd-T` | New tab |
-| `Cmd-[` / `Cmd-]` | Select previous / next tab |
+| `Cmd-[` / `Cmd-]` | Select previous / next tab (also `Cmd-Shift-[` / `Cmd-Shift-]` and `Ctrl-Shift-Tab` / `Ctrl-Tab`) |
 | `Cmd-Option-[` / `Cmd-Option-]` | Select first / last tab |
 
 ## Canvas View vs. Live Mode

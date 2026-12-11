@@ -15,9 +15,14 @@ import SwiftUI
 ///
 /// Input the formatter rejects reverts to the last value, with a brief hint below the
 /// field (also announced to VoiceOver) so the revert isn't silent.
+///
+/// `.mixed(true)` (several selected items with different values) shows an empty field
+/// with a "Mixed" prompt; leaving it empty changes nothing, and a number typed into it
+/// is written even when it equals the value shown, so it still reaches every item.
 struct DeferredNumberField<Value: Equatable>: View {
     @Binding private var value: Value
     private let title: String
+    private var isMixed = false
     private let parse: (String) -> Value?
     private let format: (Value) -> String
     private let invalidInputMessage: String
@@ -65,13 +70,24 @@ struct DeferredNumberField<Value: Equatable>: View {
         )
     }
 
+    /// Shows an empty field with a "Mixed" prompt while `isMixed` is true.
+    func mixed(_ isMixed: Bool) -> Self {
+        var copy = self
+        copy.isMixed = isMixed
+        return copy
+    }
+
     var body: some View {
-        TextField(title, text: $text)
+        TextField(title, text: $text, prompt: isMixed ? Text("Mixed") : nil)
             .focused($isFocused)
-            .onAppear { text = formattedText(for: value) }
+            .onAppear { text = displayedText(for: value) }
             .onChange(of: value) { _, newValue in
                 guard !isFocused else { return }
-                text = formattedText(for: newValue)
+                text = displayedText(for: newValue)
+            }
+            .onChange(of: isMixed) { _, _ in
+                guard !isFocused else { return }
+                text = displayedText(for: value)
             }
             .onChange(of: isFocused) { _, focused in
                 if !focused { commit() }
@@ -130,10 +146,20 @@ struct DeferredNumberField<Value: Equatable>: View {
         format(value)
     }
 
+    private func displayedText(for value: Value) -> String {
+        isMixed ? "" : format(value)
+    }
+
     private func commit(showsHintOnRevert: Bool = true) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Left empty while mixed: keep each item's own value.
+        if isMixed, trimmed.isEmpty {
+            invalidInputHint = nil
+            text = ""
+            return
+        }
         guard let parsed = parse(trimmed) else {
-            let reverted = formattedText(for: value)
+            let reverted = displayedText(for: value)
             if showsHintOnRevert, text != reverted {
                 showInvalidInputHint()
             }
@@ -142,7 +168,8 @@ struct DeferredNumberField<Value: Equatable>: View {
         }
         invalidInputHint = nil
         // Only write when the number changed, so leaving an untouched field adds no undo step.
-        if parsed != value {
+        // While mixed, the shown value is only one item's, so write it anyway.
+        if parsed != value || isMixed {
             value = parsed
         }
         // Show what the binding kept, which may be clamped to its allowed range.
