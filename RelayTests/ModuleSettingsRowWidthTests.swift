@@ -85,6 +85,22 @@ final class ModuleSettingsRowWidthTests: XCTestCase {
         }
     }
 
+    /// Button settings with every optional row showing: fixed columns, a long button name,
+    /// confirmation, a selected-tab state with overrides, and the result badge duration.
+    func testTheButtonSettingsFitTheInspector() {
+        var button = ButtonConfig(title: "Start the pre-service countdown and walk-in loop", subtitle: "Main auditorium")
+        button.actions = [ButtonActionEntry(action: .internalCommand(.resyncDeviceNames)), ButtonActionEntry()]
+        button.behavior.requiresConfirmation = true
+        button.statePresentation.source = .selectedTab
+        button.statePresentation.activeTitle = "Countdown running"
+        button.statePresentation.inactiveSubtitle = "Ready"
+        button.feedback.showsResultBadge = true
+        var model = ButtonModuleModel(buttons: [button, ButtonConfig(title: "Stop")])
+        model.layout.columnsPerRow = 2
+        let view = ButtonModuleSettingsView(model: .constant(model), onPersist: {})
+        XCTAssertLessThanOrEqual(fittedWidth(view), panelWidth, "Button settings are \(fittedWidth(view)) pt wide")
+    }
+
     func testASwitchRowFits() {
         let row = Toggle("Link to RTA in this tab", isOn: .constant(true))
             .toggleStyle(ModuleSettingsSwitchStyle())
