@@ -180,16 +180,11 @@ struct DocumentModuleSettingsView: View {
     @State private var isGeneratingSnapshot = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Document")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
+        ModuleSettingsSection("Document") {
             HStack(spacing: 8) {
                 Image(systemName: "doc.text")
                     .foregroundStyle(.secondary)
                 Text(displayLabel)
-                    .font(.callout)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(displayLabel == "No document selected" ? .secondary : .primary)
@@ -225,13 +220,17 @@ struct DocumentModuleSettingsView: View {
             }
 
             if let pageCount = resolvedPDFPageCount, pageCount >= 1 {
-                Picker("Page", selection: selectedPageBinding(pageCount: pageCount)) {
-                    ForEach(1...pageCount, id: \.self) { page in
-                        Text("Page \(page)")
-                            .tag(page)
+                ModuleSettingsRow("Page") {
+                    Picker("Page", selection: selectedPageBinding(pageCount: pageCount)) {
+                        ForEach(1...pageCount, id: \.self) { page in
+                            Text("Page \(page)")
+                                .tag(page)
+                        }
                     }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.menu)
             }
 
 #if os(iOS)
@@ -240,10 +239,7 @@ struct DocumentModuleSettingsView: View {
             let displayExt = (model.displayName ?? model.cachedFilePath ?? "")
                 .split(separator: ".").last.map(String.init)?.lowercased() ?? ""
             if displayExt == "doc", model.cachedFilePath != nil {
-                Text("Legacy .doc files cannot be page-navigated on iOS. Re-save as .docx or PDF to enable page selection.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                ModuleSettingsFootnote("Legacy .doc files cannot be page-navigated on iOS. Re-save as .docx or PDF to enable page selection.")
             }
 #endif
 

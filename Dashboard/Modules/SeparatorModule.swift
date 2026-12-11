@@ -204,14 +204,9 @@ struct SeparatorModuleSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Separator")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
+        ModuleSettingsSection("Separator") {
             HStack(spacing: 12) {
                 Text("Thickness")
-                    .frame(width: 70, alignment: .leading)
 
                 Slider(
                     value: Binding(
@@ -226,51 +221,58 @@ struct SeparatorModuleSettingsView: View {
                     step: 1
                 )
 
-                Text("\(Int(draft.thickness))")
-                    .font(.caption)
+                Text("\(Int(draft.thickness)) pt")
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, alignment: .trailing)
+                    .frame(minWidth: 34, alignment: .trailing)
             }
 
-            Picker("Style", selection: Binding(
-                get: { draft.style },
-                set: { newValue in
-                    draft.style = newValue
-                    model = draft
-                    onPersist()
-                }
-            )) {
-                ForEach(SeparatorModuleModel.LineStyle.allCases, id: \.self) { style in
-                    Text(style.displayName).tag(style)
-                }
-            }
-            .pickerStyle(.segmented)
-
-            ColorPicker(
-                "Color",
-                selection: Binding(
-                    get: { draft.color?.color ?? .white },
+            ModuleSettingsRow("Style") {
+                Picker("Style", selection: Binding(
+                    get: { draft.style },
                     set: { newValue in
-                        draft.color = CodableColor(newValue)
+                        draft.style = newValue
                         model = draft
                         onPersist()
                     }
-                ),
-                supportsOpacity: false
-            )
-
-            Button("Reset color") {
-                draft.color = nil
-                model = draft
-                onPersist()
+                )) {
+                    ForEach(SeparatorModuleModel.LineStyle.allCases, id: \.self) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
+
+            ModuleSettingsRow("Color") {
+                if draft.color != nil {
+                    Button("Reset") {
+                        draft.color = nil
+                        model = draft
+                        onPersist()
+                    }
 #if os(macOS)
-            .dashboardLinkButtonStyle()
+                    .dashboardLinkButtonStyle()
 #else
-            .buttonStyle(.borderless)
+                    .buttonStyle(.borderless)
 #endif
+                }
+
+                ColorPicker(
+                    "Color",
+                    selection: Binding(
+                        get: { draft.color?.color ?? .white },
+                        set: { newValue in
+                            draft.color = CodableColor(newValue)
+                            model = draft
+                            onPersist()
+                        }
+                    ),
+                    supportsOpacity: false
+                )
+                .labelsHidden()
+            }
         }
-        .padding(.vertical, 6)
         .onChange(of: model, initial: false) { _, newValue in
             draft = newValue
         }

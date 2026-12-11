@@ -482,12 +482,8 @@ struct TextModuleSettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
             headerSettings
 
-            Divider().opacity(0.35)
-
             contentEditor
         }
-        .padding(.vertical, 6)
-        .toggleStyle(.switch)
         .onAppear {
             #if os(macOS)
             editor.setIfNeeded(from: model.content)
@@ -536,11 +532,7 @@ struct TextModuleSettingsView: View {
     #endif
 
     private var headerSettings: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Title")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
+        ModuleSettingsSection("Title") {
             TextField(
                 "Optional title (e.g. Notes)",
                 text: Binding(
@@ -580,10 +572,7 @@ struct TextModuleSettingsView: View {
 
     @ViewBuilder
     private var contentEditor: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Content")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        ModuleSettingsSection("Content") {
 
             #if os(macOS)
             let fontOptions = ["System"] + NSFontManager.shared.availableFontFamilies.sorted()

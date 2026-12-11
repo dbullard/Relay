@@ -248,95 +248,91 @@ struct WebpageModuleSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Webpage")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 8) {
-                // Commits on Return or focus loss, not per keystroke: every commit
-                // reloads the page.
-                TextField("https://example.com", text: $urlInput)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($urlFieldFocused)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    #endif
-                    .onSubmit { commitURLInput() }
-                    .onAppear {
-                        urlInput = model.urlString
-                    }
-                    .onDisappear { commitURLInput() }
-                    .onChange(of: urlFieldFocused) { _, focused in
-                        if !focused { commitURLInput() }
-                    }
-                    .onChange(of: model.urlString, initial: false) { _, newValue in
-                        if urlInput != newValue && !urlFieldFocused {
-                            urlInput = newValue
+            ModuleSettingsSection("Page") {
+                HStack(spacing: 8) {
+                    // Commits on Return or focus loss, not per keystroke: every commit
+                    // reloads the page.
+                    TextField("https://example.com", text: $urlInput)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($urlFieldFocused)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                        .onSubmit { commitURLInput() }
+                        .onAppear {
+                            urlInput = model.urlString
                         }
-                    }
-
-                Button {
-                    toggleCurrentFavorite()
-                } label: {
-                    Image(systemName: currentURLIsFavorite ? "star.fill" : "star")
-                }
-                .buttonStyle(.borderless)
-                .help(currentURLIsFavorite ? "Remove URL from favorites" : "Save URL as favorite")
-                .disabled(model.normalizedURL == nil)
-            }
-
-            if !model.trimmedURLString.isEmpty && model.normalizedURL == nil {
-                Text("Enter a valid http or https URL.")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-
-            DisclosureGroup(isExpanded: $favoritesExpanded) {
-                if favoritesStore.favorites.isEmpty {
-                    Text("No saved favorites")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(favoritesStore.favorites) { favorite in
-                            HStack(spacing: 8) {
-                                Button {
-                                    applyFavorite(favorite)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(favorite.title)
-                                            .foregroundStyle(.primary)
-                                        Text(favorite.trimmedURLString)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .buttonStyle(.plain)
-
-                                Button(role: .destructive) {
-                                    favoritesStore.removeFavorite(id: favorite.id)
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Remove Favorite")
+                        .onDisappear { commitURLInput() }
+                        .onChange(of: urlFieldFocused) { _, focused in
+                            if !focused { commitURLInput() }
+                        }
+                        .onChange(of: model.urlString, initial: false) { _, newValue in
+                            if urlInput != newValue && !urlFieldFocused {
+                                urlInput = newValue
                             }
                         }
+
+                    Button {
+                        toggleCurrentFavorite()
+                    } label: {
+                        Image(systemName: currentURLIsFavorite ? "star.fill" : "star")
                     }
-                    .padding(.top, 4)
+                    .buttonStyle(.borderless)
+                    .help(currentURLIsFavorite ? "Remove URL from favorites" : "Save URL as favorite")
+                    .disabled(model.normalizedURL == nil)
                 }
-            } label: {
-                Label("Favorites", systemImage: "star")
+
+                if !model.trimmedURLString.isEmpty && model.normalizedURL == nil {
+                    Text("Enter a valid http or https URL.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+
+                DisclosureGroup(isExpanded: $favoritesExpanded) {
+                    if favoritesStore.favorites.isEmpty {
+                        Text("No saved favorites")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(favoritesStore.favorites) { favorite in
+                                HStack(spacing: 8) {
+                                    Button {
+                                        applyFavorite(favorite)
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(favorite.title)
+                                                .foregroundStyle(.primary)
+                                            Text(favorite.trimmedURLString)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Button(role: .destructive) {
+                                        favoritesStore.removeFavorite(id: favorite.id)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Remove favorite")
+                                }
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
+                } label: {
+                    Label("Favorites", systemImage: "star")
+                }
             }
 
-            HStack {
-                Text("Auto-refresh")
-                Spacer()
+            ModuleSettingsSection("Refresh") {
                 Toggle(
                     "Auto-refresh",
                     isOn: Binding(
@@ -349,65 +345,72 @@ struct WebpageModuleSettingsView: View {
                         }
                     )
                 )
-                .labelsHidden()
-            }
 
-            if model.effectiveRefreshIntervalSeconds != nil {
-                HStack {
-                    Text("Refresh every")
-                    Spacer()
-                    Stepper(value: refreshBinding, in: 15...3600, step: 15) {
+                if model.effectiveRefreshIntervalSeconds != nil {
+                    ModuleSettingsRow("Refresh every") {
                         Text("\(Int(model.clampedRefreshIntervalSeconds)) sec")
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
+                        Stepper("Refresh every", value: refreshBinding, in: 15...3600, step: 15)
+                            .labelsHidden()
                     }
                 }
             }
 
-            Picker("Session", selection: Binding(
-                get: { model.sessionMode },
-                set: { newValue in
-                    model.sessionMode = newValue
-                    onPersist()
+            ModuleSettingsSection(
+                "Behavior",
+                footnote: "Back, forward, reload, and open externally are available only while editing the module."
+            ) {
+                ModuleSettingsRow("Session") {
+                    Picker("Session", selection: Binding(
+                        get: { model.sessionMode },
+                        set: { newValue in
+                            model.sessionMode = newValue
+                            onPersist()
+                        }
+                    )) {
+                        ForEach(WebpageModuleModel.SessionMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-            )) {
-                ForEach(WebpageModuleModel.SessionMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
+
+                ModuleSettingsRow("Render mode") {
+                    Picker("Render mode", selection: Binding(
+                        get: { model.renderMode },
+                        set: { newValue in
+                            model.renderMode = newValue
+                            onPersist()
+                        }
+                    )) {
+                        ForEach(WebpageModuleModel.RenderMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
+                Toggle("Allow interaction in Live Mode", isOn: Binding(
+                    get: { model.allowInteractionInLiveMode },
+                    set: { newValue in
+                        model.allowInteractionInLiveMode = newValue
+                        onPersist()
+                    }
+                ))
+
+                if model.sessionMode == .rememberLogin {
+                    Button("Clear saved website session") {
+                        WebpageSessionStore.clearPersistentSession(for: model.id)
+                        NotificationCenter.default.post(name: .webpageModuleResetSession, object: model.id)
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
-            .pickerStyle(.menu)
-
-            Picker("Render mode", selection: Binding(
-                get: { model.renderMode },
-                set: { newValue in
-                    model.renderMode = newValue
-                    onPersist()
-                }
-            )) {
-                ForEach(WebpageModuleModel.RenderMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.menu)
-
-            Toggle("Allow interaction in Live mode", isOn: Binding(
-                get: { model.allowInteractionInLiveMode },
-                set: { newValue in
-                    model.allowInteractionInLiveMode = newValue
-                    onPersist()
-                }
-            ))
-
-            if model.sessionMode == .rememberLogin {
-                Button("Clear saved website session") {
-                    WebpageSessionStore.clearPersistentSession(for: model.id)
-                    NotificationCenter.default.post(name: .webpageModuleResetSession, object: model.id)
-                }
-                .buttonStyle(.borderless)
-            }
-
-            Text("Back, forward, reload, and open externally are available only while editing the module.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 

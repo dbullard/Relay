@@ -138,88 +138,89 @@ struct ImageModuleSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Image")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 8) {
-                Image(systemName: "photo")
-                    .foregroundStyle(.secondary)
-                Text(displayLabel)
-                    .font(.callout)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(displayLabel == "No image selected" ? .secondary : .primary)
-            }
-
-            HStack(spacing: 10) {
-                Button("Choose Image…") {
-                    showingPicker = true
-                }
-                .fileImporter(
-                    isPresented: $showingPicker,
-                    allowedContentTypes: [.image],
-                    allowsMultipleSelection: false
-                ) { result in
-                    switch result {
-                    case .success(let urls):
-                        guard let url = urls.first else { return }
-                        importSelectedImage(from: url)
-                    case .failure(let error):
-                        importErrorMessage = error.localizedDescription
-                    }
-                }
-
-                if model.cachedFilePath != nil {
-                    Button("Clear") {
-                        clearImageSelection()
-                    }
-                }
-
-                Spacer(minLength: 0)
-            }
-
-            Picker(
-                "Scale",
-                selection: Binding(
-                    get: { model.contentMode },
-                    set: { newValue in
-                        model.contentMode = newValue
-                        onPersist()
-                    }
-                )
+            ModuleSettingsSection(
+                "Image",
+                footnote: "Imported images are resized to a maximum 1600 px edge to keep dashboard rendering lightweight."
             ) {
-                ForEach(ImageModuleContentMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
+                HStack(spacing: 8) {
+                    Image(systemName: "photo")
+                        .foregroundStyle(.secondary)
+                    Text(displayLabel)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(displayLabel == "No image selected" ? .secondary : .primary)
+                }
+
+                HStack(spacing: 10) {
+                    Button("Choose Image…") {
+                        showingPicker = true
+                    }
+                    .fileImporter(
+                        isPresented: $showingPicker,
+                        allowedContentTypes: [.image],
+                        allowsMultipleSelection: false
+                    ) { result in
+                        switch result {
+                        case .success(let urls):
+                            guard let url = urls.first else { return }
+                            importSelectedImage(from: url)
+                        case .failure(let error):
+                            importErrorMessage = error.localizedDescription
+                        }
+                    }
+
+                    if model.cachedFilePath != nil {
+                        Button("Clear") {
+                            clearImageSelection()
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
+
+                if isImporting {
+                    Text("Importing image…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if let importErrorMessage, !importErrorMessage.isEmpty {
+                    Text(importErrorMessage)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
             }
-            .pickerStyle(.segmented)
 
-            colorRow(
-                title: "Background",
-                color: Binding(
-                    get: { model.backgroundColor.swiftUIColor },
-                    set: { newValue in
-                        model.backgroundColor = CodableColor(newValue)
-                        onPersist()
+            ModuleSettingsSection("Appearance") {
+                ModuleSettingsRow("Scale") {
+                    Picker(
+                        "Scale",
+                        selection: Binding(
+                            get: { model.contentMode },
+                            set: { newValue in
+                                model.contentMode = newValue
+                                onPersist()
+                            }
+                        )
+                    ) {
+                        ForEach(ImageModuleContentMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
                     }
-                )
-            )
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
 
-            Text("Imported images are resized to a maximum 1600 px edge to keep dashboard rendering lightweight.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if isImporting {
-                Text("Importing image…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let importErrorMessage, !importErrorMessage.isEmpty {
-                Text(importErrorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                ModuleSettingsRow("Background") {
+                    ColorPicker("Background", selection: Binding(
+                        get: { model.backgroundColor.swiftUIColor },
+                        set: { newValue in
+                            model.backgroundColor = CodableColor(newValue)
+                            onPersist()
+                        }
+                    ), supportsOpacity: true)
+                    .labelsHidden()
+                }
             }
         }
     }
@@ -264,17 +265,6 @@ struct ImageModuleSettingsView: View {
         model.cachedFilePath = nil
         importErrorMessage = nil
         onPersist()
-    }
-
-    @ViewBuilder
-    private func colorRow(title: String, color: Binding<Color>) -> some View {
-        HStack {
-            Text(title)
-            Spacer(minLength: 0)
-            ColorPicker("", selection: color, supportsOpacity: true)
-                .labelsHidden()
-        }
-        .font(.caption)
     }
 }
 

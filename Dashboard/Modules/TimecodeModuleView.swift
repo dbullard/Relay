@@ -230,7 +230,8 @@ private struct TimecodeReadout: View {
 /// rundown's current-item marker.
 struct TimecodeSettingsView: View {
     @Binding var config: TimecodeModuleConfig
-    var title: String = "Timecode"
+    /// A caption over the rows, for hosts that don't put them in a ModuleSettingsSection.
+    var title: String? = nil
     let onPersist: () -> Void
 
     @ObservedObject private var service = TimecodeService.shared
@@ -300,63 +301,66 @@ struct TimecodeSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if let title {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
-            Picker("Source", selection: selection) {
-                Section("MIDI") {
-                    Text("Automatic (all sources)").tag("midi:-1")
-                    ForEach(service.sources) { src in
-                        Text(src.name).tag("midi:\(src.id)")
-                    }
-                    if let missing = missingStoredSourceID {
-                        Text("Saved source (not connected)").tag("midi:\(missing)")
-                    }
-                }
-                #if os(macOS)
-                Section("Audio (LTC)") {
-                    ForEach(ltcInputs.devices) { device in
-                        Text(device.name).tag("ltcdev:\(device.uid)")
-                    }
-                    if let missing = missingLTCDeviceUID {
-                        Text("\(config.ltcDeviceName ?? "Saved input") (not connected)").tag("ltcdev:\(missing)")
-                    }
-                }
-                #endif
-                if !hub.availableSources.isEmpty || missingLinkSourceID != nil {
-                    Section("Relay link") {
-                        ForEach(hub.availableSources) { source in
-                            Text(source.name).tag("link:\(source.deviceID)")
+            ModuleSettingsRow("Source") {
+                Picker("Source", selection: selection) {
+                    Section("MIDI") {
+                        Text("Automatic (all sources)").tag("midi:-1")
+                        ForEach(service.sources) { src in
+                            Text(src.name).tag("midi:\(src.id)")
                         }
-                        if let missing = missingLinkSourceID {
-                            Text("\(config.linkSourceName ?? "Saved device") (not sharing)").tag("link:\(missing)")
+                        if let missing = missingStoredSourceID {
+                            Text("Saved source (not connected)").tag("midi:\(missing)")
                         }
                     }
+                    #if os(macOS)
+                    Section("Audio (LTC)") {
+                        ForEach(ltcInputs.devices) { device in
+                            Text(device.name).tag("ltcdev:\(device.uid)")
+                        }
+                        if let missing = missingLTCDeviceUID {
+                            Text("\(config.ltcDeviceName ?? "Saved input") (not connected)").tag("ltcdev:\(missing)")
+                        }
+                    }
+                    #endif
+                    if !hub.availableSources.isEmpty || missingLinkSourceID != nil {
+                        Section("Relay link") {
+                            ForEach(hub.availableSources) { source in
+                                Text(source.name).tag("link:\(source.deviceID)")
+                            }
+                            if let missing = missingLinkSourceID {
+                                Text("\(config.linkSourceName ?? "Saved device") (not sharing)").tag("link:\(missing)")
+                            }
+                        }
+                    }
                 }
+                .labelsHidden()
             }
 
             #if os(macOS)
             if config.linkSourceDeviceID == nil, let uid = config.ltcInput?.deviceUID {
-                LTCChannelPicker(deviceUID: uid, channel: Binding(
-                    get: { config.ltcChannel ?? 0 },
-                    set: { newValue in
-                        config.ltcChannel = newValue
-                        onPersist()
-                    }
-                ))
-                Text("Reads SMPTE LTC from this input channel. Relay listens only while a tile shows it.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                ModuleSettingsRow("Channel") {
+                    LTCChannelPicker(deviceUID: uid, channel: Binding(
+                        get: { config.ltcChannel ?? 0 },
+                        set: { newValue in
+                            config.ltcChannel = newValue
+                            onPersist()
+                        }
+                    ))
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                ModuleSettingsFootnote("Reads SMPTE LTC from this input channel. Relay listens only while a tile shows it.")
             }
             #endif
 
             if hub.availableSources.isEmpty && config.linkSourceDeviceID == nil {
-                Text("To follow another Relay device's timecode, choose a source under Timecode in its Linked Computers settings.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                ModuleSettingsFootnote("To follow another Relay device's timecode, choose a source under Timecode in its Linked Computers settings.")
             }
 
             Button("Refresh devices") {
@@ -367,7 +371,6 @@ struct TimecodeSettingsView: View {
             }
             .dashboardLinkButtonStyle()
         }
-        .padding(.top, 6)
         #if os(macOS)
         .onAppear { ltcInputs.refreshDevices() }
         #endif
@@ -420,17 +423,19 @@ struct TimecodeModuleSettingsHost: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Toggle("Show title", isOn: Binding(
-                get: { config.showHeader },
-                set: { newValue in
-                    config.showHeader = newValue
-                    onPersist()
-                }
-            ))
+            ModuleSettingsSection("General") {
+                Toggle("Show title", isOn: Binding(
+                    get: { config.showHeader },
+                    set: { newValue in
+                        config.showHeader = newValue
+                        onPersist()
+                    }
+                ))
+            }
 
-            TimecodeSettingsView(config: $config, onPersist: onPersist)
+            ModuleSettingsSection("Source") {
+                TimecodeSettingsView(config: $config, onPersist: onPersist)
+            }
         }
-        .toggleStyle(.switch)
-        .padding(.vertical, 6)
     }
 }
