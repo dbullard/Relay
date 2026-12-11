@@ -91,6 +91,14 @@ struct DashboardInspectorPanelView: View {
         }()
 
         let isMultiTileEdit = selectedTileIDs.count > 1
+        // With several tiles selected, the inspector shows one tile's values; these are the
+        // ones that differ between them, shown as "Mixed".
+        let mixedFormatting: TileFormattingMixedState = isMultiTileEdit && tabs.indices.contains(selectedTabIndex)
+            ? TileFormattingMixedState(
+                tiles: tabs[selectedTabIndex].tiles.filter { selectedTileIDs.contains($0.id) },
+                defaultTileSize: defaultTileSize
+            )
+            : TileFormattingMixedState()
 
         // Only the Shure Overview settings list people; skip walking every tile in every
         // tab on each inspector redraw otherwise.
@@ -104,6 +112,7 @@ struct DashboardInspectorPanelView: View {
             tileID: tileValue.id,
             tileHeightPoints: tileHeightPoints,
             isMultiTileEdit: isMultiTileEdit,
+            mixedFormatting: mixedFormatting,
             // "Tile 3" for an unnamed tile, matching the Overview.
             tileName: TileEditorCopy.displayName(
                 tileName: tileValue.name,
@@ -730,8 +739,10 @@ struct DashboardInspectorPanelView: View {
         if let first = sizes.first {
             let fallbackWidth = Int(first.width.rounded())
             let fallbackHeight = Int(first.height.rounded())
-            initialTileSizeWidthSnapshot = widths.count == 1 ? String(widths.first ?? fallbackWidth) : String(fallbackWidth)
-            initialTileSizeHeightSnapshot = heights.count == 1 ? String(heights.first ?? fallbackHeight) : String(fallbackHeight)
+            // Sizes that differ start empty (shown as "Mixed"): an empty field leaves each
+            // tile's own value, where the first tile's number would have been copied to all.
+            initialTileSizeWidthSnapshot = widths.count == 1 ? String(widths.first ?? fallbackWidth) : ""
+            initialTileSizeHeightSnapshot = heights.count == 1 ? String(heights.first ?? fallbackHeight) : ""
 
             if widths.count == 1, heights.count == 1,
                let width = widths.first, let height = heights.first {
@@ -777,6 +788,62 @@ extension View {
 
 /// Tile fields a Formatting control changed, named by key path.
 typealias TileFieldSet = Set<PartialKeyPath<DashboardTileModel>>
+
+/// Which Formatting values differ between the selected tiles. Values are compared as the
+/// inspector shows them: a setting left at its default (nil) matches the same value set
+/// explicitly. The defaults here are the inspector's (`DashboardTileEditView` seeding).
+struct TileFormattingMixedState: Equatable {
+    var fields: TileFieldSet = []
+    var isWidthMixed = false
+    var isHeightMixed = false
+
+    init() {}
+
+    init(tiles: [DashboardTileModel], defaultTileSize: CGSize) {
+        guard let first = tiles.first, tiles.count > 1 else { return }
+        var mixed: TileFieldSet = []
+        func check<V: Equatable>(_ keyPath: PartialKeyPath<DashboardTileModel>, _ value: (DashboardTileModel) -> V) {
+            let shown = value(first)
+            if tiles.dropFirst().contains(where: { value($0) != shown }) { mixed.insert(keyPath) }
+        }
+        check(\DashboardTileModel.backgroundOpacity) { $0.backgroundOpacity }
+        check(\DashboardTileModel.cornerRadius) { $0.cornerRadius }
+        // The colour as drawn: a custom colour, else the style's. Saving any appearance
+        // change stores the style's colour as a custom one, so the two must compare equal.
+        check(\DashboardTileModel.backgroundCustomColor) { tile in
+            ShownColor(tile.backgroundCustomColor ?? CodableColor(tile.backgroundStyle.color))
+        }
+        check(\DashboardTileModel.backgroundGradient) { $0.backgroundGradient }
+        check(\DashboardTileModel.showsTitle) { $0.showsTitle }
+        check(\DashboardTileModel.contentPadding) { $0.resolvedContentPadding }
+        check(\DashboardTileModel.moduleSpacing) { $0.resolvedModuleSpacing }
+        check(\DashboardTileModel.moduleLayout) { $0.moduleLayout }
+        check(\DashboardTileModel.textFontSize) { $0.textFontSize ?? 24 }
+        check(\DashboardTileModel.textFontWeight) { $0.textFontWeight ?? .semibold }
+        check(\DashboardTileModel.textColor) { ShownColor($0.textColor ?? CodableColor(.white)) }
+        check(\DashboardTileModel.textCapitalization) { $0.textCapitalization ?? .normal }
+        check(\DashboardTileModel.textJustification) { $0.textJustification ?? .leading }
+        check(\DashboardTileModel.textVerticalAlignment) { $0.textVerticalAlignment ?? .top }
+        fields = mixed
+
+        let sizes = tiles.map { DashboardTileMetrics.effectiveSize(for: $0, defaultTileSize: defaultTileSize) }
+        isWidthMixed = Set(sizes.map { Int($0.width.rounded()) }).count > 1
+        isHeightMixed = Set(sizes.map { Int($0.height.rounded()) }).count > 1
+    }
+
+    func contains(_ keyPath: PartialKeyPath<DashboardTileModel>) -> Bool {
+        fields.contains(keyPath)
+    }
+
+    /// A colour rounded to what can be seen, so conversion noise doesn't read as Mixed.
+    private struct ShownColor: Equatable {
+        let components: [Int]
+
+        init(_ color: CodableColor) {
+            components = [color.red, color.green, color.blue, color.alpha].map { Int(($0 * 255).rounded()) }
+        }
+    }
+}
 
 /// The tile fields the Formatting controls write, for copying only the changed ones onto
 /// the other selected tiles (see `commitFormattingEdit`).

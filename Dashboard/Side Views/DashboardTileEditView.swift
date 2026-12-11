@@ -52,6 +52,8 @@ struct DashboardTileEditView: View {
     /// When present, we can warn if a module's fixed Height exceeds the tile height.
     let tileHeightPoints: CGFloat?
     let isMultiTileEdit: Bool
+    /// With several tiles selected, the values that differ between them (shown as "Mixed").
+    let mixedFormatting: TileFormattingMixedState
     /// The edited tile's display name (`TileEditorCopy.displayName`), shown in the header.
     let tileName: String
     /// How many tiles the inspector is editing; more than one shows "3 Tiles" in the header.
@@ -208,7 +210,7 @@ struct DashboardTileEditView: View {
     @State private var tileSizeEditTarget: TileSizeEditTarget?
     @FocusState private var tileSizeFieldFocus: TileSizeField?
     
-    @State private var selectedInspectorTab: InspectorTab = .modules
+    @State private var selectedInspectorTab: TileInspectorTab = .modules
     /// Width of the Formatting tab's label column: the widest row label, so every
     /// slider, menu and swatch starts at the same x (see `formattingRowLabel`).
     @State private var formattingLabelWidth: CGFloat = 0
@@ -325,6 +327,7 @@ struct DashboardTileEditView: View {
         tileID: UUID,
         tileHeightPoints: CGFloat? = nil,
         isMultiTileEdit: Bool = false,
+        mixedFormatting: TileFormattingMixedState = TileFormattingMixedState(),
         tileName: String = "",
         selectedTileCount: Int = 1,
         initialPerson: PersonTileModel?,
@@ -408,6 +411,7 @@ struct DashboardTileEditView: View {
         self.tileID = tileID
         self.tileHeightPoints = tileHeightPoints
         self.isMultiTileEdit = isMultiTileEdit
+        self.mixedFormatting = mixedFormatting
         self.tileName = tileName
         self.selectedTileCount = selectedTileCount
         self.initialPerson = initialPerson
@@ -514,7 +518,12 @@ struct DashboardTileEditView: View {
 
 
 
-        _selectedInspectorTab = State(initialValue: isMultiTileEdit ? .formatting : .modules)
+        _selectedInspectorTab = State(initialValue: TileInspectorTabChoice.initialTab(
+            isMultiTileEdit: isMultiTileEdit,
+            hasModules: !modules.isEmpty,
+            wantsModules: pendingModuleCatalogTileID.wrappedValue == tileID || pendingModuleSelectID.wrappedValue != nil,
+            lastPicked: TileInspectorTabChoice.lastPicked
+        ))
         _editableModules = State(initialValue: modules)
     }
 }
@@ -1703,8 +1712,15 @@ extension DashboardTileEditView {
                 #endif
             } else {
                 // Tab selector for the inspector content
-                Picker("Inspector section", selection: $selectedInspectorTab) {
-                    ForEach(InspectorTab.allCases) { tab in
+                // A tab picked here is remembered for the next tile (`TileInspectorTabChoice`).
+                Picker("Inspector section", selection: Binding(
+                    get: { selectedInspectorTab },
+                    set: { tab in
+                        selectedInspectorTab = tab
+                        TileInspectorTabChoice.lastPicked = tab
+                    }
+                )) {
+                    ForEach(TileInspectorTab.allCases) { tab in
                         Text(tab.label).tag(tab)
                     }
                 }
@@ -1760,6 +1776,7 @@ extension DashboardTileEditView {
             consumePendingModuleSelectionIfNeeded()
             rebuildShureChannelDescriptors()
             if pendingModuleCatalogTileID == tileID {
+                selectedInspectorTab = .modules
                 showsModuleCatalogModal = true
                 pendingModuleCatalogTileID = nil
             }
@@ -1769,6 +1786,7 @@ extension DashboardTileEditView {
         }
         .onChange(of: tileID, initial: false) { _, _ in
             if pendingModuleCatalogTileID == tileID {
+                selectedInspectorTab = .modules
                 showsModuleCatalogModal = true
                 pendingModuleCatalogTileID = nil
             }
@@ -1843,8 +1861,9 @@ extension DashboardTileEditView {
         }
         .onChange(of: currentTileSize, initial: false) { _, newValue in
             guard tileSizeFieldFocus == nil else { return }
-            tileSizeWidthText = String(Int(newValue.width.rounded()))
-            tileSizeHeightText = String(Int(newValue.height.rounded()))
+            // A size that still differs between the selected tiles stays empty ("Mixed").
+            tileSizeWidthText = mixedFormatting.isWidthMixed ? "" : String(Int(newValue.width.rounded()))
+            tileSizeHeightText = mixedFormatting.isHeightMixed ? "" : String(Int(newValue.height.rounded()))
             hasStartedTileSizeEdit = false
         }
         .onChange(of: tileID, initial: false) { _, _ in
@@ -2745,6 +2764,8 @@ extension DashboardTileEditView {
         pendingModuleSelectID = nil
         selectedModuleID = moduleID
         selectedModuleIDs = [moduleID]
+        // Chosen to be edited: show it, whichever tab was open.
+        selectedInspectorTab = .modules
     }
 
     private func consumePendingFirstModuleSelectionIfNeeded() {
@@ -2846,9 +2867,11 @@ extension DashboardTileEditView {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         formattingRowLabel("Background Color")
+                        // No opacity here: the Opacity row below sets how see-through the tile is.
                         ColorPicker("Background color", selection: $backgroundColor, supportsOpacity: false)
                             .labelsHidden()
                             .disabled(useGradientBackground)
+                        mixedNote(\DashboardTileModel.backgroundCustomColor)
                     }
                     if useGradientBackground {
                         Text(Self.backgroundColorDisabledReason)
@@ -2861,13 +2884,16 @@ extension DashboardTileEditView {
                     }
                 }
 #if os(macOS)
-                .help(useGradientBackground ? Self.backgroundColorDisabledReason : "Set the tile background color.")
+                .help(useGradientBackground
+                      ? Self.backgroundColorDisabledReason
+                      : "Set the tile background color. Opacity, below, makes it see-through.")
 #endif
 
                 HStack {
                     formattingRowLabel("Gradient")
                     Toggle("Gradient background", isOn: $useGradientBackground)
                         .labelsHidden()
+                    mixedNote(\DashboardTileModel.backgroundGradient)
                 }
 #if os(macOS)
                     .help("Replace the flat background with a top-to-bottom gradient.")
@@ -2902,18 +2928,19 @@ extension DashboardTileEditView {
                     let opacityPercentBinding = Binding<Double>(
                         get: { backgroundOpacity * 100.0 },
                         set: { newValue in
-                            let clamped = max(0.0, min(100.0, newValue))
-                            // Map back into 0.2–1.0 slider range, clamping to that as well.
-                            let asFraction = clamped / 100.0
-                            backgroundOpacity = max(0.2, min(1.0, asFraction))
+                            // The field only accepts 20–100; clamp anyway for the slider's range.
+                            backgroundOpacity = max(0.2, min(1.0, newValue / 100.0))
                         }
                     )
 
                     HStack(spacing: 2) {
+                        // 20–100, the slider's range: a number outside it reverts with a
+                        // "from 20 to 100" hint instead of quietly becoming 20.
                         DeferredNumberField(
-                            value: opacityPercentBinding,
-                            formatter: percentNumberFormatter
+                            value: mixedAware(opacityPercentBinding, \DashboardTileModel.backgroundOpacity, save: pushTileAppearanceLive),
+                            formatter: opacityPercentFormatter
                         )
+                        .mixed(mixedFormatting.contains(\DashboardTileModel.backgroundOpacity))
                         .frame(width: 40)
                         .multilineTextAlignment(.trailing)
                         Text("%")
@@ -2927,7 +2954,7 @@ extension DashboardTileEditView {
 
                     Button {
                         backgroundOpacity = DashboardTileDefaults.backgroundOpacity
-                        pushTileAppearanceLive()
+                        pushTileAppearanceLive(changed: [\DashboardTileModel.backgroundOpacity])
                     } label: {
                         InspectorResetButtonLabel(font: .caption2)
                     }
@@ -2946,9 +2973,10 @@ extension DashboardTileEditView {
                     Slider(value: $cornerRadius, in: 0...40, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
                         DeferredNumberField(
-                            value: $cornerRadius,
+                            value: mixedAware($cornerRadius, \DashboardTileModel.cornerRadius, save: pushTileAppearanceLive),
                             formatter: dimensionNumberFormatter
                         )
+                        .mixed(mixedFormatting.contains(\DashboardTileModel.cornerRadius))
                         .frame(width: 40)
                         .multilineTextAlignment(.trailing)
                         Text("pt")
@@ -2961,7 +2989,7 @@ extension DashboardTileEditView {
                     .foregroundStyle(.secondary)
                     Button {
                         cornerRadius = Double(DashboardTileDefaults.cornerRadius)
-                        pushTileAppearanceLive()
+                        pushTileAppearanceLive(changed: [\DashboardTileModel.cornerRadius])
                     } label: {
                         #if os(iOS)
                         InspectorResetButtonLabel(font: tertiaryLabelFont)
@@ -2983,6 +3011,7 @@ extension DashboardTileEditView {
                     formattingRowLabel("Show Tile Name")
                     Toggle("Show tile name", isOn: $showsTitle)
                         .labelsHidden()
+                    mixedNote(\DashboardTileModel.showsTitle)
                 }
                     .onChange(of: showsTitle, initial: false) { _, _ in
                         hasEditedShowsTitle = true
@@ -3047,43 +3076,9 @@ extension DashboardTileEditView {
             isShowingHelp: $showsTileSizeHelp
         )) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("Width")
-                    TextField("Width", text: $tileSizeWidthText)
-                        .frame(width: 56)
-                        .textFieldStyle(.roundedBorder)
-                        .monospacedDigit()
-                        .focused($tileSizeFieldFocus, equals: .width)
-                        .onSubmit { commitTileSizeFields() }
-
-                    Text("Height")
-                        .padding(.leading, 4)
-                    TextField("Height", text: $tileSizeHeightText)
-                        .frame(width: 56)
-                        .textFieldStyle(.roundedBorder)
-                        .monospacedDigit()
-                        .focused($tileSizeFieldFocus, equals: .height)
-                        .onSubmit { commitTileSizeFields() }
-
-                    Text("pt")
-                        .foregroundStyle(.secondary)
-
-                    Spacer(minLength: 0)
-
-                    Button {
-                        tileSizeWidthText = initialTileSizeWidthText
-                        tileSizeHeightText = initialTileSizeHeightText
-                        tileSizeInputHint = nil
-                        applyTileSizeEdits()
-                    } label: {
-                        InspectorResetButtonLabel(font: .body)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Reset tile size")
-#if os(macOS)
-                    .help("Reset tile size")
-#endif
-                }
+                // One row per dimension, in the shared label column like the other sections.
+                tileSizeRow(.width)
+                tileSizeRow(.height)
                 // Typing used to resize the tile on every keystroke; the size now
                 // applies when you press Return or leave the field.
                 .onChange(of: tileSizeFieldFocus, initial: false) { oldFocus, newFocus in
@@ -3108,21 +3103,74 @@ extension DashboardTileEditView {
                         .transition(.opacity)
                 }
 
-                let labelPrefix = (initialTileSize == nil) ? "Default" : "Original"
-                let labelSize = initialTileSize ?? defaultTileSize
-                Text("\(labelPrefix) \(Int(labelSize.width))×\(Int(labelSize.height)) pt")
-                    #if os(iOS)
-                    .font(secondaryLabelFont)
-                    #else
-                    .font(.caption2)
-                    #endif
-                    .foregroundStyle(.secondary)
+                // With differing sizes there's no one original size to show.
+                if !mixedFormatting.isWidthMixed, !mixedFormatting.isHeightMixed {
+                    let labelPrefix = (initialTileSize == nil) ? "Default" : "Original"
+                    let labelSize = initialTileSize ?? defaultTileSize
+                    Text("\(labelPrefix) \(Int(labelSize.width))×\(Int(labelSize.height)) pt")
+                        #if os(iOS)
+                        .font(secondaryLabelFont)
+                        #else
+                        .font(.caption2)
+                        #endif
+                        .foregroundStyle(.secondary)
+                }
             }
             // Closing the inspector or switching its tab removes the fields before
             // they report losing focus.
             .onDisappear { flushPendingTileSizeEdit() }
         }
     }
+    /// A Tile Size row: label, number field, "pt" and a reset for that dimension, which
+    /// puts back the size the tile had when the inspector opened on it. With several tiles
+    /// of different sizes the field starts empty with a "Mixed" prompt; left empty, each
+    /// tile keeps its own value.
+    private func tileSizeRow(_ field: TileSizeField) -> some View {
+        let isWidth = field == .width
+        let title = isWidth ? "Width" : "Height"
+        let isMixed = isWidth ? mixedFormatting.isWidthMixed : mixedFormatting.isHeightMixed
+        return HStack {
+            formattingRowLabel(title)
+            HStack(spacing: 2) {
+                TextField(title, text: isWidth ? $tileSizeWidthText : $tileSizeHeightText, prompt: isMixed ? Text("Mixed") : nil)
+                    .frame(width: 56)
+                    .textFieldStyle(.roundedBorder)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .focused($tileSizeFieldFocus, equals: field)
+                    .onSubmit { commitTileSizeFields() }
+                Text("pt")
+                    #if os(iOS)
+                    .font(tertiaryLabelFont)
+                    #else
+                    .font(.caption2)
+                    #endif
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Button {
+                if isWidth {
+                    tileSizeWidthText = initialTileSizeWidthText
+                } else {
+                    tileSizeHeightText = initialTileSizeHeightText
+                }
+                tileSizeInputHint = nil
+                applyTileSizeEdits()
+            } label: {
+                #if os(iOS)
+                InspectorResetButtonLabel(font: tertiaryLabelFont)
+                #else
+                InspectorResetButtonLabel(font: .caption2)
+                #endif
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Reset tile \(title.lowercased())")
+#if os(macOS)
+            .help("Reset the tile's \(title.lowercased()) to its size when you opened it")
+#endif
+        }
+    }
+
     var moduleAppearanceSection: some View {
         GroupBox(label: sectionHeader(
             title: "Module Appearance",
@@ -3134,13 +3182,16 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Module Layout")
-                    Picker("Module Layout", selection: $moduleLayout) {
+                    Picker("Module Layout", selection: mixedAware($moduleLayout, \DashboardTileModel.moduleLayout) { _ in
+                        onSaveModuleLayout(moduleLayout)
+                    }) {
                         ForEach(TileModuleLayout.allCases) { layout in
                             Text(layout.label).tag(layout)
                         }
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.moduleLayout)
                 }
 #if os(macOS)
                 .help("Choose how modules stack inside the tile.")
@@ -3174,9 +3225,10 @@ extension DashboardTileEditView {
                     Slider(value: $textFontSize, in: 12...120, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
                         DeferredNumberField(
-                            value: $textFontSize,
+                            value: mixedAware($textFontSize, \DashboardTileModel.textFontSize, save: pushTextFormattingLive),
                             formatter: dimensionNumberFormatter
                         )
+                        .mixed(mixedFormatting.contains(\DashboardTileModel.textFontSize))
                         .frame(width: 40)
                         .multilineTextAlignment(.trailing)
                         Text("pt")
@@ -3189,7 +3241,7 @@ extension DashboardTileEditView {
                     .foregroundStyle(.secondary)
                     Button {
                         textFontSize = DashboardTileDefaults.textFontSize
-                        pushTextFormattingLive()
+                        pushTextFormattingLive(changed: [\DashboardTileModel.textFontSize])
                     } label: {
                         #if os(iOS)
                         InspectorResetButtonLabel(font: tertiaryLabelFont)
@@ -3209,13 +3261,14 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Font Weight")
-                    Picker("Font weight", selection: $textFontWeight) {
+                    Picker("Font weight", selection: mixedAware($textFontWeight, \DashboardTileModel.textFontWeight, save: pushTextFormattingLive)) {
                         ForEach(PersonFontWeight.allCases) { weight in
                             Text(weight.label).tag(weight)
                         }
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.textFontWeight)
                 }
 #if os(macOS)
                 .help("Set the font weight for text in the tile.")
@@ -3225,6 +3278,7 @@ extension DashboardTileEditView {
                     formattingRowLabel("Text Color")
                     ColorPicker("Text color", selection: $textColor, supportsOpacity: true)
                         .labelsHidden()
+                    mixedNote(\DashboardTileModel.textColor)
                 }
 #if os(macOS)
                 .help("Pick the text color used in the tile.")
@@ -3232,13 +3286,14 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Capitalization")
-                    Picker("Capitalization", selection: $textCapitalization) {
+                    Picker("Capitalization", selection: mixedAware($textCapitalization, \DashboardTileModel.textCapitalization, save: pushTextFormattingLive)) {
                         ForEach(TextCapitalizationStyle.allCases) { style in
                             Text(style.label).tag(style)
                         }
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.textCapitalization)
                 }
 #if os(macOS)
                 .help("Control how text is capitalized in the tile.")
@@ -3246,7 +3301,7 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Alignment")
-                    Picker("Alignment", selection: $textJustification) {
+                    Picker("Alignment", selection: mixedAware($textJustification, \DashboardTileModel.textJustification, save: pushTextFormattingLive)) {
                         ForEach(TextJustificationStyle.allCases) { style in
                             DashboardSymbolImage(style.systemImageName)
                                 .accessibilityLabel(style.accessibilityLabel)
@@ -3255,6 +3310,7 @@ extension DashboardTileEditView {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.textJustification)
                 }
 #if os(macOS)
                 .help("Set the text alignment for the tile.")
@@ -3262,7 +3318,7 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Vertical Align")
-                    Picker("Vertical alignment", selection: $textVerticalAlignment) {
+                    Picker("Vertical alignment", selection: mixedAware($textVerticalAlignment, \DashboardTileModel.textVerticalAlignment, save: pushTextFormattingLive)) {
                         ForEach(TextVerticalAlignmentStyle.allCases) { style in
                             DashboardSymbolImage(style.inspectorSymbolName)
                                 .accessibilityLabel(style.inspectorAccessibilityLabel)
@@ -3271,6 +3327,7 @@ extension DashboardTileEditView {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    mixedNote(\DashboardTileModel.textVerticalAlignment)
                 }
 #if os(macOS)
                 .help("Set the vertical alignment for text in the tile.")
@@ -3314,6 +3371,47 @@ extension DashboardTileEditView {
             hasEditedTextFormatting = true
             pushTextFormattingLive(changed: [\DashboardTileModel.textVerticalAlignment])
         }
+    }
+
+    /// "Mixed" after a control whose value differs between the selected tiles (the control
+    /// shows one tile's value). `always` shows it without checking `field`.
+    @ViewBuilder
+    private func mixedNote(_ field: PartialKeyPath<DashboardTileModel>, always: Bool = false) -> some View {
+        if always || mixedFormatting.contains(field) {
+            Text("Mixed")
+                #if os(iOS)
+                .font(tertiaryLabelFont)
+                #else
+                .font(.caption2)
+                #endif
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .accessibilityLabel("Mixed: the selected tiles differ")
+        }
+    }
+
+    private var isSpacingMixed: Bool {
+        mixedFormatting.contains(\DashboardTileModel.contentPadding)
+            || mixedFormatting.contains(\DashboardTileModel.moduleSpacing)
+    }
+
+    /// A control's binding while its value may differ between the selected tiles. Picking
+    /// the value the inspector already shows leaves its state unchanged, so `onChange`
+    /// wouldn't save it; while the field is mixed, that pick is saved through `save`, so it
+    /// still reaches every selected tile.
+    private func mixedAware<V: Equatable>(
+        _ binding: Binding<V>,
+        _ field: PartialKeyPath<DashboardTileModel>,
+        save: @escaping (TileFieldSet) -> Void
+    ) -> Binding<V> {
+        Binding(
+            get: { binding.wrappedValue },
+            set: { newValue in
+                let isSame = binding.wrappedValue == newValue
+                binding.wrappedValue = newValue
+                if isSame, mixedFormatting.contains(field) { save([field]) }
+            }
+        )
     }
 
     /// A Formatting row's label, in a column as wide as the widest label so the
@@ -3484,7 +3582,8 @@ extension DashboardTileEditView {
         value: Binding<Double>,
         range: ClosedRange<Double>,
         fieldMaximum: Double,
-        fieldWidth: CGFloat = 44
+        fieldWidth: CGFloat = 44,
+        isMixed: Bool = false
     ) -> some View {
         let lower = range.lowerBound
         let rounded = Binding<Double>(
@@ -3498,6 +3597,7 @@ extension DashboardTileEditView {
                 .accessibilityLabel(title)
             HStack(spacing: 2) {
                 DeferredNumberField(title, value: rounded, formatter: pointsFormatter(maximum: fieldMaximum))
+                    .mixed(isMixed)
                     .frame(width: fieldWidth)
                     .multilineTextAlignment(.trailing)
                 Text("pt")
@@ -3534,9 +3634,15 @@ extension DashboardTileEditView {
                     return
                 }
                 isCustomSpacingSelected = false
+                let isSame = tileContentPadding == Double(values.edges) && tileModuleSpacing == Double(values.gap)
                 // Both change in one update, so they're saved as one undo step.
                 tileContentPadding = Double(values.edges)
                 tileModuleSpacing = Double(values.gap)
+                // The preset the inspector already shows: nothing changed for `onChange` to
+                // save, but with differing tiles selected it should still reach all of them.
+                if isSame, isSpacingMixed {
+                    pushTileSpacingLive(changed: [\DashboardTileModel.contentPadding, \DashboardTileModel.moduleSpacing])
+                }
             }
         )
     }
@@ -3547,6 +3653,9 @@ extension DashboardTileEditView {
         HStack {
             formattingRowLabel("Spacing")
             TileSpacingPresetPicker(selection: tileSpacingPresetBinding)
+            if isSpacingMixed {
+                mixedNote(\DashboardTileModel.contentPadding, always: true)
+            }
         }
 #if os(macOS)
         .help("Space between the tile's edge and its modules, and between modules.")
@@ -3555,22 +3664,26 @@ extension DashboardTileEditView {
         if tileSpacingPresetBinding.wrappedValue == .custom {
             pointsSliderRow(
                 "Edges",
-                value: $tileContentPadding,
+                value: mixedAware($tileContentPadding, \DashboardTileModel.contentPadding, save: pushTileSpacingLive),
                 range: 0...50,
-                fieldMaximum: Double(DashboardModuleSizing.edgePaddingRange.upperBound)
+                fieldMaximum: Double(DashboardModuleSizing.edgePaddingRange.upperBound),
+                isMixed: mixedFormatting.contains(\DashboardTileModel.contentPadding)
             )
 #if os(macOS)
             .help("Space between the tile's edge and its modules.")
 #endif
             pointsSliderRow(
                 "Between",
-                value: $tileModuleSpacing,
+                value: mixedAware($tileModuleSpacing, \DashboardTileModel.moduleSpacing, save: pushTileSpacingLive),
                 range: 0...40,
-                fieldMaximum: Double(DashboardModuleSizing.moduleGapRange.upperBound)
+                fieldMaximum: Double(DashboardModuleSizing.moduleGapRange.upperBound),
+                isMixed: mixedFormatting.contains(\DashboardTileModel.moduleSpacing)
             )
 #if os(macOS)
             .help("Space between one module and the next.")
 #endif
+        } else if isSpacingMixed {
+            inspectorCaption("The selected tiles use different spacing. Pick one to use it for all of them.")
         } else {
             inspectorCaption(
                 "Edges \(Self.points(CGFloat(tileContentPadding))) · between modules \(Self.points(CGFloat(tileModuleSpacing)))"
@@ -3853,6 +3966,15 @@ extension DashboardTileEditView {
     }
 
     /// Formatter for percentage-like values (0–100 or -100–100).
+    /// The Opacity field: 20–100, the slider's range.
+    private var opacityPercentFormatter: NumberFormatter {
+        let formatter = NumberFormatter()
+        formatter.minimum = 20
+        formatter.maximum = 100
+        formatter.maximumFractionDigits = 0
+        return formatter
+    }
+
     private var percentNumberFormatter: NumberFormatter {
         let formatter = NumberFormatter()
         formatter.minimum = -100
@@ -4165,7 +4287,28 @@ struct TileSpacingPresetPicker: View {
     }
 }
 
-private enum InspectorTab: String, CaseIterable, Identifiable {
+/// Which tab the tile inspector opens on. It stays on the tab last picked by hand as you
+/// move from tile to tile (formatting several tiles in turn no longer means re-picking
+/// Formatting each time), except where Modules is wanted: an empty tile, one about to show
+/// the module catalog, or a module chosen from the overview. Several tiles at once only
+/// have Formatting.
+enum TileInspectorTabChoice {
+    /// The tab last picked in the inspector's Modules/Formatting control, this session.
+    @MainActor static var lastPicked: TileInspectorTab = .modules
+
+    static func initialTab(
+        isMultiTileEdit: Bool,
+        hasModules: Bool,
+        wantsModules: Bool,
+        lastPicked: TileInspectorTab
+    ) -> TileInspectorTab {
+        if isMultiTileEdit { return .formatting }
+        if !hasModules || wantsModules { return .modules }
+        return lastPicked
+    }
+}
+
+enum TileInspectorTab: String, CaseIterable, Identifiable {
     case modules
     case formatting
 
