@@ -4542,6 +4542,12 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 guard let request = note.object as? DashboardTileClipboardRequest else { return }
                 handleTileClipboardRequest(request)
             }
+            .onReceive(NotificationCenter.default.publisher(for: .copyTileStyleRequested)) { note in
+                copyTileStyle(from: note.object as? UUID)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pasteTileStyleRequested)) { note in
+                pasteTileStyle(onto: note.object as? Set<UUID>)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAddItemRequested)) { _ in
                 guard !isLiveMode, selectedLANShareId == nil,
                       tabs.indices.contains(selectedTabIndex),
@@ -4698,6 +4704,19 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         if canEdit && (isGraph ? DashboardClipboard.hasGraphNodes : DashboardClipboard.hasTiles) {
             items.append(.init(id: "edit.paste", title: "Paste", section: .commands, systemImage: "doc.on.clipboard", shortcut: "⌘V") {
                 clipboardCommand(.paste)
+            })
+        }
+        if !isGraph && selectionCount == 1 {
+            items.append(.init(id: "edit.copyStyle", title: "Copy Style", section: .commands,
+                               systemImage: "paintbrush", shortcut: "⌥⌘C", keywords: ["format", "look"]) {
+                copyTileStyle(from: nil)
+            })
+        }
+        if canEdit && !isGraph && selectionCount > 0 && DashboardClipboard.hasTileStyle {
+            items.append(.init(id: "edit.pasteStyle", title: DashboardMenuTitles.pasteStyle(count: selectionCount),
+                               section: .commands, systemImage: "paintbrush.pointed", shortcut: "⌥⇧⌘V",
+                               keywords: ["format", "look"]) {
+                pasteTileStyle(onto: nil)
             })
         }
         if canEdit && selectionCount > 0 {
@@ -5139,6 +5158,33 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     private func copyTiles(ids: Set<UUID>) {
         guard tabs.indices.contains(selectedTabIndex), !ids.isEmpty else { return }
         DashboardClipboard.copyTiles(tabs[selectedTabIndex].tiles.filter { ids.contains($0.id) })
+    }
+
+    /// Edit ▸ Copy Style: the look of `tileID`, or of the one selected tile.
+    private func copyTileStyle(from tileID: UUID?) {
+        guard layoutMode == .canvas, let tab = selectedTabSafe else { return }
+        let id = tileID ?? (selectedTileIDs.count == 1 ? selectedTileIDs.first : nil)
+        guard let id, let tile = tab.tiles.first(where: { $0.id == id }) else { return }
+        DashboardClipboard.copyTileStyle(TileStyle(tile: tile))
+    }
+
+    /// Edit ▸ Paste Style: gives `ids` (or the selection) the copied look, as one undo step.
+    /// Their content, place, size and module layout stay.
+    private func pasteTileStyle(onto ids: Set<UUID>?) {
+        guard canApplyCanvasMenuEdit, let style = DashboardClipboard.pastedTileStyle() else { return }
+        let targets = ids ?? selectedTileIDs
+        guard !targets.isEmpty else { return }
+        var tab = tabs[selectedTabIndex]
+        for idx in tab.tiles.indices where targets.contains(tab.tiles[idx].id) {
+            style.apply(to: &tab.tiles[idx])
+        }
+        guard tab != tabs[selectedTabIndex] else { return }
+        pushUndoSnapshot("Paste Style")
+        // Before the change lands, so an open inspector knows to re-seed when it does.
+        NotificationCenter.default.post(name: .tileStylePasted, object: targets)
+        tabs[selectedTabIndex] = tab
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced()
     }
 
     /// Pastes copied tiles (from any tab or dashboard) as new tiles: centred on the pointer

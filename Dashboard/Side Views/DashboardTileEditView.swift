@@ -1785,6 +1785,13 @@ extension DashboardTileEditView {
         .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { note in
             noteUndoOrRedo(note)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .tileStylePasted)) { note in
+            // Paste Style changes this tile's formatting from outside the inspector: treat
+            // it like an undo, so the controls re-seed instead of saving their old values
+            // back over the pasted look on the next change.
+            guard let ids = note.object as? Set<UUID>, ids.contains(tileID) else { return }
+            lastFormattingUndoRedoAt = Date()
+        }
         // Here rather than on the Formatting tab's sections: the Modules tab's size warning
         // also changes the layout ("Stack Vertically"), and a handler on a section that
         // isn't on screen never runs, so the tile stayed horizontal.

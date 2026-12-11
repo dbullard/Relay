@@ -207,6 +207,19 @@ struct RelayCommands: Commands {
             }
             .keyboardShortcut("d", modifiers: [.command])
 
+            // ⌥⌘C as in Keynote and Pages. Their ⌥⌘V is Window ▸ Variables here.
+            Button("Copy Style") {
+                post(.copyTileStyleRequested)
+            }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+            .disabled(isAutomationView || !menu.isEditableTabSelected || menu.selectedTileCount != 1)
+
+            Button(DashboardMenuTitles.pasteStyle(count: menu.selectedTileCount)) {
+                post(.pasteTileStyleRequested)
+            }
+            .keyboardShortcut("v", modifiers: [.command, .option, .shift])
+            .disabled(!canEditCanvasTiles || menu.selectedTileCount == 0 || !menuState.hasCopiedTileStyle)
+
             // The root view routes this to the graph's node delete in Automation view.
             Button(DashboardMenuTitles.deleteSelection(isAutomation: isAutomationView)) {
                 post(.prodLinkDeleteSelectionRequested)
@@ -552,6 +565,13 @@ extension Notification.Name {
 }
 extension Notification.Name {
     static let duplicateTileRequested = Notification.Name("duplicateTileRequested")
+    /// Edit ▸ Copy Style. object: the tile's `UUID` (a context menu), or nil for the selection.
+    static let copyTileStyleRequested = Notification.Name("Relay.CopyTileStyleRequested")
+    /// Edit ▸ Paste Style. object: `Set<UUID>` (a context menu's tiles), or nil for the selection.
+    static let pasteTileStyleRequested = Notification.Name("Relay.PasteTileStyleRequested")
+    /// After Paste Style changed tiles. object: `Set<UUID>`; an open inspector on one of them
+    /// re-seeds its Formatting controls.
+    static let tileStylePasted = Notification.Name("Relay.TileStylePasted")
     /// Cut / Copy from a tile's context menu. object: `DashboardTileClipboardRequest`.
     static let dashboardTileClipboardRequested = Notification.Name("Relay.TileClipboardRequested")
     /// View ▸ Command Palette (⌘K): opens the palette, or closes it when it's open.

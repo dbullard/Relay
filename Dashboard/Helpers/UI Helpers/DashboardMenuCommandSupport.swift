@@ -37,6 +37,16 @@ final class DashboardMenuState: ObservableObject {
         objectWillChange.send()
         snapshot = newValue
     }
+
+    /// Whether Copy Style has put a style on its pasteboard, for enabling Paste Style. Read
+    /// from the pasteboard once, then set by `DashboardClipboard.copyTileStyle`.
+    private(set) lazy var hasCopiedTileStyle: Bool = DashboardClipboard.hasTileStyle
+
+    func setHasCopiedTileStyle(_ value: Bool) {
+        guard value != hasCopiedTileStyle else { return }
+        objectWillChange.send()
+        hasCopiedTileStyle = value
+    }
 }
 
 /// Menu item titles that depend on the view mode or the selection.
@@ -67,6 +77,10 @@ enum DashboardMenuTitles {
 
     static func editTiles(count: Int) -> String {
         count > 1 ? "Edit \(count) Tiles…" : "Edit Tile…"
+    }
+
+    static func pasteStyle(count: Int) -> String {
+        count > 1 ? "Paste Style to \(count) Tiles" : "Paste Style"
     }
 
     static func duplicateTiles(count: Int) -> String {

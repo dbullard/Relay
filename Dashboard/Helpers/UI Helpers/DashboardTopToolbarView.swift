@@ -1501,6 +1501,23 @@ struct DashboardTopToolbarView: View {
         .keyboardShortcut("d", modifiers: [.command])
         .disabled(!isGraphMode && selectedTileIDs.isEmpty)
 
+        // Shortcuts live in the Edit menu (RelayCommands).
+        Button {
+            NotificationCenter.default.post(name: .copyTileStyleRequested, object: nil)
+            resumeAfterMenuSelection()
+        } label: {
+            Label("Copy Style", systemImage: "paintbrush")
+        }
+        .disabled(isGraphMode || selectedTileIDs.count != 1)
+
+        Button {
+            NotificationCenter.default.post(name: .pasteTileStyleRequested, object: nil)
+            resumeAfterMenuSelection()
+        } label: {
+            Label(DashboardMenuTitles.pasteStyle(count: selectedTileIDs.count), systemImage: "paintbrush.pointed")
+        }
+        .disabled(isGraphMode || selectedTileIDs.isEmpty || !DashboardClipboard.hasTileStyle)
+
         Button {
             NotificationCenter.default.post(name: .createTileGroupRequested, object: nil)
             resumeAfterMenuSelection()
@@ -1641,6 +1658,28 @@ struct DashboardTopToolbarView: View {
                     resumeAfterMenuSelection()
                 }
                 .keyboardShortcut("d", modifiers: [.command])
+
+                commandsMenuRow(
+                    "Copy Style",
+                    systemImage: "paintbrush",
+                    isEnabled: !isGraphMode && selectedTileIDs.count == 1,
+                    enabledColor: menuEnabledColor,
+                    disabledColor: menuDisabledColor
+                ) {
+                    NotificationCenter.default.post(name: .copyTileStyleRequested, object: nil)
+                    resumeAfterMenuSelection()
+                }
+
+                commandsMenuRow(
+                    DashboardMenuTitles.pasteStyle(count: selectedTileIDs.count),
+                    systemImage: "paintbrush.pointed",
+                    isEnabled: !isGraphMode && !selectedTileIDs.isEmpty && DashboardClipboard.hasTileStyle,
+                    enabledColor: menuEnabledColor,
+                    disabledColor: menuDisabledColor
+                ) {
+                    NotificationCenter.default.post(name: .pasteTileStyleRequested, object: nil)
+                    resumeAfterMenuSelection()
+                }
 
                 commandsMenuRow(
                     "Group Selected Tiles…",

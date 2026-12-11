@@ -49,6 +49,23 @@ struct DashboardTileContextMenu: View {
                 Label("Copy", systemImage: "doc.on.doc")
             }
 
+            // Copy Style takes one tile's look; Paste Style gives it to this menu's tiles.
+            if targetCount == 1 {
+                Button {
+                    NotificationCenter.default.post(name: .copyTileStyleRequested, object: tile.id)
+                } label: {
+                    Label("Copy Style", systemImage: "paintbrush")
+                }
+            }
+
+            DashboardPasteMenuItem(
+                title: DashboardMenuTitles.pasteStyle(count: targetCount),
+                systemImage: "paintbrush.pointed",
+                isAvailable: { DashboardClipboard.hasTileStyle }
+            ) {
+                NotificationCenter.default.post(name: .pasteTileStyleRequested, object: targetTileIDs)
+            }
+
             Button {
                 // Same path as Edit ▸ Duplicate (⌘D), so copies land in a free spot beside
                 // the originals; this menu's targets, since right-clicking keeps the selection.
