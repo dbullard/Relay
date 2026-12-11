@@ -1517,6 +1517,7 @@ struct DashboardTileContainer: View {
                         moduleCornerRadius: plan.moduleCornerRadius(tileCornerRadius: tileCornerRadius),
                         contentInsets: insets
                     )
+                    .environment(\.moduleOverlayLayout, plan.overlayLayout(for: module, tileCornerRadius: tileCornerRadius))
                 },
                 onModuleAppear: { module in
                     recordCanvasModuleMount(module)

@@ -1439,6 +1439,20 @@ extension EnvironmentValues {
     }
 }
 
+// How far a module's text overlays (axis labels, readouts) have to stay from its edges to
+// keep clear of the tile's edge and rounded corners. Set for every module; modules whose
+// picture runs to the edge use it, the others are already inset.
+private struct ModuleOverlayLayoutKey: EnvironmentKey {
+    static let defaultValue = ModuleOverlayLayout()
+}
+
+extension EnvironmentValues {
+    var moduleOverlayLayout: ModuleOverlayLayout {
+        get { self[ModuleOverlayLayoutKey.self] }
+        set { self[ModuleOverlayLayoutKey.self] = newValue }
+    }
+}
+
 private struct TileTextFormattingKey: EnvironmentKey {
     static let defaultValue: TileTextFormatting? = nil
 }

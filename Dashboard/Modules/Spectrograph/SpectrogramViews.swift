@@ -14,6 +14,9 @@ struct SpectrogramTileView: View {
 
     /// Cursor position within the waterfall image area, set while hovering/dragging.
     @State private var cursorLocation: CGPoint?
+    /// How far labels and readouts stay from the module's edges (tile edge and corners).
+    @Environment(\.moduleOverlayLayout) private var overlayLayout
+    private var overlayInsets: EdgeInsets { overlayLayout.insets }
 
     init(tab: Binding<DashboardTab>, tile: Binding<DashboardTileModel>,
          module: Binding<DashboardModuleModel>, isLiveMode: Bool) {
@@ -59,6 +62,7 @@ struct SpectrogramTileView: View {
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                         }
+                        .padding(.horizontal, max(overlayInsets.leading, overlayInsets.trailing))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if !controller.isRunning {
                         pausedOverlay(model: model)
@@ -179,6 +183,7 @@ struct SpectrogramTileView: View {
         let scale = model.frequencyScale
         let weakController = WeakController(controller)
         let unit = model.levelScale.unitLabel
+        let insets = overlayInsets
         return Canvas { ctx, sz in
             guard let cursor = cursorLocation, sz.width > 0, sz.height > 0,
                   cursor.x >= 0, cursor.x <= sz.width, cursor.y >= 0, cursor.y <= sz.height else { return }
@@ -207,8 +212,9 @@ struct SpectrogramTileView: View {
             var labelY = cursor.y - labelH - 4
             if labelX + labelW > sz.width { labelX = cursor.x - labelW - 6 }
             if labelY < 0 { labelY = cursor.y + 4 }
-            labelX = max(0, min(sz.width - labelW, labelX))
-            labelY = max(0, min(sz.height - labelH, labelY))
+            // Keep the readout clear of the tile's edge and rounded corners.
+            labelX = max(insets.leading, min(sz.width - insets.trailing - labelW, labelX))
+            labelY = max(insets.top, min(sz.height - labelH, labelY))
 
             let bgRect = CGRect(x: labelX, y: labelY, width: labelW, height: labelH)
             ctx.fill(Path(roundedRect: bgRect, cornerRadius: 3), with: .color(.black.opacity(0.55)))
@@ -254,15 +260,58 @@ struct SpectrogramTileView: View {
         }
         // 11pt where the labels have room ("10k" needs ~22pt); smaller on narrow tiles.
         let labelSize: CGFloat = width / CGFloat(max(1, labels.count)) >= 26 ? 11 : 9
+        // The labels' lowest point is about 3 pt above the bottom (centred in a 20 pt strip),
+        // where a rounded bottom corner reaches furthest in.
+        let rowInsets = overlayLayout.bottomRowInsets(lowestPointAbove: Self.axisLabelLowestPoint)
+        let placed = Self.axisLabelLayout(
+            labels: labels.map { (label: $0.label, fraction: $0.xFrac) },
+            width: width,
+            leadingInset: rowInsets.leading,
+            trailingInset: rowInsets.trailing,
+            fontSize: labelSize
+        )
         return ZStack {
-            ForEach(labels, id: \.hz) { entry in
+            ForEach(placed, id: \.label) { entry in
                 Text(entry.label)
                     .font(.system(size: labelSize, weight: .medium, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.75))
-                    .position(x: width * CGFloat(entry.xFrac), y: 10)
+                    .position(x: entry.x, y: 10)
             }
         }
         .frame(width: width, height: 20)
+    }
+
+    /// How far above the module's bottom edge the axis labels' lowest point is, rounded down.
+    static let axisLabelLowestPoint: CGFloat = 3
+
+    /// Where each axis label is drawn: at its frequency, but moved in so the whole label
+    /// stays between the insets (clear of the tile's edge and corners), and left out when it
+    /// would overlap the label before it. `fraction` is 0…1 across the width.
+    static func axisLabelLayout(
+        labels: [(label: String, fraction: Double)],
+        width: CGFloat,
+        leadingInset: CGFloat,
+        trailingInset: CGFloat,
+        fontSize: CGFloat,
+        minimumGap: CGFloat = 4
+    ) -> [(label: String, x: CGFloat)] {
+        guard width.isFinite, width > 0 else { return [] }
+        // SF Mono's advance is 0.6 em; a little extra so the estimate never runs short.
+        let charWidth = fontSize * 0.62
+        let left = max(0, leadingInset.isFinite ? leadingInset : 0)
+        let right = width - max(0, trailingInset.isFinite ? trailingInset : 0)
+        var placed: [(label: String, x: CGFloat)] = []
+        var lastRightEdge = -CGFloat.infinity
+        for entry in labels {
+            let half = CGFloat(entry.label.count) * charWidth / 2
+            guard right - left >= half * 2 else { continue }
+            let wanted = width * CGFloat(entry.fraction)
+            let x = min(max(wanted, left + half), right - half)
+            guard x - half >= lastRightEdge + minimumGap else { continue }
+            placed.append((entry.label, x))
+            lastRightEdge = x + half
+        }
+        return placed
     }
 
     // MARK: - Helpers

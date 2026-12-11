@@ -3127,6 +3127,9 @@ extension DashboardTileEditView {
 #if os(macOS)
                 .help("Choose how modules stack inside the tile.")
 #endif
+                if let plan = inspectorLayoutPlan {
+                    horizontalWidthWarning(plan)
+                }
             }
             // The spacing menu doesn't stretch, so fill the row width here to
             // keep this box as wide as the other formatting sections.
@@ -3425,6 +3428,24 @@ extension DashboardTileEditView {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// Horizontal tiles too narrow for their modules side by side: what's needed, and a
+    /// one-click way back to a vertical stack.
+    @ViewBuilder
+    private func horizontalWidthWarning(_ plan: DashboardModuleLayoutPlan) -> some View {
+        if plan.layout == .horizontal, plan.isWidthOverflowing {
+            inspectorWarning(
+                "Side by side, these modules need \(Self.points(plan.minimumTotalWidth)) of width, "
+                    + "but the tile has room for \(Self.points(plan.horizontalRoom)). "
+                    + "Make the tile wider or stack the modules vertically."
+            )
+            Button("Stack Vertically") { moduleLayout = .vertical }
+                .controlSize(.small)
+#if os(macOS)
+                .help("Switch this tile's Module Layout to Vertical.")
+#endif
+        }
+    }
+
     @ViewBuilder
     private func inspectorWarning(_ text: String) -> some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
@@ -3630,6 +3651,8 @@ extension DashboardTileEditView {
                             .help("Set each Fixed height to what fits, keeping their proportions.")
 #endif
                     }
+                } else if let plan, plan.isWidthOverflowing {
+                    horizontalWidthWarning(plan)
                 } else if let rendered, rendered + 0.5 < minimum {
                     inspectorWarning(
                         "The tile is too short for this module (\(Self.points(minimum)) minimum). Content may be clipped."

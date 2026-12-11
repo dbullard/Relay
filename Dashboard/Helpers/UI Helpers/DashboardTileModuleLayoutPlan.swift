@@ -56,6 +56,26 @@ enum DashboardModuleSizing {
         case .unsupported: return 72
         }
     }
+
+    /// The least width a module needs side by side (Horizontal layout) before its main
+    /// readout or controls stop fitting: DAW Transport's five buttons, a clock's digits, a
+    /// rundown's columns. Pictures (image, NDI, webpage, document) scale, so they need little.
+    /// Separators have a width of their own and never use this.
+    static func minimumWidth(for kind: DashboardModuleKind) -> CGFloat {
+        switch kind {
+        case .separator: return 6
+        case .text, .button: return 60
+        case .image, .ndi, .webpage, .document: return 80
+        case .time, .person, .unsupported, .consoleMeters: return 120
+        case .dbReader, .timecode: return 140
+        case .shureWireless, .sennheiserWireless: return 150
+        case .resolume, .rosterPicker, .youtubeStreamMonitor, .rta, .spectrograph, .klangCue: return 160
+        case .dawTransport, .proPresenter, .liveTranscription, .pcoTeamAssignments, .rosterTeamAssignments:
+            return 180
+        case .shureOverview: return 200
+        case .pcoRundown: return 220
+        }
+    }
 }
 
 // MARK: - Keeping content clear of the tile's edge and corners
@@ -83,6 +103,27 @@ extension DashboardModuleSizing {
     /// The radius a module's own corners are clipped with: the tile's corner less the edge
     /// padding, so the two curves are concentric. With the tile's full radius at the
     /// module's inset frame, a padded tile clipped text that the tile itself didn't.
+    /// How far in from the side a point this far from the top or bottom edge has to be to
+    /// lie inside a rounded corner of this radius: measured on the same continuous corner
+    /// the tile clips with. Labels along a module's bottom edge (a spectrograph's axis) sit
+    /// only a few points up, where the curve reaches much further in than `cornerClearance`.
+    static func cornerInset(radius: CGFloat, atDistanceFromEdge distance: CGFloat) -> CGFloat {
+        guard radius.isFinite, radius > 0, distance.isFinite else { return 0 }
+        let height = max(0, distance)
+        guard height < radius * 2 else { return 0 }
+        let size = radius * 4
+        let corner = ModuleCorners(radius: radius, style: .single)
+            .path(in: CGRect(x: 0, y: 0, width: size, height: size))
+        var outside: CGFloat = 0
+        var inside = radius * 2
+        guard corner.contains(CGPoint(x: inside, y: height)) else { return inside }
+        for _ in 0..<24 {
+            let middle = (outside + inside) / 2
+            if corner.contains(CGPoint(x: middle, y: height)) { inside = middle } else { outside = middle }
+        }
+        return inside.rounded(.up)
+    }
+
     static func moduleCornerRadius(tileRadius: CGFloat, edgePadding: CGFloat) -> CGFloat {
         guard tileRadius.isFinite, edgePadding.isFinite else { return 0 }
         return max(0, tileRadius - max(0, edgePadding))
@@ -114,6 +155,27 @@ extension DashboardModuleSizing {
         case .rta:
             return ModuleOwnContentInset(horizontal: 6, vertical: 6)
         }
+    }
+}
+
+/// Where a module whose picture runs to the edge can put text over it: how far to stay
+/// from each edge, and which of its bottom corners are rounded (and how much), for labels
+/// along the bottom edge.
+struct ModuleOverlayLayout: Equatable {
+    var insets = EdgeInsets()
+    var cornerRadius: CGFloat = 0
+    var bottomLeadingIsRounded = false
+    var bottomTrailingIsRounded = false
+
+    /// Leading and trailing space for a row of labels whose lowest point is `height` above
+    /// the module's bottom edge: the side insets, or further in where a rounded bottom
+    /// corner's curve reaches past them at that height.
+    func bottomRowInsets(lowestPointAbove height: CGFloat) -> (leading: CGFloat, trailing: CGFloat) {
+        let curve = DashboardModuleSizing.cornerInset(radius: cornerRadius, atDistanceFromEdge: height)
+        return (
+            max(insets.leading, bottomLeadingIsRounded ? curve : 0),
+            max(insets.trailing, bottomTrailingIsRounded ? curve : 0)
+        )
     }
 }
 
@@ -204,8 +266,15 @@ struct DashboardModuleLayoutPlan {
     private let minimumHeights: [UUID: CGFloat]
     private let verticalHeights: [UUID: CGFloat]
     private let paddings: [UUID: (top: CGFloat, bottom: CGFloat)]
-    private let fixedWidths: [UUID: CGFloat]
-    private let flexibleWidth: CGFloat
+    /// Horizontal tiles: width left for the modules once padding and gaps are taken out.
+    let availableWidth: CGFloat
+    /// Horizontal tiles: the width every module needs side by side (minimum widths,
+    /// separators and gaps).
+    let minimumTotalWidth: CGFloat
+    /// Horizontal tiles: the modules' minimum widths are more than the tile has room for,
+    /// so every module is drawn narrower than it needs.
+    let isWidthOverflowing: Bool
+    private let widths: [UUID: CGFloat]
 
     init(
         modules: [DashboardModuleModel],
@@ -213,7 +282,8 @@ struct DashboardModuleLayoutPlan {
         tileSize: CGSize,
         contentPadding: CGFloat,
         spacing: CGFloat = DashboardModuleSizing.defaultModuleGap,
-        minimumHeight: (DashboardModuleModel) -> CGFloat = { DashboardModuleSizing.minimumHeight(for: $0.kind) }
+        minimumHeight: (DashboardModuleModel) -> CGFloat = { DashboardModuleSizing.minimumHeight(for: $0.kind) },
+        minimumWidth: (DashboardModuleModel) -> CGFloat = { DashboardModuleSizing.minimumWidth(for: $0.kind) }
     ) {
         let sortedModules = modules.sorted { $0.order < $1.order }
         let tileWidth = max(0, tileSize.width.isFinite ? tileSize.width : 0)
@@ -333,21 +403,79 @@ struct DashboardModuleLayoutPlan {
         self.isOverflowing = overflowing
         self.verticalHeights = heights
 
-        var widths: [UUID: CGFloat] = [:]
+        // Horizontal widths, the same way as Auto heights: every module gets at least its
+        // minimum width while the tile has room, and the rest is shared equally. When the
+        // minimums don't fit, modules with small minimums still get theirs and the wider
+        // ones share what's left equally, so as many modules as possible stay readable.
+        var fixedWidths: [UUID: CGFloat] = [:]
         for module in sortedModules {
             if case .separator(let model) = module.kind {
-                widths[module.id] = max(6, CGFloat(model.thickness) + 8)
+                fixedWidths[module.id] = max(6, CGFloat(model.thickness) + 8)
             }
         }
-        self.fixedWidths = widths
-
         let availableWidth = layout == .horizontal
             ? max(0, baseWidth - totalGaps)
             : baseWidth
-        let fixedWidthTotal = widths.values.reduce(0, +)
-        let flexibleWidthCount = max(1, sortedModules.count - widths.count)
-        let remainingWidth = max(0, availableWidth - fixedWidthTotal)
-        self.flexibleWidth = max(0, remainingWidth / CGFloat(flexibleWidthCount))
+        self.availableWidth = availableWidth
+        // A tile narrower than its separators: they shrink too, so nothing spills out.
+        let separatorTotal = fixedWidths.values.reduce(0, +)
+        if layout == .horizontal, separatorTotal > availableWidth, separatorTotal > 0 {
+            let factor = availableWidth / separatorTotal
+            for (id, width) in fixedWidths { fixedWidths[id] = width * factor }
+        }
+        let flexibleModules = sortedModules.filter { fixedWidths[$0.id] == nil }
+        var minimumWidths: [UUID: CGFloat] = [:]
+        for module in flexibleModules {
+            minimumWidths[module.id] = max(0, minimumWidth(module))
+        }
+        let fixedWidthTotal = fixedWidths.values.reduce(0, +)
+        let minimumWidthTotal = minimumWidths.values.reduce(0, +)
+        self.minimumTotalWidth = separatorTotal + minimumWidthTotal + totalGaps
+
+        var widths = fixedWidths
+        let roomForFlexible = max(0, availableWidth - fixedWidthTotal)
+        let widthOverflowing = layout == .horizontal
+            && !flexibleModules.isEmpty
+            && minimumWidthTotal > roomForFlexible + 0.5
+        if widthOverflowing {
+            var remaining = roomForFlexible
+            var open = flexibleModules.sorted { (minimumWidths[$0.id] ?? 0) < (minimumWidths[$1.id] ?? 0) }
+            while let narrowest = open.first {
+                let share = remaining / CGFloat(open.count)
+                let floor = minimumWidths[narrowest.id] ?? 0
+                guard floor <= share else {
+                    for module in open { widths[module.id] = share }
+                    break
+                }
+                widths[narrowest.id] = floor
+                remaining = max(0, remaining - floor)
+                open.removeFirst()
+            }
+        } else {
+            var remaining = roomForFlexible
+            var open = flexibleModules
+            var settled = false
+            while !settled, !open.isEmpty {
+                settled = true
+                let share = remaining / CGFloat(open.count)
+                for module in open {
+                    let floor = minimumWidths[module.id] ?? 0
+                    if floor > share {
+                        widths[module.id] = floor
+                        remaining = max(0, remaining - floor)
+                        open.removeAll { $0.id == module.id }
+                        settled = false
+                        break
+                    }
+                }
+            }
+            if !open.isEmpty {
+                let share = remaining / CGFloat(open.count)
+                for module in open { widths[module.id] = share }
+            }
+        }
+        self.isWidthOverflowing = widthOverflowing
+        self.widths = widths
     }
 
     func paddingTop(for module: DashboardModuleModel) -> CGFloat {
@@ -367,7 +495,7 @@ struct DashboardModuleLayoutPlan {
     }
 
     func horizontalWidth(for module: DashboardModuleModel) -> CGFloat? {
-        fixedWidths[module.id] ?? flexibleWidth
+        widths[module.id] ?? 0
     }
 
     func verticalHeight(for module: DashboardModuleModel) -> CGFloat? {
@@ -387,22 +515,69 @@ struct DashboardModuleLayoutPlan {
     /// rounded corner keeps the corner's clearance. Sides next to another module get
     /// nothing, and content meant to run to the edge is left alone.
     func contentInsets(for module: DashboardModuleModel, tileCornerRadius: CGFloat) -> EdgeInsets {
-        guard let own = DashboardModuleSizing.ownContentInset(for: module.kind),
-              let index = modules.firstIndex(where: { $0.id == module.id }) else {
+        guard let own = DashboardModuleSizing.ownContentInset(for: module.kind) else {
             return EdgeInsets()
         }
+        return insets(for: module, own: own, tileCornerRadius: tileCornerRadius)
+    }
+
+    /// For a module whose picture runs to the edge (spectrograph, image, NDI): how far its
+    /// text overlays, such as axis labels, have to stay from its edges so they are never
+    /// under the tile's edge or a rounded corner. The picture itself isn't inset.
+    func overlayInsets(for module: DashboardModuleModel, tileCornerRadius: CGFloat) -> EdgeInsets {
+        insets(for: module, own: ModuleOwnContentInset(horizontal: 0, vertical: 0), tileCornerRadius: tileCornerRadius)
+    }
+
+    /// `overlayInsets`, plus which bottom corners the module rounds and by how much.
+    func overlayLayout(for module: DashboardModuleModel, tileCornerRadius: CGFloat) -> ModuleOverlayLayout {
+        guard let sides = sides(for: module) else { return ModuleOverlayLayout() }
+        let radius = moduleCornerRadius(tileCornerRadius: tileCornerRadius)
+        return ModuleOverlayLayout(
+            insets: overlayInsets(for: module, tileCornerRadius: tileCornerRadius),
+            cornerRadius: radius,
+            bottomLeadingIsRounded: radius > 0 && sides.bottomCorners && sides.leadingCorners,
+            bottomTrailingIsRounded: radius > 0 && sides.bottomCorners && sides.trailingCorners
+        )
+    }
+
+    /// Which of a module's sides lie along the tile's edge, and which corners it rounds
+    /// (the same rule as `DashboardTileModuleMetadata.cornerStyle`).
+    private struct ModuleSides {
+        var leadingIsEdge: Bool
+        var trailingIsEdge: Bool
+        var topCorners: Bool
+        var bottomCorners: Bool
+        var leadingCorners: Bool
+        var trailingCorners: Bool
+    }
+
+    private func sides(for module: DashboardModuleModel) -> ModuleSides? {
+        guard let index = modules.firstIndex(where: { $0.id == module.id }) else { return nil }
         let isFirst = index == 0
         let isLast = index == modules.count - 1
         let vertical = layout == .vertical
+        return ModuleSides(
+            leadingIsEdge: vertical || isFirst,
+            trailingIsEdge: vertical || isLast,
+            topCorners: vertical ? isFirst : (isFirst || isLast),
+            bottomCorners: vertical ? isLast : (isFirst || isLast),
+            leadingCorners: vertical ? (isFirst || isLast) : isFirst,
+            trailingCorners: vertical ? (isFirst || isLast) : isLast
+        )
+    }
 
-        // Which sides lie along the tile's edge, and which corners the module rounds
-        // (the same rule as `DashboardTileModuleMetadata.cornerStyle`).
-        let leadingIsEdge = vertical || isFirst
-        let trailingIsEdge = vertical || isLast
-        let topCorners = vertical ? isFirst : (isFirst || isLast)
-        let bottomCorners = vertical ? isLast : (isFirst || isLast)
-        let leadingCorners = vertical ? (isFirst || isLast) : isFirst
-        let trailingCorners = vertical ? (isFirst || isLast) : isLast
+    private func insets(
+        for module: DashboardModuleModel,
+        own: ModuleOwnContentInset,
+        tileCornerRadius: CGFloat
+    ) -> EdgeInsets {
+        guard let sides = sides(for: module) else { return EdgeInsets() }
+        let leadingIsEdge = sides.leadingIsEdge
+        let trailingIsEdge = sides.trailingIsEdge
+        let topCorners = sides.topCorners
+        let bottomCorners = sides.bottomCorners
+        let leadingCorners = sides.leadingCorners
+        let trailingCorners = sides.trailingCorners
 
         let clearance = DashboardModuleSizing.cornerClearance(radius: moduleCornerRadius(tileCornerRadius: tileCornerRadius))
         let sideMinimum = max(0, DashboardModuleSizing.minimumContentInset - contentPadding)
@@ -420,6 +595,12 @@ struct DashboardModuleLayoutPlan {
     }
 
     // MARK: Inspector readouts
+
+    /// Horizontal tiles: the width inside the tile's edge padding, gaps included, to set
+    /// against `minimumTotalWidth`.
+    var horizontalRoom: CGFloat {
+        availableWidth + spacing * CGFloat(max(0, modules.count - 1))
+    }
 
     /// The height the module is drawn at, in either layout.
     func renderedHeight(for module: DashboardModuleModel) -> CGFloat {

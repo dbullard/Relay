@@ -369,6 +369,9 @@ struct TimeModuleView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(clockTimeString)
                 .font(timeFont)
+                .lineLimit(1)
+                // A clock never wraps mid-number: in a narrow module it shrinks to fit.
+                .minimumScaleFactor(0.3)
                 .foregroundStyle(resolvedPrimaryColor)
 
             if clockShowsDate {
@@ -415,6 +418,8 @@ struct TimeModuleView: View {
                     }
                     Text(isCountdownOver ? "+" + formatSeconds(overrunSeconds) : formatSeconds(remainingSeconds))
                         .font(timeFont)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.3)
                         .foregroundStyle(isCountdownOver ? Color.red : resolvedPrimaryColor)
                         .contentTransition(.numericText())
                 }
@@ -509,6 +514,8 @@ struct TimeModuleView: View {
 
             Text(formatSeconds(timerSeconds))
                 .font(timeFont)
+                .lineLimit(1)
+                .minimumScaleFactor(0.3)
                 .foregroundStyle(resolvedTimerColor)
         }
         .multilineTextAlignment(resolvedTextAlignment)

@@ -149,13 +149,18 @@ private struct TimecodeReadout: View {
             }
 
             ZStack(alignment: resolvedHorizontalAlignment) {
+                // Both lines shrink together, so the digits never wrap in a narrow module.
                 Text("88:88:88:88")
                     .font(timeFont)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.3)
                     .opacity(0)
                 Text(timecodeString)
                     .font(timeFont)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.3)
                     .foregroundStyle(resolvedPrimaryColor)
             }
 
