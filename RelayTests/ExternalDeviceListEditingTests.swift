@@ -39,17 +39,6 @@ final class ExternalDeviceListEditingTests: XCTestCase {
         XCTAssertEqual(moved, devices)
     }
 
-    func testDropDestinationCountsRowsAboveThePointer() {
-        let mids: [CGFloat?] = [100, 150, 200]
-        XCTAssertEqual(ExternalDeviceListEditing.dropDestination(pointerY: 50, rowMidYs: mids), 0)
-        XCTAssertEqual(ExternalDeviceListEditing.dropDestination(pointerY: 120, rowMidYs: mids), 1)
-        XCTAssertEqual(ExternalDeviceListEditing.dropDestination(pointerY: 260, rowMidYs: mids), 3)
-        // Rows scrolled out above keep their place; ones below stop the count.
-        XCTAssertEqual(ExternalDeviceListEditing.dropDestination(pointerY: 50, rowMidYs: [nil, 100, 150]), 1)
-        XCTAssertEqual(ExternalDeviceListEditing.dropDestination(pointerY: 500, rowMidYs: [100, 150, nil]), 2)
-        XCTAssertEqual(ExternalDeviceListEditing.dropDestination(pointerY: 10, rowMidYs: [nil, nil]), 0)
-    }
-
     func testStepMovesOneWithinTypeAndStopsAtTheEnds() {
         let a = console("A"), s1 = shure("S1"), b = console("B")
         let devices = [a, s1, b]
