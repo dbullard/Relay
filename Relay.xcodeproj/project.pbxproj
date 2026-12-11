@@ -549,6 +549,7 @@
 				"Side Views/DashboardTileOverviewSidebar.swift",
 				"Side Views/GraphNodeOverviewSidebar.swift",
 				"Side Views/TileOverviewModules.swift",
+				"Side Views/TileOverviewIssues.swift",
 				SyncedProducts.storekit,
 				WhatsNew/WhatsNewClient.swift,
 				WhatsNew/WhatsNewFeatureRow.swift,
