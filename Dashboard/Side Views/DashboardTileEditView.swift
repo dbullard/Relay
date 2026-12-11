@@ -64,6 +64,8 @@ struct DashboardTileEditView: View {
     let initialBorder: TileBorder?
     let initialGlow: TileGlow?
     let onSaveTileOutline: (TileBorder?, TileGlow?, TileFieldSet) -> Void
+    let initialTitleStyle: TileTitleStyle?
+    let onSaveTileTitleStyle: (TileTitleStyle?, TileFieldSet) -> Void
     /// The edited tile's display name (`TileEditorCopy.displayName`), shown in the header.
     let tileName: String
     /// How many tiles the inspector is editing; more than one shows "3 Tiles" in the header.
@@ -190,6 +192,10 @@ struct DashboardTileEditView: View {
     @State private var glowStrength: TileGlow.Strength? = nil
     @State private var glowColor: Color = TileGlow.standardColor.swiftUIColor
     @State private var hasEditedTileOutline: Bool = false
+    /// How the tile's name looks in its header row, as the Tile Name controls show it.
+    @State private var titleStyleDraft: TileTitleStyle = .standard
+    @State private var hasEditedTitleStyle: Bool = false
+    @State private var showsTileNameHelp: Bool = false
     /// Padding between the tile edges and its internal modules.
     @State private var tileContentPadding: Double = 0
     /// Gap between modules inside the tile.
@@ -351,6 +357,8 @@ struct DashboardTileEditView: View {
         initialBorder: TileBorder? = nil,
         initialGlow: TileGlow? = nil,
         onSaveTileOutline: @escaping (TileBorder?, TileGlow?, TileFieldSet) -> Void = { _, _, _ in },
+        initialTitleStyle: TileTitleStyle? = nil,
+        onSaveTileTitleStyle: @escaping (TileTitleStyle?, TileFieldSet) -> Void = { _, _ in },
         tileName: String = "",
         selectedTileCount: Int = 1,
         initialPerson: PersonTileModel?,
@@ -441,6 +449,8 @@ struct DashboardTileEditView: View {
         self.initialBorder = initialBorder
         self.initialGlow = initialGlow
         self.onSaveTileOutline = onSaveTileOutline
+        self.initialTitleStyle = initialTitleStyle
+        self.onSaveTileTitleStyle = onSaveTileTitleStyle
         self.tileName = tileName
         self.selectedTileCount = selectedTileCount
         self.initialPerson = initialPerson
@@ -535,6 +545,7 @@ struct DashboardTileEditView: View {
         _borderWidth = State(initialValue: Double(seedBorder.width))
         _glowStrength = State(initialValue: initialGlow?.strength)
         _glowColor = State(initialValue: (initialGlow?.color ?? TileGlow.standardColor).swiftUIColor)
+        _titleStyleDraft = State(initialValue: initialTitleStyle ?? .standard)
         _tileContentPadding = State(initialValue: Double(initialTileContentPaddingValue))
         _tileModuleSpacing = State(initialValue: Double(initialTileModuleSpacing))
         _isCustomSpacingSelected = State(initialValue: TileSpacingPreset.matching(
@@ -1198,6 +1209,10 @@ extension DashboardTileEditView {
             onSaveTileOutline(resolvedGlowAndBorder.border, resolvedGlowAndBorder.glow, [])
         }
 
+        if hasEditedTitleStyle {
+            onSaveTileTitleStyle(resolvedTitleStyle, [])
+        }
+
         // Tile spacing (edge padding and module gap) is persisted via this callback.
         if hasEditedTileSpacing {
             onSaveTileSpacing(CGFloat(tileContentPadding), CGFloat(tileModuleSpacing), [])
@@ -1271,7 +1286,8 @@ extension DashboardTileEditView {
             textVerticalAlignment: initialTextVerticalAlignment,
             showsTitle: initialShowsTitle,
             border: initialBorder,
-            glow: initialGlow
+            glow: initialGlow,
+            titleStyle: initialTitleStyle
         )
     }
 
@@ -1303,6 +1319,7 @@ extension DashboardTileEditView {
         borderWidth = Double(seedBorder.width)
         glowStrength = initialGlow?.strength
         glowColor = (initialGlow?.color ?? TileGlow.standardColor).swiftUIColor
+        titleStyleDraft = initialTitleStyle ?? .standard
         tileContentPadding = Double(initialTileContentPaddingValue)
         tileModuleSpacing = Double(initialTileModuleSpacingValue)
         isCustomSpacingSelected = TileSpacingPreset.matching(
@@ -1337,6 +1354,7 @@ extension DashboardTileEditView {
         hasEditedTextFormatting = false
         hasEditedShowsTitle = false
         hasEditedTileOutline = false
+        hasEditedTitleStyle = false
 
         // Re-enable change handlers on the next runloop so SwiftUI state settles.
         DispatchQueue.main.async {
@@ -1365,6 +1383,7 @@ fileprivate struct TileFormattingInputs: Equatable {
     var showsTitle: Bool
     var border: TileBorder?
     var glow: TileGlow?
+    var titleStyle: TileTitleStyle?
 }
 
 struct DbReaderCalibrationSheet: View {
@@ -1742,6 +1761,7 @@ extension DashboardTileEditView {
                 // Scrollable content for multi-tile edit
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 12) {
+                        tileNameSection
                         tileAppearanceSection
                         tileSizeSection
                         moduleAppearanceSection
@@ -1785,6 +1805,7 @@ extension DashboardTileEditView {
                     VStack(alignment: .leading, spacing: 12) {
                         switch selectedInspectorTab {
                         case .formatting:
+                            tileNameSection
                             tileAppearanceSection
                             tileSizeSection
                             moduleAppearanceSection
@@ -2905,10 +2926,164 @@ extension DashboardTileEditView {
             return "Unsupported module"
         }
     }
+    /// The tile's name on the tile: whether it shows, and how its header row looks.
+    var tileNameSection: some View {
+        let fontSize = Binding<Double>(
+            get: { Double(titleStyleDraft.fontSize) },
+            set: { titleStyleDraft.fontSize = CGFloat($0.rounded()) }
+        )
+        let sizeRange = Double(TileTitleStyle.fontSizeRange.lowerBound)...Double(TileTitleStyle.fontSizeRange.upperBound)
+        let textColor = Binding<Color>(
+            get: { titleStyleDraft.color.swiftUIColor },
+            set: { titleStyleDraft.color = CodableColor($0) }
+        )
+        let barColor = Binding<Color>(
+            get: { titleStyleDraft.barColor.swiftUIColor },
+            set: { titleStyleDraft.barColor = CodableColor($0) }
+        )
+        let field = \DashboardTileModel.titleStyle
+        return GroupBox(label: sectionHeader(
+            title: "Tile Name",
+            helpText: "Show the tile's name in a row across the top of the tile, above its modules, and choose how it looks.",
+            isShowingHelp: $showsTileNameHelp
+        )) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    formattingRowLabel("Show on Tile")
+                    Toggle("Show tile name", isOn: $showsTitle)
+                        .labelsHidden()
+                    mixedNote(\DashboardTileModel.showsTitle)
+                }
+#if os(macOS)
+                .help("Show the tile's name in a row across the top of the tile.")
+#endif
+
+                if showsTitle {
+                    HStack {
+                        formattingRowLabel("Style")
+                        Picker("Name style", selection: mixedAware($titleStyleDraft.style, field, save: pushTileTitleStyleLive)) {
+                            ForEach(TileTitleStyle.Kind.allCases) { kind in
+                                Text(kind.label).tag(kind)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        mixedNote(field)
+                    }
+#if os(macOS)
+                    .help("Text shows the name on the tile's background. Bar puts it on a colored strip.")
+#endif
+
+                    HStack {
+                        formattingRowLabel("Size")
+                        Slider(value: fontSize, in: sizeRange, onEditingChanged: handleContinuousEditChanged)
+                            .accessibilityLabel("Name size")
+                        HStack(spacing: 2) {
+                            DeferredNumberField(
+                                value: mixedAware(fontSize, field, save: pushTileTitleStyleLive),
+                                formatter: pointsFormatter(maximum: sizeRange.upperBound)
+                            )
+                            .frame(width: 40)
+                            .multilineTextAlignment(.trailing)
+                            Text("pt")
+                        }
+                        #if os(iOS)
+                        .font(tertiaryLabelFont)
+                        #else
+                        .font(.caption2)
+                        #endif
+                        .foregroundStyle(.secondary)
+                    }
+#if os(macOS)
+                    .help("How big the tile's name is.")
+#endif
+
+                    HStack {
+                        formattingRowLabel("Weight")
+                        Picker("Name weight", selection: mixedAware($titleStyleDraft.fontWeight, field, save: pushTileTitleStyleLive)) {
+                            ForEach(PersonFontWeight.allCases) { weight in
+                                Text(weight.label).tag(weight)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+
+                    HStack {
+                        formattingRowLabel("Color")
+                        ColorPicker("Name color", selection: textColor, supportsOpacity: true)
+                            .labelsHidden()
+                    }
+
+                    HStack {
+                        formattingRowLabel("Alignment")
+                        Picker("Name alignment", selection: mixedAware($titleStyleDraft.alignment, field, save: pushTileTitleStyleLive)) {
+                            ForEach(TextJustificationStyle.allCases) { style in
+                                DashboardSymbolImage(style.systemImageName)
+                                    .accessibilityLabel(style.accessibilityLabel)
+                                    .tag(style)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+
+                    HStack {
+                        formattingRowLabel("Capitalization")
+                        Picker("Name capitalization", selection: mixedAware($titleStyleDraft.capitalization, field, save: pushTileTitleStyleLive)) {
+                            ForEach(TextCapitalizationStyle.allCases) { style in
+                                Text(style.label).tag(style)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+
+                    switch titleStyleDraft.style {
+                    case .text:
+                        HStack {
+                            formattingRowLabel("Divider")
+                            Toggle("Line under the name", isOn: mixedAware($titleStyleDraft.showsDivider, field, save: pushTileTitleStyleLive))
+                                .labelsHidden()
+                        }
+#if os(macOS)
+                        .help("Draw a thin line between the name and the modules.")
+#endif
+                    case .bar:
+                        HStack {
+                            formattingRowLabel("Bar Color")
+                            ColorPicker("Bar color", selection: barColor, supportsOpacity: true)
+                                .labelsHidden()
+                        }
+#if os(macOS)
+                        .help("Color of the strip behind the name.")
+#endif
+                    }
+                }
+            }
+            .toggleStyle(SwitchToggleStyle())
+        }
+        .onChange(of: showsTitle, initial: false) { _, _ in
+            // Like the other controls: a re-seed (undo, Paste or Reset Style,
+            // another tile) isn't an edit, and saving it would clear Redo.
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            hasEditedShowsTitle = true
+            onSaveShowsTitle(showsTitle)
+        }
+        .onChange(of: titleStyleDraft, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            pushTileTitleStyleLive(changed: [\DashboardTileModel.titleStyle])
+        }
+    }
+
     var tileAppearanceSection: some View {
         GroupBox(label: sectionHeader(
             title: "Tile Appearance",
-            helpText: "Adjust the tile background, opacity, corner radius, and title visibility.",
+            helpText: "Adjust the tile background, opacity, corner radius, border, and glow.",
             isShowingHelp: $showsTileAppearanceHelp
         )) {
             VStack(alignment: .leading, spacing: 8) {
@@ -3166,23 +3341,6 @@ extension DashboardTileEditView {
                     .help("Color of the glow around the tile.")
 #endif
                 }
-
-                HStack {
-                    formattingRowLabel("Show Tile Name")
-                    Toggle("Show tile name", isOn: $showsTitle)
-                        .labelsHidden()
-                    mixedNote(\DashboardTileModel.showsTitle)
-                }
-                    .onChange(of: showsTitle, initial: false) { _, _ in
-                        // Like the other controls: a re-seed (undo, Paste or Reset Style,
-                        // another tile) isn't an edit, and saving it would clear Redo.
-                        guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
-                        hasEditedShowsTitle = true
-                        onSaveShowsTitle(showsTitle)
-                    }
-#if os(macOS)
-                    .help("Show or hide the tile title in the header.")
-#endif
             }
             .toggleStyle(SwitchToggleStyle())
         }
@@ -3792,10 +3950,12 @@ extension DashboardTileEditView {
     private var inspectorLayoutPlan: DashboardModuleLayoutPlan? {
         guard let tileHeightPoints, tileHeightPoints > 0 else { return nil }
         let width = (initialTileSize ?? defaultTileSize).width
+        // The modules get the height below the name's header row.
+        let headerHeight = showsTitle ? titleStyleDraft.headerHeight : 0
         return DashboardModuleLayoutPlan(
             modules: editableModules,
             layout: moduleLayout,
-            tileSize: CGSize(width: width, height: tileHeightPoints),
+            tileSize: CGSize(width: width, height: max(0, tileHeightPoints - headerHeight)),
             contentPadding: CGFloat(tileContentPadding),
             spacing: CGFloat(tileModuleSpacing)
         )
@@ -4359,6 +4519,17 @@ extension DashboardTileEditView {
     /// The border and glow the controls show.
     private var resolvedGlowAndBorder: (border: TileBorder?, glow: TileGlow?) {
         (resolvedBorder, glowStrength.map { TileGlow(strength: $0, color: CodableColor(glowColor)) })
+    }
+
+    /// The title style to save: nil for the default look, so an unstyled tile saves as before.
+    private var resolvedTitleStyle: TileTitleStyle? {
+        titleStyleDraft == .standard ? nil : titleStyleDraft
+    }
+
+    func pushTileTitleStyleLive(changed: TileFieldSet = []) {
+        guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+        hasEditedTitleStyle = true
+        onSaveTileTitleStyle(resolvedTitleStyle, changed)
     }
 
     func pushTileOutlineLive(changed: TileFieldSet = []) {

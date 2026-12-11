@@ -134,6 +134,12 @@ struct DashboardInspectorPanelView: View {
                     tile.glow = glow
                 }
             },
+            initialTitleStyle: tileValue.titleStyle,
+            onSaveTileTitleStyle: { style, changed in
+                commitFormattingEdit("Edit Tile Name Style", changed: changed, toSelection: isMultiTileEdit) { tile in
+                    tile.titleStyle = style
+                }
+            },
             // "Tile 3" for an unnamed tile, matching the Overview.
             tileName: TileEditorCopy.displayName(
                 tileName: tileValue.name,
