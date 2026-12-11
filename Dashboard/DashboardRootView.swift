@@ -4000,7 +4000,13 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             }
 #if os(macOS)
             .onReceive(NotificationCenter.default.publisher(for: .dashboardCloseWindowRequested)) { note in
-                if let window = note.object as? NSWindow {
+                let window = note.object as? NSWindow
+                // ⌘W in another window (Variables) closes that window, with no save prompt.
+                if let window, !windowCloseCoordinator.isDashboardWindow(window) {
+                    window.performClose(nil)
+                    return
+                }
+                if let window {
                     windowCloseCoordinator.markPendingClose(window: window)
                 }
                 requestCloseWindow()
@@ -5359,18 +5365,27 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         scheduleTabsSaveDebounced(reconcileGraphNodes: false)
     }
 
-    /// ⌘= for Zoom In alongside the menu item's ⌘+ (a menu item takes only one shortcut),
-    /// so zooming in doesn't need Shift on layouts where + is shifted.
+    /// ⌘= and ⇧⌘= for Zoom In alongside the menu item's ⌘+ (a menu item takes only one
+    /// shortcut). ⌘= zooms without Shift on layouts where + is shifted; ⇧⌘= is how ⌘+ is
+    /// typed there, and the menu's ⌘+ never matches it (tested with real keys).
     private var zoomInAlternateShortcut: some View {
+        ZStack {
+            zoomInShortcut([.command])
+            zoomInShortcut([.command, .shift])
+        }
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
+    private func zoomInShortcut(_ modifiers: EventModifiers) -> some View {
         Button("Zoom In") {
             guard !isLiveMode else { return }
             NotificationCenter.default.post(name: .dashboardViewportZoomRequested, object: ViewportZoomCommand.zoomIn)
         }
-        .keyboardShortcut("=", modifiers: [.command])
+        .keyboardShortcut("=", modifiers: modifiers)
         .buttonStyle(.plain)
         .opacity(0)
         .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
     }
 
     /// The tab-switching keys of Safari, Finder and Xcode (⇧⌘[ ⇧⌘] and ⌃⇧Tab ⌃Tab), alongside

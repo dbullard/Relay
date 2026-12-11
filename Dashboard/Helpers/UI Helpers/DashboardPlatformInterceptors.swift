@@ -19,6 +19,18 @@ final class DashboardWindowCloseCoordinator: ObservableObject {
         pendingWindowToClose = nil
     }
 
+    /// Whether a close request from `window` is a request to close the dashboard: the
+    /// dashboard window itself, or a sheet or panel on it. ⌘W reaches the dashboard from
+    /// every window of the app, the Variables window too, which should just close.
+    /// With no window, or before the dashboard window is known, it is the dashboard's.
+    func isDashboardWindow(_ window: NSWindow?) -> Bool {
+        guard var window, let trackedWindow else { return true }
+        while let owner = window.sheetParent ?? window.parent {
+            window = owner
+        }
+        return window === trackedWindow
+    }
+
     func continuePendingClose() {
         guard let window = pendingWindowToClose else { return }
         pendingWindowToClose = nil
