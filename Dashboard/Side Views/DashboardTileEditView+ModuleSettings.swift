@@ -749,17 +749,20 @@ extension DashboardTileEditView {
     ) -> some View {
         settingsSection("Input") {
             let inputs = AudioInputsConfigStore.shared.inputs
-            Picker("Input", selection: Binding(
-                get: { currentModel.inputID },
-                set: { v in var u = currentModel; u.inputID = v; updateModel(u) }
-            )) {
-                Text("None").tag(nil as UUID?)
-                ForEach(inputs) { input in
-                    HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
-                        .tag(input.id as UUID?)
+            ModuleSettingsRow("Input") {
+                Picker("Input", selection: Binding(
+                    get: { currentModel.inputID },
+                    set: { v in var u = currentModel; u.inputID = v; updateModel(u) }
+                )) {
+                    Text("None").tag(nil as UUID?)
+                    ForEach(inputs) { input in
+                        HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
+                            .tag(input.id as UUID?)
+                    }
                 }
+                .pickerStyle(.menu)
+                .labelsHidden()
             }
-            .pickerStyle(.menu)
             configureInputsButton
         }
     }
@@ -769,25 +772,31 @@ extension DashboardTileEditView {
         updateModel: @escaping (DbReaderModuleModel) -> Void
     ) -> some View {
         settingsSection("Weighting") {
-            Picker("Weighting", selection: Binding(
-                get: { currentModel.weighting },
-                set: { v in var u = currentModel; u.weighting = v; updateModel(u) }
-            )) {
-                Text("A").tag(DbWeighting.a)
-                Text("C").tag(DbWeighting.c)
-                Text("Z").tag(DbWeighting.z)
-                Text("C-A").tag(DbWeighting.ca)
+            ModuleSettingsRow("Weighting") {
+                Picker("Weighting", selection: Binding(
+                    get: { currentModel.weighting },
+                    set: { v in var u = currentModel; u.weighting = v; updateModel(u) }
+                )) {
+                    Text("A").tag(DbWeighting.a)
+                    Text("C").tag(DbWeighting.c)
+                    Text("Z").tag(DbWeighting.z)
+                    Text("C-A").tag(DbWeighting.ca)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
 
-            Picker("Time weighting", selection: Binding(
-                get: { currentModel.timeWeighting },
-                set: { v in var u = currentModel; u.timeWeighting = v; updateModel(u) }
-            )) {
-                Text("Fast").tag(DbTimeWeighting.fast)
-                Text("Slow").tag(DbTimeWeighting.slow)
+            ModuleSettingsRow("Time weighting") {
+                Picker("Time weighting", selection: Binding(
+                    get: { currentModel.timeWeighting },
+                    set: { v in var u = currentModel; u.timeWeighting = v; updateModel(u) }
+                )) {
+                    Text("Fast").tag(DbTimeWeighting.fast)
+                    Text("Slow").tag(DbTimeWeighting.slow)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
             .disabled(currentModel.weighting == .ca)
 
             if currentModel.weighting == .ca {
@@ -1088,22 +1097,25 @@ extension DashboardTileEditView {
             // Input
             settingsSection("Input") {
                 let inputs = AudioInputsConfigStore.shared.inputs
-                Picker("Input", selection: Binding(
-                    get: { currentModel.inputID },
-                    set: { v in
-                        var u = currentModel
-                        u.inputID = v
-                        if let v { u.additionalInputIDs.removeAll { $0 == v } }
-                        update(u)
+                ModuleSettingsRow("Input") {
+                    Picker("Input", selection: Binding(
+                        get: { currentModel.inputID },
+                        set: { v in
+                            var u = currentModel
+                            u.inputID = v
+                            if let v { u.additionalInputIDs.removeAll { $0 == v } }
+                            update(u)
+                        }
+                    )) {
+                        Text("None").tag(nil as UUID?)
+                        ForEach(inputs) { input in
+                            HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
+                                .tag(input.id as UUID?)
+                        }
                     }
-                )) {
-                    Text("None").tag(nil as UUID?)
-                    ForEach(inputs) { input in
-                        HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
-                            .tag(input.id as UUID?)
-                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
                 }
-                .pickerStyle(.menu)
                 configureInputsButton
             }
             // Additional Sources (overlaid as colored traces)
@@ -1135,34 +1147,43 @@ extension DashboardTileEditView {
             }
             // Resolution
             settingsSection("Resolution") {
-                Picker("Resolution", selection: Binding(
-                    get: { currentModel.bandResolution },
-                    set: { v in var u = currentModel; u.bandResolution = v; update(u) }
-                )) {
-                    ForEach(RTABandResolution.allCases, id: \.self) { res in
-                        Text(res.displayTitle).tag(res)
+                ModuleSettingsRow("Resolution") {
+                    Picker("Resolution", selection: Binding(
+                        get: { currentModel.bandResolution },
+                        set: { v in var u = currentModel; u.bandResolution = v; update(u) }
+                    )) {
+                        ForEach(RTABandResolution.allCases, id: \.self) { res in
+                            Text(res.displayTitle).tag(res)
+                        }
                     }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
                 }
-                .pickerStyle(.menu)
             }
             // Display
             settingsSection("Display") {
-                Picker("Style", selection: Binding(
-                    get: { currentModel.displayMode },
-                    set: { v in var u = currentModel; u.displayMode = v; update(u) }
-                )) {
-                    ForEach(RTADisplayMode.allCases, id: \.self) { Text($0.displayTitle).tag($0) }
+                ModuleSettingsRow("Style") {
+                    Picker("Style", selection: Binding(
+                        get: { currentModel.displayMode },
+                        set: { v in var u = currentModel; u.displayMode = v; update(u) }
+                    )) {
+                        ForEach(RTADisplayMode.allCases, id: \.self) { Text($0.displayTitle).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
 
-                Picker("Smoothing", selection: Binding(
-                    get: { currentModel.timeSmoothing },
-                    set: { v in var u = currentModel; u.timeSmoothing = v; update(u) }
-                )) {
-                    Text("Fast").tag(RTATimeSmoothing.fast)
-                    Text("Slow").tag(RTATimeSmoothing.slow)
+                ModuleSettingsRow("Smoothing") {
+                    Picker("Smoothing", selection: Binding(
+                        get: { currentModel.timeSmoothing },
+                        set: { v in var u = currentModel; u.timeSmoothing = v; update(u) }
+                    )) {
+                        Text("Fast").tag(RTATimeSmoothing.fast)
+                        Text("Slow").tag(RTATimeSmoothing.slow)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
                 Toggle("Peak hold", isOn: Binding(
                     get: { currentModel.showPeakHold },
                     set: { v in var u = currentModel; u.showPeakHold = v; update(u) }
@@ -1214,32 +1235,38 @@ extension DashboardTileEditView {
             let rtaCal = audioCalibrationOffset(for: currentModel.inputID)
             let rtaShift = currentModel.levelScale == .calibrated ? rtaCal : 0
             settingsSection("Levels") {
-                Picker("Scale", selection: Binding(
-                    get: { currentModel.levelScale },
-                    set: { v in
-                        guard v != currentModel.levelScale else { return }
-                        // Keep the same picture framed: move the range and alert thresholds
-                        // by the input's calibration offset.
-                        var u = currentModel
-                        let delta = v == .calibrated ? rtaCal : -rtaCal
-                        u.levelScale = v
-                        u.dBRangeLow += delta; u.dBRangeHigh += delta
-                        u.limitWarningDb += delta; u.limitAlertDb += delta
-                        update(u)
+                ModuleSettingsRow("Scale") {
+                    Picker("Scale", selection: Binding(
+                        get: { currentModel.levelScale },
+                        set: { v in
+                            guard v != currentModel.levelScale else { return }
+                            // Keep the same picture framed: move the range and alert thresholds
+                            // by the input's calibration offset.
+                            var u = currentModel
+                            let delta = v == .calibrated ? rtaCal : -rtaCal
+                            u.levelScale = v
+                            u.dBRangeLow += delta; u.dBRangeHigh += delta
+                            u.limitWarningDb += delta; u.limitAlertDb += delta
+                            update(u)
+                        }
+                    )) {
+                        ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
-                )) {
-                    ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
-                Picker("Weighting", selection: Binding(
-                    get: { currentModel.weighting },
-                    set: { v in var u = currentModel; u.weighting = v; update(u) }
-                )) {
-                    Text("A").tag(DbWeighting.a)
-                    Text("C").tag(DbWeighting.c)
-                    Text("Z").tag(DbWeighting.z)
+                ModuleSettingsRow("Weighting") {
+                    Picker("Weighting", selection: Binding(
+                        get: { currentModel.weighting },
+                        set: { v in var u = currentModel; u.weighting = v; update(u) }
+                    )) {
+                        Text("A").tag(DbWeighting.a)
+                        Text("C").tag(DbWeighting.c)
+                        Text("Z").tag(DbWeighting.z)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
                 if currentModel.levelScale == .calibrated && rtaCal == 0 {
                     Text("This input isn't calibrated yet, so dB SPL equals dBFS. Calibrate it in Settings › Audio.")
                         .font(.caption)
@@ -1335,17 +1362,20 @@ extension DashboardTileEditView {
                     }
                 } else {
                     let inputs = AudioInputsConfigStore.shared.inputs
-                    Picker("Input", selection: Binding(
-                        get: { currentModel.inputID },
-                        set: { v in var u = currentModel; u.inputID = v; update(u) }
-                    )) {
-                        Text("None").tag(nil as UUID?)
-                        ForEach(inputs) { input in
-                            HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
-                                .tag(input.id as UUID?)
+                    ModuleSettingsRow("Input") {
+                        Picker("Input", selection: Binding(
+                            get: { currentModel.inputID },
+                            set: { v in var u = currentModel; u.inputID = v; update(u) }
+                        )) {
+                            Text("None").tag(nil as UUID?)
+                            ForEach(inputs) { input in
+                                HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
+                                    .tag(input.id as UUID?)
+                            }
                         }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.menu)
                     configureInputsButton
                 }
             }
@@ -1393,20 +1423,23 @@ extension DashboardTileEditView {
                 let specCal = audioCalibrationOffset(for: currentModel.inputID)
                 let specShift = currentModel.levelScale == .calibrated ? specCal : 0
                 settingsSection("Level range") {
-                    Picker("Scale", selection: Binding(
-                        get: { currentModel.levelScale },
-                        set: { v in
-                            guard v != currentModel.levelScale else { return }
-                            var u = currentModel
-                            let delta = v == .calibrated ? specCal : -specCal
-                            u.levelScale = v
-                            u.dBRangeLow += delta; u.dBRangeHigh += delta
-                            update(u)
+                    ModuleSettingsRow("Scale") {
+                        Picker("Scale", selection: Binding(
+                            get: { currentModel.levelScale },
+                            set: { v in
+                                guard v != currentModel.levelScale else { return }
+                                var u = currentModel
+                                let delta = v == .calibrated ? specCal : -specCal
+                                u.levelScale = v
+                                u.dBRangeLow += delta; u.dBRangeHigh += delta
+                                update(u)
+                            }
+                        )) {
+                            ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
                         }
-                    )) {
-                        ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Noise floor")
@@ -1441,16 +1474,19 @@ extension DashboardTileEditView {
             }
             // Color Map
             settingsSection("Color map") {
-                Picker("Preset", selection: Binding(
-                    get: { currentModel.colorMap.preset },
-                    set: { v in var u = currentModel; u.colorMap = SpectrogramColorMap(preset: v, customStops: []); update(u) }
-                )) {
-                    Text("Fire Plasma").tag(SpectrogramPreset.firePlasma)
-                    Text("Green Phosphor").tag(SpectrogramPreset.greenPhosphor)
-                    Text("Purple Glow").tag(SpectrogramPreset.purpleGlow)
-                    Text("Amber").tag(SpectrogramPreset.amber)
+                ModuleSettingsRow("Preset") {
+                    Picker("Preset", selection: Binding(
+                        get: { currentModel.colorMap.preset },
+                        set: { v in var u = currentModel; u.colorMap = SpectrogramColorMap(preset: v, customStops: []); update(u) }
+                    )) {
+                        Text("Fire Plasma").tag(SpectrogramPreset.firePlasma)
+                        Text("Green Phosphor").tag(SpectrogramPreset.greenPhosphor)
+                        Text("Purple Glow").tag(SpectrogramPreset.purpleGlow)
+                        Text("Amber").tag(SpectrogramPreset.amber)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
                 }
-                .pickerStyle(.menu)
             }
         }
     }

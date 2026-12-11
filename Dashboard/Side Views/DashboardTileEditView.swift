@@ -4136,24 +4136,10 @@ extension DashboardTileEditView {
 
     func settingsSection<Content: View>(
         _ title: String,
+        footnote: String? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            content()
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(inspectorSectionFillColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(inspectorSectionStrokeColor, lineWidth: 1)
-                )
-        )
+        ModuleSettingsSection(title, footnote: footnote, content: content)
     }
 
     /// Formatter for percentage-like values (0–100 or -100–100).

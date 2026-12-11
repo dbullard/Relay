@@ -547,6 +547,7 @@
 				"Side Views/DashboardTileEditView.swift",
 				"Side Views/DashboardTileEditView+ModuleSettings.swift",
 				"Side Views/DashboardTileOverviewSidebar.swift",
+				"Side Views/ModuleSettingsSection.swift",
 				"Side Views/GraphNodeOverviewSidebar.swift",
 				"Side Views/TileOverviewModules.swift",
 				"Side Views/TileOverviewIssues.swift",
