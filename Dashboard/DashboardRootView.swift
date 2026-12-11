@@ -8897,6 +8897,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             )
 
             var new = DashboardTileModel(
+                name: TileEditorCopy.nextTileName(in: tabs[selectedTabIndex].tiles),
                 kind: .empty,
                 modules: module.map { [DashboardModuleModel.newModule(kind: $0, order: 0)] },
                 offset: foundOffset,
@@ -10665,7 +10666,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         let tiles: [DashboardTileModel] = candidates.map { candidate in
             let rect = frames[candidate.id] ?? CGRect(origin: .zero, size: CGSize(width: 320, height: 240))
             let (offset, size) = OnboardingReviewLayout.offsetAndSize(for: rect)
-            return DashboardTileModel(kind: .empty, modules: [candidate.module], offset: offset, size: size, showsTitle: true)
+            // Named after what the wizard showed for it, so its header row isn't blank.
+            return DashboardTileModel(name: candidate.title, kind: .empty, modules: [candidate.module], offset: offset, size: size, showsTitle: true)
         }
 
         canvasBoundsStore.size = canvasSize
