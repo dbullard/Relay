@@ -32,7 +32,6 @@ struct TimeModuleView: View {
     }
 
     @Environment(\.tileTextFormatting) private var tileTextFormatting
-    @Environment(\.tileCornerRadius) private var tileCornerRadius
     @Environment(\.dashboardIsTextInputActive) private var isTextInputActive
     // MARK: - Text Formatting Helpers
 
@@ -279,7 +278,6 @@ struct TimeModuleView: View {
         }
         .multilineTextAlignment(resolvedTextAlignment)
         .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
-        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
         // Timer receives moved to per-mode subviews for performance.
         .onChange(of: countdownSeconds, initial: false) { _, newValue in
             // When the configured countdown duration changes (from the Tile Edit view),

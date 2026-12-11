@@ -2351,7 +2351,6 @@ struct DAWTransportTileView: View {
     let isLiveMode: Bool
 
     @Environment(\.tileTextFormatting) private var tileTextFormatting
-    @Environment(\.tileCornerRadius) private var tileCornerRadius
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @StateObject private var viewModel: DAWTransportViewModel
@@ -2541,7 +2540,6 @@ struct DAWTransportTileView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: alignment)
-        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
         .onAppear {
             viewModel.updateConfiguration(config)
             viewModel.tileDidAppear()

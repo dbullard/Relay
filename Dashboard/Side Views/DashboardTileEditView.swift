@@ -3128,6 +3128,9 @@ extension DashboardTileEditView {
                 .help("Choose how modules stack inside the tile.")
 #endif
             }
+            // The spacing menu doesn't stretch, so fill the row width here to
+            // keep this box as wide as the other formatting sections.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .toggleStyle(SwitchToggleStyle())
         }
     }
@@ -3504,13 +3507,7 @@ extension DashboardTileEditView {
     var tileSpacingControls: some View {
         HStack {
             formattingRowLabel("Spacing")
-            Picker("Spacing", selection: tileSpacingPresetBinding) {
-                ForEach(TileSpacingPreset.allCases) { preset in
-                    Text(preset.label).tag(preset)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            TileSpacingPresetPicker(selection: tileSpacingPresetBinding)
         }
 #if os(macOS)
         .help("Space between the tile's edge and its modules, and between modules.")
@@ -4101,6 +4098,27 @@ private struct FormattingLabelWidthKey: PreferenceKey {
 
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+/// The tile's Spacing preset. On macOS it's a pop-up menu: a four-segment control is 316 pt
+/// wide and can't shrink, so next to the row label it pushed the Formatting tab past the
+/// inspector's fixed width and the panel jumped wider whenever that tab was shown.
+struct TileSpacingPresetPicker: View {
+    @Binding var selection: TileSpacingPreset
+
+    var body: some View {
+        Picker("Spacing", selection: $selection) {
+            ForEach(TileSpacingPreset.allCases) { preset in
+                Text(preset.label).tag(preset)
+            }
+        }
+#if os(macOS)
+        .pickerStyle(.menu)
+#else
+        .pickerStyle(.segmented)
+#endif
+        .labelsHidden()
     }
 }
 

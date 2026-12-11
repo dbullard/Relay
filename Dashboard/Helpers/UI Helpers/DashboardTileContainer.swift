@@ -1507,11 +1507,15 @@ struct DashboardTileContainer: View {
                     vertical: tile.textVerticalAlignment
                 ),
                 moduleContent: { module, allocatedHeight in
-                    moduleView(
+                    let insets = plan.contentInsets(for: module, tileCornerRadius: tileCornerRadius)
+                    return moduleView(
                         for: module,
-                        maxHeight: allocatedHeight,
+                        // The content inset comes out of the module's height.
+                        maxHeight: allocatedHeight.map { max(0, $0 - insets.top - insets.bottom) },
                         modulesSorted: plan.modules,
-                        layout: plan.layout
+                        layout: plan.layout,
+                        moduleCornerRadius: plan.moduleCornerRadius(tileCornerRadius: tileCornerRadius),
+                        contentInsets: insets
                     )
                 },
                 onModuleAppear: { module in
@@ -1532,7 +1536,9 @@ struct DashboardTileContainer: View {
         for module: DashboardModuleModel,
         maxHeight: CGFloat?,
         modulesSorted: [DashboardModuleModel],
-        layout: TileModuleLayout
+        layout: TileModuleLayout,
+        moduleCornerRadius: CGFloat,
+        contentInsets: EdgeInsets
     ) -> some View {
         let style = DashboardTileModuleMetadata.cornerStyle(
             for: module,
@@ -1563,9 +1569,10 @@ struct DashboardTileContainer: View {
             )
             .modifier(
                 ModuleCornerClip(
-                    radius: tileCornerRadius,
+                    radius: moduleCornerRadius,
                     style: style,
-                    enabled: shouldClipForStack
+                    enabled: shouldClipForStack,
+                    insets: contentInsets
                 )
             )
             .id(liveReloadID)
@@ -1598,9 +1605,10 @@ struct DashboardTileContainer: View {
             }
             .modifier(
                 ModuleCornerClip(
-                    radius: tileCornerRadius,
+                    radius: moduleCornerRadius,
                     style: style,
-                    enabled: shouldClipForStack
+                    enabled: shouldClipForStack,
+                    insets: contentInsets
                 )
             )
         case .pcoRundown:
@@ -1638,9 +1646,10 @@ struct DashboardTileContainer: View {
             .overlay(bottomFadeOverlay(maxHeight: constrainedMaxHeight))
             .modifier(
                 ModuleCornerClip(
-                    radius: tileCornerRadius,
+                    radius: moduleCornerRadius,
                     style: style,
-                    enabled: shouldClipForStack
+                    enabled: shouldClipForStack,
+                    insets: contentInsets
                 )
             )
         case .pcoTeamAssignments:
@@ -1673,9 +1682,10 @@ struct DashboardTileContainer: View {
             .overlay(bottomFadeOverlay(maxHeight: constrainedMaxHeight))
             .modifier(
                 ModuleCornerClip(
-                    radius: tileCornerRadius,
+                    radius: moduleCornerRadius,
                     style: style,
-                    enabled: shouldClipForStack
+                    enabled: shouldClipForStack,
+                    insets: contentInsets
                 )
             )
         case .rosterTeamAssignments:
@@ -1707,9 +1717,10 @@ struct DashboardTileContainer: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .modifier(
                 ModuleCornerClip(
-                    radius: tileCornerRadius,
+                    radius: moduleCornerRadius,
                     style: style,
-                    enabled: shouldClipForStack
+                    enabled: shouldClipForStack,
+                    insets: contentInsets
                 )
             )
         case .shureWireless:
@@ -1772,9 +1783,10 @@ struct DashboardTileContainer: View {
                 .overlay(bottomFadeOverlay(maxHeight: constrainedMaxHeight))
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             } else {
@@ -1815,9 +1827,10 @@ struct DashboardTileContainer: View {
                 .overlay(bottomFadeOverlay(maxHeight: constrainedMaxHeight))
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -1856,9 +1869,10 @@ struct DashboardTileContainer: View {
                 .overlay(bottomFadeOverlay(maxHeight: constrainedMaxHeight))
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             } else {
@@ -1878,9 +1892,10 @@ struct DashboardTileContainer: View {
                     .overlay(bottomFadeOverlay(maxHeight: constrainedMaxHeight))
                     .modifier(
                         ModuleCornerClip(
-                            radius: tileCornerRadius,
+                            radius: moduleCornerRadius,
                             style: style,
-                            enabled: shouldClipForStack
+                            enabled: shouldClipForStack,
+                            insets: contentInsets
                         )
                     )
             }
@@ -1902,9 +1917,10 @@ struct DashboardTileContainer: View {
                 )
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
 
@@ -1922,9 +1938,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
 
@@ -1943,9 +1960,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: true
+                        enabled: true,
+                        insets: contentInsets
                     )
                 )
             }
@@ -1963,9 +1981,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -1983,9 +2002,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2003,9 +2023,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2023,9 +2044,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2043,9 +2065,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2074,9 +2097,10 @@ struct DashboardTileContainer: View {
                 .overlay(bottomFadeOverlay(maxHeight: constrainedMaxHeight))
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
 
@@ -2090,7 +2114,7 @@ struct DashboardTileContainer: View {
 //                .overlay(bottomFadeOverlay(maxHeight: constrainedMaxHeight))
 //                .modifier(
 //                    ModuleCornerClip(
-//                        radius: tileCornerRadius,
+//                        radius: moduleCornerRadius,
 //                        style: style,
 //                        enabled: shouldClipForStack
 //                    )
@@ -2109,9 +2133,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2129,9 +2154,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2149,9 +2175,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2169,9 +2196,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2189,9 +2217,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2212,9 +2241,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }
@@ -2232,9 +2262,10 @@ struct DashboardTileContainer: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .modifier(
                     ModuleCornerClip(
-                        radius: tileCornerRadius,
+                        radius: moduleCornerRadius,
                         style: style,
-                        enabled: shouldClipForStack
+                        enabled: shouldClipForStack,
+                        insets: contentInsets
                     )
                 )
             }

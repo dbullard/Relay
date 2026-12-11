@@ -58,6 +58,65 @@ enum DashboardModuleSizing {
     }
 }
 
+// MARK: - Keeping content clear of the tile's edge and corners
+
+/// How far a module's own view keeps its content from its edges, in points.
+struct ModuleOwnContentInset: Equatable {
+    var horizontal: CGFloat
+    var vertical: CGFloat
+}
+
+extension DashboardModuleSizing {
+    /// Least space between a module's content and the tile's side edge, counting the tile's
+    /// edge padding and the module's own inset. With Compact (0 pt edges), modules that
+    /// draw their text right at their edge are given this much.
+    static let minimumContentInset: CGFloat = 8
+
+    /// How far in from both edges content has to start to stay clear of a rounded corner
+    /// of this radius. Relay's corners are continuous: measured, the curve crosses the
+    /// diagonal about 0.30 × radius in (0.36 × radius at very small radii).
+    static func cornerClearance(radius: CGFloat) -> CGFloat {
+        guard radius.isFinite, radius > 0 else { return 0 }
+        return (radius * 0.36).rounded(.up)
+    }
+
+    /// The radius a module's own corners are clipped with: the tile's corner less the edge
+    /// padding, so the two curves are concentric. With the tile's full radius at the
+    /// module's inset frame, a padded tile clipped text that the tile itself didn't.
+    static func moduleCornerRadius(tileRadius: CGFloat, edgePadding: CGFloat) -> CGFloat {
+        guard tileRadius.isFinite, edgePadding.isFinite else { return 0 }
+        return max(0, tileRadius - max(0, edgePadding))
+    }
+
+    /// The inset each kind's tile view already keeps around its content (read from the
+    /// views), or nil for content meant to run to the tile's edge: a picture, video, web
+    /// page, waterfall, divider, or a button whose face is the whole module.
+    static func ownContentInset(for kind: DashboardModuleKind) -> ModuleOwnContentInset? {
+        switch kind {
+        case .image, .ndi, .webpage, .spectrograph, .separator, .button:
+            return nil
+        case .time, .timecode, .dawTransport, .resolume:
+            return ModuleOwnContentInset(horizontal: 0, vertical: 0)
+        case .text:
+            return ModuleOwnContentInset(horizontal: 10, vertical: 6)
+        case .liveTranscription, .proPresenter, .dbReader, .klangCue:
+            return ModuleOwnContentInset(horizontal: 10, vertical: 10)
+        case .person, .pcoRundown, .unsupported:
+            return ModuleOwnContentInset(horizontal: 16, vertical: 16)
+        case .pcoTeamAssignments, .youtubeStreamMonitor, .document:
+            return ModuleOwnContentInset(horizontal: 12, vertical: 12)
+        case .rosterPicker:
+            return ModuleOwnContentInset(horizontal: 12, vertical: 10)
+        case .consoleMeters, .shureOverview:
+            return ModuleOwnContentInset(horizontal: 8, vertical: 8)
+        case .shureWireless, .sennheiserWireless, .rosterTeamAssignments:
+            return ModuleOwnContentInset(horizontal: 8, vertical: 0)
+        case .rta:
+            return ModuleOwnContentInset(horizontal: 6, vertical: 6)
+        }
+    }
+}
+
 /// The spacing choices offered for a tile: edge padding and the gap between modules.
 enum TileSpacingPreset: String, CaseIterable, Identifiable {
     case compact
@@ -313,6 +372,51 @@ struct DashboardModuleLayoutPlan {
 
     func verticalHeight(for module: DashboardModuleModel) -> CGFloat? {
         verticalHeights[module.id]
+    }
+
+    // MARK: Content clear of the edge and corners
+
+    /// The radius this tile's modules clip their own corners with.
+    func moduleCornerRadius(tileCornerRadius: CGFloat) -> CGFloat {
+        DashboardModuleSizing.moduleCornerRadius(tileRadius: tileCornerRadius, edgePadding: contentPadding)
+    }
+
+    /// Extra space inside a module, on top of its own inset, so its content is never under
+    /// the tile's edge or a rounded corner. A side that is the tile's side edge keeps at
+    /// least `minimumContentInset` from it (edge padding included); a side next to a
+    /// rounded corner keeps the corner's clearance. Sides next to another module get
+    /// nothing, and content meant to run to the edge is left alone.
+    func contentInsets(for module: DashboardModuleModel, tileCornerRadius: CGFloat) -> EdgeInsets {
+        guard let own = DashboardModuleSizing.ownContentInset(for: module.kind),
+              let index = modules.firstIndex(where: { $0.id == module.id }) else {
+            return EdgeInsets()
+        }
+        let isFirst = index == 0
+        let isLast = index == modules.count - 1
+        let vertical = layout == .vertical
+
+        // Which sides lie along the tile's edge, and which corners the module rounds
+        // (the same rule as `DashboardTileModuleMetadata.cornerStyle`).
+        let leadingIsEdge = vertical || isFirst
+        let trailingIsEdge = vertical || isLast
+        let topCorners = vertical ? isFirst : (isFirst || isLast)
+        let bottomCorners = vertical ? isLast : (isFirst || isLast)
+        let leadingCorners = vertical ? (isFirst || isLast) : isFirst
+        let trailingCorners = vertical ? (isFirst || isLast) : isLast
+
+        let clearance = DashboardModuleSizing.cornerClearance(radius: moduleCornerRadius(tileCornerRadius: tileCornerRadius))
+        let sideMinimum = max(0, DashboardModuleSizing.minimumContentInset - contentPadding)
+
+        func extra(isEdge: Bool, hasCorner: Bool, own: CGFloat) -> CGFloat {
+            let needed = max(isEdge ? sideMinimum : 0, hasCorner ? clearance : 0)
+            return max(0, needed - own)
+        }
+        return EdgeInsets(
+            top: extra(isEdge: false, hasCorner: topCorners, own: own.vertical),
+            leading: extra(isEdge: leadingIsEdge, hasCorner: leadingCorners, own: own.horizontal),
+            bottom: extra(isEdge: false, hasCorner: bottomCorners, own: own.vertical),
+            trailing: extra(isEdge: trailingIsEdge, hasCorner: trailingCorners, own: own.horizontal)
+        )
     }
 
     // MARK: Inspector readouts

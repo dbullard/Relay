@@ -4,17 +4,22 @@ struct ModuleCornerClip: ViewModifier {
     let radius: CGFloat
     let style: ModuleCornerStyle
     let enabled: Bool
+    /// Space added inside the clip so the module's content stays clear of the tile's edge
+    /// and corners (`DashboardModuleLayoutPlan.contentInsets`).
+    var insets: EdgeInsets = EdgeInsets()
 
     func body(content: Content) -> some View {
         if enabled {
-            content.clipShape(
-                ModuleCorners(
-                    radius: radius,
-                    style: style
-                )
-            )
-        } else {
             content
+                .padding(insets)
+                .clipShape(
+                    ModuleCorners(
+                        radius: radius,
+                        style: style
+                    )
+                )
+        } else {
+            content.padding(insets)
         }
     }
 }

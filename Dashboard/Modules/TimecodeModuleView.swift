@@ -13,7 +13,6 @@ struct TimecodeModuleView: View {
     @Binding var config: TimecodeModuleConfig
 
     @Environment(\.tileTextFormatting) private var tileTextFormatting
-    @Environment(\.tileCornerRadius) private var tileCornerRadius
 
     var body: some View {
         // The readout observes the stream for this module's chosen source (a MIDI input, an
@@ -21,8 +20,7 @@ struct TimecodeModuleView: View {
         TimecodeReadout(
             channel: channel,
             showHeader: config.showHeader,
-            tileTextFormatting: tileTextFormatting,
-            tileCornerRadius: tileCornerRadius
+            tileTextFormatting: tileTextFormatting
         )
         .id(config.streamID)
     }
@@ -60,7 +58,6 @@ private struct TimecodeReadout: View {
     @ObservedObject var channel: TimecodeChannel
     let showHeader: Bool
     let tileTextFormatting: TileTextFormatting?
-    let tileCornerRadius: CGFloat
 
     private var timecodeString: String { channel.timecodeString }
     private var isTimecodeLocked: Bool { channel.isLocked }
@@ -184,7 +181,6 @@ private struct TimecodeReadout: View {
             reason: isTimecodeLocked ? nil : channel.unlockedReason,
             badgeFont: captionFont
         )
-        .clipShape(RoundedRectangle(cornerRadius: tileCornerRadius, style: .continuous))
         // Relay-link and LTC channels only redraw (and LTC only captures) while a tile shows it.
         .onAppear { channel.displayAppeared() }
         .onDisappear { channel.displayDisappeared() }
