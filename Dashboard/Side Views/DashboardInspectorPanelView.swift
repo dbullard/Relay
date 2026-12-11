@@ -838,6 +838,8 @@ struct TileFormattingMixedState: Equatable {
         check(\DashboardTileModel.showsTitle) { $0.showsTitle }
         check(\DashboardTileModel.border) { $0.border }
         check(\DashboardTileModel.glow) { $0.glow }
+        // As drawn: no style is the default look.
+        check(\DashboardTileModel.titleStyle) { $0.titleStyle ?? .standard }
         check(\DashboardTileModel.contentPadding) { $0.resolvedContentPadding }
         check(\DashboardTileModel.moduleSpacing) { $0.resolvedModuleSpacing }
         check(\DashboardTileModel.moduleLayout) { $0.moduleLayout }
@@ -883,7 +885,7 @@ enum TileFieldEdit {
     private static let fields: [Field] = [
         .value(\.backgroundStyle), .value(\.backgroundOpacity), .value(\.cornerRadius),
         .value(\.backgroundCustomColor), .value(\.backgroundGradient),
-        .value(\.border), .value(\.glow),
+        .value(\.border), .value(\.glow), .value(\.titleStyle),
         .value(\.contentPadding), .value(\.moduleSpacing),
         .value(\.textFontSize), .value(\.textFontWeight), .value(\.textColor),
         .value(\.textCapitalization), .value(\.textJustification), .value(\.textVerticalAlignment)

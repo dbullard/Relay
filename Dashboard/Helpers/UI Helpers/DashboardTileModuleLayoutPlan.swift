@@ -220,6 +220,17 @@ enum TileSpacingPreset: String, CaseIterable, Identifiable {
 }
 
 extension DashboardTileModel {
+    /// The height of the name's header row, or 0 when the name isn't shown on the tile.
+    var titleHeaderHeight: CGFloat {
+        showsTitle ? (titleStyle ?? .standard).headerHeight : 0
+    }
+
+    /// The space the modules get: the tile's size less the header row. Canvas layout,
+    /// the inspector's size warning and Fit Modules to Tile all start from this.
+    func moduleAreaSize(for size: CGSize) -> CGSize {
+        CGSize(width: size.width, height: max(0, size.height - titleHeaderHeight))
+    }
+
     /// The edge padding the tile is drawn with. A tile saved before this was stored has
     /// always been drawn with 12 pt, so the inspector shows that too.
     var resolvedContentPadding: CGFloat {

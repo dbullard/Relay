@@ -1665,6 +1665,106 @@ struct TileGlow: Codable, Equatable, Hashable {
     static let standardColor = CodableColor(red: 1, green: 1, blue: 1, alpha: 0.6)
 }
 
+/// How a tile's name looks in the header row at the top of the tile. Nil on a tile means
+/// the default look, so plain tiles save exactly as before.
+struct TileTitleStyle: Codable, Equatable, Hashable {
+    enum Kind: String, CaseIterable, Identifiable, Codable {
+        case text
+        case bar
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .text: return "Text"
+            case .bar: return "Bar"
+            }
+        }
+    }
+
+    static let fontSizeRange: ClosedRange<CGFloat> = 10...32
+
+    var style: Kind
+    var fontSize: CGFloat {
+        didSet { fontSize = Self.clampedFontSize(fontSize) }
+    }
+    var fontWeight: PersonFontWeight
+    var color: CodableColor
+    var alignment: TextJustificationStyle
+    var capitalization: TextCapitalizationStyle
+    var showsDivider: Bool
+    var barColor: CodableColor
+
+    /// The default look: 16 pt bold white, left-aligned, with a divider.
+    static let standard = TileTitleStyle(
+        style: .text,
+        fontSize: 16,
+        fontWeight: .bold,
+        color: CodableColor(red: 1, green: 1, blue: 1, alpha: 1),
+        alignment: .leading,
+        capitalization: .normal,
+        showsDivider: true,
+        barColor: CodableColor(red: 0x1F / 255.0, green: 0x4F / 255.0, blue: 0x8F / 255.0, alpha: 1)
+    )
+
+    init(
+        style: Kind,
+        fontSize: CGFloat,
+        fontWeight: PersonFontWeight,
+        color: CodableColor,
+        alignment: TextJustificationStyle,
+        capitalization: TextCapitalizationStyle,
+        showsDivider: Bool,
+        barColor: CodableColor
+    ) {
+        self.style = style
+        self.fontSize = Self.clampedFontSize(fontSize)
+        self.fontWeight = fontWeight
+        self.color = color
+        self.alignment = alignment
+        self.capitalization = capitalization
+        self.showsDivider = showsDivider
+        self.barColor = barColor
+    }
+
+    private static func clampedFontSize(_ size: CGFloat) -> CGFloat {
+        guard size.isFinite else { return standardFontSize }
+        return min(fontSizeRange.upperBound, max(fontSizeRange.lowerBound, size))
+    }
+
+    private static let standardFontSize: CGFloat = 16
+
+    /// The header row's height. Drawing and module layout both use it, so the modules
+    /// get exactly the space below the header.
+    var headerHeight: CGFloat {
+        let line = ceil(fontSize * 1.25)
+        switch style {
+        case .text: return line + 18 + (showsDivider ? 1 : 0)
+        case .bar: return line + 18
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case style, fontSize, fontWeight, color, alignment, capitalization, showsDivider, barColor
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let standard = Self.standard
+        // A size from an old file or another computer is pulled into range.
+        self.init(
+            style: try container.decode(Kind.self, forKey: .style),
+            fontSize: try container.decodeIfPresent(CGFloat.self, forKey: .fontSize) ?? standard.fontSize,
+            fontWeight: try container.decodeIfPresent(PersonFontWeight.self, forKey: .fontWeight) ?? standard.fontWeight,
+            color: try container.decodeIfPresent(CodableColor.self, forKey: .color) ?? standard.color,
+            alignment: try container.decodeIfPresent(TextJustificationStyle.self, forKey: .alignment) ?? standard.alignment,
+            capitalization: try container.decodeIfPresent(TextCapitalizationStyle.self, forKey: .capitalization) ?? standard.capitalization,
+            showsDivider: try container.decodeIfPresent(Bool.self, forKey: .showsDivider) ?? standard.showsDivider,
+            barColor: try container.decodeIfPresent(CodableColor.self, forKey: .barColor) ?? standard.barColor
+        )
+    }
+}
+
 enum TileModuleLayout: String, CaseIterable, Identifiable, Codable {
     case vertical
     case horizontal
@@ -2603,6 +2703,8 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
     var border: TileBorder? = nil
     /// A glow around the tile; nil draws none.
     var glow: TileGlow? = nil
+    /// How the name looks in the header row; nil is the default look.
+    var titleStyle: TileTitleStyle? = nil
 
     // Per-tile Shure Wireless channel selection
     var shureChannelSelection: ExternalDevicesStore.ShureSelectedChannel? = nil
@@ -2724,6 +2826,7 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         case showsTitle
         case border
         case glow
+        case titleStyle
         case contentPadding
         case moduleSpacing
         case isHidden
@@ -2798,6 +2901,7 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         // One this version can't read (a newer app's glow strength, say) is dropped, not the tile.
         self.border = (try? container.decodeIfPresent(TileBorder.self, forKey: .border)) ?? nil
         self.glow = (try? container.decodeIfPresent(TileGlow.self, forKey: .glow)) ?? nil
+        self.titleStyle = (try? container.decodeIfPresent(TileTitleStyle.self, forKey: .titleStyle)) ?? nil
         // Out-of-range values from an old file or another computer are pulled into range.
         self.contentPadding = try container.decodeIfPresent(CGFloat.self, forKey: .contentPadding).map {
             DashboardModuleSizing.clamp($0, to: DashboardModuleSizing.edgePaddingRange)
@@ -2843,6 +2947,7 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         try container.encode(showsTitle, forKey: .showsTitle)
         try container.encodeIfPresent(border, forKey: .border)
         try container.encodeIfPresent(glow, forKey: .glow)
+        try container.encodeIfPresent(titleStyle, forKey: .titleStyle)
         try container.encodeIfPresent(contentPadding, forKey: .contentPadding)
         try container.encodeIfPresent(moduleSpacing, forKey: .moduleSpacing)
         try container.encode(isHidden, forKey: .isHidden)

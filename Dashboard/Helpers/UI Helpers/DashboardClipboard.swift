@@ -205,6 +205,7 @@ struct TileStyle: Codable, Equatable {
     var textVerticalAlignment: TextVerticalAlignmentStyle?
     var border: TileBorder?
     var glow: TileGlow?
+    var titleStyle: TileTitleStyle?
 
     init(tile: DashboardTileModel) {
         backgroundStyle = tile.backgroundStyle
@@ -223,6 +224,7 @@ struct TileStyle: Codable, Equatable {
         textVerticalAlignment = tile.textVerticalAlignment
         border = tile.border
         glow = tile.glow
+        titleStyle = tile.titleStyle
     }
 
     /// The look a new tile starts with: what Reset Style puts back.
@@ -245,5 +247,6 @@ struct TileStyle: Codable, Equatable {
         tile.textVerticalAlignment = textVerticalAlignment
         tile.border = border
         tile.glow = glow
+        tile.titleStyle = titleStyle
     }
 }
