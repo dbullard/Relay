@@ -1563,247 +1563,322 @@ struct ShureOverviewModuleSettingsInspector: View {
     @State private var showChannelNames: Bool = false
 
     var body: some View {
-        GroupBox("Shure Overview") {
-            VStack(alignment: .leading, spacing: 10) {
-                Toggle(isOn: $config.includeSennheiser) {
-                    HStack(spacing: 6) {
-                        Text("Include Sennheiser receivers")
-                        PreviewBadgeView(fontSize: 9)
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            devicesSection
+            layoutSection
+            displaySection
+            warningLevelsSection
+            if !hub.rawChannels.isEmpty {
+                channelNamesSection
+            }
+            alertsSection
+            serviceCheckSection
+            frequencyCheckSection
+            ShureChargersSettingsSection(chargers: $config.chargers, onPersist: onPersist)
+        }
+        .onChange(of: config, initial: false) { _, _ in onPersist() }
+        .onChange(of: config.alertsEnabled) { _, enabled in
+            if enabled { WirelessAlertNotifier.shared.prepare() }
+        }
+    }
+
+    // MARK: - Sections
+
+    private var devicesSection: some View {
+        ModuleSettingsSection(
+            "Devices",
+            footnote: config.includeSennheiser
+                ? "Preview: not yet tested with real Sennheiser receivers. Battery, RF and on/off may read wrong."
+                : nil
+        ) {
+            Toggle(isOn: $config.includeSennheiser) {
+                HStack(spacing: 6) {
+                    Text("Include Sennheiser")
+                    PreviewBadgeView(fontSize: 9)
                 }
-                if config.includeSennheiser {
-                    Text("Preview: not yet tested with real Sennheiser receivers. Battery, RF and on/off may read wrong.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Picker("Devices", selection: $config.deviceScope) {
+            }
+
+            ModuleSettingsRow("Show") {
+                Picker("Show", selection: $config.deviceScope) {
                     Text(config.includeSennheiser ? "All devices" : "All Shure devices").tag(ShureOverviewModuleConfig.DeviceScope.allShureDevices)
                     Text("Selected devices").tag(ShureOverviewModuleConfig.DeviceScope.selectedDevices)
                 }
-                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
 
-                if config.deviceScope == .selectedDevices {
-                    ForEach(externalStore.devices.filter { ShureOverviewModuleConfig.shows(kind: $0.kind, includeSennheiser: config.includeSennheiser) }) { device in
-                        Toggle(device.name, isOn: Binding(
-                            get: { config.selectedDeviceIDs.contains(device.id) },
-                            set: { enabled in
-                                if enabled { config.selectedDeviceIDs.insert(device.id) } else { config.selectedDeviceIDs.remove(device.id) }
-                                onPersist()
-                            }
-                        ))
-                    }
+            if config.deviceScope == .selectedDevices {
+                let devices = externalStore.devices.filter { ShureOverviewModuleConfig.shows(kind: $0.kind, includeSennheiser: config.includeSennheiser) }
+                if devices.isEmpty {
+                    ModuleSettingsOpenDevicesButton()
                 }
-
-                Picker("Default tab", selection: $config.defaultTab) {
-                    Text("Auto").tag(ShureOverviewModuleConfig.DefaultTab.auto)
-                    Text("Mics").tag(ShureOverviewModuleConfig.DefaultTab.mics)
-                    Text("IEMs").tag(ShureOverviewModuleConfig.DefaultTab.iems)
+                ForEach(devices) { device in
+                    Toggle(device.name, isOn: Binding(
+                        get: { config.selectedDeviceIDs.contains(device.id) },
+                        set: { enabled in
+                            if enabled { config.selectedDeviceIDs.insert(device.id) } else { config.selectedDeviceIDs.remove(device.id) }
+                            onPersist()
+                        }
+                    ))
                 }
+            }
+        }
+    }
 
-                Picker("Sort", selection: $config.sortOrder) {
-                    Text("By severity").tag(ShureOverviewModuleConfig.SortOrder.severity)
-                    Text("By device/channel").tag(ShureOverviewModuleConfig.SortOrder.deviceChannel)
-                    Text("By name").tag(ShureOverviewModuleConfig.SortOrder.name)
-                    Text("By battery").tag(ShureOverviewModuleConfig.SortOrder.battery)
-                    Text("By RF").tag(ShureOverviewModuleConfig.SortOrder.rf)
-                }
-
-                Picker("Display style", selection: $config.displayStyle) {
+    private var layoutSection: some View {
+        ModuleSettingsSection("Layout") {
+            ModuleSettingsRow("Style") {
+                Picker("Style", selection: $config.displayStyle) {
                     Text("List").tag(ShureOverviewModuleConfig.DisplayStyle.list)
                     Text("Cards").tag(ShureOverviewModuleConfig.DisplayStyle.cards)
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
 
-                if config.displayStyle == .cards {
+            if config.displayStyle == .cards {
+                ModuleSettingsRow("Card size") {
                     Picker("Card size", selection: $config.cardSize) {
                         Text("Small").tag(ShureOverviewModuleConfig.CardSize.small)
                         Text("Medium").tag(ShureOverviewModuleConfig.CardSize.medium)
                         Text("Large").tag(ShureOverviewModuleConfig.CardSize.large)
                     }
                     .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                 }
+            }
 
-                if !hub.rawChannels.isEmpty {
-                    Divider()
-                    VStack(alignment: .leading, spacing: 0) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showChannelNames.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: showChannelNames ? "chevron.down" : "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 12)
-                                Text("Channel names")
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if showChannelNames {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(hub.rawChannels.filter { raw in
-                                    if config.deviceScope == .selectedDevices {
-                                        return config.selectedDeviceIDs.contains(raw.deviceID)
-                                    }
-                                    return true
-                                }) { raw in
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(raw.displayName)
-                                                .font(.caption.weight(.semibold))
-                                            Text(raw.deviceName)
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        Spacer()
-                                        VStack(alignment: .trailing, spacing: 4) {
-                                            let assignmentKey = shureOverviewAssignmentKey(deviceName: raw.deviceName, channelIndex: raw.channelIndex)
-                                            Picker("", selection: Binding(
-                                                get: {
-                                                    let current = config.channelPersonAssignments[assignmentKey] ?? config.channelPersonAssignments[raw.id] ?? ""
-                                                    return current.isEmpty || current == "__custom__" || !allPersonNames.contains(current)
-                                                        ? (current.isEmpty ? "" : "__custom__")
-                                                        : current
-                                                },
-                                                set: { selection in
-                                                    config.channelPersonAssignments[assignmentKey] = selection
-                                                    config.channelPersonAssignments.removeValue(forKey: raw.id)
-                                                    if selection != "__custom__" { config.customChannelNames.removeValue(forKey: assignmentKey) }
-                                                    onPersist()
-                                                }
-                                            )) {
-                                                Text("Channel name").tag("")
-                                                ForEach(allPersonNames, id: \.self) { name in Text(name).tag(name) }
-                                                Text("Custom").tag("__custom__")
-                                            }
-                                            .labelsHidden()
-                                            .frame(maxWidth: 160)
-                                            let currentAssignment = config.channelPersonAssignments[assignmentKey] ?? config.channelPersonAssignments[raw.id]
-                                            if currentAssignment == "__custom__"
-                                                || (currentAssignment.map { !$0.isEmpty && !allPersonNames.contains($0) } ?? false) {
-                                                TextField("Custom name", text: Binding(
-                                                    get: { config.customChannelNames[assignmentKey] ?? currentAssignment.flatMap { allPersonNames.contains($0) || $0 == "__custom__" ? nil : $0 } ?? "" },
-                                                    set: { value in
-                                                        config.channelPersonAssignments[assignmentKey] = "__custom__"
-                                                        config.customChannelNames[assignmentKey] = value
-                                                        onPersist()
-                                                    }
-                                                ))
-                                                .textFieldStyle(.roundedBorder)
-                                                .frame(maxWidth: 160)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.top, 10)
-                            .padding(.leading, 22)
-                        }
-                    }
+            ModuleSettingsRow("Opens on") {
+                Picker("Opens on", selection: $config.defaultTab) {
+                    Text("Auto").tag(ShureOverviewModuleConfig.DefaultTab.auto)
+                    Text("Mics").tag(ShureOverviewModuleConfig.DefaultTab.mics)
+                    Text("IEMs").tag(ShureOverviewModuleConfig.DefaultTab.iems)
                 }
+                .labelsHidden()
+                .fixedSize()
+            }
 
-                Toggle("Hide offline channels", isOn: $config.hideOfflineChannels)
-                Toggle("Show frequency", isOn: $config.showFrequency)
-                Toggle("Show device name", isOn: $config.showDeviceName)
+            ModuleSettingsRow("Sort by") {
+                Picker("Sort by", selection: $config.sortOrder) {
+                    Text("Severity").tag(ShureOverviewModuleConfig.SortOrder.severity)
+                    Text("Device and channel").tag(ShureOverviewModuleConfig.SortOrder.deviceChannel)
+                    Text("Name").tag(ShureOverviewModuleConfig.SortOrder.name)
+                    Text("Battery").tag(ShureOverviewModuleConfig.SortOrder.battery)
+                    Text("RF").tag(ShureOverviewModuleConfig.SortOrder.rf)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+        }
+    }
+
+    private var displaySection: some View {
+        ModuleSettingsSection(
+            "Display",
+            footnote: config.audioActivityMode == .meter
+                ? "Meter mode refreshes faster and can affect performance on larger rigs."
+                : nil
+        ) {
+            Toggle("Hide offline channels", isOn: $config.hideOfflineChannels)
+            Toggle("Show frequency", isOn: $config.showFrequency)
+            Toggle("Show device name", isOn: $config.showDeviceName)
+            Toggle("Show summary status chips", isOn: $config.showSummaryStatusChips)
+            Toggle("Show channel status pill", isOn: $config.showChannelStatusPill)
+            Toggle("Show last updated time", isOn: $config.showLastUpdatedTimestamp)
+            ModuleSettingsRow("Audio activity") {
                 Picker("Audio activity", selection: $config.audioActivityMode) {
                     ForEach(ShureOverviewAudioActivityMode.allCases, id: \.self) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }
-                if config.audioActivityMode == .meter {
-                    Text("Meter mode refreshes faster and can affect performance on larger rigs.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Toggle("Show summary status chips", isOn: $config.showSummaryStatusChips)
-                Toggle("Show channel status pill", isOn: $config.showChannelStatusPill)
-                Toggle("Show last updated timestamp", isOn: $config.showLastUpdatedTimestamp)
-                Stepper("Low battery warning: \(config.lowBatteryWarningPercent)%", value: $config.lowBatteryWarningPercent, in: 1...99)
-                Stepper("Critical battery: \(config.criticalBatteryPercent)%", value: $config.criticalBatteryPercent, in: 1...99)
-                Stepper("Low RF warning: \(config.lowRFWarningThreshold)", value: $config.lowRFWarningThreshold, in: 0...5)
-                Stepper("Critical RF: \(config.criticalRFThreshold)", value: $config.criticalRFThreshold, in: 0...5)
-                Stepper("Stale timeout: \(Int(config.staleTelemetryTimeoutSeconds))s", value: $config.staleTelemetryTimeoutSeconds, in: 2...90, step: 1)
-
-                Divider()
-                alertsSection
-
-                Divider()
-                serviceCheckSection
-
-                Divider()
-                frequencyCheckSection
-
-                Divider()
-                ShureChargersSettingsSection(chargers: $config.chargers, onPersist: onPersist)
+                .labelsHidden()
+                .fixedSize()
             }
-            .onChange(of: config, initial: false) { _, _ in onPersist() }
-            .onChange(of: config.alertsEnabled) { _, enabled in
-                if enabled { WirelessAlertNotifier.shared.prepare() }
+        }
+    }
+
+    private var warningLevelsSection: some View {
+        ModuleSettingsSection(
+            "Warning levels",
+            footnote: "A channel with no update for the stale timeout shows as stale."
+        ) {
+            stepperRow("Low battery", value: $config.lowBatteryWarningPercent, in: 1...99, text: "\(config.lowBatteryWarningPercent)%")
+            stepperRow("Critical battery", value: $config.criticalBatteryPercent, in: 1...99, text: "\(config.criticalBatteryPercent)%")
+            stepperRow("Low RF", value: $config.lowRFWarningThreshold, in: 0...5, text: "\(config.lowRFWarningThreshold)")
+            stepperRow("Critical RF", value: $config.criticalRFThreshold, in: 0...5, text: "\(config.criticalRFThreshold)")
+            ModuleSettingsRow("Stale timeout") {
+                HStack(spacing: 8) {
+                    Text("\(Int(config.staleTelemetryTimeoutSeconds)) s")
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Stepper("Stale timeout", value: $config.staleTelemetryTimeoutSeconds, in: 2...90, step: 1)
+                        .labelsHidden()
+                }
+            }
+        }
+    }
+
+    private var channelNamesSection: some View {
+        ModuleSettingsSection(
+            "Channel names",
+            footnote: "Show a person from the roster, or your own name, instead of the receiver's channel name."
+        ) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showChannelNames.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: showChannelNames ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12)
+                    Text(showChannelNames ? "Hide channels" : "Show channels")
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showChannelNames {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(hub.rawChannels.filter { raw in
+                        if config.deviceScope == .selectedDevices {
+                            return config.selectedDeviceIDs.contains(raw.deviceID)
+                        }
+                        return true
+                    }) { raw in
+                        channelNameRow(raw)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func channelNameRow(_ raw: ShureOverviewRawChannel) -> some View {
+        let assignmentKey = shureOverviewAssignmentKey(deviceName: raw.deviceName, channelIndex: raw.channelIndex)
+        let currentAssignment = config.channelPersonAssignments[assignmentKey] ?? config.channelPersonAssignments[raw.id]
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(raw.displayName)
+                    .font(.callout)
+                Text(raw.deviceName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 4) {
+                Picker("Name for \(raw.displayName)", selection: Binding(
+                    get: {
+                        let current = config.channelPersonAssignments[assignmentKey] ?? config.channelPersonAssignments[raw.id] ?? ""
+                        return current.isEmpty || current == "__custom__" || !allPersonNames.contains(current)
+                            ? (current.isEmpty ? "" : "__custom__")
+                            : current
+                    },
+                    set: { selection in
+                        config.channelPersonAssignments[assignmentKey] = selection
+                        config.channelPersonAssignments.removeValue(forKey: raw.id)
+                        if selection != "__custom__" { config.customChannelNames.removeValue(forKey: assignmentKey) }
+                        onPersist()
+                    }
+                )) {
+                    Text("Channel name").tag("")
+                    ForEach(allPersonNames, id: \.self) { name in Text(name).tag(name) }
+                    Text("Custom").tag("__custom__")
+                }
+                .labelsHidden()
+                .frame(maxWidth: 160)
+                if currentAssignment == "__custom__"
+                    || (currentAssignment.map { !$0.isEmpty && !allPersonNames.contains($0) } ?? false) {
+                    TextField("Custom name", text: Binding(
+                        get: { config.customChannelNames[assignmentKey] ?? currentAssignment.flatMap { allPersonNames.contains($0) || $0 == "__custom__" ? nil : $0 } ?? "" },
+                        set: { value in
+                            config.channelPersonAssignments[assignmentKey] = "__custom__"
+                            config.customChannelNames[assignmentKey] = value
+                            onPersist()
+                        }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 160)
+                }
+            }
+        }
+    }
+
+    private var alertsSection: some View {
+        ModuleSettingsSection(
+            "Alerts",
+            footnote: "Alerts use the warning levels above and run while this tile is live. Each problem alerts once, and again if it gets worse."
+        ) {
+            Toggle("Alert me when a channel needs attention", isOn: $config.alertsEnabled)
+            if config.alertsEnabled {
+                Toggle("Play a sound", isOn: $config.alertSoundEnabled)
+                Toggle("Battery low or critical", isOn: $config.alertOnBattery)
+                Toggle("RF critical, interference or encryption mismatch", isOn: $config.alertOnRF)
+                Toggle("Receiver loses connection", isOn: $config.alertOnConnectionLost)
+                Toggle("Battery won't last the service", isOn: $config.alertOnServiceShortfall)
+                    .disabled(config.serviceCheckSource == .off)
+            }
+        }
+    }
+
+    private var serviceCheckSection: some View {
+        ModuleSettingsSection(
+            "Battery check",
+            footnote: config.serviceCheckSource == .off
+                ? nil
+                : (config.serviceCheckSource == .planningCenter
+                    ? "Uses the service times of this tab's Planning Center plan. Receivers that only report a battery percentage can't be checked."
+                    : "Receivers that only report a battery percentage can't be checked.")
+        ) {
+            ModuleSettingsRow("Service ends") {
+                Picker("Service ends", selection: $config.serviceCheckSource) {
+                    Text("From Planning Center").tag(ShureOverviewModuleConfig.ServiceCheckSource.planningCenter)
+                    Text("At a set time").tag(ShureOverviewModuleConfig.ServiceCheckSource.fixedTime)
+                    Text("Off").tag(ShureOverviewModuleConfig.ServiceCheckSource.off)
+                }
+                .labelsHidden()
+                .frame(maxWidth: 200)
+            }
+            if config.serviceCheckSource == .fixedTime {
+                ModuleSettingsRow("End time") {
+                    DatePicker("End time", selection: serviceEndTime, displayedComponents: .hourAndMinute)
+                        .labelsHidden()
+                }
+            }
+            if config.serviceCheckSource != .off {
+                stepperRow("Spare time", value: $config.batteryReserveMinutes, in: 0...120, step: 5, text: "\(config.batteryReserveMinutes) min")
             }
         }
     }
 
     private var frequencyCheckSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Frequency check")
-                .font(.headline)
+        ModuleSettingsSection(
+            "Frequency check",
+            footnote: "Flags channels set too close together, and two transmitters whose third-order intermod (2 × f1 − f2) lands on another channel. Lower the spacing for receivers in high-density mode. This checks the current plan; it doesn't scan the room."
+        ) {
             Toggle("Check frequencies for conflicts", isOn: $config.frequencyCheckEnabled)
             if config.frequencyCheckEnabled {
-                Stepper("Minimum spacing: \(config.minimumChannelSpacingKHz) kHz", value: $config.minimumChannelSpacingKHz, in: 100...1000, step: 25)
-                Stepper("Intermod margin: \(config.intermodMarginKHz) kHz", value: $config.intermodMarginKHz, in: 25...500, step: 25)
+                stepperRow("Minimum spacing", value: $config.minimumChannelSpacingKHz, in: 100...1000, step: 25, text: "\(config.minimumChannelSpacingKHz) kHz")
+                stepperRow("Intermod margin", value: $config.intermodMarginKHz, in: 25...500, step: 25, text: "\(config.intermodMarginKHz) kHz")
             }
-            Text("Flags channels set too close together, and two transmitters whose third-order intermod (2 × f1 − f2) lands on another channel. Lower the spacing for receivers in high-density mode. This checks the current plan; it doesn't scan the room.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var alertsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Alerts")
-                .font(.headline)
-            Toggle("Alert me when a channel needs attention", isOn: $config.alertsEnabled)
-            if config.alertsEnabled {
-                Toggle("Play a sound", isOn: $config.alertSoundEnabled)
-                Toggle("Battery low or critical", isOn: $config.alertOnBattery)
-                Toggle("RF signal critical, interference, or encryption mismatch", isOn: $config.alertOnRF)
-                Toggle("Receiver loses connection", isOn: $config.alertOnConnectionLost)
-                Toggle("Battery won't last the service", isOn: $config.alertOnServiceShortfall)
-                    .disabled(config.serviceCheckSource == .off)
-            }
-            Text("Alerts use the warning levels above and run while this tile is live. Each problem alerts once, and again if it gets worse.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var serviceCheckSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Battery check")
-                .font(.headline)
-            Picker("Service ends", selection: $config.serviceCheckSource) {
-                Text("From Planning Center").tag(ShureOverviewModuleConfig.ServiceCheckSource.planningCenter)
-                Text("At a set time").tag(ShureOverviewModuleConfig.ServiceCheckSource.fixedTime)
-                Text("Off").tag(ShureOverviewModuleConfig.ServiceCheckSource.off)
-            }
-            if config.serviceCheckSource == .fixedTime {
-                DatePicker("End time", selection: serviceEndTime, displayedComponents: .hourAndMinute)
-            }
-            if config.serviceCheckSource != .off {
-                Stepper("Spare time: \(config.batteryReserveMinutes) min", value: $config.batteryReserveMinutes, in: 0...120, step: 5)
-                Text(config.serviceCheckSource == .planningCenter
-                     ? "Uses the service times of this tab's Planning Center plan. Receivers that only report a battery percentage can't be checked."
-                     : "Receivers that only report a battery percentage can't be checked.")
-                    .font(.caption)
+    /// A stepper row with its value as monospaced text beside the stepper.
+    private func stepperRow(_ title: String, value: Binding<Int>, in range: ClosedRange<Int>, step: Int = 1, text: String) -> some View {
+        ModuleSettingsRow(title) {
+            HStack(spacing: 8) {
+                Text(text)
+                    .font(.body.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Stepper(title, value: value, in: range, step: step)
+                    .labelsHidden()
             }
         }
     }

@@ -100,3 +100,21 @@ struct ModuleSettingsSwitchStyle: ToggleStyle {
         }
     }
 }
+
+/// A link that opens Settings at External Devices, where receivers and consoles are added.
+/// Use it in a module's empty state instead of spelling out the Settings path.
+struct ModuleSettingsOpenDevicesButton: View {
+    var body: some View {
+        Button("Open External Devices…") {
+            NotificationCenter.default.post(
+                name: .openSettingsRequested,
+                object: nil,
+                userInfo: [
+                    DashboardSettingsInitialSelection.notificationPageKey:
+                        DashboardSettingsInitialSelection.externalDevicesPageValue
+                ]
+            )
+        }
+        .dashboardLinkButtonStyle()
+    }
+}

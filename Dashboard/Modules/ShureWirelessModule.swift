@@ -9989,19 +9989,12 @@ struct ShureModuleSettingsInspector: View {
 
     var body: some View {
         // Determine if this module's selected channel is a PSM device.
-        let isPSM: Bool = {
-            guard let stored = config.selectedChannel else { return false }
-            let devices = ExternalDevicesStore.shared.devices
-            guard let device = devices.first(where: { $0.id == stored.deviceID }) else { return false }
-            return isPSMDevice(device)
+        let selectedDevice: ExternalDeviceConfig? = {
+            guard let stored = config.selectedChannel else { return nil }
+            return externalStore.devices.first(where: { $0.id == stored.deviceID })
         }()
-
-        let isPSM900: Bool = {
-            guard let stored = config.selectedChannel else { return false }
-            let devices = ExternalDevicesStore.shared.devices
-            guard let device = devices.first(where: { $0.id == stored.deviceID }) else { return false }
-            return isPSM900Device(device)
-        }()
+        let isPSM = selectedDevice.map(isPSMDevice) ?? false
+        let isPSM900 = selectedDevice.map(isPSM900Device) ?? false
 
         // Map between ShureModuleConfig.selectedChannel and ShureChannelDescriptor
         let selectionBinding = Binding<ShureChannelDescriptor?>(
@@ -10024,180 +10017,116 @@ struct ShureModuleSettingsInspector: View {
             }
         )
 
-        return GroupBox("Shure Wireless Module") {
-            VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 12) {
+            ModuleSettingsSection(
+                "Channel",
+                footnote: channels.isEmpty ? "No Shure channels yet. Add a Shure receiver or transmitter in Settings." : nil
+            ) {
                 if channels.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("No Shure channels found.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text("Add a Shure Wireless device in Settings › External Devices.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                    ModuleSettingsOpenDevicesButton()
                 } else {
-                    Picker("Channel", selection: selectionBinding) {
-                        ForEach(channels) { channel in
-                            Text({
-                                // Prefer: manual PSM names, then cached CHAN_NAME, then fallback.
-                                if let device = externalStore.devices.first(where: { $0.id == channel.deviceID }) {
-                                    return externalStore.shureChannelDisplayLabel(device: device, channelIndex: channel.channelIndex)
-                                }
-                                return channel.displayName
-                            }())
-                            .tag(Optional<ShureChannelDescriptor>(channel))
+                    ModuleSettingsRow("Channel") {
+                        Picker("Channel", selection: selectionBinding) {
+                            Text("None").tag(Optional<ShureChannelDescriptor>.none)
+                            ForEach(channels) { channel in
+                                Text(channelLabel(channel))
+                                    .tag(Optional<ShureChannelDescriptor>(channel))
+                            }
                         }
+                        .labelsHidden()
+                        .frame(maxWidth: 220)
                     }
-                    .pickerStyle(.menu)
+                }
+            }
 
-                    Divider()
-                        .padding(.vertical, 4)
-
-                    Text("Display options")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if isPSM900 {
-                        // PSM 900: OFFLINE – only channel + device name
-                        Toggle("Show channel name", isOn: Binding(
-                            get: { config.showChannelName },
-                            set: { config.showChannelName = $0; onPersist() }
-                        ))
-
-                        Toggle("Show device name", isOn: Binding(
-                            get: { config.showDeviceName },
-                            set: { config.showDeviceName = $0; onPersist() }
-                        ))
-
-                    } else if isPSM {
-                        Toggle("Show channel name", isOn: Binding(
-                            get: { config.showChannelName },
-                            set: { config.showChannelName = $0; onPersist() }
-                        ))
-
-                        Toggle("Show device name", isOn: Binding(
-                            get: { config.showDeviceName },
-                            set: { config.showDeviceName = $0; onPersist() }
-                        ))
-
-                        Toggle("Show IP:Port", isOn: Binding(
-                            get: { config.showIPPort },
-                            set: { config.showIPPort = $0; onPersist() }
-                        ))
-
-                        Toggle("Show frequency", isOn: Binding(
-                            get: { config.showFrequency },
-                            set: { config.showFrequency = $0; onPersist() }
-                        ))
-
+            if !channels.isEmpty {
+                ModuleSettingsSection("Display") {
+                    displayToggle("Show channel name", \.showChannelName)
+                    displayToggle("Show device name", \.showDeviceName)
+                    if !isPSM900 {
+                        // PSM 900 is offline: only the channel and device name apply.
+                        displayToggle("Show IP:Port", \.showIPPort)
+                        displayToggle("Show frequency", \.showFrequency)
+                        if !isPSM {
+                            displayToggle("Show battery level", \.showBattery)
+                        }
                         // On a P10T, RF status is on the air / RF-muted plus RF power and the audio
                         // meter is the L/R input meters.
-                        Toggle("Show RF status", isOn: Binding(
-                            get: { config.showRFStrength },
-                            set: { config.showRFStrength = $0; onPersist() }
-                        ))
-
-                        Toggle("Show audio meter", isOn: Binding(
-                            get: { config.showAudioMeter },
-                            set: { config.showAudioMeter = $0; onPersist() }
-                        ))
-
-                    } else {
-                        Toggle("Show channel name", isOn: Binding(
-                            get: { config.showChannelName },
-                            set: { config.showChannelName = $0; onPersist() }
-                        ))
-
-                        Toggle("Show device name", isOn: Binding(
-                            get: { config.showDeviceName },
-                            set: { config.showDeviceName = $0; onPersist() }
-                        ))
-
-                        Toggle("Show IP:Port", isOn: Binding(
-                            get: { config.showIPPort },
-                            set: { config.showIPPort = $0; onPersist() }
-                        ))
-
-                        Toggle("Show frequency", isOn: Binding(
-                            get: { config.showFrequency },
-                            set: { config.showFrequency = $0; onPersist() }
-                        ))
-
-                        Toggle("Show battery level", isOn: Binding(
-                            get: { config.showBattery },
-                            set: { config.showBattery = $0; onPersist() }
-                        ))
-
-                        Toggle("Show RF strength", isOn: Binding(
-                            get: { config.showRFStrength },
-                            set: { config.showRFStrength = $0; onPersist() }
-                        ))
-
-                        Toggle("Show audio meter", isOn: Binding(
-                            get: { config.showAudioMeter },
-                            set: { config.showAudioMeter = $0; onPersist() }
-                        ))
+                        displayToggle(isPSM ? "Show RF status" : "Show RF strength", \.showRFStrength)
+                        displayToggle("Show audio meter", \.showAudioMeter)
                     }
                 }
-#if DEBUG
-                GroupBox("Demo mode (debug)") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle("Use Demo Data for Wireless Modules", isOn: $config.demoEnabled)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("Device name")
-                                TextField("", text: $config.demoDeviceName)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-
-                            HStack {
-                                Text("Mic / Channel Name")
-                                TextField("", text: $config.demoMicName)
-                                    .textFieldStyle(.roundedBorder)
-                            }
-
-                            Toggle("IEM Mode", isOn: $config.demoIsIem)
-
-                            HStack {
-                                Text("Battery")
-                                Spacer()
-                                Stepper(value: $config.demoBatteryPercent, in: 0...100, step: 1) {
-                                    Text("\(config.demoBatteryPercent)%")
-                                        .frame(minWidth: 48, alignment: .trailing)
-                                }
-                            }
-
-                            HStack {
-                                Text("Frequency")
-                                Spacer()
-                                Stepper(value: $config.demoFrequencyMHz, in: 400.0...700.0, step: 0.025) {
-                                    Text(String(format: "%.3f MHz", config.demoFrequencyMHz))
-                                        .frame(minWidth: 110, alignment: .trailing)
-                                }
-                            }
-                        }
-                        .disabled(!config.demoEnabled)
-                        .opacity(config.demoEnabled ? 1.0 : 0.5)
-                    }
-                }
-#endif
             }
-            .toggleStyle(.switch)
-            .onAppear {
-                // One-shot refresh so the dropdown can show real channel names before selection.
-                externalStore.requestShureNameRefreshIfNeeded()
+#if DEBUG
+            ModuleSettingsSection("Demo data (debug)") {
+                Toggle("Use demo data for wireless modules", isOn: $config.demoEnabled)
 
-                // Auto-select the first available channel the first time this module is configured.
-                if config.selectedChannel == nil, let first = channels.first {
-                    config.selectedChannel = ExternalDevicesStore.ShureSelectedChannel(
-                        deviceID: first.deviceID,
-                        channelIndex: first.channelIndex
-                    )
-                    onPersist()
+                VStack(alignment: .leading, spacing: 10) {
+                    ModuleSettingsRow("Device name") {
+                        TextField("Device name", text: $config.demoDeviceName)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 160)
+                    }
+                    ModuleSettingsRow("Channel name") {
+                        TextField("Channel name", text: $config.demoMicName)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 160)
+                    }
+                    Toggle("IEM mode", isOn: $config.demoIsIem)
+                    ModuleSettingsRow("Battery") {
+                        HStack(spacing: 8) {
+                            Text("\(config.demoBatteryPercent)%")
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Stepper("Battery", value: $config.demoBatteryPercent, in: 0...100, step: 1)
+                                .labelsHidden()
+                        }
+                    }
+                    ModuleSettingsRow("Frequency") {
+                        HStack(spacing: 8) {
+                            Text(String(format: "%.3f MHz", config.demoFrequencyMHz))
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Stepper("Frequency", value: $config.demoFrequencyMHz, in: 400.0...700.0, step: 0.025)
+                                .labelsHidden()
+                        }
+                    }
                 }
+                .disabled(!config.demoEnabled)
+                .opacity(config.demoEnabled ? 1.0 : 0.5)
+            }
+#endif
+        }
+        .onAppear {
+            // One-shot refresh so the dropdown can show real channel names before selection.
+            externalStore.requestShureNameRefreshIfNeeded()
+
+            // Auto-select the first available channel the first time this module is configured.
+            if config.selectedChannel == nil, let first = channels.first {
+                config.selectedChannel = ExternalDevicesStore.ShureSelectedChannel(
+                    deviceID: first.deviceID,
+                    channelIndex: first.channelIndex
+                )
+                onPersist()
             }
         }
+    }
+
+    /// Manual PSM names first, then the cached channel name, then the descriptor's own name.
+    private func channelLabel(_ channel: ShureChannelDescriptor) -> String {
+        if let device = externalStore.devices.first(where: { $0.id == channel.deviceID }) {
+            return externalStore.shureChannelDisplayLabel(device: device, channelIndex: channel.channelIndex)
+        }
+        return channel.displayName
+    }
+
+    private func displayToggle(_ title: String, _ keyPath: WritableKeyPath<ShureModuleConfig, Bool>) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { config[keyPath: keyPath] },
+            set: { config[keyPath: keyPath] = $0; onPersist() }
+        ))
     }
 
     private func isPSMDevice(_ device: ExternalDeviceConfig) -> Bool {
@@ -10212,7 +10141,6 @@ struct ShureModuleSettingsInspector: View {
         return model.contains("PSM900") || name.contains("PSM 900") || name.contains("PSM900")
     }
 }
-
 
 // MARK: - Live meter views
 

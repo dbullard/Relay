@@ -1588,11 +1588,16 @@ struct SennheiserWirelessTileView: View {
     @ViewBuilder
     private var content: some View {
         if device == nil {
+            // With a receiver set up but no channel chosen, say so: "no device configured" was
+            // wrong there (module settings audit, 2026-12-11).
+            let hasReceivers = !store.devices(ofKind: .sennheiserWireless).isEmpty
             VStack(alignment: .leading, spacing: 4) {
-                Text(applyCapitalization("No Sennheiser device configured."))
+                Text(applyCapitalization(hasReceivers ? "No channel chosen." : "No Sennheiser device configured."))
                     .font(contentFont)
                     .foregroundStyle(resolvedPrimaryColor)
-                Text(applyCapitalization("Add a Sennheiser Wireless device in Settings › External Devices."))
+                Text(applyCapitalization(hasReceivers
+                    ? "Choose a channel in this tile's settings."
+                    : "Add a Sennheiser Wireless device in Settings › External Devices."))
                     .font(captionFont)
                     .foregroundStyle(resolvedSecondaryColor)
             }
@@ -2076,14 +2081,6 @@ struct SennheiserWirelessModuleInspector: View {
         store.devices(ofKind: .sennheiserWireless)
     }
 
-    private let moduleTitle: String = "Sennheiser Wireless Module"
-
-    // Match Shure inspector: use switch-style toggles on macOS (instead of checkbox).
-    private func switchToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(title, isOn: isOn)
-            .toggleStyle(.switch)
-    }
-
     private struct ChannelOption: Identifiable, Hashable {
         let deviceID: UUID
         let channelIndex: Int
@@ -2130,165 +2127,136 @@ struct SennheiserWirelessModuleInspector: View {
         return "\(deviceName) — CH \(option.channelIndex)"
     }
 
+    private func select(_ option: ChannelOption?) {
+        guard let opt = option else {
+            config.externalDeviceID = nil
+            config.channelRemoteID = nil
+            return
+        }
+        config.externalDeviceID = opt.deviceID
+        config.channelIndex = opt.channelIndex
+        config.channelRemoteID = service.channelRemoteID(deviceID: opt.deviceID, channelIndex: opt.channelIndex)
+
+        // Apply per-device interval and ensure pollers exist.
+        SennheiserWirelessService.shared.setPollIntervalSeconds(config.pollIntervalSeconds, for: opt.deviceID)
+        SennheiserWirelessService.shared.reconcile()
+    }
+
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                // Header (match Shure inspector feel)
-                Text(moduleTitle)
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, 4)
-
-                // Channel
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Channel")
-                        .font(.subheadline.weight(.semibold))
-                        .opacity(0.9)
-
-                    HStack(alignment: .center, spacing: 10) {
-                        Text("Channel")
-                            .frame(minWidth: 60, alignment: .leading)
-                        Spacer(minLength: 8)
-                        Picker("", selection: Binding<ChannelOption?>(
+        VStack(alignment: .leading, spacing: 12) {
+            ModuleSettingsSection(
+                "Channel",
+                footnote: sennDevices.isEmpty ? "No Sennheiser receivers yet. Add one in Settings." : nil
+            ) {
+                if sennDevices.isEmpty {
+                    ModuleSettingsOpenDevicesButton()
+                } else {
+                    ModuleSettingsRow("Channel") {
+                        Picker("Channel", selection: Binding<ChannelOption?>(
                             get: { selectedChannelOption },
-                            set: { newValue in
-                                guard let opt = newValue else {
-                                    config.externalDeviceID = nil
-                                    config.channelRemoteID = nil
-                                    return
-                                }
-                                config.externalDeviceID = opt.deviceID
-                                config.channelIndex = opt.channelIndex
-                                config.channelRemoteID = service.channelRemoteID(deviceID: opt.deviceID, channelIndex: opt.channelIndex)
-
-                                // Apply per-device interval and ensure pollers exist.
-                                SennheiserWirelessService.shared.setPollIntervalSeconds(config.pollIntervalSeconds, for: opt.deviceID)
-                                SennheiserWirelessService.shared.reconcile()
-                            }
+                            set: { select($0) }
                         )) {
                             Text("None").tag(Optional<ChannelOption>.none)
                             ForEach(channelOptions) { opt in
                                 Text(label(for: opt)).tag(Optional(opt))
                             }
                         }
-                        .controlSize(.small)
+                        .labelsHidden()
+                        .frame(maxWidth: 220)
                     }
 
-                    HStack {
-                        Text("Status")
-                        Spacer()
-                        Text(statusText)
-                            .opacity(0.75)
+                    if config.externalDeviceID != nil {
+                        ModuleSettingsRow("Status") {
+                            Text(statusText)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    .font(.callout)
                 }
-                .padding(10)
-                .background(Color.white.opacity(0.04))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
 
-                // Display Options
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Display options")
-                        .font(.subheadline.weight(.semibold))
-                        .opacity(0.9)
-
-                    switchToggle("Show channel name", isOn: $config.showChannelName)
-                    switchToggle("Show device name", isOn: $config.showDeviceName)
-                    switchToggle("Show IP:Port", isOn: $config.showHost)
-                    switchToggle("Show frequency", isOn: $config.showFrequency)
-                    switchToggle("Show battery level", isOn: $config.showBattery)
-                    switchToggle("Show RF strength", isOn: $config.showRF)
-                    switchToggle("Show audio meter", isOn: $config.showAudio)
-                }
-                .padding(10)
-                .background(Color.white.opacity(0.04))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            ModuleSettingsSection("Display") {
+                Toggle("Show channel name", isOn: $config.showChannelName)
+                Toggle("Show device name", isOn: $config.showDeviceName)
+                Toggle("Show IP:Port", isOn: $config.showHost)
+                Toggle("Show frequency", isOn: $config.showFrequency)
+                Toggle("Show battery level", isOn: $config.showBattery)
+                Toggle("Show RF strength", isOn: $config.showRF)
+                Toggle("Show audio meter", isOn: $config.showAudio)
+            }
 
 #if DEBUG
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Demo Mode (Debug)")
-                        .font(.subheadline.weight(.semibold))
-                        .opacity(0.9)
+            ModuleSettingsSection("Demo data (debug)") {
+                Toggle("Use demo data for wireless modules", isOn: $config.demoEnabled)
 
-                    switchToggle("Use Demo Data for Wireless Modules", isOn: $config.demoEnabled)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Device name")
-                            TextField("", text: $config.demoDeviceName)
-                                .textFieldStyle(.roundedBorder)
-                        }
-
-                        HStack {
-                            Text("Mic / Channel Name")
-                            TextField("", text: $config.demoMicName)
-                                .textFieldStyle(.roundedBorder)
-                        }
-
-                        switchToggle("IEM Mode", isOn: $config.demoIsIem)
-
-                        HStack {
-                            Text("Battery")
-                            Spacer()
-                            Stepper(value: $config.demoBatteryPercent, in: 0...100, step: 1) {
-                                Text("\(config.demoBatteryPercent)%")
-                                    .frame(minWidth: 48, alignment: .trailing)
-                            }
-                        }
-
-                        HStack {
-                            Text("Frequency")
-                            Spacer()
-                            Stepper(value: $config.demoFrequencyMHz, in: 400.0...700.0, step: 0.025) {
-                                Text(String(format: "%.3f MHz", config.demoFrequencyMHz))
-                                    .frame(minWidth: 110, alignment: .trailing)
-                            }
+                VStack(alignment: .leading, spacing: 10) {
+                    ModuleSettingsRow("Device name") {
+                        TextField("Device name", text: $config.demoDeviceName)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 160)
+                    }
+                    ModuleSettingsRow("Channel name") {
+                        TextField("Channel name", text: $config.demoMicName)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 160)
+                    }
+                    Toggle("IEM mode", isOn: $config.demoIsIem)
+                    ModuleSettingsRow("Battery") {
+                        HStack(spacing: 8) {
+                            Text("\(config.demoBatteryPercent)%")
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Stepper("Battery", value: $config.demoBatteryPercent, in: 0...100, step: 1)
+                                .labelsHidden()
                         }
                     }
-                    .disabled(!config.demoEnabled)
-                    .opacity(config.demoEnabled ? 1.0 : 0.5)
+                    ModuleSettingsRow("Frequency") {
+                        HStack(spacing: 8) {
+                            Text(String(format: "%.3f MHz", config.demoFrequencyMHz))
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Stepper("Frequency", value: $config.demoFrequencyMHz, in: 400.0...700.0, step: 0.025)
+                                .labelsHidden()
+                        }
+                    }
                 }
-                .padding(10)
-                .background(Color.white.opacity(0.04))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .disabled(!config.demoEnabled)
+                .opacity(config.demoEnabled ? 1.0 : 0.5)
+            }
 #endif
 
-                // Polling
+            DisclosureGroup("Advanced") {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Polling")
-                        .font(.subheadline.weight(.semibold))
-                        .opacity(0.9)
-
-                    Stepper(value: Binding(
-                        get: { config.pollIntervalSeconds },
-                        set: { newValue in
-                            config.pollIntervalSeconds = newValue
-                            if let deviceID = config.externalDeviceID {
-                                SennheiserWirelessService.shared.setPollIntervalSeconds(newValue, for: deviceID)
-                            }
+                    ModuleSettingsRow("Polling interval") {
+                        HStack(spacing: 8) {
+                            Text(String(format: "%.1f s", config.pollIntervalSeconds))
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Stepper("Polling interval", value: Binding(
+                                get: { config.pollIntervalSeconds },
+                                set: { newValue in
+                                    config.pollIntervalSeconds = newValue
+                                    if let deviceID = config.externalDeviceID {
+                                        SennheiserWirelessService.shared.setPollIntervalSeconds(newValue, for: deviceID)
+                                    }
+                                }
+                            ), in: 0.5...10.0, step: 0.5)
+                            .labelsHidden()
                         }
-                    ), in: 0.5...10.0, step: 0.5) {
-                        Text(String(format: "Interval: %.1fs", config.pollIntervalSeconds))
                     }
-                    .controlSize(.small)
-
-                    Text("Polling interval applies per configured Sennheiser device.")
-                        .font(.caption2)
-                        .opacity(0.65)
+                    ModuleSettingsFootnote("Applies to the receiver, so every tile showing it polls at the same rate.")
                 }
-                .padding(10)
-                .background(Color.white.opacity(0.04))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                // Bottom padding so the last section isn't clipped.
-                Spacer(minLength: 6)
+                .padding(.top, 6)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .font(.callout)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
             guard !isLANSnapshotRendering else { return }
+            // Pick the only receiver's first channel when nothing is chosen yet, as Shure does.
+            if config.externalDeviceID == nil, sennDevices.count == 1, let first = channelOptions.first {
+                select(first)
+            }
             SennheiserWirelessService.shared.reconcile()
             if let deviceID = config.externalDeviceID {
                 SennheiserWirelessService.shared.setPollIntervalSeconds(config.pollIntervalSeconds, for: deviceID)

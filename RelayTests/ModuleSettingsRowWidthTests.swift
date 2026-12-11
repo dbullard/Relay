@@ -101,6 +101,22 @@ final class ModuleSettingsRowWidthTests: XCTestCase {
         XCTAssertLessThanOrEqual(fittedWidth(view), panelWidth, "Button settings are \(fittedWidth(view)) pt wide")
     }
 
+    /// Shure Overview settings with every optional row showing: Sennheiser included, selected
+    /// devices, cards, meter mode, a set end time, alerts, the frequency check and a charger.
+    func testTheShureOverviewSettingsFitTheInspector() {
+        var config = ShureOverviewModuleConfig.default()
+        config.includeSennheiser = true
+        config.deviceScope = .selectedDevices
+        config.displayStyle = .cards
+        config.audioActivityMode = .meter
+        config.serviceCheckSource = .fixedTime
+        config.alertsEnabled = true
+        config.frequencyCheckEnabled = true
+        config.chargers = [ShureChargerConfig()]
+        let view = ShureOverviewModuleSettingsInspector(config: .constant(config), allPersonNames: [], onPersist: {})
+        XCTAssertLessThanOrEqual(fittedWidth(view), panelWidth, "Shure Overview settings are \(fittedWidth(view)) pt wide")
+    }
+
     func testASwitchRowFits() {
         let row = Toggle("Link to RTA in this tab", isOn: .constant(true))
             .toggleStyle(ModuleSettingsSwitchStyle())

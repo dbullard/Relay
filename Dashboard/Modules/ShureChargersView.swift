@@ -206,16 +206,14 @@ struct ShureChargersSettingsSection: View {
     var onPersist: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("Chargers")
-                    .font(.headline)
-                PreviewBadgeView(fontSize: 9)
-            }
+        ModuleSettingsSection(
+            "Chargers",
+            footnote: "Shure SBC220, SBC240 and SBC840 networked chargers. Relay connects on port 2202 while this tile is live. Preview: not yet tested with a real charger."
+        ) {
             ForEach($chargers) { $charger in
                 HStack(spacing: 6) {
                     TextField("Name", text: $charger.name)
-                        .frame(maxWidth: 140)
+                        .frame(maxWidth: 120)
                     TextField("IP address", text: $charger.host)
                         .autocorrectionDisabled()
                         #if os(iOS)
@@ -240,11 +238,7 @@ struct ShureChargersSettingsSection: View {
             } label: {
                 Label("Add charger", systemImage: "plus")
             }
-            .buttonStyle(.borderless)
-            Text("Shure SBC220, SBC240 and SBC840 networked chargers. Relay connects on port 2202 while this tile is live. Preview: not yet tested with a real charger.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            .dashboardLinkButtonStyle()
         }
     }
 }
