@@ -70,8 +70,11 @@ enum DashboardModuleSizing {
         case .dbReader, .timecode: return 140
         case .shureWireless, .sennheiserWireless: return 150
         case .resolume, .rosterPicker, .youtubeStreamMonitor, .rta, .spectrograph, .klangCue: return 160
-        case .dawTransport, .proPresenter, .liveTranscription, .pcoTeamAssignments, .rosterTeamAssignments:
-            return 180
+        case .liveTranscription, .pcoTeamAssignments, .rosterTeamAssignments: return 180
+        // Measured (NarrowModuleLayoutTests): ProPresenter's view can't lay out narrower
+        // than 172 pt, and DAW Transport's labelled buttons need 190 pt; plus 8 pt a side.
+        case .proPresenter: return 190
+        case .dawTransport: return 210
         case .shureOverview: return 200
         case .pcoRundown: return 220
         }

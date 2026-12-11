@@ -139,15 +139,51 @@ private struct TimecodeReadout: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if showHeader {
-                HStack {
-                    Text(applyCapitalization("Timecode"))
-                        .font(sectionHeaderFont)
-                        .foregroundStyle(resolvedSecondaryColor)
-
-                    Spacer()
+                // The lost-lock badge sits beside the title rather than over it, or under the
+                // title when the module is too narrow for both. It takes no room while locked.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        headerTitle
+                        Spacer(minLength: 0)
+                        lockBadge
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        headerTitle
+                        lockBadge
+                    }
                 }
             }
 
+            readout
+        }
+        .multilineTextAlignment(resolvedTextAlignment)
+        .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
+        // Relay-link and LTC channels only redraw (and LTC only captures) while a tile shows it.
+        .onAppear { channel.displayAppeared() }
+        .onDisappear { channel.displayDisappeared() }
+    }
+
+    private var headerTitle: some View {
+        Text(applyCapitalization("Timecode"))
+            .font(sectionHeaderFont)
+            .foregroundStyle(resolvedSecondaryColor)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+    }
+
+    private var lockBadge: some View {
+        LiveDataStatusHeaderBadge(
+            isConnected: isTimecodeLocked,
+            lastUpdate: isTimecodeLocked ? nil : lastFrameAt,
+            staleAfter: nil,
+            reason: isTimecodeLocked ? nil : channel.unlockedReason,
+            font: captionFont
+        )
+    }
+
+    /// The digits and frame rate: dimmed while lock is lost.
+    private var readout: some View {
+        VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: resolvedHorizontalAlignment) {
                 // Both lines shrink together, so the digits never wrap in a narrow module.
                 Text("88:88:88:88")
@@ -174,21 +210,19 @@ private struct TimecodeReadout: View {
                     .foregroundStyle(resolvedSecondaryColor)
             }
         }
-        .multilineTextAlignment(resolvedTextAlignment)
         .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
-        // Lost lock: the frozen digits stay but dim, with a badge in words. The service
-        // drops lock 0.5 s after the last frame, so lock is the stale signal; lastUpdate is
-        // only passed once unlocked so it doesn't change at frame rate.
+        // Lost lock: the frozen digits stay but dim, with a badge in words (in the header
+        // when there is one, otherwise over the digits). The service drops lock 0.5 s after
+        // the last frame, so lock is the stale signal; lastUpdate is only passed once
+        // unlocked so it doesn't change at frame rate.
         .liveDataStatus(
             isConnected: isTimecodeLocked,
             lastUpdate: isTimecodeLocked ? nil : lastFrameAt,
             staleAfter: nil,
             reason: isTimecodeLocked ? nil : channel.unlockedReason,
-            badgeFont: captionFont
+            badgeFont: captionFont,
+            showsBadge: !showHeader
         )
-        // Relay-link and LTC channels only redraw (and LTC only captures) while a tile shows it.
-        .onAppear { channel.displayAppeared() }
-        .onDisappear { channel.displayDisappeared() }
     }
 }
 

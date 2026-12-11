@@ -44,11 +44,11 @@ final class HorizontalModuleWidthTests: XCTestCase {
     }
 
     func test_aModuleWhoseShareIsTooNarrow_getsItsMinimum_andTheRestShareWhatsLeft() {
-        // Equal shares would be 146 pt, less than DAW Transport's 180.
+        // Equal shares would be 146 pt, less than DAW Transport's minimum.
         let p = plan([module(textKind, order: 0), module(.dawTransport, order: 1)], width: 300)
         let w = widths(p)
         XCTAssertEqual(w[1], DashboardModuleSizing.minimumWidth(for: .dawTransport), accuracy: 0.001)
-        XCTAssertEqual(w[0], 300 - 8 - 180, accuracy: 0.001)
+        XCTAssertEqual(w[0], 300 - 8 - w[1], accuracy: 0.001)
         XCTAssertFalse(p.isWidthOverflowing)
     }
 

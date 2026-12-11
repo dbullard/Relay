@@ -2043,6 +2043,9 @@ struct DashboardTileContainer: View {
                     isLiveMode: isLiveMode
                 )
                 .frame(maxWidth: .infinity, alignment: .topLeading)
+                // Taller than its space (DAW Transport in a narrow column): keep the top and
+                // fade the cut-off bottom, like Text, rather than cutting off the header too.
+                .modifier(TopAnchoredOverflow(maxHeight: maxHeight))
                 .modifier(
                     ModuleCornerClip(
                         radius: moduleCornerRadius,
@@ -2299,5 +2302,43 @@ struct DashboardTileTapSequence {
         }
         lastSingleTapAt = now
         return .single
+    }
+}
+
+/// Caps a module at the height it was given without making it any taller: a module that
+/// fits keeps its own height (so the tile's vertical alignment still places it), and one
+/// that doesn't is clipped from the bottom with a fade, keeping its top in view.
+struct TopAnchoredOverflow: ViewModifier {
+    let maxHeight: CGFloat?
+
+    func body(content: Content) -> some View {
+        TopAnchoredOverflowLayout(maxHeight: maxHeight) { content }
+            .clipped()
+            .overlay(bottomFadeOverlay(maxHeight: maxHeight))
+    }
+}
+
+/// The layout behind `TopAnchoredOverflow`. The child is offered the same size as before
+/// (so text can still shrink to fit), and only its reported height is capped.
+struct TopAnchoredOverflowLayout: Layout {
+    let maxHeight: CGFloat?
+
+    private func offered(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        guard let maxHeight else { return proposal }
+        return ProposedViewSize(width: proposal.width, height: min(proposal.height ?? maxHeight, maxHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(offered(proposal))
+        guard let maxHeight else { return size }
+        return CGSize(width: size.width, height: min(size.height, max(0, maxHeight)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        // The same offer it was measured with; a child taller than that runs off the bottom.
+        let offer = offered(ProposedViewSize(width: bounds.width, height: proposal.height ?? bounds.height))
+        child.place(at: CGPoint(x: bounds.minX, y: bounds.minY), anchor: .topLeading, proposal: offer)
     }
 }
