@@ -12,6 +12,8 @@ Tiles are the layout containers on the Relay canvas. A clear tile layout is one 
 4. Resize it using the resize controls or handles.
 5. Use the inspector to change appearance and layout behavior.
 
+A new tile goes in the middle of the part of the canvas you can see: below the toolbar, above the zoom controls and clear of the inspector. If that spot is taken, it goes to the nearest free spot instead, with a small gap around its neighbours. If you double-click or right-click the canvas, the new tile goes where you clicked. If the tile grows when you pick its module, it moves again so it still doesn't touch the tiles around it.
+
 ## Resizing
 
 Each tile has 8 resize handles — 4 edges and 4 corners — so you can resize horizontally, vertically, or diagonally from whichever side is easiest to grab. A live width × height readout appears next to the tile while you drag, so you can hit an exact size without guessing. Select more than one tile and only the shared edge handles remain active, so you can resize the whole group together without distorting individual tiles.

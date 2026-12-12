@@ -437,6 +437,9 @@ struct DashboardRootView: View {
     @State private var lastEditedTileID: UUID?
     @State private var isInspectorVisible: Bool = false
     @State private var pendingModuleCatalogTileID: UUID? = nil
+    /// The tile Add Tile just placed, where, and the spot it was aimed at; cleared once
+    /// the inspector moves to another tile or the tab changes.
+    @State private var freshTilePlacement: FreshTilePlacement? = nil
     @State private var pendingFirstModuleSelectTileID: UUID? = nil
     /// A module the inspector should select once it shows the tile holding it.
     @State private var pendingModuleSelectID: UUID? = nil
@@ -1525,7 +1528,13 @@ var body: some View {
                     scheduleSyncedTabPushDebounced()
                 }
             }
+            .onChange(of: freshTileFootprint, initial: false) { _, _ in
+                refitFreshTileIfNeeded()
+            }
             .onChange(of: editingTileID, initial: false) { _, newID in
+                if freshTilePlacement?.tileID != newID {
+                    freshTilePlacement = nil
+                }
                 syncWebpageViewportBypassSelectionState()
                 let groupID = tabs.indices.contains(selectedTabIndex)
                     ? tabs[selectedTabIndex].syncGroupID : nil
@@ -8916,35 +8925,45 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 width: canvasSize.width > 0 ? canvasSize.width : 1200,
                 height: canvasSize.height > 0 ? canvasSize.height : 800
             )
+            // Each tile with the usual gap around it, so the new one never lands touching a
+            // neighbour taller than an empty tile.
+            let gap = DashboardTilePlacement.gap
             let existingRects: [CGRect] = tabs[selectedTabIndex].tiles.map { tile in
                 CGRect(origin: CGPoint(x: tile.offset.width, y: tile.offset.height), size: effectiveSize(for: tile))
+                    .insetBy(dx: -gap, dy: -gap)
             }
-            let viewportSize = canvasViewportSize
-            let anchor: CGPoint? = viewportPoint ?? (
-                viewportSize.width > 0 && viewportSize.height > 0
-                    ? CGPoint(x: viewportSize.width * 0.5, y: viewportSize.height * 0.5)
-                    : nil
-            )
-            let center = anchor.map {
-                DashboardTilePlacement.canvasPoint(fromViewport: $0, pan: canvasViewportPan, zoom: canvasViewportZoom)
-            } ?? CGPoint(x: canvas.width * 0.5, y: canvas.height * 0.5)
-            let foundOffset = DashboardTilePlacement.freeOffset(
-                centeredOn: center,
-                tileSize: defaultTileSize,
-                existingRects: existingRects,
-                canvasSize: canvas
-            )
-
+            // The inspector opens with the new tile, so leave its side clear too.
+            let visibleRect = newTileVisibleCanvasRect(inspectorWillShow: true)
+            let center: CGPoint
+            if let viewportPoint {
+                center = DashboardTilePlacement.canvasPoint(fromViewport: viewportPoint, pan: canvasViewportPan, zoom: canvasViewportZoom)
+            } else if let visibleRect {
+                center = CGPoint(x: visibleRect.midX, y: visibleRect.midY)
+            } else {
+                center = CGPoint(x: canvas.width * 0.5, y: canvas.height * 0.5)
+            }
             var new = DashboardTileModel(
                 name: TileEditorCopy.nextTileName(in: tabs[selectedTabIndex].tiles),
                 kind: .empty,
                 modules: module.map { [DashboardModuleModel.newModule(kind: $0, order: 0)] },
-                offset: foundOffset,
+                offset: .zero,
                 showsTitle: false
             )
             defaultTileStyle?.apply(to: &new)
-            
+
+            // Placed at the size it will show at, so a tile added with its module already
+            // chosen doesn't spill into the gap left beside its neighbours.
+            let foundOffset = DashboardTilePlacement.freeOffset(
+                centeredOn: center,
+                tileSize: effectiveSize(for: new),
+                existingRects: existingRects,
+                canvasSize: canvas,
+                visibleRect: visibleRect
+            )
+            new.offset = foundOffset
+
             tabs[selectedTabIndex].tiles.append(new)
+            freshTilePlacement = FreshTilePlacement(tileID: new.id, offset: foundOffset, center: center)
             selectedTileIDs = [new.id]
             editingTileID = new.id
             isInspectorVisible = true
@@ -8952,6 +8971,73 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 pendingModuleCatalogTileID = new.id
             }
             focusTileForInspector(tileID: new.id)
+            saveState.hasUnsavedChanges = true
+            scheduleTabsSaveDebounced()
+        }
+
+        /// The part of the canvas a new tile can land in and be seen: the view less the
+        /// floating toolbar, the zoom controls and (when it's showing) the inspector.
+        private func newTileVisibleCanvasRect(inspectorWillShow: Bool) -> CGRect? {
+    #if os(iOS)
+            let top: CGFloat = 64
+    #else
+            let top: CGFloat = 76
+    #endif
+            let trailing: CGFloat = inspectorWillShow ? inspectorPanelWidth + 24 : 0
+            return DashboardTilePlacement.visibleCanvasRect(
+                viewportSize: canvasViewportSize,
+                insets: (top: top, leading: 0, bottom: 52, trailing: trailing),
+                pan: canvasViewportPan,
+                zoom: canvasViewportZoom
+            )
+        }
+
+        /// The size the tile just added (and not moved since) takes up now, or nil. Watched
+        /// so a new tile that grows once its first module is picked doesn't spill onto the
+        /// tiles around it.
+        private var freshTileFootprint: CGSize? {
+            guard let fresh = freshTilePlacement,
+                  tabs.indices.contains(selectedTabIndex),
+                  let tile = tabs[selectedTabIndex].tiles.first(where: { $0.id == fresh.tileID }),
+                  tile.offset == fresh.offset
+            else { return nil }
+            return effectiveSize(for: tile)
+        }
+
+        /// A new tile grew (its first module needs more room than an empty tile) into a
+        /// neighbour or the gap beside one: move it to the nearest free spot for its new size.
+        /// Only for the tile just added, before anyone moves it; a tile the owner placed
+        /// stays put.
+        private func refitFreshTileIfNeeded() {
+            guard let fresh = freshTilePlacement,
+                  let size = freshTileFootprint,
+                  tabs.indices.contains(selectedTabIndex),
+                  let index = tabs[selectedTabIndex].tiles.firstIndex(where: { $0.id == fresh.tileID })
+            else { return }
+            // Each neighbour with the usual gap around it, so the tile keeps that gap too.
+            let gap = DashboardTilePlacement.gap
+            let others: [CGRect] = tabs[selectedTabIndex].tiles.compactMap { tile in
+                guard tile.id != fresh.tileID else { return nil }
+                return CGRect(origin: CGPoint(x: tile.offset.width, y: tile.offset.height), size: effectiveSize(for: tile))
+                    .insetBy(dx: -gap, dy: -gap)
+            }
+            let current = CGRect(origin: CGPoint(x: fresh.offset.width, y: fresh.offset.height), size: size)
+            guard others.contains(where: { $0.intersects(current) }) else { return }
+
+            let canvas = CGSize(
+                width: canvasSize.width > 0 ? canvasSize.width : 1200,
+                height: canvasSize.height > 0 ? canvasSize.height : 800
+            )
+            let moved = DashboardTilePlacement.freeOffset(
+                centeredOn: fresh.center,
+                tileSize: size,
+                existingRects: others,
+                canvasSize: canvas,
+                visibleRect: newTileVisibleCanvasRect(inspectorWillShow: isInspectorVisible)
+            )
+            guard moved != fresh.offset else { return }
+            tabs[selectedTabIndex].tiles[index].offset = moved
+            freshTilePlacement?.offset = moved
             saveState.hasUnsavedChanges = true
             scheduleTabsSaveDebounced()
         }
