@@ -4016,8 +4016,8 @@ struct PCOTileView: View {
                 } else {
                     Text(applyCapitalization(
                         hasPlanningCenterLogin
-                        ? "Configure a service in Tab Settings or paste a Services Live URL in the module settings."
-                        : "Sign in to Planning Center in Settings › Planning Center, or paste a Services Live URL in the module settings."
+                        ? "Configure a service in Tab Settings or paste a Services Live URL in this tile's settings."
+                        : "Sign in to Planning Center in Settings › Planning Center, or paste a Services Live URL in this tile's settings."
                     ))
                         .font(captionFont)
                         .foregroundStyle(resolvedSecondaryColor)

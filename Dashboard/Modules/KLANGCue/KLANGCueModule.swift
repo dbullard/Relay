@@ -117,12 +117,12 @@ struct KLANGCueTileView: View {
                 if device.isEnabled {
                     content(device: device)
                 } else {
-                    placeholder("\(device.name) is turned off in Settings › External Devices.", systemImage: "power")
+                    ModuleEmptyState("\(device.name) is turned off", systemImage: "power", hint: "Turn it on in Settings › External Devices.")
                 }
             } else if model.deviceID != nil {
-                placeholder("This processor was removed. Pick another in the module settings.", systemImage: "exclamationmark.triangle")
+                ModuleEmptyState("Processor removed", systemImage: "exclamationmark.triangle", hint: "Choose another in this tile's settings.")
             } else {
-                placeholder("Pick a KLANG processor in the module settings.", systemImage: "headphones")
+                ModuleEmptyState("No processor chosen", systemImage: "headphones", hint: "Choose a KLANG processor in this tile's settings.")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -299,18 +299,5 @@ struct KLANGCueTileView: View {
             try? await Task.sleep(for: .seconds(5))
             if messageID == id { message = nil }
         }
-    }
-
-    private func placeholder(_ text: String, systemImage: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(.secondary)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .padding()
     }
 }

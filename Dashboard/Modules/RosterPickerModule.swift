@@ -127,18 +127,8 @@ struct RosterPickerModuleView: View {
             )
     }
 
-    @ViewBuilder
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(emptyTitle)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text(emptySubtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        ModuleEmptyState(emptyTitle, systemImage: "list.bullet.rectangle", hint: emptySubtitle)
     }
 
     private var emptyTitle: String {
@@ -159,12 +149,12 @@ struct RosterPickerModuleView: View {
 
     private var emptySubtitle: String {
         if resolvedRoster.columns.isEmpty || resolvedRoster.rows.isEmpty {
-            return "Open Rosters to add columns and data."
+            return "Add columns and rows in Rosters."
         }
         if selectedColumn == nil || selectedRow == nil {
-            return "Open the module settings and select which roster column and row this picker should display."
+            return "Choose a column and row in this tile's settings."
         }
-        return "The selected row does not contain data for this column."
+        return "This row has nothing in that column."
     }
 }
 

@@ -36,19 +36,11 @@ struct RTATileView: View {
 
         ZStack {
             if !hasAnySource {
-                VStack(spacing: 6) {
-                    Image(systemName: "mic.slash")
-                        .font(.title2)
-                        .foregroundStyle(.secondary.opacity(0.5))
-                    Text("No audio input selected")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("Choose an input in the module settings.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ModuleEmptyState(
+                    "No input chosen",
+                    systemImage: "mic.slash",
+                    hint: "Choose an input in this tile's settings."
+                )
             } else if layoutBands.isEmpty {
                 Text("Waiting…")
                     .font(.caption).foregroundStyle(.secondary)

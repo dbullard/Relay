@@ -357,23 +357,33 @@ struct RosterTeamAssignmentsModuleView: View {
     }
 
     var body: some View {
-        // Scrolls when the roster is taller than the tile instead of clipping rows.
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 8) {
-                if resolvedRoster == nil {
-                    emptyState
-                } else if displayRows.isEmpty {
-                    noRowsState
-                } else {
+        // The empty states sit outside the scroll view: inside one they had no height of
+        // their own, so a tile with no roster looked blank.
+        if resolvedRoster == nil {
+            ModuleEmptyState(
+                "No People roster",
+                systemImage: "person.2.slash",
+                hint: "Create one in Rosters."
+            )
+        } else if displayRows.isEmpty {
+            ModuleEmptyState(
+                "This roster has no people",
+                systemImage: "person.2",
+                hint: "Add rows to it in Rosters."
+            )
+        } else {
+            // Scrolls when the roster is taller than the tile instead of clipping rows.
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 8) {
                     content
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .scrollIndicators(.automatic)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollIndicators(.automatic)
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     @ViewBuilder
@@ -448,34 +458,6 @@ struct RosterTeamAssignmentsModuleView: View {
         .background(Color.primary.opacity(0.05))
         .background(.thinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("No People roster")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text("Open Rosters and create a People roster to populate this module.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private var noRowsState: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Roster is empty")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text("Add rows to the selected People roster to see them here.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

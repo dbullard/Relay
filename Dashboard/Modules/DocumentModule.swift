@@ -153,12 +153,12 @@ struct DocumentModuleView: View {
             Image(systemName: "doc.text")
                 .font(.system(size: 28, weight: .semibold))
                 .foregroundStyle(placeholderColor)
-            Text(hasChosenFile ? "Document not found" : "No document selected")
+            Text(hasChosenFile ? "Document not found" : "No document chosen")
                 .font(.callout)
                 .foregroundStyle(placeholderColor)
             Text(hasChosenFile
-                 ? "It may have been moved or renamed. Choose it again in the module settings."
-                 : "Choose a document in the module settings.")
+                 ? "It may have been moved or renamed. Choose it again in this tile's settings."
+                 : "Choose a document in this tile's settings.")
                 .font(.caption)
                 .foregroundStyle(placeholderColor)
         }

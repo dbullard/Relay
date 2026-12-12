@@ -236,6 +236,74 @@ final class TileOverviewIssuesTests: XCTestCase {
         XCTAssertEqual(detail(pro), "Missing connection")
     }
 
+    // MARK: - Audio, transcription, NDI and roster modules
+
+    private func audioLookup(inputs: Set<UUID>?, rosters: [DashboardRoster]? = nil) -> TileOverviewLookup {
+        var lookup = TileOverviewLookup()
+        lookup.audioInputIDs = inputs
+        lookup.rosters = rosters
+        return lookup
+    }
+
+    private func problem(_ kind: DashboardModuleKind, lookup: TileOverviewLookup) -> String? {
+        let module = DashboardModuleModel(kind: kind, order: 0)
+        return TileOverviewIssues.problem(for: module, in: tile([module]), lookup: lookup)
+    }
+
+    func testAudioModulesNeedAnInputThatStillExists() {
+        let input = UUID()
+        let known = audioLookup(inputs: [input])
+        XCTAssertEqual(problem(.dbReader(DbReaderModuleModel()), lookup: known), "no input chosen")
+        XCTAssertNil(problem(.dbReader(DbReaderModuleModel(inputID: input)), lookup: known))
+        XCTAssertEqual(problem(.dbReader(DbReaderModuleModel(inputID: UUID())), lookup: known), "its input was removed")
+        XCTAssertEqual(problem(.rta(RTAModuleModel()), lookup: known), "no input chosen")
+        XCTAssertNil(problem(.rta(RTAModuleModel(additionalInputIDs: [input])), lookup: known), "an overlay alone is a source")
+        XCTAssertEqual(problem(.spectrograph(SpectrogramModuleModel()), lookup: known), "no input chosen")
+        XCTAssertNil(problem(.spectrograph(SpectrogramModuleModel(linkToRTA: true)), lookup: known), "linked, it reads the RTA's input")
+    }
+
+    func testAnInputIsNotCalledRemovedWhenTheInputsAreUnknown() {
+        XCTAssertNil(problem(.dbReader(DbReaderModuleModel(inputID: UUID())), lookup: audioLookup(inputs: nil)))
+    }
+
+    func testLiveTranscriptionNeedsAnInputTurnedOn() {
+        var model = LiveTranscriptionModuleModel()
+        XCTAssertNil(problem(.liveTranscription(model), lookup: audioLookup(inputs: nil)))
+        for index in model.sources.indices { model.sources[index].isEnabled = false }
+        XCTAssertEqual(problem(.liveTranscription(model), lookup: audioLookup(inputs: nil)), "no input turned on")
+    }
+
+    func testNDINeedsASource() {
+        var model = NDIModuleModel()
+        XCTAssertEqual(problem(.ndi(model), lookup: audioLookup(inputs: nil)), "no source chosen")
+        model.sourceID = "STUDIO (Camera 1)"
+        XCTAssertNil(problem(.ndi(model), lookup: audioLookup(inputs: nil)))
+    }
+
+    func testRosterTeamNeedsAPeopleRoster() {
+        let general = DashboardRoster(name: "Songs", kind: .general)
+        let people = DashboardRoster(name: "Band", kind: .people)
+        XCTAssertEqual(problem(.rosterTeamAssignments, lookup: audioLookup(inputs: nil, rosters: [general])), "no People roster")
+        XCTAssertNil(problem(.rosterTeamAssignments, lookup: audioLookup(inputs: nil, rosters: [general, people])))
+        XCTAssertNil(problem(.rosterTeamAssignments, lookup: audioLookup(inputs: nil)), "rosters unknown")
+    }
+
+    func testPickerNeedsARosterThatStillExists() {
+        let roster = DashboardRoster(name: "Band", kind: .people)
+        var noRosterTab = audioLookup(inputs: nil, rosters: [roster])
+        noRosterTab.tabHasRosterColumns = false
+        XCTAssertEqual(problem(.rosterPicker(RosterPickerModuleModel()), lookup: noRosterTab), "no roster chosen")
+        XCTAssertNil(problem(.rosterPicker(RosterPickerModuleModel(selectedRosterID: roster.id)), lookup: noRosterTab))
+        XCTAssertEqual(
+            problem(.rosterPicker(RosterPickerModuleModel(selectedRosterID: UUID())), lookup: noRosterTab),
+            "its roster was removed"
+        )
+        XCTAssertNil(
+            problem(.rosterPicker(RosterPickerModuleModel(selectedRosterID: UUID(), cachedRosterColumns: [])), lookup: noRosterTab),
+            "a removed roster still shows the values the module saved"
+        )
+    }
+
     func testChannelsText() {
         XCTAssertNil(TileOverviewModules.channelsText([]))
         XCTAssertEqual(TileOverviewModules.channelsText([3]), "channel 3")

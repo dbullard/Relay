@@ -39,6 +39,7 @@ The Tile Overview sidebar lists every tile on the current tab in one place — u
 - Renaming a tile inline
 - Setting an exact width and height numerically instead of dragging
 - Seeing tile and group counts for the tab at a glance
+- **Needs Attention**: modules that can't work as they're set up, such as a meter or RTA with no audio input, a receiver, console or input that was deleted, a Picker or Roster Team with no roster, or an NDI feed with no source. Click one to open its settings.
 
 ## Guides
 

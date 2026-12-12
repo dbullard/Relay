@@ -64,15 +64,15 @@ struct ImageModuleView: View {
     private var emptyStateTitle: String {
         if isWaitingForSyncedImage { return "Loading image…" }
         if !(model.cachedFilePath ?? "").isEmpty || model.relayFileHash != nil { return "Image not found" }
-        return "No image selected"
+        return "No image chosen"
     }
 
     private var emptyStateDetail: String? {
         if isWaitingForSyncedImage { return nil }
         if !(model.cachedFilePath ?? "").isEmpty || model.relayFileHash != nil {
-            return "It may have been moved. Choose it again in the module settings."
+            return "It may have been moved. Choose it again in this tile's settings."
         }
-        return "Choose an image in the module settings."
+        return "Choose an image in this tile's settings."
     }
 
     private var emptyState: some View {

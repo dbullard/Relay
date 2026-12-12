@@ -29,7 +29,7 @@ struct SpectrogramTileView: View {
         let model = effectiveModel(Self.resolveModel(module: module))
         GeometryReader { geo in
             // With no input there is nothing to label: the axis and grid only framed the
-            // "No audio input selected" placeholder.
+            // "No input chosen" placeholder.
             let hasInput = model.inputID != nil
             let showsAxis = model.showFrequencyAxis && hasInput
             let axisH: CGFloat = showsAxis ? 20 : 0
@@ -56,18 +56,11 @@ struct SpectrogramTileView: View {
                     cursorOverlay(width: geo.size.width, height: imageH, model: model)
 
                     if model.inputID == nil {
-                        VStack(spacing: 6) {
-                            Image(systemName: "mic.slash")
-                                .font(.title2)
-                                .foregroundStyle(.secondary.opacity(0.5))
-                            Text("No audio input selected")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text("Choose an input in the module settings.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
+                        ModuleEmptyState(
+                            "No input chosen",
+                            systemImage: "mic.slash",
+                            hint: "Choose an input in this tile's settings."
+                        )
                         .padding(.horizontal, max(overlayInsets.leading, overlayInsets.trailing))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if !controller.isRunning {

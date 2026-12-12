@@ -950,6 +950,7 @@ var body: some View {
                             } else {
                                 DashboardTileOverviewSidebar(
                                     tab: overviewTab,
+                                    sharedRosters: sharedRosters,
                                     selectedTileIDs: $selectedTileIDs,
                                     onSelectionChanged: { newSelection in
                                         overviewSelectionAnchorID = newSelection.first

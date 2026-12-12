@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The building blocks every module's settings use, so they look and read the same
+// The building blocks every module's settings (and empty tile) use, so they look and read the same
 // (module settings audit, 2026-12-11): one card per section with a caption header, rows
 // with the label on the left and the control on the right edge, and at most one footnote.
 
@@ -236,5 +236,44 @@ extension ModuleSourcePicker where Details == EmptyView {
             page: page,
             details: { EmptyView() }
         )
+    }
+}
+
+// MARK: - Empty state on the tile
+
+/// What a module's tile shows when it has nothing to show yet: a symbol, one line saying
+/// what's missing and where to fix it, centred in the module's space. One look for every
+/// module, so an empty tile reads as "set me up" rather than as broken.
+struct ModuleEmptyState: View {
+    private let title: String
+    private let systemImage: String
+    private let hint: String?
+
+    init(_ title: String, systemImage: String, hint: String? = nil) {
+        self.title = title
+        self.systemImage = systemImage
+        self.hint = hint
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.title2)
+                .foregroundStyle(.secondary.opacity(0.5))
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let hint {
+                Text(hint)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }

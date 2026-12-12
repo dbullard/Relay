@@ -312,12 +312,12 @@ struct ConsoleMetersTileView: View {
                         showDynamics: model.showsDynamics(on: device)
                     )
                 } else {
-                    placeholder("\(device.name) is turned off in Settings › External Devices.", systemImage: "power")
+                    ModuleEmptyState("\(device.name) is turned off", systemImage: "power", hint: "Turn it on in Settings › External Devices.")
                 }
             } else if model.deviceID != nil {
-                placeholder("This console was removed. Pick another console in the module settings.", systemImage: "exclamationmark.triangle")
+                ModuleEmptyState("Console removed", systemImage: "exclamationmark.triangle", hint: "Choose another in this tile's settings.")
             } else {
-                placeholder("Pick an X32, M32, DiGiCo or KLANG processor in the module settings.", systemImage: "slider.vertical.3")
+                ModuleEmptyState("No console chosen", systemImage: "slider.vertical.3", hint: "Choose a console in this tile's settings.")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -331,19 +331,6 @@ struct ConsoleMetersTileView: View {
         .onDisappear {
             ConsoleMeterHub.shared.unregister(consumerID)
         }
-    }
-
-    private func placeholder(_ text: String, systemImage: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: systemImage)
-                .font(.title2)
-                .foregroundStyle(.secondary)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .padding()
     }
 }
 

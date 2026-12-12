@@ -140,10 +140,10 @@ struct DbReaderTileView: View {
 
                 if !hasAudioInput(model) {
                     VStack(alignment: resolvedVStackAlignment, spacing: 2) {
-                        Text(applyCapitalization("No audio input selected"))
+                        Text(applyCapitalization("No input chosen"))
                             .font(.system(size: baseFontSize * 0.6, weight: primaryFontWeight))
                             .foregroundStyle(primaryTextColor)
-                        Text("Choose an input in the module settings.")
+                        Text("Choose an input in this tile's settings.")
                             .font(.system(size: baseFontSize * 0.5))
                             .foregroundStyle(secondaryTextColor)
                     }

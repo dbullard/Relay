@@ -3,8 +3,9 @@
 //  Relay Dashboard
 //
 //  Which modules can't work as they're set up: a receiver, console, processor or
-//  ProPresenter connection that was never chosen or was removed, a webpage with no
-//  address, an image or document with no file. The Tile Overview lists these under
+//  ProPresenter connection that was never chosen or was removed, an audio module with
+//  no input, a roster module with no roster, a webpage with no address, an image or
+//  document with no file. The Tile Overview lists these under
 //  Needs Attention. Read from the saved dashboard and settings only, never the network.
 //
 
@@ -19,6 +20,13 @@ struct TileOverviewLookup: Equatable {
     var devices: [ExternalDeviceConfig] = []
     var deviceNames: [UUID: String] = [:]
     var proPresenterProfileNames: [UUID: String] = [:]
+    /// The audio inputs set up in Settings, by id. Nil when not known, so no input is
+    /// called removed.
+    var audioInputIDs: Set<UUID>? = nil
+    /// The dashboard's rosters. Nil when not known, so no roster is called missing.
+    var rosters: [DashboardRoster]? = nil
+    /// Whether the tab has the older tab-wide roster a Picker with no roster reads.
+    var tabHasRosterColumns: Bool = true
 
     func deviceName(_ id: UUID) -> String? { deviceNames[id] }
     func proPresenterProfileName(_ id: UUID) -> String? { proPresenterProfileNames[id] }
@@ -93,11 +101,41 @@ enum TileOverviewIssues {
                 || !(model.filePath ?? "").isEmpty
                 || !(model.cachedFilePath ?? "").isEmpty
             return hasFile ? nil : "no file chosen"
+        case .dbReader(let model):
+            return inputProblem(model.inputID, lookup: lookup)
+        case .rta(let model):
+            if model.inputID == nil, !model.additionalInputIDs.isEmpty { return nil }
+            return inputProblem(model.inputID, lookup: lookup)
+        case .spectrograph(let model):
+            // Linked to the RTA, it reads the RTA's input instead of its own.
+            return model.linkToRTA ? nil : inputProblem(model.inputID, lookup: lookup)
+        case .liveTranscription(let model):
+            return model.sources.contains(where: \.isEnabled) ? nil : "no input turned on"
+        case .ndi(let model):
+            return model.sourceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "no source chosen" : nil
+        case .rosterTeamAssignments:
+            // It reads the chosen People roster, or else the first one there is.
+            guard let rosters = lookup.rosters else { return nil }
+            return rosters.contains { $0.kind == .people } ? nil : "no People roster"
+        case .rosterPicker(let model):
+            if let id = model.selectedRosterID {
+                // A removed roster still shows the values the module saved from it.
+                guard let rosters = lookup.rosters, model.cachedRosterColumns == nil else { return nil }
+                return rosters.contains { $0.id == id } ? nil : "its roster was removed"
+            }
+            return lookup.tabHasRosterColumns ? nil : "no roster chosen"
         case .unsupported:
             return "made by a newer Relay, so this version can\u{2019}t show it"
         default:
             return nil
         }
+    }
+
+    /// An audio module with no input, or one whose input was deleted in Settings.
+    private static func inputProblem(_ id: UUID?, lookup: TileOverviewLookup) -> String? {
+        guard let id else { return "no input chosen" }
+        guard let known = lookup.audioInputIDs else { return nil }
+        return known.contains(id) ? nil : "its input was removed"
     }
 
     /// Every problem on the visible tiles, in list order (tile, then module order).
@@ -136,7 +174,9 @@ struct TileOverviewListItem: Identifiable, Equatable {
     var hasProblem: Bool { modules.contains { $0.problem != nil } }
 
     static func items(in tab: DashboardTab, lookup: TileOverviewLookup) -> [TileOverviewListItem] {
-        tab.tiles.enumerated().map { index, tile in
+        var lookup = lookup
+        lookup.tabHasRosterColumns = !tab.rosterColumns.isEmpty
+        return tab.tiles.enumerated().map { index, tile in
             TileOverviewListItem(
                 index: index,
                 tile: tile,

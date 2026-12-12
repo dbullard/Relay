@@ -47,6 +47,8 @@ internal func sidebarCollapseButton(
 
 struct DashboardTileOverviewSidebar: View {
     let tab: DashboardTab
+    /// The dashboard's rosters, so roster modules with none to read show under Needs Attention.
+    var sharedRosters: [DashboardRoster]? = nil
     @Binding var selectedTileIDs: Set<UUID>
     let onSelectionChanged: (Set<UUID>) -> Void
     let onRenameTile: (UUID, String) -> Void
@@ -93,7 +95,11 @@ struct DashboardTileOverviewSidebar: View {
 
     private var lookup: TileOverviewLookup {
         _ = proPresenterProfilesData
-        return TileOverviewLookup(devices: devices, proPresenterProfiles: ProPresenterProfilesStore.loadProfilesCached())
+        var lookup = TileOverviewLookup(devices: devices, proPresenterProfiles: ProPresenterProfilesStore.loadProfilesCached())
+        // Read from the observable store, so adding or deleting an input updates the list.
+        lookup.audioInputIDs = Set(AudioInputsConfigStore.shared.inputs.map(\.id))
+        lookup.rosters = sharedRosters
+        return lookup
     }
 
     private var isSearching: Bool {
