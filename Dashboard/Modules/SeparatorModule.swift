@@ -205,9 +205,13 @@ struct SeparatorModuleSettingsView: View {
 
     var body: some View {
         ModuleSettingsSection("Separator") {
-            HStack(spacing: 12) {
-                Text("Thickness")
-
+            // Label and value on one row, slider below: the layout every module's sliders use.
+            VStack(alignment: .leading, spacing: 6) {
+                ModuleSettingsRow("Thickness") {
+                    Text("\(Int(draft.thickness)) pt")
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 Slider(
                     value: Binding(
                         get: { draft.thickness },
@@ -220,11 +224,7 @@ struct SeparatorModuleSettingsView: View {
                     in: 1...12,
                     step: 1
                 )
-
-                Text("\(Int(draft.thickness)) pt")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 34, alignment: .trailing)
+                .accessibilityLabel("Thickness")
             }
 
             ModuleSettingsRow("Style") {

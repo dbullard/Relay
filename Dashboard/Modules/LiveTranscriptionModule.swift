@@ -96,8 +96,8 @@ nonisolated struct LiveTranscriptionRetentionSettings: Codable, Equatable {
     }
 }
 
-/// Normalizing `Binding` factories shared by the retention/display controls in
-/// `LiveTranscriptionSourcesSheet`. Centralizes the "optional reads as false/0,
+/// Normalizing `Binding` factories for the History and Display settings in the tile's
+/// inspector. Centralizes the "optional reads as false/0,
 /// writes a concrete value (never nil)" convention so the `Form` body doesn't
 /// repeat the same inline get/set closures for each control.
 enum LiveTranscriptionRetentionBindings {
@@ -110,6 +110,10 @@ enum LiveTranscriptionRetentionBindings {
     }
 
     static func maxEntries(get: @escaping () -> Int?, set: @escaping (Int) -> Void) -> Binding<Int> {
+        Binding(get: { get() ?? 0 }, set: set)
+    }
+
+    static func maxCharacters(get: @escaping () -> Int?, set: @escaping (Int) -> Void) -> Binding<Int> {
         Binding(get: { get() ?? 0 }, set: set)
     }
 
@@ -3280,74 +3284,6 @@ private struct ScrollViewConfigurator: NSViewRepresentable {
     }
 }
 #endif
-
-private struct LiveTranscriptionSourcesSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: LiveTranscriptionModuleModel
-    let onSave: (LiveTranscriptionModuleModel) -> Void
-
-    init(model: LiveTranscriptionModuleModel, onSave: @escaping (LiveTranscriptionModuleModel) -> Void) {
-        _draft = State(initialValue: model)
-        self.onSave = onSave
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Sources") {
-                    ForEach($draft.sources) { $source in
-                        HStack {
-                            Toggle(source.transcriptDisplayName, isOn: $source.isEnabled)
-                            Spacer()
-                            ColorPicker("", selection: Binding(
-                                get: { source.color.swiftUIColor },
-                                set: { source.color = CodableColor($0) }
-                            ))
-                            .labelsHidden()
-                            .frame(width: 28)
-                        }
-                    }
-                }
-
-                Section("Retention") {
-                    Toggle("Limit transcript history", isOn: LiveTranscriptionRetentionBindings.limitsEnabled(
-                        get: { draft.retention.limitsEnabled },
-                        set: { draft.retention.limitsEnabled = $0 }
-                    ))
-
-                    if draft.retention.limitsEnabled == true {
-                        Stepper("Max minutes: \(draft.retention.maxMinutes ?? 0)", value: LiveTranscriptionRetentionBindings.maxMinutes(
-                            get: { draft.retention.maxMinutes },
-                            set: { draft.retention.maxMinutes = $0 }
-                        ), in: 0...120)
-
-                        Stepper("Max entries: \(draft.retention.maxEntries ?? 0)", value: LiveTranscriptionRetentionBindings.maxEntries(
-                            get: { draft.retention.maxEntries },
-                            set: { draft.retention.maxEntries = $0 }
-                        ), in: 0...2000)
-                    }
-                }
-
-                Section("Display") {
-                    Toggle("Relative timestamps", isOn: LiveTranscriptionRetentionBindings.relativeTimestamps(
-                        get: { draft.usesRelativeTimestamps },
-                        set: { draft.usesRelativeTimestamps = $0 }
-                    ))
-                }
-            }
-            .navigationTitle("Transcription")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        onSave(draft)
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-}
-
 
 #if os(iOS)
 private final class LiveTranscriptionFileExporter: NSObject, UIDocumentPickerDelegate {

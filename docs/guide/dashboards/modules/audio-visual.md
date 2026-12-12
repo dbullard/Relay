@@ -89,6 +89,7 @@ Converts a selected audio input into scrolling text on the dashboard. This is in
 - **Word Substitutions:** Easily filter or replace specific words on the fly (e.g., replacing a speaker's verbal tick).
 - **Profanity Controls:** Automatically mask or remove profanity from the transcript. The filter catches inflected words and text that is already censored, and its settings persist between sessions.
 - **Automation Triggers:** You can use word detection to trigger automation workflows.
+- **History:** By default the transcript keeps every line until you clear it. Turn on **Limit transcript history** in the tile's settings to keep only the last few minutes, lines or characters.
 - **Transcript tools:** Show live transcript entries, copy or export the transcript as text, clear it, or jump to the most recent entry.
 
 ## Global Audio Settings

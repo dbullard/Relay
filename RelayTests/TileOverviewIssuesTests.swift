@@ -304,6 +304,26 @@ final class TileOverviewIssuesTests: XCTestCase {
         )
     }
 
+    func testPlanningCenterTilesNeedRelaySignedIn() {
+        var signedOut = TileOverviewLookup()
+        signedOut.pcoSignedIn = false
+        var signedIn = TileOverviewLookup()
+        signedIn.pcoSignedIn = true
+        XCTAssertEqual(problem(.pcoRundown, lookup: signedOut), "not signed in to Planning Center")
+        XCTAssertEqual(problem(.pcoTeamAssignments, lookup: signedOut), "not signed in to Planning Center")
+        XCTAssertNil(problem(.pcoRundown, lookup: signedIn))
+        XCTAssertNil(problem(.pcoTeamAssignments, lookup: TileOverviewLookup()), "sign-in unknown")
+
+        // A Services Live page at a typed address loads without signing in.
+        var module = DashboardModuleModel(kind: .pcoRundown, order: 0)
+        var config = PCOModuleConfig.default()
+        config.showLiveView = true
+        config.liveUseCustomURL = true
+        config.liveURLOverride = "https://services.planningcenteronline.com/live/123"
+        module.pcoConfig = config
+        XCTAssertNil(TileOverviewIssues.problem(for: module, in: tile([module]), lookup: signedOut))
+    }
+
     func testChannelsText() {
         XCTAssertNil(TileOverviewModules.channelsText([]))
         XCTAssertEqual(TileOverviewModules.channelsText([3]), "channel 3")

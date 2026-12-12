@@ -866,24 +866,24 @@ enum InternalButtonCommand: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .resetSpl: return "Clear SPL Meters"
-        case .clearLiveTranscription: return "Clear Live Transcript"
-        case .selectFirstTab: return "Select First Tab"
-        case .selectPreviousTab: return "Select Previous Tab"
-        case .selectNextTab: return "Select Next Tab"
-        case .selectLastTab: return "Select Last Tab"
+        case .resetSpl: return "Clear SPL meters"
+        case .clearLiveTranscription: return "Clear live transcript"
+        case .selectFirstTab: return "Select first tab"
+        case .selectPreviousTab: return "Select previous tab"
+        case .selectNextTab: return "Select next tab"
+        case .selectLastTab: return "Select last tab"
         case .refreshPCO: return "Refresh Planning Center"
-        case .resyncDeviceNames: return "Resync Console + Wireless Names"
+        case .resyncDeviceNames: return "Resync console and wireless names"
         case .switchToCanvasView: return "Switch to Canvas View"
         case .switchToAutomationView: return "Switch to Automation View"
         case .enterLiveMode: return "Enter Live Mode"
         case .exitLiveMode: return "Exit Live Mode"
         case .toggleLiveMode: return "Toggle Live Mode"
-        case .saveDashboard: return "Save Dashboard"
-        case .saveDashboardAs: return "Save Dashboard As"
-        case .startSplLogging:  return "Start SPL Logging"
-        case .stopSplLogging:   return "Stop SPL Logging"
-        case .toggleSplLogging: return "Toggle SPL Logging"
+        case .saveDashboard: return "Save dashboard"
+        case .saveDashboardAs: return "Save dashboard as"
+        case .startSplLogging:  return "Start SPL logging"
+        case .stopSplLogging:   return "Stop SPL logging"
+        case .toggleSplLogging: return "Toggle SPL logging"
         }
     }
 
@@ -2007,17 +2007,45 @@ struct ButtonModuleSettingsView: View {
                 buttonCommandEditorCard(entry: entry, at: index)
             }
 
-            Button {
-                addButtonCommand(entry: entry)
+            // Pick the command as it's added, so a new one never starts as a command the
+            // owner didn't choose (it used to start as Clear SPL meters).
+            Menu {
+                Menu(ButtonModuleActionKind.internalCommand.title) {
+                    ForEach(InternalButtonCommand.allCases) { command in
+                        Button(command.title) {
+                            addButtonCommand(.internalCommand(command), entry: entry)
+                        }
+                    }
+                }
+                Button("OSC message") {
+                    addButtonCommand(.osc(OSCButtonAction()), entry: entry)
+                }
+                Button("MIDI message") {
+                    addButtonCommand(.midi(MIDIButtonAction()), entry: entry)
+                }
+                if !Self.klangDevices.isEmpty {
+                    Button("KLANG") {
+                        let devices = Self.klangDevices
+                        addButtonCommand(
+                            .klang(KLANGActionConfig(deviceId: devices.count == 1 ? devices.first?.id : nil, kind: .cue)),
+                            entry: entry
+                        )
+                    }
+                }
             } label: {
                 Label("Add command", systemImage: "plus")
             }
-            .dashboardLinkButtonStyle()
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            #endif
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Add command")
         }
     }
 
-    private func addButtonCommand(entry: Binding<ButtonConfig>) {
-        let action = ButtonActionEntry()
+    private func addButtonCommand(_ action: ButtonModuleAction, entry: Binding<ButtonConfig>) {
+        let action = ButtonActionEntry(action: action)
         entry.wrappedValue.actions.append(action)
         expandedCommandIDs.insert("\(entry.wrappedValue.id):\(action.id)")
         onPersist()
@@ -2118,7 +2146,7 @@ struct ButtonModuleSettingsView: View {
                 guard newValue != actionEntry.wrappedValue.action.kind else { return }
                 var updated = actionEntry.wrappedValue
                 switch newValue {
-                case .internalCommand: updated.action = .internalCommand(.resetSpl)
+                case .internalCommand: updated.action = .internalCommand(.selectNextTab)
                 case .osc: updated.action = .osc(OSCButtonAction())
                 case .midi: updated.action = .midi(MIDIButtonAction())
                 case .klang:
@@ -2812,7 +2840,7 @@ enum ButtonModuleActionKind: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .internalCommand: return "Internal"
+        case .internalCommand: return "Relay command"
         case .osc: return "OSC"
         case .midi: return "MIDI"
         case .klang: return "KLANG"

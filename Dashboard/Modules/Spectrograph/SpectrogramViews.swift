@@ -29,8 +29,11 @@ struct SpectrogramTileView: View {
         let model = effectiveModel(Self.resolveModel(module: module))
         GeometryReader { geo in
             // With no input there is nothing to label: the axis and grid only framed the
-            // "No input chosen" placeholder.
-            let hasInput = model.inputID != nil
+            // "No input chosen" placeholder. The same goes for an input deleted in Settings
+            // (a LAN snapshot is drawn from another computer's inputs, so it's taken as found).
+            let inputIsMissing = !isLANSnapshotRendering
+                && model.inputID.map { AudioInputsConfigStore.shared.input(for: $0) == nil } == true
+            let hasInput = model.inputID != nil && !inputIsMissing
             let showsAxis = model.showFrequencyAxis && hasInput
             let axisH: CGFloat = showsAxis ? 20 : 0
             let imageH: CGFloat = max(1, geo.size.height - axisH)
@@ -58,6 +61,14 @@ struct SpectrogramTileView: View {
                     if model.inputID == nil {
                         ModuleEmptyState(
                             "No input chosen",
+                            systemImage: "mic.slash",
+                            hint: "Choose an input in this tile's settings."
+                        )
+                        .padding(.horizontal, max(overlayInsets.leading, overlayInsets.trailing))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if inputIsMissing {
+                        ModuleEmptyState(
+                            "Input not available",
                             systemImage: "mic.slash",
                             hint: "Choose an input in this tile's settings."
                         )

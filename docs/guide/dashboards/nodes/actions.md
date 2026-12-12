@@ -16,7 +16,7 @@ Keep your team informed.
 Control Relay itself as part of an automation, instead of an external device.
 
 - **Setup:** Add the node and pick one command.
-- **Available commands:** Select First / Previous / Next / Last Tab, Refresh Planning Center, Resync Device Names (consoles and wireless), Clear SPL Meters, Clear Live Transcript, Switch to Canvas View, Switch to Automation View, Enter / Exit / Toggle Live Mode, Save Dashboard, Save Dashboard As, and Start / Stop / Toggle SPL Logging.
+- **Available commands:** select first, previous, next or last tab; Refresh Planning Center; resync console and wireless names; clear SPL meters; clear live transcript; switch to Canvas View or Automation View; enter, exit or toggle Live Mode; save dashboard; save dashboard as; and start, stop or toggle SPL logging.
 - **Features:** Useful for building a single "Pre-Service Setup" or "Go Live" sequence that flips Relay itself into the right state — enter Live Mode, jump to tab one, refresh Planning Center — without an operator touching anything.
 
 ## HTTP Request

@@ -1781,6 +1781,40 @@ extension DashboardTileEditView {
         liveTranscription_link(idx: idx, to: input.id, ctx: ctx)
     }
 
+    /// How much transcript the tile keeps. Off, it keeps every line until cleared; on, the
+    /// oldest lines go once any limit is reached (0 turns that limit off).
+    @ViewBuilder private func liveTranscription_historySection(
+        currentModel: LiveTranscriptionModuleModel,
+        updateModel: @escaping (LiveTranscriptionModuleModel) -> Void
+    ) -> some View {
+        let limitsOn = currentModel.retention.limitsEnabled == true
+        settingsSection(
+            "History",
+            footnote: limitsOn
+                ? "The oldest lines are dropped once any limit is reached. Set a limit to 0 to turn it off."
+                : "The transcript keeps every line until you clear it."
+        ) {
+            Toggle("Limit transcript history", isOn: LiveTranscriptionRetentionBindings.limitsEnabled(
+                get: { currentModel.retention.limitsEnabled },
+                set: { v in var u = currentModel; u.retention.limitsEnabled = v; updateModel(u) }
+            ))
+            if limitsOn {
+                ModuleSettingsNumberRow("Keep the last", value: LiveTranscriptionRetentionBindings.maxMinutes(
+                    get: { currentModel.retention.maxMinutes },
+                    set: { v in var u = currentModel; u.retention.maxMinutes = v; updateModel(u) }
+                ), in: 0...240, unit: "min")
+                ModuleSettingsNumberRow("Most lines", value: LiveTranscriptionRetentionBindings.maxEntries(
+                    get: { currentModel.retention.maxEntries },
+                    set: { v in var u = currentModel; u.retention.maxEntries = v; updateModel(u) }
+                ), in: 0...5000, step: 50)
+                ModuleSettingsNumberRow("Most characters", value: LiveTranscriptionRetentionBindings.maxCharacters(
+                    get: { currentModel.retention.maxCharacters },
+                    set: { v in var u = currentModel; u.retention.maxCharacters = v; updateModel(u) }
+                ), in: 0...200_000, step: 1000)
+            }
+        }
+    }
+
     @ViewBuilder private func liveTranscription_sourcesSection(ctx: LiveTranscriptionSourceContext) -> some View {
         settingsSection("Sources") {
             HStack {
@@ -1929,32 +1963,30 @@ extension DashboardTileEditView {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack {
-                    Text("Label")
-                    TextField("Live Transcription", text: Binding(
-                        get: { currentModel.label },
-                        set: { v in var u = currentModel; u.label = v; updateModel(u) }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                }
+                ModuleSettingsTextFieldRow("Label", text: Binding(
+                    get: { currentModel.label },
+                    set: { v in var u = currentModel; u.label = v; updateModel(u) }
+                ), prompt: "Live Transcription")
             }
 
             liveTranscription_sourcesSection(ctx: ctx)
 
             settingsSection("Display") {
-                Toggle("Relative timestamps", isOn: Binding(
-                    get: { currentModel.usesRelativeTimestamps == true },
+                Toggle("Relative timestamps", isOn: LiveTranscriptionRetentionBindings.relativeTimestamps(
+                    get: { currentModel.usesRelativeTimestamps },
                     set: { v in var u = currentModel; u.usesRelativeTimestamps = v; updateModel(u) }
                 ))
             }
 
-            settingsSection("Info") {
+            liveTranscription_historySection(currentModel: currentModel, updateModel: updateModel)
+
+            ModuleSettingsAdvancedSection(
+                footnote: "Copy, export and clear the transcript from the tile's ••• menu."
+            ) {
                 Toggle("Show diagnostics", isOn: Binding(
                     get: { currentModel.showsDiagnostics },
                     set: { v in var u = currentModel; u.showsDiagnostics = v; updateModel(u) }
                 ))
-                Text("NOTE: Export, copy, and clear settings live in the tile ellipses menu.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }

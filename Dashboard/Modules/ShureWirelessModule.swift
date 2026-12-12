@@ -8926,13 +8926,8 @@ struct ShureWirelessModuleView: View {
     }
 
     private var demoChannelReportsSection: some View {
+        // No "Channel Status" heading: the readings speak for themselves, as on the live tile.
         VStack(alignment: .leading, spacing: 6) {
-            if showFrequency || showBattery || showRFStrength || showAudioMeter {
-                Text(applyCapitalization("Channel Status"))
-                    .font(contentFont.weight(.semibold))
-                    .foregroundStyle(resolvedPrimaryColor)
-            }
-
             if showFrequency {
                 HStack(spacing: 8) {
                     HStack(spacing: 4) {

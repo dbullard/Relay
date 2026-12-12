@@ -27,6 +27,9 @@ struct TileOverviewLookup: Equatable {
     var rosters: [DashboardRoster]? = nil
     /// Whether the tab has the older tab-wide roster a Picker with no roster reads.
     var tabHasRosterColumns: Bool = true
+    /// Whether Relay is signed in to Planning Center (the stored flag the PCO tiles read,
+    /// not the keychain). Nil when not known, so no Planning Center tile is flagged.
+    var pcoSignedIn: Bool? = nil
 
     func deviceName(_ id: UUID) -> String? { deviceNames[id] }
     func proPresenterProfileName(_ id: UUID) -> String? { proPresenterProfileNames[id] }
@@ -124,6 +127,15 @@ enum TileOverviewIssues {
                 return rosters.contains { $0.id == id } ? nil : "its roster was removed"
             }
             return lookup.tabHasRosterColumns ? nil : "no roster chosen"
+        case .pcoRundown:
+            // A Services Live page at a typed address loads without signing in.
+            if let config = module.pcoConfig, config.showLiveView, config.liveUseCustomURL,
+               !(config.liveURLOverride ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return nil
+            }
+            return lookup.pcoSignedIn == false ? "not signed in to Planning Center" : nil
+        case .pcoTeamAssignments:
+            return lookup.pcoSignedIn == false ? "not signed in to Planning Center" : nil
         case .unsupported:
             return "made by a newer Relay, so this version can\u{2019}t show it"
         default:
