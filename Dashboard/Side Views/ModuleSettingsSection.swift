@@ -302,6 +302,29 @@ struct ModuleSettingsRow<Control: View>: View {
     }
 }
 
+/// A text setting: its label on the left and the field on the right, so the field keeps
+/// saying what it is for once it's filled in. `prompt` is the hint shown while it's empty.
+struct ModuleSettingsTextFieldRow: View {
+    private let title: String
+    @Binding private var text: String
+    private let prompt: String?
+
+    init(_ title: String, text: Binding<String>, prompt: String? = nil) {
+        self.title = title
+        self._text = text
+        self.prompt = prompt
+    }
+
+    var body: some View {
+        ModuleSettingsRow(title) {
+            TextField(title, text: $text, prompt: prompt.map { Text($0) })
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 200)
+        }
+    }
+}
+
 /// The one footnote style: caption, secondary colour, wrapping.
 struct ModuleSettingsFootnote: View {
     private let text: String

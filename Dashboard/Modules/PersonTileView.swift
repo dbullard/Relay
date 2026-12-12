@@ -1545,14 +1545,12 @@ struct PersonModuleSettingsView: View {
             } else if isPCOConfigured {
                 pcoPositionPickers
             } else {
-                TextField("Team (optional)", text: $draftPCOTeam)
-                    .textFieldStyle(.roundedBorder)
+                ModuleSettingsTextFieldRow("Team", text: $draftPCOTeam, prompt: "Optional")
                     .onChange(of: draftPCOTeam, initial: false) { _, _ in
                         scheduleDraftPersist()
                     }
 
-                TextField("Position", text: $draftPCOPosition)
-                    .textFieldStyle(.roundedBorder)
+                ModuleSettingsTextFieldRow("Position", text: $draftPCOPosition)
                     .onChange(of: draftPCOPosition, initial: false) { _, _ in
                         // Clear any previously resolved person so the tile shows a placeholder
                         // until PCO data becomes available.
@@ -1567,29 +1565,29 @@ struct PersonModuleSettingsView: View {
 
     @ViewBuilder
     private var customPersonFields: some View {
-        HStack(spacing: 6) {
-            TextField("First name", text: $draftFirstName)
-            TextField("Last name", text: $draftLastName)
-        }
-        .textFieldStyle(.roundedBorder)
-        .onChange(of: draftFirstName, initial: false) { oldValue, _ in
-            customNameDraftChanged(previous: PersonNameParts(first: oldValue, last: draftLastName))
-        }
-        .onChange(of: draftLastName, initial: false) { oldValue, _ in
-            customNameDraftChanged(previous: PersonNameParts(first: draftFirstName, last: oldValue))
-        }
+        ModuleSettingsTextFieldRow("First name", text: $draftFirstName)
+            .onChange(of: draftFirstName, initial: false) { oldValue, _ in
+                customNameDraftChanged(previous: PersonNameParts(first: oldValue, last: draftLastName))
+            }
+        ModuleSettingsTextFieldRow("Last name", text: $draftLastName)
+            .onChange(of: draftLastName, initial: false) { oldValue, _ in
+                customNameDraftChanged(previous: PersonNameParts(first: draftFirstName, last: oldValue))
+            }
 
-        TextField("Role or position", text: $draftRole)
-            .textFieldStyle(.roundedBorder)
+        ModuleSettingsTextFieldRow("Role", text: $draftRole, prompt: "Role or position")
             .onChange(of: draftRole, initial: false) { _, _ in
                 scheduleDraftPersist()
             }
 
-        TextField("Initials", text: $draftInitials, prompt: Text(draftNameParts.initials.isEmpty ? "Initials" : draftNameParts.initials))
-            .textFieldStyle(.roundedBorder)
-            .onChange(of: draftInitials, initial: false) { _, _ in
-                scheduleDraftPersist()
-            }
+        // Empty, the field shows the initials the tile will use.
+        ModuleSettingsTextFieldRow(
+            "Initials",
+            text: $draftInitials,
+            prompt: draftNameParts.initials.isEmpty ? "From the name" : draftNameParts.initials
+        )
+        .onChange(of: draftInitials, initial: false) { _, _ in
+            scheduleDraftPersist()
+        }
     }
 
     @ViewBuilder
