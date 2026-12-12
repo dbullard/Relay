@@ -270,7 +270,6 @@ struct DashboardTileEditView: View {
     @State var liveTranscriptionProcessedPeak: Double = 0
     @StateObject var liveTranscriptionLevelMonitor = LiveTranscriptionLevelMonitor()
     @StateObject var audioInputDeviceCache = AudioInputDeviceCache.shared
-    @State var showsDbReaderAdvanced: Bool = false
     @State var dbReaderLimitWarningText: String = ""
     @State var dbReaderLimitAlertText: String = ""
     @State private var showsTileAppearanceHelp: Bool = false
@@ -1397,83 +1396,6 @@ fileprivate struct TileFormattingInputs: Equatable {
     var border: TileBorder?
     var glow: TileGlow?
     var titleStyle: TileTitleStyle?
-}
-
-struct DbReaderAdvancedSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft: DbReaderModuleModel
-    let onApply: (DbReaderModuleModel) -> Void
-
-    init(model: DbReaderModuleModel, onApply: @escaping (DbReaderModuleModel) -> Void) {
-        _draft = State(initialValue: model)
-        self.onApply = onApply
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Advanced settings")
-                .font(.headline)
-
-            HStack {
-                Text("Publish rate")
-                Spacer()
-                DeferredNumberField("", value: $draft.publishHz, formatter: publishRateFormatter)
-                    .frame(width: 60)
-                    .multilineTextAlignment(.trailing)
-                Text("Hz")
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("History buffer")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("Stored for exporting and peak hold.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Slider(value: $draft.historyMaxSeconds, in: 60...1800, step: 10)
-                    DeferredNumberField("", value: $draft.historyMaxSeconds, formatter: historySecondsFormatter)
-                        .frame(width: 60)
-                        .multilineTextAlignment(.trailing)
-                }
-            }
-
-            HStack {
-                Button("Cancel") {
-                    dismiss()
-                }
-                Spacer()
-                Button("Done") {
-                    var updated = draft
-                    updated.publishHz = max(1, min(20, updated.publishHz))
-                    updated.historyWindowSeconds = max(5, min(30, updated.historyWindowSeconds))
-                    updated.historyMaxSeconds = max(60, min(1800, updated.historyMaxSeconds))
-                    onApply(updated)
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
-        .padding(20)
-        .frame(minWidth: 320)
-    }
-
-    private var publishRateFormatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.minimum = 1
-        formatter.maximum = 60
-        formatter.maximumFractionDigits = 0
-        return formatter
-    }
-
-    var historySecondsFormatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.minimum = 1
-        formatter.maximum = 3600
-        formatter.maximumFractionDigits = 0
-        return formatter
-    }
 }
 
 // MARK: - Body
@@ -4580,27 +4502,6 @@ private enum TileSizeField: Hashable {
 private struct TileSizeEditTarget {
     let update: (Double?, Double?) -> Void
     var baseline: CGSize
-}
-
-/// The ↺ glyph for inspector reset buttons: small to look at, with a full-size
-/// hit target (28pt on macOS, 44pt on iPad).
-private struct InspectorResetButtonLabel: View {
-    let font: Font
-
-    private static var minimumHitSize: CGFloat {
-        #if os(iOS)
-        return 44
-        #else
-        return 28
-        #endif
-    }
-
-    var body: some View {
-        Image(systemName: "arrow.counterclockwise")
-            .font(font)
-            .frame(minWidth: Self.minimumHitSize, minHeight: Self.minimumHitSize)
-            .contentShape(Rectangle())
-    }
 }
 
 /// A delete in the tile inspector's Modules tab that can still be undone.

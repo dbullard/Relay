@@ -347,13 +347,15 @@ struct WebpageModuleSettingsView: View {
                 )
 
                 if model.effectiveRefreshIntervalSeconds != nil {
-                    ModuleSettingsRow("Refresh every") {
-                        Text("\(Int(model.clampedRefreshIntervalSeconds)) sec")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                        Stepper("Refresh every", value: refreshBinding, in: 15...3600, step: 15)
-                            .labelsHidden()
-                    }
+                    ModuleSettingsDurationRow(
+                        "Refresh every",
+                        seconds: Binding(
+                            get: { Int(refreshBinding.wrappedValue) },
+                            set: { refreshBinding.wrappedValue = Double($0) }
+                        ),
+                        in: 15...3600,
+                        step: 15
+                    )
                 }
             }
 

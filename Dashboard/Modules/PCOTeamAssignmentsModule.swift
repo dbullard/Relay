@@ -1215,19 +1215,12 @@ struct PCOTeamAssignmentsSettingsInspector: View {
                     .labelsHidden()
                     .fixedSize()
                 }
-                ModuleSettingsRow("Two columns at") {
-                    HStack(spacing: 6) {
-                        Text("\(config.assignmentTwoColumnThreshold)+")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        Stepper(
-                            "Two columns at",
-                            value: persistedBinding(for: \.assignmentTwoColumnThreshold),
-                            in: 1...50
-                        )
-                        .labelsHidden()
-                    }
-                }
+                ModuleSettingsNumberRow(
+                    "Two columns at",
+                    value: persistedBinding(for: \.assignmentTwoColumnThreshold),
+                    in: 1...50,
+                    unit: "people"
+                )
             }
 
             ModuleSettingsSection(

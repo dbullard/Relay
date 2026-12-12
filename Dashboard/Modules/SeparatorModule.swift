@@ -245,15 +245,6 @@ struct SeparatorModuleSettingsView: View {
             }
 
             ModuleSettingsRow("Color") {
-                if draft.color != nil {
-                    Button("Reset") {
-                        draft.color = nil
-                        model = draft
-                        onPersist()
-                    }
-                    .dashboardLinkButtonStyle()
-                }
-
                 ColorPicker(
                     "Color",
                     selection: Binding(
@@ -267,6 +258,12 @@ struct SeparatorModuleSettingsView: View {
                     supportsOpacity: false
                 )
                 .labelsHidden()
+
+                ModuleSettingsResetButton("color", isVisible: draft.color != nil) {
+                    draft.color = nil
+                    model = draft
+                    onPersist()
+                }
             }
         }
         .onChange(of: model, initial: false) { _, newValue in

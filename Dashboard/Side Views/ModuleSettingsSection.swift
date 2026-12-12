@@ -11,8 +11,6 @@ struct ModuleSettingsSection<Content: View>: View {
     private let footnote: String?
     private let content: Content
 
-    @Environment(\.colorScheme) private var colorScheme
-
     init(_ title: String, footnote: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.footnote = footnote
@@ -30,16 +28,26 @@ struct ModuleSettingsSection<Content: View>: View {
                 ModuleSettingsFootnote(footnote)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Self.sectionColor.opacity(colorScheme == .dark ? 0.55 : 0.9))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06), lineWidth: 1)
-                )
-        )
+        .modifier(ModuleSettingsCard())
+    }
+}
+
+/// The card behind a settings section.
+private struct ModuleSettingsCard: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Self.sectionColor.opacity(colorScheme == .dark ? 0.55 : 0.9))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06), lineWidth: 1)
+                    )
+            )
     }
 
     #if os(macOS)
@@ -47,6 +55,227 @@ struct ModuleSettingsSection<Content: View>: View {
     #else
     private static var sectionColor: Color { Color(uiColor: .secondarySystemBackground) }
     #endif
+}
+
+/// The Advanced section, the same in every module: the last card in the settings, closed
+/// until opened. It holds what is rarely changed: publish rates, buffers, polling and
+/// diagnostics. Never a sheet.
+struct ModuleSettingsAdvancedSection<Content: View>: View {
+    private let footnote: String?
+    private let content: Content
+
+    @State private var isExpanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(footnote: String? = nil, @ViewBuilder content: () -> Content) {
+        self.footnote = footnote
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                if reduceMotion {
+                    isExpanded.toggle()
+                } else {
+                    withAnimation(.snappy(duration: 0.2)) { isExpanded.toggle() }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                    Text("Advanced")
+                        .font(.caption)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityAddTraits(.isHeader)
+
+            if isExpanded {
+                content
+                    .toggleStyle(ModuleSettingsSwitchStyle())
+                if let footnote, !footnote.isEmpty {
+                    ModuleSettingsFootnote(footnote)
+                }
+            }
+        }
+        .modifier(ModuleSettingsCard())
+    }
+}
+
+/// The ↺ glyph for reset buttons: small to look at, with a full-size hit target
+/// (28pt on macOS, 44pt on iPad).
+struct InspectorResetButtonLabel: View {
+    let font: Font
+
+    private static var minimumHitSize: CGFloat {
+        #if os(iOS)
+        return 44
+        #else
+        return 28
+        #endif
+    }
+
+    var body: some View {
+        Image(systemName: "arrow.counterclockwise")
+            .font(font)
+            .frame(minWidth: Self.minimumHitSize, minHeight: Self.minimumHitSize)
+            .contentShape(Rectangle())
+    }
+}
+
+/// The one reset control in module settings: ↺ beside a value, shown only while the value
+/// is off its default. Hidden, it keeps its space, so the row doesn't shift when it appears.
+struct ModuleSettingsResetButton: View {
+    private let settingName: String
+    private let isVisible: Bool
+    private let action: () -> Void
+
+    /// `settingName` is lower case, as it reads after "Reset": "icon size", "color".
+    init(_ settingName: String, isVisible: Bool = true, action: @escaping () -> Void) {
+        self.settingName = settingName
+        self.isVisible = isVisible
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            InspectorResetButtonLabel(font: .caption)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .help("Reset \(settingName) to its default")
+        .accessibilityLabel("Reset \(settingName)")
+        .opacity(isVisible ? 1 : 0)
+        .disabled(!isVisible)
+        .accessibilityHidden(!isVisible)
+    }
+}
+
+/// A whole-number setting: a field to type it, its unit, and a stepper for small nudges.
+/// Use it instead of a bare stepper whenever the range is long (more than about 20 steps).
+struct ModuleSettingsNumberRow: View {
+    private let title: String
+    @Binding private var value: Int
+    private let range: ClosedRange<Int>
+    private let step: Int
+    private let unit: String?
+
+    init(_ title: String, value: Binding<Int>, in range: ClosedRange<Int>, step: Int = 1, unit: String? = nil) {
+        self.title = title
+        self._value = value
+        self.range = range
+        self.step = step
+        self.unit = unit
+    }
+
+    private var clampedValue: Binding<Int> {
+        Binding(
+            get: { value },
+            set: { value = min(max($0, range.lowerBound), range.upperBound) }
+        )
+    }
+
+    private var formatter: NumberFormatter {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .none
+        formatter.minimum = NSNumber(value: range.lowerBound)
+        formatter.maximum = NSNumber(value: range.upperBound)
+        formatter.maximumFractionDigits = 0
+        return formatter
+    }
+
+    var body: some View {
+        ModuleSettingsRow(title) {
+            HStack(spacing: 6) {
+                DeferredNumberField(title, value: clampedValue, formatter: formatter)
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 64)
+                if let unit {
+                    Text(unit)
+                        .foregroundStyle(.secondary)
+                }
+                Stepper(title, value: clampedValue, in: range, step: step)
+                    .labelsHidden()
+            }
+        }
+    }
+}
+
+/// A length of time: typed as minutes and seconds ("5:30"), or as plain minutes ("5"),
+/// with a stepper for small nudges. The value is in seconds.
+struct ModuleSettingsDurationRow: View {
+    private let title: String
+    @Binding private var seconds: Int
+    private let range: ClosedRange<Int>
+    private let step: Int
+
+    init(_ title: String, seconds: Binding<Int>, in range: ClosedRange<Int>, step: Int = 60) {
+        self.title = title
+        self._seconds = seconds
+        self.range = range
+        self.step = step
+    }
+
+    private var clampedSeconds: Binding<Int> {
+        Binding(
+            get: { seconds },
+            set: { seconds = min(max($0, range.lowerBound), range.upperBound) }
+        )
+    }
+
+    var body: some View {
+        ModuleSettingsRow(title) {
+            HStack(spacing: 6) {
+                DeferredNumberField(durationTitle: title, seconds: clampedSeconds)
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 72)
+                    .help("Minutes and seconds, like 5:30")
+                Stepper(title, value: clampedSeconds, in: range, step: step)
+                    .labelsHidden()
+            }
+        }
+    }
+}
+
+/// Reading and writing durations as text: "m:ss", or "h:mm:ss" from an hour up.
+enum ModuleSettingsDuration {
+    static func format(_ seconds: Int) -> String {
+        let total = max(0, seconds)
+        let hours = total / 3600, minutes = (total % 3600) / 60, secs = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
+            : String(format: "%d:%02d", minutes, secs)
+    }
+
+    /// "5:30" and "1:05:00" are minutes:seconds and hours:minutes:seconds; a plain number
+    /// ("5", "1.5") is minutes. Anything else, or a part out of range, is nil.
+    static func parse(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 1 {
+            guard let minutes = Double(trimmed), minutes >= 0, minutes.isFinite else { return nil }
+            return Int((minutes * 60).rounded())
+        }
+        guard parts.count <= 3 else { return nil }
+        let numbers = parts.map { Int($0) }
+        guard numbers.allSatisfy({ $0 != nil && $0! >= 0 }) else { return nil }
+        let values = numbers.map { $0! }
+        // Every part after the first is 0–59.
+        guard values.dropFirst().allSatisfy({ $0 < 60 }) else { return nil }
+        return values.reduce(0) { $0 * 60 + $1 }
+    }
 }
 
 /// A settings row: the label on the left, the control on the right edge. For pop-ups and

@@ -2338,15 +2338,7 @@ struct ButtonModuleSettingsView: View {
     }
 
     private func midiStepperRow(_ title: String, value: Binding<Int>, in range: ClosedRange<Int>) -> some View {
-        ModuleSettingsRow(title) {
-            HStack(spacing: 8) {
-                Text("\(value.wrappedValue)")
-                    .font(.body.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Stepper(title, value: value, in: range)
-                    .labelsHidden()
-            }
-        }
+        ModuleSettingsNumberRow(title, value: value, in: range)
     }
 
     private func buttonMidiActionBinding(_ entry: Binding<ButtonActionEntry>) -> Binding<MIDIButtonAction> {
@@ -2445,15 +2437,7 @@ struct ButtonModuleSettingsView: View {
 
             if entry.wrappedValue.statePresentation.source != .none {
                 if entry.wrappedValue.statePresentation.source == .selectedTab {
-                    ModuleSettingsRow("Tab number") {
-                        HStack(spacing: 8) {
-                            Text("\(entry.wrappedValue.statePresentation.selectedTabIndex)")
-                                .font(.body.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            Stepper("Tab number", value: entry.statePresentation.selectedTabIndex, in: 1...128)
-                                .labelsHidden()
-                        }
-                    }
+                    ModuleSettingsNumberRow("Tab number", value: entry.statePresentation.selectedTabIndex, in: 1...128)
                 }
                 Toggle("Show state badge", isOn: entry.statePresentation.showsBadge)
 
@@ -2800,22 +2784,15 @@ private struct IconSizeSlider: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ModuleSettingsRow("Icon size") {
-                HStack(spacing: 6) {
-                    if abs(size - Self.defaultSize) > 0.5 {
-                        Button {
-                            size = Self.defaultSize
-                        } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Reset icon size")
-                        .accessibilityLabel("Reset icon size")
-                    }
+                HStack(spacing: 2) {
                     DeferredNumberField("Icon size", value: $size, formatter: Self.formatter)
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 52)
+                    ModuleSettingsResetButton("icon size", isVisible: abs(size - Self.defaultSize) > 0.5) {
+                        size = Self.defaultSize
+                    }
                 }
             }
             Slider(value: $size, in: 8...72)

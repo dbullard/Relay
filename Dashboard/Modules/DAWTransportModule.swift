@@ -3016,7 +3016,7 @@ struct DAWTransportModuleSettingsHost: View {
                 }
             }
 
-            DisclosureGroup("Advanced") {
+            ModuleSettingsAdvancedSection {
                 Toggle("Show debug UI", isOn: Binding(
                     get: { config.showDebugUI },
                     set: { newValue in
@@ -3024,10 +3024,7 @@ struct DAWTransportModuleSettingsHost: View {
                         onPersist()
                     }
                 ))
-                .toggleStyle(ModuleSettingsSwitchStyle())
-                .padding(.top, 6)
             }
-            .font(.callout)
         }
         .onAppear {
             normalizeDisplaySettingsIfNeeded()

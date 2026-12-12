@@ -1002,10 +1002,29 @@ extension DashboardTileEditView {
         }
     }
 
-    @ViewBuilder private func dbReader_advancedSection() -> some View {
-        settingsSection("Advanced") {
-            Button("Advanced…") { showsDbReaderAdvanced = true }
-                .buttonStyle(.bordered)
+    @ViewBuilder private func dbReader_advancedSection(
+        currentModel: DbReaderModuleModel,
+        updateModel: @escaping (DbReaderModuleModel) -> Void
+    ) -> some View {
+        ModuleSettingsAdvancedSection(footnote: "The history buffer is kept for exporting and peak hold.") {
+            ModuleSettingsNumberRow(
+                "Publish rate",
+                value: Binding(
+                    get: { Int(round(currentModel.publishHz)) },
+                    set: { v in var u = currentModel; u.publishHz = Double(v); updateModel(u) }
+                ),
+                in: 1...20,
+                unit: "Hz"
+            )
+            ModuleSettingsDurationRow(
+                "History buffer",
+                seconds: Binding(
+                    get: { Int(round(currentModel.historyMaxSeconds)) },
+                    set: { v in var u = currentModel; u.historyMaxSeconds = Double(v); updateModel(u) }
+                ),
+                in: 60...1800,
+                step: 60
+            )
         }
     }
 
@@ -1032,7 +1051,7 @@ extension DashboardTileEditView {
             dbReader_averagingSection(currentModel: currentModel, updateModel: updateModel)
             dbReader_displaySection(currentModel: currentModel, updateModel: updateModel)
             dbReader_limitsSection(currentModel: currentModel, updateModel: updateModel)
-            dbReader_advancedSection()
+            dbReader_advancedSection(currentModel: currentModel, updateModel: updateModel)
             // Export and its column options are in the tile's ellipsis menu.
         }
         .onAppear {
@@ -1048,10 +1067,6 @@ extension DashboardTileEditView {
         .onChange(of: currentModel.inputID) { _, _ in dbReaderController.updateSettings(currentModel) }
         .onChange(of: currentModel.isEnabled) { _, _ in dbReaderController.updateSettings(currentModel) }
         .onDisappear { dbReaderController.setPreviewActive(false) }
-        .sheet(isPresented: $showsDbReaderAdvanced) {
-            DbReaderAdvancedSheet(model: currentModel, onApply: { updateModel($0) })
-                .inspectorPresentationStaysDark()
-        }
     }
 
     /// Calibration offset (dB) of an audio input, 0 if none/unknown.

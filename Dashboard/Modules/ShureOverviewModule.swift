@@ -1704,19 +1704,19 @@ struct ShureOverviewModuleSettingsInspector: View {
             "Warning levels",
             footnote: "A channel with no update for the stale timeout shows as stale."
         ) {
-            stepperRow("Low battery", value: $config.lowBatteryWarningPercent, in: 1...99, text: "\(config.lowBatteryWarningPercent)%")
-            stepperRow("Critical battery", value: $config.criticalBatteryPercent, in: 1...99, text: "\(config.criticalBatteryPercent)%")
+            ModuleSettingsNumberRow("Low battery", value: $config.lowBatteryWarningPercent, in: 1...99, unit: "%")
+            ModuleSettingsNumberRow("Critical battery", value: $config.criticalBatteryPercent, in: 1...99, unit: "%")
             stepperRow("Low RF", value: $config.lowRFWarningThreshold, in: 0...5, text: "\(config.lowRFWarningThreshold)")
             stepperRow("Critical RF", value: $config.criticalRFThreshold, in: 0...5, text: "\(config.criticalRFThreshold)")
-            ModuleSettingsRow("Stale timeout") {
-                HStack(spacing: 8) {
-                    Text("\(Int(config.staleTelemetryTimeoutSeconds)) s")
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    Stepper("Stale timeout", value: $config.staleTelemetryTimeoutSeconds, in: 2...90, step: 1)
-                        .labelsHidden()
-                }
-            }
+            ModuleSettingsNumberRow(
+                "Stale timeout",
+                value: Binding(
+                    get: { Int(config.staleTelemetryTimeoutSeconds.rounded()) },
+                    set: { config.staleTelemetryTimeoutSeconds = Double($0) }
+                ),
+                in: 2...90,
+                unit: "s"
+            )
         }
     }
 
@@ -1852,7 +1852,7 @@ struct ShureOverviewModuleSettingsInspector: View {
                 }
             }
             if config.serviceCheckSource != .off {
-                stepperRow("Spare time", value: $config.batteryReserveMinutes, in: 0...120, step: 5, text: "\(config.batteryReserveMinutes) min")
+                ModuleSettingsNumberRow("Spare time", value: $config.batteryReserveMinutes, in: 0...120, step: 5, unit: "min")
             }
         }
     }
@@ -1864,8 +1864,8 @@ struct ShureOverviewModuleSettingsInspector: View {
         ) {
             Toggle("Check frequencies for conflicts", isOn: $config.frequencyCheckEnabled)
             if config.frequencyCheckEnabled {
-                stepperRow("Minimum spacing", value: $config.minimumChannelSpacingKHz, in: 100...1000, step: 25, text: "\(config.minimumChannelSpacingKHz) kHz")
-                stepperRow("Intermod margin", value: $config.intermodMarginKHz, in: 25...500, step: 25, text: "\(config.intermodMarginKHz) kHz")
+                ModuleSettingsNumberRow("Minimum spacing", value: $config.minimumChannelSpacingKHz, in: 100...1000, step: 25, unit: "kHz")
+                ModuleSettingsNumberRow("Intermod margin", value: $config.intermodMarginKHz, in: 25...500, step: 25, unit: "kHz")
             }
         }
     }

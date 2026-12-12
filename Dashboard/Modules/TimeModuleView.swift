@@ -800,12 +800,11 @@ private struct CountdownSettingsView: View {
     @Binding var config: TimeModuleConfig
     let onPersist: () -> Void
 
-    private var minutesBinding: Binding<Int> {
+    private var startSecondsBinding: Binding<Int> {
         Binding(
-            get: { max(0, config.countdownSeconds / 60) },
-            set: { newMinutes in
-                let clamped = max(0, newMinutes)
-                config.countdownSeconds = clamped * 60
+            get: { max(0, config.countdownSeconds) },
+            set: { newSeconds in
+                config.countdownSeconds = max(0, newSeconds)
                 onPersist()
             }
         )
@@ -821,13 +820,7 @@ private struct CountdownSettingsView: View {
 
     var body: some View {
         ModuleSettingsSection("Countdown") {
-            ModuleSettingsRow("Start time") {
-                Text("\(max(0, config.countdownSeconds / 60)) min")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Stepper("Start time", value: minutesBinding, in: 0...240)
-                    .labelsHidden()
-            }
+            ModuleSettingsDurationRow("Start time", seconds: startSecondsBinding, in: 0...(240 * 60))
 
             HStack(spacing: 8) {
                 ForEach(presets, id: \.label) { p in
@@ -864,26 +857,11 @@ private struct TimerSettingsView: View {
         )
     }
 
-    private var alertMinutesBinding: Binding<Int> {
+    private var alertThresholdBinding: Binding<Int> {
         Binding(
-            get: { max(1, (config.timerElapsedAlertThresholdSeconds ?? 600) / 60) },
-            set: { newMinutes in
-                config.timerElapsedAlertThresholdSeconds = max(1, newMinutes) * 60
-                onPersist()
-            }
-        )
-    }
-
-    private var alertSecondsBinding: Binding<Int> {
-        Binding(
-            get: {
-                let totalSeconds = config.timerElapsedAlertThresholdSeconds ?? 600
-                return totalSeconds % 60
-            },
+            get: { config.timerElapsedAlertThresholdSeconds ?? 600 },
             set: { newSeconds in
-                let clampedSeconds = min(max(0, newSeconds), 59)
-                let minutes = max(0, (config.timerElapsedAlertThresholdSeconds ?? 600) / 60)
-                config.timerElapsedAlertThresholdSeconds = (minutes * 60) + clampedSeconds
+                config.timerElapsedAlertThresholdSeconds = max(1, newSeconds)
                 onPersist()
             }
         )
@@ -912,22 +890,7 @@ private struct TimerSettingsView: View {
             Toggle("Change color after elapsed time", isOn: alertEnabledBinding)
 
             if config.timerElapsedAlertThresholdSeconds != nil {
-                let totalSeconds = config.timerElapsedAlertThresholdSeconds ?? 600
-                ModuleSettingsRow("Alert after") {
-                    Text(String(format: "%d:%02d", totalSeconds / 60, totalSeconds % 60))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Stepper("Minutes", value: alertMinutesBinding, in: 0...240)
-                        .labelsHidden()
-                }
-
-                ModuleSettingsRow("Seconds") {
-                    Text("\(alertSecondsBinding.wrappedValue)")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    Stepper("Seconds", value: alertSecondsBinding, in: 0...59)
-                        .labelsHidden()
-                }
+                ModuleSettingsDurationRow("Alert after", seconds: alertThresholdBinding, in: 1...(240 * 60))
 
                 ModuleSettingsRow("Alert color") {
                     ColorPicker("Alert color", selection: alertColorBinding, supportsOpacity: false)

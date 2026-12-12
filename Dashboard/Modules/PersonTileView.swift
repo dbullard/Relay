@@ -1898,20 +1898,16 @@ struct PersonModuleSettingsView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ModuleSettingsRow(title) {
-                HStack(spacing: 6) {
-                    if abs(value.wrappedValue - defaultValue) > 0.005 {
-                        Button {
-                            value.wrappedValue = defaultValue
-                        } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Reset \(title.lowercased())")
-                        .accessibilityLabel("Reset \(title.lowercased())")
-                    }
+                HStack(spacing: 2) {
                     Text("\(Int(round(value.wrappedValue * 100)))%")
                         .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
+                    ModuleSettingsResetButton(
+                        title.lowercased(),
+                        isVisible: abs(value.wrappedValue - defaultValue) > 0.005
+                    ) {
+                        value.wrappedValue = defaultValue
+                    }
                 }
             }
             Slider(value: value, in: range)

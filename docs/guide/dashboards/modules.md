@@ -13,6 +13,11 @@ Modules are what give tiles meaning. Each module either displays information, pu
 
 You can add more than one module to the same tile when the content belongs together visually.
 
+Every module's settings follow the same layout:
+- **Advanced:** rarely changed options, such as publish rates, buffers and diagnostics, sit in the last section. Click it to open it.
+- **Resetting a value:** ↺ next to a value puts it back to its default. It shows only while the value has been changed.
+- **Lengths of time:** type them as minutes and seconds (`5:30`) or as plain minutes (`5`).
+
 ## Common module groups
 
 ### People and planning

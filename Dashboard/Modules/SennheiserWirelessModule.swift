@@ -2205,8 +2205,9 @@ struct SennheiserWirelessModuleInspector: View {
             }
 #endif
 
-            DisclosureGroup("Advanced") {
-                VStack(alignment: .leading, spacing: 8) {
+            ModuleSettingsAdvancedSection(
+                footnote: "Applies to the receiver, so every tile showing it polls at the same rate."
+            ) {
                     ModuleSettingsRow("Polling interval") {
                         HStack(spacing: 8) {
                             Text(String(format: "%.1f s", config.pollIntervalSeconds))
@@ -2224,11 +2225,7 @@ struct SennheiserWirelessModuleInspector: View {
                             .labelsHidden()
                         }
                     }
-                    ModuleSettingsFootnote("Applies to the receiver, so every tile showing it polls at the same rate.")
-                }
-                .padding(.top, 6)
             }
-            .font(.callout)
         }
         .onAppear {
             guard !isLANSnapshotRendering else { return }
