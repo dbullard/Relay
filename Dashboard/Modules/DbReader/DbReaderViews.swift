@@ -95,7 +95,12 @@ struct DbReaderTileView: View {
             let isLiveDisplay = effectiveLiveMode && model.isArmedByUser
             let displayHistory = controller.frozenHistory
             let graphHistory = controller.frozenGraphHistory.isEmpty ? displayHistory : controller.frozenGraphHistory
-            let displaySpl = isLiveDisplay ? controller.displaySpl : controller.frozenPayload.spl
+            // With no input, or nothing measured yet, the frozen payload's spl is 0. Show the
+            // dashes rather than a reading of 0.0 dB that was never taken.
+            let hasReading = hasAudioInput(model) && (isLiveDisplay || !displayHistory.isEmpty)
+            let displaySpl = !hasReading
+                ? Double.nan
+                : (isLiveDisplay ? controller.displaySpl : controller.frozenPayload.spl)
             let displaySlowSpl = isLiveDisplay
                 ? controller.currentSplSlow
                 : (controller.frozenPayload.caSlow ?? Double.nan)
@@ -135,10 +140,10 @@ struct DbReaderTileView: View {
 
                 if !hasAudioInput(model) {
                     VStack(alignment: resolvedVStackAlignment, spacing: 2) {
-                        Text(applyCapitalization("No audio input selected"))
+                        Text(applyCapitalization("No input chosen"))
                             .font(.system(size: baseFontSize * 0.6, weight: primaryFontWeight))
                             .foregroundStyle(primaryTextColor)
-                        Text("Choose an input in the module settings.")
+                        Text("Choose an input in this tile's settings.")
                             .font(.system(size: baseFontSize * 0.5))
                             .foregroundStyle(secondaryTextColor)
                     }
@@ -202,7 +207,9 @@ struct DbReaderTileView: View {
             .multilineTextAlignment(resolvedTextAlignment)
             .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
 
-            if !isLiveDisplay {
+            // With no input the tile already says what's missing; a "Paused" badge on top of
+            // it only covered the Max row.
+            if !isLiveDisplay && hasAudioInput(model) {
                 VStack(spacing: 6) {
                     Text(applyCapitalization(effectiveLiveMode ? "Paused" : (model.isEnabled ? "Paused: Enable Live Mode to start" : "SPL Disabled")))
                         .font(.caption)
@@ -1320,6 +1327,7 @@ enum DbReaderLimitLevel: Equatable {
             if abs(spl - lower) <= boundaryTolerance || abs(spl - upper) <= boundaryTolerance { return .warning }
             return .normal
         }
+        guard spl.isFinite else { return nil }
         if spl >= model.limitAlertDb { return .alert }
         if spl >= model.limitWarningDb { return .warning }
         return .normal

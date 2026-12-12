@@ -14,24 +14,6 @@ import OSLog
 import AppKit
 #endif
 
-#if os(iOS)
-private struct ProminentGroupBoxStyle: GroupBoxStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            configuration.label
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-            configuration.content
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
-        )
-    }
-}
-#endif
-
 // MARK: - Per-assignment extras
 
 /// Manual placement of a person image inside its circular avatar.
@@ -1202,13 +1184,13 @@ struct PCOTeamAssignmentsSettingsInspector: View {
         VStack(alignment: .leading, spacing: 12) {
             if !hasPlanningCenterLogin {
                 infoBanner(
-                    title: "Planning Center Login Required",
+                    title: "Planning Center login required",
                     systemImage: "link.badge.plus",
-                    message: "Log into Planning Center in App Settings before configuring this module."
+                    message: "Sign in to Planning Center in Settings › Planning Center to set up this module."
                 )
             } else if !hasPlanningCenterTabConfiguration {
                 infoBanner(
-                    title: "Planning Center Tab Setup Required",
+                    title: "Planning Center tab setup required",
                     systemImage: "exclamationmark.triangle",
                     message: "Configure a service, plan, and time in Tab Settings before using this Team Assignments module.",
                     actionLabel: "Open Tab Settings",
@@ -1216,20 +1198,44 @@ struct PCOTeamAssignmentsSettingsInspector: View {
                 )
             }
 
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Show title", isOn: persistedBinding(for: \.showHeader))
-                    Toggle("Show team member status", isOn: persistedBinding(for: \.showTeamMemberStatus))
-                    Toggle("Use simplified status styling", isOn: persistedBinding(for: \.useStatusStyledAssignmentCards))
-                    Toggle("Hide declined positions", isOn: persistedBinding(for: \.hideDeclinedAssignments))
-                    Toggle(
-                        "Show person avatars",
-                        isOn: Binding(
-                            get: { extras().showPersonAvatars },
-                            set: { newValue in mutateExtras { $0.showPersonAvatars = newValue } }
-                        )
+            ModuleSettingsSection("Display") {
+                Toggle("Show title", isOn: persistedBinding(for: \.showHeader))
+                Toggle("Show team member status", isOn: persistedBinding(for: \.showTeamMemberStatus))
+                Toggle("Use simplified status styling", isOn: persistedBinding(for: \.useStatusStyledAssignmentCards))
+                Toggle("Hide declined positions", isOn: persistedBinding(for: \.hideDeclinedAssignments))
+            }
+
+            ModuleSettingsSection("Layout", footnote: "Teams with this many people or more split into two columns.") {
+                ModuleSettingsRow("Sort by") {
+                    Picker("Sort by", selection: persistedBinding(for: \.teamAssignmentSortMode)) {
+                        ForEach(PCOTeamAssignmentSortMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                ModuleSettingsNumberRow(
+                    "Two columns at",
+                    value: persistedBinding(for: \.assignmentTwoColumnThreshold),
+                    in: 1...50,
+                    unit: "people"
+                )
+            }
+
+            ModuleSettingsSection(
+                "Avatars",
+                footnote: extras().showPersonAvatars ? PersonPhotoSource.settingsFootnote : nil
+            ) {
+                Toggle(
+                    "Show person avatars",
+                    isOn: Binding(
+                        get: { extras().showPersonAvatars },
+                        set: { newValue in mutateExtras { $0.showPersonAvatars = newValue } }
                     )
-                    if extras().showPersonAvatars {
+                )
+                if extras().showPersonAvatars {
+                    ModuleSettingsRow("Photos from") {
                         Picker(
                             "Photos from",
                             selection: Binding(
@@ -1241,131 +1247,73 @@ struct PCOTeamAssignmentsSettingsInspector: View {
                                 Text(source.title).tag(source)
                             }
                         }
-                        Text(PersonPhotoSource.settingsFootnote)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Sort assignments by").font(.headline)
-                        Picker("Sort assignments by", selection: persistedBinding(for: \.teamAssignmentSortMode)) {
-                            ForEach(PCOTeamAssignmentSortMode.allCases) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Use 2 columns at").font(.headline)
-                        HStack(spacing: 10) {
-                            Text("Split dense teams into two columns")
-                                .font(.subheadline)
-                            Spacer()
-                            Text("\(config.assignmentTwoColumnThreshold)+")
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            Stepper(
-                                "",
-                                value: persistedBinding(for: \.assignmentTwoColumnThreshold),
-                                in: 1...50
-                            )
-                            .labelsHidden()
-                        }
+                        .labelsHidden()
                     }
                 }
-            } label: {
-                Text("Display")
             }
-            #if os(iOS)
-            .groupBoxStyle(ProminentGroupBoxStyle())
-            #endif
 
-            GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
-                    if availableModuleTeamNames.isEmpty {
-                        Text("No cached team list is available yet. Refresh Planning Center data or open the tab settings to load teams.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("Limit which teams this tile renders. If none are selected, the tile inherits the tab's team selection.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
-                            ForEach(availableModuleTeamNames, id: \.self) { team in
-                                let isSelected = selectedModuleTeamNames.contains(team)
-                                Button {
-                                    var updated = selectedModuleTeamNames
-                                    if isSelected { updated.remove(team) } else { updated.insert(team) }
-                                    updateModuleTeamSelection(updated)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .imageScale(.small)
-                                        Text(team).lineLimit(1)
-                                    }
-                                    .font(.subheadline)
-                                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
-                                    )
+            ModuleSettingsSection(
+                "Teams",
+                footnote: availableModuleTeamNames.isEmpty
+                    ? "No cached team list is available yet. Refresh Planning Center data or open the tab settings to load teams."
+                    : "Limit which teams this tile shows. With none selected, it uses the tab's team selection."
+            ) {
+                if !availableModuleTeamNames.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], alignment: .leading, spacing: 8) {
+                        ForEach(availableModuleTeamNames, id: \.self) { team in
+                            let isSelected = selectedModuleTeamNames.contains(team)
+                            Button {
+                                var updated = selectedModuleTeamNames
+                                if isSelected { updated.remove(team) } else { updated.insert(team) }
+                                updateModuleTeamSelection(updated)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                        .imageScale(.small)
+                                    Text(team).lineLimit(1)
                                 }
-                                .buttonStyle(.plain)
+                                .font(.subheadline)
+                                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                                )
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
-            } label: {
-                Text("Teams")
             }
-            #if os(iOS)
-            .groupBoxStyle(ProminentGroupBoxStyle())
-            #endif
 
             if !cachedAssignments.isEmpty {
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Set gear by position, then change it for anyone who needs something different.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Button {
-                            isAssignmentsEditorPresented = true
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "music.mic")
-                                    .foregroundStyle(.secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Edit Gear…")
-                                    gearSummaryText
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.right")
+                ModuleSettingsSection(
+                    "Gear",
+                    footnote: "Set gear by position, then change it for anyone who needs something different."
+                ) {
+                    Button {
+                        isAssignmentsEditorPresented = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "music.mic")
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Edit gear…")
+                                gearSummaryText
+                                    .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color.primary.opacity(0.05))
-                            )
-                            .contentShape(Rectangle())
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                } label: {
-                    Text("Gear")
+                    .buttonStyle(.plain)
                 }
-                #if os(iOS)
-                .groupBoxStyle(ProminentGroupBoxStyle())
-                #endif
             }
         }
         .sheet(isPresented: $isAssignmentsEditorPresented) {

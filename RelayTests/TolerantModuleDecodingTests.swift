@@ -41,7 +41,7 @@ final class TolerantModuleDecodingTests: XCTestCase {
             extras: RosterTeamAssignmentsExtras(byRowID: [:], showPersonAvatars: false)
         ))
         try roundTrip(LiveTranscriptionModuleModel(
-            isEnabled: false, label: "Pastor", showsDiagnostics: false, sources: [],
+            isEnabled: false, label: "Pastor", showsDiagnostics: true, sources: [],
             quality: .high, includeTimestampsInExport: false, includeSourceNamesInExport: false,
             usesRelativeTimestamps: true
         ))

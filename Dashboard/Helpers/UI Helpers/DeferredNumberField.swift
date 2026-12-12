@@ -217,3 +217,16 @@ extension DeferredNumberField {
         )
     }
 }
+
+extension DeferredNumberField where Value == Int {
+    /// A duration in seconds, typed as "5:30" (minutes:seconds), "1:05:00" or plain minutes.
+    init(durationTitle title: String = "", seconds: Binding<Int>) {
+        self.init(
+            title: title,
+            value: seconds,
+            invalidInputMessage: "Enter minutes, like 5 or 5:30",
+            parse: ModuleSettingsDuration.parse,
+            format: ModuleSettingsDuration.format
+        )
+    }
+}

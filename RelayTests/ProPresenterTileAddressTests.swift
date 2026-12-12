@@ -1,7 +1,7 @@
 import XCTest
 @testable import Relay
 
-/// The tile's "Show IP and Port" option and its address line.
+/// The tile's "Show IP and port" option and its address line.
 final class ProPresenterTileAddressTests: XCTestCase {
     func testNewTilesHideTheAddress() {
         XCTAssertFalse(ProPresenterModuleConfig().showHostAndPort)

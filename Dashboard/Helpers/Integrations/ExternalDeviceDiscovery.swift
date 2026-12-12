@@ -521,7 +521,7 @@ final class ExternalDeviceDiscoveryService: ObservableObject {
                     Task { @MainActor in
                         let message = String(describing: error)
                         if message.contains("NoAuth") {
-                            self.statusText = "Local Network permission is required to scan. Enable Relay in System Settings → Privacy & Security → Local Network."
+                            self.statusText = "Local Network permission is required to scan. Enable Relay in System Settings › Privacy & Security › Local Network."
                             RelayDiagnosticsStore.shared.recordNetworkScannerTrace(
                                 "scan blocked local_network_permission entry=\(entry.type)",
                                 key: "network_scan_local_permission",

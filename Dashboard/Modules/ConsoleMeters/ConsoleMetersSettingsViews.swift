@@ -22,8 +22,8 @@ struct ConsoleMeterStatusLine: View {
 
     private func describe(_ status: ConsoleMeterDisplay.Status) -> (Color, String) {
         let host = device.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard device.isEnabled else { return (.secondary, "Turned off in Settings > Devices") }
-        guard !host.isEmpty else { return (.orange, "No address set in Settings > Devices") }
+        guard device.isEnabled else { return (.secondary, "Turned off in Settings › External Devices") }
+        guard !host.isEmpty else { return (.orange, "No address set in Settings › External Devices") }
         guard ConsoleMeterHub.shared.runningDeviceIDs.contains(device.id) else {
             return (.secondary, "Meters start when the module is on screen · \(host)")
         }

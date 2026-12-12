@@ -4113,267 +4113,18 @@ struct ProPresenterModuleEditView: View {
         return sortedProfiles.isEmpty ? "No Profile Selected" : "Missing Profile"
     }
 
-    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
-        Button {
-            isOn.wrappedValue.toggle()
-        } label: {
-            HStack {
-                Text(title)
-                Spacer()
-                Toggle("", isOn: isOn)
-                    .labelsHidden()
-                    .allowsHitTesting(false)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func previewLinesRow(_ title: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Button {
-                config.maxPreviewLines = max(1, config.maxPreviewLines - 1)
-            } label: {
-                Image(systemName: "minus.circle")
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Fewer Lines")
-            .disabled(config.maxPreviewLines <= 1)
-
-            Text("\(config.maxPreviewLines)")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 20, alignment: .trailing)
-
-            Button {
-                config.maxPreviewLines = min(6, config.maxPreviewLines + 1)
-            } label: {
-                Image(systemName: "plus.circle")
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("More Lines")
-            .disabled(config.maxPreviewLines >= 6)
-        }
-        .contentShape(Rectangle())
+    private var showsSlideOptions: Bool {
+        config.dataMode == .slideCurrentNext || config.dataMode == .slideCurrentOnly || config.dataMode == .slideNextOnly
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Connection")
-                    .font(.headline)
-
-                HStack {
-                    Text("Profile")
-                    Spacer()
-                    Picker(
-                        "",
-                        selection: Binding<String>(
-                            get: {
-                                if let id = config.connectionProfileID,
-                                   profiles.contains(where: { $0.id == id }) {
-                                    return id.uuidString
-                                }
-                                return sortedProfiles.first?.id.uuidString ?? ""
-                            },
-                            set: { newValue in
-                                config.connectionProfileID = UUID(uuidString: newValue)
-                            }
-                        )
-                    ) {
-                        ForEach(sortedProfiles) { p in
-                            Text(p.name).tag(p.id.uuidString)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 220)
-                    .disabled(sortedProfiles.isEmpty)
-                }
-
-                if sortedProfiles.isEmpty {
-                    Text("Create a ProPresenter connection profile in Settings before using this module.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    toggleRow("Show IP and Port", isOn: $config.showHostAndPort)
-                }
+            connectionSection
+            displaySection
+            if config.dataMode == .stageMessage {
+                messageSection
             }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Display")
-                    .font(.headline)
-
-                HStack {
-                    Text("Type")
-                    Spacer()
-                    Picker("", selection: $config.dataMode) {
-                        ForEach(ProPresenterDataMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 220)
-                }
-
-				// Timers picker (only in settings UI)
-				if config.dataMode == .timersCurrent {
-                    let timers = service.stateCell(for: moduleID).state.lastTimers
-
-                    HStack {
-                        Text("Timer")
-                        Spacer()
-                        Picker(
-                            "",
-                            selection: Binding<String>(
-                                get: { config.selectedTimerUUID ?? "" },
-                                set: { newValue in
-                                    config.selectedTimerUUID = newValue.isEmpty ? nil : newValue
-                                }
-                            )
-                        ) {
-                            Text("All Timers").tag("")
-                            ForEach(timers) { t in
-                                Text(t.name ?? t.uuid ?? "Timer").tag(t.id)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .frame(maxWidth: 220)
-                    }
-
-                    if timers.isEmpty {
-                        Text("No timers detected yet. (The module must be connected and polling Timers.)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-				}
-
-				if config.dataMode == .stageMessage {
-                    HStack {
-                        Text("Message target")
-                        Spacer()
-                        Picker("", selection: $config.messageTarget) {
-                            ForEach(ProPresenterMessageTarget.allCases) { target in
-                                Text(target.displayName).tag(target)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 220)
-                    }
-
-                    let isStageTarget = config.messageTarget == .stage
-                    let flashEnabledBinding = Binding<Bool>(
-                        get: { isStageTarget ? config.stageMessageFlashEnabled : config.audienceMessageFlashEnabled },
-                        set: { newValue in
-                            if isStageTarget {
-                                config.stageMessageFlashEnabled = newValue
-                            } else {
-                                config.audienceMessageFlashEnabled = newValue
-                            }
-                        }
-                    )
-                    let flashColorBinding = Binding<Color>(
-                        get: {
-                            let color = isStageTarget ? config.stageMessageFlashColor : config.audienceMessageFlashColor
-                            return color?.swiftUIColor ?? .red
-                        },
-                        set: { newValue in
-                            let codable = CodableColor(newValue)
-                            if isStageTarget {
-                                config.stageMessageFlashColor = codable
-                            } else {
-                                config.audienceMessageFlashColor = codable
-                            }
-                        }
-                    )
-                    let flashRepeatBinding = Binding<Int>(
-                        get: {
-                            isStageTarget ? config.stageMessageFlashRepeatCount : config.audienceMessageFlashRepeatCount
-                        },
-                        set: { newValue in
-                            let clamped = max(1, newValue)
-                            if isStageTarget {
-                                config.stageMessageFlashRepeatCount = clamped
-                            } else {
-                                config.audienceMessageFlashRepeatCount = clamped
-                            }
-                        }
-                    )
-                    let flashIndefiniteBinding = Binding<Bool>(
-                        get: { isStageTarget ? config.stageMessageFlashIndefinite : config.audienceMessageFlashIndefinite },
-                        set: { newValue in
-                            if isStageTarget {
-                                config.stageMessageFlashIndefinite = newValue
-                            } else {
-                                config.audienceMessageFlashIndefinite = newValue
-                            }
-                        }
-                    )
-
-                    toggleRow("Flash text", isOn: flashEnabledBinding)
-
-                    ColorPicker("Flash color", selection: flashColorBinding, supportsOpacity: false)
-                        .disabled(!flashEnabledBinding.wrappedValue)
-
-                    HStack {
-                        Text("Flash repeats")
-                        Spacer()
-                        Text("\(flashRepeatBinding.wrappedValue)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Stepper(value: flashRepeatBinding, in: 1...20, step: 1) {
-                            EmptyView()
-                        }
-                        .labelsHidden()
-                    }
-                    .disabled(!flashEnabledBinding.wrappedValue || flashIndefiniteBinding.wrappedValue)
-
-                    toggleRow("Repeat indefinitely", isOn: flashIndefiniteBinding)
-                        .disabled(!flashEnabledBinding.wrappedValue)
-				}
-				if config.dataMode != .stageMessage {
-											if config.dataMode == .slideCurrentNext || config.dataMode == .slideCurrentOnly || config.dataMode == .slideNextOnly {
-							HStack {
-								Text("Slide content")
-								Spacer()
-								Picker("", selection: $config.slideContentMode) {
-									ForEach(ProPresenterSlideContentMode.allCases) { mode in
-										Text(mode.displayName).tag(mode)
-									}
-								}
-								.pickerStyle(.segmented)
-								.frame(maxWidth: 220)
-							}
-						}
-						toggleRow("Show presentation name", isOn: $config.showPresentationName)
-					toggleRow("Show arrangement name", isOn: $config.showArrangementName)
-						.disabled(!config.showPresentationName)
-				}
-				if config.dataMode == .slideCurrentNext || config.dataMode == .slideCurrentOnly || config.dataMode == .slideNextOnly {
-					toggleRow("Show slide numbers", isOn: $config.showSlideNumbers)
-					toggleRow("Show group name", isOn: $config.showGroupName)
-					toggleRow("Show group color", isOn: $config.showGroupColor)
-					if config.slideContentMode != .thumbnail {
-                        previewLinesRow("Preview lines")
-                    }
-				}
-                    #if DEBUG
-					toggleRow("Show debug info", isOn: $config.showDebugInfo)
-                    #endif
-            }
-
-            Spacer(minLength: 0)
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 2)
         .onAppear {
             seedSelectedProfileIfNeeded()
         }
@@ -4381,7 +4132,194 @@ struct ProPresenterModuleEditView: View {
             seedSelectedProfileIfNeeded()
         }
     }
+
+    private var connectionSection: some View {
+        ModuleSettingsSection("Connection") {
+            ModuleSourcePicker(
+                "Profile",
+                options: sortedProfiles.map { ModuleSourceOption(id: $0.id, name: $0.name) },
+                selection: Binding<UUID?>(
+                    get: {
+                        if let id = config.connectionProfileID,
+                           profiles.contains(where: { $0.id == id }) {
+                            return id
+                        }
+                        return sortedProfiles.first?.id
+                    },
+                    set: { config.connectionProfileID = $0 }
+                ),
+                allowsNone: false,
+                emptyMessage: "Add a ProPresenter connection profile.",
+                page: .proPresenter
+            ) {
+                Toggle("Show IP and port", isOn: $config.showHostAndPort)
+            }
+        }
+    }
+
+    private var displaySection: some View {
+        ModuleSettingsSection(
+            "Display",
+            footnote: config.dataMode == .timersCurrent && service.stateCell(for: moduleID).state.lastTimers.isEmpty
+                ? "No timers detected yet. The module must be connected and reading timers."
+                : nil
+        ) {
+            ModuleSettingsRow("Type") {
+                Picker("Type", selection: $config.dataMode) {
+                    ForEach(ProPresenterDataMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+
+            if config.dataMode == .timersCurrent {
+                let timers = service.stateCell(for: moduleID).state.lastTimers
+                ModuleSettingsRow("Timer") {
+                    Picker(
+                        "Timer",
+                        selection: Binding<String>(
+                            get: { config.selectedTimerUUID ?? "" },
+                            set: { newValue in
+                                config.selectedTimerUUID = newValue.isEmpty ? nil : newValue
+                            }
+                        )
+                    ) {
+                        Text("All timers").tag("")
+                        ForEach(timers) { t in
+                            Text(t.name ?? t.uuid ?? "Timer").tag(t.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                }
+            }
+
+            if config.dataMode != .stageMessage {
+                if showsSlideOptions {
+                    ModuleSettingsRow("Content") {
+                        Picker("Slide content", selection: $config.slideContentMode) {
+                            ForEach(ProPresenterSlideContentMode.allCases) { mode in
+                                Text(mode.displayName).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
+                }
+                Toggle("Show presentation name", isOn: $config.showPresentationName)
+                Toggle("Show arrangement name", isOn: $config.showArrangementName)
+                    .disabled(!config.showPresentationName)
+            }
+
+            if showsSlideOptions {
+                Toggle("Show slide numbers", isOn: $config.showSlideNumbers)
+                Toggle("Show group name", isOn: $config.showGroupName)
+                Toggle("Show group color", isOn: $config.showGroupColor)
+                if config.slideContentMode != .thumbnail {
+                    ModuleSettingsRow("Preview lines") {
+                        Text("\(config.maxPreviewLines)")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Stepper("Preview lines", value: $config.maxPreviewLines, in: 1...6)
+                            .labelsHidden()
+                    }
+                }
+            }
+
+            #if DEBUG
+            Toggle("Show debug info", isOn: $config.showDebugInfo)
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var messageSection: some View {
+        let isStageTarget = config.messageTarget == .stage
+        let flashEnabledBinding = Binding<Bool>(
+            get: { isStageTarget ? config.stageMessageFlashEnabled : config.audienceMessageFlashEnabled },
+            set: { newValue in
+                if isStageTarget {
+                    config.stageMessageFlashEnabled = newValue
+                } else {
+                    config.audienceMessageFlashEnabled = newValue
+                }
+            }
+        )
+        let flashColorBinding = Binding<Color>(
+            get: {
+                let color = isStageTarget ? config.stageMessageFlashColor : config.audienceMessageFlashColor
+                return color?.swiftUIColor ?? .red
+            },
+            set: { newValue in
+                let codable = CodableColor(newValue)
+                if isStageTarget {
+                    config.stageMessageFlashColor = codable
+                } else {
+                    config.audienceMessageFlashColor = codable
+                }
+            }
+        )
+        let flashRepeatBinding = Binding<Int>(
+            get: {
+                isStageTarget ? config.stageMessageFlashRepeatCount : config.audienceMessageFlashRepeatCount
+            },
+            set: { newValue in
+                let clamped = max(1, newValue)
+                if isStageTarget {
+                    config.stageMessageFlashRepeatCount = clamped
+                } else {
+                    config.audienceMessageFlashRepeatCount = clamped
+                }
+            }
+        )
+        let flashIndefiniteBinding = Binding<Bool>(
+            get: { isStageTarget ? config.stageMessageFlashIndefinite : config.audienceMessageFlashIndefinite },
+            set: { newValue in
+                if isStageTarget {
+                    config.stageMessageFlashIndefinite = newValue
+                } else {
+                    config.audienceMessageFlashIndefinite = newValue
+                }
+            }
+        )
+
+        ModuleSettingsSection("Message") {
+            ModuleSettingsRow("Target") {
+                Picker("Message target", selection: $config.messageTarget) {
+                    ForEach(ProPresenterMessageTarget.allCases) { target in
+                        Text(target.displayName).tag(target)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+
+            Toggle("Flash text", isOn: flashEnabledBinding)
+
+            ModuleSettingsRow("Flash color") {
+                ColorPicker("Flash color", selection: flashColorBinding, supportsOpacity: false)
+                    .labelsHidden()
+            }
+            .disabled(!flashEnabledBinding.wrappedValue)
+
+            ModuleSettingsRow("Flash repeats") {
+                Text("\(flashRepeatBinding.wrappedValue)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Stepper("Flash repeats", value: flashRepeatBinding, in: 1...20, step: 1)
+                    .labelsHidden()
+            }
+            .disabled(!flashEnabledBinding.wrappedValue || flashIndefiniteBinding.wrappedValue)
+
+            Toggle("Repeat indefinitely", isOn: flashIndefiniteBinding)
+                .disabled(!flashEnabledBinding.wrappedValue)
+        }
+    }
 }
+
 // MARK: - Module Plugin Wrapper
 
 struct ProPresenterModulePlugin: DashboardModulePlugin {

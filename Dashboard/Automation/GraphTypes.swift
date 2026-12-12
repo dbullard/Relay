@@ -717,24 +717,24 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
 
             var displayName: String {
                 switch self {
-                case .selectFirstTab: return "Select First Tab"
-                case .selectPreviousTab: return "Select Previous Tab"
-                case .selectNextTab: return "Select Next Tab"
-                case .selectLastTab: return "Select Last Tab"
+                case .selectFirstTab: return "Select first tab"
+                case .selectPreviousTab: return "Select previous tab"
+                case .selectNextTab: return "Select next tab"
+                case .selectLastTab: return "Select last tab"
                 case .refreshPCO: return "Refresh Planning Center"
-                case .resyncDeviceNames: return "Resync Console + Wireless Names"
-                case .clearSplMeters: return "Clear SPL Meters"
-                case .clearLiveTranscript: return "Clear Live Transcript"
+                case .resyncDeviceNames: return "Resync console and wireless names"
+                case .clearSplMeters: return "Clear SPL meters"
+                case .clearLiveTranscript: return "Clear live transcript"
                 case .switchToCanvasView: return "Switch to Canvas View"
                 case .switchToAutomationView: return "Switch to Automation View"
                 case .enterLiveMode: return "Enter Live Mode"
                 case .exitLiveMode: return "Exit Live Mode"
                 case .toggleLiveMode: return "Toggle Live Mode"
-                case .saveDashboard: return "Save Dashboard"
-                case .saveDashboardAs: return "Save Dashboard As"
-                case .startSplLogging:  return "Start SPL Logging"
-                case .stopSplLogging:   return "Stop SPL Logging"
-                case .toggleSplLogging: return "Toggle SPL Logging"
+                case .saveDashboard: return "Save dashboard"
+                case .saveDashboardAs: return "Save dashboard as"
+                case .startSplLogging:  return "Start SPL logging"
+                case .stopSplLogging:   return "Stop SPL logging"
+                case .toggleSplLogging: return "Toggle SPL logging"
                 }
             }
         }
@@ -1438,8 +1438,8 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
                 switch self {
                 case .enterLiveMode:  return "Enter Live Mode"
                 case .exitLiveMode:   return "Exit Live Mode"
-                case .tabSwitch:      return "Tab Switch"
-                case .appLaunch:      return "App Launch"
+                case .tabSwitch:      return "Tab switch"
+                case .appLaunch:      return "App launch"
                 }
             }
         }

@@ -31,15 +31,15 @@ A centralized module for monitoring multiple Shure wireless devices at once. It 
 ### Setup
 1. Ensure your Shure receivers are connected to the same network and discovered in **External Devices**.
 2. Add the **Shure Overview** module to a large tile.
-3. Choose all Shure devices or a specific selection, and pick a default tab (Auto, Mics, or IEMs).
+3. Choose all Shure devices or a specific selection, and pick the tab it opens on (Auto, Mics, or IEMs).
 
 ### Features
 - **High-Level Summary:** Perfect for catching issues at a glance without building individual tiles for every mic.
 - **Dynamic Polling:** Uses optimized `METER_RATE` tiers to efficiently surface warning states, low batteries, or offline channels while reducing network load.
 - **Thresholds:** Separate low-battery and critical-battery percentages (default 30% / 15%), and low-RF and critical-RF thresholds (default level 2 / level 1), each driving the severity coloring on a channel.
 - **Stale telemetry timeout:** A channel is flagged stale if it hasn't reported in 8 seconds by default.
-- **Audio activity display:** Choose Off, Signal Light, or Meter for how a channel's live audio activity is shown.
-- **Sort order:** Severity, Device & Channel, Name, Battery, or RF.
+- **Audio activity display:** Choose Off, Signal light, or Meter for how a channel's live audio activity is shown.
+- **Sort order:** Severity, Device and channel, Name, Battery, or RF.
 - **Display:** List or card layout, with small/medium/large card sizing, and a toggle to hide offline channels entirely.
 - **Person assignment:** Link a channel directly to a person, so the overview can show who's wearing which mic.
 
@@ -48,7 +48,7 @@ A centralized module for monitoring multiple Shure wireless devices at once. It 
 Turn on **Alert me when a channel needs attention** in the tile's settings to get a notification when something goes wrong, even when Relay isn't in front. Each alert also shows as a message inside Relay. Choose which problems alert:
 
 - **Battery low or critical**, using the battery thresholds above
-- **RF signal critical, interference, or encryption mismatch**
+- **RF critical, interference or encryption mismatch**
 - **Receiver loses connection** (a receiver that was connected during this Live session drops off the network)
 - **Battery won't last the service** (see [Battery check](#battery-check))
 
@@ -114,7 +114,7 @@ Adjust both under **Frequency check** in the tile's settings. Lower the spacing 
 
 ### Sennheiser receivers `Preview`
 
-Turn on **Include Sennheiser receivers** to show your Sennheiser receivers' channels alongside the Shure ones, with the same cards, alerts, battery check, and history. Sennheiser receivers don't report whether a transmitter is on, so Relay treats a channel with a battery reading as on, and one with no battery and no signal as off. Channel details, gain, and mute are Shure-only.
+Turn on **Include Sennheiser** to show your Sennheiser receivers' channels alongside the Shure ones, with the same cards, alerts, battery check, and history. Sennheiser receivers don't report whether a transmitter is on, so Relay treats a channel with a battery reading as on, and one with no battery and no signal as off. Channel details, gain, and mute are Shure-only.
 
 This option hasn't been tested with real Sennheiser receivers yet; check the readings against the receiver before relying on them.
 
@@ -132,7 +132,9 @@ Provides monitoring for Sennheiser wireless systems — see [Wireless Devices](.
 
 ### Setup
 1. Add the **Sennheiser** module to a tile.
-2. Select your networked Sennheiser receiver.
+2. Choose a channel. With only one Sennheiser receiver set up, Relay picks its first channel for you.
+
+How often the receiver is checked is set on the receiver, not on the tile. See [Sennheiser workflows](../../integrations/wireless-devices.md#sennheiser-workflows).
 
 ### Features
 - **Status Monitoring:** Tracks battery life, RF, and AF levels for supported Sennheiser receivers.

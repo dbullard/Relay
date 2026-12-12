@@ -28,6 +28,8 @@ struct TimeModuleView: View {
             case .timer:      return "Timer"
             }
         }
+        /// Whether the tile draws a title in this mode, which is what "Show title" controls.
+        var showsTitle: Bool { self != .clock }
         var id: String { rawValue }
     }
 
@@ -367,12 +369,27 @@ struct TimeModuleView: View {
 
     private var clockView: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(clockTimeString)
-                .font(timeFont)
-                .lineLimit(1)
-                // A clock never wraps mid-number: in a narrow module it shrinks to fit.
-                .minimumScaleFactor(0.3)
-                .foregroundStyle(resolvedPrimaryColor)
+            if config.clockFillsTile {
+                // Drawn large and shrunk to the module's space, so the time fills the tile
+                // instead of sitting small in a corner.
+                Text(clockTimeString)
+                    .font(.system(size: 400, weight: primaryFontWeight, design: .rounded).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.02)
+                    .foregroundStyle(resolvedPrimaryColor)
+                    .frame(
+                        maxWidth: .infinity,
+                        maxHeight: .infinity,
+                        alignment: resolvedHorizontalAlignment
+                    )
+            } else {
+                Text(clockTimeString)
+                    .font(timeFont)
+                    .lineLimit(1)
+                    // A clock never wraps mid-number: in a narrow module it shrinks to fit.
+                    .minimumScaleFactor(0.3)
+                    .foregroundStyle(resolvedPrimaryColor)
+            }
 
             if clockShowsDate {
                 Text(clockDateString)
@@ -381,7 +398,11 @@ struct TimeModuleView: View {
             }
         }
         .multilineTextAlignment(resolvedTextAlignment)
-        .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: config.clockFillsTile ? .infinity : nil,
+            alignment: resolvedHorizontalAlignment
+        )
         .onAppear {
             updateClockStrings(for: now)
         }
@@ -676,11 +697,7 @@ private struct TimeModePicker: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Mode")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
+        ModuleSettingsRow("Mode") {
             Picker(
                 "Mode",
                 selection: Binding(
@@ -696,6 +713,7 @@ private struct TimeModePicker: View {
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
         }
     }
 }
@@ -719,27 +737,35 @@ private struct ClockSettingsView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Clock")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Picker("Time format", selection: Binding(
-                get: {
-                    if config.clockTimeFormat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        return "h:mm a"
+        ModuleSettingsSection("Clock") {
+            ModuleSettingsRow("Time format") {
+                Picker("Time format", selection: Binding(
+                    get: {
+                        if config.clockTimeFormat.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            return "h:mm a"
+                        }
+                        return config.clockTimeFormat
+                    },
+                    set: { newValue in
+                        config.clockTimeFormat = newValue
+                        onPersist()
                     }
-                    return config.clockTimeFormat
-                },
+                )) {
+                    ForEach(commonTimeFormats, id: \.format) { item in
+                        Text(item.label).tag(item.format)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+
+            Toggle("Fill the tile", isOn: Binding(
+                get: { config.clockFillsTile },
                 set: { newValue in
-                    config.clockTimeFormat = newValue
+                    config.clockFillsTile = newValue
                     onPersist()
                 }
-            )) {
-                ForEach(commonTimeFormats, id: \.format) { item in
-                    Text(item.label).tag(item.format)
-                }
-            }
+            ))
 
             Toggle("Show date", isOn: Binding(
                 get: { config.clockShowsDate },
@@ -750,20 +776,23 @@ private struct ClockSettingsView: View {
             ))
 
             if config.clockShowsDate {
-                Picker("Date format", selection: Binding(
-                    get: { config.clockDateFormat },
-                    set: { newValue in
-                        config.clockDateFormat = newValue
-                        onPersist()
+                ModuleSettingsRow("Date format") {
+                    Picker("Date format", selection: Binding(
+                        get: { config.clockDateFormat },
+                        set: { newValue in
+                            config.clockDateFormat = newValue
+                            onPersist()
+                        }
+                    )) {
+                        ForEach(commonFormats, id: \.format) { item in
+                            Text(item.label).tag(item.format)
+                        }
                     }
-                )) {
-                    ForEach(commonFormats, id: \.format) { item in
-                        Text(item.label).tag(item.format)
-                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
             }
         }
-        .padding(.top, 6)
     }
 }
 
@@ -771,12 +800,11 @@ private struct CountdownSettingsView: View {
     @Binding var config: TimeModuleConfig
     let onPersist: () -> Void
 
-    private var minutesBinding: Binding<Int> {
+    private var startSecondsBinding: Binding<Int> {
         Binding(
-            get: { max(0, config.countdownSeconds / 60) },
-            set: { newMinutes in
-                let clamped = max(0, newMinutes)
-                config.countdownSeconds = clamped * 60
+            get: { max(0, config.countdownSeconds) },
+            set: { newSeconds in
+                config.countdownSeconds = max(0, newSeconds)
                 onPersist()
             }
         )
@@ -791,14 +819,8 @@ private struct CountdownSettingsView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Countdown")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Stepper(value: minutesBinding, in: 0...240) {
-                Text("Start time: \(max(0, config.countdownSeconds / 60)) min")
-            }
+        ModuleSettingsSection("Countdown") {
+            ModuleSettingsDurationRow("Start time", seconds: startSecondsBinding, in: 0...(240 * 60))
 
             HStack(spacing: 8) {
                 ForEach(presets, id: \.label) { p in
@@ -810,7 +832,7 @@ private struct CountdownSettingsView: View {
                 }
             }
 
-            Toggle("Auto start in live mode", isOn: Binding(
+            Toggle("Auto start in Live Mode", isOn: Binding(
                 get: { config.autoStartCountdownInLiveMode },
                 set: { newValue in
                     config.autoStartCountdownInLiveMode = newValue
@@ -818,7 +840,6 @@ private struct CountdownSettingsView: View {
                 }
             ))
         }
-        .padding(.top, 6)
     }
 }
 
@@ -836,26 +857,11 @@ private struct TimerSettingsView: View {
         )
     }
 
-    private var alertMinutesBinding: Binding<Int> {
+    private var alertThresholdBinding: Binding<Int> {
         Binding(
-            get: { max(1, (config.timerElapsedAlertThresholdSeconds ?? 600) / 60) },
-            set: { newMinutes in
-                config.timerElapsedAlertThresholdSeconds = max(1, newMinutes) * 60
-                onPersist()
-            }
-        )
-    }
-
-    private var alertSecondsBinding: Binding<Int> {
-        Binding(
-            get: {
-                let totalSeconds = config.timerElapsedAlertThresholdSeconds ?? 600
-                return totalSeconds % 60
-            },
+            get: { config.timerElapsedAlertThresholdSeconds ?? 600 },
             set: { newSeconds in
-                let clampedSeconds = min(max(0, newSeconds), 59)
-                let minutes = max(0, (config.timerElapsedAlertThresholdSeconds ?? 600) / 60)
-                config.timerElapsedAlertThresholdSeconds = (minutes * 60) + clampedSeconds
+                config.timerElapsedAlertThresholdSeconds = max(1, newSeconds)
                 onPersist()
             }
         )
@@ -872,12 +878,8 @@ private struct TimerSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Timer")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Toggle("Auto start in live mode", isOn: Binding(
+        ModuleSettingsSection("Timer") {
+            Toggle("Auto start in Live Mode", isOn: Binding(
                 get: { config.autoStartTimerInLiveMode },
                 set: { newValue in
                     config.autoStartTimerInLiveMode = newValue
@@ -888,27 +890,14 @@ private struct TimerSettingsView: View {
             Toggle("Change color after elapsed time", isOn: alertEnabledBinding)
 
             if config.timerElapsedAlertThresholdSeconds != nil {
-                Stepper(value: alertMinutesBinding, in: 0...240) {
-                    let totalSeconds = config.timerElapsedAlertThresholdSeconds ?? 600
-                    let minutes = totalSeconds / 60
-                    let seconds = totalSeconds % 60
-                    Text(String(format: "Alert after: %d:%02d", minutes, seconds))
-                }
+                ModuleSettingsDurationRow("Alert after", seconds: alertThresholdBinding, in: 1...(240 * 60))
 
-                HStack(spacing: 10) {
-                    Stepper(value: alertSecondsBinding, in: 0...59) {
-                        Text("Seconds: \(alertSecondsBinding.wrappedValue)")
-                    }
-                }
-
-                HStack(spacing: 10) {
-                    Text("Alert color")
-                    ColorPicker("", selection: alertColorBinding, supportsOpacity: false)
+                ModuleSettingsRow("Alert color") {
+                    ColorPicker("Alert color", selection: alertColorBinding, supportsOpacity: false)
                         .labelsHidden()
                 }
             }
         }
-        .padding(.top, 6)
     }
 }
 
@@ -946,15 +935,20 @@ struct TimeModuleSettingsHost: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Toggle("Show title", isOn: Binding(
-                get: { config.showHeader },
-                set: { newValue in
-                    config.showHeader = newValue
-                    onPersist()
-                }
-            ))
+            ModuleSettingsSection("General") {
+                TimeModePicker(config: $config, onPersist: onPersist)
 
-            TimeModePicker(config: $config, onPersist: onPersist)
+                // The clock has no title to show; only Countdown and Timer draw one.
+                if selectedMode.showsTitle {
+                    Toggle("Show title", isOn: Binding(
+                        get: { config.showHeader },
+                        set: { newValue in
+                            config.showHeader = newValue
+                            onPersist()
+                        }
+                    ))
+                }
+            }
 
             switch selectedMode {
             case .clock:
@@ -965,7 +959,5 @@ struct TimeModuleSettingsHost: View {
                 TimerSettingsView(config: $config, onPersist: onPersist)
             }
         }
-        .toggleStyle(.switch)
-        .padding(.vertical, 6)
     }
 }

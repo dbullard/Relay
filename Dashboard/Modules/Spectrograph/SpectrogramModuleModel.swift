@@ -11,7 +11,6 @@ struct SpectrogramModuleModel: Codable, Equatable {
     var showFrequencyAxis: Bool
     var opacity: Double
     var isEnabled: Bool
-    var showsTitle: Bool
     /// When true, follow the primary input source and dB range of the RTA module
     /// in this dashboard tab, instead of this module's own settings.
     var linkToRTA: Bool
@@ -28,7 +27,6 @@ struct SpectrogramModuleModel: Codable, Equatable {
         showFrequencyAxis: Bool = true,
         opacity: Double = 1.0,
         isEnabled: Bool = true,
-        showsTitle: Bool = false,
         linkToRTA: Bool = false,
         levelScale: AudioLevelScale = .dbfs
     ) {
@@ -42,13 +40,12 @@ struct SpectrogramModuleModel: Codable, Equatable {
         self.showFrequencyAxis = showFrequencyAxis
         self.opacity = max(0.1, min(1.0, opacity))
         self.isEnabled = isEnabled
-        self.showsTitle = showsTitle
         self.linkToRTA = linkToRTA
     }
 
     private enum CodingKeys: String, CodingKey {
         case inputID, frequencyScale, dBRangeLow, dBRangeHigh, scrollRate, colorMap,
-             showFrequencyAxis, opacity, isEnabled, showsTitle, linkToRTA,
+             showFrequencyAxis, opacity, isEnabled, linkToRTA,
              levelScale
     }
 
@@ -68,7 +65,6 @@ struct SpectrogramModuleModel: Codable, Equatable {
         let decodedOpacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 1.0
         opacity = max(0.1, min(1.0, decodedOpacity))
         isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
-        showsTitle = try c.decodeIfPresent(Bool.self, forKey: .showsTitle) ?? false
         linkToRTA = try c.decodeIfPresent(Bool.self, forKey: .linkToRTA) ?? false
         levelScale = try c.decodeIfPresent(AudioLevelScale.self, forKey: .levelScale) ?? .dbfs
     }

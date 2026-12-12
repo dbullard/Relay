@@ -570,25 +570,36 @@ public struct ResolumeModuleSettingsView: View {
     }
 
     public var body: some View {
-        GroupBox("Resolume") {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            ModuleSettingsSection("Source") {
                 profileRow
-                layerRow
-                Toggle("Show Title", isOn: $config.showTitle)
-                Toggle("Show Thumbnails", isOn: $config.showThumbnails)
+                // With no profiles the module still reads its own address, so its layer can be picked.
+                if profilesStore.profiles.isEmpty {
+                    layerRow
+                }
+            }
+
+            ModuleSettingsSection("Display") {
+                Toggle("Show title", isOn: $config.showTitle)
+                Toggle("Show thumbnails", isOn: $config.showThumbnails)
                 if config.showThumbnails {
-                    HStack {
-                        Text("Thumbnail Size")
+                    HStack(spacing: 12) {
+                        Text("Thumbnail size")
                         Slider(value: $config.thumbnailSize, in: 24...96, step: 2)
-                        Text(String(format: "%.0f", config.thumbnailSize))
-                            .font(.caption)
+                        Text(String(format: "%.0f pt", config.thumbnailSize))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
-                            .frame(width: 32, alignment: .trailing)
+                            .frame(minWidth: 40, alignment: .trailing)
                     }
                 }
-                HStack {
-                    Text("Refresh")
+            }
+
+            ModuleSettingsSection(
+                "Refresh",
+                footnote: "How often clip names and lengths are re-read. Time counters update live in between."
+            ) {
+                HStack(spacing: 12) {
+                    Text("Every")
                     Slider(
                         value: Binding(
                             get: { config.clampedPollIntervalSeconds },
@@ -598,17 +609,12 @@ public struct ResolumeModuleSettingsView: View {
                         step: 0.5
                     )
                     Text(String(format: "%.1f s", config.clampedPollIntervalSeconds))
-                        .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .frame(width: 44, alignment: .trailing)
+                        .frame(minWidth: 40, alignment: .trailing)
                 }
-                Text("How often clip names and lengths are re-read. Time counters update live in between.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
         }
-        .toggleStyle(.switch)
         .task(id: endpoint) { await loadLayers() }
     }
 
@@ -616,32 +622,31 @@ public struct ResolumeModuleSettingsView: View {
 
     @ViewBuilder
     private var profileRow: some View {
-        if profilesStore.profiles.isEmpty {
-            Text("Add a Resolume profile in Settings › Resolume.")
+        ModuleSourcePicker(
+            "Profile",
+            options: profilesStore.profiles.map {
+                ModuleSourceOption(id: $0.id, name: $0.name.isEmpty ? $0.displayHostPort : $0.name)
+            },
+            selection: Binding<UUID?>(
+                get: { config.profileID ?? ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id },
+                set: { config.profileID = $0 }
+            ),
+            allowsNone: false,
+            emptyMessage: "No Resolume profiles yet, so this reads \(endpoint.display).",
+            page: .resolume
+        ) {
+            Text(endpoint.display)
                 .font(.caption)
+                .monospacedDigit()
                 .foregroundStyle(.secondary)
-        } else {
-            HStack {
-                Picker("Profile", selection: Binding<UUID?>(
-                    get: { config.profileID ?? ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id },
-                    set: { config.profileID = $0 }
-                )) {
-                    ForEach(profilesStore.profiles) { profile in
-                        Text(profile.name.isEmpty ? profile.displayHostPort : profile.name).tag(Optional(profile.id))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .onAppear {
+                    if config.profileID == nil {
+                        config.profileID = ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id
+                            ?? profilesStore.profiles.first?.id
                     }
                 }
-                .pickerStyle(.menu)
-                Text(endpoint.display)
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            .onAppear {
-                if config.profileID == nil {
-                    config.profileID = ResolumeProfilesStore.effectiveProfile(for: nil, in: profilesStore.profiles)?.id
-                        ?? profilesStore.profiles.first?.id
-                }
-            }
+            layerRow
         }
     }
 
@@ -667,7 +672,7 @@ public struct ResolumeModuleSettingsView: View {
 
     private var layerRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            ModuleSettingsRow("Layer") {
                 Picker("Layer", selection: Binding<ResolumeLayerSelection>(
                     get: { pickerSelection },
                     set: { config.layerSelection = $0 }
@@ -682,6 +687,8 @@ public struct ResolumeModuleSettingsView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                .labelsHidden()
+                .fixedSize()
                 Button {
                     Task { await loadLayers() }
                 } label: {
@@ -693,9 +700,7 @@ public struct ResolumeModuleSettingsView: View {
                 .accessibilityLabel("Reload layers")
             }
             if let layerLoadError {
-                Text(layerLoadError)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                ModuleSettingsFootnote(layerLoadError)
             }
         }
     }

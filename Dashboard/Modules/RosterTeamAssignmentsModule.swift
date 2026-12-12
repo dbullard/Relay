@@ -21,7 +21,7 @@ enum RosterTeamAssignmentSortMode: String, Codable, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .rosterOrder: return "Roster Order"
+        case .rosterOrder: return "Roster order"
         case .position:    return "Position"
         case .personName:  return "Person"
         case .teamName:    return "Team"
@@ -357,23 +357,33 @@ struct RosterTeamAssignmentsModuleView: View {
     }
 
     var body: some View {
-        // Scrolls when the roster is taller than the tile instead of clipping rows.
-        ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 8) {
-                if resolvedRoster == nil {
-                    emptyState
-                } else if displayRows.isEmpty {
-                    noRowsState
-                } else {
+        // The empty states sit outside the scroll view: inside one they had no height of
+        // their own, so a tile with no roster looked blank.
+        if resolvedRoster == nil {
+            ModuleEmptyState(
+                "No People roster",
+                systemImage: "person.2.slash",
+                hint: "Create one in Rosters."
+            )
+        } else if displayRows.isEmpty {
+            ModuleEmptyState(
+                "This roster has no people",
+                systemImage: "person.2",
+                hint: "Add rows to it in Rosters."
+            )
+        } else {
+            // Scrolls when the roster is taller than the tile instead of clipping rows.
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 8) {
                     content
                 }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .scrollIndicators(.automatic)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollIndicators(.automatic)
-        .scrollBounceBehavior(.basedOnSize)
     }
 
     @ViewBuilder
@@ -449,34 +459,6 @@ struct RosterTeamAssignmentsModuleView: View {
         .background(.thinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("No People roster")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text("Open Rosters and create a People roster to populate this module.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private var noRowsState: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Roster is empty")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text("Add rows to the selected People roster to see them here.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
 }
 
 // MARK: - Settings Inspector
@@ -500,15 +482,10 @@ struct RosterTeamAssignmentsSettingsInspector: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             rosterPickerSection
             if let roster = resolvedRoster {
                 columnMappingSection(roster: roster)
-            } else {
-                Text("Create a People roster in the Rosters manager to configure this module.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             displaySection
         }
@@ -518,32 +495,36 @@ struct RosterTeamAssignmentsSettingsInspector: View {
 
     @ViewBuilder
     private var rosterPickerSection: some View {
-        GroupBox("People Roster") {
-            VStack(alignment: .leading, spacing: 8) {
+        ModuleSettingsSection("People roster") {
+            VStack(alignment: .leading, spacing: 10) {
                 if availablePeopleRosters.isEmpty {
-                    Text("No People rosters exist. Create one from the Rosters manager.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ModuleSettingsFootnote("No People rosters yet. Create one in Rosters.")
                 } else {
-                    Picker("Roster", selection: Binding(
-                        get: { config.selectedRosterID?.uuidString ?? "" },
-                        set: { newValue in
-                            config.selectedRosterID = UUID(uuidString: newValue)
-                            // Reset column mapping when roster changes so titles re-resolve.
-                            config.nameColumnID = nil
-                            config.positionColumnID = nil
-                            config.teamColumnID = nil
-                            config.notesColumnID = nil
-                            persistDeferred()
+                    ModuleSettingsRow("Roster") {
+                        Picker("Roster", selection: Binding(
+                            get: { config.selectedRosterID?.uuidString ?? "" },
+                            set: { newValue in
+                                config.selectedRosterID = UUID(uuidString: newValue)
+                                // Reset column mapping when roster changes so titles re-resolve.
+                                config.nameColumnID = nil
+                                config.positionColumnID = nil
+                                config.teamColumnID = nil
+                                config.notesColumnID = nil
+                                persistDeferred()
+                            }
+                        )) {
+                            Text("Default People roster").tag("")
+                            ForEach(availablePeopleRosters) { roster in
+                                Text(roster.name).tag(roster.id.uuidString)
+                            }
                         }
-                    )) {
-                        Text("Default People roster").tag("")
-                        ForEach(availablePeopleRosters) { roster in
-                            Text(roster.name).tag(roster.id.uuidString)
-                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.menu)
+                    // With no rosters at all, the line above already says to create one.
+                    if resolvedRoster == nil {
+                        ModuleSettingsFootnote("Choose a People roster to map its columns.")
+                    }
                 }
             }
         }
@@ -553,8 +534,8 @@ struct RosterTeamAssignmentsSettingsInspector: View {
 
     @ViewBuilder
     private func columnMappingSection(roster: DashboardRoster) -> some View {
-        GroupBox("Column Mapping") {
-            VStack(alignment: .leading, spacing: 8) {
+        ModuleSettingsSection("Column mapping") {
+            VStack(alignment: .leading, spacing: 10) {
                 columnPicker(
                     label: "Name",
                     titleHint: "Name",
@@ -609,10 +590,7 @@ struct RosterTeamAssignmentsSettingsInspector: View {
                     allowsNone: true
                 )
 
-                Text("Avatars are loaded from the People Images folder configured in Dashboard Settings, matched against each row's Name.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                ModuleSettingsFootnote("Avatars are loaded from the People Images folder configured in Dashboard Settings, matched against each row's Name.")
             }
         }
     }
@@ -645,40 +623,35 @@ struct RosterTeamAssignmentsSettingsInspector: View {
             }
         }
         .pickerStyle(.menu)
+        .labelsHidden()
 
-#if os(iOS)
-        // On iOS .menu pickers only show the selected value — the label is invisible.
-        // Show the field name explicitly so users understand what each picker maps.
-        HStack {
-            Text(label)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
+        ModuleSettingsRow(label) {
             pickerContent
         }
-#else
-        pickerContent
-#endif
     }
 
     // MARK: Display options
 
     @ViewBuilder
     private var displaySection: some View {
-        GroupBox("Display") {
-            VStack(alignment: .leading, spacing: 8) {
-                Picker("Sort by", selection: Binding(
-                    get: { config.sortMode },
-                    set: { newValue in
-                        config.sortMode = newValue
-                        persistDeferred()
+        ModuleSettingsSection("Display") {
+            VStack(alignment: .leading, spacing: 10) {
+                ModuleSettingsRow("Sort by") {
+                    Picker("Sort by", selection: Binding(
+                        get: { config.sortMode },
+                        set: { newValue in
+                            config.sortMode = newValue
+                            persistDeferred()
+                        }
+                    )) {
+                        ForEach(RosterTeamAssignmentSortMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
                     }
-                )) {
-                    ForEach(RosterTeamAssignmentSortMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .pickerStyle(.menu)
 
                 Toggle("Group by team", isOn: Binding(
                     get: { config.groupByTeam },
@@ -687,7 +660,6 @@ struct RosterTeamAssignmentsSettingsInspector: View {
                         persistDeferred()
                     }
                 ))
-                .toggleStyle(.switch)
 
                 Toggle("Show person avatars", isOn: Binding(
                     get: { config.extras.showPersonAvatars },
@@ -696,7 +668,6 @@ struct RosterTeamAssignmentsSettingsInspector: View {
                         persistDeferred()
                     }
                 ))
-                .toggleStyle(.switch)
             }
         }
     }

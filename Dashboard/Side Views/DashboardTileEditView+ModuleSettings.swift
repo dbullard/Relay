@@ -265,14 +265,15 @@ extension DashboardTileEditView {
             // Seed module-owned config once (migration from tile-level initial values).
             guard let currentIdx = editableModules.firstIndex(where: { $0.id == moduleID }) else { return }
             if editableModules[currentIdx].shureConfig == nil {
-                var seeded = ShureModuleConfig.default()
-                seeded.selectedChannel = initialShureSelection
-                seeded.showDeviceName = initialShureShowDeviceName
-                seeded.showChannelName = initialShureShowChannelName
-                seeded.showIPPort = initialShureShowIPPort
-                seeded.showFrequency = initialShureShowFrequency
-                seeded.showBattery = initialShureShowBattery
-                seeded.showRFStrength = initialShureShowRFStrength
+                let seeded = ShureModuleConfig.seeded(
+                    legacySelection: initialShureSelection,
+                    showDeviceName: initialShureShowDeviceName,
+                    showChannelName: initialShureShowChannelName,
+                    showIPPort: initialShureShowIPPort,
+                    showFrequency: initialShureShowFrequency,
+                    showBattery: initialShureShowBattery,
+                    showRFStrength: initialShureShowRFStrength
+                )
 
                 // A one-time migration, not an edit: write it without an undo step (like the
                 // ProPresenter/Resolume seeding). Undoing it would only re-seed on appear.
@@ -747,19 +748,10 @@ extension DashboardTileEditView {
         updateModel: @escaping (DbReaderModuleModel) -> Void
     ) -> some View {
         settingsSection("Input") {
-            let inputs = AudioInputsConfigStore.shared.inputs
-            Picker("Input", selection: Binding(
+            audioInputPicker(selection: Binding(
                 get: { currentModel.inputID },
                 set: { v in var u = currentModel; u.inputID = v; updateModel(u) }
-            )) {
-                Text("None").tag(nil as UUID?)
-                ForEach(inputs) { input in
-                    HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
-                        .tag(input.id as UUID?)
-                }
-            }
-            .pickerStyle(.menu)
-            configureInputsButton
+            ))
         }
     }
 
@@ -768,25 +760,31 @@ extension DashboardTileEditView {
         updateModel: @escaping (DbReaderModuleModel) -> Void
     ) -> some View {
         settingsSection("Weighting") {
-            Picker("Weighting", selection: Binding(
-                get: { currentModel.weighting },
-                set: { v in var u = currentModel; u.weighting = v; updateModel(u) }
-            )) {
-                Text("A").tag(DbWeighting.a)
-                Text("C").tag(DbWeighting.c)
-                Text("Z").tag(DbWeighting.z)
-                Text("C-A").tag(DbWeighting.ca)
+            ModuleSettingsRow("Weighting") {
+                Picker("Weighting", selection: Binding(
+                    get: { currentModel.weighting },
+                    set: { v in var u = currentModel; u.weighting = v; updateModel(u) }
+                )) {
+                    Text("A").tag(DbWeighting.a)
+                    Text("C").tag(DbWeighting.c)
+                    Text("Z").tag(DbWeighting.z)
+                    Text("C-A").tag(DbWeighting.ca)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
 
-            Picker("Time Weighting", selection: Binding(
-                get: { currentModel.timeWeighting },
-                set: { v in var u = currentModel; u.timeWeighting = v; updateModel(u) }
-            )) {
-                Text("Fast").tag(DbTimeWeighting.fast)
-                Text("Slow").tag(DbTimeWeighting.slow)
+            ModuleSettingsRow("Time weighting") {
+                Picker("Time weighting", selection: Binding(
+                    get: { currentModel.timeWeighting },
+                    set: { v in var u = currentModel; u.timeWeighting = v; updateModel(u) }
+                )) {
+                    Text("Fast").tag(DbTimeWeighting.fast)
+                    Text("Slow").tag(DbTimeWeighting.slow)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
-            .pickerStyle(.segmented)
             .disabled(currentModel.weighting == .ca)
 
             if currentModel.weighting == .ca {
@@ -809,7 +807,7 @@ extension DashboardTileEditView {
 
             if currentModel.averagingEnabled {
                 HStack {
-                    Text("Average Window")
+                    Text("Average window")
                     Spacer()
                     DeferredNumberField(value: Binding(
                         get: { currentModel.averagingWindowSeconds },
@@ -834,25 +832,25 @@ extension DashboardTileEditView {
         currentModel: DbReaderModuleModel,
         updateModel: @escaping (DbReaderModuleModel) -> Void
     ) -> some View {
-        Toggle("Show SPL Value", isOn: Binding(
+        Toggle("Show SPL value", isOn: Binding(
             get: { currentModel.showMainValue },
             set: { v in var u = currentModel; u.showMainValue = v; updateModel(u) }
         ))
 
-        Toggle("Show Graph", isOn: Binding(
+        Toggle("Show graph", isOn: Binding(
             get: { currentModel.showGraph },
             set: { v in var u = currentModel; u.showGraph = v; updateModel(u) }
         ))
 
         if currentModel.showGraph {
-            Toggle("Graph Units", isOn: Binding(
+            Toggle("Graph units", isOn: Binding(
                 get: { currentModel.showGraphUnits },
                 set: { v in var u = currentModel; u.showGraphUnits = v; updateModel(u) }
             ))
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Graph Height")
+                    Text("Graph height")
                     Spacer()
                     Text("\(Int(round(currentModel.graphHeight)))").foregroundStyle(.secondary)
                 }
@@ -864,7 +862,7 @@ extension DashboardTileEditView {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Visible History")
+                    Text("Visible history")
                     Spacer()
                     Text("\(Int(round(currentModel.historyWindowSeconds)))").foregroundStyle(.secondary)
                 }
@@ -885,106 +883,10 @@ extension DashboardTileEditView {
         }
 
         if currentModel.showMainValue {
-            Toggle("Show Bar Meter", isOn: Binding(
+            Toggle("Show bar meter", isOn: Binding(
                 get: { currentModel.showBarMeter },
                 set: { v in var u = currentModel; u.showBarMeter = v; updateModel(u) }
             ))
-        }
-    }
-
-    @ViewBuilder private func dbReader_displayLimitsSubsection(
-        currentModel: DbReaderModuleModel,
-        updateModel: @escaping (DbReaderModuleModel) -> Void
-    ) -> some View {
-        Toggle("Color by Limits", isOn: Binding(
-            get: { currentModel.limitColorEnabled },
-            set: { v in var u = currentModel; u.limitColorEnabled = v; updateModel(u) }
-        ))
-
-        if currentModel.limitColorEnabled {
-            Toggle("Show Warning Text", isOn: Binding(
-                get: { currentModel.showsLimitText },
-                set: { v in var u = currentModel; u.showsLimitText = v; updateModel(u) }
-            ))
-            .help(currentModel.weighting == .ca
-                  ? "Off shows only the symbol, without “Out of Range” or “At Limit”."
-                  : "Off shows only the symbol, without “Over Limit” or “Near Limit”.")
-
-            if currentModel.weighting == .ca {
-                HStack {
-                    Text("Upper Limit"); Spacer()
-                    DeferredNumberField("12", value: Binding(
-                        get: { currentModel.caUpperLimit },
-                        set: { v in var u = currentModel; u.caUpperLimit = max(u.caLowerLimit + 0.5, v); updateModel(u) }
-                    ), format: .number)
-                    .frame(width: 60).multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
-                    Text("dB").foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text("Lower Limit"); Spacer()
-                    DeferredNumberField("8", value: Binding(
-                        get: { currentModel.caLowerLimit },
-                        set: { v in var u = currentModel; u.caLowerLimit = min(u.caUpperLimit - 0.5, max(0, v)); updateModel(u) }
-                    ), format: .number)
-                    .frame(width: 60).multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
-                    Text("dB").foregroundStyle(.secondary)
-                }
-            } else {
-                HStack {
-                    Text("Warning"); Spacer()
-                    TextField("", text: $dbReaderLimitWarningText)
-                        .frame(width: 60).multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
-                        .onChange(of: dbReaderLimitWarningText) { _, newValue in
-                            guard let value = Double(newValue) else { return }
-                            let clamped = min(max(value, -120), 200)
-                            var u = currentModel; u.limitWarningDb = min(clamped, u.limitAlertDb); updateModel(u)
-                        }
-                        .onSubmit {
-                            if let value = Double(dbReaderLimitWarningText) {
-                                dbReaderLimitWarningText = String(format: "%.1f", min(max(value, -120), 200))
-                            }
-                        }
-                    Text("dB").foregroundStyle(.secondary)
-                }
-                HStack {
-                    Text("Alert"); Spacer()
-                    TextField("", text: $dbReaderLimitAlertText)
-                        .frame(width: 60).multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
-                        .onChange(of: dbReaderLimitAlertText) { _, newValue in
-                            guard let value = Double(newValue) else { return }
-                            let clamped = min(max(value, -120), 200)
-                            var u = currentModel; u.limitAlertDb = max(clamped, u.limitWarningDb); updateModel(u)
-                        }
-                        .onSubmit {
-                            if let value = Double(dbReaderLimitAlertText) {
-                                dbReaderLimitAlertText = String(format: "%.1f", min(max(value, -120), 200))
-                            }
-                        }
-                    Text("dB").foregroundStyle(.secondary)
-                }
-            }
-
-            HStack {
-                Text(currentModel.weighting == .ca ? "Safe Color" : "Normal Color"); Spacer()
-                ColorPicker(currentModel.weighting == .ca ? "Safe Color" : "Normal Color", selection: Binding(
-                    get: { currentModel.limitColorNormal.swiftUIColor },
-                    set: { v in var u = currentModel; u.limitColorNormal = CodableColor(v); updateModel(u) }
-                )).labelsHidden()
-            }
-            HStack {
-                Text(currentModel.weighting == .ca ? "Limit Color" : "Warning Color"); Spacer()
-                ColorPicker(currentModel.weighting == .ca ? "Limit Color" : "Warning Color", selection: Binding(
-                    get: { currentModel.limitColorWarning.swiftUIColor },
-                    set: { v in var u = currentModel; u.limitColorWarning = CodableColor(v); updateModel(u) }
-                )).labelsHidden()
-            }
-            HStack {
-                Text(currentModel.weighting == .ca ? "Out of Range Color" : "Alert Color"); Spacer()
-                ColorPicker(currentModel.weighting == .ca ? "Out of Range Color" : "Alert Color", selection: Binding(
-                    get: { currentModel.limitColorAlert.swiftUIColor },
-                    set: { v in var u = currentModel; u.limitColorAlert = CodableColor(v); updateModel(u) }
-                )).labelsHidden()
-            }
         }
     }
 
@@ -994,42 +896,135 @@ extension DashboardTileEditView {
     ) -> some View {
         settingsSection("Display") {
             dbReader_displayGraphSubsection(currentModel: currentModel, updateModel: updateModel)
-            dbReader_displayLimitsSubsection(currentModel: currentModel, updateModel: updateModel)
         }
     }
 
-    @ViewBuilder private func dbReader_caLimitsSection(
+    /// The meter's limits and the colours they set, in one section. C-A's limits drive the
+    /// on-tile range indicator even with colours off, so they show whenever C-A is chosen.
+    @ViewBuilder private func dbReader_limitsSection(
         currentModel: DbReaderModuleModel,
         updateModel: @escaping (DbReaderModuleModel) -> Void
     ) -> some View {
-        settingsSection("C-A Limits") {
-            HStack {
-                Text("Upper limit").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                DeferredNumberField("12", value: Binding(
-                    get: { currentModel.caUpperLimit },
-                    set: { v in var u = currentModel; u.caUpperLimit = max(u.caLowerLimit + 0.5, v); updateModel(u) }
-                ), format: .number)
-                .textFieldStyle(.roundedBorder).frame(width: 60)
-                Text("dB").font(.caption).foregroundStyle(.secondary)
+        let isCA = currentModel.weighting == .ca
+        settingsSection("Limits") {
+            if isCA {
+                HStack {
+                    Text("Upper limit"); Spacer()
+                    DeferredNumberField("12", value: Binding(
+                        get: { currentModel.caUpperLimit },
+                        set: { v in var u = currentModel; u.caUpperLimit = max(u.caLowerLimit + 0.5, v); updateModel(u) }
+                    ), format: .number)
+                    .frame(width: 60).multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
+                    Text("dB").foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("Lower limit"); Spacer()
+                    DeferredNumberField("8", value: Binding(
+                        get: { currentModel.caLowerLimit },
+                        set: { v in var u = currentModel; u.caLowerLimit = min(u.caUpperLimit - 0.5, max(0, v)); updateModel(u) }
+                    ), format: .number)
+                    .frame(width: 60).multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
+                    Text("dB").foregroundStyle(.secondary)
+                }
             }
-            HStack {
-                Text("Lower limit").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                DeferredNumberField("8", value: Binding(
-                    get: { currentModel.caLowerLimit },
-                    set: { v in var u = currentModel; u.caLowerLimit = min(u.caUpperLimit - 0.5, max(0, v)); updateModel(u) }
-                ), format: .number)
-                .textFieldStyle(.roundedBorder).frame(width: 60)
-                Text("dB").font(.caption).foregroundStyle(.secondary)
+
+            Toggle("Color by limits", isOn: Binding(
+                get: { currentModel.limitColorEnabled },
+                set: { v in var u = currentModel; u.limitColorEnabled = v; updateModel(u) }
+            ))
+
+            if currentModel.limitColorEnabled {
+                Toggle("Show warning text", isOn: Binding(
+                    get: { currentModel.showsLimitText },
+                    set: { v in var u = currentModel; u.showsLimitText = v; updateModel(u) }
+                ))
+                .help(isCA
+                      ? "Off shows only the symbol, without “Out of Range” or “At Limit”."
+                      : "Off shows only the symbol, without “Over Limit” or “Near Limit”.")
+
+                if !isCA {
+                    HStack {
+                        Text("Warning"); Spacer()
+                        TextField("", text: $dbReaderLimitWarningText)
+                            .frame(width: 60).multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
+                            .onChange(of: dbReaderLimitWarningText) { _, newValue in
+                                guard let value = Double(newValue) else { return }
+                                let clamped = min(max(value, -120), 200)
+                                var u = currentModel; u.limitWarningDb = min(clamped, u.limitAlertDb); updateModel(u)
+                            }
+                            .onSubmit {
+                                if let value = Double(dbReaderLimitWarningText) {
+                                    dbReaderLimitWarningText = String(format: "%.1f", min(max(value, -120), 200))
+                                }
+                            }
+                        Text("dB").foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("Alert"); Spacer()
+                        TextField("", text: $dbReaderLimitAlertText)
+                            .frame(width: 60).multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
+                            .onChange(of: dbReaderLimitAlertText) { _, newValue in
+                                guard let value = Double(newValue) else { return }
+                                let clamped = min(max(value, -120), 200)
+                                var u = currentModel; u.limitAlertDb = max(clamped, u.limitWarningDb); updateModel(u)
+                            }
+                            .onSubmit {
+                                if let value = Double(dbReaderLimitAlertText) {
+                                    dbReaderLimitAlertText = String(format: "%.1f", min(max(value, -120), 200))
+                                }
+                            }
+                        Text("dB").foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack {
+                    Text(isCA ? "Safe color" : "Normal color"); Spacer()
+                    ColorPicker(isCA ? "Safe color" : "Normal color", selection: Binding(
+                        get: { currentModel.limitColorNormal.swiftUIColor },
+                        set: { v in var u = currentModel; u.limitColorNormal = CodableColor(v); updateModel(u) }
+                    )).labelsHidden()
+                }
+                HStack {
+                    Text(isCA ? "Limit color" : "Warning color"); Spacer()
+                    ColorPicker(isCA ? "Limit color" : "Warning color", selection: Binding(
+                        get: { currentModel.limitColorWarning.swiftUIColor },
+                        set: { v in var u = currentModel; u.limitColorWarning = CodableColor(v); updateModel(u) }
+                    )).labelsHidden()
+                }
+                HStack {
+                    Text(isCA ? "Out of range color" : "Alert color"); Spacer()
+                    ColorPicker(isCA ? "Out of range color" : "Alert color", selection: Binding(
+                        get: { currentModel.limitColorAlert.swiftUIColor },
+                        set: { v in var u = currentModel; u.limitColorAlert = CodableColor(v); updateModel(u) }
+                    )).labelsHidden()
+                }
             }
         }
     }
 
-    @ViewBuilder private func dbReader_advancedSection() -> some View {
-        settingsSection("Advanced") {
-            Button("Advanced…") { showsDbReaderAdvanced = true }
-                .buttonStyle(.bordered)
+    @ViewBuilder private func dbReader_advancedSection(
+        currentModel: DbReaderModuleModel,
+        updateModel: @escaping (DbReaderModuleModel) -> Void
+    ) -> some View {
+        ModuleSettingsAdvancedSection(footnote: "The history buffer is kept for exporting and peak hold.") {
+            ModuleSettingsNumberRow(
+                "Publish rate",
+                value: Binding(
+                    get: { Int(round(currentModel.publishHz)) },
+                    set: { v in var u = currentModel; u.publishHz = Double(v); updateModel(u) }
+                ),
+                in: 1...20,
+                unit: "Hz"
+            )
+            ModuleSettingsDurationRow(
+                "History buffer",
+                seconds: Binding(
+                    get: { Int(round(currentModel.historyMaxSeconds)) },
+                    set: { v in var u = currentModel; u.historyMaxSeconds = Double(v); updateModel(u) }
+                ),
+                in: 60...1800,
+                step: 60
+            )
         }
     }
 
@@ -1055,10 +1050,8 @@ extension DashboardTileEditView {
             dbReader_weightingSection(currentModel: currentModel, updateModel: updateModel)
             dbReader_averagingSection(currentModel: currentModel, updateModel: updateModel)
             dbReader_displaySection(currentModel: currentModel, updateModel: updateModel)
-            if currentModel.weighting == .ca && !currentModel.limitColorEnabled {
-                dbReader_caLimitsSection(currentModel: currentModel, updateModel: updateModel)
-            }
-            dbReader_advancedSection()
+            dbReader_limitsSection(currentModel: currentModel, updateModel: updateModel)
+            dbReader_advancedSection(currentModel: currentModel, updateModel: updateModel)
             // Export and its column options are in the tile's ellipsis menu.
         }
         .onAppear {
@@ -1074,55 +1067,6 @@ extension DashboardTileEditView {
         .onChange(of: currentModel.inputID) { _, _ in dbReaderController.updateSettings(currentModel) }
         .onChange(of: currentModel.isEnabled) { _, _ in dbReaderController.updateSettings(currentModel) }
         .onDisappear { dbReaderController.setPreviewActive(false) }
-        .onChange(of: showsDbReaderCalibration) { _, isPresented in
-            dbReaderController.updateSettings(currentModel)
-            dbReaderController.setPreviewActive(isPresented)
-        }
-        .sheet(isPresented: $showsDbReaderCalibration) {
-            // Calibration now lives at the input level (AudioInputConfig.calibrationOffsetDb).
-            // The sheet reads and writes through AudioInputsConfigStore directly.
-            let inputCal = currentModel.inputID.flatMap {
-                AudioInputsConfigStore.shared.input(for: $0)?.calibrationOffsetDb
-            } ?? 0
-            DbReaderCalibrationSheet(
-                targetDb: $dbReaderCalibrationTargetDb,
-                currentSpl: resolvedDbReaderZSlow(for: moduleID, model: currentModel),
-                currentRawDbFS: resolvedDbReaderRawDbFS(for: moduleID, model: currentModel),
-                currentOffset: inputCal,
-                liveSplProvider: { dbReaderController.currentZSlow },
-                liveRawDbFSProvider: { dbReaderController.rawDbFS },
-                onApply: { targetDb, capturedSpl, capturedRawDbFS in
-                    // measuredVal is uncalibrated dBFS, so the offset is simply target − raw.
-                    // The SPL fallback does include the current offset, so it is added back.
-                    let measuredVal = capturedRawDbFS ?? resolvedDbReaderRawDbFS(for: moduleID, model: currentModel)
-                    let measuredSpl = capturedSpl ?? resolvedDbReaderZSlow(for: moduleID, model: currentModel)
-                    let currentCal = currentModel.inputID.flatMap {
-                        AudioInputsConfigStore.shared.input(for: $0)?.calibrationOffsetDb
-                    } ?? 0
-                    let newCal: Double
-                    if measuredVal.isFinite && measuredVal != 0 {
-                        newCal = targetDb - measuredVal
-                    } else {
-                        newCal = targetDb - measuredSpl + currentCal
-                    }
-                    if let inputID = currentModel.inputID,
-                       let idx = AudioInputsConfigStore.shared.inputs.firstIndex(where: { $0.id == inputID }) {
-                        AudioInputsConfigStore.shared.inputs[idx].calibrationOffsetDb = newCal
-                    }
-                },
-                onSetOffset: { offset in
-                    if let inputID = currentModel.inputID,
-                       let idx = AudioInputsConfigStore.shared.inputs.firstIndex(where: { $0.id == inputID }) {
-                        AudioInputsConfigStore.shared.inputs[idx].calibrationOffsetDb = offset
-                    }
-                }
-            )
-            .inspectorPresentationStaysDark()
-        }
-        .sheet(isPresented: $showsDbReaderAdvanced) {
-            DbReaderAdvancedSheet(model: currentModel, onApply: { updateModel($0) })
-                .inspectorPresentationStaysDark()
-        }
     }
 
     /// Calibration offset (dB) of an audio input, 0 if none/unknown.
@@ -1155,8 +1099,7 @@ extension DashboardTileEditView {
             }
             // Input
             settingsSection("Input") {
-                let inputs = AudioInputsConfigStore.shared.inputs
-                Picker("Primary Source", selection: Binding(
+                audioInputPicker(selection: Binding(
                     get: { currentModel.inputID },
                     set: { v in
                         var u = currentModel
@@ -1164,19 +1107,11 @@ extension DashboardTileEditView {
                         if let v { u.additionalInputIDs.removeAll { $0 == v } }
                         update(u)
                     }
-                )) {
-                    Text("None").tag(nil as UUID?)
-                    ForEach(inputs) { input in
-                        HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
-                            .tag(input.id as UUID?)
-                    }
-                }
-                .pickerStyle(.menu)
-                configureInputsButton
+                ))
             }
             // Additional Sources (overlaid as colored traces)
             if AudioInputsConfigStore.shared.inputs.count > 1 {
-                settingsSection("Additional Sources") {
+                settingsSection("Additional sources") {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(AudioInputsConfigStore.shared.inputs.filter { $0.id != currentModel.inputID }) { input in
                             Toggle(isOn: Binding(
@@ -1196,49 +1131,58 @@ extension DashboardTileEditView {
                             }
                         }
                         Text("Toggle visibility of active sources from the legend on the RTA in Live Mode.")
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
             // Resolution
             settingsSection("Resolution") {
-                Picker("Resolution", selection: Binding(
-                    get: { currentModel.bandResolution },
-                    set: { v in var u = currentModel; u.bandResolution = v; update(u) }
-                )) {
-                    ForEach(RTABandResolution.allCases, id: \.self) { res in
-                        Text(res.displayTitle).tag(res)
+                ModuleSettingsRow("Resolution") {
+                    Picker("Resolution", selection: Binding(
+                        get: { currentModel.bandResolution },
+                        set: { v in var u = currentModel; u.bandResolution = v; update(u) }
+                    )) {
+                        ForEach(RTABandResolution.allCases, id: \.self) { res in
+                            Text(res.displayTitle).tag(res)
+                        }
                     }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
                 }
-                .pickerStyle(.menu)
             }
             // Display
             settingsSection("Display") {
-                Picker("Style", selection: Binding(
-                    get: { currentModel.displayMode },
-                    set: { v in var u = currentModel; u.displayMode = v; update(u) }
-                )) {
-                    ForEach(RTADisplayMode.allCases, id: \.self) { Text($0.displayTitle).tag($0) }
+                ModuleSettingsRow("Style") {
+                    Picker("Style", selection: Binding(
+                        get: { currentModel.displayMode },
+                        set: { v in var u = currentModel; u.displayMode = v; update(u) }
+                    )) {
+                        ForEach(RTADisplayMode.allCases, id: \.self) { Text($0.displayTitle).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
 
-                Picker("Smoothing", selection: Binding(
-                    get: { currentModel.timeSmoothing },
-                    set: { v in var u = currentModel; u.timeSmoothing = v; update(u) }
-                )) {
-                    Text("Fast").tag(RTATimeSmoothing.fast)
-                    Text("Slow").tag(RTATimeSmoothing.slow)
+                ModuleSettingsRow("Smoothing") {
+                    Picker("Smoothing", selection: Binding(
+                        get: { currentModel.timeSmoothing },
+                        set: { v in var u = currentModel; u.timeSmoothing = v; update(u) }
+                    )) {
+                        Text("Fast").tag(RTATimeSmoothing.fast)
+                        Text("Slow").tag(RTATimeSmoothing.slow)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
-                Toggle("Peak Hold", isOn: Binding(
+                Toggle("Peak hold", isOn: Binding(
                     get: { currentModel.showPeakHold },
                     set: { v in var u = currentModel; u.showPeakHold = v; update(u) }
                 ))
                 if currentModel.showPeakHold {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("Peak Fall Rate")
+                            Text("Peak fall rate")
                             Spacer()
                             Text("\(Int(currentModel.peakHoldDecayDbPerSec)) dB/s")
                                 .foregroundStyle(.secondary)
@@ -1253,11 +1197,11 @@ extension DashboardTileEditView {
                         )
                     }
                 }
-                Toggle("Frequency Axis", isOn: Binding(
+                Toggle("Frequency axis", isOn: Binding(
                     get: { currentModel.showFrequencyAxis },
                     set: { v in var u = currentModel; u.showFrequencyAxis = v; update(u) }
                 ))
-                Toggle("dB Axis", isOn: Binding(
+                Toggle("dB axis", isOn: Binding(
                     get: { currentModel.showDBAxis },
                     set: { v in var u = currentModel; u.showDBAxis = v; update(u) }
                 ))
@@ -1282,43 +1226,49 @@ extension DashboardTileEditView {
             let rtaCal = audioCalibrationOffset(for: currentModel.inputID)
             let rtaShift = currentModel.levelScale == .calibrated ? rtaCal : 0
             settingsSection("Levels") {
-                Picker("Scale", selection: Binding(
-                    get: { currentModel.levelScale },
-                    set: { v in
-                        guard v != currentModel.levelScale else { return }
-                        // Keep the same picture framed: move the range and alert thresholds
-                        // by the input's calibration offset.
-                        var u = currentModel
-                        let delta = v == .calibrated ? rtaCal : -rtaCal
-                        u.levelScale = v
-                        u.dBRangeLow += delta; u.dBRangeHigh += delta
-                        u.limitWarningDb += delta; u.limitAlertDb += delta
-                        update(u)
+                ModuleSettingsRow("Scale") {
+                    Picker("Scale", selection: Binding(
+                        get: { currentModel.levelScale },
+                        set: { v in
+                            guard v != currentModel.levelScale else { return }
+                            // Keep the same picture framed: move the range and alert thresholds
+                            // by the input's calibration offset.
+                            var u = currentModel
+                            let delta = v == .calibrated ? rtaCal : -rtaCal
+                            u.levelScale = v
+                            u.dBRangeLow += delta; u.dBRangeHigh += delta
+                            u.limitWarningDb += delta; u.limitAlertDb += delta
+                            update(u)
+                        }
+                    )) {
+                        ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
-                )) {
-                    ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
-                Picker("Weighting", selection: Binding(
-                    get: { currentModel.weighting },
-                    set: { v in var u = currentModel; u.weighting = v; update(u) }
-                )) {
-                    Text("Z").tag(DbWeighting.z)
-                    Text("A").tag(DbWeighting.a)
-                    Text("C").tag(DbWeighting.c)
+                ModuleSettingsRow("Weighting") {
+                    Picker("Weighting", selection: Binding(
+                        get: { currentModel.weighting },
+                        set: { v in var u = currentModel; u.weighting = v; update(u) }
+                    )) {
+                        Text("A").tag(DbWeighting.a)
+                        Text("C").tag(DbWeighting.c)
+                        Text("Z").tag(DbWeighting.z)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
                 if currentModel.levelScale == .calibrated && rtaCal == 0 {
-                    Text("This input isn't calibrated yet, so dB SPL equals dBFS. Calibrate it in Settings → Audio.")
-                        .font(.caption2)
+                    Text("This input isn't calibrated yet, so dB SPL equals dBFS. Calibrate it in Settings › Audio.")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             // Level Range (threshold controls)
-            settingsSection("Level Range") {
+            settingsSection("Level range") {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Noise Floor")
+                        Text("Noise floor")
                         Spacer()
                         Text("\(Int(currentModel.dBRangeLow)) \(currentModel.levelScale.unitLabel)")
                             .foregroundStyle(.secondary).monospacedDigit()
@@ -1385,7 +1335,7 @@ extension DashboardTileEditView {
                     }
                     .first
 
-                Toggle("Link to RTA in this Tab", isOn: Binding(
+                Toggle("Link to RTA in this tab", isOn: Binding(
                     get: { currentModel.linkToRTA },
                     set: { v in var u = currentModel; u.linkToRTA = v; update(u) }
                 ))
@@ -1402,24 +1352,15 @@ extension DashboardTileEditView {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    let inputs = AudioInputsConfigStore.shared.inputs
-                    Picker("Input", selection: Binding(
+                    audioInputPicker(selection: Binding(
                         get: { currentModel.inputID },
                         set: { v in var u = currentModel; u.inputID = v; update(u) }
-                    )) {
-                        Text("None").tag(nil as UUID?)
-                        ForEach(inputs) { input in
-                            HStack { Circle().fill(input.color.swiftUIColor).frame(width: 8, height: 8); Text(input.name) }
-                                .tag(input.id as UUID?)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    configureInputsButton
+                    ))
                 }
             }
             // Display
             settingsSection("Display") {
-                Toggle("Frequency Axis", isOn: Binding(
+                Toggle("Frequency axis", isOn: Binding(
                     get: { currentModel.showFrequencyAxis },
                     set: { v in var u = currentModel; u.showFrequencyAxis = v; update(u) }
                 ))
@@ -1441,7 +1382,7 @@ extension DashboardTileEditView {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Scroll Speed")
+                        Text("Scroll speed")
                         Spacer()
                         Text("\(Int(currentModel.scrollRate)) rows/s")
                             .foregroundStyle(.secondary)
@@ -1460,24 +1401,27 @@ extension DashboardTileEditView {
             if !currentModel.linkToRTA {
                 let specCal = audioCalibrationOffset(for: currentModel.inputID)
                 let specShift = currentModel.levelScale == .calibrated ? specCal : 0
-                settingsSection("Level Range") {
-                    Picker("Scale", selection: Binding(
-                        get: { currentModel.levelScale },
-                        set: { v in
-                            guard v != currentModel.levelScale else { return }
-                            var u = currentModel
-                            let delta = v == .calibrated ? specCal : -specCal
-                            u.levelScale = v
-                            u.dBRangeLow += delta; u.dBRangeHigh += delta
-                            update(u)
+                settingsSection("Level range") {
+                    ModuleSettingsRow("Scale") {
+                        Picker("Scale", selection: Binding(
+                            get: { currentModel.levelScale },
+                            set: { v in
+                                guard v != currentModel.levelScale else { return }
+                                var u = currentModel
+                                let delta = v == .calibrated ? specCal : -specCal
+                                u.levelScale = v
+                                u.dBRangeLow += delta; u.dBRangeHigh += delta
+                                update(u)
+                            }
+                        )) {
+                            ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
                         }
-                    )) {
-                        ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("Noise Floor")
+                            Text("Noise floor")
                             Spacer()
                             Text("\(Int(currentModel.dBRangeLow)) \(currentModel.levelScale.unitLabel)")
                                 .foregroundStyle(.secondary).monospacedDigit()
@@ -1508,17 +1452,20 @@ extension DashboardTileEditView {
                 }
             }
             // Color Map
-            settingsSection("Color Map") {
-                Picker("Preset", selection: Binding(
-                    get: { currentModel.colorMap.preset },
-                    set: { v in var u = currentModel; u.colorMap = SpectrogramColorMap(preset: v, customStops: []); update(u) }
-                )) {
-                    Text("Fire Plasma").tag(SpectrogramPreset.firePlasma)
-                    Text("Green Phosphor").tag(SpectrogramPreset.greenPhosphor)
-                    Text("Purple Glow").tag(SpectrogramPreset.purpleGlow)
-                    Text("Amber").tag(SpectrogramPreset.amber)
+            settingsSection("Color map") {
+                ModuleSettingsRow("Preset") {
+                    Picker("Preset", selection: Binding(
+                        get: { currentModel.colorMap.preset },
+                        set: { v in var u = currentModel; u.colorMap = SpectrogramColorMap(preset: v, customStops: []); update(u) }
+                    )) {
+                        Text("Fire Plasma").tag(SpectrogramPreset.firePlasma)
+                        Text("Green Phosphor").tag(SpectrogramPreset.greenPhosphor)
+                        Text("Purple Glow").tag(SpectrogramPreset.purpleGlow)
+                        Text("Amber").tag(SpectrogramPreset.amber)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
                 }
-                .pickerStyle(.menu)
             }
         }
     }
@@ -1834,6 +1781,40 @@ extension DashboardTileEditView {
         liveTranscription_link(idx: idx, to: input.id, ctx: ctx)
     }
 
+    /// How much transcript the tile keeps. Off, it keeps every line until cleared; on, the
+    /// oldest lines go once any limit is reached (0 turns that limit off).
+    @ViewBuilder private func liveTranscription_historySection(
+        currentModel: LiveTranscriptionModuleModel,
+        updateModel: @escaping (LiveTranscriptionModuleModel) -> Void
+    ) -> some View {
+        let limitsOn = currentModel.retention.limitsEnabled == true
+        settingsSection(
+            "History",
+            footnote: limitsOn
+                ? "The oldest lines are dropped once any limit is reached. Set a limit to 0 to turn it off."
+                : "The transcript keeps every line until you clear it."
+        ) {
+            Toggle("Limit transcript history", isOn: LiveTranscriptionRetentionBindings.limitsEnabled(
+                get: { currentModel.retention.limitsEnabled },
+                set: { v in var u = currentModel; u.retention.limitsEnabled = v; updateModel(u) }
+            ))
+            if limitsOn {
+                ModuleSettingsNumberRow("Keep the last", value: LiveTranscriptionRetentionBindings.maxMinutes(
+                    get: { currentModel.retention.maxMinutes },
+                    set: { v in var u = currentModel; u.retention.maxMinutes = v; updateModel(u) }
+                ), in: 0...240, unit: "min")
+                ModuleSettingsNumberRow("Most lines", value: LiveTranscriptionRetentionBindings.maxEntries(
+                    get: { currentModel.retention.maxEntries },
+                    set: { v in var u = currentModel; u.retention.maxEntries = v; updateModel(u) }
+                ), in: 0...5000, step: 50)
+                ModuleSettingsNumberRow("Most characters", value: LiveTranscriptionRetentionBindings.maxCharacters(
+                    get: { currentModel.retention.maxCharacters },
+                    set: { v in var u = currentModel; u.retention.maxCharacters = v; updateModel(u) }
+                ), in: 0...200_000, step: 1000)
+            }
+        }
+    }
+
     @ViewBuilder private func liveTranscription_sourcesSection(ctx: LiveTranscriptionSourceContext) -> some View {
         settingsSection("Sources") {
             HStack {
@@ -1982,32 +1963,30 @@ extension DashboardTileEditView {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack {
-                    Text("Label")
-                    TextField("Live Transcription", text: Binding(
-                        get: { currentModel.label },
-                        set: { v in var u = currentModel; u.label = v; updateModel(u) }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                }
+                ModuleSettingsTextFieldRow("Label", text: Binding(
+                    get: { currentModel.label },
+                    set: { v in var u = currentModel; u.label = v; updateModel(u) }
+                ), prompt: "Live Transcription")
             }
 
             liveTranscription_sourcesSection(ctx: ctx)
 
             settingsSection("Display") {
-                Toggle("Relative timestamps", isOn: Binding(
-                    get: { currentModel.usesRelativeTimestamps == true },
+                Toggle("Relative timestamps", isOn: LiveTranscriptionRetentionBindings.relativeTimestamps(
+                    get: { currentModel.usesRelativeTimestamps },
                     set: { v in var u = currentModel; u.usesRelativeTimestamps = v; updateModel(u) }
                 ))
             }
 
-            settingsSection("Info") {
+            liveTranscription_historySection(currentModel: currentModel, updateModel: updateModel)
+
+            ModuleSettingsAdvancedSection(
+                footnote: "Copy, export and clear the transcript from the tile's ••• menu."
+            ) {
                 Toggle("Show diagnostics", isOn: Binding(
                     get: { currentModel.showsDiagnostics },
                     set: { v in var u = currentModel; u.showsDiagnostics = v; updateModel(u) }
                 ))
-                Text("NOTE: Export, copy, and clear settings live in the tile ellipses menu.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -2015,19 +1994,19 @@ extension DashboardTileEditView {
     // MARK: - Shared helpers
 
     /// A small tappable link that opens the Audio Inputs configuration sheet.
-    @ViewBuilder var configureInputsButton: some View {
-        Button {
-            NotificationCenter.default.post(name: .showAudioInputsConfigRequested, object: nil)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.caption)
-                Text("Configure Inputs…")
-                    .font(.caption)
-            }
-            .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
+    /// The Input row SPL, RTA and Spectrograph share: the audio inputs set up in Settings ›
+    /// Audio, with None. None stays a real choice (a meter with no input), so a new tile isn't
+    /// pointed at an input on its own.
+    func audioInputPicker(selection: Binding<UUID?>) -> some View {
+        ModuleSourcePicker(
+            "Input",
+            options: AudioInputsConfigStore.shared.inputs.map {
+                ModuleSourceOption(id: $0.id, name: $0.name, color: $0.color.swiftUIColor)
+            },
+            selection: selection,
+            emptyMessage: "No audio inputs are set up yet.",
+            page: .audioInputs
+        )
     }
 
     // MARK: - Console Meters Module Settings
@@ -2056,33 +2035,25 @@ extension DashboardTileEditView {
 
         VStack(alignment: .leading, spacing: 12) {
             settingsSection("Console") {
-                if consoles.isEmpty {
-                    Text("Add an X32, M32, DiGiCo or KLANG processor in Settings > Devices.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Console", selection: Binding<UUID?>(
+                ModuleSourcePicker(
+                    "Console",
+                    options: consoles.map { ModuleSourceOption(id: $0.id, name: $0.name) },
+                    selection: Binding<UUID?>(
                         get: { currentModel.resolvedDeviceID(in: ExternalDevicesStore.shared.devices) },
                         set: { v in var u = currentModel; u.deviceID = v; update(u) }
-                    )) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(consoles) { device in
-                            Text(device.name).tag(UUID?.some(device.id))
-                        }
-                    }
+                    ),
+                    emptyMessage: "Add an X32, M32, WING or DiGiCo console, or a KLANG processor.",
+                    page: .externalDevices
+                ) {
                     if let selectedConsole {
                         ConsoleMeterStatusLine(
                             device: selectedConsole,
                             display: ConsoleMeterHub.shared.display(for: selectedConsole.id)
                         )
                         if case .digico(_, let port, let replyPort)? = ConsoleMetersModuleModel.meterEndpoint(for: selectedConsole) {
-                            Text("Uses this Mac's DiGiCo Pad entry: console port \(String(port)), reply port \(String(replyPort)).")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            ModuleSettingsFootnote("Uses this Mac's DiGiCo Pad entry: console port \(String(port)), reply port \(String(replyPort)).")
                         } else if ConsoleMetersModuleModel.isKLANG(selectedConsole) {
-                            Text("One meter per in-ear mix: the louder side of its output.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            ModuleSettingsFootnote("One meter per in-ear mix: the louder side of its output.")
                         }
                     }
                 }
@@ -2163,30 +2134,23 @@ extension DashboardTileEditView {
 
         VStack(alignment: .leading, spacing: 12) {
             settingsSection("Processor") {
-                if processors.isEmpty {
-                    Text("Add a KLANG processor in Settings > Devices.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Processor", selection: Binding<UUID?>(
+                ModuleSourcePicker(
+                    "Processor",
+                    options: processors.map { ModuleSourceOption(id: $0.id, name: $0.name) },
+                    selection: Binding<UUID?>(
                         get: { currentModel.resolvedDeviceID(in: ExternalDevicesStore.shared.devices) },
                         set: { v in var u = currentModel; u.deviceID = v; update(u) }
-                    )) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(processors) { device in
-                            Text(device.name).tag(UUID?.some(device.id))
-                        }
-                    }
+                    ),
+                    emptyMessage: "Add a KLANG processor.",
+                    page: .externalDevices
+                ) {
                     if let cueProblem {
                         Label(cueProblem, systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(.yellow)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("Plays a mix on the processor\u{2019}s cue output, as KLANG:app\u{2019}s Engineer Cue does. The processor doesn\u{2019}t report its cue, so a cue set in KLANG:app doesn\u{2019}t light here.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ModuleSettingsFootnote("Plays a mix on the processor\u{2019}s cue output, as KLANG:app\u{2019}s Engineer Cue does. The processor doesn\u{2019}t report its cue, so a cue set in KLANG:app doesn\u{2019}t light here.")
                 }
             }
             settingsSection("Mixes") {

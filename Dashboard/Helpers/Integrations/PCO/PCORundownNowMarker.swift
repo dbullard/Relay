@@ -26,7 +26,7 @@ enum PCORundownNowMarkerSource: String, Codable, CaseIterable, Identifiable {
         case .off: return "Off"
         case .pcoLive: return "PCO Live"
         case .timecode: return "Timecode"
-        case .pcoLiveThenTimecode: return "PCO Live, then Timecode"
+        case .pcoLiveThenTimecode: return "PCO Live, then timecode"
         }
     }
 

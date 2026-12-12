@@ -368,13 +368,13 @@ nonisolated enum KLANGControlRefusal: Error, Equatable, Sendable, LocalizedError
         case .notKLANG(let name):
             return "\(name) isn\u{2019}t a KLANG processor."
         case .turnedOff(let name):
-            return "\(name) is turned off in Settings > Devices."
+            return "\(name) is turned off in Settings › External Devices."
         case .controlOff(let name):
-            return "Control is off for \(name). Turn it on in Settings > Devices."
+            return "Control is off for \(name). Turn it on in Settings › External Devices."
         case .notAllowed(let name, let permission):
-            return "\(permission.title) isn\u{2019}t allowed on \(name). Allow it in Settings > Devices."
+            return "\(permission.title) isn\u{2019}t allowed on \(name). Allow it in Settings › External Devices."
         case .mixNotAllowed(let name, let mix):
-            return "Relay isn\u{2019}t allowed to change mix \(mix) on \(name). Allow it in Settings > Devices."
+            return "Relay isn\u{2019}t allowed to change mix \(mix) on \(name). Allow it in Settings › External Devices."
         case .notConnected(let name):
             return "\(name) isn\u{2019}t connected."
         case .unknownMix(let mix):

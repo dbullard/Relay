@@ -949,6 +949,20 @@ extension ExternalDeviceConfig {
     var sennheiserSupportsDestinationCommands: Bool {
         sennheiserNetworkModel?.supportsNetwork ?? false
     }
+
+    /// The choices for how often Relay polls a Sennheiser receiver, in seconds.
+    static let sennheiserPollIntervalChoices: [Double] = [0.5, 1, 2, 3, 5, 10]
+    static let defaultSennheiserPollIntervalSeconds: Double = 2
+
+    /// How often Relay polls this Sennheiser receiver, in seconds: its own setting kept
+    /// between 0.5 and 10 so the network isn't hammered, or 2 by default. Spectera
+    /// doesn't use it: it streams events and polls only as a fallback.
+    var sennheiserPollIntervalSeconds: Double {
+        guard let value = sennheiserPollInterval, value.isFinite else {
+            return Self.defaultSennheiserPollIntervalSeconds
+        }
+        return min(max(value, 0.5), 10)
+    }
 }
 /// Generic external device definition.
 /// For now we keep the core fields that all network-ish devices share.
@@ -1162,6 +1176,9 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
 
     var shureModelIdentifier: String? = nil
     var sennheiserModelIdentifier: String? = nil
+    /// How often Relay asks this Sennheiser receiver for readings while in Live mode, in
+    /// seconds. Nil means the default (`sennheiserPollIntervalSeconds`).
+    var sennheiserPollInterval: Double? = nil
     var vistaConsoleTarget: String? = nil
     /// Optional notes / label.
     var notes: String?
@@ -1249,6 +1266,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         case digicoConsoleModel
         case shureModelIdentifier
         case sennheiserModelIdentifier
+        case sennheiserPollInterval
         case vistaConsoleTarget
         case psmSessionPort
         case psmSessionHost
@@ -1328,6 +1346,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
 
         self.shureModelIdentifier = try c.decodeIfPresent(String.self, forKey: .shureModelIdentifier)
         self.sennheiserModelIdentifier = try c.decodeIfPresent(String.self, forKey: .sennheiserModelIdentifier)
+        self.sennheiserPollInterval = try c.decodeIfPresent(Double.self, forKey: .sennheiserPollInterval)
         self.vistaConsoleTarget = try c.decodeIfPresent(String.self, forKey: .vistaConsoleTarget)
         self.psmSessionPort = try c.decodeIfPresent(UInt16.self, forKey: .psmSessionPort)
         self.psmSessionHost = try c.decodeIfPresent(String.self, forKey: .psmSessionHost)
@@ -1399,6 +1418,7 @@ struct ExternalDeviceConfig: Identifiable, Codable, Equatable {
         try c.encode(port, forKey: .port)
         try c.encodeIfPresent(shureModelIdentifier, forKey: .shureModelIdentifier)
         try c.encodeIfPresent(sennheiserModelIdentifier, forKey: .sennheiserModelIdentifier)
+        try c.encodeIfPresent(sennheiserPollInterval, forKey: .sennheiserPollInterval)
         try c.encodeIfPresent(vistaConsoleTarget, forKey: .vistaConsoleTarget)
         try c.encodeIfPresent(psmSessionPort, forKey: .psmSessionPort)
         try c.encodeIfPresent(psmSessionHost, forKey: .psmSessionHost)

@@ -125,7 +125,7 @@ struct YouTubeStreamMonitorModuleView: View {
             placeholder(
                 systemImage: "testtube.2",
                 title: "Live Stream Is Limited",
-                message: "YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings > Preview Features, then restart Relay."
+                message: "YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings › Preview Features, then restart Relay."
             )
         } else if let message = missingConfigurationMessage {
             placeholder(
@@ -347,97 +347,98 @@ struct YouTubeStreamMonitorSettingsView: View {
 
     private let tokenStore = YouTubeKeychainTokenStore()
 
+    /// The Broadcast section's one footnote, when there is something to explain.
+    private var broadcastFootnote: String? {
+        if !LiveStreamFeatureFlags.isEnabled {
+            return "YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings › Preview Features, then restart Relay."
+        }
+        if configurationError != nil { return nil }
+        if !isConnected {
+            return "Connect YouTube in Settings › Live Stream, then return here to choose a broadcast."
+        }
+        if broadcastChoices.isEmpty && !isLoadingChoices {
+            return "No active or upcoming YouTube broadcasts were found for this account."
+        }
+        return nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("YouTube Stream Monitor")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            ModuleSettingsSection("Broadcast", footnote: broadcastFootnote) {
+                if !LiveStreamFeatureFlags.isEnabled {
+                    EmptyView()
+                } else if let configurationError = configurationError {
+                    Text(configurationError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(isConnected ? Color.green : Color.red)
+                            .frame(width: 8, height: 8)
 
-            if !LiveStreamFeatureFlags.isEnabled {
-                Text("YouTube stream monitoring is a Preview feature. Turn on Preview features in Settings > Preview Features, then restart Relay.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let configurationError = configurationError {
-                Text(configurationError)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(isConnected ? Color.green : Color.red)
-                        .frame(width: 10, height: 10)
+                        Text(connectionLabel)
+                            .foregroundStyle(isConnected ? .primary : .secondary)
 
-                    Text(connectionLabel)
-                        .foregroundStyle(isConnected ? .primary : .secondary)
+                        Spacer(minLength: 0)
+                    }
 
-                    Spacer()
-                }
+                    ModuleSettingsRow("Broadcast") {
+                        Picker("Broadcast", selection: Binding(
+                            get: { model.selectedBroadcastID ?? "" },
+                            set: { newValue in
+                                applySelection(broadcastID: newValue.isEmpty ? nil : newValue)
+                            }
+                        )) {
+                            Text("None").tag("")
+                            ForEach(availableBroadcastChoices) { choice in
+                                Text("\(choice.title) • \(choice.subtitle)").tag(choice.id)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                    }
+                    .disabled(!isConnected)
 
-                HStack(spacing: 10) {
                     Button {
                         loadBroadcastChoices()
                     } label: {
                         if isLoadingChoices {
                             ProgressView()
-                                .progressViewStyle(.circular)
+                                .controlSize(.small)
                         } else {
-                            Label("Refresh Broadcasts", systemImage: "arrow.clockwise")
+                            Label("Refresh broadcasts", systemImage: "arrow.clockwise")
                         }
                     }
+                    .dashboardLinkButtonStyle()
                     .disabled(!isConnected || isLoadingChoices)
                 }
-
-                Picker("Broadcast", selection: Binding(
-                    get: { model.selectedBroadcastID ?? "" },
-                    set: { newValue in
-                        applySelection(broadcastID: newValue.isEmpty ? nil : newValue)
-                    }
-                )) {
-                    Text("None").tag("")
-                    ForEach(availableBroadcastChoices) { choice in
-                        Text("\(choice.title) • \(choice.subtitle)").tag(choice.id)
-                    }
-                }
-                .pickerStyle(.menu)
-                .disabled(!isConnected)
-
-                if isConnected && broadcastChoices.isEmpty && !isLoadingChoices {
-                    Text("No active or upcoming YouTube broadcasts were found for this account.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if !isConnected {
-                    Text("Connect YouTube in Settings > Live Stream, then return here to choose a broadcast.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
 
-            HStack {
-                Text("Poll every")
-                Spacer()
-                Stepper(value: pollBinding, in: 10...60, step: 5) {
+            ModuleSettingsSection("Display") {
+                ModuleSettingsRow("Poll every") {
                     Text("\(Int(model.clampedPollIntervalSeconds)) sec")
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
+                    Stepper("Poll every", value: pollBinding, in: 10...60, step: 5)
+                        .labelsHidden()
                 }
-            }
 
-            Toggle("Show health details", isOn: Binding(
-                get: { model.showHealthDetails },
-                set: { newValue in
-                    model.showHealthDetails = newValue
-                    onPersist()
+                Toggle("Show health details", isOn: Binding(
+                    get: { model.showHealthDetails },
+                    set: { newValue in
+                        model.showHealthDetails = newValue
+                        onPersist()
+                    }
+                ))
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            ))
-
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .task {

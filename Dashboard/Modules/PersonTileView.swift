@@ -1394,10 +1394,6 @@ struct PersonModuleSettingsView: View {
     @ViewBuilder
     private var pcoPersonLinkSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Planning Center Person")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-
             if model.isLinkedToPCOPerson {
                 HStack(spacing: 8) {
                     PersonPCOAvatar(name: model.pcoPersonName ?? "", photoURL: model.pcoPersonPhotoURL)
@@ -1454,7 +1450,7 @@ struct PersonModuleSettingsView: View {
                         Text("Couldn\u{2019}t search Planning Center.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Button("Try Again") {
+                        Button("Try again") {
                             schedulePCOLookup(for: draftNameParts, delay: 0)
                         }
                         .controlSize(.small)
@@ -1462,7 +1458,6 @@ struct PersonModuleSettingsView: View {
                 }
             }
         }
-        .padding(.top, 4)
     }
 
     private func pcoMatchRow(_ person: PersonPCOSearchResult, prompt: String) -> some View {
@@ -1476,14 +1471,6 @@ struct PersonModuleSettingsView: View {
         }
     }
 
-    private let percentNumberFormatter: NumberFormatter = {
-        let nf = NumberFormatter()
-        nf.numberStyle = .decimal
-        nf.minimumFractionDigits = 0
-        nf.maximumFractionDigits = 0
-        return nf
-    }()
-
     private var backgroundDisplayName: String {
         guard let ref = model.backgroundImageName, !ref.isEmpty else { return "" }
         // If it’s a file path, show last path component; otherwise show the raw ref.
@@ -1493,20 +1480,43 @@ struct PersonModuleSettingsView: View {
         return ref
     }
 
-    private static let percentFormatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .none
-        formatter.usesGroupingSeparator = false
-        formatter.maximumFractionDigits = 0
-        return formatter
-    }()
-
     var body: some View {
-        GroupBox("Person Module") {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
+            personSection
 
-                // MARK: - Source (matches old inspector)
-                Picker("Person Source", selection: Binding(
+            if model.source == .custom, isPCOConfigured {
+                ModuleSettingsSection("Planning Center person") {
+                    pcoPersonLinkSection
+                }
+            }
+
+            displaySection
+            photoBackgroundSection
+        }
+        .task(id: "draft-sync-\(model.source.rawValue)-\(model.pcoTeamName ?? "")-\(model.pcoPositionName ?? "")") {
+            // Initialize / resync drafts when switching source or when incoming model changes.
+            syncDraftsFromModel()
+        }
+        .onDisappear {
+            // Ensure the latest edits are saved when closing the inspector.
+            persistDeferred()
+        }
+    }
+
+    private var personSectionFootnote: String {
+        if model.source == .custom {
+            return "Photos in your photo folder are matched by first and last name. Leave Initials empty to use the first letters of the name."
+        }
+        if !isPCOConfigured {
+            return "Planning Center isn't set up for this tab yet. You can still set the team and position now; they resolve once it is."
+        }
+        return ""
+    }
+
+    private var personSection: some View {
+        ModuleSettingsSection("Person", footnote: personSectionFootnote) {
+            ModuleSettingsRow("Source") {
+                Picker("Source", selection: Binding(
                     get: { model.source },
                     set: { newValue in
                         // Only flip the source here. Persisting immediately can cause the inspector to
@@ -1523,267 +1533,225 @@ struct PersonModuleSettingsView: View {
                     }
                 )) {
                     Text("Custom").tag(PersonTileSource.custom)
-                    Text("PCO Team").tag(PersonTileSource.pcoTeam)
+                    Text("PCO team").tag(PersonTileSource.pcoTeam)
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
 
-                if model.source == .custom {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            TextField("First Name", text: $draftFirstName)
-                            TextField("Last Name", text: $draftLastName)
-                        }
-                        .onChange(of: draftFirstName, initial: false) { oldValue, _ in
-                            customNameDraftChanged(previous: PersonNameParts(first: oldValue, last: draftLastName))
-                        }
-                        .onChange(of: draftLastName, initial: false) { oldValue, _ in
-                            customNameDraftChanged(previous: PersonNameParts(first: draftFirstName, last: oldValue))
-                        }
-
-                        Text("Photos in your photo folder are matched by first and last name.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-
-                        TextField("Role / Position", text: $draftRole)
-                            .onChange(of: draftRole, initial: false) { _, newValue in
-                                scheduleDraftPersist()
-                            }
-
-                        TextField("Initials", text: $draftInitials, prompt: Text(draftNameParts.initials.isEmpty ? "Initials" : draftNameParts.initials))
-                            .onChange(of: draftInitials, initial: false) { _, newValue in
-                                scheduleDraftPersist()
-                            }
-                        Text("Leave Initials empty to use the first letters of the name.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-
-                        if isPCOConfigured {
-                            pcoPersonLinkSection
-                        }
+            if model.source == .custom {
+                customPersonFields
+            } else if isPCOConfigured {
+                pcoPositionPickers
+            } else {
+                ModuleSettingsTextFieldRow("Team", text: $draftPCOTeam, prompt: "Optional")
+                    .onChange(of: draftPCOTeam, initial: false) { _, _ in
+                        scheduleDraftPersist()
                     }
-                } else {
-                    if isPCOConfigured {
-                        VStack(alignment: .leading, spacing: 6) {
-                            // Optional Team picker (when the full catalog is provided)
-                            if !availablePositionsByTeamName.isEmpty {
-                                let teamNames = Array(availablePositionsByTeamName.keys)
-                                    .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
 
-                                Picker("Team", selection: Binding(
-                                    get: { (model.pcoTeamName ?? "") },
-                                    set: { newValue in
-                                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        model.pcoTeamName = trimmed.isEmpty ? nil : trimmed
+                ModuleSettingsTextFieldRow("Position", text: $draftPCOPosition)
+                    .onChange(of: draftPCOPosition, initial: false) { _, _ in
+                        // Clear any previously resolved person so the tile shows a placeholder
+                        // until PCO data becomes available.
+                        draftName = ""
+                        draftRole = ""
+                        draftInitials = ""
+                        scheduleDraftPersist()
+                    }
+            }
+        }
+    }
 
-                                        // Changing teams invalidates any previously resolved person.
-                                        model.name = ""
-                                        model.role = ""
-                                        model.initials = ""
+    @ViewBuilder
+    private var customPersonFields: some View {
+        ModuleSettingsTextFieldRow("First name", text: $draftFirstName)
+            .onChange(of: draftFirstName, initial: false) { oldValue, _ in
+                customNameDraftChanged(previous: PersonNameParts(first: oldValue, last: draftLastName))
+            }
+        ModuleSettingsTextFieldRow("Last name", text: $draftLastName)
+            .onChange(of: draftLastName, initial: false) { oldValue, _ in
+                customNameDraftChanged(previous: PersonNameParts(first: draftFirstName, last: oldValue))
+            }
 
-                                        // If the current position isn't valid for the new team, clear it.
-                                        if let t = model.pcoTeamName,
-                                           let positions = availablePositionsByTeamName[t],
-                                           !positions.isEmpty,
-                                           let current = model.pcoPositionName,
-                                           !current.isEmpty,
-                                           !positions.contains(current) {
-                                            model.pcoPositionName = nil
-                                        }
-                                        model.pcoAssignmentSlot = nil
+        ModuleSettingsTextFieldRow("Role", text: $draftRole, prompt: "Role or position")
+            .onChange(of: draftRole, initial: false) { _, _ in
+                scheduleDraftPersist()
+            }
 
-                                        persistDeferred()
-                                    }
-                                )) {
-                                    ForEach(teamNames, id: \.self) { team in
-                                        Text(team).tag(team)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                                .task(id: teamNames.joined(separator: "|")) {
-                                    // Default to the first team when not set.
-                                    // Yield once so we don't mutate bindings during the same view update pass.
-                                    await Task.yield()
+        // Empty, the field shows the initials the tile will use.
+        ModuleSettingsTextFieldRow(
+            "Initials",
+            text: $draftInitials,
+            prompt: draftNameParts.initials.isEmpty ? "From the name" : draftNameParts.initials
+        )
+        .onChange(of: draftInitials, initial: false) { _, _ in
+            scheduleDraftPersist()
+        }
+    }
 
-                                    // Only auto-default when we're in PCO mode.
-                                    guard model.source == .pcoTeam else { return }
+    @ViewBuilder
+    private var pcoPositionPickers: some View {
+        // Optional Team picker (when the full catalog is provided)
+        if !availablePositionsByTeamName.isEmpty {
+            let teamNames = Array(availablePositionsByTeamName.keys)
+                .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
 
-                                    let current = (model.pcoTeamName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                                    if current.isEmpty, let first = teamNames.first {
-                                        await MainActor.run {
-                                            model.pcoTeamName = first
-                                        }
-                                        // Persist on the next tick (separate from the binding mutation).
-                                        persistDeferred()
-                                    }
-                                }
-                            }
+            ModuleSettingsRow("Team") {
+                Picker("Team", selection: Binding(
+                    get: { (model.pcoTeamName ?? "") },
+                    set: { newValue in
+                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        model.pcoTeamName = trimmed.isEmpty ? nil : trimmed
 
-                            // Position picker
-                            Picker("Position", selection: Binding(
-                                get: { model.pcoPositionName ?? "" },
-                                set: { newValue in
-                                    let newPos = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    let prior = (model.pcoPositionName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        // Changing teams invalidates any previously resolved person.
+                        model.name = ""
+                        model.role = ""
+                        model.initials = ""
 
-                                    model.pcoPositionName = newPos.isEmpty ? nil : newPos
-
-                                    // If the user changed positions, clear any previously resolved person
-                                    // so the tile can display "Not Assigned" until a new match resolves.
-                                    if newPos != prior {
-                                        model.name = ""
-                                        model.role = ""
-                                        model.initials = ""
-                                        model.pcoAssignmentSlot = nil
-                                    }
-
-                                    persistDeferred()
-                                }
-                            )) {
-                                let selected = (model.pcoPositionName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-
-                                let baseList: [String] = {
-                                    // If we have a team catalog, prefer that team's positions.
-                                    if !availablePositionsByTeamName.isEmpty,
-                                       let team = model.pcoTeamName,
-                                       let positions = availablePositionsByTeamName[team],
-                                       !positions.isEmpty {
-                                        return positions
-                                    }
-                                    // Fallback: legacy flat list.
-                                    return availablePositions
-                                }()
-
-                                let merged: [String] = {
-                                    // Preserve incoming ordering; append selected if it isn't present.
-                                    var ordered: [String] = []
-                                    for p in baseList {
-                                        if !ordered.contains(p) { ordered.append(p) }
-                                    }
-                                    if !selected.isEmpty, !ordered.contains(selected) {
-                                        ordered.append(selected)
-                                    }
-                                    return ordered
-                                }()
-
-                                ForEach(merged, id: \.self) { position in
-                                    Text(position).tag(position)
-                                }
-                            }
-                            .pickerStyle(.menu)
-
-                            if currentAssignmentCandidates.count > 1 {
-                                Picker("Assignment", selection: Binding(
-                                    get: {
-                                        let slot = model.pcoAssignmentSlot ?? 0
-                                        return currentAssignmentCandidates.indices.contains(slot) ? slot : 0
-                                    },
-                                    set: { newValue in
-                                        guard currentAssignmentCandidates.indices.contains(newValue) else { return }
-                                        model.pcoAssignmentSlot = newValue
-                                        model.name = currentAssignmentCandidates[newValue]
-                                        model.initials = ""
-                                        persistDeferred()
-                                    }
-                                )) {
-                                    ForEach(Array(currentAssignmentCandidates.enumerated()), id: \.offset) { index, personName in
-                                        Text(personName).tag(index)
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                            }
-
-                            Toggle("Show PCO badge", isOn: Binding(
-                                get: { model.showPCOBadge },
-                                set: { newValue in
-                                    model.showPCOBadge = newValue
-                                    persistDeferred()
-                                }
-                            ))
-                            .toggleStyle(SwitchToggleStyle())
-
-                            Toggle("Show PCO team", isOn: Binding(
-                                get: { model.showPCOTeam },
-                                set: { newValue in
-                                    model.showPCOTeam = newValue
-                                    persistDeferred()
-                                }
-                            ))
-                            .toggleStyle(SwitchToggleStyle())
+                        // If the current position isn't valid for the new team, clear it.
+                        if let t = model.pcoTeamName,
+                           let positions = availablePositionsByTeamName[t],
+                           !positions.isEmpty,
+                           let current = model.pcoPositionName,
+                           !current.isEmpty,
+                           !positions.contains(current) {
+                            model.pcoPositionName = nil
                         }
-                    } else {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("PCO is not configured for this tab yet.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                        model.pcoAssignmentSlot = nil
 
-                            Text("You can still set the Team/Position now; once PCO is configured these will resolve automatically.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-
-                            TextField("Team (optional)", text: $draftPCOTeam)
-                                .onChange(of: draftPCOTeam, initial: false) { _, newValue in
-                                    scheduleDraftPersist()
-                                }
-
-                            TextField("Position", text: $draftPCOPosition)
-                                .onChange(of: draftPCOPosition, initial: false) { _, newValue in
-                                    // Clear any previously resolved person so the tile shows a placeholder
-                                    // until PCO data becomes available.
-                                    draftName = ""
-                                    draftRole = ""
-                                    draftInitials = ""
-                                    scheduleDraftPersist()
-                                }
-
-                            Toggle("Show PCO badge", isOn: Binding(
-                                get: { model.showPCOBadge },
-                                set: { newValue in
-                                    model.showPCOBadge = newValue
-                                    persistDeferred()
-                                }
-                            ))
-                            .toggleStyle(SwitchToggleStyle())
-
-                            Toggle("Show PCO team", isOn: Binding(
-                                get: { model.showPCOTeam },
-                                set: { newValue in
-                                    model.showPCOTeam = newValue
-                                    persistDeferred()
-                                }
-                            ))
-                            .toggleStyle(SwitchToggleStyle())
-                        }
+                        persistDeferred()
+                    }
+                )) {
+                    ForEach(teamNames, id: \.self) { team in
+                        Text(team).tag(team)
                     }
                 }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(maxWidth: 220)
+            }
+            .task(id: teamNames.joined(separator: "|")) {
+                // Default to the first team when not set.
+                // Yield once so we don't mutate bindings during the same view update pass.
+                await Task.yield()
 
-                Divider()
+                // Only auto-default when we're in PCO mode.
+                guard model.source == .pcoTeam else { return }
 
-                // MARK: - Layout
-                HStack {
-                    Text("Header Position")
-                    Spacer()
-                    Picker("Header Position", selection: Binding(
-                        get: { model.headerPosition },
-                        set: { newValue in
-                            model.headerPosition = newValue
-                            persistDeferred()
-                        }
-                    )) {
-                        ForEach(TileHeaderPosition.allCases) { position in
-                            Text(position.label).tag(position)
-                        }
+                let current = (model.pcoTeamName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if current.isEmpty, let first = teamNames.first {
+                    await MainActor.run {
+                        model.pcoTeamName = first
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 160)
+                    // Persist on the next tick (separate from the binding mutation).
+                    persistDeferred()
                 }
+            }
+        }
+
+        ModuleSettingsRow("Position") {
+            Picker("Position", selection: Binding(
+                get: { model.pcoPositionName ?? "" },
+                set: { newValue in
+                    let newPos = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let prior = (model.pcoPositionName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+                    model.pcoPositionName = newPos.isEmpty ? nil : newPos
+
+                    // If the user changed positions, clear any previously resolved person
+                    // so the tile can display "Not Assigned" until a new match resolves.
+                    if newPos != prior {
+                        model.name = ""
+                        model.role = ""
+                        model.initials = ""
+                        model.pcoAssignmentSlot = nil
+                    }
+
+                    persistDeferred()
+                }
+            )) {
+                ForEach(pcoPositionChoices, id: \.self) { position in
+                    Text(position).tag(position)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .frame(maxWidth: 220)
+        }
+
+        if currentAssignmentCandidates.count > 1 {
+            ModuleSettingsRow("Assignment") {
+                Picker("Assignment", selection: Binding(
+                    get: {
+                        let slot = model.pcoAssignmentSlot ?? 0
+                        return currentAssignmentCandidates.indices.contains(slot) ? slot : 0
+                    },
+                    set: { newValue in
+                        guard currentAssignmentCandidates.indices.contains(newValue) else { return }
+                        model.pcoAssignmentSlot = newValue
+                        model.name = currentAssignmentCandidates[newValue]
+                        model.initials = ""
+                        persistDeferred()
+                    }
+                )) {
+                    ForEach(Array(currentAssignmentCandidates.enumerated()), id: \.offset) { index, personName in
+                        Text(personName).tag(index)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(maxWidth: 220)
+            }
+        }
+    }
+
+    /// The chosen team's positions (or the flat list without a team catalog), plus the stored
+    /// position when it isn't among them, so the picker still names it.
+    private var pcoPositionChoices: [String] {
+        let selected = (model.pcoPositionName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseList: [String] = {
+            if !availablePositionsByTeamName.isEmpty,
+               let team = model.pcoTeamName,
+               let positions = availablePositionsByTeamName[team],
+               !positions.isEmpty {
+                return positions
+            }
+            return availablePositions
+        }()
+        var ordered: [String] = []
+        for position in baseList where !ordered.contains(position) {
+            ordered.append(position)
+        }
+        if !selected.isEmpty, !ordered.contains(selected) {
+            ordered.append(selected)
+        }
+        return ordered
+    }
+
+    private var displaySection: some View {
+        ModuleSettingsSection("Display") {
+            ModuleSettingsRow("Header position") {
+                Picker("Header position", selection: Binding(
+                    get: { model.headerPosition },
+                    set: { newValue in
+                        model.headerPosition = newValue
+                        persistDeferred()
+                    }
+                )) {
+                    ForEach(TileHeaderPosition.allCases) { position in
+                        Text(position.label).tag(position)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
 #if os(macOS)
-                .help("Choose whether the name/role/initials block sits at the top or bottom of the tile.")
+            .help("Choose whether the name/role/initials block sits at the top or bottom of the tile.")
 #endif
 
-                Divider()
-
-                // MARK: - Background Image (matches old inspector)
+            ModuleSettingsRow("Show name as") {
                 Picker("Show name as", selection: Binding(
                     get: { model.nameStyle },
                     set: { newValue in
@@ -1795,17 +1763,47 @@ struct PersonModuleSettingsView: View {
                         Text(style.title).tag(style)
                     }
                 }
+                .labelsHidden()
+                .fixedSize()
+            }
 
-                Toggle("Show photo background", isOn: Binding(
-                    get: { model.showPhotoBackground },
+            if model.source == .pcoTeam {
+                Toggle("Show PCO badge", isOn: Binding(
+                    get: { model.showPCOBadge },
                     set: { newValue in
-                        model.showPhotoBackground = newValue
+                        model.showPCOBadge = newValue
                         persistDeferred()
                     }
                 ))
-                .toggleStyle(SwitchToggleStyle())
 
-                if model.showPhotoBackground {
+                Toggle("Show PCO team", isOn: Binding(
+                    get: { model.showPCOTeam },
+                    set: { newValue in
+                        model.showPCOTeam = newValue
+                        persistDeferred()
+                    }
+                ))
+            }
+        }
+    }
+
+    private var photoBackgroundSection: some View {
+        ModuleSettingsSection(
+            "Photo background",
+            footnote: model.showPhotoBackground
+                ? PersonPhotoSource.settingsFootnote + " A background image chosen here always wins."
+                : nil
+        ) {
+            Toggle("Show photo background", isOn: Binding(
+                get: { model.showPhotoBackground },
+                set: { newValue in
+                    model.showPhotoBackground = newValue
+                    persistDeferred()
+                }
+            ))
+
+            if model.showPhotoBackground {
+                ModuleSettingsRow("Photos from") {
                     Picker("Photos from", selection: Binding(
                         get: { model.photoSource },
                         set: { newValue in
@@ -1817,213 +1815,100 @@ struct PersonModuleSettingsView: View {
                             Text(source.title).tag(source)
                         }
                     }
-                    Text(PersonPhotoSource.settingsFootnote + " A background image chosen below always wins.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .labelsHidden()
                 }
 
-                if model.showPhotoBackground, !backgroundDisplayName.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Background Image")
-                            Spacer()
-                            Text(backgroundDisplayName)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                        Text("This image is currently being used for this person tile.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("Background Image: using automatic/default background from your configured folder.")
-                        .font(.caption2)
+                ModuleSettingsRow("Image") {
+                    Text(backgroundDisplayName.isEmpty ? "Automatic" : backgroundDisplayName)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
                 }
 
                 HStack(spacing: 12) {
 #if os(macOS)
-                    Button("Choose Image…") {
-                        model.showPhotoBackground = true
+                    Button("Choose image…") {
                         isPresentingImageImporter = true
                     }
-
-                    if model.showPhotoBackground, !backgroundDisplayName.isEmpty {
-                        Button("Use Default Background") {
+                    .dashboardLinkButtonStyle()
+#endif
+                    if !backgroundDisplayName.isEmpty {
+                        Button("Use automatic image") {
                             model.backgroundImageName = nil
                             persistDeferred()
                         }
-                    }
-#else
-                    // iOS: no file picker here yet; still allow clearing.
-                    if model.showPhotoBackground, !backgroundDisplayName.isEmpty {
-                        Button("Use Default Background") {
-                            model.backgroundImageName = nil
-                            persistDeferred()
-                        }
-                    }
-#endif
-                }
-                .font(.caption)
-
-#if os(macOS)
-                .fileImporter(
-                    isPresented: $isPresentingImageImporter,
-                    allowedContentTypes: [UTType.image],
-                    allowsMultipleSelection: false
-                ) { result in
-                    if case .success(let urls) = result, let url = urls.first {
-                        model.backgroundImageName = url.path
-                        model.showPhotoBackground = true
-                        persistDeferred()
+                        .dashboardLinkButtonStyle()
                     }
                 }
-#endif
 
-                // Overlay
-                HStack {
-                    Text("Image Darken Overlay")
-                    Slider(value: Binding(
+                percentSlider(
+                    "Darken",
+                    value: Binding(
                         get: { model.imageOverlayOpacity },
-                        set: { newValue in
-                            model.imageOverlayOpacity = newValue
-                            persistDeferred()
-                        }
-                    ), in: 0.0...1.0)
-
-                    let overlayPercentBinding = Binding<Double>(
-                        get: { round(model.imageOverlayOpacity * 100.0) },
-                        set: { newValue in
-                            let rounded = round(newValue)
-                            let clamped = max(0.0, min(100.0, rounded))
-                            model.imageOverlayOpacity = clamped / 100.0
-                            persistDeferred()
-                        }
-                    )
-
-                    HStack(spacing: 2) {
-                        DeferredNumberField(value: overlayPercentBinding, formatter: Self.percentFormatter)
-                            .frame(width: 40)
-                            .multilineTextAlignment(.trailing)
-                        Text("%")
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-
-                    Button {
-                        // Default overlay matches `PersonTileModel` default (0.4)
-                        model.imageOverlayOpacity = 0.4
-                        persistDeferred()
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption2)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Reset overlay to default")
-                }
-                .font(.caption)
-
-                // Offsets
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Background Image Position")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    // Horizontal
-                    HStack {
-                        Text("Horizontal")
-                        Slider(value: Binding(
-                            get: { model.backgroundOffsetX },
-                            set: { newValue in
-                                model.backgroundOffsetX = newValue
-                                persistDeferred()
-                            }
-                        ), in: -1.0...1.0)
-
-                        let horizontalPercentBinding = Binding<Double>(
-                            get: { round(model.backgroundOffsetX * 100.0) },
-                            set: { newValue in
-                                let rounded = round(newValue)
-                                let clamped = max(-100.0, min(100.0, rounded))
-                                model.backgroundOffsetX = clamped / 100.0
-                                persistDeferred()
-                            }
-                        )
-
-                        HStack(spacing: 2) {
-                            DeferredNumberField(value: horizontalPercentBinding, formatter: Self.percentFormatter)
-                                .frame(width: 40)
-                                .multilineTextAlignment(.trailing)
-                            Text("%")
-                        }
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-
-                        Button {
-                            model.backgroundOffsetX = 0.0
-                            persistDeferred()
-                        } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Reset horizontal offset")
-                    }
-                    .font(.caption)
-
-                    // Vertical
-                    HStack {
-                        Text("Vertical")
-                        Slider(value: Binding(
-                            get: { model.backgroundOffsetY },
-                            set: { newValue in
-                                model.backgroundOffsetY = newValue
-                                persistDeferred()
-                            }
-                        ), in: -1.0...1.0)
-
-                        let verticalPercentBinding = Binding<Double>(
-                            get: { round(model.backgroundOffsetY * 100.0) },
-                            set: { newValue in
-                                let rounded = round(newValue)
-                                let clamped = max(-100.0, min(100.0, rounded))
-                                model.backgroundOffsetY = clamped / 100.0
-                                persistDeferred()
-                            }
-                        )
-
-                        HStack(spacing: 2) {
-                            DeferredNumberField(value: verticalPercentBinding, formatter: Self.percentFormatter)
-                                .frame(width: 40)
-                                .multilineTextAlignment(.trailing)
-                            Text("%")
-                        }
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-
-                        Button {
-                            model.backgroundOffsetY = 0.0
-                            persistDeferred()
-                        } label: {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.caption2)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Reset vertical offset")
-                    }
-                    .font(.caption)
-                }
+                        set: { model.imageOverlayOpacity = $0; persistDeferred() }
+                    ),
+                    range: 0...1,
+                    defaultValue: 0.4
+                )
+                percentSlider(
+                    "Horizontal position",
+                    value: Binding(
+                        get: { model.backgroundOffsetX },
+                        set: { model.backgroundOffsetX = $0; persistDeferred() }
+                    ),
+                    range: -1...1,
+                    defaultValue: 0
+                )
+                percentSlider(
+                    "Vertical position",
+                    value: Binding(
+                        get: { model.backgroundOffsetY },
+                        set: { model.backgroundOffsetY = $0; persistDeferred() }
+                    ),
+                    range: -1...1,
+                    defaultValue: 0
+                )
             }
         }
-        .toggleStyle(.switch)
-        .task(id: "draft-sync-\(model.source.rawValue)-\(model.pcoTeamName ?? "")-\(model.pcoPositionName ?? "")") {
-            // Initialize / resync drafts when switching source or when incoming model changes.
-            syncDraftsFromModel()
+#if os(macOS)
+        .fileImporter(
+            isPresented: $isPresentingImageImporter,
+            allowedContentTypes: [UTType.image],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                model.backgroundImageName = url.path
+                model.showPhotoBackground = true
+                persistDeferred()
+            }
         }
-        .onDisappear {
-            // Ensure the latest edits are saved when closing the inspector.
-            persistDeferred()
+#endif
+    }
+
+    /// A slider with its value as a percentage on the right, and a reset button when it is
+    /// away from the default.
+    private func percentSlider(
+        _ title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        defaultValue: Double
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ModuleSettingsRow(title) {
+                HStack(spacing: 2) {
+                    Text("\(Int(round(value.wrappedValue * 100)))%")
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    ModuleSettingsResetButton(
+                        title.lowercased(),
+                        isVisible: abs(value.wrappedValue - defaultValue) > 0.005
+                    ) {
+                        value.wrappedValue = defaultValue
+                    }
+                }
+            }
+            Slider(value: value, in: range)
         }
     }
 }

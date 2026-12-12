@@ -33,6 +33,56 @@ final class DashboardEditingEfficiencyTests: XCTestCase {
         XCTAssertEqual(offset, CGSize(width: 0, height: 900))
     }
 
+    func testNewTilePrefersAFreeSpotInTheVisibleAreaOverANearerOneUnderTheToolbar() {
+        // The spot at the aim is taken and so is the one below it; the nearest free spot
+        // after those is above, which is under the toolbar (outside the visible area).
+        let aimed = CGRect(x: 400, y: 350, width: 200, height: 100)
+        let below = CGRect(x: 400, y: 470, width: 200, height: 100)
+        let visible = CGRect(x: 0, y: 300, width: 2000, height: 700)
+        let offset = DashboardTilePlacement.freeOffset(
+            centeredOn: CGPoint(x: 500, y: 400),
+            tileSize: defaultSize,
+            existingRects: [aimed, below],
+            canvasSize: CGSize(width: 2000, height: 1000),
+            visibleRect: visible
+        )
+        let placed = CGRect(origin: CGPoint(x: offset.width, y: offset.height), size: defaultSize)
+        XCTAssertTrue(visible.contains(placed))
+        XCTAssertFalse(placed.intersects(aimed))
+        XCTAssertFalse(placed.intersects(below))
+        // Beside the aim (right before left on a tie), not up under the toolbar.
+        XCTAssertEqual(placed.midY, 400)
+    }
+
+    func testNewTileFallsBackToTheWholeCanvasWhenTheVisibleAreaIsFull() {
+        let visible = CGRect(x: 400, y: 350, width: 200, height: 100)
+        let offset = DashboardTilePlacement.freeOffset(
+            centeredOn: CGPoint(x: 500, y: 400),
+            tileSize: defaultSize,
+            existingRects: [visible],
+            canvasSize: CGSize(width: 2000, height: 1000),
+            visibleRect: visible
+        )
+        let placed = CGRect(origin: CGPoint(x: offset.width, y: offset.height), size: defaultSize)
+        XCTAssertFalse(placed.intersects(visible))
+    }
+
+    func testVisibleCanvasRectTakesOffTheInsetsAndFollowsPanAndZoom() {
+        let rect = DashboardTilePlacement.visibleCanvasRect(
+            viewportSize: CGSize(width: 1000, height: 800),
+            insets: (top: 80, leading: 0, bottom: 40, trailing: 400),
+            pan: CGSize(width: 100, height: 0),
+            zoom: 2
+        )
+        XCTAssertEqual(rect, CGRect(x: -50, y: 40, width: 300, height: 340))
+        XCTAssertNil(DashboardTilePlacement.visibleCanvasRect(
+            viewportSize: CGSize(width: 300, height: 800),
+            insets: (top: 0, leading: 0, bottom: 0, trailing: 400),
+            pan: .zero,
+            zoom: 1
+        ))
+    }
+
     func testNewTileMovesNextToATileAlreadyUnderTheClick() {
         let occupied = CGRect(x: 400, y: 350, width: 200, height: 100)
         let offset = DashboardTilePlacement.freeOffset(

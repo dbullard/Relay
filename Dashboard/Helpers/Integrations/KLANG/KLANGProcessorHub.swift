@@ -170,7 +170,7 @@ final class KLANGMeterSource: ConsoleMeterSource {
 
     var failureReason: String? {
         guard let client = KLANGProcessorHub.shared.client(for: deviceID) else {
-            return "Relay isn't reading this processor. Check its address in Settings > Devices."
+            return "Relay isn't reading this processor. Check its address in Settings › External Devices."
         }
         switch client.snapshot.phase {
         case .failed(let reason): return reason

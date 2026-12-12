@@ -76,11 +76,18 @@ extension DashboardModuleModel {
     static func newModule(kind: DashboardModuleKind, order: Int) -> DashboardModuleModel {
         switch kind {
         case .time:
-            return DashboardModuleModel(kind: kind, order: order, timeConfig: TimeModuleConfig.default())
+            // A new clock fills its module; saved ones keep the size they were set up at.
+            var config = TimeModuleConfig.default()
+            config.clockFillsTile = true
+            return DashboardModuleModel(kind: kind, order: order, timeConfig: config)
         case .timecode:
             return DashboardModuleModel(kind: kind, order: order, timecodeConfig: TimecodeModuleConfig.default())
         case .dawTransport:
-            return DashboardModuleModel(kind: kind, order: order, dawTransportConfig: DAWTransportModuleConfiguration.default())
+            // The connection line already names the DAW, so a new module leaves out the
+            // "DAW Transport" title and gives the counter and buttons the room.
+            var config = DAWTransportModuleConfiguration.default()
+            config.showHeader = false
+            return DashboardModuleModel(kind: kind, order: order, dawTransportConfig: config)
         default:
             return DashboardModuleModel(kind: kind, order: order)
         }
@@ -118,7 +125,7 @@ enum DashboardModuleCatalog {
 
             .init(id: "text", title: "Text", subtitle: "Custom note or label", systemImage: "text.alignleft", category: .utility, kind: .text(TextModuleModel(header: nil, content: defaultText)), isPreview: false),
             .init(id: "image", title: "Image", subtitle: "Custom logo or image, imported and downsized", systemImage: "photo", category: .utility, kind: .image(ImageModuleModel()), isPreview: false),
-            .init(id: "rosterPicker", title: "Picker", subtitle: "Choose a value based on Roster list, setup in tab settings.", systemImage: "list.bullet.below.rectangle", category: .utility, kind: .rosterPicker(RosterPickerModuleModel()), isPreview: false),
+            .init(id: "rosterPicker", title: "Picker", subtitle: "Pick one value from a roster column", systemImage: "list.bullet.below.rectangle", category: .utility, kind: .rosterPicker(RosterPickerModuleModel()), isPreview: false),
             .init(id: "document", title: "Document", subtitle: "PDF or Word document", systemImage: "doc.richtext", category: .utility, kind: .document(DocumentModuleModel()), isPreview: false),
             .init(id: "webpage", title: "Webpage", subtitle: "Single webpage view with optional auto-refresh", systemImage: "globe", category: .utility, kind: .webpage(WebpageModuleModel()), isPreview: false),
             .init(id: "time", title: "Time", subtitle: "Clock/date, timers", systemImage: "clock", category: .utility, kind: .time, isPreview: false),

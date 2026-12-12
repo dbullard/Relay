@@ -127,18 +127,8 @@ struct RosterPickerModuleView: View {
             )
     }
 
-    @ViewBuilder
     private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(emptyTitle)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text(emptySubtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        ModuleEmptyState(emptyTitle, systemImage: "list.bullet.rectangle", hint: emptySubtitle)
     }
 
     private var emptyTitle: String {
@@ -159,12 +149,12 @@ struct RosterPickerModuleView: View {
 
     private var emptySubtitle: String {
         if resolvedRoster.columns.isEmpty || resolvedRoster.rows.isEmpty {
-            return "Open Rosters to add columns and data."
+            return "Add columns and rows in Rosters."
         }
         if selectedColumn == nil || selectedRow == nil {
-            return "Open the module settings and select which roster column and row this picker should display."
+            return "Choose a column and row in this tile's settings."
         }
-        return "The selected row does not contain data for this column."
+        return "This row has nothing in that column."
     }
 }
 
@@ -242,47 +232,9 @@ struct RosterPickerModuleSettingsView: View {
     }
 
     var body: some View {
-        GroupBox("Picker Module") {
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("Roster", selection: Binding(
-                    get: { model.selectedRosterID?.uuidString ?? "" },
-                    set: { newValue in
-                        let newID = UUID(uuidString: newValue)
-                        if model.selectedRosterID != newID {
-                            model.selectedRosterID = newID
-                            model.selectedColumnID = nil
-                            model.selectedRowID = nil
-                            // Cache the selected roster's data so the tile view can use it
-                            if let id = newID, let roster = sharedRosters.first(where: { $0.id == id }) {
-                                model.cachedRosterColumns = roster.columns
-                                model.cachedRosterRows = roster.rows
-                            } else {
-                                model.cachedRosterColumns = nil
-                                model.cachedRosterRows = nil
-                            }
-                        }
-                        persistDeferred()
-                    }
-                )) {
-                    Text("Tab default").tag("")
-                    if sharedRosters.isEmpty {
-                        Text("No shared rosters").tag("__none__")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(sharedRosters) { roster in
-                            Text(rosterPickerLabel(roster)).tag(roster.id.uuidString)
-                        }
-                    }
-                }
-                .pickerStyle(.menu)
-
-                if sharedRosters.isEmpty {
-                    Text("Create shared rosters in the Rosters panel to select them here.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                TextField("Title", text: Binding(
+        VStack(alignment: .leading, spacing: 12) {
+            ModuleSettingsSection("Title") {
+                TextField("Optional title", text: Binding(
                     get: { model.header ?? "" },
                     set: { newValue in
                         let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -290,62 +242,7 @@ struct RosterPickerModuleSettingsView: View {
                         persistDeferred()
                     }
                 ))
-
-                if resolvedColumns.isEmpty {
-                    Text("Add roster columns and rows in Rosters before configuring this module.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Picker("Column", selection: Binding(
-                        get: { model.selectedColumnID ?? "" },
-                        set: { newValue in
-                            model.selectedColumnID = newValue.isEmpty ? nil : newValue
-                            if !availableRows.contains(where: { $0.id == model.selectedRowID }) {
-                                model.selectedRowID = availableRows.first?.id
-                            }
-                            persistDeferred()
-                        }
-                    )) {
-                        Text("Select…").tag("")
-                        ForEach(resolvedColumns) { column in
-                            Text(column.title).tag(column.id.uuidString)
-                        }
-                    }
-                    .pickerStyle(.menu)
-
-                    Picker("Row", selection: Binding(
-                        get: { model.selectedRowID?.uuidString ?? "" },
-                        set: { newValue in
-                            model.selectedRowID = UUID(uuidString: newValue)
-                            persistDeferred()
-                        }
-                    )) {
-                        Text("Select…").tag("")
-                        ForEach(Array(availableRows.enumerated()), id: \.element.id) { index, row in
-                            Text(rowLabel(row, index: index)).tag(row.id.uuidString)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .disabled(model.selectedColumnID == nil || availableRows.isEmpty)
-                }
-
-                Toggle("Show column name", isOn: Binding(
-                    get: { model.showsColumnName },
-                    set: { newValue in
-                        model.showsColumnName = newValue
-                        persistDeferred()
-                    }
-                ))
-                .toggleStyle(.switch)
-
-                Toggle("Show row number", isOn: Binding(
-                    get: { model.showsRowNumber },
-                    set: { newValue in
-                        model.showsRowNumber = newValue
-                        persistDeferred()
-                    }
-                ))
-                .toggleStyle(.switch)
+                .textFieldStyle(.roundedBorder)
 
                 Toggle("Title background", isOn: Binding(
                     get: { model.showsHeaderBackground },
@@ -354,7 +251,108 @@ struct RosterPickerModuleSettingsView: View {
                         persistDeferred()
                     }
                 ))
-                .toggleStyle(.switch)
+            }
+
+            ModuleSettingsSection("Value") {
+                ModuleSettingsRow("Roster") {
+                    Picker("Roster", selection: Binding(
+                        get: { model.selectedRosterID?.uuidString ?? "" },
+                        set: { newValue in
+                            let newID = UUID(uuidString: newValue)
+                            if model.selectedRosterID != newID {
+                                model.selectedRosterID = newID
+                                model.selectedColumnID = nil
+                                model.selectedRowID = nil
+                                // Cache the selected roster's data so the tile view can use it
+                                if let id = newID, let roster = sharedRosters.first(where: { $0.id == id }) {
+                                    model.cachedRosterColumns = roster.columns
+                                    model.cachedRosterRows = roster.rows
+                                } else {
+                                    model.cachedRosterColumns = nil
+                                    model.cachedRosterRows = nil
+                                }
+                            }
+                            persistDeferred()
+                        }
+                    )) {
+                        Text("Tab default").tag("")
+                        if sharedRosters.isEmpty {
+                            Text("No shared rosters").tag("__none__")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(sharedRosters) { roster in
+                                Text(rosterPickerLabel(roster)).tag(roster.id.uuidString)
+                            }
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                }
+
+                if resolvedColumns.isEmpty {
+                    ModuleSettingsFootnote("Add columns and rows in Rosters to choose a value here.")
+                } else {
+                    ModuleSettingsRow("Column") {
+                        Picker("Column", selection: Binding(
+                            get: { model.selectedColumnID ?? "" },
+                            set: { newValue in
+                                model.selectedColumnID = newValue.isEmpty ? nil : newValue
+                                if !availableRows.contains(where: { $0.id == model.selectedRowID }) {
+                                    model.selectedRowID = availableRows.first?.id
+                                }
+                                persistDeferred()
+                            }
+                        )) {
+                            Text("Select…").tag("")
+                            ForEach(resolvedColumns) { column in
+                                Text(column.title).tag(column.id.uuidString)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                    }
+
+                    ModuleSettingsRow("Row") {
+                        Picker("Row", selection: Binding(
+                            get: { model.selectedRowID?.uuidString ?? "" },
+                            set: { newValue in
+                                model.selectedRowID = UUID(uuidString: newValue)
+                                persistDeferred()
+                            }
+                        )) {
+                            Text("Select…").tag("")
+                            ForEach(Array(availableRows.enumerated()), id: \.element.id) { index, row in
+                                Text(rowLabel(row, index: index)).tag(row.id.uuidString)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                    }
+                    .disabled(model.selectedColumnID == nil || availableRows.isEmpty)
+
+                    // One footnote: with no columns, the line above already says to open Rosters.
+                    if sharedRosters.isEmpty {
+                        ModuleSettingsFootnote("Create shared rosters in Rosters to choose one here.")
+                    }
+                }
+            }
+
+            ModuleSettingsSection("Display") {
+                Toggle("Show column name", isOn: Binding(
+                    get: { model.showsColumnName },
+                    set: { newValue in
+                        model.showsColumnName = newValue
+                        persistDeferred()
+                    }
+                ))
+
+                Toggle("Show row number", isOn: Binding(
+                    get: { model.showsRowNumber },
+                    set: { newValue in
+                        model.showsRowNumber = newValue
+                        persistDeferred()
+                    }
+                ))
             }
         }
         .task(id: "\(model.selectedRosterID?.uuidString ?? "")|\(resolvedColumns.count)|\(resolvedRows.count)|\(model.selectedColumnID ?? "")|\(model.selectedRowID?.uuidString ?? "")") {

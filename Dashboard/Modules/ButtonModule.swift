@@ -96,10 +96,11 @@ struct ButtonModuleModel: Identifiable, Equatable, Codable {
             var legacyActions: [ButtonActionEntry]
             if let entries = try container.decodeIfPresent([ButtonActionEntry].self, forKey: .actions) {
                 legacyActions = entries
-            } else {
-                let a = try container.decodeIfPresent(ButtonModuleAction.self, forKey: .action) ?? .internalCommand(.resetSpl)
+            } else if let a = try container.decodeIfPresent(ButtonModuleAction.self, forKey: .action) {
                 let o = try container.decodeIfPresent(AppControlRefreshDeviceOptions.self, forKey: .appControlRefreshDeviceOptions) ?? AppControlRefreshDeviceOptions()
                 legacyActions = [ButtonActionEntry(action: a, appControlRefreshDeviceOptions: o)]
+            } else {
+                legacyActions = []
             }
 
             // CRITICAL: use the module's id as the config id to preserve existing canvas wiring
@@ -234,8 +235,8 @@ enum ButtonModuleLiveModeRequirement: String, CaseIterable, Identifiable, Codabl
 
     var title: String {
         switch self {
-        case .liveOnly: return "Live Mode Only"
-        case .editOnly: return "Edit Mode Only"
+        case .liveOnly: return "Live Mode only"
+        case .editOnly: return "Edit mode only"
         case .always: return "Always"
         }
     }
@@ -250,9 +251,9 @@ enum ButtonModuleStateRequirement: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .any: return "Any State"
-        case .active: return "Only When Active"
-        case .inactive: return "Only When Inactive"
+        case .any: return "Any state"
+        case .active: return "Only when active"
+        case .inactive: return "Only when inactive"
         }
     }
 }
@@ -340,7 +341,9 @@ struct ButtonConfig: Identifiable, Equatable, Codable {
         id: UUID = UUID(),
         title: String = "Button",
         subtitle: String = "",
-        actions: [ButtonActionEntry] = [ButtonActionEntry()],
+        // A new button does nothing until a command is chosen: pressing a fresh one used to
+        // clear the SPL meters.
+        actions: [ButtonActionEntry] = [],
         icon: ButtonModuleIcon = ButtonModuleIcon(),
         behavior: ButtonModuleBehavior = ButtonModuleBehavior(),
         availability: ButtonModuleAvailability = ButtonModuleAvailability(),
@@ -381,10 +384,12 @@ struct ButtonConfig: Identifiable, Equatable, Codable {
         color = try container.decodeIfPresent(ButtonConfigColor.self, forKey: .color) ?? .default
         if let entries = try container.decodeIfPresent([ButtonActionEntry].self, forKey: .actions) {
             actions = entries
-        } else {
-            let legacyAction = try container.decodeIfPresent(ButtonModuleAction.self, forKey: .action) ?? .internalCommand(.resetSpl)
+        } else if let legacyAction = try container.decodeIfPresent(ButtonModuleAction.self, forKey: .action) {
             let legacyOptions = try container.decodeIfPresent(AppControlRefreshDeviceOptions.self, forKey: .appControlRefreshDeviceOptions) ?? AppControlRefreshDeviceOptions()
             actions = [ButtonActionEntry(action: legacyAction, appControlRefreshDeviceOptions: legacyOptions)]
+        } else {
+            // No saved command at all: none, rather than an invented one.
+            actions = []
         }
     }
 
@@ -730,13 +735,13 @@ enum ButtonModuleStateSource: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .none: return "None"
         case .liveMode: return "Live Mode"
-        case .splLogging: return "SPL Logging"
-        case .toggle: return "Toggle State"
+        case .splLogging: return "SPL logging"
+        case .toggle: return "Toggle state"
         case .running: return "Running"
-        case .error: return "Error State"
-        case .success: return "Last Result: Success"
-        case .failure: return "Last Result: Failure"
-        case .selectedTab: return "Selected Tab"
+        case .error: return "Error state"
+        case .success: return "Last result: success"
+        case .failure: return "Last result: failure"
+        case .selectedTab: return "Selected tab"
         }
     }
 }
@@ -861,24 +866,24 @@ enum InternalButtonCommand: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .resetSpl: return "Clear SPL Meters"
-        case .clearLiveTranscription: return "Clear Live Transcript"
-        case .selectFirstTab: return "Select First Tab"
-        case .selectPreviousTab: return "Select Previous Tab"
-        case .selectNextTab: return "Select Next Tab"
-        case .selectLastTab: return "Select Last Tab"
+        case .resetSpl: return "Clear SPL meters"
+        case .clearLiveTranscription: return "Clear live transcript"
+        case .selectFirstTab: return "Select first tab"
+        case .selectPreviousTab: return "Select previous tab"
+        case .selectNextTab: return "Select next tab"
+        case .selectLastTab: return "Select last tab"
         case .refreshPCO: return "Refresh Planning Center"
-        case .resyncDeviceNames: return "Resync Console + Wireless Names"
+        case .resyncDeviceNames: return "Resync console and wireless names"
         case .switchToCanvasView: return "Switch to Canvas View"
         case .switchToAutomationView: return "Switch to Automation View"
         case .enterLiveMode: return "Enter Live Mode"
         case .exitLiveMode: return "Exit Live Mode"
         case .toggleLiveMode: return "Toggle Live Mode"
-        case .saveDashboard: return "Save Dashboard"
-        case .saveDashboardAs: return "Save Dashboard As"
-        case .startSplLogging:  return "Start SPL Logging"
-        case .stopSplLogging:   return "Stop SPL Logging"
-        case .toggleSplLogging: return "Toggle SPL Logging"
+        case .saveDashboard: return "Save dashboard"
+        case .saveDashboardAs: return "Save dashboard as"
+        case .startSplLogging:  return "Start SPL logging"
+        case .stopSplLogging:   return "Stop SPL logging"
+        case .toggleSplLogging: return "Toggle SPL logging"
         }
     }
 
@@ -1756,30 +1761,31 @@ struct ButtonModuleSettingsView: View {
 
     @State private var midiDestinations: [MIDIDestinationOption] = []
     @State private var persistDebounceTask: Task<Void, Never>? = nil
-    @State private var expandedButtonIDs: Set<UUID> = []
+    /// The button whose settings show under the list. Falls back to the first button.
+    @State private var selectedButtonID: UUID? = nil
     @State private var expandedCommandIDs: Set<String> = []  // "configId:actionId"
-    @State private var expandedStateSectionIDs: Set<UUID> = []
-    @State private var expandedBehaviorSectionIDs: Set<UUID> = []
-    @State private var expandedAvailabilitySectionIDs: Set<UUID> = []
-    @State private var expandedFeedbackSectionIDs: Set<UUID> = []
     @State private var expandedActiveOverrideIDs: Set<UUID> = []
     @State private var expandedInactiveOverrideIDs: Set<UUID> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            inspectorCard(title: "Module Layout", subtitle: "Shared shape and spacing for all buttons in this module.") {
+            ModuleSettingsSection("Layout", footnote: "Shape and spacing shared by every button in this tile.") {
                 moduleLayoutSection
             }
 
-            inspectorCard(title: "Buttons", subtitle: "Each button can have its own commands, label, style, and behavior.") {
+            ModuleSettingsSection(
+                "Buttons",
+                footnote: model.buttons.count > 1 ? "Select a button to edit it below." : nil
+            ) {
                 buttonsSection
+            }
+
+            if let index = selectedButtonIndex {
+                buttonSettingsBody(for: buttonBinding(at: index))
             }
         }
         .onAppear {
             midiDestinations = MIDIDestinationDiscovery.currentDestinations()
-            if !model.buttons.isEmpty {
-                expandedButtonIDs = [model.buttons[0].id]
-            }
         }
         .onChange(of: model) { _, _ in
             persistDebounceTask?.cancel()
@@ -1791,38 +1797,16 @@ struct ButtonModuleSettingsView: View {
         }
     }
 
-    // MARK: - Module Layout Section
+    // MARK: - Layout Section
 
     private var moduleLayoutSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Corner Radius")
-                Slider(value: $model.sharedStyle.cornerRadius, in: 0...40)
-                DeferredNumberField(value: $model.sharedStyle.cornerRadius, formatter: numberFormatter)
-                    .frame(width: 48)
-            }
-            HStack {
-                Text("Horizontal Padding")
-                Slider(value: $model.sharedStyle.horizontalPadding, in: 0...40)
-                DeferredNumberField(value: $model.sharedStyle.horizontalPadding, formatter: numberFormatter)
-                    .frame(width: 48)
-            }
-            HStack {
-                Text("Vertical Padding")
-                Slider(value: $model.sharedStyle.verticalPadding, in: 0...30)
-                DeferredNumberField(value: $model.sharedStyle.verticalPadding, formatter: numberFormatter)
-                    .frame(width: 48)
-            }
-            HStack {
-                Text("Button Spacing")
-                Slider(value: $model.sharedStyle.buttonSpacing, in: 0...24)
-                DeferredNumberField(value: $model.sharedStyle.buttonSpacing, formatter: numberFormatter)
-                    .frame(width: 48)
-            }
+            numberSliderRow("Corner radius", value: $model.sharedStyle.cornerRadius, in: 0...40)
+            numberSliderRow("Horizontal padding", value: $model.sharedStyle.horizontalPadding, in: 0...40)
+            numberSliderRow("Vertical padding", value: $model.sharedStyle.verticalPadding, in: 0...30)
+            numberSliderRow("Button spacing", value: $model.sharedStyle.buttonSpacing, in: 0...24)
 
-            Divider()
-
-            Toggle("Fixed Columns Per Row", isOn: Binding(
+            Toggle("Fixed columns per row", isOn: Binding(
                 get: { model.layout.columnsPerRow != nil },
                 set: { enabled in
                     model.layout.columnsPerRow = enabled ? 2 : nil
@@ -1831,114 +1815,110 @@ struct ButtonModuleSettingsView: View {
             ))
 
             if let columns = model.layout.columnsPerRow {
-                Stepper("Columns: \(columns)", value: Binding(
-                    get: { columns },
-                    set: { model.layout.columnsPerRow = max(1, $0); onPersist() }
-                ), in: 1...8)
+                ModuleSettingsRow("Columns") {
+                    HStack(spacing: 8) {
+                        Text("\(columns)")
+                            .font(.body.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Stepper("Columns", value: Binding(
+                            get: { columns },
+                            set: { model.layout.columnsPerRow = max(1, $0); onPersist() }
+                        ), in: 1...8)
+                        .labelsHidden()
+                    }
+                }
             }
         }
-        .toggleStyle(.switch)
     }
 
     // MARK: - Buttons Section
 
+    private var selectedButtonIndex: Int? {
+        guard !model.buttons.isEmpty else { return nil }
+        if let selectedButtonID, let index = model.buttons.firstIndex(where: { $0.id == selectedButtonID }) {
+            return index
+        }
+        return 0
+    }
+
     private var buttonsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(model.buttons.enumerated()), id: \.element.id) { index, _ in
-                buttonAccordionCard(at: index)
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(model.buttons.enumerated()), id: \.element.id) { index, button in
+                buttonListRow(button, at: index)
             }
 
             Button {
                 addButton()
             } label: {
-                HStack {
-                    Image(systemName: "plus.circle")
-                    Text("Add Button")
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
+                Label("Add button", systemImage: "plus")
             }
-            .buttonStyle(.bordered)
+            .dashboardLinkButtonStyle()
+            .padding(.top, 6)
         }
     }
 
-    @ViewBuilder
-    private func buttonAccordionCard(at index: Int) -> some View {
-        let entry = buttonBinding(at: index)
-        let isExpanded = Binding<Bool>(
-            get: { expandedButtonIDs.contains(entry.wrappedValue.id) },
-            set: { newValue in
-                if newValue { expandedButtonIDs.insert(entry.wrappedValue.id) }
-                else { expandedButtonIDs.remove(entry.wrappedValue.id) }
-            }
-        )
-        let titleDisplay = entry.wrappedValue.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let headerLabel = titleDisplay.isEmpty ? "Button \(index + 1)" : "Button \(index + 1) — \(titleDisplay)"
+    private func buttonListRow(_ button: ButtonConfig, at index: Int) -> some View {
+        let isSelected = index == selectedButtonIndex
+        let trimmedTitle = button.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmedTitle.isEmpty ? "Button \(index + 1)" : trimmedTitle
 
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Button {
-                    isExpanded.wrappedValue.toggle()
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 12)
-                        Text(headerLabel)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                HStack(spacing: 4) {
-                    Button {
-                        moveButton(at: index, direction: -1)
-                    } label: {
-                        Image(systemName: "chevron.up")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Move up")
-                    .disabled(index == 0)
-
-                    Button {
-                        moveButton(at: index, direction: 1)
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Move down")
-                    .disabled(index == model.buttons.count - 1)
-                }
-
-                Button {
-                    removeButton(at: index)
-                } label: {
-                    Image(systemName: "minus.circle.fill")
+        return HStack(spacing: 8) {
+            Button {
+                selectedButtonID = button.id
+            } label: {
+                HStack(spacing: 8) {
+                    Text("\(index + 1)")
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .frame(minWidth: 14, alignment: .trailing)
+                    Text(name)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .help("Remove button")
-                .disabled(model.buttons.count <= 1)
+                .contentShape(Rectangle())
             }
-            .padding(10)
+            .buttonStyle(.plain)
+            .accessibilityLabel(name)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
 
-            if isExpanded.wrappedValue {
-                buttonSettingsBody(for: entry)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 10)
+            Button {
+                moveButton(at: index, direction: -1)
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.caption.weight(.semibold))
             }
+            .buttonStyle(.borderless)
+            .help("Move up")
+            .accessibilityLabel("Move \(name) up")
+            .disabled(index == 0)
+
+            Button {
+                moveButton(at: index, direction: 1)
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.borderless)
+            .help("Move down")
+            .accessibilityLabel("Move \(name) down")
+            .disabled(index == model.buttons.count - 1)
+
+            Button {
+                removeButton(at: index)
+            } label: {
+                Image(systemName: "minus.circle")
+            }
+            .buttonStyle(.borderless)
+            .help("Remove button")
+            .accessibilityLabel("Remove \(name)")
+            .disabled(model.buttons.count <= 1)
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.clear)
         )
     }
 
@@ -1956,7 +1936,9 @@ struct ButtonModuleSettingsView: View {
     }
 
     private func addButton() {
-        model.buttons.append(ButtonConfig(title: "Button \(model.buttons.count + 1)"))
+        let button = ButtonConfig(title: "Button \(model.buttons.count + 1)")
+        model.buttons.append(button)
+        selectedButtonID = button.id
         onPersist()
     }
 
@@ -1969,109 +1951,103 @@ struct ButtonModuleSettingsView: View {
 
     private func removeButton(at index: Int) {
         guard model.buttons.count > 1, model.buttons.indices.contains(index) else { return }
+        let wasSelected = index == selectedButtonIndex
         model.buttons.remove(at: index)
+        if wasSelected {
+            selectedButtonID = model.buttons[min(index, model.buttons.count - 1)].id
+        }
         onPersist()
     }
 
+    // MARK: - Selected Button
+
     @ViewBuilder
     private func buttonSettingsBody(for entry: Binding<ButtonConfig>) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            inspectorCard(title: "Commands", subtitle: "What this button does when pressed.") {
-                buttonCommandsSection(for: entry)
-            }
-            inspectorCard(title: "Label & Icon", subtitle: "The visible label, subtitle, and icon.") {
-                buttonBasicsSection(for: entry)
-            }
-            inspectorCard(title: "Color", subtitle: "Background tint, border, text, and icon colors for this button.") {
-                buttonColorSection(for: entry)
-            }
-            inspectorCard(title: "State Display", subtitle: "Optional live state reflection.") {
-                tappableDisclosure(title: "Show State Options", isExpanded: stateExpanded(for: entry)) {
-                    buttonStateSection(for: entry)
-                }
-            }
-            inspectorCard(title: "Interaction", subtitle: "Toggle mode, confirmation, cooldowns.") {
-                VStack(alignment: .leading, spacing: 10) {
-                    tappableDisclosure(title: "Behavior", isExpanded: behaviorExpanded(for: entry)) {
-                        buttonBehaviorSection(for: entry)
-                    }
-                    tappableDisclosure(title: "Availability", isExpanded: availabilityExpanded(for: entry)) {
-                        buttonAvailabilitySection(for: entry)
-                    }
-                }
-            }
-            inspectorCard(title: "Feedback", subtitle: "Animations and indicators.") {
-                tappableDisclosure(title: "Feedback", isExpanded: feedbackExpanded(for: entry)) {
-                    buttonFeedbackSection(for: entry)
-                }
-            }
+        ModuleSettingsSection(
+            "Commands",
+            footnote: entry.wrappedValue.actions.isEmpty
+                ? "No commands. Pressing this button fires only the automations linked to it."
+                : "Commands run in order when the button is pressed."
+        ) {
+            buttonCommandsSection(for: entry)
         }
-    }
-
-    // MARK: - Expansion Helpers
-
-    private func stateExpanded(for entry: Binding<ButtonConfig>) -> Binding<Bool> {
-        Binding(
-            get: { expandedStateSectionIDs.contains(entry.wrappedValue.id) },
-            set: { if $0 { expandedStateSectionIDs.insert(entry.wrappedValue.id) } else { expandedStateSectionIDs.remove(entry.wrappedValue.id) } }
-        )
-    }
-
-    private func behaviorExpanded(for entry: Binding<ButtonConfig>) -> Binding<Bool> {
-        Binding(
-            get: { expandedBehaviorSectionIDs.contains(entry.wrappedValue.id) },
-            set: { if $0 { expandedBehaviorSectionIDs.insert(entry.wrappedValue.id) } else { expandedBehaviorSectionIDs.remove(entry.wrappedValue.id) } }
-        )
-    }
-
-    private func availabilityExpanded(for entry: Binding<ButtonConfig>) -> Binding<Bool> {
-        Binding(
-            get: { expandedAvailabilitySectionIDs.contains(entry.wrappedValue.id) },
-            set: { if $0 { expandedAvailabilitySectionIDs.insert(entry.wrappedValue.id) } else { expandedAvailabilitySectionIDs.remove(entry.wrappedValue.id) } }
-        )
-    }
-
-    private func feedbackExpanded(for entry: Binding<ButtonConfig>) -> Binding<Bool> {
-        Binding(
-            get: { expandedFeedbackSectionIDs.contains(entry.wrappedValue.id) },
-            set: { if $0 { expandedFeedbackSectionIDs.insert(entry.wrappedValue.id) } else { expandedFeedbackSectionIDs.remove(entry.wrappedValue.id) } }
-        )
+        ModuleSettingsSection("Label and icon") {
+            buttonBasicsSection(for: entry)
+        }
+        ModuleSettingsSection("Colors") {
+            buttonColorSection(for: entry)
+        }
+        ModuleSettingsSection(
+            "State display",
+            footnote: entry.wrappedValue.statePresentation.source == .none
+                ? "The button keeps the same label and icon all the time."
+                : "Override the label and icon while the state is active or inactive."
+        ) {
+            buttonStateSection(for: entry)
+        }
+        ModuleSettingsSection("Behavior") {
+            buttonBehaviorSection(for: entry)
+        }
+        ModuleSettingsSection("Availability") {
+            buttonAvailabilitySection(for: entry)
+        }
+        ModuleSettingsSection(
+            "Feedback",
+            footnote: "Detailed events include button down, button up, toggled on, toggled off and press."
+        ) {
+            buttonFeedbackSection(for: entry)
+        }
     }
 
     // MARK: - Commands Section
 
     private func buttonCommandsSection(for entry: Binding<ButtonConfig>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    let count = entry.wrappedValue.actions.count
-                    Text(count == 0 ? "No commands configured" : "\(count) command\(count == 1 ? "" : "s") configured")
-                        .font(.subheadline.weight(.semibold))
-                    Text("You can trigger one action or stack several in order.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button { addButtonCommand(entry: entry) } label: {
-                    Label("Add Command", systemImage: "plus.circle.fill")
-                }
-                .buttonStyle(.bordered)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(entry.wrappedValue.actions.enumerated()), id: \.element.id) { index, _ in
+                buttonCommandEditorCard(entry: entry, at: index)
             }
 
-            if entry.wrappedValue.actions.isEmpty {
-                Text("No commands. Pressing this button will only fire automations linked in the graph.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.04)))
-            } else {
-                ForEach(Array(entry.wrappedValue.actions.enumerated()), id: \.element.id) { index, _ in
-                    buttonCommandEditorCard(entry: entry, at: index)
+            // Pick the command as it's added, so a new one never starts as a command the
+            // owner didn't choose (it used to start as Clear SPL meters).
+            Menu {
+                Menu(ButtonModuleActionKind.internalCommand.title) {
+                    ForEach(InternalButtonCommand.allCases) { command in
+                        Button(command.title) {
+                            addButtonCommand(.internalCommand(command), entry: entry)
+                        }
+                    }
                 }
+                Button("OSC message") {
+                    addButtonCommand(.osc(OSCButtonAction()), entry: entry)
+                }
+                Button("MIDI message") {
+                    addButtonCommand(.midi(MIDIButtonAction()), entry: entry)
+                }
+                if !Self.klangDevices.isEmpty {
+                    Button("KLANG") {
+                        let devices = Self.klangDevices
+                        addButtonCommand(
+                            .klang(KLANGActionConfig(deviceId: devices.count == 1 ? devices.first?.id : nil, kind: .cue)),
+                            entry: entry
+                        )
+                    }
+                }
+            } label: {
+                Label("Add command", systemImage: "plus")
             }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            #endif
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Add command")
         }
     }
 
-    private func addButtonCommand(entry: Binding<ButtonConfig>) {
-        entry.wrappedValue.actions.append(ButtonActionEntry())
+    private func addButtonCommand(_ action: ButtonModuleAction, entry: Binding<ButtonConfig>) {
+        let action = ButtonActionEntry(action: action)
+        entry.wrappedValue.actions.append(action)
+        expandedCommandIDs.insert("\(entry.wrappedValue.id):\(action.id)")
         onPersist()
     }
 
@@ -2098,46 +2074,48 @@ struct ButtonModuleSettingsView: View {
                 Button {
                     isExpanded.wrappedValue.toggle()
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 12)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Command \(index + 1)")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Text(commandSummary(for: actionEntry.wrappedValue))
-                                .font(.subheadline).foregroundStyle(.primary)
-                        }
-                        Spacer()
+                        Text("\(index + 1)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text(commandSummary(for: actionEntry.wrappedValue))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 0)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Command \(index + 1): \(commandSummary(for: actionEntry.wrappedValue))")
 
                 Button {
                     removeButtonCommand(entry: entry, at: index)
                 } label: {
-                    Image(systemName: "minus.circle.fill")
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "minus.circle")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .help("Remove command")
+                .accessibilityLabel("Remove command \(index + 1)")
             }
 
             if isExpanded.wrappedValue {
                 VStack(alignment: .leading, spacing: 10) {
-                    Picker("Command Type", selection: buttonCommandKindBinding(for: actionEntry)) {
-                        ForEach(ButtonModuleActionKind.allCases) { kind in
-                            Text(kind.title).tag(kind)
+                    ModuleSettingsRow("Type") {
+                        Picker("Type", selection: buttonCommandKindBinding(for: actionEntry)) {
+                            ForEach(ButtonModuleActionKind.allCases) { kind in
+                                Text(kind.title).tag(kind)
+                            }
                         }
+                        .labelsHidden()
+                        .fixedSize()
                     }
-                    .pickerStyle(.segmented)
 
                     buttonActionDetailSection(for: actionEntry)
                 }
-                .padding(.top, 8)
-                .padding(.leading, 22)
             }
         }
         .padding(10)
@@ -2168,7 +2146,7 @@ struct ButtonModuleSettingsView: View {
                 guard newValue != actionEntry.wrappedValue.action.kind else { return }
                 var updated = actionEntry.wrappedValue
                 switch newValue {
-                case .internalCommand: updated.action = .internalCommand(.resetSpl)
+                case .internalCommand: updated.action = .internalCommand(.selectNextTab)
                 case .osc: updated.action = .osc(OSCButtonAction())
                 case .midi: updated.action = .midi(MIDIButtonAction())
                 case .klang:
@@ -2184,15 +2162,16 @@ struct ButtonModuleSettingsView: View {
     private func buttonActionDetailSection(for actionEntry: Binding<ButtonActionEntry>) -> some View {
         switch actionEntry.wrappedValue.action {
         case .internalCommand(let command):
-            VStack(alignment: .leading, spacing: 10) {
+            ModuleSettingsRow("Command") {
                 Picker("Command", selection: buttonInternalCommandBinding(actionEntry)) {
                     ForEach(InternalButtonCommand.allCases) { item in
                         Text(item.title).tag(item)
                     }
                 }
-                if command == .resyncDeviceNames {
-                    NameRefreshDeviceOptionsEditor(options: buttonRefreshOptionsBinding(actionEntry))
-                }
+                .labelsHidden()
+            }
+            if command == .resyncDeviceNames {
+                NameRefreshDeviceOptionsEditor(options: buttonRefreshOptionsBinding(actionEntry))
             }
         case .osc:
             buttonOscSettingsSection(actionEntry)
@@ -2233,35 +2212,46 @@ struct ButtonModuleSettingsView: View {
     @ViewBuilder
     private func buttonOscSettingsSection(_ entry: Binding<ButtonActionEntry>) -> some View {
         let binding = buttonOscActionBinding(entry)
-        VStack(alignment: .leading, spacing: 10) {
+        ModuleSettingsRow("Host") {
             TextField("Host", text: Binding(
                 get: { binding.wrappedValue.endpoint.host },
                 set: { var u = binding.wrappedValue; u.endpoint.host = $0; binding.wrappedValue = u }
-            ))
+            ), prompt: Text("IP address"))
+            .labelsHidden()
             .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: 160)
+        }
 
-            HStack(spacing: 12) {
-                DeferredNumberField("Port", value: Binding<Int>(
-                    get: { Int(binding.wrappedValue.endpoint.port) },
-                    set: { var u = binding.wrappedValue; u.endpoint.port = UInt16(max(1, min(65535, $0))); binding.wrappedValue = u }
-                ), formatter: Self.oscPortFormatter)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 120)
+        ModuleSettingsRow("Port") {
+            DeferredNumberField("Port", value: Binding<Int>(
+                get: { Int(binding.wrappedValue.endpoint.port) },
+                set: { var u = binding.wrappedValue; u.endpoint.port = UInt16(max(1, min(65535, $0))); binding.wrappedValue = u }
+            ), formatter: Self.oscPortFormatter)
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 72)
+        }
 
-                TextField("Address", text: Binding(
-                    get: { binding.wrappedValue.address },
-                    set: { var u = binding.wrappedValue; u.address = $0; binding.wrappedValue = u }
-                ))
-                .textFieldStyle(.roundedBorder)
-            }
+        ModuleSettingsRow("Address") {
+            TextField("Address", text: Binding(
+                get: { binding.wrappedValue.address },
+                set: { var u = binding.wrappedValue; u.address = $0; binding.wrappedValue = u }
+            ), prompt: Text("/path"))
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .frame(maxWidth: 160)
+        }
 
+        ModuleSettingsRow("Argument") {
             Picker("Argument", selection: buttonOscArgumentKindBinding(binding)) {
                 ForEach(OSCButtonArgumentKind.allCases) { kind in Text(kind.title).tag(kind) }
             }
-            .pickerStyle(.segmented)
-
-            buttonOscArgumentEditor(for: binding)
+            .labelsHidden()
+            .fixedSize()
         }
+
+        buttonOscArgumentEditor(for: binding)
     }
 
     private func buttonOscActionBinding(_ entry: Binding<ButtonActionEntry>) -> Binding<OSCButtonAction> {
@@ -2300,11 +2290,28 @@ struct ButtonModuleSettingsView: View {
     private func buttonOscArgumentEditor(for binding: Binding<OSCButtonAction>) -> some View {
         switch binding.wrappedValue.argument {
         case .int(let v):
-            DeferredNumberField("Value", value: Binding(get: { v }, set: { var u = binding.wrappedValue; u.argument = .int($0); binding.wrappedValue = u }), formatter: Self.oscArgumentIntFormatter).textFieldStyle(.roundedBorder)
+            ModuleSettingsRow("Value") {
+                DeferredNumberField("Value", value: Binding(get: { v }, set: { var u = binding.wrappedValue; u.argument = .int($0); binding.wrappedValue = u }), formatter: Self.oscArgumentIntFormatter)
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 96)
+            }
         case .float(let v):
-            DeferredNumberField("Value", value: Binding(get: { v }, set: { var u = binding.wrappedValue; u.argument = .float($0); binding.wrappedValue = u }), formatter: Self.oscArgumentFloatFormatter).textFieldStyle(.roundedBorder)
+            ModuleSettingsRow("Value") {
+                DeferredNumberField("Value", value: Binding(get: { v }, set: { var u = binding.wrappedValue; u.argument = .float($0); binding.wrappedValue = u }), formatter: Self.oscArgumentFloatFormatter)
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 96)
+            }
         case .string(let v):
-            TextField("Value", text: Binding(get: { v }, set: { var u = binding.wrappedValue; u.argument = .string($0); binding.wrappedValue = u })).textFieldStyle(.roundedBorder)
+            ModuleSettingsRow("Value") {
+                TextField("Value", text: Binding(get: { v }, set: { var u = binding.wrappedValue; u.argument = .string($0); binding.wrappedValue = u }))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 160)
+            }
         case .bool(let v):
             Toggle("Value", isOn: Binding(get: { v }, set: { var u = binding.wrappedValue; u.argument = .bool($0); binding.wrappedValue = u }))
         case .none:
@@ -2317,7 +2324,7 @@ struct ButtonModuleSettingsView: View {
     @ViewBuilder
     private func buttonMidiSettingsSection(_ entry: Binding<ButtonActionEntry>) -> some View {
         let binding = buttonMidiActionBinding(entry)
-        VStack(alignment: .leading, spacing: 10) {
+        ModuleSettingsRow("Destination") {
             Picker("Destination", selection: Binding<Int32?>(
                 get: { binding.wrappedValue.destinationID },
                 set: { var u = binding.wrappedValue; u.destinationID = $0; binding.wrappedValue = u }
@@ -2325,51 +2332,41 @@ struct ButtonModuleSettingsView: View {
                 Text("Default").tag(Int32?.none)
                 ForEach(midiDestinations) { dest in Text(dest.name).tag(Optional(dest.id)) }
             }
+            .labelsHidden()
+        }
 
+        ModuleSettingsRow("Message") {
             Picker("Message", selection: Binding<MIDIMessageKind>(
                 get: { binding.wrappedValue.kind },
                 set: { var u = binding.wrappedValue; u.kind = $0; binding.wrappedValue = u }
             )) {
                 ForEach(MIDIMessageKind.allCases, id: \.self) { kind in Text(kind.label).tag(kind) }
             }
-
-            HStack(spacing: 12) {
-                Text("Channel")
-                Stepper(value: Binding<Int>(
-                    get: { binding.wrappedValue.channel },
-                    set: { var u = binding.wrappedValue; u.channel = $0; binding.wrappedValue = u }
-                ), in: 1...16) { Text("\(binding.wrappedValue.channel)") }
-            }
-
-            switch binding.wrappedValue.kind {
-            case .noteOn, .noteOff:
-                HStack(spacing: 12) {
-                    Text("Note")
-                    Stepper(value: Binding<Int>(get: { binding.wrappedValue.note }, set: { var u = binding.wrappedValue; u.note = $0; binding.wrappedValue = u }), in: 0...127) { Text("\(binding.wrappedValue.note)") }
-                }
-                HStack(spacing: 12) {
-                    Text("Velocity")
-                    Stepper(value: Binding<Int>(get: { binding.wrappedValue.velocity }, set: { var u = binding.wrappedValue; u.velocity = $0; binding.wrappedValue = u }), in: 0...127) { Text("\(binding.wrappedValue.velocity)") }
-                }
-            case .controlChange:
-                HStack(spacing: 12) {
-                    Text("Control")
-                    Stepper(value: Binding<Int>(get: { binding.wrappedValue.control }, set: { var u = binding.wrappedValue; u.control = $0; binding.wrappedValue = u }), in: 0...127) { Text("\(binding.wrappedValue.control)") }
-                }
-                HStack(spacing: 12) {
-                    Text("Value")
-                    Stepper(value: Binding<Int>(get: { binding.wrappedValue.value }, set: { var u = binding.wrappedValue; u.value = $0; binding.wrappedValue = u }), in: 0...127) { Text("\(binding.wrappedValue.value)") }
-                }
-            case .programChange:
-                HStack(spacing: 12) {
-                    Text("Program")
-                    Stepper(value: Binding<Int>(get: { binding.wrappedValue.program }, set: { var u = binding.wrappedValue; u.program = $0; binding.wrappedValue = u }), in: 0...127) { Text("\(binding.wrappedValue.program)") }
-                }
-            case .sysex:
-                Text("Sysex messages are not supported in the button module yet.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+            .labelsHidden()
+            .fixedSize()
         }
+
+        midiStepperRow("Channel", value: Binding<Int>(
+            get: { binding.wrappedValue.channel },
+            set: { var u = binding.wrappedValue; u.channel = $0; binding.wrappedValue = u }
+        ), in: 1...16)
+
+        switch binding.wrappedValue.kind {
+        case .noteOn, .noteOff:
+            midiStepperRow("Note", value: Binding<Int>(get: { binding.wrappedValue.note }, set: { var u = binding.wrappedValue; u.note = $0; binding.wrappedValue = u }), in: 0...127)
+            midiStepperRow("Velocity", value: Binding<Int>(get: { binding.wrappedValue.velocity }, set: { var u = binding.wrappedValue; u.velocity = $0; binding.wrappedValue = u }), in: 0...127)
+        case .controlChange:
+            midiStepperRow("Control", value: Binding<Int>(get: { binding.wrappedValue.control }, set: { var u = binding.wrappedValue; u.control = $0; binding.wrappedValue = u }), in: 0...127)
+            midiStepperRow("Value", value: Binding<Int>(get: { binding.wrappedValue.value }, set: { var u = binding.wrappedValue; u.value = $0; binding.wrappedValue = u }), in: 0...127)
+        case .programChange:
+            midiStepperRow("Program", value: Binding<Int>(get: { binding.wrappedValue.program }, set: { var u = binding.wrappedValue; u.program = $0; binding.wrappedValue = u }), in: 0...127)
+        case .sysex:
+            ModuleSettingsFootnote("Buttons can't send SysEx messages yet.")
+        }
+    }
+
+    private func midiStepperRow(_ title: String, value: Binding<Int>, in range: ClosedRange<Int>) -> some View {
+        ModuleSettingsNumberRow(title, value: value, in: range)
     }
 
     private func buttonMidiActionBinding(_ entry: Binding<ButtonActionEntry>) -> Binding<MIDIButtonAction> {
@@ -2383,31 +2380,42 @@ struct ButtonModuleSettingsView: View {
 
     private func buttonBasicsSection(for entry: Binding<ButtonConfig>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField("Button label", text: entry.title)
-                .textFieldStyle(.roundedBorder)
-            TextField("Subtitle (optional)", text: entry.subtitle)
-                .textFieldStyle(.roundedBorder)
-
-            Picker("Icon", selection: iconSourceBinding(for: entry)) {
-                ForEach(visibleIconSources) { source in Text(source.title).tag(source) }
+            ModuleSettingsRow("Label") {
+                TextField("Label", text: entry.title)
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 180)
             }
-            .pickerStyle(.segmented)
+            ModuleSettingsRow("Subtitle") {
+                TextField("Subtitle", text: entry.subtitle, prompt: Text("Optional"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 180)
+            }
 
-            switch iconSourceBinding(for: entry).wrappedValue {
-            case .none:
-                Text("No icon will be shown.").font(.caption).foregroundStyle(.secondary)
-            default:
+            ModuleSettingsRow("Icon") {
+                Picker("Icon", selection: iconSourceBinding(for: entry)) {
+                    ForEach(visibleIconSources) { source in Text(source.title).tag(source) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+
+            if iconSourceBinding(for: entry).wrappedValue != .none {
                 SymbolPickerTrigger(symbolName: entry.wrappedValue.icon.systemName) { name in
                     var updatedIcon = entry.wrappedValue.icon
                     updatedIcon.systemName = name
                     updatedIcon.source = .symbol
                     entry.wrappedValue.icon = updatedIcon
                 }
-            }
 
-            if entry.wrappedValue.icon.source != .none {
-                Picker("Icon Placement", selection: entry.icon.placement) {
-                    ForEach(ButtonModuleIconPlacement.allCases) { p in Text(p.title).tag(p) }
+                ModuleSettingsRow("Placement") {
+                    Picker("Placement", selection: entry.icon.placement) {
+                        ForEach(ButtonModuleIconPlacement.allCases) { p in Text(p.title).tag(p) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
                 IconSizeSlider(size: entry.icon.size)
             }
@@ -2418,7 +2426,7 @@ struct ButtonModuleSettingsView: View {
 
     private func buttonColorSection(for entry: Binding<ButtonConfig>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            colorRow(title: "Background Tint", color: Binding(
+            colorRow(title: "Background tint", color: Binding(
                 get: { entry.wrappedValue.color.backgroundColor.swiftUIColor },
                 set: { entry.wrappedValue.color.backgroundColor = CodableColor($0); onPersist() }
             ))
@@ -2426,11 +2434,11 @@ struct ButtonModuleSettingsView: View {
                 get: { entry.wrappedValue.color.borderColor.swiftUIColor },
                 set: { entry.wrappedValue.color.borderColor = CodableColor($0); onPersist() }
             ))
-            colorRow(title: "Title Text", color: Binding(
+            colorRow(title: "Label text", color: Binding(
                 get: { entry.wrappedValue.color.titleColor.swiftUIColor },
                 set: { entry.wrappedValue.color.titleColor = CodableColor($0); onPersist() }
             ))
-            colorRow(title: "Subtitle Text", color: Binding(
+            colorRow(title: "Subtitle text", color: Binding(
                 get: { entry.wrappedValue.color.subtitleColor.swiftUIColor },
                 set: { entry.wrappedValue.color.subtitleColor = CodableColor($0); onPersist() }
             ))
@@ -2445,22 +2453,23 @@ struct ButtonModuleSettingsView: View {
 
     private func buttonStateSection(for entry: Binding<ButtonConfig>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Visual State", selection: entry.statePresentation.source) {
-                ForEach(ButtonModuleStateSource.allCases) { source in
-                    Text(source.title).tag(source)
+            ModuleSettingsRow("Follow") {
+                Picker("Follow", selection: entry.statePresentation.source) {
+                    ForEach(ButtonModuleStateSource.allCases) { source in
+                        Text(source.title).tag(source)
+                    }
                 }
+                .labelsHidden()
+                .fixedSize()
             }
-            .pickerStyle(.menu)
 
             if entry.wrappedValue.statePresentation.source != .none {
                 if entry.wrappedValue.statePresentation.source == .selectedTab {
-                    Stepper(value: entry.statePresentation.selectedTabIndex, in: 1...128) {
-                        Text("Tab Index: \(entry.wrappedValue.statePresentation.selectedTabIndex)")
-                    }
+                    ModuleSettingsNumberRow("Tab number", value: entry.statePresentation.selectedTabIndex, in: 1...128)
                 }
                 Toggle("Show state badge", isOn: entry.statePresentation.showsBadge)
 
-                tappableDisclosure(title: "Customize Active State", isExpanded: Binding(
+                Toggle("Customize active state", isOn: Binding(
                     get: { expandedActiveOverrideIDs.contains(entry.wrappedValue.id)
                         || !entry.wrappedValue.statePresentation.activeTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || !entry.wrappedValue.statePresentation.activeSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2476,18 +2485,19 @@ struct ButtonModuleSettingsView: View {
                             onPersist()
                         }
                     }
-                )) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Active Overrides").font(.caption).foregroundStyle(.secondary)
-                        TextField("Label override", text: entry.statePresentation.activeTitle).textFieldStyle(.roundedBorder)
-                        TextField("Subtitle override", text: entry.statePresentation.activeSubtitle).textFieldStyle(.roundedBorder)
-                        TextField("Icon override (SF Symbol name)", text: entry.statePresentation.activeIconToken).textFieldStyle(.roundedBorder)
-                    }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.04)))
+                ))
+                if expandedActiveOverrideIDs.contains(entry.wrappedValue.id)
+                    || !entry.wrappedValue.statePresentation.activeTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !entry.wrappedValue.statePresentation.activeSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !entry.wrappedValue.statePresentation.activeIconToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    stateOverrideFields(
+                        title: entry.statePresentation.activeTitle,
+                        subtitle: entry.statePresentation.activeSubtitle,
+                        icon: entry.statePresentation.activeIconToken
+                    )
                 }
 
-                tappableDisclosure(title: "Customize Inactive State", isExpanded: Binding(
+                Toggle("Customize inactive state", isOn: Binding(
                     get: { expandedInactiveOverrideIDs.contains(entry.wrappedValue.id)
                         || !entry.wrappedValue.statePresentation.inactiveTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || !entry.wrappedValue.statePresentation.inactiveSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2503,49 +2513,86 @@ struct ButtonModuleSettingsView: View {
                             onPersist()
                         }
                     }
-                )) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Inactive Overrides").font(.caption).foregroundStyle(.secondary)
-                        TextField("Label override", text: entry.statePresentation.inactiveTitle).textFieldStyle(.roundedBorder)
-                        TextField("Subtitle override", text: entry.statePresentation.inactiveSubtitle).textFieldStyle(.roundedBorder)
-                        TextField("Icon override (SF Symbol name)", text: entry.statePresentation.inactiveIconToken).textFieldStyle(.roundedBorder)
-                    }
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.04)))
+                ))
+                if expandedInactiveOverrideIDs.contains(entry.wrappedValue.id)
+                    || !entry.wrappedValue.statePresentation.inactiveTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !entry.wrappedValue.statePresentation.inactiveSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !entry.wrappedValue.statePresentation.inactiveIconToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    stateOverrideFields(
+                        title: entry.statePresentation.inactiveTitle,
+                        subtitle: entry.statePresentation.inactiveSubtitle,
+                        icon: entry.statePresentation.inactiveIconToken
+                    )
                 }
-            } else {
-                Text("This button will keep the same label and icon all the time.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// The label, subtitle and icon used instead of the button's own while a state holds.
+    /// Empty fields keep the button's own value.
+    private func stateOverrideFields(title: Binding<String>, subtitle: Binding<String>, icon: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ModuleSettingsRow("Label") {
+                TextField("Label", text: title, prompt: Text("Same as button"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 160)
+            }
+            ModuleSettingsRow("Subtitle") {
+                TextField("Subtitle", text: subtitle, prompt: Text("Same as button"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 160)
+            }
+            ModuleSettingsRow("SF Symbol") {
+                TextField("SF Symbol", text: icon, prompt: Text("Same as button"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 160)
+            }
+        }
+        .padding(.leading, 12)
     }
 
     // MARK: - Behavior Section
 
     private func buttonBehaviorSection(for entry: Binding<ButtonConfig>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Interaction", selection: entry.behavior.interactionMode) {
-                ForEach(ButtonModuleInteractionMode.allCases) { mode in Text(mode.title).tag(mode) }
+            ModuleSettingsRow("Press type") {
+                Picker("Press type", selection: entry.behavior.interactionMode) {
+                    ForEach(ButtonModuleInteractionMode.allCases) { mode in Text(mode.title).tag(mode) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
             }
-            .pickerStyle(.segmented)
 
             Toggle("Require confirmation", isOn: entry.behavior.requiresConfirmation)
             if entry.wrappedValue.behavior.requiresConfirmation {
-                TextField("Confirmation title", text: entry.behavior.confirmationTitle).textFieldStyle(.roundedBorder)
-                TextField("Confirmation message", text: entry.behavior.confirmationMessage).textFieldStyle(.roundedBorder)
+                ModuleSettingsRow("Title") {
+                    TextField("Confirmation title", text: entry.behavior.confirmationTitle)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 180)
+                }
+                ModuleSettingsRow("Message") {
+                    TextField("Confirmation message", text: entry.behavior.confirmationMessage)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 180)
+                }
             }
 
             Toggle("Allow while editing", isOn: entry.behavior.allowsTriggerWhileEditing)
 
-            HStack {
-                Text("Cooldown")
-                Slider(value: entry.behavior.cooldownSeconds, in: 0...10, step: 0.25)
-                DeferredNumberField(value: entry.behavior.cooldownSeconds, formatter: numberFormatter).frame(width: 48)
-                Text("sec").foregroundStyle(.secondary)
-            }
+            numberSliderRow("Cooldown", value: entry.behavior.cooldownSeconds, in: 0...10, step: 0.25, unit: "sec")
 
-            HStack {
-                Text("Delay Between Commands")
+            VStack(alignment: .leading, spacing: 6) {
+                ModuleSettingsRow("Delay between commands") {
+                    Text("\(entry.wrappedValue.behavior.commandDelayMilliseconds) ms")
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 Slider(
                     value: Binding(
                         get: { Double(entry.wrappedValue.behavior.commandDelayMilliseconds) },
@@ -2553,27 +2600,31 @@ struct ButtonModuleSettingsView: View {
                     ),
                     in: 0...2000, step: 50
                 )
-                Text("\(entry.wrappedValue.behavior.commandDelayMilliseconds) ms")
-                    .foregroundStyle(.secondary).frame(width: 70, alignment: .trailing)
             }
         }
-        .toggleStyle(.switch)
     }
 
     // MARK: - Availability Section
 
     private func buttonAvailabilitySection(for entry: Binding<ButtonConfig>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Live Mode Access", selection: entry.availability.liveModeRequirement) {
-                ForEach(ButtonModuleLiveModeRequirement.allCases) { r in Text(r.title).tag(r) }
+            ModuleSettingsRow("Mode") {
+                Picker("Mode", selection: entry.availability.liveModeRequirement) {
+                    ForEach(ButtonModuleLiveModeRequirement.allCases) { r in Text(r.title).tag(r) }
+                }
+                .labelsHidden()
+                .fixedSize()
             }
-            Picker("State Requirement", selection: entry.availability.stateRequirement) {
-                ForEach(ButtonModuleStateRequirement.allCases) { r in Text(r.title).tag(r) }
+            ModuleSettingsRow("Button state") {
+                Picker("Button state", selection: entry.availability.stateRequirement) {
+                    ForEach(ButtonModuleStateRequirement.allCases) { r in Text(r.title).tag(r) }
+                }
+                .labelsHidden()
+                .fixedSize()
             }
             Toggle("Disable while running", isOn: entry.availability.disablesWhileRunning)
             Toggle("Disable during cooldown", isOn: entry.availability.disablesDuringCooldown)
         }
-        .toggleStyle(.switch)
     }
 
     // MARK: - Feedback Section
@@ -2584,18 +2635,10 @@ struct ButtonModuleSettingsView: View {
             Toggle("Show running indicator", isOn: entry.feedback.showsRunningIndicator)
             Toggle("Show result badge", isOn: entry.feedback.showsResultBadge)
             if entry.wrappedValue.feedback.showsResultBadge {
-                HStack {
-                    Text("Result Badge Duration")
-                    Slider(value: entry.feedback.resultBadgeDurationSeconds, in: 0.25...5, step: 0.25)
-                    DeferredNumberField(value: entry.feedback.resultBadgeDurationSeconds, formatter: numberFormatter).frame(width: 48)
-                    Text("sec").foregroundStyle(.secondary)
-                }
+                numberSliderRow("Result badge duration", value: entry.feedback.resultBadgeDurationSeconds, in: 0.25...5, step: 0.25, unit: "sec")
             }
-            Toggle("Emit detailed automation events", isOn: entry.feedback.emitsDetailedEvents)
-            Text("Detailed events include button down, up, toggled on, toggled off, and press.")
-                .font(.caption).foregroundStyle(.secondary)
+            Toggle("Detailed automation events", isOn: entry.feedback.emitsDetailedEvents)
         }
-        .toggleStyle(.switch)
     }
 
     // MARK: - Command Summary
@@ -2605,7 +2648,7 @@ struct ButtonModuleSettingsView: View {
         case .internalCommand(let command): return command.title
         case .osc(let action):
             let address = action.address.trimmingCharacters(in: .whitespacesAndNewlines)
-            return address.isEmpty ? "OSC Command" : "OSC \(address)"
+            return address.isEmpty ? "OSC command" : "OSC \(address)"
         case .midi(let action): return "MIDI \(action.kind.label)"
         case .klang(let action):
             switch action.kind {
@@ -2620,66 +2663,39 @@ struct ButtonModuleSettingsView: View {
 
     // MARK: - Helper Views
 
-    private func inspectorCard<Content: View>(
-        title: String,
-        subtitle: String,
-        @ViewBuilder content: () -> Content
+    /// A slider with its label and a typed value on the row above it.
+    @ViewBuilder
+    private func numberSliderRow(
+        _ title: String,
+        value: Binding<Double>,
+        in range: ClosedRange<Double>,
+        step: Double? = nil,
+        unit: String? = nil
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.headline)
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            content()
-        }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-        )
-    }
-
-    private func tappableDisclosure<Content: View>(
-        title: String,
-        isExpanded: Binding<Bool>,
-        showsChevron: Bool = true,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                if showsChevron {
-                    isExpanded.wrappedValue.toggle()
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    if showsChevron {
-                        Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 12)
+        VStack(alignment: .leading, spacing: 6) {
+            ModuleSettingsRow(title) {
+                HStack(spacing: 4) {
+                    DeferredNumberField(title, value: value, formatter: numberFormatter)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 52)
+                    if let unit {
+                        Text(unit).foregroundStyle(.secondary)
                     }
-                    Text(title)
-                        .foregroundStyle(.primary)
-                    Spacer()
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-
-            if !showsChevron || isExpanded.wrappedValue {
-                content()
-                    .padding(.top, 10)
-                    .padding(.leading, showsChevron ? 22 : 0)
+            if let step {
+                Slider(value: value, in: range, step: step)
+            } else {
+                Slider(value: value, in: range)
             }
         }
     }
 
     private func colorRow(title: String, color: Binding<Color>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            ColorPicker("", selection: color, supportsOpacity: true)
+        ModuleSettingsRow(title) {
+            ColorPicker(title, selection: color, supportsOpacity: true)
                 .labelsHidden()
         }
     }
@@ -2687,7 +2703,7 @@ struct ButtonModuleSettingsView: View {
     private var numberFormatter: NumberFormatter {
         let formatter = NumberFormatter()
         formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 1
+        formatter.maximumFractionDigits = 2
         formatter.decimalSeparator = "."
         return formatter
     }
@@ -2784,6 +2800,8 @@ private struct SymbolPickerTrigger: View {
 private struct IconSizeSlider: View {
     @Binding var size: Double
 
+    private static let defaultSize: Double = 18
+
     private static let formatter: NumberFormatter = {
         let f = NumberFormatter()
         f.numberStyle = .decimal
@@ -2792,19 +2810,20 @@ private struct IconSizeSlider: View {
     }()
 
     var body: some View {
-        HStack {
-            Text("Icon Size")
-            Slider(value: $size, in: 8...72)
-            DeferredNumberField(value: $size, formatter: Self.formatter)
-                .frame(width: 48)
-            Button {
-                size = 18
-            } label: {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.caption2)
+        VStack(alignment: .leading, spacing: 6) {
+            ModuleSettingsRow("Icon size") {
+                HStack(spacing: 2) {
+                    DeferredNumberField("Icon size", value: $size, formatter: Self.formatter)
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 52)
+                    ModuleSettingsResetButton("icon size", isVisible: abs(size - Self.defaultSize) > 0.5) {
+                        size = Self.defaultSize
+                    }
+                }
             }
-            .buttonStyle(.borderless)
-            .help("Reset icon size to default")
+            Slider(value: $size, in: 8...72)
         }
     }
 }
@@ -2821,7 +2840,7 @@ enum ButtonModuleActionKind: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .internalCommand: return "Internal"
+        case .internalCommand: return "Relay command"
         case .osc: return "OSC"
         case .midi: return "MIDI"
         case .klang: return "KLANG"

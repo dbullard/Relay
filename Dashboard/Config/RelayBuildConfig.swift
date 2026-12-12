@@ -14,7 +14,7 @@ struct RelayBuildConfig {
         return URL(string: raw)
     }
 
-    /// UserDefaults key for the user's "Preview features" switch (Settings > Preview Features).
+    /// UserDefaults key for the user's "Preview features" switch (Settings › Preview Features).
     static let previewFeaturesKey = "relay_preview_features_enabled"
 
     /// True when experimental features are available. Everyone opts in with the Preview switch

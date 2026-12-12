@@ -465,7 +465,7 @@ struct DAWTransportModuleConfiguration: Codable, Equatable {
     var showHeader: Bool = true
     var showTimer: Bool = true
     var showTransportButtons: Bool = true
-    var showDebugUI: Bool = true
+    var showDebugUI: Bool = false
 
     static func `default`() -> DAWTransportModuleConfiguration {
         var configuration = DAWTransportModuleConfiguration()
@@ -516,7 +516,7 @@ struct DAWTransportModuleConfiguration: Codable, Equatable {
         showHeader = try container.decodeIfPresent(Bool.self, forKey: .showHeader) ?? true
         showTimer = try container.decodeIfPresent(Bool.self, forKey: .showTimer) ?? true
         showTransportButtons = try container.decodeIfPresent(Bool.self, forKey: .showTransportButtons) ?? true
-        showDebugUI = try container.decodeIfPresent(Bool.self, forKey: .showDebugUI) ?? true
+        showDebugUI = try container.decodeIfPresent(Bool.self, forKey: .showDebugUI) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -2863,121 +2863,160 @@ struct DAWTransportModuleSettingsHost: View {
         }
     }
 
+    /// The Connection section's one footnote: the DAW's setup help, then the HUI/MCU note.
+    private var connectionFootnote: String {
+        [config.dawType.setupHelpText, huiNoteText]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Toggle("Show title", isOn: Binding(
-                get: { config.showHeader },
-                set: { newValue in
-                    config.showHeader = newValue
-                    onPersist()
-                }
-            ))
-
-            Toggle("Show Counter", isOn: Binding(
-                get: { config.showTimer },
-                set: { newValue in
-                    config.showTimer = newValue
-                    onPersist()
-                }
-            ))
-
-            Toggle("Show transport buttons", isOn: Binding(
-                get: { config.showTransportButtons },
-                set: { newValue in
-                    config.showTransportButtons = newValue
-                    onPersist()
-                }
-            ))
-
-            Picker("DAW", selection: Binding(
-                get: { config.dawType },
-                set: { newValue in
-                    config.dawType = newValue
-                    config.commandMode = newValue.preferredCommandMode
-                    config.displayMode = newValue.defaultDisplayMode
-                    if !newValue.supportsDisplayFeedback {
-                        config.appendMTCToDAWDisplay = false
-                    }
-                    onPersist()
-                }
-            )) {
-                ForEach(DAWTransportType.selectableCases) { dawType in
-                    Text(dawType.title).tag(dawType)
-                }
-            }
-
-            TextField("Connection name (optional)", text: Binding(
-                get: { config.connectionName },
-                set: { newValue in
-                    config.connectionName = newValue
-                    onPersist()
-                }
-            ))
-
-            profileInfoCard
-
-            Picker("MIDI input", selection: Binding(
-                get: { config.midiInputSourceID },
-                set: { newValue in
-                    config.midiInputSourceID = newValue
-                    onPersist()
-                }
-            )) {
-                Text("Automatic").tag(Int32?.none)
-                ForEach(sources) { source in
-                    Text(source.name).tag(Int32?.some(source.id))
-                }
-            }
-
-            Picker("MIDI output", selection: Binding(
-                get: { config.midiOutputDestinationID },
-                set: { newValue in
-                    config.midiOutputDestinationID = newValue
-                    onPersist()
-                }
-            )) {
-                Text("Automatic").tag(Int32?.none)
-                ForEach(destinations) { destination in
-                    Text(destination.name).tag(Int32?.some(destination.id))
-                }
-            }
-
-            Picker("Counter Source", selection: Binding(
-                get: { counterSourceSelection },
-                set: { newValue in
-                    applyCounterSourceSelection(newValue)
-                }
-            )) {
-                ForEach(selectableCounterSources) { source in
-                    Text(source.title).tag(source)
-                }
-            }
-            Text(displayHelpText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if isMTCActive {
-                Picker("Frame rate", selection: Binding(
-                    get: { config.frameRateSetting },
+            ModuleSettingsSection("Display") {
+                Toggle("Show title", isOn: Binding(
+                    get: { config.showHeader },
                     set: { newValue in
-                        config.frameRateSetting = newValue
+                        config.showHeader = newValue
                         onPersist()
                     }
-                )) {
-                    ForEach(DAWTransportFrameRateSetting.allCases) { setting in
-                        Text(setting.title).tag(setting)
+                ))
+
+                Toggle("Show counter", isOn: Binding(
+                    get: { config.showTimer },
+                    set: { newValue in
+                        config.showTimer = newValue
+                        onPersist()
+                    }
+                ))
+
+                Toggle("Show transport buttons", isOn: Binding(
+                    get: { config.showTransportButtons },
+                    set: { newValue in
+                        config.showTransportButtons = newValue
+                        onPersist()
+                    }
+                ))
+            }
+
+            ModuleSettingsSection("Connection", footnote: connectionFootnote) {
+                ModuleSettingsRow("DAW") {
+                    Picker("DAW", selection: Binding(
+                        get: { config.dawType },
+                        set: { newValue in
+                            config.dawType = newValue
+                            config.commandMode = newValue.preferredCommandMode
+                            config.displayMode = newValue.defaultDisplayMode
+                            if !newValue.supportsDisplayFeedback {
+                                config.appendMTCToDAWDisplay = false
+                            }
+                            onPersist()
+                        }
+                    )) {
+                        ForEach(DAWTransportType.selectableCases) { dawType in
+                            Text(dawType.title).tag(dawType)
+                        }
+                    }
+                    .labelsHidden()
+                }
+
+                profileInfo
+
+                TextField("Connection name (optional)", text: Binding(
+                    get: { config.connectionName },
+                    set: { newValue in
+                        config.connectionName = newValue
+                        onPersist()
+                    }
+                ))
+                .textFieldStyle(.roundedBorder)
+
+                ModuleSettingsRow("MIDI input") {
+                    Picker("MIDI input", selection: Binding(
+                        get: { config.midiInputSourceID },
+                        set: { newValue in
+                            config.midiInputSourceID = newValue
+                            onPersist()
+                        }
+                    )) {
+                        Text("Automatic").tag(Int32?.none)
+                        ForEach(sources) { source in
+                            Text(source.name).tag(Int32?.some(source.id))
+                        }
+                    }
+                    .labelsHidden()
+                }
+
+                if selectedInputMissing {
+                    Text("The selected MIDI input port is not currently available.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                ModuleSettingsRow("MIDI output") {
+                    Picker("MIDI output", selection: Binding(
+                        get: { config.midiOutputDestinationID },
+                        set: { newValue in
+                            config.midiOutputDestinationID = newValue
+                            onPersist()
+                        }
+                    )) {
+                        Text("Automatic").tag(Int32?.none)
+                        ForEach(destinations) { destination in
+                            Text(destination.name).tag(Int32?.some(destination.id))
+                        }
+                    }
+                    .labelsHidden()
+                }
+
+                if selectedOutputMissing {
+                    Text("The selected MIDI output port is not currently available.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                Button("Refresh MIDI devices") {
+                    sources = MIDISourceDiscovery.currentSources()
+                    destinations = MIDIDestinationDiscovery.currentDestinations()
+                }
+                .dashboardLinkButtonStyle()
+            }
+
+            ModuleSettingsSection("Counter", footnote: displayHelpText) {
+                ModuleSettingsRow("Source") {
+                    Picker("Counter source", selection: Binding(
+                        get: { counterSourceSelection },
+                        set: { newValue in
+                            applyCounterSourceSelection(newValue)
+                        }
+                    )) {
+                        ForEach(selectableCounterSources) { source in
+                            Text(source.title).tag(source)
+                        }
+                    }
+                    .labelsHidden()
+                }
+
+                if isMTCActive {
+                    ModuleSettingsRow("Frame rate") {
+                        Picker("Frame rate", selection: Binding(
+                            get: { config.frameRateSetting },
+                            set: { newValue in
+                                config.frameRateSetting = newValue
+                                onPersist()
+                            }
+                        )) {
+                            ForEach(DAWTransportFrameRateSetting.allCases) { setting in
+                                Text(setting.title).tag(setting)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
                     }
                 }
             }
 
-            HStack {
-                Text("Protocol")
-                Spacer()
-                Text(config.dawType.profileInfo.protocolLabel)
-                    .foregroundStyle(.secondary)
-            }
-
-            DisclosureGroup("Advanced") {
+            ModuleSettingsAdvancedSection {
                 Toggle("Show debug UI", isOn: Binding(
                     get: { config.showDebugUI },
                     set: { newValue in
@@ -2986,37 +3025,7 @@ struct DAWTransportModuleSettingsHost: View {
                     }
                 ))
             }
-
-            Button("Refresh MIDI devices") {
-                sources = MIDISourceDiscovery.currentSources()
-                destinations = MIDIDestinationDiscovery.currentDestinations()
-            }
-            .dashboardLinkButtonStyle()
-
-            if selectedInputMissing {
-                Text("The selected MIDI input port is not currently available.")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            if selectedOutputMissing {
-                Text("The selected MIDI output port is not currently available.")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            Text(config.dawType.setupHelpText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if let huiNoteText {
-                Text(huiNoteText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
-        .toggleStyle(.switch)
-        .padding(.vertical, 6)
         .onAppear {
             normalizeDisplaySettingsIfNeeded()
         }
@@ -3025,21 +3034,18 @@ struct DAWTransportModuleSettingsHost: View {
         }
     }
 
-    private var profileInfoCard: some View {
+    private var profileInfo: some View {
         let info = config.dawType.profileInfo
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 2) {
             Text("Protocol: \(info.protocolLabel)")
             Text("Counter: \(info.expectedCounterSource)")
             Text("Expected: \(info.supportedCounterFormats)")
             Text(info.troubleshootingNotes)
+                .padding(.top, 2)
         }
         .font(.caption)
         .foregroundStyle(.secondary)
-        .padding(8)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.secondary.opacity(0.08))
-        )
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
