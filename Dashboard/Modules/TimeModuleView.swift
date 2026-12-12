@@ -369,12 +369,27 @@ struct TimeModuleView: View {
 
     private var clockView: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(clockTimeString)
-                .font(timeFont)
-                .lineLimit(1)
-                // A clock never wraps mid-number: in a narrow module it shrinks to fit.
-                .minimumScaleFactor(0.3)
-                .foregroundStyle(resolvedPrimaryColor)
+            if config.clockFillsTile {
+                // Drawn large and shrunk to the module's space, so the time fills the tile
+                // instead of sitting small in a corner.
+                Text(clockTimeString)
+                    .font(.system(size: 400, weight: primaryFontWeight, design: .rounded).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.02)
+                    .foregroundStyle(resolvedPrimaryColor)
+                    .frame(
+                        maxWidth: .infinity,
+                        maxHeight: .infinity,
+                        alignment: resolvedHorizontalAlignment
+                    )
+            } else {
+                Text(clockTimeString)
+                    .font(timeFont)
+                    .lineLimit(1)
+                    // A clock never wraps mid-number: in a narrow module it shrinks to fit.
+                    .minimumScaleFactor(0.3)
+                    .foregroundStyle(resolvedPrimaryColor)
+            }
 
             if clockShowsDate {
                 Text(clockDateString)
@@ -383,7 +398,11 @@ struct TimeModuleView: View {
             }
         }
         .multilineTextAlignment(resolvedTextAlignment)
-        .frame(maxWidth: .infinity, alignment: resolvedHorizontalAlignment)
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: config.clockFillsTile ? .infinity : nil,
+            alignment: resolvedHorizontalAlignment
+        )
         .onAppear {
             updateClockStrings(for: now)
         }
@@ -739,6 +758,14 @@ private struct ClockSettingsView: View {
                 .labelsHidden()
                 .fixedSize()
             }
+
+            Toggle("Fill the tile", isOn: Binding(
+                get: { config.clockFillsTile },
+                set: { newValue in
+                    config.clockFillsTile = newValue
+                    onPersist()
+                }
+            ))
 
             Toggle("Show date", isOn: Binding(
                 get: { config.clockShowsDate },

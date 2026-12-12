@@ -76,11 +76,18 @@ extension DashboardModuleModel {
     static func newModule(kind: DashboardModuleKind, order: Int) -> DashboardModuleModel {
         switch kind {
         case .time:
-            return DashboardModuleModel(kind: kind, order: order, timeConfig: TimeModuleConfig.default())
+            // A new clock fills its module; saved ones keep the size they were set up at.
+            var config = TimeModuleConfig.default()
+            config.clockFillsTile = true
+            return DashboardModuleModel(kind: kind, order: order, timeConfig: config)
         case .timecode:
             return DashboardModuleModel(kind: kind, order: order, timecodeConfig: TimecodeModuleConfig.default())
         case .dawTransport:
-            return DashboardModuleModel(kind: kind, order: order, dawTransportConfig: DAWTransportModuleConfiguration.default())
+            // The connection line already names the DAW, so a new module leaves out the
+            // "DAW Transport" title and gives the counter and buttons the room.
+            var config = DAWTransportModuleConfiguration.default()
+            config.showHeader = false
+            return DashboardModuleModel(kind: kind, order: order, dawTransportConfig: config)
         default:
             return DashboardModuleModel(kind: kind, order: order)
         }

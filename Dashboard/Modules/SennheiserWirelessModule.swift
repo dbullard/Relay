@@ -1727,31 +1727,8 @@ struct SennheiserWirelessTileView: View {
 
     private var channelReportsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            let shouldShowHeader = config.showFrequency || config.showBattery || config.showRF || config.showAudio
-            if shouldShowHeader {
-                Text(applyCapitalization("Channel Status"))
-                    .font(contentFont.weight(.semibold))
-                    .foregroundStyle(resolvedPrimaryColor)
-            }
-
-            if !effectiveLiveMode {
-                HStack(spacing: 6) {
-                    Image(systemName: "pause.circle")
-                        .font(captionFont)
-                        .foregroundStyle(resolvedSecondaryColor)
-                    Text(applyCapitalization("Live data paused — enter Live Mode to update."))
-                        .font(captionFont)
-                        .foregroundStyle(resolvedSecondaryColor)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.75)
-                    Spacer(minLength: 0)
-                }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(resolvedSecondaryColor.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-
+            // As on the Shure tile: no section heading (the rows name themselves) and the
+            // readings before the paused notice, so they fit a tile at its default size.
             if device == nil {
                 Text(applyCapitalization("Select a Sennheiser device in the inspector."))
                     .font(captionFont)
@@ -1794,6 +1771,18 @@ struct SennheiserWirelessTileView: View {
                             .lineLimit(3)
                     }
                 }
+            }
+
+            if !effectiveLiveMode {
+                Label {
+                    Text(applyCapitalization("Live data paused — enter Live Mode to update."))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                } icon: {
+                    Image(systemName: "pause.circle")
+                }
+                .font(captionFont)
+                .foregroundStyle(resolvedSecondaryColor)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

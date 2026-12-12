@@ -142,16 +142,23 @@ struct KLANGCueTileView: View {
             header(device: device, isOnline: isOnline, cued: cued, state: state)
 
             GeometryReader { proxy in
-                let columns = columnCount(width: proxy.size.width, count: mixes.count)
-                let rows = max(1, Int(ceil(Double(mixes.count) / Double(columns))))
                 let spacing: CGFloat = 6
-                let rowHeight = max(28, (proxy.size.height - spacing * CGFloat(rows - 1)) / CGFloat(rows))
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns), spacing: spacing) {
+                let layout = gridLayout(size: proxy.size, count: mixes.count, spacing: spacing)
+                let grid = LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: layout.columns), spacing: spacing) {
                     ForEach(mixes, id: \.self) { mix in
-                        mixButton(mix: mix, name: state?.mixes[mix]?.name ?? "", isCued: cued == mix, height: min(rowHeight, 64), device: device, disabled: blocked != nil)
+                        mixButton(mix: mix, name: state?.mixes[mix]?.name ?? "", isCued: cued == mix, height: layout.rowHeight, device: device, disabled: blocked != nil)
                     }
                 }
+                // Too many mixes to fit even at the smallest buttons: scroll them rather than
+                // drawing them over the Cue Off button and out of the tile.
+                if layout.scrolls {
+                    ScrollView(.vertical) { grid }
+                        .scrollIndicators(.automatic)
+                } else {
+                    grid
+                }
             }
+            .clipped()
 
             if model.showsOffButton {
                 Button {
@@ -252,6 +259,26 @@ struct KLANGCueTileView: View {
         guard count > 0 else { return 1 }
         if model.columns > 0 { return min(model.columns, count) }
         return max(1, min(count, Int(width / 96)))
+    }
+
+    /// Columns and button height for the mix grid. With columns left on automatic, narrower
+    /// buttons (down to about 60 pt) are used before the grid has to scroll, so a tile at its
+    /// default size shows every mix.
+    private func gridLayout(size: CGSize, count: Int, spacing: CGFloat) -> (columns: Int, rowHeight: CGFloat, scrolls: Bool) {
+        let minRow: CGFloat = 28
+        func rows(_ columns: Int) -> Int { max(1, Int(ceil(Double(count) / Double(max(columns, 1))))) }
+        func needed(_ columns: Int) -> CGFloat {
+            let r = rows(columns)
+            return CGFloat(r) * minRow + spacing * CGFloat(r - 1)
+        }
+        var columns = columnCount(width: size.width, count: count)
+        if model.columns == 0 {
+            let widest = max(columns, min(count, Int(size.width / 60)))
+            while columns < widest && needed(columns) > size.height { columns += 1 }
+        }
+        let r = rows(columns)
+        let fitted = (size.height - spacing * CGFloat(r - 1)) / CGFloat(r)
+        return (columns, min(max(minRow, fitted), 64), needed(columns) > size.height + 0.5)
     }
 
     private func send(_ command: KLANGCommand, device: ExternalDeviceConfig) {

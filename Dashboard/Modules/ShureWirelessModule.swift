@@ -8823,10 +8823,10 @@ struct ShureWirelessModuleView: View {
     private var contentBody: some View {
         if service.device == nil {
             VStack(alignment: .leading, spacing: 4) {
-                Text(applyCapitalization("No Shure device configured."))
+                Text(applyCapitalization("No channel chosen."))
                     .font(contentFont)
                     .foregroundStyle(resolvedPrimaryColor)
-                Text(applyCapitalization("Add a Shure Wireless device in Settings › External Devices (kind = Shure Wireless)."))
+                Text(applyCapitalization("Choose a channel in this tile's settings."))
                     .font(captionFont)
                     .foregroundStyle(resolvedSecondaryColor)
             }
@@ -9154,41 +9154,9 @@ struct ShureWirelessModuleView: View {
 
     private var channelReportsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            // Decide whether there is any content to show based on the
-            // current toggle configuration. If all of the Channel Status
-            // rows are disabled, hide the header entirely.
-            let modelCode = service.device?.shureModelIdentifier?.uppercased()
-            let isPsmTransmitter = (modelCode == "P10T")
-
-            let shouldShowHeader = isPsmTransmitter
-                ? (showFrequency || showRFStrength || showAudioMeter)
-                : (showFrequency || showBattery || showRFStrength || showAudioMeter)
-
-            if shouldShowHeader {
-                Text(applyCapitalization("Channel Status"))
-                    .font(contentFont.weight(.semibold))
-                    .foregroundStyle(resolvedPrimaryColor)
-            }
-
-            // Insert Live Mode off notice
-            if !effectiveLiveMode {
-                HStack(spacing: 6) {
-                    Image(systemName: "pause.circle")
-                        .font(captionFont)
-                        .foregroundStyle(resolvedSecondaryColor)
-                    Text(applyCapitalization("Live data paused — enter Live Mode to update."))
-                        .font(captionFont)
-                        .foregroundStyle(resolvedSecondaryColor)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.75)
-                    Spacer(minLength: 0)
-                }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(resolvedSecondaryColor.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-
+            // The rows name themselves (Frequency, Battery, RF, Audio), so there's no section
+            // heading, and the readings come before the paused notice: at a tile's default size
+            // they're what an operator needs to see.
             if let descriptor = selectedChannelDescriptor {
                 // Instead of aggressively filtering recent reports by channel index (which
                 // can miss data on some devices), just check whether we have heard
@@ -9397,6 +9365,18 @@ struct ShureWirelessModuleView: View {
                 Text(applyCapitalization("No channel selected."))
                     .font(captionFont)
                     .foregroundStyle(resolvedSecondaryColor)
+            }
+
+            if !effectiveLiveMode {
+                Label {
+                    Text(applyCapitalization("Live data paused — enter Live Mode to update."))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                } icon: {
+                    Image(systemName: "pause.circle")
+                }
+                .font(captionFont)
+                .foregroundStyle(resolvedSecondaryColor)
             }
         }
         // Ensure the entire Channel Status section consumes the full available width

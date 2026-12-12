@@ -129,4 +129,21 @@ final class ModuleNoiseDefaultsTests: XCTestCase {
         XCTAssertTrue(TimeModuleView.TimeDisplayMode.countdown.showsTitle)
         XCTAssertTrue(TimeModuleView.TimeDisplayMode.timer.showsTitle)
     }
+
+    // MARK: - Fitting the default tile size
+
+    func testANewClockFillsItsModuleButSavedOnesKeepTheirSize() throws {
+        XCTAssertEqual(DashboardModuleModel.newModule(kind: .time, order: 0).timeConfig?.clockFillsTile, true)
+        XCTAssertFalse(try decode(TimeModuleConfig.self, "{}").clockFillsTile)
+        XCTAssertFalse(TimeModuleConfig.default().clockFillsTile)
+        var config = TimeModuleConfig()
+        config.clockFillsTile = true
+        let decoded = try JSONDecoder().decode(TimeModuleConfig.self, from: JSONEncoder().encode(config))
+        XCTAssertTrue(decoded.clockFillsTile)
+    }
+
+    func testANewDAWTransportLeavesOutItsTitleButSavedOnesKeepIt() throws {
+        XCTAssertEqual(DashboardModuleModel.newModule(kind: .dawTransport, order: 0).dawTransportConfig?.showHeader, false)
+        XCTAssertTrue(try decode(DAWTransportModuleConfiguration.self, "{}").showHeader)
+    }
 }

@@ -52,7 +52,7 @@ Relay provides several utility modules that help you structure your dashboard, d
 
 ### Time
 - **Setup:** Add the Time module and choose your preferred time format (12h/24h) and styling.
-- **Features:** Displays the current system time in a highly visible format to keep your team on schedule.
+- **Features:** Displays the current system time in a highly visible format to keep your team on schedule. A new clock grows to fill its tile; turn off **Fill the tile** under Clock to set its size with the tile's font size instead.
 
 ### Timecode
 - **Setup:** Configure incoming MIDI or OSC timecode in your global settings, then add the Timecode module.

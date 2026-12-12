@@ -2243,6 +2243,9 @@ struct TimeModuleConfig: Codable, Equatable {
     var clockDateFormat: String = "EEE, MMM d"
     var clockTimeFormat: String = ""
     var showHeader: Bool = true
+    /// Clock mode: the time grows to fill the module. Off for saved modules (and ones with
+    /// no setting yet) so they keep their size; Add Module turns it on for new ones.
+    var clockFillsTile: Bool = false
 
     private enum CodingKeys: String, CodingKey {
         case modeRaw
@@ -2255,6 +2258,7 @@ struct TimeModuleConfig: Codable, Equatable {
         case clockDateFormat
         case clockTimeFormat
         case showHeader
+        case clockFillsTile
     }
 
     init() {}
@@ -2271,6 +2275,7 @@ struct TimeModuleConfig: Codable, Equatable {
         clockDateFormat = try container.decodeIfPresent(String.self, forKey: .clockDateFormat) ?? "EEE, MMM d"
         clockTimeFormat = try container.decodeIfPresent(String.self, forKey: .clockTimeFormat) ?? ""
         showHeader = try container.decodeIfPresent(Bool.self, forKey: .showHeader) ?? true
+        clockFillsTile = try container.decodeIfPresent(Bool.self, forKey: .clockFillsTile) ?? false
     }
 
     static func `default`() -> TimeModuleConfig {
