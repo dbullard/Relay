@@ -134,6 +134,8 @@ Provides monitoring for Sennheiser wireless systems — see [Wireless Devices](.
 1. Add the **Sennheiser** module to a tile.
 2. Choose a channel. With only one Sennheiser receiver set up, Relay picks its first channel for you.
 
+How often the receiver is checked is set on the receiver, not on the tile. See [Sennheiser workflows](../../integrations/wireless-devices.md#sennheiser-workflows).
+
 ### Features
 - **Status Monitoring:** Tracks battery life, RF, and AF levels for supported Sennheiser receivers.
 - **Spectera:** Live state updates for Spectera systems, with pinned certificate trust and authenticated connection tests.

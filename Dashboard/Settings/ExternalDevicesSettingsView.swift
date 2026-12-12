@@ -3826,11 +3826,50 @@ private struct ExternalDeviceDetailEditor: View {
                                     .font(.footnote)
                                     .foregroundStyle(.red)
                             }
+
+                            Divider()
+
+                            HStack {
+                                Text("Check every")
+                                Spacer()
+                                Picker("Check every", selection: Binding<Double>(
+                                    get: { device.sennheiserPollIntervalSeconds },
+                                    set: { newValue in
+                                        device.sennheiserPollInterval =
+                                            newValue == ExternalDeviceConfig.defaultSennheiserPollIntervalSeconds ? nil : newValue
+                                        onChange()
+                                    }
+                                )) {
+                                    ForEach(sennheiserPollIntervalOptions, id: \.self) { seconds in
+                                        Text(Self.sennheiserPollIntervalLabel(seconds)).tag(seconds)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .fixedSize()
+                            }
+
+                            Text("How often Relay asks this receiver for battery, RF and audio levels in Live mode. Every tile showing it uses this rate.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
             }
         }
+    }
+
+    /// The polling choices, plus the receiver's current value if it is none of them.
+    private var sennheiserPollIntervalOptions: [Double] {
+        let choices = ExternalDeviceConfig.sennheiserPollIntervalChoices
+        let current = device.sennheiserPollIntervalSeconds
+        return choices.contains(current) ? choices : (choices + [current]).sorted()
+    }
+
+    private static func sennheiserPollIntervalLabel(_ seconds: Double) -> String {
+        let number = seconds == seconds.rounded() ? String(Int(seconds)) : String(format: "%.1f", seconds)
+        let label = seconds == 1 ? "1 second" : "\(number) seconds"
+        return seconds == ExternalDeviceConfig.defaultSennheiserPollIntervalSeconds ? "\(label) (default)" : label
     }
 
     var body: some View {

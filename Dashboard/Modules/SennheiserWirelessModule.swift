@@ -67,7 +67,8 @@ struct SennheiserWirelessModuleConfig: Codable, Equatable {
     /// Audio / AF level (depending on device/API)
     var showAudio: Bool = true
 
-    /// Polling (mostly for debugging / performance testing)
+    /// No longer used: the receiver's own setting in External Devices decides how often it is
+    /// polled (`ExternalDeviceConfig.sennheiserPollIntervalSeconds`). Kept so saved tiles keep it.
     var pollIntervalSeconds: Double = 2.0
 
     // Demo (debug-only UI uses these fields)
@@ -280,10 +281,6 @@ final class SennheiserWirelessService: ObservableObject {
     /// Cached channel names discovered from the network (deviceID -> channelIndex -> record)
     @Published private(set) var channelNamesByDevice: [UUID: [Int: ChannelNameRecord]] = [:]
 
-    /// Optional per-device polling interval override set by the module inspector.
-    /// If not set, the service uses a conservative default.
-    private var pollIntervalByDevice: [UUID: Double] = [:]
-
     private var ewdxClients: [UUID: SennheiserEWDXClient] = [:]
     private var digital6000Clients: [UUID: SennheiserDigital6000Client] = [:]
     private var mcpClients: [UUID: SennheiserMCPClient] = [:]
@@ -323,7 +320,6 @@ final class SennheiserWirelessService: ObservableObject {
         for removed in existingIDs.subtracting(desiredIDs) {
             pollTasks[removed]?.cancel()
             pollTasks[removed] = nil
-            pollIntervalByDevice[removed] = nil
             connectionStateByDevice[removed] = .disconnected
             lastErrorByDevice[removed] = nil
             channelsByDevice[removed] = nil
@@ -349,12 +345,6 @@ final class SennheiserWirelessService: ObservableObject {
                 await self?.pollLoop(for: d.id)
             }
         }
-    }
-
-    func setPollIntervalSeconds(_ seconds: Double, for deviceID: UUID) {
-        // Clamp to a reasonable range so users can't accidentally hammer the network.
-        let clamped = min(max(seconds, 0.5), 10.0)
-        pollIntervalByDevice[deviceID] = clamped
     }
 
     /// Public helper: return latest snapshot for a specific device+channel.
@@ -401,9 +391,9 @@ final class SennheiserWirelessService: ObservableObject {
             // in case that stream is disconnected; the other models use normal polling.
             let interval: Double
             if device.sennheiserNetworkModel?.protocolKind == .sscv2Spectera {
-                interval = max(60, pollIntervalByDevice[deviceID] ?? 60)
+                interval = 60
             } else {
-                interval = pollIntervalByDevice[deviceID] ?? 2.0
+                interval = device.sennheiserPollIntervalSeconds
             }
 
             if liveModeEnabled {
@@ -1802,7 +1792,7 @@ struct SennheiserWirelessTileView: View {
     /// is no regular rhythm to measure against.
     private var staleAfter: TimeInterval? {
         if device?.sennheiserNetworkModel?.protocolKind == .sscv2Spectera { return nil }
-        return max(6.0, config.pollIntervalSeconds * 3.0)
+        return max(6.0, (device?.sennheiserPollIntervalSeconds ?? ExternalDeviceConfig.defaultSennheiserPollIntervalSeconds) * 3.0)
     }
 
     private func snapshotStatusBody(_ snap: SennheiserChannelSnapshot) -> some View {
@@ -2126,14 +2116,16 @@ struct SennheiserWirelessModuleInspector: View {
         config.channelIndex = opt.channelIndex
         config.channelRemoteID = service.channelRemoteID(deviceID: opt.deviceID, channelIndex: opt.channelIndex)
 
-        // Apply per-device interval and ensure pollers exist.
-        SennheiserWirelessService.shared.setPollIntervalSeconds(config.pollIntervalSeconds, for: opt.deviceID)
+        // Make sure the receiver is being polled.
         SennheiserWirelessService.shared.reconcile()
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ModuleSettingsSection("Channel") {
+            ModuleSettingsSection(
+                "Channel",
+                footnote: config.externalDeviceID == nil ? nil : "How often the receiver is checked is set on the receiver in External Devices."
+            ) {
                 ModuleSourcePicker(
                     "Channel",
                     options: channelOptions.map { ModuleSourceOption(id: $0, name: label(for: $0)) },
@@ -2204,28 +2196,6 @@ struct SennheiserWirelessModuleInspector: View {
                 .opacity(config.demoEnabled ? 1.0 : 0.5)
             }
 #endif
-
-            ModuleSettingsAdvancedSection(
-                footnote: "Applies to the receiver, so every tile showing it polls at the same rate."
-            ) {
-                    ModuleSettingsRow("Polling interval") {
-                        HStack(spacing: 8) {
-                            Text(String(format: "%.1f s", config.pollIntervalSeconds))
-                                .font(.body.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            Stepper("Polling interval", value: Binding(
-                                get: { config.pollIntervalSeconds },
-                                set: { newValue in
-                                    config.pollIntervalSeconds = newValue
-                                    if let deviceID = config.externalDeviceID {
-                                        SennheiserWirelessService.shared.setPollIntervalSeconds(newValue, for: deviceID)
-                                    }
-                                }
-                            ), in: 0.5...10.0, step: 0.5)
-                            .labelsHidden()
-                        }
-                    }
-            }
         }
         .onAppear {
             guard !isLANSnapshotRendering else { return }
@@ -2234,9 +2204,6 @@ struct SennheiserWirelessModuleInspector: View {
                 select(first)
             }
             SennheiserWirelessService.shared.reconcile()
-            if let deviceID = config.externalDeviceID {
-                SennheiserWirelessService.shared.setPollIntervalSeconds(config.pollIntervalSeconds, for: deviceID)
-            }
         }
     }
 
