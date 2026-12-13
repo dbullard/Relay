@@ -1484,8 +1484,12 @@ final class DAWTransportViewModel: ObservableObject {
     private(set) var isOutputConnected: Bool = false {
         willSet { if newValue != isOutputConnected { objectWillChange.send() } }
     }
+    /// The DAW's Record light is on: armed or recording.
     private(set) var isRecordEnabled: Bool = false {
         willSet { if newValue != isRecordEnabled { objectWillChange.send() } }
+    }
+    private(set) var recordState: DAWRecordState = .off {
+        willSet { if newValue != recordState { objectWillChange.send() } }
     }
     private(set) var isRecordFlashVisible: Bool = false {
         willSet { if newValue != isRecordFlashVisible { objectWillChange.send() } }
@@ -1495,6 +1499,7 @@ final class DAWTransportViewModel: ObservableObject {
     }
 
     private var configuration: DAWTransportModuleConfiguration
+    private var lastRecordLightAt: Date?
     /// The shared MIDI timecode reader (the Timecode tile's): detects 23.976 and 29.97
     /// from the real speed and counts drop-frame properly.
     private let mtcStream: TimecodeSourceRouter
@@ -1599,6 +1604,7 @@ final class DAWTransportViewModel: ObservableObject {
         if dawChanged {
             hasKnownTransportPlayState = false
             transportStates = [:]
+            lastRecordLightAt = nil
             lastDAWCounterDisplay = nil
             lastMTCText = nil
             frameRate = nil
@@ -1623,6 +1629,17 @@ final class DAWTransportViewModel: ObservableObject {
         reconnectSelectedSources()
         logSelectedPorts()
         updateStatusSnapshot()
+    }
+
+    /// Pro Tools over HUI: Record arms the transport and Play starts recording, as on a real
+    /// HUI. (Over MMC, Record is a record strobe that starts recording at once.)
+    var recordButtonOnlyArms: Bool {
+        configuration.dawType == .proToolsHUI
+            && DAWTransportCommandEncoder.resolvedProtocol(
+                configuration: configuration,
+                isInputConnected: isInputConnected,
+                isOutputConnected: isOutputConnected
+            ) == .hui
     }
 
     func send(_ command: DAWTransportCommand, isLiveMode: Bool) {
@@ -1814,6 +1831,9 @@ final class DAWTransportViewModel: ObservableObject {
     private func handle(huiControlUpdate: DAWHUIControlUpdate) {
         DispatchQueue.main.async {
             self.transportStates = huiControlUpdate.transportStates
+            if huiControlUpdate.transportStates[.record] == true {
+                self.lastRecordLightAt = huiControlUpdate.receivedAt
+            }
             self.hasKnownTransportPlayState = true
             self.displayFeedbackMode = huiControlUpdate.displayFeedbackMode ?? self.displayFeedbackMode
             self.updateStatusSnapshot()
@@ -1986,9 +2006,16 @@ final class DAWTransportViewModel: ObservableObject {
         // The shared reader saw quarter frames end: the DAW stopped, as the Timecode tile says.
         let isMTCStopped = mtcReading.status == .stopped && lastMTCText != nil
 
-        isRecordEnabled = transportStates[.record] == true
-        isRecordFlashVisible = isRecordEnabled && Int(now.timeIntervalSinceReferenceDate / 0.35).isMultiple(of: 2)
         isPlaying = transportStates[.play] == true
+        recordState = DAWRecordState.resolve(
+            recordLightOn: transportStates[.record] == true,
+            lastRecordLightAt: lastRecordLightAt,
+            isPlaying: isPlaying,
+            recordButtonOnlyArms: recordButtonOnlyArms,
+            now: now
+        )
+        isRecordEnabled = recordState != .off
+        isRecordFlashVisible = isRecordEnabled && Int(now.timeIntervalSinceReferenceDate / 0.35).isMultiple(of: 2)
         displayPlaceholder = currentDisplayPlaceholder()
 
         let dawCounterDisplay = lastDAWCounterDisplay
@@ -2262,9 +2289,37 @@ final class DAWTransportViewModel: ObservableObject {
 
 }
 
+/// What the DAW's Record light means right now.
+nonisolated enum DAWRecordState: Equatable {
+    case off
+    /// Pro Tools only: Record is engaged but the transport isn't rolling. Nothing is being
+    /// recorded until Play is pressed.
+    case armed
+    case recording
+
+    /// How long the Record light counts as on after it last lit. Pro Tools blinks it while
+    /// armed, so a dark moment between blinks mustn't read as disarmed.
+    static let lightHold: TimeInterval = 1.0
+
+    /// `recordButtonOnlyArms`: the DAW's Record button arms the transport and Play starts
+    /// recording (Pro Tools). Otherwise its Record light means it is recording.
+    static func resolve(
+        recordLightOn: Bool,
+        lastRecordLightAt: Date?,
+        isPlaying: Bool,
+        recordButtonOnlyArms: Bool,
+        now: Date
+    ) -> DAWRecordState {
+        guard recordButtonOnlyArms else { return recordLightOn ? .recording : .off }
+        let lit = recordLightOn || lastRecordLightAt.map { now.timeIntervalSince($0) < lightHold } ?? false
+        guard lit else { return .off }
+        return isPlaying ? .recording : .armed
+    }
+}
+
 /// Makes starting a recording deliberate: the first tap arms Record for a few seconds
 /// and a second tap inside that window sends it. Stopping (tapping while already
-/// recording) sends straight away.
+/// recording) sends straight away. Not used for Pro Tools, whose Record button only arms.
 struct DAWRecordArmGate: Equatable {
     static let window: TimeInterval = 3
 
@@ -2409,7 +2464,7 @@ struct DAWTransportTileView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.3)
                         .foregroundStyle(
-                            viewModel.isRecordEnabled
+                            viewModel.recordState == .recording
                             ? Color.red
                             : (viewModel.isMTCStale && viewModel.connectionState != .paused ? Color.orange : primaryColor)
                         )
@@ -2531,7 +2586,7 @@ struct DAWTransportTileView: View {
 
     private var statusBadges: some View {
         HStack(spacing: 6) {
-            if viewModel.isRecordEnabled {
+            if viewModel.recordState == .recording {
                 recordingBadge
             }
             statusIndicator
@@ -2570,7 +2625,7 @@ struct DAWTransportTileView: View {
     }
 
     private func handleTransportTap(_ command: DAWTransportCommand) {
-        guard command == .record else {
+        guard command == .record, !viewModel.recordButtonOnlyArms else {
             recordArmGate.reset()
             viewModel.send(command, isLiveMode: isLiveMode)
             return
@@ -2593,8 +2648,11 @@ struct DAWTransportTileView: View {
         case .play:
             return viewModel.isPlaying ? "Playing" : command.title
         case .record:
-            if viewModel.isRecordEnabled { return "Recording" }
-            return isRecordArmed ? "Again" : command.title
+            switch viewModel.recordState {
+            case .recording: return "Recording"
+            case .armed: return "Armed"
+            case .off: return isRecordArmed ? "Again" : command.title
+            }
         case .rewind, .stop, .fastForward:
             return command.title
         }
@@ -2613,6 +2671,14 @@ struct DAWTransportTileView: View {
     }
 
     private func buttonHelp(for command: DAWTransportCommand) -> String {
+        if viewModel.recordButtonOnlyArms {
+            switch (command, viewModel.recordState) {
+            case (.record, .off): return "Arm recording. Play then starts recording."
+            case (.record, .armed): return "Armed. Play starts recording; Record disarms."
+            case (.play, .armed): return "Start recording."
+            default: return command.title
+            }
+        }
         guard command == .record, !viewModel.isRecordEnabled else { return command.title }
         return isRecordArmed ? "Tap again to start recording." : "Tap twice to start recording."
     }
@@ -2622,8 +2688,11 @@ struct DAWTransportTileView: View {
         case .play:
             return viewModel.isPlaying ? "Playing" : ""
         case .record:
-            if viewModel.isRecordEnabled { return "Recording" }
-            return isRecordArmed ? "Armed, activate again to record" : ""
+            switch viewModel.recordState {
+            case .recording: return "Recording"
+            case .armed: return "Armed, press Play to record"
+            case .off: return isRecordArmed ? "Armed, activate again to record" : ""
+            }
         case .rewind, .stop, .fastForward:
             return ""
         }
@@ -2649,8 +2718,12 @@ struct DAWTransportTileView: View {
             guard viewModel.isRecordEnabled else {
                 return isRecordArmed ? Color.orange.opacity(0.22) : .clear
             }
-            // Reduce Motion: a steady fill instead of the flash.
+            // Reduce Motion: a steady fill instead of the flash. Pro Tools: armed blinks,
+            // as its own Record button does, and recording is steady.
             if reduceMotion { return Color.red.opacity(0.24) }
+            if viewModel.recordButtonOnlyArms, viewModel.recordState == .recording {
+                return Color.red.opacity(0.28)
+            }
             return viewModel.isRecordFlashVisible ? Color.red.opacity(0.28) : Color.red.opacity(0.12)
         case .rewind, .stop, .fastForward:
             return .clear

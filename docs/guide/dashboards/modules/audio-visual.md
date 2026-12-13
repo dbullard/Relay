@@ -78,6 +78,7 @@ Keep your dashboard in sync with your playback rigs by monitoring and controllin
 ### Features
 - **Transport Monitoring:** See exactly when your DAW is playing, stopped, or recording.
 - **Dashboard Control:** Send Rewind, Stop, Play, Record, or Fast Forward directly from your Relay tiles without switching applications.
+- **Record:** With Pro Tools over HUI, Record works as it does in Pro Tools: one tap arms the transport and the button blinks **Armed**, then Play starts recording and the tile shows **REC**. Tap Record again to disarm. Other DAWs start recording on Record, so for them the tile asks for a second tap to make sure.
 - **Command mode:** Choose Automatic, MMC, or MCU to control how transport commands are actually sent, depending on what your DAW and connection type support.
 - **Display mode:** Show a running clock or SMPTE-style timecode, depending on the transport type.
 - **Connection status:** Pro Tools checks on a HUI surface about once a second. While those checks arrive, the tile shows **Connected**, or **Paused** when the transport is stopped. If they stop, the tile shows **Stale** and tells you to check the MIDI connection. DAWs that don't send these checks are judged by their counter as before.

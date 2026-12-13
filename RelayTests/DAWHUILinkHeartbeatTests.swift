@@ -290,6 +290,33 @@ final class DAWHUILinkHeartbeatTests: XCTestCase {
 
     // MARK: Helpers
 
+    #if os(macOS)
+    /// Pro Tools lights Record when armed and Play when rolling, over HUI's transport zone.
+    func testProToolsRecordLightArmsAndPlayMakesItRecording() {
+        var configuration = DAWTransportModuleConfiguration.default()
+        configuration.midiInputSourceID = DAWHUIVirtualPorts.inputID
+        configuration.midiOutputDestinationID = DAWHUIVirtualPorts.outputID
+        let model = DAWTransportViewModel(configuration: configuration)
+        model.tileDidAppear()
+        defer { model.tileDidDisappear() }
+        XCTAssertTrue(model.recordButtonOnlyArms)
+
+        feed([0xB0, 0x0C, 0x0E, 0xB0, 0x2C, 0x45], to: model) // Record light on
+        drainMainQueue()
+        XCTAssertEqual(model.recordState, .armed)
+
+        feed([0xB0, 0x0C, 0x0E, 0xB0, 0x2C, 0x44], to: model) // Play light on
+        drainMainQueue()
+        XCTAssertEqual(model.recordState, .recording)
+
+        // Without its HUI input, Pro Tools gets MMC, whose Record starts recording.
+        var noInput = configuration
+        noInput.midiInputSourceID = 0x0BAD_0BAD
+        model.updateConfiguration(noInput)
+        XCTAssertFalse(model.recordButtonOnlyArms)
+    }
+    #endif
+
     private func feed(_ bytes: [UInt8], to model: DAWTransportViewModel) {
         let size = MemoryLayout<MIDIPacketList>.size + bytes.count
         let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: MemoryLayout<MIDIPacketList>.alignment)
@@ -306,5 +333,35 @@ final class DAWHUILinkHeartbeatTests: XCTestCase {
         let done = expectation(description: "main queue drained")
         DispatchQueue.main.async { done.fulfill() }
         wait(for: [done], timeout: 1)
+    }
+}
+
+/// Pro Tools' Record button arms the transport; Play then starts recording.
+final class DAWRecordStateTests: XCTestCase {
+    private let now = Date(timeIntervalSinceReferenceDate: 1_000)
+
+    func testProToolsRecordLightWhileStoppedIsArmed() {
+        XCTAssertEqual(DAWRecordState.resolve(recordLightOn: true, lastRecordLightAt: now, isPlaying: false, recordButtonOnlyArms: true, now: now), .armed)
+    }
+
+    func testProToolsRecordLightWhilePlayingIsRecording() {
+        XCTAssertEqual(DAWRecordState.resolve(recordLightOn: true, lastRecordLightAt: now, isPlaying: true, recordButtonOnlyArms: true, now: now), .recording)
+    }
+
+    func testProToolsArmedSurvivesTheDarkHalfOfABlink() {
+        let lit = now.addingTimeInterval(-0.5)
+        XCTAssertEqual(DAWRecordState.resolve(recordLightOn: false, lastRecordLightAt: lit, isPlaying: false, recordButtonOnlyArms: true, now: now), .armed)
+    }
+
+    func testProToolsDisarmsOnceTheLightStaysOff() {
+        let lit = now.addingTimeInterval(-(DAWRecordState.lightHold + 0.1))
+        XCTAssertEqual(DAWRecordState.resolve(recordLightOn: false, lastRecordLightAt: lit, isPlaying: false, recordButtonOnlyArms: true, now: now), .off)
+        XCTAssertEqual(DAWRecordState.resolve(recordLightOn: false, lastRecordLightAt: nil, isPlaying: true, recordButtonOnlyArms: true, now: now), .off)
+    }
+
+    func testOtherDAWsRecordLightMeansRecording() {
+        XCTAssertEqual(DAWRecordState.resolve(recordLightOn: true, lastRecordLightAt: now, isPlaying: false, recordButtonOnlyArms: false, now: now), .recording)
+        let lit = now.addingTimeInterval(-0.5)
+        XCTAssertEqual(DAWRecordState.resolve(recordLightOn: false, lastRecordLightAt: lit, isPlaying: false, recordButtonOnlyArms: false, now: now), .off)
     }
 }
