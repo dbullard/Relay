@@ -72,9 +72,9 @@ struct WebpageModuleModel: Identifiable, Equatable, Codable {
         var title: String {
             switch self {
             case .rememberLogin:
-                return "Remember Login"
+                return "Remember login"
             case .privateSession:
-                return "Private Session"
+                return "Private session"
             }
         }
     }

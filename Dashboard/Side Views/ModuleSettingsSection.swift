@@ -340,16 +340,34 @@ struct ModuleSettingsFootnote: View {
 }
 
 /// A switch on the right edge of its row, its label on the left. The switch keeps the
-/// label for VoiceOver.
+/// label for VoiceOver. A toggle marked `.labelsHidden()` is just the switch, sized to fit,
+/// so it can sit inside a row of its own (a colour, a name, then the switch).
 struct ModuleSettingsSwitchStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 12) {
-            configuration.label
-            Spacer(minLength: 0)
-            Toggle(isOn: configuration.$isOn) { configuration.label }
-                .labelsHidden()
-                .toggleStyle(.switch)
+        ModuleSettingsSwitchRow(configuration: configuration)
+    }
+}
+
+private struct ModuleSettingsSwitchRow: View {
+    let configuration: ToggleStyleConfiguration
+    @Environment(\.labelsVisibility) private var labelsVisibility
+
+    var body: some View {
+        if labelsVisibility == .hidden {
+            plainSwitch
+        } else {
+            HStack(spacing: 12) {
+                configuration.label
+                Spacer(minLength: 0)
+                plainSwitch
+            }
         }
+    }
+
+    private var plainSwitch: some View {
+        Toggle(isOn: configuration.$isOn) { configuration.label }
+            .labelsHidden()
+            .toggleStyle(.switch)
     }
 }
 

@@ -111,9 +111,21 @@ extension View {
     @ViewBuilder
     func dashboardLinkButtonStyle() -> some View {
         #if os(macOS)
+        // The macOS link style draws a disabled link at full strength, so dim it here.
         buttonStyle(.link)
+            .modifier(DimWhenDisabled())
         #else
         buttonStyle(.borderless)
         #endif
     }
 }
+
+#if os(macOS)
+private struct DimWhenDisabled: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content.opacity(isEnabled ? 1 : 0.4)
+    }
+}
+#endif

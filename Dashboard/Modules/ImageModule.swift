@@ -152,7 +152,7 @@ struct ImageModuleSettingsView: View {
                 }
 
                 HStack(spacing: 10) {
-                    Button("Choose Image…") {
+                    Button("Choose image…") {
                         showingPicker = true
                     }
                     .fileImporter(

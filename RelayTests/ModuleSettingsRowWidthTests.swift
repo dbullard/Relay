@@ -53,7 +53,7 @@ final class ModuleSettingsRowWidthTests: XCTestCase {
         XCTAssertLessThanOrEqual(width(row), rowRoom, "row is \(width(row)) pt wide")
     }
 
-    /// DAW settings have the longest pop-up labels ("DAW Main Counter + MTC") of the modules that
+    /// DAW settings have the longest pop-up labels ("DAW main counter + MTC") of the modules that
     /// can't be opened safely in a live check, so they are measured here for every DAW type.
     func testTheDAWSettingsFitTheInspector() {
         for dawType in DAWTransportType.selectableCases {
