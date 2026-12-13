@@ -174,14 +174,28 @@ final class ShureChargerConnection {
 
     private var connection: NWConnection?
     private var buffer = ""
-    private var retryDelay: TimeInterval = 5
+    /// How often a full read is asked for (shortened by tests).
+    private let refreshInterval: TimeInterval
+    private let initialRetryDelay: TimeInterval
+    private var retryDelay: TimeInterval
+    private var lastHeardAt = Date()
     private var retryWork: DispatchWorkItem?
     private var refreshTimer: Timer?
     private var stopped = false
 
-    init(host: String, port: Int, onLine: @escaping (String) -> Void, onConnection: @escaping (ShureChargerState.Connection) -> Void) {
+    init(
+        host: String,
+        port: Int,
+        refreshInterval: TimeInterval = 60,
+        initialRetryDelay: TimeInterval = 5,
+        onLine: @escaping (String) -> Void,
+        onConnection: @escaping (ShureChargerState.Connection) -> Void
+    ) {
         self.host = host
         self.port = port
+        self.refreshInterval = refreshInterval
+        self.initialRetryDelay = initialRetryDelay
+        self.retryDelay = initialRetryDelay
         self.onLine = onLine
         self.onConnection = onConnection
     }
@@ -217,15 +231,18 @@ final class ShureChargerConnection {
         guard connection === self.connection else { return }
         switch state {
         case .ready:
-            retryDelay = 5
+            retryDelay = initialRetryDelay
+            lastHeardAt = Date()
             onConnection(.connected)
             send("GET 0 ALL")
             receive(on: connection)
             // The charger reports changes as they happen; a full read now and then
-            // keeps the connection busy enough to notice when it drops.
+            // keeps the connection busy enough to notice when it drops. A charger that
+            // answered nothing since the last read is treated as gone: a connection that
+            // stays open but silent never fails by itself.
             refreshTimer?.invalidate()
-            refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.send("GET 0 ALL") }
+            refreshTimer = Timer.scheduledTimer(withTimeInterval: refreshInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.refreshOrDropIfSilent() }
             }
         case .failed(let error):
             fail(error.localizedDescription)
@@ -242,6 +259,9 @@ final class ShureChargerConnection {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, isComplete, error in
             Task { @MainActor in
                 guard let self, connection === self.connection else { return }
+                if let data, !data.isEmpty {
+                    self.lastHeardAt = Date()
+                }
                 if let data, let text = String(data: data, encoding: .utf8) {
                     self.consume(text)
                 }
@@ -254,6 +274,14 @@ final class ShureChargerConnection {
                 }
             }
         }
+    }
+
+    private func refreshOrDropIfSilent() {
+        if Date().timeIntervalSince(lastHeardAt) > refreshInterval * 1.5 {
+            fail("The charger stopped answering.")
+            return
+        }
+        send("GET 0 ALL")
     }
 
     private func consume(_ text: String) {

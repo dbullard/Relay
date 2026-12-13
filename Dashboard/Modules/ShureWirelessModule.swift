@@ -4034,7 +4034,9 @@ final class ShureWirelessService: ObservableObject {
             while !Task.isCancelled {
                 let interval = self?.connectionTiming.silenceCheckIntervalSeconds ?? ShureConnectionSilenceWatchdog.checkIntervalSeconds
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
-                guard !Task.isCancelled, let self, self.connection === conn, self.liveModeEnabled else { return }
+                // `conn` is either the TCP connection or, for a UDP-only receiver, the UDP one.
+                guard !Task.isCancelled, let self, self.connection === conn || self.udpConnection === conn,
+                      self.liveModeEnabled else { return }
                 let now = Date()
                 let threshold = self.connectionTiming.silenceThresholdSeconds
                 guard ShureConnectionSilenceWatchdog.isSilent(
@@ -4280,6 +4282,12 @@ final class ShureWirelessService: ObservableObject {
                     self.scheduleTelemetrySnapshotPublish(immediate: true)
                     self.sendAnx4Handshake()
                     self.startAnx4ReceiveLoop()
+                    // UDP never reports a receiver that went away, so a UDP-only receiver
+                    // gets the same silence watchdog as TCP. (The fast-telemetry sidecar
+                    // doesn't need it: the TCP connection beside it has its own.)
+                    if udpOnly {
+                        self.startSilenceWatchdog(for: device, connection: conn)
+                    }
                 case .waiting(let error):
                     if Self.isVerboseLogging {
                         print("[ShureWirelessService] Shure UDP telemetry waiting to \(endpoint.host):\(endpoint.port) — \(error.localizedDescription)")
@@ -4421,6 +4429,11 @@ final class ShureWirelessService: ObservableObject {
                         print("[Shure] ANX4 UDP receive failed — \(error.localizedDescription)")
                     }
                     self.logDiagnosticError("ANX4 UDP receive failed — \(error.localizedDescription)", keySuffix: "udp_receive_failed")
+                    // Stopping the receive loop alone left the connection in place with no
+                    // reconnect. Cancelling routes through the .cancelled handler: a
+                    // UDP-only receiver reconnects, the sidecar falls back to TCP.
+                    RelayDiagnosticsStore.shared.recordShureTrace("module udp_receive_error \(self.deviceLogTag) reconnecting")
+                    conn.cancel()
                     return
                 }
                 self.startAnx4ReceiveLoop()
