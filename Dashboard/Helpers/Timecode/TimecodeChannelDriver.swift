@@ -98,27 +98,27 @@ final class TimecodeChannelDriver {
                 case .midi: return "No timecode on \(sourceName)"
                 }
             }()
-            channel.applyLink(text: channel.timecodeString, isLocked: false, rateLabel: nil, note: nil,
+            channel.applyLink(text: channel.timecodeString, isLocked: false, rate: nil, note: nil,
                               unlockedReason: reason, lastFrameAt: nil)
             return
         }
         let text = reading.frame.flatMap { frame in
             reading.rate.map { TimecodeMath.format(frame: frame, rate: $0) }
         } ?? (reading.status == .waiting || reading.status == .noSignal ? placeholder : channel.timecodeString)
-        let rateLabel = reading.rate?.label
+        let rate = reading.rate
         switch reading.status {
         case .locked:
-            channel.applyLink(text: text, isLocked: true, rateLabel: rateLabel, note: nil,
+            channel.applyLink(text: text, isLocked: true, rate: rate, note: nil,
                               unlockedReason: nil, lastFrameAt: Date())
         case .freewheel:
-            channel.applyLink(text: text, isLocked: true, rateLabel: rateLabel, note: "Freewheel",
+            channel.applyLink(text: text, isLocked: true, rate: rate, note: "Freewheel",
                               unlockedReason: nil, lastFrameAt: nil)
         case .stopped:
-            channel.applyLink(text: text, isLocked: true, rateLabel: rateLabel, note: "Stopped",
+            channel.applyLink(text: text, isLocked: true, rate: rate, note: "Stopped",
                               unlockedReason: nil, lastFrameAt: Date())
         case .waiting:
             let reason = kind == .link ? "Connecting to \(sourceName)" : kind == .ltc ? "Starting \(sourceName)" : "Waiting for \(sourceName)"
-            channel.applyLink(text: text, isLocked: false, rateLabel: nil, note: nil,
+            channel.applyLink(text: text, isLocked: false, rate: nil, note: nil,
                               unlockedReason: reason, lastFrameAt: nil)
         case .noSignal:
             let reason: String
@@ -127,13 +127,13 @@ final class TimecodeChannelDriver {
             case .ltc: reason = "No LTC on \(sourceName)"
             case .midi: reason = "No timecode on \(sourceName)"
             }
-            channel.applyLink(text: text, isLocked: false, rateLabel: nil, note: nil,
+            channel.applyLink(text: text, isLocked: false, rate: nil, note: nil,
                               unlockedReason: reason, lastFrameAt: nil)
         case .lost:
-            channel.applyLink(text: text, isLocked: false, rateLabel: rateLabel, note: nil,
+            channel.applyLink(text: text, isLocked: false, rate: rate, note: nil,
                               unlockedReason: "Link lost · \(sourceName)", lastFrameAt: nil)
         case .ended:
-            channel.applyLink(text: text, isLocked: false, rateLabel: rateLabel, note: nil,
+            channel.applyLink(text: text, isLocked: false, rate: rate, note: nil,
                               unlockedReason: "\(sourceName) stopped sharing", lastFrameAt: nil)
         }
     }

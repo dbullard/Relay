@@ -21,7 +21,8 @@ struct TimecodeMIDISource: Identifiable, Hashable {
 final class TimecodeChannel: ObservableObject {
     @Published private(set) var timecodeString: String = "--:--:--:--"
     @Published private(set) var isLocked: Bool = false
-    @Published private(set) var frameRateLabel: String = "Unknown"
+    /// The stream's rate once known; it stays after lock drops, so settings can still name it.
+    @Published private(set) var frameRate: TimecodeRate?
     /// When the last MTC frame arrived. Not published (it changes every frame); tiles read
     /// it when `isLocked` drops, to say how old the frozen value is.
     private(set) var lastFrameAt: Date?
@@ -46,11 +47,11 @@ final class TimecodeChannel: ObservableObject {
     }
 
     /// Sets everything at once; `TimecodeChannelDriver` decides when lock is lost.
-    func applyLink(text: String, isLocked locked: Bool, rateLabel: String?, note: String?,
+    func applyLink(text: String, isLocked locked: Bool, rate: TimecodeRate?, note: String?,
                    unlockedReason reason: String?, lastFrameAt frameAt: Date?) {
         if timecodeString != text { timecodeString = text }
         if isLocked != locked { isLocked = locked }
-        if let rateLabel, frameRateLabel != rateLabel { frameRateLabel = rateLabel }
+        if let rate, frameRate != rate { frameRate = rate }
         if statusNote != note { statusNote = note }
         if let reason, unlockedReason != reason { unlockedReason = reason }
         if let frameAt { lastFrameAt = frameAt }

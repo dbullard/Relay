@@ -296,7 +296,7 @@ final class MTCOutputService: ObservableObject {
         let name = sourceName ?? "the source"
         switch reading?.status {
         case .locked?, .freewheel?:
-            let rate = reading?.rate.map { " at \($0.label) fps" } ?? ""
+            let rate = reading?.rate.map { " at \($0.displayName)" } ?? ""
             return "Sending MTC\(rate)"
         case .stopped?: return "Stopped (sent the stop position)"
         case .noSignal?: return "No timecode from \(name)"

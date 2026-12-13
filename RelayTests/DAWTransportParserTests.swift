@@ -83,27 +83,13 @@ final class DAWTransportParserTests: XCTestCase {
         XCTAssertEqual(raw.confidence, .rawFallback)
     }
 
-    func testMTCQuarterFrameProducesTimecodeAfterCompleteSet() throws {
-        let parser = DAWMTCParser()
-        let pieces: [UInt8] = [
-            0x04, // frame low = 4
-            0x10, // frame high = 0
-            0x23, // second low = 3
-            0x30, // second high = 0
-            0x42, // minute low = 2
-            0x50, // minute high = 0
-            0x61, // hour low = 1
-            0x70  // hour high/rate = 0, 24fps
-        ]
-
-        var update: DAWMTCUpdate?
-        for piece in pieces {
-            update = parser.consumeQuarterFrame(piece)
-        }
-
-        let finalUpdate = try XCTUnwrap(update)
-        XCTAssertEqual(finalUpdate.timecode.formatted, "01:02:03:04")
-        XCTAssertEqual(finalUpdate.detectedFrameRate, .fps24)
+    func testMTCActivitySpotsQuarterFramesAndFullFrames() {
+        XCTAssertTrue(DAWMTCActivity.containsTimecode([0xF1, 0x04]))
+        XCTAssertTrue(DAWMTCActivity.containsTimecode([0x90, 0x3C, 0x7F, 0xF1, 0x70]))
+        XCTAssertTrue(DAWMTCActivity.containsTimecode([0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, 0x00, 0x00, 0xF7]))
+        XCTAssertFalse(DAWMTCActivity.containsTimecode([0xF1]))
+        XCTAssertFalse(DAWMTCActivity.containsTimecode(huiWholeDisplay("01000000")))
+        XCTAssertFalse(DAWMTCActivity.containsTimecode([]))
     }
 
     private func huiWholeDisplay(_ text: String) -> [UInt8] {

@@ -61,7 +61,6 @@ private struct TimecodeReadout: View {
 
     private var timecodeString: String { channel.timecodeString }
     private var isTimecodeLocked: Bool { channel.isLocked }
-    private var frameRateLabel: String { channel.frameRateLabel }
     /// Last MTC frame time; only shown once lock drops, so it doesn't redraw per frame.
     private var lastFrameAt: Date? { channel.isLocked ? nil : channel.lastFrameAt }
 
@@ -200,12 +199,10 @@ private struct TimecodeReadout: View {
                     .foregroundStyle(resolvedPrimaryColor)
             }
 
-            // Show detected frame rate when we know it and have lock, plus a link source's
-            // state ("Freewheel", "Stopped").
-            if isTimecodeLocked && (frameRateLabel != "Unknown" || channel.statusNote != nil) {
-                Text([frameRateLabel != "Unknown" ? "\(frameRateLabel) fps" : nil, channel.statusNote]
-                        .compactMap { $0 }
-                        .joined(separator: " · "))
+            // The detected frame rate while locked, plus the stream's state ("Freewheel",
+            // "Stopped").
+            if isTimecodeLocked, let caption = TimecodeReadoutCaption.text(rate: channel.frameRate, note: channel.statusNote) {
+                Text(caption)
                     .font(captionFont)
                     .foregroundStyle(resolvedSecondaryColor)
             }
@@ -223,6 +220,32 @@ private struct TimecodeReadout: View {
             badgeFont: captionFont,
             showsBadge: !showHeader
         )
+    }
+}
+
+/// The line under a timecode readout: the rate, then the stream's state.
+enum TimecodeReadoutCaption {
+    static func text(rate: TimecodeRate?, note: String?) -> String? {
+        let parts = [rate?.displayName, note].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// The frame rate a timecode stream is running at, read from the timecode itself: there is
+/// nothing to choose. Only observes the channel, so it never starts an LTC input.
+struct TimecodeFrameRateRow: View {
+    @ObservedObject var channel: TimecodeChannel
+
+    static func text(for rate: TimecodeRate?) -> String {
+        rate.map { "\($0.displayName) · detected" } ?? "Waiting for timecode"
+    }
+
+    var body: some View {
+        ModuleSettingsRow("Frame rate") {
+            Text(Self.text(for: channel.frameRate))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
     }
 }
 
@@ -435,6 +458,8 @@ struct TimecodeModuleSettingsHost: View {
 
             ModuleSettingsSection("Source") {
                 TimecodeSettingsView(config: $config, onPersist: onPersist)
+                TimecodeFrameRateRow(channel: config.resolvedChannel)
+                    .id(config.streamID)
             }
         }
     }

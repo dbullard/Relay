@@ -73,6 +73,7 @@ Keep your dashboard in sync with your playback rigs by monitoring and controllin
 - **Dashboard Control:** Send Rewind, Stop, Play, Record, or Fast Forward directly from your Relay tiles without switching applications.
 - **Command mode:** Choose Automatic, MMC, or MCU to control how transport commands are actually sent, depending on what your DAW and connection type support.
 - **Display mode:** Show a running clock or SMPTE-style timecode, depending on the transport type.
+- **Frame rate:** When the counter follows MIDI timecode, Relay detects the frame rate with the same reader as the Timecode module and shows it under the counter and in the inspector. There is nothing to set.
 
 ---
 
