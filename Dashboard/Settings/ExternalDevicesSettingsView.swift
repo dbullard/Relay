@@ -2042,7 +2042,7 @@ private struct ExternalDeviceDetailEditor: View {
 
             for i in 0..<count {
                 let endpoint = MIDIGetSource(i)
-                guard endpoint != 0 else { continue }
+                guard endpoint != 0, !RelayOwnMIDIEndpoint.isOwn(endpoint) else { continue }
 
                 var uniqueID: Int32 = 0
                 MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID)
@@ -2064,7 +2064,7 @@ private struct ExternalDeviceDetailEditor: View {
 
             for i in 0..<count {
                 let endpoint = MIDIGetDestination(i)
-                guard endpoint != 0 else { continue }
+                guard endpoint != 0, !RelayOwnMIDIEndpoint.isOwn(endpoint) else { continue }
 
                 var uniqueID: Int32 = 0
                 MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID)

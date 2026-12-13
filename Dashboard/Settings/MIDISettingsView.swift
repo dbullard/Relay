@@ -442,7 +442,7 @@ private enum ControlInputMIDIEndpointDiscovery {
 
         for i in 0..<count {
             let endpoint = MIDIGetSource(i)
-            guard endpoint != 0 else { continue }
+            guard endpoint != 0, !RelayOwnMIDIEndpoint.isOwn(endpoint) else { continue }
 
             var uniqueID: Int32 = 0
             MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID)

@@ -68,11 +68,19 @@ Keep your dashboard in sync with your playback rigs by monitoring and controllin
 1. Connect your DAW via MIDI or network protocol in the External Devices settings, and choose the matching transport type. **Pro Tools HUI** and **Generic HUI** are always available. **Logic Pro HUI**, **Reaper HUI**, **Reaper MCU**, **Cubase/Nuendo HUI**, **Digital Performer HUI**, and **Generic MTC/MMC** are Preview protocols and appear after you turn on `Relay > Settings` → **Preview Features** and restart Relay. A saved Preview protocol is kept if Preview is turned off; Relay falls back to a supported protocol until you turn it back on.
 2. Add the DAW Transport module to a tile.
 
+**DAW on the same Mac:** Relay makes two MIDI ports of its own, **Relay HUI In** and **Relay HUI Out**. In the tile's settings, click **Use Relay HUI ports**. In Pro Tools, enable **Relay HUI Out** under `Setup > MIDI > MIDI Input Devices`, then under `Setup > Peripherals > MIDI Controllers` set Type to **HUI**, Receive From to **Relay HUI Out** and Send To to **Relay HUI In**. You don't need an IAC bus. The ports are Mac only.
+
+**DAW on another computer:** use the tile's **Network MIDI** section.
+1. On the DAW computer, open Audio MIDI Setup, choose `Window > Show MIDI Studio`, then click the globe (Network). Add a session with **+**, tick **Enabled**, and set **Who may connect to me** to **Anyone**.
+2. In Relay, click **Turn on network MIDI**, pick the DAW computer and click **Connect**. Then click **Use network MIDI for this tile**.
+3. In Pro Tools on the DAW computer, enable the network session under `Setup > MIDI > MIDI Input Devices`. Under `Setup > Peripherals > MIDI Controllers`, set Type to **HUI**, and set Receive From and Send To to the network session.
+
 ### Features
 - **Transport Monitoring:** See exactly when your DAW is playing, stopped, or recording.
 - **Dashboard Control:** Send Rewind, Stop, Play, Record, or Fast Forward directly from your Relay tiles without switching applications.
 - **Command mode:** Choose Automatic, MMC, or MCU to control how transport commands are actually sent, depending on what your DAW and connection type support.
 - **Display mode:** Show a running clock or SMPTE-style timecode, depending on the transport type.
+- **Connection status:** Pro Tools checks on a HUI surface about once a second. While those checks arrive, the tile shows **Connected**, or **Paused** when the transport is stopped. If they stop, the tile shows **Stale** and tells you to check the MIDI connection. DAWs that don't send these checks are judged by their counter as before.
 - **Frame rate:** When the counter follows MIDI timecode, Relay detects the frame rate with the same reader as the Timecode module and shows it under the counter and in the inspector. There is nothing to set. When MIDI timecode stops, the tile shows **Paused** and the line under the counter adds **Stopped**, as the Timecode module does.
 
 ---
