@@ -677,6 +677,18 @@ enum ShureReceiverPresenceResolver {
     }
 }
 
+/// The timings that drive drop detection and reconnects on a live connection.
+/// Tests shorten them so the real connection code runs in well under a second.
+struct ShureConnectionTiming {
+    var silenceThresholdSeconds: TimeInterval = ShureConnectionSilenceWatchdog.silenceThresholdSeconds
+    var silenceCheckIntervalSeconds: TimeInterval = ShureConnectionSilenceWatchdog.checkIntervalSeconds
+    var waitingEscalationSeconds: TimeInterval = 5.0
+    /// Scales `ShureReconnectBackoff`'s delays.
+    var reconnectDelayScale: Double = 1.0
+
+    static let standard = ShureConnectionTiming()
+}
+
 enum ShureReconnectBackoff {
     static let baseDelaySeconds: TimeInterval = 1.0
     static let maxDelaySeconds: TimeInterval = 60.0
@@ -3517,7 +3529,8 @@ final class ShureWirelessService: ObservableObject {
     /// path-probing/DNS doesn't trip it (`.preparing` -> `.ready` is
     /// sub-second on a healthy LAN), short enough that a live show doesn't
     /// sit on a stuck device for long.
-    private static let waitingEscalationSeconds: TimeInterval = 5.0
+    /// Drop-detection and reconnect timings (shortened by tests).
+    var connectionTiming = ShureConnectionTiming.standard
     private var overviewConsumerIDs: Set<UUID> = []
     private var channelConsumerSelections: [UUID: Int] = [:]
     private var overviewPollingIntervalSeconds: TimeInterval = 0.3
@@ -3956,12 +3969,13 @@ final class ShureWirelessService: ObservableObject {
                         "module tcp_waiting \(device.name) \(device.host):\(device.port) error=\(error.localizedDescription)"
                     )
                     guard self.waitingTimeoutTask == nil else { return }
+                    let escalationSeconds = self.connectionTiming.waitingEscalationSeconds
                     self.waitingTimeoutTask = Task { @MainActor [weak self] in
-                        try? await Task.sleep(nanoseconds: UInt64(Self.waitingEscalationSeconds * 1_000_000_000))
+                        try? await Task.sleep(nanoseconds: UInt64(escalationSeconds * 1_000_000_000))
                         guard !Task.isCancelled, let self, self.connection === conn else { return }
                         self.waitingTimeoutTask = nil
                         RelayDiagnosticsStore.shared.recordShureTrace(
-                            "module tcp_waiting_timeout \(device.name) \(device.host):\(device.port) after=\(String(format: "%.1f", Self.waitingEscalationSeconds))s"
+                            "module tcp_waiting_timeout \(device.name) \(device.host):\(device.port) after=\(String(format: "%.1f", escalationSeconds))s"
                         )
                         conn.cancel()
                     }
@@ -4018,16 +4032,19 @@ final class ShureWirelessService: ObservableObject {
         let readyAt = Date()
         silenceWatchdogTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(ShureConnectionSilenceWatchdog.checkIntervalSeconds * 1_000_000_000))
+                let interval = self?.connectionTiming.silenceCheckIntervalSeconds ?? ShureConnectionSilenceWatchdog.checkIntervalSeconds
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
                 guard !Task.isCancelled, let self, self.connection === conn, self.liveModeEnabled else { return }
                 let now = Date()
+                let threshold = self.connectionTiming.silenceThresholdSeconds
                 guard ShureConnectionSilenceWatchdog.isSilent(
                     connectionReadyAt: readyAt,
                     lastHeardAt: self.lastHeardAt,
-                    now: now
+                    now: now,
+                    threshold: threshold
                 ) else { continue }
                 RelayDiagnosticsStore.shared.recordShureTrace(
-                    "module silence_watchdog \(device.name) \(device.host):\(device.port) silent>\(Int(ShureConnectionSilenceWatchdog.silenceThresholdSeconds))s reconnecting"
+                    "module silence_watchdog \(device.name) \(device.host):\(device.port) silent>\(Int(threshold))s reconnecting"
                 )
                 self.silenceWatchdogTask = nil
                 // Cancelling routes through the .cancelled handler above,
@@ -4041,6 +4058,14 @@ final class ShureWirelessService: ObservableObject {
     func disconnect() {
         silenceWatchdogTask?.cancel()
         silenceWatchdogTask = nil
+        // A pending escalation belongs to the connection being dropped. Left in place it
+        // returned early once that connection was gone without clearing itself, and its
+        // non-nil handle stopped every later `.waiting` connection from escalating: a
+        // refused reconnect then sat in `.waiting` for good.
+        waitingTimeoutTask?.cancel()
+        waitingTimeoutTask = nil
+        udpWaitingTimeoutTask?.cancel()
+        udpWaitingTimeoutTask = nil
         let tcpConnection = connection
         let activeUdpConnection = udpConnection
         let activeProbeConnection = transportProbeConnection
@@ -4143,7 +4168,7 @@ final class ShureWirelessService: ObservableObject {
         reconnectAttempt += 1
         isReconnecting = true
         let attempt = reconnectAttempt
-        let delay = ShureReconnectBackoff.delay(forAttempt: attempt) * Double.random(in: 0.8...1.2)
+        let delay = ShureReconnectBackoff.delay(forAttempt: attempt) * Double.random(in: 0.8...1.2) * connectionTiming.reconnectDelayScale
 
         RelayDiagnosticsStore.shared.recordShureTrace(
             "module reconnect_scheduled \(device.name) \(device.host):\(device.port) attempt=\(attempt) delay=\(String(format: "%.1f", delay))s"
@@ -4263,12 +4288,13 @@ final class ShureWirelessService: ObservableObject {
                         "module udp_waiting \(device.name) \(endpoint.host):\(endpoint.port) error=\(error.localizedDescription)"
                     )
                     guard self.udpWaitingTimeoutTask == nil else { return }
+                    let escalationSeconds = self.connectionTiming.waitingEscalationSeconds
                     self.udpWaitingTimeoutTask = Task { @MainActor [weak self] in
-                        try? await Task.sleep(nanoseconds: UInt64(Self.waitingEscalationSeconds * 1_000_000_000))
+                        try? await Task.sleep(nanoseconds: UInt64(escalationSeconds * 1_000_000_000))
                         guard !Task.isCancelled, let self, self.udpConnection === conn else { return }
                         self.udpWaitingTimeoutTask = nil
                         RelayDiagnosticsStore.shared.recordShureTrace(
-                            "module udp_waiting_timeout \(device.name) \(endpoint.host):\(endpoint.port) after=\(String(format: "%.1f", Self.waitingEscalationSeconds))s"
+                            "module udp_waiting_timeout \(device.name) \(endpoint.host):\(endpoint.port) after=\(String(format: "%.1f", escalationSeconds))s"
                         )
                         conn.cancel()
                     }
@@ -7427,11 +7453,18 @@ final class ShureWirelessService: ObservableObject {
                     }
                 }
 
+                // The device closed its end or the read failed: nothing more will arrive on
+                // this connection. Cancel it so the .cancelled handler drops it and schedules
+                // a backoff reconnect. Only marking it disconnected left the dead socket in
+                // place with no reconnect, so the tile stayed offline (a P10T in the field
+                // came back only after a power cycle).
                 if let error {
                     self.isConnected = false
                     self.lastError = error.localizedDescription
                     self.logDiagnosticError("Receive error from \(self.device?.host ?? "unknown"):\(self.device?.port ?? 0) — \(error.localizedDescription)", keySuffix: "receive_error")
                     print("[ShureWirelessService] \(self.deviceLogTag) Receive error: \(error)")
+                    RelayDiagnosticsStore.shared.recordShureTrace("module receive_error \(self.deviceLogTag) reconnecting")
+                    connection.cancel()
                     return
                 }
 
@@ -7440,6 +7473,8 @@ final class ShureWirelessService: ObservableObject {
                     if isVerboseLogging {
                         print("[ShureWirelessService] \(self.deviceLogTag) Connection marked complete by remote")
                     }
+                    RelayDiagnosticsStore.shared.recordShureTrace("module remote_closed \(self.deviceLogTag) reconnecting")
+                    connection.cancel()
                     return
                 }
 
