@@ -344,13 +344,13 @@ final class DashboardTileArrangementTests: XCTestCase {
     }
 
     func testIsMultiTileSelectionRequiresAnchorInSelectionAndAtLeastTwoTiles() {
-        let anchor = UUID()
-        let other = UUID()
+        let anchor = DistributableTile(id: UUID(), offset: .zero)
+        let other = DistributableTile(id: UUID(), offset: .zero)
 
-        XCTAssertFalse(TileDistribution.isMultiTileSelection(anchorID: anchor, selectedTileIDs: [anchor]))
-        XCTAssertFalse(TileDistribution.isMultiTileSelection(anchorID: anchor, selectedTileIDs: []))
-        XCTAssertFalse(TileDistribution.isMultiTileSelection(anchorID: anchor, selectedTileIDs: [other]))
-        XCTAssertTrue(TileDistribution.isMultiTileSelection(anchorID: anchor, selectedTileIDs: [anchor, other]))
+        XCTAssertFalse(TileDistribution.isMultiTileSelection(anchorID: anchor.id, distributable: [anchor]))
+        XCTAssertFalse(TileDistribution.isMultiTileSelection(anchorID: anchor.id, distributable: []))
+        XCTAssertFalse(TileDistribution.isMultiTileSelection(anchorID: anchor.id, distributable: [other]))
+        XCTAssertTrue(TileDistribution.isMultiTileSelection(anchorID: anchor.id, distributable: [anchor, other]))
     }
 
     // MARK: - SelectionToolbarPlacement

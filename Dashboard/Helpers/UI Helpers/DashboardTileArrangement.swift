@@ -296,36 +296,50 @@ enum TileDistribution {
         guard let shape = fittingShape(count: tiles.count, axis: axis, canvasSize: area.size) else { return [:] }
 
         let sorted = readingOrder(tiles, axis: axis)
+        let rects = panes(count: sorted.count, shape: shape, axis: axis, in: area, wholePoints: true)
+        return Dictionary(uniqueKeysWithValues: zip(sorted.map(\.id), rects))
+    }
+
+    /// `count` panes filling `area` in `shape`, in reading order: row by row for
+    /// horizontal (column by column for vertical), with a short last row or column
+    /// stretched to fill. With `wholePoints`, inner pane edges land on whole points;
+    /// the outer edges are exact, so the panes always fill the area.
+    private static func panes(
+        count: Int,
+        shape: GridShape,
+        axis: DistributeAxis,
+        in area: CGRect,
+        wholePoints: Bool
+    ) -> [CGRect] {
         let horizontal = axis == .horizontal
         let primaryCount = horizontal ? shape.columns : shape.rows
         let secondaryCount = horizontal ? shape.rows : shape.columns
+        guard count > 0, primaryCount > 0, secondaryCount > 0 else { return [] }
         let (primaryStart, primaryEnd) = horizontal ? (area.minX, area.maxX) : (area.minY, area.maxY)
         let (secondaryStart, secondaryEnd) = horizontal ? (area.minY, area.maxY) : (area.minX, area.maxX)
 
-        /// Edge `index` of `count` equal parts of start...end, on a whole point. The
-        /// outer edges are exact, so the panes always fill the area.
-        func edge(_ index: Int, of count: Int, from start: CGFloat, to end: CGFloat) -> CGFloat {
+        /// Edge `index` of `parts` equal parts of start...end.
+        func edge(_ index: Int, of parts: Int, from start: CGFloat, to end: CGFloat) -> CGFloat {
             if index <= 0 { return start }
-            if index >= count { return end }
-            return (start + (end - start) * CGFloat(index) / CGFloat(count)).rounded()
+            if index >= parts { return end }
+            let value = start + (end - start) * CGFloat(index) / CGFloat(parts)
+            return wholePoints ? value.rounded() : value
         }
 
-        var result: [UUID: CGRect] = [:]
-        for (index, tile) in sorted.enumerated() {
+        return (0..<count).map { index in
             let line = index / primaryCount
             let positionInLine = index % primaryCount
-            let tilesInThisLine = min(primaryCount, sorted.count - line * primaryCount)
+            let tilesInThisLine = min(primaryCount, count - line * primaryCount)
 
             let p0 = edge(positionInLine, of: tilesInThisLine, from: primaryStart, to: primaryEnd)
             let p1 = edge(positionInLine + 1, of: tilesInThisLine, from: primaryStart, to: primaryEnd)
             let s0 = edge(line, of: secondaryCount, from: secondaryStart, to: secondaryEnd)
             let s1 = edge(line + 1, of: secondaryCount, from: secondaryStart, to: secondaryEnd)
 
-            result[tile.id] = horizontal
+            return horizontal
                 ? CGRect(x: p0, y: s0, width: p1 - p0, height: s1 - s0)
                 : CGRect(x: s0, y: p0, width: s1 - s0, height: p1 - p0)
         }
-        return result
     }
 
     /// The order tiles fill panes in: row by row for horizontal (column by column for
@@ -367,14 +381,38 @@ enum TileDistribution {
         }
     }
 
-    /// Whether an option-drag-snap (or the "Distribute" toolbar buttons)
-    /// should treat `anchorID` as part of a multi-tile group rather than
-    /// snapping/distributing it alone -- shared by the live preview
+    /// Whether an option-drag-snap should treat `anchorID` as part of a multi-tile
+    /// group rather than snapping it alone -- shared by the live preview
     /// (`DashboardTileContainer`) and the commit
     /// (`DashboardRootView.applySnapRegion`) so the two can never disagree
-    /// about which tiles move.
-    static func isMultiTileSelection(anchorID: UUID, selectedTileIDs: Set<UUID>) -> Bool {
-        selectedTileIDs.contains(anchorID) && selectedTileIDs.count > 1
+    /// about which tiles move. `distributable` is the tiles Distribute would
+    /// move (see `distributableTiles`), so one shown tile selected with a
+    /// hidden one is sized alone.
+    static func isMultiTileSelection(anchorID: UUID, distributable: [DistributableTile]) -> Bool {
+        distributable.count > 1 && distributable.contains { $0.id == anchorID }
+    }
+
+    /// The selected tiles Distribute arranges, in canvas order. Hidden tiles are left
+    /// where they are: they can still be selected (from the Overview), but giving one
+    /// a pane left an empty gap on the canvas.
+    static func distributableTiles(
+        in tiles: [DashboardTileModel],
+        selectedTileIDs: Set<UUID>,
+        size: (DashboardTileModel) -> CGSize
+    ) -> [DistributableTile] {
+        tiles
+            .filter { selectedTileIDs.contains($0.id) && !$0.isHidden }
+            .map { DistributableTile(id: $0.id, offset: $0.offset, size: size($0)) }
+    }
+
+    /// The panes `distribute` makes for `count` tiles on `canvasSize`, scaled into a
+    /// 1 × 1 square: what the toolbar's Distribute icons draw. Uses the same shape
+    /// search and pane math as `distribute`, so a short last row shows stretched.
+    static func previewPanes(count: Int, axis: DistributeAxis, canvasSize: CGSize) -> [CGRect] {
+        guard count > 0 else { return [] }
+        let shape = fittingShape(count: count, axis: axis, canvasSize: canvasSize)
+            ?? idealShape(count: count, axis: axis)
+        return panes(count: count, shape: shape, axis: axis, in: CGRect(x: 0, y: 0, width: 1, height: 1), wholePoints: false)
     }
 }
 
@@ -390,17 +428,29 @@ enum SelectionToolbarPlacement {
     static let defaultLocalMargin: CGFloat = 20
     static let defaultAnchorOffset: CGFloat = defaultToolbarLocalHeight / 2 + defaultLocalMargin
 
+    /// `topInset` is how far the main toolbar reaches down into the canvas (see
+    /// `topInset(mainToolbarFrame:canvasMinY:)`): the selection toolbar flips below
+    /// the selection rather than draw under it.
     static func shouldFlipBelow(
         selectionRect: CGRect,
         viewportZoom: CGFloat,
         viewportPanY: CGFloat,
         toolbarLocalHeight: CGFloat = defaultToolbarLocalHeight,
-        localMargin: CGFloat = defaultLocalMargin
+        localMargin: CGFloat = defaultLocalMargin,
+        topInset: CGFloat = 0
     ) -> Bool {
         let zoom = max(0.0001, viewportZoom)
         // The toolbar is counter-scaled to a constant on-screen size, so its height
         // and margin are screen points; only the selection's edge scales with zoom.
         let screenY = (selectionRect.minY * zoom) + viewportPanY - toolbarLocalHeight - localMargin
-        return screenY < 0
+        return screenY < max(0, topInset)
+    }
+
+    /// How far the main toolbar, floating over the canvas, reaches below the canvas's
+    /// top edge. Both values are in the same (window) space; a hidden toolbar reports
+    /// `.null` and covers nothing.
+    static func topInset(mainToolbarFrame: CGRect, canvasMinY: CGFloat) -> CGFloat {
+        guard !mainToolbarFrame.isNull, !mainToolbarFrame.isEmpty else { return 0 }
+        return max(0, mainToolbarFrame.maxY - canvasMinY)
     }
 }

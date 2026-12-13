@@ -188,3 +188,176 @@ final class DashboardResizeDistributeFixTests: XCTestCase {
         }
     }
 }
+
+/// The four smaller resize and Distribute bugs from the same review (2026-12-12).
+@MainActor
+final class DashboardResizeDistributeFollowUpTests: XCTestCase {
+
+    // MARK: - The selection toolbar stays clear of the main toolbar
+
+    /// A selection 100pt below the canvas top has room for the toolbar above it (it
+    /// needs 60pt), but the main toolbar covers the top 80pt, so it must flip below.
+    func testSelectionToolbarFlipsBelowWhenTheMainToolbarCoversTheSpaceAbove() {
+        let rect = CGRect(x: 0, y: 100, width: 100, height: 50)
+        XCTAssertFalse(SelectionToolbarPlacement.shouldFlipBelow(selectionRect: rect, viewportZoom: 1, viewportPanY: 0))
+        XCTAssertTrue(SelectionToolbarPlacement.shouldFlipBelow(selectionRect: rect, viewportZoom: 1, viewportPanY: 0, topInset: 80))
+    }
+
+    func testSelectionToolbarStaysAboveWhenThereIsRoomBelowTheMainToolbar() {
+        let rect = CGRect(x: 0, y: 200, width: 100, height: 50)
+        XCTAssertFalse(SelectionToolbarPlacement.shouldFlipBelow(selectionRect: rect, viewportZoom: 1, viewportPanY: 0, topInset: 80))
+    }
+
+    /// The inset is how far the main toolbar reaches into the canvas.
+    func testTopInsetIsHowFarTheMainToolbarReachesIntoTheCanvas() {
+        let toolbar = CGRect(x: 100, y: 38, width: 900, height: 48) // bottom at 86 in the window
+        XCTAssertEqual(SelectionToolbarPlacement.topInset(mainToolbarFrame: toolbar, canvasMinY: 28), 58)
+        XCTAssertEqual(SelectionToolbarPlacement.topInset(mainToolbarFrame: toolbar, canvasMinY: 100), 0, "a toolbar above the canvas covers none of it")
+        XCTAssertEqual(SelectionToolbarPlacement.topInset(mainToolbarFrame: .null, canvasMinY: 0), 0, "a hidden toolbar covers nothing")
+    }
+
+    // MARK: - The Distribute icon shows the real layout
+
+    private func rowCounts(_ panes: [CGRect]) -> [Int] {
+        Dictionary(grouping: panes) { ($0.minY * 1000).rounded() }
+            .sorted { $0.key < $1.key }
+            .map(\.value.count)
+    }
+
+    /// 7 tiles are laid out 3 + 3 + 1 with the last one full width, but the icon drew
+    /// a 3 × 2 grid (it capped the count at 6).
+    func testDistributeIconForSevenTilesShowsThreeRowsWithAFullWidthLastPane() {
+        let panes = TileDistribution.previewPanes(count: 7, axis: .horizontal, canvasSize: CGSize(width: 1000, height: 700))
+        XCTAssertEqual(panes.count, 7)
+        XCTAssertEqual(rowCounts(panes), [3, 3, 1])
+        XCTAssertEqual(panes.last?.width ?? 0, 1, accuracy: 0.0001)
+    }
+
+    /// Whatever the count, the icon's panes are Distribute's own panes, scaled to fit.
+    func testDistributeIconMatchesWhatDistributeDoes() {
+        let canvas = CGSize(width: 1000, height: 700)
+        for axis in [DistributeAxis.horizontal, .vertical] {
+            for count in 2...16 {
+                let tiles = (0..<count).map { DistributableTile(id: UUID(), offset: CGSize(width: CGFloat($0) * 30, height: 0)) }
+                let frames = TileDistribution.distribute(tiles: tiles, axis: axis, canvasSize: canvas)
+                let expected = frames.values
+                    .map { CGRect(x: $0.minX / canvas.width, y: $0.minY / canvas.height, width: $0.width / canvas.width, height: $0.height / canvas.height) }
+                    .sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+                let panes = TileDistribution.previewPanes(count: count, axis: axis, canvasSize: canvas)
+                    .sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+                XCTAssertEqual(panes.count, expected.count, "\(count) tiles \(axis)")
+                for (pane, frame) in zip(panes, expected) {
+                    XCTAssertEqual(pane.minX, frame.minX, accuracy: 0.002, "\(count) tiles \(axis)")
+                    XCTAssertEqual(pane.minY, frame.minY, accuracy: 0.002, "\(count) tiles \(axis)")
+                    XCTAssertEqual(pane.width, frame.width, accuracy: 0.002, "\(count) tiles \(axis)")
+                    XCTAssertEqual(pane.height, frame.height, accuracy: 0.002, "\(count) tiles \(axis)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Resize respects "Allow Tile Overlap" when it is off
+
+    private let start = CGRect(x: 100, y: 100, width: 200, height: 100)
+
+    /// Dragging the right edge 150pt into a neighbour that starts at x 340 stops at 340.
+    func testRightEdgeStopsAtANeighbour() {
+        let neighbour = CGRect(x: 340, y: 120, width: 200, height: 100)
+        let proposed = CGRect(x: 100, y: 100, width: 350, height: 100)
+        let kept = DashboardResizeSnappingHelper.keepClear(of: [neighbour], startRect: start, proposedRect: proposed)
+        XCTAssertEqual(kept, CGRect(x: 100, y: 100, width: 240, height: 100))
+    }
+
+    func testLeftAndTopEdgesStopAtNeighbours() {
+        let left = CGRect(x: 0, y: 100, width: 60, height: 100)
+        let above = CGRect(x: 150, y: 0, width: 100, height: 70)
+        let proposed = CGRect(x: 20, y: 30, width: 280, height: 170) // left edge to 20, top edge to 30
+        let kept = DashboardResizeSnappingHelper.keepClear(of: [left, above], startRect: start, proposedRect: proposed)
+        XCTAssertEqual(kept, CGRect(x: 60, y: 70, width: 240, height: 130))
+    }
+
+    /// A corner drag into a tile below and to the right must not end overlapping it.
+    func testCornerDragNeverEndsOverlappingANeighbour() {
+        let diagonal = CGRect(x: 350, y: 250, width: 100, height: 100)
+        let proposed = CGRect(x: 100, y: 100, width: 300, height: 200)
+        let kept = DashboardResizeSnappingHelper.keepClear(of: [diagonal], startRect: start, proposedRect: proposed)
+        XCTAssertFalse(kept.insetBy(dx: 0.01, dy: 0.01).intersects(diagonal))
+        XCTAssertGreaterThanOrEqual(kept.width, start.width)
+        XCTAssertGreaterThanOrEqual(kept.height, start.height)
+    }
+
+    /// Tiles beside the dragged edge but not in its way, and tiles that already
+    /// overlapped before the drag, don't stop it.
+    func testTilesOutOfTheWayOrAlreadyOverlappingDontStopTheResize() {
+        let besideBelow = CGRect(x: 340, y: 260, width: 100, height: 100) // right of it, but lower
+        let alreadyOverlapping = CGRect(x: 250, y: 150, width: 100, height: 100)
+        let proposed = CGRect(x: 100, y: 100, width: 350, height: 100)
+        let kept = DashboardResizeSnappingHelper.keepClear(of: [besideBelow, alreadyOverlapping], startRect: start, proposedRect: proposed)
+        XCTAssertEqual(kept, proposed)
+    }
+
+    #if os(macOS)
+    /// End to end through a real handle: overlap off stops the edge; overlap on doesn't.
+    func testResizeHandleStopsAtANeighbourOnlyWhenOverlapIsOff() {
+        func widen(allowOverlap: Bool) -> CGFloat? {
+            var width: CGFloat?
+            let handle = ResizeHandle(
+                size: CGSize(width: 200, height: 100),
+                defaultSize: CGSize(width: 260, height: 200),
+                onResizeEnded: {},
+                orientation: .horizontal,
+                tileOffset: CGSize(width: 100, height: 100),
+                guides: [],
+                canvasSize: CGSize(width: 2000, height: 2000),
+                showGuidesEnabled: false,
+                otherTileRects: [CGRect(x: 340, y: 120, width: 200, height: 100)],
+                allowTileOverlap: allowOverlap,
+                interactionSession: DashboardTileInteractionSession(),
+                onResizeChanged: { size, _, _ in width = size.width },
+                dragState: ResizeHandleDragState(),
+                hitTestTileSize: CGSize(width: 200, height: 100)
+            )
+            let controller = handle.controller
+            controller.onDragBegan()
+            controller.onDragChanged(CGPoint(x: 150, y: 0))
+            return width
+        }
+        XCTAssertEqual(widen(allowOverlap: false) ?? 0, 240, accuracy: 0.001)
+        XCTAssertEqual(widen(allowOverlap: true) ?? 0, 350, accuracy: 0.001)
+    }
+    #endif
+
+    // MARK: - Hidden tiles stay out of Distribute
+
+    func testHiddenSelectedTilesAreNotDistributed() {
+        let shown = [
+            DashboardTileModel(id: UUID(), kind: .empty, offset: CGSize(width: 0, height: 0)),
+            DashboardTileModel(id: UUID(), kind: .empty, offset: CGSize(width: 300, height: 0)),
+        ]
+        var hidden = DashboardTileModel(id: UUID(), kind: .empty, offset: CGSize(width: 600, height: 0))
+        hidden.isHidden = true
+        let unselected = DashboardTileModel(id: UUID(), kind: .empty, offset: CGSize(width: 900, height: 0))
+        let selected = Set((shown + [hidden]).map(\.id))
+
+        let tiles = TileDistribution.distributableTiles(
+            in: shown + [hidden, unselected],
+            selectedTileIDs: selected,
+            size: { _ in CGSize(width: 200, height: 150) }
+        )
+        XCTAssertEqual(Set(tiles.map(\.id)), Set(shown.map(\.id)))
+        XCTAssertEqual(tiles.first?.size, CGSize(width: 200, height: 150))
+    }
+
+    /// One shown tile plus one hidden one is a single tile: Option-drag sizes it alone.
+    func testOneShownTileAndOneHiddenTileIsNotAMultiTileSelection() {
+        let shown = DashboardTileModel(id: UUID(), kind: .empty, offset: .zero)
+        var hidden = DashboardTileModel(id: UUID(), kind: .empty, offset: CGSize(width: 300, height: 0))
+        hidden.isHidden = true
+        let tiles = TileDistribution.distributableTiles(
+            in: [shown, hidden],
+            selectedTileIDs: [shown.id, hidden.id],
+            size: { _ in CGSize(width: 200, height: 150) }
+        )
+        XCTAssertFalse(TileDistribution.isMultiTileSelection(anchorID: shown.id, distributable: tiles))
+    }
+}

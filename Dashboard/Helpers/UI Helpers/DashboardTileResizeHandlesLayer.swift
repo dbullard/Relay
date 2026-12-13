@@ -16,6 +16,7 @@ struct DashboardTileResizeHandlesLayer: View {
     let gridSize: CGFloat
     let viewportZoom: CGFloat
     let otherTileRects: [CGRect]
+    let allowTileOverlap: Bool
     let interactionSession: DashboardTileInteractionSession
     let onResizeBegan: () -> Void
     let onResizeEnded: () -> Void
@@ -64,6 +65,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
@@ -86,6 +88,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
@@ -108,6 +111,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
@@ -130,6 +134,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
@@ -152,6 +157,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
@@ -174,6 +180,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
@@ -196,6 +203,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,
@@ -218,6 +226,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
                 showsIndicator: showsIndicator,

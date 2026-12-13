@@ -2775,6 +2775,7 @@ struct DashboardTopToolbarView: View {
                     .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: isRenamingTab)
                     .frostedGlassSurface()
                     .accessibilityIdentifier("DashboardTopToolbarPillHUD")
+                    .reportsDashboardMainToolbarFrame()
                     .padding(.top, 10)
                     .padding(.horizontal, 18)
                     // Was `.frame(maxWidth: 900)`: a hard cap that left the tab
@@ -2968,6 +2969,7 @@ struct DashboardTopToolbarView: View {
                             iconH: iconH,
                             tabsStripHeight: tabsStripHeight
                         )
+                        .reportsDashboardMainToolbarFrame()
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                         .onAppear {
                             isIPadToolbarVisible = true
@@ -2999,6 +3001,7 @@ struct DashboardTopToolbarView: View {
                     .pillHUDSurface(strokeOpacity: 0.08)
                     .frostedGlassSurface()
                     .shadow(radius: 8)
+                    .reportsDashboardMainToolbarFrame()
                     .padding(.bottom, 8)
             }
         }

@@ -399,4 +399,44 @@ enum DashboardResizeSnappingHelper {
 
         return result
     }
+
+    /// `proposedRect`, with each edge that moved outward stopped where it meets a
+    /// tile in `obstacles`, so a resize with "Allow Tile Overlap" off never ends on
+    /// top of another tile. `startRect` is the tile before the drag: tiles it already
+    /// overlapped are not in the way (overlap may have been on when they were placed),
+    /// and an edge never stops short of where it started. Left and right edges are
+    /// settled first, then top and bottom against the settled width, so a corner drag
+    /// toward a diagonal neighbour stops on one side of it and never inside it.
+    static func keepClear(of obstacles: [CGRect], startRect: CGRect, proposedRect: CGRect) -> CGRect {
+        func spansOverlap(_ a0: CGFloat, _ a1: CGFloat, _ b0: CGFloat, _ b1: CGFloat) -> Bool {
+            a0 < b1 && b0 < a1
+        }
+        let inTheWay = obstacles.filter { other in
+            !(spansOverlap(startRect.minX, startRect.maxX, other.minX, other.maxX)
+                && spansOverlap(startRect.minY, startRect.maxY, other.minY, other.maxY))
+        }
+
+        var left = proposedRect.minX
+        var right = proposedRect.maxX
+        var top = proposedRect.minY
+        var bottom = proposedRect.maxY
+
+        for other in inTheWay where spansOverlap(top, bottom, other.minY, other.maxY) {
+            if right > startRect.maxX, other.minX >= startRect.maxX, other.minX < right {
+                right = other.minX
+            }
+            if left < startRect.minX, other.maxX <= startRect.minX, other.maxX > left {
+                left = other.maxX
+            }
+        }
+        for other in inTheWay where spansOverlap(left, right, other.minX, other.maxX) {
+            if bottom > startRect.maxY, other.minY >= startRect.maxY, other.minY < bottom {
+                bottom = other.minY
+            }
+            if top < startRect.minY, other.maxY <= startRect.minY, other.maxY > top {
+                top = other.maxY
+            }
+        }
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
 }
