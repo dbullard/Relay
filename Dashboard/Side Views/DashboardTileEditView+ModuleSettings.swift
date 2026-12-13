@@ -1482,119 +1482,8 @@ extension DashboardTileEditView {
         var tileID: UUID
     }
 
-    @ViewBuilder private func liveTranscription_sourceRow(
-        idx: Int,
-        ctx: LiveTranscriptionSourceContext
-    ) -> some View {
-        let source = ctx.currentModel.sources[idx]
-        let sourceCanBeEnabled = source.isEnabled || ctx.enabledSourcesOnDashboard < ctx.dashboardTranscriptionInputLimit
-
-        #if os(macOS)
-        let deviceOptions = [AudioInputDevice(deviceId: AudioDeviceID(0), uid: "", name: "System Default", channelCount: 0)] + audioInputDeviceCache.devices
-        #else
-        let deviceOptions = audioInputDeviceCache.devices
-        #endif
-
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Toggle(source.transcriptDisplayName, isOn: Binding(
-                    get: { ctx.currentModel.sources.indices.contains(idx) ? ctx.currentModel.sources[idx].isEnabled : false },
-                    set: { newValue in
-                        var updated = ctx.currentModel
-                        guard updated.sources.indices.contains(idx) else { return }
-                        if newValue && !updated.sources[idx].isEnabled {
-                            let otherEnabled = enabledLiveTranscriptionSourceCount(excludingTileId: ctx.tileID)
-                            let thisEnabled = updated.sources.filter(\.isEnabled).count
-                            guard otherEnabled + thisEnabled < ctx.dashboardTranscriptionInputLimit else { return }
-                        }
-                        updated.sources[idx].isEnabled = newValue
-                        ctx.updateModel(updated)
-                    }
-                ))
-                .disabled(!sourceCanBeEnabled)
-
-                Spacer(minLength: 0)
-
-                ColorPicker("Transcript color for \(source.displayName.isEmpty ? "this input" : source.displayName)", selection: Binding(
-                    get: { ctx.currentModel.sources.indices.contains(idx) ? ctx.currentModel.sources[idx].color.swiftUIColor : .white },
-                    set: { v in
-                        var updated = ctx.currentModel
-                        guard updated.sources.indices.contains(idx) else { return }
-                        updated.sources[idx].color = CodableColor(v)
-                        ctx.updateModel(updated)
-                    }
-                ))
-                .labelsHidden()
-                .frame(width: 28)
-
-                if ctx.currentModel.sources.count > 1 {
-                    Button(role: .destructive) {
-                        var updated = ctx.currentModel
-                        guard updated.sources.indices.contains(idx) else { return }
-                        updated.sources.remove(at: idx)
-                        ctx.updateModel(updated)
-                    } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove Source")
-                }
-            }
-
-            TextField("Channel Name", text: Binding(
-                get: { ctx.currentModel.sources.indices.contains(idx) ? ctx.currentModel.sources[idx].transcriptDisplayName : "" },
-                set: { v in
-                    var updated = ctx.currentModel
-                    guard updated.sources.indices.contains(idx) else { return }
-                    updated.sources[idx].channelName = v
-                    ctx.updateModel(updated)
-                }
-            ))
-            .textFieldStyle(.roundedBorder)
-
-            Picker("Input", selection: Binding(
-                get: { ctx.currentModel.sources.indices.contains(idx) ? (ctx.currentModel.sources[idx].deviceUID ?? "") : "" },
-                set: { newValue in
-                    var updated = ctx.currentModel
-                    guard updated.sources.indices.contains(idx) else { return }
-                    let previousUID = updated.sources[idx].deviceUID ?? ""
-                    let previousInputName = deviceOptions.first(where: { $0.uid == previousUID })?.name
-                        ?? (previousUID.isEmpty ? "Microphone" : nil)
-                    let currentName = updated.sources[idx].displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let hasChannelName = !(updated.sources[idx].channelName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                    if !hasChannelName, !currentName.isEmpty, currentName != previousInputName {
-                        updated.sources[idx].channelName = currentName
-                    }
-                    updated.sources[idx].deviceUID = newValue.isEmpty ? nil : newValue
-                    if let match = deviceOptions.first(where: { $0.uid == newValue }) {
-                        updated.sources[idx].displayName = match.name
-                    } else if newValue.isEmpty {
-                        updated.sources[idx].displayName = "Microphone"
-                    }
-                    ctx.updateModel(updated)
-                }
-            )) {
-                ForEach(deviceOptions) { device in Text(device.name).tag(device.uid) }
-            }
-            .pickerStyle(.menu)
-
-            let selectedUID = ctx.currentModel.sources.indices.contains(idx) ? (ctx.currentModel.sources[idx].deviceUID ?? "") : ""
-            let selectedDevice = deviceOptions.first(where: { $0.uid == selectedUID }) ?? deviceOptions.first
-            let channelCount = max(1, selectedDevice?.channelCount ?? 1)
-            Picker("Channel", selection: Binding(
-                get: { ctx.currentModel.sources.indices.contains(idx) ? (ctx.currentModel.sources[idx].channelIndex + 1) : 1 },
-                set: { v in
-                    var updated = ctx.currentModel
-                    guard updated.sources.indices.contains(idx) else { return }
-                    updated.sources[idx].channelIndex = max(0, v - 1)
-                    ctx.updateModel(updated)
-                }
-            )) {
-                ForEach(1...channelCount, id: \.self) { ch in Text("Ch \(ch)").tag(ch) }
-            }
-            .pickerStyle(.menu)
-            .disabled(channelCount <= 1)
-        }
-    }
-
+    /// One input on the tile: its transcript colour, name and on switch on one line, what it
+    /// listens to underneath, then the name it goes by in the transcript.
     @ViewBuilder private func liveTranscription_globalSourceRow(
         idx: Int,
         ctx: LiveTranscriptionSourceContext
@@ -1606,10 +1495,57 @@ extension DashboardTileEditView {
         // is the one on the same device and channel.
         let resolvedInput = inputStore.effectiveInput(for: source)
         let sourceCanBeEnabled = source.isEnabled || ctx.enabledSourcesOnDashboard < ctx.dashboardTranscriptionInputLimit
+        let inputName = resolvedInput?.name ?? (source.displayName.isEmpty ? "Unknown input" : source.displayName)
+        let detail: String? = resolvedInput.map { resolved in
+            let deviceName = audioInputDeviceCache.devices.first(where: { $0.uid == resolved.deviceUID })?.name
+                ?? resolved.deviceUID ?? "Default input"
+            return "\(deviceName) · ch \(resolved.channelIndex + 1) · \(resolved.autoGainEnabled ? "Auto-gain" : "Fixed gain") · \(resolved.enginePreference.rawValue.capitalized)"
+        }
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Toggle("", isOn: Binding(
+                ColorPicker("Transcript color for \(inputName)", selection: Binding(
+                    get: { ctx.currentModel.sources.indices.contains(idx) ? ctx.currentModel.sources[idx].color.swiftUIColor : .white },
+                    set: { v in
+                        var updated = ctx.currentModel
+                        guard updated.sources.indices.contains(idx) else { return }
+                        updated.sources[idx].color = CodableColor(v)
+                        ctx.updateModel(updated)
+                    }
+                ))
+                .labelsHidden()
+                .fixedSize()
+                .help("Transcript color")
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(inputName)
+                        .fontWeight(.medium)
+                        .foregroundStyle(resolvedInput == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                    if let detail {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if ctx.currentModel.sources.count > 1 {
+                    Button(role: .destructive) {
+                        var updated = ctx.currentModel
+                        guard updated.sources.indices.contains(idx) else { return }
+                        updated.sources.remove(at: idx)
+                        ctx.updateModel(updated)
+                    } label: { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
+                    .help("Remove from this tile")
+                    .accessibilityLabel("Remove \(inputName) from this tile")
+                }
+
+                Toggle("Transcribe \(inputName)", isOn: Binding(
                     get: { ctx.currentModel.sources.indices.contains(idx) ? ctx.currentModel.sources[idx].isEnabled : false },
                     set: { newValue in
                         var updated = ctx.currentModel
@@ -1623,48 +1559,13 @@ extension DashboardTileEditView {
                         ctx.updateModel(updated)
                     }
                 ))
+                // A plain switch: the section's row style would draw the label beside it.
+                .toggleStyle(.switch)
                 .labelsHidden()
                 .disabled(!sourceCanBeEnabled)
-
-                if let resolved = resolvedInput {
-                    HStack(spacing: 6) {
-                        Circle().fill(resolved.color.swiftUIColor).frame(width: 8, height: 8)
-                        Text(resolved.name).font(.subheadline)
-                    }
-                } else {
-                    Text(source.displayName.isEmpty ? "Unknown Input" : source.displayName)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 0)
-
-                ColorPicker("Transcript color for \(source.displayName.isEmpty ? "this input" : source.displayName)", selection: Binding(
-                    get: { ctx.currentModel.sources.indices.contains(idx) ? ctx.currentModel.sources[idx].color.swiftUIColor : .white },
-                    set: { v in
-                        var updated = ctx.currentModel
-                        guard updated.sources.indices.contains(idx) else { return }
-                        updated.sources[idx].color = CodableColor(v)
-                        ctx.updateModel(updated)
-                    }
-                ))
-                .labelsHidden()
-                .frame(width: 28)
-
-                if ctx.currentModel.sources.count > 1 {
-                    Button(role: .destructive) {
-                        var updated = ctx.currentModel
-                        guard updated.sources.indices.contains(idx) else { return }
-                        updated.sources.remove(at: idx)
-                        ctx.updateModel(updated)
-                    } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove Source")
-                }
             }
 
-            // Display name override
-            TextField("Display name override (optional)", text: Binding(
+            ModuleSettingsTextFieldRow("Name in transcript", text: Binding(
                 get: { ctx.currentModel.sources.indices.contains(idx) ? (ctx.currentModel.sources[idx].channelName ?? "") : "" },
                 set: { v in
                     var updated = ctx.currentModel
@@ -1672,34 +1573,19 @@ extension DashboardTileEditView {
                     updated.sources[idx].channelName = v.isEmpty ? nil : v
                     ctx.updateModel(updated)
                 }
-            ))
-            .textFieldStyle(.roundedBorder)
+            ), prompt: inputName)
 
-            Toggle("Live mode only", isOn: Binding(
-                get: { ctx.currentModel.sources.indices.contains(idx) ? ctx.currentModel.sources[idx].isLiveModeOnly : false },
-                set: { v in
-                    var updated = ctx.currentModel
-                    guard updated.sources.indices.contains(idx) else { return }
-                    updated.sources[idx].isLiveModeOnly = v
-                    ctx.updateModel(updated)
-                }
-            ))
-            .font(.caption)
-            .disabled(!ctx.currentModel.listensOutsideLiveMode)
-            .help(ctx.currentModel.listensOutsideLiveMode
-                  ? "Stop transcribing this input outside Live mode."
-                  : "Turn on Listen outside Live mode to choose inputs.")
-
-            // Read-only summary from resolved global input
-            if let resolved = resolvedInput {
-                #if os(macOS)
-                let deviceName = audioInputDeviceCache.devices.first(where: { $0.uid == resolved.deviceUID })?.name ?? resolved.deviceUID ?? "Unknown Device"
-                #else
-                let deviceName = audioInputDeviceCache.devices.first(where: { $0.uid == resolved.deviceUID })?.name ?? resolved.deviceUID ?? "Unknown Device"
-                #endif
-                Text("\(deviceName) · ch \(resolved.channelIndex + 1) · \(resolved.autoGainEnabled ? "Auto-gain" : "Fixed") · \(resolved.enginePreference.rawValue.capitalized)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            // Only means something while the tile also listens outside Live mode.
+            if ctx.currentModel.listensOutsideLiveMode {
+                Toggle("Only in Live mode", isOn: Binding(
+                    get: { ctx.currentModel.sources.indices.contains(idx) ? ctx.currentModel.sources[idx].isLiveModeOnly : false },
+                    set: { v in
+                        var updated = ctx.currentModel
+                        guard updated.sources.indices.contains(idx) else { return }
+                        updated.sources[idx].isLiveModeOnly = v
+                        ctx.updateModel(updated)
+                    }
+                ))
             }
 
             if linkedInput == nil {
@@ -1742,14 +1628,14 @@ extension DashboardTileEditView {
 
                 HStack(spacing: 8) {
                     if !inputStore.inputs.isEmpty {
-                        Menu("Link to Input") {
+                        Menu("Link to input") {
                             ForEach(inputStore.inputs) { input in
                                 Button(input.name) { liveTranscription_link(idx: idx, to: input.id, ctx: ctx) }
                             }
                         }
                         .fixedSize()
                     }
-                    Button("Create Input from Source") {
+                    Button("Create input from this source") {
                         liveTranscription_createInput(fromSourceAt: idx, ctx: ctx)
                     }
                 }
@@ -1815,18 +1701,21 @@ extension DashboardTileEditView {
         }
     }
 
+    /// The inputs this tile transcribes, one block each, then Add input and a link to the
+    /// shared transcription inputs. The dashboard-wide count sits in the footnote.
     @ViewBuilder private func liveTranscription_sourcesSection(ctx: LiveTranscriptionSourceContext) -> some View {
-        settingsSection("Sources") {
-            HStack {
-                Text("Configured sources on this tile: \(ctx.currentModel.sources.count)")
-                    .font(.caption2).foregroundStyle(.secondary)
-                Spacer()
-                Text("Enabled dashboard inputs: \(ctx.enabledSourcesOnDashboard)/\(ctx.dashboardTranscriptionInputLimit)")
-                    .font(.caption2).foregroundStyle(.secondary)
+        settingsSection("Inputs", footnote: liveTranscription_inputsFootnote(ctx: ctx)) {
+            // Identity is the source's stable UUID, not its array position — `idx` is
+            // re-resolved per source.id so a mid-list deletion can't cause a later row
+            // to inherit an earlier row's SwiftUI identity/state.
+            ForEach(ctx.currentModel.sources, id: \.id) { source in
+                if let idx = ctx.currentModel.sources.firstIndex(where: { $0.id == source.id }) {
+                    if idx > 0 { Divider() }
+                    liveTranscription_globalSourceRow(idx: idx, ctx: ctx)
+                }
             }
 
-            HStack {
-                Spacer()
+            HStack(spacing: 12) {
                 Menu {
                     let globalInputs = TranscriptionInputsConfigStore.shared.inputs
                     let assignedIDs = Set(ctx.currentModel.sources.compactMap(\.transInputID))
@@ -1846,49 +1735,41 @@ extension DashboardTileEditView {
                         }
                     }
                     Divider()
-                    Button("New Input…") {
+                    Button("New input…") {
                         NotificationCenter.default.post(name: .showTranscriptionInputsConfigRequested, object: nil)
                     }
                 } label: {
-                    Label("Add Input", systemImage: "plus")
+                    Label("Add input", systemImage: "plus")
                 }
+                #if os(macOS)
                 .menuStyle(.borderlessButton)
+                #endif
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .disabled(ctx.configuredSourceLimit.map { ctx.currentModel.sources.count >= $0 } ?? false)
-            }
 
-            if ctx.enabledSourcesOnDashboard >= ctx.dashboardTranscriptionInputLimit {
-                Text("Disable another tile's transcription input to enable more sources here.")
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
+                Spacer(minLength: 0)
 
-            // Identity is the source's stable UUID, not its array position — `idx` is
-            // re-resolved per source.id so a mid-list deletion can't cause a later row
-            // to inherit an earlier row's SwiftUI identity/state.
-            ForEach(ctx.currentModel.sources, id: \.id) { source in
-                if let idx = ctx.currentModel.sources.firstIndex(where: { $0.id == source.id }) {
-                    liveTranscription_globalSourceRow(idx: idx, ctx: ctx)
+                Button("Edit transcription inputs…") {
+                    NotificationCenter.default.post(name: .showTranscriptionInputsConfigRequested, object: nil)
                 }
+                .dashboardLinkButtonStyle()
             }
-
-            #if os(macOS)
-            Text("Multiple sources can run in one transcription log. Performance may vary above 2 active sources.")
-                .font(.caption2).foregroundStyle(.secondary)
-            #else
-            Text("Live Transcription supports one input per tile on iPadOS.")
-                .font(.caption2).foregroundStyle(.secondary)
-            #endif
-
-            Button {
-                NotificationCenter.default.post(name: .showTranscriptionInputsConfigRequested, object: nil)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "slider.horizontal.3").font(.caption)
-                    Text("Configure Transcription Inputs…").font(.caption)
-                }
-                .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
         }
+    }
+
+    /// How many inputs are on across the dashboard, and what to do at the limit.
+    private func liveTranscription_inputsFootnote(ctx: LiveTranscriptionSourceContext) -> String {
+        let on = ctx.enabledSourcesOnDashboard
+        let limit = ctx.dashboardTranscriptionInputLimit
+        if on >= limit {
+            return "All \(limit) inputs this dashboard allows are on. Turn one off on another tile to turn on more here."
+        }
+        #if os(macOS)
+        return "Inputs on across this dashboard: \(on) of \(limit). Several can share one transcript; more than 2 at once may slow it down."
+        #else
+        return "Inputs on across this dashboard: \(on) of \(limit). On iPad a tile transcribes one input."
+        #endif
     }
 
     @ViewBuilder func moduleSettings_liveTranscription(module: DashboardModuleModel) -> some View {
@@ -1957,7 +1838,7 @@ extension DashboardTileEditView {
                         set: { v in var u = currentModel; u.listensOutsideLiveMode = v; updateModel(u) }
                     ))
                     Text(currentModel.listensOutsideLiveMode
-                         ? "Keeps transcribing while you edit, so word triggers still fire. Inputs set to Live mode only still stop."
+                         ? "Keeps transcribing while you edit, so word triggers still fire. Inputs set to “Only in Live mode” still stop."
                          : "Transcribes only in Live mode.")
                         .font(.caption)
                         .foregroundStyle(.secondary)

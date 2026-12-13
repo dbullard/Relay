@@ -82,7 +82,7 @@ Converts a selected audio input into scrolling text on the dashboard. This is in
 
 ### Setup
 1. Add inputs via the **Transcription** tab of your **Global Audio Settings**.
-2. Add the Live Transcription module to a tile and select the input.
+2. Add the Live Transcription module to a tile, then choose **Add input** in the tile's **Inputs** section. Each input has its own on/off switch, transcript color and an optional **Name in transcript**. **Edit transcription inputs…** opens the shared list.
 
 ### Features
 - **Advanced Controls:** Fine-tune auto-gain sensitivity and engine preference per-input.

@@ -1811,7 +1811,7 @@ extension DashboardTileEditView {
     }
 
     var modulesReorderSection: some View {
-        GroupBox("Modules in Tile") {
+        GroupBox("Modules in tile") {
             VStack(alignment: .leading, spacing: 8) {
 
                 if sortedModules.isEmpty {
