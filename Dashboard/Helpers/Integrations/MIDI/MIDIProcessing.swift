@@ -52,7 +52,8 @@ enum MIDIDestinationDiscovery {
 
         for i in 0..<count {
             let endpoint = MIDIGetDestination(i)
-            guard endpoint != 0 else { continue }
+            // Relay's own "Relay HUI In": sending there would loop back into Relay.
+            guard endpoint != 0, !RelayOwnMIDIEndpoint.isOwn(endpoint) else { continue }
 
             var uniqueID: Int32 = 0
             MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID)
@@ -97,7 +98,7 @@ final class MIDISendManager {
         let count = MIDIGetNumberOfDestinations()
         for i in 0..<count {
             let endpoint = MIDIGetDestination(i)
-            guard endpoint != 0 else { continue }
+            guard endpoint != 0, !RelayOwnMIDIEndpoint.isOwn(endpoint) else { continue }
 
             var uniqueID: Int32 = 0
             MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID)
@@ -223,7 +224,7 @@ final class YamahaMIDIBridge {
         let sourceCount = MIDIGetNumberOfSources()
         for i in 0..<sourceCount {
             let source = MIDIGetSource(i)
-            guard source != 0 else { continue }
+            guard source != 0, !RelayOwnMIDIEndpoint.isOwn(source) else { continue }
 
             if let preferred = preferredMIDISourceID {
                 var uniqueID: Int32 = 0
@@ -243,7 +244,7 @@ final class YamahaMIDIBridge {
         let destCount = MIDIGetNumberOfDestinations()
         for i in 0..<destCount {
             let dest = MIDIGetDestination(i)
-            guard dest != 0 else { continue }
+            guard dest != 0, !RelayOwnMIDIEndpoint.isOwn(dest) else { continue }
 
             if let preferred = preferredMIDIDestinationID {
                 var uniqueID: Int32 = 0
@@ -356,7 +357,8 @@ final class MIDIGlobalReceiveManager {
         let sourceCount = MIDIGetNumberOfSources()
         for i in 0..<sourceCount {
             let source = MIDIGetSource(i)
-            guard source != 0 else { continue }
+            // Relay's own virtual ports (HUI out, MTC out) would echo Relay's output into triggers.
+            guard source != 0, !RelayOwnMIDIEndpoint.isOwn(source) else { continue }
 
             var uniqueID: Int32 = 0
             MIDIObjectGetIntegerProperty(source, kMIDIPropertyUniqueID, &uniqueID)

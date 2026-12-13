@@ -223,6 +223,7 @@ final class TimecodeService: ObservableObject {
 
     private func sourceName(for key: Int32?) -> String {
         guard let key else { return "any MIDI input" }
+        if DAWHUIVirtualPorts.isVirtualInput(key) { return DAWHUIVirtualPorts.inputName }
         return sources.first { $0.id == key }?.name ?? "the saved MIDI input"
     }
 
@@ -268,9 +269,9 @@ final class TimecodeService: ObservableObject {
         for index in 0..<MIDIGetNumberOfSources() {
             let endpoint = MIDIGetSource(index)
             guard endpoint != 0 else { continue }
-            // Relay's own MTC out port: reading it back could loop timecode between devices.
-            var isOwnOutput: Int32 = 0
-            if MIDIObjectGetIntegerProperty(endpoint, relayTimecodeOutputProperty, &isOwnOutput) == noErr, isOwnOutput != 0 {
+            // Relay's own MTC out and HUI out ports: reading them back could loop timecode
+            // between devices. ("Relay HUI In" feeds the router directly.)
+            if RelayOwnMIDIEndpoint.isOwn(endpoint) {
                 continue
             }
             var uniqueID: Int32 = 0

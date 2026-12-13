@@ -54,6 +54,7 @@
 	<array>
 		<string>_ndi._tcp</string>
 		<string>_relay._tcp</string>
+		<string>_apple-midi._udp</string>
 		<string>_proapiv1ws._tcp</string>
 		<string>_pro7._tcp</string>
 		<string>_pro6._tcp</string>

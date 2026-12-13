@@ -149,7 +149,7 @@ enum DAWTransportType: String, CaseIterable, Codable, Identifiable {
             return DAWTransportProfileInfo(
                 title: "Pro Tools HUI",
                 protocolLabel: "HUI",
-                setupSummary: "Setup > MIDI > MIDI Input Devices: enable Relay HUI input. Setup > Peripherals > MIDI Controllers: Type = HUI, Receive From = Relay HUI Out, Send To = Relay HUI In.",
+                setupSummary: "Pro Tools on this Mac: click Use Relay HUI ports, then in Pro Tools enable Relay HUI Out under Setup > MIDI > MIDI Input Devices, and under Setup > Peripherals > MIDI Controllers set Type = HUI, Receive From = Relay HUI Out, Send To = Relay HUI In. Pro Tools on another computer: see Network MIDI.",
                 expectedCounterSource: "Pro Tools main counter over HUI SysEx",
                 supportedCounterFormats: "SMPTE, Bars|Beats, Feet+Frames, Minutes:Seconds, Samples, or other Pro Tools main counter modes",
                 recommendedDisplayMode: .automatic,
@@ -501,6 +501,12 @@ enum DAWTransportConnectionState: String {
         }
     }
 
+    /// `heartbeat` is the HUI ping: Pro Tools pings a HUI surface about once a second while it
+    /// considers it online. While pings arrive the link is up, so a quiet counter means the
+    /// transport is stopped (Paused) or simply not moving (Connected), never Stale. Once pings
+    /// stop the link is down: Stale, even if the last transport state said stopped. A DAW
+    /// that never pings stays `.unknown` and resolves from its counter as before.
+    ///
     /// `hasKnownTransportPlayState` is false until the DAW has sent at least one
     /// HUI/MCU transport control update. Some DAW protocols (pure MTC followers)
     /// never send one, so a stale signal with an unknown play state falls back to
@@ -511,8 +517,21 @@ enum DAWTransportConnectionState: String {
         hasStaleSignal: Bool,
         hasKnownTransportPlayState: Bool,
         isPlaying: Bool,
-        isMTCStopped: Bool = false
+        isMTCStopped: Bool = false,
+        heartbeat: DAWHUILinkHeartbeat = .unknown
     ) -> DAWTransportConnectionState {
+        switch heartbeat {
+        case .alive:
+            if !hasFreshSignal, (hasKnownTransportPlayState && !isPlaying) || isMTCStopped {
+                return .paused
+            }
+            return .connected
+        case .lost:
+            if hasFreshSignal { return .connected }
+            return hasStaleSignal ? .stale : .disconnected
+        case .unknown:
+            break
+        }
         if hasFreshSignal {
             return .connected
         }
@@ -523,6 +542,24 @@ enum DAWTransportConnectionState: String {
             return .stale
         }
         return .disconnected
+    }
+}
+
+/// Whether the DAW is still pinging Relay over HUI (see `DAWTransportConnectionState.resolved`).
+enum DAWHUILinkHeartbeat: Equatable {
+    /// No ping seen yet (or the profile doesn't use HUI): judge the link by its counter.
+    case unknown
+    case alive
+    /// Pings came, then stopped.
+    case lost
+
+    /// Pro Tools pings about once a second; three seconds allows for a late packet or two
+    /// on a network session.
+    static let aliveWindow: TimeInterval = 3.0
+
+    static func resolve(lastPingAt: Date?, now: Date) -> DAWHUILinkHeartbeat {
+        guard let lastPingAt else { return .unknown }
+        return now.timeIntervalSince(lastPingAt) <= aliveWindow ? .alive : .lost
     }
 }
 
@@ -1345,7 +1382,7 @@ private enum MIDISourceDiscovery {
 
         for index in 0..<count {
             let endpoint = MIDIGetSource(index)
-            guard endpoint != 0 else { continue }
+            guard endpoint != 0, !RelayOwnMIDIEndpoint.isOwn(endpoint) else { continue }
 
             var uniqueID: Int32 = 0
             MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID)
@@ -1363,7 +1400,7 @@ private enum MIDISourceDiscovery {
         let count = MIDIGetNumberOfSources()
         for index in 0..<count {
             let endpoint = MIDIGetSource(index)
-            guard endpoint != 0 else { continue }
+            guard endpoint != 0, !RelayOwnMIDIEndpoint.isOwn(endpoint) else { continue }
 
             var candidateID: Int32 = 0
             MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &candidateID)
@@ -1484,6 +1521,8 @@ final class DAWTransportViewModel: ObservableObject {
     private var lastMTCReceivedAt: Date? = nil
     private var lastDAWCounterDisplay: DAWCounterDisplay? = nil
     private var lastHUIDisplayAt: Date? = nil
+    /// The last HUI ping from the DAW: the link's heartbeat.
+    private var lastHUIPingAt: Date? = nil
     private var transportStates: [DAWTransportCommand: Bool] = [:]
     private var hasKnownTransportPlayState: Bool = false
     private var displayFeedbackMode: DAWDisplayFeedbackMode? = nil
@@ -1493,6 +1532,8 @@ final class DAWTransportViewModel: ObservableObject {
     private var hasLoggedHUIStaleState: Bool = false
     private var hasLoggedDisplayRawFallback: Bool = false
     private var receiveDebugLogCount: Int = 0
+    /// False in tests: no CoreMIDI client, no virtual ports.
+    private let startsMIDI: Bool
 
     init(configuration: DAWTransportModuleConfiguration, mtcStream: TimecodeSourceRouter? = nil, startsMIDI: Bool = true) {
         self.mtcStream = mtcStream ?? TimecodeService.shared.router
@@ -1512,7 +1553,9 @@ final class DAWTransportViewModel: ObservableObject {
             }
             return normalizedConfiguration
         }()
+        self.startsMIDI = startsMIDI
         if startsMIDI {
+            DAWHUIVirtualPorts.shared.startIfNeeded(timecodeRouter: self.mtcStream)
             setupMIDI()
             refreshMIDIPorts()
         }
@@ -1562,6 +1605,9 @@ final class DAWTransportViewModel: ObservableObject {
             lastHUIDisplayAt = nil
             lastMTCReceivedAt = nil
         }
+        if dawChanged || inputChanged {
+            lastHUIPingAt = nil
+        }
 
         if inputChanged || outputChanged {
             refreshMIDIPorts()
@@ -1607,7 +1653,7 @@ final class DAWTransportViewModel: ObservableObject {
         )
 
         print("[DAWTransport] send daw=\(configuration.dawType.rawValue) protocol=\(resolvedProtocol.rawValue) command=\(command.rawValue)")
-        let didSend = MIDISendManager.shared.send(bytes: bytes, to: configuration.midiOutputDestinationID)
+        let didSend = sendToDAW(bytes)
         if !didSend {
             RelayDiagnosticsStore.shared.recordError("DAW Transport send failed for \(command.rawValue)", tag: "DAW Transport")
         }
@@ -1618,8 +1664,8 @@ final class DAWTransportViewModel: ObservableObject {
                 transportProtocol: resolvedProtocol,
                 dawType: configuration.dawType
            ) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + DAWTransportConstants.buttonReleaseDelay) {
-                let releaseDidSend = MIDISendManager.shared.send(bytes: releaseBytes, to: destinationID)
+            DispatchQueue.main.asyncAfter(deadline: .now() + DAWTransportConstants.buttonReleaseDelay) { [weak self] in
+                let releaseDidSend = self?.sendToDAW(releaseBytes, destinationID: destinationID) ?? false
                 if !releaseDidSend {
                     RelayDiagnosticsStore.shared.recordError("DAW Transport release send failed for \(command.rawValue)", tag: "DAW Transport")
                 }
@@ -1628,7 +1674,21 @@ final class DAWTransportViewModel: ObservableObject {
         updateStatusSnapshot()
     }
 
-    fileprivate func handlePacketList(_ pktList: UnsafePointer<MIDIPacketList>, sourceID: Int32?) {
+    /// Sends to the tile's MIDI output: Relay's own "Relay HUI Out" port or a CoreMIDI
+    /// destination. `destinationID` defaults to the current output.
+    private func sendToDAW(_ bytes: [UInt8]) -> Bool {
+        sendToDAW(bytes, destinationID: configuration.midiOutputDestinationID)
+    }
+
+    private func sendToDAW(_ bytes: [UInt8], destinationID target: Int32?) -> Bool {
+        if DAWHUIVirtualPorts.isVirtualOutput(target) {
+            return DAWHUIVirtualPorts.shared.send(bytes: bytes)
+        }
+        return MIDISendManager.shared.send(bytes: bytes, to: target)
+    }
+
+    /// Called on CoreMIDI's thread, from this model's input port or from "Relay HUI In".
+    func handlePacketList(_ pktList: UnsafePointer<MIDIPacketList>, sourceID: Int32?) {
         MIDIPacketListParser.forEachPacket(in: pktList) { packet in
             let bytes = MIDIPacketListParser.extractBytes(packet: packet.pointee)
             logReceivedBytesIfNeeded(bytes, sourceID: sourceID)
@@ -1670,12 +1730,13 @@ final class DAWTransportViewModel: ObservableObject {
     private func respondToHUIPingIfNeeded(bytes: [UInt8]) {
         guard DAWTransportCommandEncoder.shouldReplyToHUIPing(configuration: configuration) else { return }
         guard DAWTransportCommandEncoder.containsHUIPingRequest(bytes) else { return }
+        let pingedAt = Date()
+        DispatchQueue.main.async { [weak self] in
+            self?.lastHUIPingAt = pingedAt
+        }
         guard isOutputConnected else { return }
 
-        let didSend = MIDISendManager.shared.send(
-            bytes: DAWTransportCommandEncoder.huiPingReply,
-            to: configuration.midiOutputDestinationID
-        )
+        let didSend = sendToDAW(DAWTransportCommandEncoder.huiPingReply)
         if didSend {
             print("[DAWTransport] HUI ping reply daw=\(configuration.dawType.rawValue)")
         } else {
@@ -1806,9 +1867,18 @@ final class DAWTransportViewModel: ObservableObject {
 
     private func reconnectSelectedSources() {
         disconnectSources()
-        guard inputPort != 0 else { return }
+        // "Relay HUI In" is Relay's own port: it delivers straight to subscribed tiles, with no
+        // CoreMIDI connection. Automatic listens to it as well as to every other source.
+        let selectedSourceID = configuration.midiInputSourceID
+        if startsMIDI, DAWHUIVirtualPorts.shared.isRunning,
+           selectedSourceID == nil || DAWHUIVirtualPorts.isVirtualInput(selectedSourceID) {
+            DAWHUIVirtualPorts.shared.subscribe(self)
+        } else {
+            DAWHUIVirtualPorts.shared.unsubscribe(self)
+        }
+        guard inputPort != 0, !DAWHUIVirtualPorts.isVirtualInput(selectedSourceID) else { return }
 
-        if let selectedSourceID = configuration.midiInputSourceID {
+        if let selectedSourceID {
             guard let endpoint = MIDISourceDiscovery.endpoint(for: selectedSourceID) else { return }
             let refCon = UnsafeMutableRawPointer(bitPattern: Int(selectedSourceID))
             MIDIPortConnectSource(inputPort, endpoint, refCon)
@@ -1844,18 +1914,32 @@ final class DAWTransportViewModel: ObservableObject {
         let selectedSourceID = configuration.midiInputSourceID
         let selectedDestinationID = configuration.midiOutputDestinationID
 
-        let selectedInputName = selectedSourceID.flatMap { id in
+        let virtualPortsRunning = startsMIDI && DAWHUIVirtualPorts.shared.isRunning
+        let usesVirtualInput = DAWHUIVirtualPorts.isVirtualInput(selectedSourceID)
+        let usesVirtualOutput = DAWHUIVirtualPorts.isVirtualOutput(selectedDestinationID)
+
+        let selectedInputName = usesVirtualInput ? DAWHUIVirtualPorts.inputName : selectedSourceID.flatMap { id in
             availableSources.first(where: { $0.id == id })?.name
         }
-        let selectedOutputName = selectedDestinationID.flatMap { id in
+        let selectedOutputName = usesVirtualOutput ? DAWHUIVirtualPorts.outputName : selectedDestinationID.flatMap { id in
             availableDestinations.first(where: { $0.id == id })?.name
         }
         let automaticOutputName = selectedDestinationID == nil ? availableDestinations.first?.name : nil
         let inputName = selectedInputName ?? "Automatic"
         let outputName = selectedOutputName ?? "Automatic"
 
-        isInputConnected = selectedSourceID == nil ? !availableSources.isEmpty : availableSources.contains(where: { $0.id == selectedSourceID })
-        isOutputConnected = selectedDestinationID == nil ? MIDISendManager.shared.destination(for: nil) != nil : MIDISendManager.shared.destination(for: selectedDestinationID) != nil
+        if usesVirtualInput {
+            isInputConnected = virtualPortsRunning
+        } else if selectedSourceID == nil {
+            isInputConnected = !availableSources.isEmpty || virtualPortsRunning
+        } else {
+            isInputConnected = availableSources.contains(where: { $0.id == selectedSourceID })
+        }
+        if usesVirtualOutput {
+            isOutputConnected = virtualPortsRunning
+        } else {
+            isOutputConnected = MIDISendManager.shared.destination(for: selectedDestinationID) != nil
+        }
         connectionLabel = DAWTransportConnectionLabelResolver.resolve(
             configuration: configuration,
             midiOutputName: selectedOutputName ?? automaticOutputName,
@@ -1878,7 +1962,15 @@ final class DAWTransportViewModel: ObservableObject {
         let displayStaleAfter = configuration.dawType.supportsMCU
             ? DAWTransportConstants.mcuDisplayStaleAfter
             : DAWTransportConstants.dawDisplayStaleAfter
-        let isHUIFresh = huiAge.map { $0 <= displayStaleAfter } ?? false
+        let heartbeat: DAWHUILinkHeartbeat = configuration.dawType.supportsHUI
+            ? DAWHUILinkHeartbeat.resolve(lastPingAt: lastHUIPingAt, now: now)
+            : .unknown
+        // A counter update counts as fresh for a few seconds, unless the pings have stopped:
+        // then the link is down whatever the counter's age.
+        let isHUIFresh = heartbeat != .lost && (huiAge.map { $0 <= displayStaleAfter } ?? false)
+        // While pings arrive, the last counter is still the DAW's counter: Pro Tools only
+        // sends it when it changes, so a stopped transport goes quiet without going stale.
+        let isHUICounterCurrent = isHUIFresh || (heartbeat == .alive && lastDAWCounterDisplay != nil)
         let mtcReading = mtcStream.reading(forSourceID: configuration.midiInputSourceID, nowNs: TimecodeHostClock.nowNs())
         // Running timecode on the shared reader counts as fresh too: it stops within a few
         // frames of silence, well inside `mtcStaleAfter`.
@@ -1925,7 +2017,8 @@ final class DAWTransportViewModel: ObservableObject {
             hasStaleSignal: hasStaleSignal,
             hasKnownTransportPlayState: hasKnownTransportPlayState,
             isPlaying: isPlaying,
-            isMTCStopped: isMTCStopped
+            isMTCStopped: isMTCStopped,
+            heartbeat: heartbeat
         )
 
         if prefersMTCDisplay, isMTCFresh, let mtcDisplayText {
@@ -1937,7 +2030,7 @@ final class DAWTransportViewModel: ObservableObject {
             frameRateText = "Rate: \(rateName ?? "detecting")"
             counterCaption = rateName
             hasLoggedMTCStaleState = false
-        } else if !prefersMTCDisplay, let appendedDisplayText, isHUIFresh, let dawCounterDisplay, let huiAge {
+        } else if !prefersMTCDisplay, let appendedDisplayText, isHUICounterCurrent, let dawCounterDisplay, let huiAge {
             isReceivingMTC = true
             isMTCStale = false
             displayedTimecode = appendedDisplayText
@@ -1947,11 +2040,11 @@ final class DAWTransportViewModel: ObservableObject {
             counterCaption = rateName
             hasLoggedHUIStaleState = false
             hasLoggedMTCStaleState = false
-        } else if !prefersMTCDisplay, isHUIFresh, let dawCounterDisplay, let huiAge {
+        } else if !prefersMTCDisplay, isHUICounterCurrent, let dawCounterDisplay, let huiAge {
             isReceivingMTC = true
             isMTCStale = false
             displayedTimecode = dawCounterDisplay.displayText
-            mtcStatusText = receivingStatusText(for: dawCounterDisplay)
+            mtcStatusText = connectionState == .paused ? "Paused" : receivingStatusText(for: dawCounterDisplay)
             lastReceivedAgeText = ageText(huiAge)
             frameRateText = "Rate: DAW display"
             counterCaption = nil
@@ -2017,11 +2110,12 @@ final class DAWTransportViewModel: ObservableObject {
             inputConnected: isInputConnected,
             outputConnected: isOutputConnected,
             resolvedProtocol: resolvedProtocol,
-            isMTCStale: isMTCStale && connectionState != .paused
+            isMTCStale: isMTCStale && connectionState == .stale,
+            heartbeat: heartbeat
         )
 
         let counterShowsRunningMTC = mtcReading.status == .locked
-            && (prefersMTCDisplay || (appendedDisplayText != nil && isHUIFresh))
+            && (prefersMTCDisplay || (appendedDisplayText != nil && isHUICounterCurrent))
         bookCounterRedraw(after: mtcReading, running: counterShowsRunningMTC)
     }
 
@@ -2049,7 +2143,8 @@ final class DAWTransportViewModel: ObservableObject {
         inputConnected: Bool,
         outputConnected: Bool,
         resolvedProtocol: DAWTransportProtocol,
-        isMTCStale: Bool
+        isMTCStale: Bool,
+        heartbeat: DAWHUILinkHeartbeat = .unknown
     ) -> String? {
         if !outputConnected {
             return "Select a MIDI output port to enable DAW transport commands."
@@ -2062,6 +2157,9 @@ final class DAWTransportViewModel: ObservableObject {
                 return "Select a valid MIDI input port to receive MTC or MCU/HUI display data."
             }
             return "Select a valid MIDI input port to receive MIDI Timecode."
+        }
+        if heartbeat == .lost {
+            return "\(configuration.dawType.title) stopped checking in over HUI. Check the MIDI connection (network session or Relay HUI ports) and the DAW's control surface setup."
         }
         if isMTCStale {
             if configuration.dawType.supportsDisplayFeedback {
@@ -2608,12 +2706,20 @@ struct DAWTransportModuleSettingsHost: View {
 
     private var selectedInputMissing: Bool {
         guard let selected = config.midiInputSourceID else { return false }
+        if DAWHUIVirtualPorts.isVirtualInput(selected) { return !DAWHUIVirtualPorts.isSupported }
         return !sources.contains(where: { $0.id == selected })
     }
 
     private var selectedOutputMissing: Bool {
         guard let selected = config.midiOutputDestinationID else { return false }
+        if DAWHUIVirtualPorts.isVirtualOutput(selected) { return !DAWHUIVirtualPorts.isSupported }
         return !destinations.contains(where: { $0.id == selected })
+    }
+
+    /// Both directions already use Relay's own ports.
+    private var usesRelayHUIPorts: Bool {
+        DAWHUIVirtualPorts.isVirtualInput(config.midiInputSourceID)
+            && DAWHUIVirtualPorts.isVirtualOutput(config.midiOutputDestinationID)
     }
 
     private var selectableDisplayModes: [DAWTransportDisplayMode] {
@@ -2803,6 +2909,9 @@ struct DAWTransportModuleSettingsHost: View {
                         }
                     )) {
                         Text("Automatic").tag(Int32?.none)
+                        if DAWHUIVirtualPorts.isSupported {
+                            Text("\(DAWHUIVirtualPorts.inputName) (this Mac)").tag(Int32?.some(DAWHUIVirtualPorts.inputID))
+                        }
                         ForEach(sources) { source in
                             Text(source.name).tag(Int32?.some(source.id))
                         }
@@ -2811,7 +2920,9 @@ struct DAWTransportModuleSettingsHost: View {
                 }
 
                 if selectedInputMissing {
-                    Text("The selected MIDI input port is not currently available.")
+                    Text(DAWHUIVirtualPorts.isVirtualInput(config.midiInputSourceID)
+                         ? "\(DAWHUIVirtualPorts.inputName) exists only in Relay on a Mac."
+                         : "The selected MIDI input port is not currently available.")
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
@@ -2825,6 +2936,9 @@ struct DAWTransportModuleSettingsHost: View {
                         }
                     )) {
                         Text("Automatic").tag(Int32?.none)
+                        if DAWHUIVirtualPorts.isSupported {
+                            Text("\(DAWHUIVirtualPorts.outputName) (this Mac)").tag(Int32?.some(DAWHUIVirtualPorts.outputID))
+                        }
                         ForEach(destinations) { destination in
                             Text(destination.name).tag(Int32?.some(destination.id))
                         }
@@ -2833,9 +2947,20 @@ struct DAWTransportModuleSettingsHost: View {
                 }
 
                 if selectedOutputMissing {
-                    Text("The selected MIDI output port is not currently available.")
+                    Text(DAWHUIVirtualPorts.isVirtualOutput(config.midiOutputDestinationID)
+                         ? "\(DAWHUIVirtualPorts.outputName) exists only in Relay on a Mac."
+                         : "The selected MIDI output port is not currently available.")
                         .font(.caption)
                         .foregroundStyle(.red)
+                }
+
+                if DAWHUIVirtualPorts.isSupported && !usesRelayHUIPorts {
+                    Button("Use Relay HUI ports (DAW on this Mac)") {
+                        config.midiInputSourceID = DAWHUIVirtualPorts.inputID
+                        config.midiOutputDestinationID = DAWHUIVirtualPorts.outputID
+                        onPersist()
+                    }
+                    .dashboardLinkButtonStyle()
                 }
 
                 Button("Refresh MIDI devices") {
@@ -2843,6 +2968,20 @@ struct DAWTransportModuleSettingsHost: View {
                     destinations = MIDIDestinationDiscovery.currentDestinations()
                 }
                 .dashboardLinkButtonStyle()
+            }
+
+            ModuleSettingsSection("Network MIDI", footnote: NetworkMIDISessionPanel.remoteSetupHelp(for: config.dawType)) {
+                NetworkMIDISessionPanel(
+                    inputID: config.midiInputSourceID,
+                    outputID: config.midiOutputDestinationID,
+                    onUseSession: { inputID, outputID in
+                        config.midiInputSourceID = inputID
+                        config.midiOutputDestinationID = outputID
+                        onPersist()
+                        sources = MIDISourceDiscovery.currentSources()
+                        destinations = MIDIDestinationDiscovery.currentDestinations()
+                    }
+                )
             }
 
             ModuleSettingsSection("Counter", footnote: displayHelpText) {
