@@ -115,6 +115,9 @@ struct ResizeHandle: View {
     /// coordinates, so resize deltas must be converted back to canvas points.
     let viewportZoom: CGFloat
     let otherTileRects: [CGRect]
+    /// The "Allow Tile Overlap" setting. When it is off, a dragged edge stops at the
+    /// next tile, the way a move that would overlap is refused.
+    let allowTileOverlap: Bool
     let interactionSession: DashboardTileInteractionSession
     /// Fires once per drag-changed event with the full resize result: the
     /// new size, plus (only when this handle's orientation anchors the
@@ -130,9 +133,10 @@ struct ResizeHandle: View {
     let showsIndicator: Bool
     let isEnabled: Bool
     let dragState: ResizeHandleDragState
-    /// The tile's rendered size, for the hit radius's tile-size cap. `size` is the
-    /// stored size, which is nil (so `defaultSize`) for auto-sized tiles that render
-    /// taller; the move-drag guard and the handles layer use the rendered size.
+    /// The tile's rendered size: the size a resize starts from, and the hit radius's
+    /// tile-size cap. `size` is the stored size, which is nil (so `defaultSize`) for
+    /// auto-sized tiles that render taller; the move-drag guard and the handles
+    /// layer use the rendered size.
     let hitTestTileSize: CGSize?
     init(
         size: CGSize?,
@@ -148,6 +152,7 @@ struct ResizeHandle: View {
         gridSize: CGFloat = 0,
         viewportZoom: CGFloat = 1,
         otherTileRects: [CGRect] = [],
+        allowTileOverlap: Bool = true,
         interactionSession: DashboardTileInteractionSession,
         onResizeChanged: @escaping (_ size: CGSize, _ newOffsetY: CGFloat?, _ newOffsetX: CGFloat?) -> Void = { _, _, _ in },
         showsIndicator: Bool = false,
@@ -168,6 +173,7 @@ struct ResizeHandle: View {
         self.gridSize = gridSize
         self.viewportZoom = viewportZoom
         self.otherTileRects = otherTileRects
+        self.allowTileOverlap = allowTileOverlap
         self.interactionSession = interactionSession
         self.onResizeChanged = onResizeChanged
         self.showsIndicator = showsIndicator
@@ -186,7 +192,11 @@ struct ResizeHandle: View {
         }
 
         if dragState.dragStartSize == nil {
-            dragState.dragStartSize = size ?? defaultSize
+            // Start from the size the tile is drawn at. An auto-sized tile has no
+            // stored size but is drawn at its modules' height (an Image tile is
+            // 340pt), so starting from `defaultSize` made the first drag event
+            // snap it to the default height, even when only its width was dragged.
+            dragState.dragStartSize = hitTestTileSize ?? size ?? defaultSize
         }
 
         guard let baseSize = dragState.dragStartSize else {
@@ -225,6 +235,30 @@ struct ResizeHandle: View {
 
         interactionSession.activeSmartGuides = result.activeGuides
 
+        var newSize = result.size
+        var newOffsetY = result.newOffsetY
+        var newOffsetX = result.newOffsetX
+        if !allowTileOverlap,
+           let startBottom = dragState.dragStartBottom,
+           let startRight = dragState.dragStartRight {
+            let startRect = CGRect(
+                x: startRight - baseSize.width,
+                y: startBottom - baseSize.height,
+                width: baseSize.width,
+                height: baseSize.height
+            )
+            let proposed = CGRect(
+                x: newOffsetX ?? tileOffset.width,
+                y: newOffsetY ?? tileOffset.height,
+                width: newSize.width,
+                height: newSize.height
+            )
+            let kept = DashboardResizeSnappingHelper.keepClear(of: otherTileRects, startRect: startRect, proposedRect: proposed)
+            newSize = kept.size
+            if newOffsetX != nil { newOffsetX = kept.minX }
+            if newOffsetY != nil { newOffsetY = kept.minY }
+        }
+
         if !dragState.didBeginResize {
             // `onResizeBegan` registers the undo step, so hold it back until the
             // tile actually changes: iPad's gesture starts at distance 0, and a tap
@@ -232,9 +266,9 @@ struct ResizeHandle: View {
             guard DashboardTileResizeHitTarget.resizeChangesTile(
                 startSize: baseSize,
                 startOffset: tileOffset,
-                newSize: result.size,
-                newOffsetY: result.newOffsetY,
-                newOffsetX: result.newOffsetX
+                newSize: newSize,
+                newOffsetY: newOffsetY,
+                newOffsetX: newOffsetX
             ) else { return }
             dragState.didBeginResize = true
             onResizeBegan()
@@ -243,7 +277,7 @@ struct ResizeHandle: View {
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
-            onResizeChanged(result.size, result.newOffsetY, result.newOffsetX)
+            onResizeChanged(newSize, newOffsetY, newOffsetX)
         }
     }
 

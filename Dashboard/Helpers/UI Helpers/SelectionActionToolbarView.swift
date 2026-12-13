@@ -40,12 +40,11 @@ struct SelectionActionToolbarView: View {
     private var canDistributeVertically: Bool {
         TileDistribution.canDistribute(count: selectedTileCount, axis: .vertical, canvasSize: canvasSize)
     }
-    /// Caps how many cells the toolbar icon draws so a large selection still
-    /// gets a legible preview -- purely a drawing-time clamp, with no effect
-    /// on `distribute()`'s actual shape for the real `selectedTileCount`.
-    private static let iconCellCap = 6
-    private func previewShape(axis: DistributeAxis) -> TileDistribution.GridShape {
-        TileDistribution.idealShape(count: min(selectedTileCount, Self.iconCellCap), axis: axis)
+    /// The panes Distribute would make for this selection on this canvas, so the icon
+    /// shows the real layout (7 tiles: 3 + 3 + 1, the last one full width). It used to
+    /// draw the ideal grid for at most 6 tiles, which was wrong from 7 tiles up.
+    private func previewPanes(axis: DistributeAxis) -> [CGRect] {
+        TileDistribution.previewPanes(count: selectedTileCount, axis: axis, canvasSize: canvasSize)
     }
 
     /// The selection's current dimensions, rounded to whole points (e.g. "780 × 360").
@@ -81,7 +80,7 @@ struct SelectionActionToolbarView: View {
                     Button {
                         onDistribute(.horizontal)
                     } label: {
-                        DistributeGridPreview(shape: previewShape(axis: .horizontal))
+                        DistributeGridPreview(panes: previewPanes(axis: .horizontal))
                             .frame(minWidth: Self.minimumHitSize, minHeight: Self.minimumHitSize)
                             .contentShape(Rectangle())
                     }
@@ -93,7 +92,7 @@ struct SelectionActionToolbarView: View {
                     Button {
                         onDistribute(.vertical)
                     } label: {
-                        DistributeGridPreview(shape: previewShape(axis: .vertical))
+                        DistributeGridPreview(panes: previewPanes(axis: .vertical))
                             .frame(minWidth: Self.minimumHitSize, minHeight: Self.minimumHitSize)
                             .contentShape(Rectangle())
                     }
@@ -179,35 +178,69 @@ private struct CanvasFractionRegionPreview: View {
     }
 }
 
-/// A small grid diagram showing exactly how many rows/columns the selection
-/// would be distributed into — same visual language as
+/// A small diagram of the panes the selection would be distributed into
+/// (`TileDistribution.previewPanes`) — same visual language as
 /// `CanvasFractionRegionPreview` (bordered canvas, accent-color fill), but
-/// filling every cell instead of one target region, since distribute
+/// filling every pane instead of one target region, since distribute
 /// affects the whole selection rather than positioning a single tile.
 private struct DistributeGridPreview: View {
-    let shape: TileDistribution.GridShape
+    /// Panes in a 1 × 1 square.
+    let panes: [CGRect]
 
     /// Matches `CanvasFractionRegionPreview.previewSize` for visual consistency.
     private static let previewSize = CGSize(width: 26, height: 16)
     private static let cellSpacing: CGFloat = 1.5
+    private static let outerPadding: CGFloat = 3
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .stroke(Color.secondary.opacity(0.6), lineWidth: 1)
-            VStack(spacing: Self.cellSpacing) {
-                ForEach(0..<shape.rows, id: \.self) { _ in
-                    HStack(spacing: Self.cellSpacing) {
-                        ForEach(0..<shape.columns, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 1, style: .continuous)
-                                .fill(Color.accentColor)
-                        }
-                    }
+            Canvas { context, size in
+                for pane in panes {
+                    let rect = CGRect(
+                        x: pane.minX * size.width,
+                        y: pane.minY * size.height,
+                        width: pane.width * size.width,
+                        height: pane.height * size.height
+                    )
+                    // Half the gap on each side of a pane; less in a crowded icon so
+                    // every pane stays visible.
+                    let inset = min(Self.cellSpacing / 2, rect.width / 4, rect.height / 4)
+                    context.fill(
+                        Path(roundedRect: rect.insetBy(dx: inset, dy: inset), cornerRadius: 1, style: .continuous),
+                        with: .color(.accentColor)
+                    )
                 }
             }
-            .padding(3)
+            .padding(Self.outerPadding - Self.cellSpacing / 2)
         }
         .frame(width: Self.previewSize.width, height: Self.previewSize.height)
         .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+    }
+}
+
+/// The main (top) toolbar's frame in window space, reported by
+/// `DashboardTopToolbarView`, so the selection toolbar can flip below a selection
+/// rather than draw under it (see `SelectionToolbarPlacement.topInset`). `.null`
+/// while the toolbar is hidden.
+struct DashboardMainToolbarFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .null
+
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        guard !next.isNull else { return }
+        value = value.isNull ? next : value.union(next)
+    }
+}
+
+extension View {
+    /// Reports this view's frame as the main toolbar's (`DashboardMainToolbarFrameKey`).
+    func reportsDashboardMainToolbarFrame() -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: DashboardMainToolbarFrameKey.self, value: proxy.frame(in: .global))
+            }
+        }
     }
 }

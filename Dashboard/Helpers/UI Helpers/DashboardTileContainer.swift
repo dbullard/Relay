@@ -468,6 +468,7 @@ struct DashboardTileContainer: View {
             gridSize: gridSize,
             viewportZoom: viewportZoom,
             otherTileRects: otherTileRects,
+            allowTileOverlap: allowTileOverlap,
             interactionSession: interactionSession,
             onResizeBegan: {
                 isTileResizeActive = true
@@ -1072,11 +1073,12 @@ struct DashboardTileContainer: View {
                             canvasSize: canvasSize,
                             edgeThreshold: edgeThreshold
                         ) {
-                            let selection = liveSelectedTileIDs
-                            if TileDistribution.isMultiTileSelection(anchorID: tile.id, selectedTileIDs: selection) {
-                                let distributable = liveTab.tiles
-                                    .filter { selection.contains($0.id) }
-                                    .map { DistributableTile(id: $0.id, offset: $0.offset) }
+                            let distributable = TileDistribution.distributableTiles(
+                                in: liveTab.tiles,
+                                selectedTileIDs: liveSelectedTileIDs,
+                                size: { DashboardTileMetrics.effectiveSize(for: $0, defaultTileSize: defaultTileSize) }
+                            )
+                            if TileDistribution.isMultiTileSelection(anchorID: tile.id, distributable: distributable) {
                                 if let frames = TileDistribution.distribute(tiles: distributable, into: region.rect(in: canvasSize)) {
                                     updateActiveSnapRegionIfNeeded(region, tileFrames: frames)
                                 } else {

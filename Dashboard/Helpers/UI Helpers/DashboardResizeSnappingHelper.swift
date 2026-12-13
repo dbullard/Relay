@@ -302,17 +302,42 @@ enum DashboardResizeSnappingHelper {
 
         // Grid snapping for resize dimensions: the Snap to Grid setting on its own
         // (a touchscreen has no Shift key), or Shift as before.
+        // The edge being dragged lands on a grid line; the opposite edge stays put.
+        // (Rounding the width instead only lined up for tiles already on the grid:
+        // a tile at x = 13, or one Distribute made 171.43pt wide, ended between lines.)
         if snapToGrid || isShiftDown, gridSize > 0, activeGuides.isEmpty {
-            func snapDim(_ v: CGFloat) -> CGFloat { (v / gridSize).rounded() * gridSize }
+            func nearestLine(_ v: CGFloat) -> CGFloat { (v / gridSize).rounded() * gridSize }
+            func lineAtOrAfter(_ v: CGFloat) -> CGFloat { (v / gridSize).rounded(.up) * gridSize }
+            func lineAtOrBefore(_ v: CGFloat) -> CGFloat { (v / gridSize).rounded(.down) * gridSize }
 
             switch orientation {
-            case .horizontal, .horizontalLeft:
-                newWidth = max(minWidth, snapDim(newWidth))
+            case .horizontal, .diagonal, .diagonalTopRight:
+                let left = tileOffset.width
+                var right = nearestLine(left + newWidth)
+                if right - left < minWidth { right = lineAtOrAfter(left + minWidth) }
+                newWidth = right - left
+            case .horizontalLeft, .diagonalTopLeft, .diagonalBottomLeft:
+                let right = dragStartRight ?? (tileOffset.width + baseSize.width)
+                var left = nearestLine(right - newWidth)
+                if right - left < minWidth { left = lineAtOrBefore(right - minWidth) }
+                newWidth = right - left
             case .vertical, .verticalTop:
-                newHeight = max(minHeight, snapDim(newHeight))
-            case .diagonal, .diagonalTopRight, .diagonalTopLeft, .diagonalBottomLeft:
-                newWidth = max(minWidth, snapDim(newWidth))
-                newHeight = max(minHeight, snapDim(newHeight))
+                break
+            }
+
+            switch orientation {
+            case .vertical, .diagonal, .diagonalBottomLeft:
+                let top = tileOffset.height
+                var bottom = nearestLine(top + newHeight)
+                if bottom - top < minHeight { bottom = lineAtOrAfter(top + minHeight) }
+                newHeight = bottom - top
+            case .verticalTop, .diagonalTopRight, .diagonalTopLeft:
+                let bottom = dragStartBottom ?? (tileOffset.height + baseSize.height)
+                var top = nearestLine(bottom - newHeight)
+                if bottom - top < minHeight { top = lineAtOrBefore(bottom - minHeight) }
+                newHeight = bottom - top
+            case .horizontal, .horizontalLeft:
+                break
             }
         }
 
@@ -373,5 +398,45 @@ enum DashboardResizeSnappingHelper {
         }
 
         return result
+    }
+
+    /// `proposedRect`, with each edge that moved outward stopped where it meets a
+    /// tile in `obstacles`, so a resize with "Allow Tile Overlap" off never ends on
+    /// top of another tile. `startRect` is the tile before the drag: tiles it already
+    /// overlapped are not in the way (overlap may have been on when they were placed),
+    /// and an edge never stops short of where it started. Left and right edges are
+    /// settled first, then top and bottom against the settled width, so a corner drag
+    /// toward a diagonal neighbour stops on one side of it and never inside it.
+    static func keepClear(of obstacles: [CGRect], startRect: CGRect, proposedRect: CGRect) -> CGRect {
+        func spansOverlap(_ a0: CGFloat, _ a1: CGFloat, _ b0: CGFloat, _ b1: CGFloat) -> Bool {
+            a0 < b1 && b0 < a1
+        }
+        let inTheWay = obstacles.filter { other in
+            !(spansOverlap(startRect.minX, startRect.maxX, other.minX, other.maxX)
+                && spansOverlap(startRect.minY, startRect.maxY, other.minY, other.maxY))
+        }
+
+        var left = proposedRect.minX
+        var right = proposedRect.maxX
+        var top = proposedRect.minY
+        var bottom = proposedRect.maxY
+
+        for other in inTheWay where spansOverlap(top, bottom, other.minY, other.maxY) {
+            if right > startRect.maxX, other.minX >= startRect.maxX, other.minX < right {
+                right = other.minX
+            }
+            if left < startRect.minX, other.maxX <= startRect.minX, other.maxX > left {
+                left = other.maxX
+            }
+        }
+        for other in inTheWay where spansOverlap(left, right, other.minX, other.maxX) {
+            if bottom > startRect.maxY, other.minY >= startRect.maxY, other.minY < bottom {
+                bottom = other.minY
+            }
+            if top < startRect.minY, other.maxY <= startRect.minY, other.maxY > top {
+                top = other.maxY
+            }
+        }
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
     }
 }

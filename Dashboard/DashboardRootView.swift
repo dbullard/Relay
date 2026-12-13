@@ -322,6 +322,10 @@ struct DashboardRootView: View {
     @State private var layoutMode: DashboardLayoutMode = .canvas
     @State private var canvasViewportPan: CGSize = .zero
     @State private var canvasViewportZoom: CGFloat = 1.0
+    /// The main toolbar's frame and the canvas's top edge, in window space: the
+    /// toolbar floats over the canvas, and the selection toolbar keeps clear of it.
+    @State private var mainToolbarFrame: CGRect = .null
+    @State private var canvasStackMinY: CGFloat = 0
     @State private var canvasPointer = CanvasPointerTracker()
     #if os(iOS)
     /// iPad with a hardware keyboard: the canvas holds focus so ⌘A / ⌘C / ⌘X / ⌘V reach it.
@@ -2424,9 +2428,11 @@ var body: some View {
     @ViewBuilder
     private func selectionActionToolbarLayer() -> some View {
         if !isLiveMode, tabs.indices.contains(selectedTabIndex), !selectedTileIDs.isEmpty {
+            // Hidden tiles are left out: Distribute doesn't move them, and a hidden
+            // tile shouldn't stretch the toolbar's selection box or its tile count.
             let committedSelectedRects: [UUID: CGRect] = Dictionary(
                 uniqueKeysWithValues: tabs[selectedTabIndex].tiles
-                    .filter { selectedTileIDs.contains($0.id) }
+                    .filter { selectedTileIDs.contains($0.id) && !$0.isHidden }
                     .map { tile in
                         let size = effectiveSize(for: tile)
                         return (
@@ -2448,6 +2454,10 @@ var body: some View {
                 canvasViewportZoom: canvasViewportZoom,
                 canvasViewportPan: canvasViewportPan,
                 canvasSize: canvasSize,
+                mainToolbarInset: SelectionToolbarPlacement.topInset(
+                    mainToolbarFrame: mainToolbarFrame,
+                    canvasMinY: canvasStackMinY
+                ),
                 onApplyFractionRegion: { region in
                     if let tileID = selectedTileIDs.first {
                         applyFractionRegion(region, toTileID: tileID)
@@ -3486,6 +3496,9 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         // the selection's spring reach here faded every tile of both tabs at once, which
         // cost ~275 ms of frames and a transient ~1 GB of layers on a full canvas.
         .transaction(value: selectedTabIndex) { $0.animation = nil }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { minY in
+            canvasStackMinY = minY
+        }
         .tutorialAnchor("root.canvas")
 
         let graphStack = ZStack(alignment: .topLeading) {
@@ -3724,6 +3737,9 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
 
             chromeOverlays()
                 .zIndex(900_000)
+                .onPreferenceChange(DashboardMainToolbarFrameKey.self) { frame in
+                    if frame != mainToolbarFrame { mainToolbarFrame = frame }
+                }
 
             logExportProgressOverlay()
                 .zIndex(910_000)
@@ -8370,17 +8386,17 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         /// the same underlying operation as their button-triggered
         /// counterparts, just reached via a drag instead of a click.
         private func applySnapRegion(_ region: CanvasFractionRegion, anchorID: UUID) {
-            guard TileDistribution.isMultiTileSelection(anchorID: anchorID, selectedTileIDs: selectedTileIDs) else {
+            guard tabs.indices.contains(selectedTabIndex) else { return }
+            let distributable = TileDistribution.distributableTiles(
+                in: tabs[selectedTabIndex].tiles,
+                selectedTileIDs: selectedTileIDs,
+                size: { effectiveSize(for: $0) }
+            )
+            guard TileDistribution.isMultiTileSelection(anchorID: anchorID, distributable: distributable) else {
                 applyFractionRegion(region, toTileID: anchorID)
                 return
             }
-            guard tabs.indices.contains(selectedTabIndex),
-                  canvasSize.width > 0, canvasSize.height > 0
-            else { return }
-
-            let distributable = tabs[selectedTabIndex].tiles
-                .filter { selectedTileIDs.contains($0.id) }
-                .map { DistributableTile(id: $0.id, offset: $0.offset) }
+            guard canvasSize.width > 0, canvasSize.height > 0 else { return }
 
             guard let newFrames = TileDistribution.distribute(tiles: distributable, into: region.rect(in: canvasSize)) else {
                 return
@@ -8406,9 +8422,11 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         private func distributeSelectedTiles(axis: DistributeAxis) {
             guard tabs.indices.contains(selectedTabIndex), selectedTileIDs.count >= 2 else { return }
 
-            let distributable = tabs[selectedTabIndex].tiles
-                .filter { selectedTileIDs.contains($0.id) }
-                .map { DistributableTile(id: $0.id, offset: $0.offset) }
+            let distributable = TileDistribution.distributableTiles(
+                in: tabs[selectedTabIndex].tiles,
+                selectedTileIDs: selectedTileIDs,
+                size: { effectiveSize(for: $0) }
+            )
 
             let newFrames = TileDistribution.distribute(tiles: distributable, axis: axis, canvasSize: canvasSize)
             guard !newFrames.isEmpty else { return }
@@ -11497,6 +11515,9 @@ private struct DashboardSelectionActionToolbarHost: View {
     let canvasViewportZoom: CGFloat
     let canvasViewportPan: CGSize
     let canvasSize: CGSize
+    /// How far the main toolbar reaches into the canvas from the top, in screen
+    /// points (`SelectionToolbarPlacement.topInset`).
+    let mainToolbarInset: CGFloat
     let onApplyFractionRegion: (CanvasFractionRegion) -> Void
     let onDistribute: (DistributeAxis) -> Void
 
@@ -11535,12 +11556,13 @@ private struct DashboardSelectionActionToolbarHost: View {
             let flipBelow = SelectionToolbarPlacement.shouldFlipBelow(
                 selectionRect: rect,
                 viewportZoom: canvasViewportZoom,
-                viewportPanY: canvasViewportPan.height
+                viewportPanY: canvasViewportPan.height,
+                topInset: mainToolbarInset
             )
 
             SelectionActionToolbarView(
                 selectionRect: rect,
-                selectedTileCount: selectedTileIDs.count,
+                selectedTileCount: committedSelectedRects.count,
                 viewportZoom: canvasViewportZoom,
                 shouldFlipBelow: flipBelow,
                 onApplyFractionRegion: onApplyFractionRegion,
