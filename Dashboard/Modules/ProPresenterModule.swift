@@ -4199,7 +4199,10 @@ struct ProPresenterModuleEditView: View {
 
             if config.dataMode != .stageMessage {
                 if showsSlideOptions {
-                    ModuleSettingsRow("Content") {
+                    // Three segments don't fit beside the label in the inspector, so the
+                    // picker goes under it rather than squeezing "Content" a letter per line.
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Content")
                         Picker("Slide content", selection: $config.slideContentMode) {
                             ForEach(ProPresenterSlideContentMode.allCases) { mode in
                                 Text(mode.displayName).tag(mode)

@@ -852,7 +852,7 @@ extension DashboardTileEditView {
                 HStack {
                     Text("Graph height")
                     Spacer()
-                    Text("\(Int(round(currentModel.graphHeight)))").foregroundStyle(.secondary)
+                    Text("\(Int(round(currentModel.graphHeight))) pt").foregroundStyle(.secondary)
                 }
                 Slider(value: Binding(
                     get: { currentModel.graphHeight },
@@ -861,11 +861,8 @@ extension DashboardTileEditView {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Visible history")
-                    Spacer()
-                    Text("\(Int(round(currentModel.historyWindowSeconds)))").foregroundStyle(.secondary)
-                }
+                // The number field beside the slider already shows the value.
+                Text("Visible history")
                 HStack {
                     Slider(value: Binding(
                         get: { currentModel.historyWindowSeconds },
@@ -2056,11 +2053,15 @@ extension DashboardTileEditView {
                 }
             }
             settingsSection("Layout") {
-                Stepper(value: Binding(
-                    get: { currentModel.columns },
-                    set: { v in var u = currentModel; u.columns = v; update(u) }
-                ), in: 0...KLANGCueModuleModel.maxColumns) {
-                    Text(currentModel.columns == 0 ? "Columns: fit to width" : "Columns: \(currentModel.columns)")
+                ModuleSettingsRow("Columns") {
+                    Text(currentModel.columns == 0 ? "Fit to width" : "\(currentModel.columns)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Stepper("Columns", value: Binding(
+                        get: { currentModel.columns },
+                        set: { v in var u = currentModel; u.columns = v; update(u) }
+                    ), in: 0...KLANGCueModuleModel.maxColumns)
+                        .labelsHidden()
                 }
                 Toggle("Cue Off button", isOn: Binding(
                     get: { currentModel.showsOffButton },

@@ -22,12 +22,12 @@ nonisolated enum RTABandResolution: String, Codable, CaseIterable, Comparable {
 
     var displayTitle: String {
         switch self {
-        case .oct: return "1-Octave"
-        case .thirdOct: return "1/3-Octave"
-        case .sixthOct: return "1/6-Octave"
-        case .twelfthOct: return "1/12-Octave"
-        case .twentyFourthOct: return "1/24-Octave"
-        case .fortyEighthOct: return "1/48-Octave"
+        case .oct: return "1-octave"
+        case .thirdOct: return "1/3-octave"
+        case .sixthOct: return "1/6-octave"
+        case .twelfthOct: return "1/12-octave"
+        case .twentyFourthOct: return "1/24-octave"
+        case .fortyEighthOct: return "1/48-octave"
         }
     }
 
@@ -62,7 +62,7 @@ enum RTADisplayMode: String, Codable, CaseIterable {
     var displayTitle: String {
         switch self {
         case .bars: return "Bars"
-        case .filledCurve: return "Filled Curve"
+        case .filledCurve: return "Filled curve"
         }
     }
 }

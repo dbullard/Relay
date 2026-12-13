@@ -2770,11 +2770,11 @@ struct DAWTransportModuleSettingsHost: View {
         var title: String {
             switch self {
             case .dawMain:
-                return "DAW Main Counter"
+                return "DAW main counter"
             case .mtc:
-                return "MIDI Timecode"
+                return "MIDI timecode"
             case .dawMainPlusMTC:
-                return "DAW Main Counter + MTC"
+                return "DAW main counter + MTC"
             }
         }
     }
@@ -2922,14 +2922,13 @@ struct DAWTransportModuleSettingsHost: View {
 
                 profileInfo
 
-                TextField("Connection name (optional)", text: Binding(
+                ModuleSettingsTextFieldRow("Connection name", text: Binding(
                     get: { config.connectionName },
                     set: { newValue in
                         config.connectionName = newValue
                         onPersist()
                     }
-                ))
-                .textFieldStyle(.roundedBorder)
+                ), prompt: "Optional")
 
                 ModuleSettingsRow("MIDI input") {
                     Picker("MIDI input", selection: Binding(
