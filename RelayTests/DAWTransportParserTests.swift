@@ -83,13 +83,15 @@ final class DAWTransportParserTests: XCTestCase {
         XCTAssertEqual(raw.confidence, .rawFallback)
     }
 
-    func testMTCActivitySpotsQuarterFramesAndFullFrames() {
-        XCTAssertTrue(DAWMTCActivity.containsTimecode([0xF1, 0x04]))
-        XCTAssertTrue(DAWMTCActivity.containsTimecode([0x90, 0x3C, 0x7F, 0xF1, 0x70]))
-        XCTAssertTrue(DAWMTCActivity.containsTimecode([0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, 0x00, 0x00, 0xF7]))
-        XCTAssertFalse(DAWMTCActivity.containsTimecode([0xF1]))
-        XCTAssertFalse(DAWMTCActivity.containsTimecode(huiWholeDisplay("01000000")))
-        XCTAssertFalse(DAWMTCActivity.containsTimecode([]))
+    func testMTCActivitySpotsCompleteMessagesAndFullFrames() {
+        // Only the last quarter frame of a set (piece 7) completes a message.
+        XCTAssertFalse(DAWMTCActivity.completesTimecode([0xF1, 0x04]))
+        XCTAssertTrue(DAWMTCActivity.completesTimecode([0xF1, 0x00, 0xF1, 0x72]))
+        XCTAssertTrue(DAWMTCActivity.completesTimecode([0x90, 0x3C, 0x7F, 0xF1, 0x70]))
+        XCTAssertTrue(DAWMTCActivity.completesTimecode([0xF0, 0x7F, 0x7F, 0x01, 0x01, 0x21, 0x00, 0x00, 0x00, 0xF7]))
+        XCTAssertFalse(DAWMTCActivity.completesTimecode([0xF1]))
+        XCTAssertFalse(DAWMTCActivity.completesTimecode(huiWholeDisplay("01000000")))
+        XCTAssertFalse(DAWMTCActivity.completesTimecode([]))
     }
 
     private func huiWholeDisplay(_ text: String) -> [UInt8] {

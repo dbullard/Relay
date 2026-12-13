@@ -47,11 +47,12 @@ final class TimecodeFrameRateDisplayTests: XCTestCase {
     /// Feeds `seconds` of MTC quarter frames as MIDI source 77, ending 20 s from now so the run
     /// is still going when the model reads it, however slowly the loop runs on a busy machine.
     /// The model reads before the run starts, so it sees the position about 20 s before `frame`.
-    private func play(_ router: TimecodeSourceRouter, rate: TimecodeRate, rateBits: Int, from frame: Int, seconds: Double) {
+    private func play(_ router: TimecodeSourceRouter, rate: TimecodeRate, rateBits: Int, from frame: Int, seconds: Double,
+                      endingInNs: Double = 20e9) {
         let frameNs = 1e9 / rate.framesPerSecond
         let quarterNs = frameNs / 4
         let pairs = Int(seconds * rate.framesPerSecond / 2)
-        let endNs = Double(TimecodeHostClock.nowNs()) + 20e9
+        let endNs = Double(TimecodeHostClock.nowNs()) + endingInNs
         let startNs = endNs - Double(pairs) * 2 * frameNs
         for pair in 0..<pairs {
             // MTC counts frame numbers as written, so a drop-frame run skips labels.
@@ -88,6 +89,17 @@ final class TimecodeFrameRateDisplayTests: XCTestCase {
         XCTAssertEqual(model.frameRate, .fps2997NDF)
         XCTAssertEqual(model.counterCaption, "29.97 fps NDF")
         XCTAssertFalse(model.displayedTimecode.contains(";"))
+    }
+
+    func testDAWCounterSaysStoppedWhenMTCStops() {
+        let router = TimecodeSourceRouter()
+        // A run that ended a second ago: the transport stopped, it didn't go stale.
+        play(router, rate: .fps2997DF, rateBits: 2, from: 107_892, seconds: 1, endingInNs: -1e9)
+        let model = DAWTransportViewModel(configuration: timecodeConfig(), mtcStream: router, startsMIDI: false)
+
+        XCTAssertEqual(model.connectionState, .paused)
+        XCTAssertEqual(model.counterCaption, "29.97 fps DF · Stopped")
+        XCTAssertTrue(model.displayedTimecode.hasPrefix("01:00:00;"), model.displayedTimecode)
     }
 
     func testDAWCounterShowsNoRateWhileShowingTheDAWDisplay() {

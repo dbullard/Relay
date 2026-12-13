@@ -2,9 +2,14 @@
 //  TimecodeChannelDriver.swift
 //  Relay
 //
-//  Feeds a `TimecodeChannel` from an anchor-based clock (a Relay-link follower or a local
-//  LTC input): redraws every frame while running and on screen, twice a second for status
-//  changes while on screen, and not at all off screen.
+//  Feeds a `TimecodeChannel` from an anchor-based clock (a Relay-link follower, a local LTC
+//  input or MIDI timecode): redraws every frame while running and on screen, twice a second
+//  for status changes while on screen, and not at all off screen.
+//
+//  While running, each redraw is timed a quarter frame after the next frame edge rather
+//  than by a free-running timer. A timer at the frame period keeps sampling the same spot in
+//  every frame; when that spot sits on an edge, any main-thread delay shows a frame twice
+//  and then skips one, a stutter that lasts until the clocks drift apart.
 //
 
 import Foundation
@@ -30,8 +35,20 @@ final class TimecodeChannelDriver {
     /// Called when the first tile appears (true) or the last one goes (false).
     var onVisibilityChange: ((Bool) -> Void)?
 
+    /// How long after a frame edge a running redraw lands, in frames.
+    static let edgeLeadFrames: Double = 0.25
+
+    private enum Schedule: Equatable {
+        /// Off screen.
+        case none
+        /// Status only.
+        case every(TimeInterval)
+        /// Running: once per frame, just after each edge.
+        case frameEdges
+    }
+
     private var displayTimer: Timer?
-    private var displayInterval: TimeInterval?
+    private var schedule: Schedule = .none
     private var lastStatus: LinkTimecodeFollowerClock.Status?
     private var wasVisible = false
 
@@ -57,34 +74,69 @@ final class TimecodeChannelDriver {
         let reading = readingProvider()
         apply(reading)
 
-        let wanted: TimeInterval?
+        let wanted: Schedule
         if channel.visibleCount == 0 {
-            wanted = nil
+            wanted = .none
         } else if let reading, reading.status == .locked || reading.status == .freewheel {
-            wanted = 1 / (reading.rate?.framesPerSecond ?? 30)
+            wanted = .frameEdges
         } else {
-            wanted = 0.5
+            wanted = .every(0.5)
         }
-        guard wanted != displayInterval else { return }
-        displayInterval = wanted
+        // A running stream already has its next edge booked.
+        guard wanted != schedule || (wanted == .frameEdges && displayTimer == nil) else { return }
+        schedule = wanted
         displayTimer?.invalidate()
         displayTimer = nil
-        if let wanted {
-            let timer = Timer(timeInterval: wanted, repeats: true) { [weak self] _ in
+        switch wanted {
+        case .none:
+            break
+        case .every(let interval):
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }
             }
-            timer.tolerance = wanted * 0.1
+            timer.tolerance = interval * 0.1
             RunLoop.main.add(timer, forMode: .common)
             displayTimer = timer
+        case .frameEdges:
+            scheduleNextEdge(after: reading)
         }
     }
 
+    /// The delay from a reading to `edgeLeadFrames` past the next frame edge, in seconds.
+    static func delayToNextEdge(position: Double?, framesPerSecond fps: Double) -> TimeInterval {
+        guard let position, fps > 0 else { return 1 / max(fps, 1) }
+        let intoFrame = position - position.rounded(.down)
+        return (1 - intoFrame + edgeLeadFrames) / fps
+    }
+
+    private func scheduleNextEdge(after reading: LinkTimecodeFollowerClock.Reading?) {
+        let delay = Self.delayToNextEdge(position: reading?.position,
+                                         framesPerSecond: reading?.rate?.framesPerSecond ?? 30)
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        // Lands within a few percent of a frame of where it's aimed.
+        timer.tolerance = 0.002
+        RunLoop.main.add(timer, forMode: .common)
+        displayTimer = timer
+    }
+
     private func tick() {
+        let previousStatus = lastStatus
         let reading = readingProvider()
         apply(reading)
-        // Status changes that come from time passing (freewheel, lost, stopped) change the
-        // redraw rate.
-        if reading?.status != lastStatus { refresh() }
+        if schedule == .frameEdges {
+            displayTimer = nil
+            // Status changes that come from time passing (freewheel, lost, stopped) change
+            // the redraw rate; otherwise book the next edge.
+            if reading?.status == .locked || reading?.status == .freewheel {
+                scheduleNextEdge(after: reading)
+            } else {
+                refresh()
+            }
+        } else if reading?.status != previousStatus {
+            refresh()
+        }
     }
 
     private func apply(_ reading: LinkTimecodeFollowerClock.Reading?) {
