@@ -30,15 +30,18 @@ enum PCOItemLeaders {
         let photoURL: String?
         /// True when no one is scheduled in the leader position, so `name` is the position's.
         var isUnfilledPosition: Bool = false
+        /// The person's position on the plan ("Vocals 1"), or the leader position they fill.
+        var role: String? = nil
 
-        init(name: String, photoURL: String? = nil, isUnfilledPosition: Bool = false) {
+        init(name: String, photoURL: String? = nil, isUnfilledPosition: Bool = false, role: String? = nil) {
             self.name = name
             self.photoURL = photoURL
             self.isUnfilledPosition = isUnfilledPosition
+            self.role = role
         }
 
         private enum CodingKeys: String, CodingKey {
-            case name, photoURL, isUnfilledPosition
+            case name, photoURL, isUnfilledPosition, role
         }
 
         init(from decoder: Decoder) throws {
@@ -46,6 +49,19 @@ enum PCOItemLeaders {
             name = try container.decode(String.self, forKey: .name)
             photoURL = try container.decodeIfPresent(String.self, forKey: .photoURL)
             isUnfilledPosition = try container.decodeIfPresent(Bool.self, forKey: .isUnfilledPosition) ?? false
+            role = (try? container.decodeIfPresent(String.self, forKey: .role)) ?? nil
+        }
+
+        /// "Name (Role)" for the People column; an unfilled position shows its name alone.
+        nonisolated var nameWithRole: String {
+            guard !isUnfilledPosition, let role, !role.isEmpty,
+                  role.caseInsensitiveCompare(name) != .orderedSame else { return name }
+            return "\(name) (\(role))"
+        }
+
+        /// Everyone on an item with their positions, joined for the People column.
+        nonisolated static func peopleText(for leaders: [Leader]) -> String {
+            leaders.map(\.nameWithRole).joined(separator: ", ")
         }
 
         /// Leader names joined the way the rundown and shared values show them.
@@ -151,20 +167,33 @@ enum PCOItemLeaders {
     ) -> [String: [Leader]] {
         guard !assignmentsByItemID.isEmpty else { return [:] }
 
-        var memberLeadersByPersonID: [String: Leader] = [:]
-        for member in members {
-            guard let id = member.personID, let name = nonEmpty(member.personName) else { continue }
-            let existing = memberLeadersByPersonID[id]
-            if existing == nil || (existing?.photoURL == nil && nonEmpty(member.photoThumbnailURL) != nil) {
-                memberLeadersByPersonID[id] = Leader(name: name, photoURL: nonEmpty(member.photoThumbnailURL))
-            }
-        }
-
         let activeMembers = members.filter { member in
             guard member.status != "declined" else { return false }
             guard !selectedPlanTimeIDs.isEmpty else { return true }
             let memberTimes = Set(member.planTimeIDs + (member.planTimeID.map { [$0] } ?? []))
             return memberTimes.isEmpty || !memberTimes.isDisjoint(with: selectedPlanTimeIDs)
+        }
+
+        // Each person's positions on the plan (for the People column), in Planning Center's order.
+        var rolesByPersonID: [String: [String]] = [:]
+        for member in activeMembers {
+            guard let id = member.personID, let position = nonEmpty(member.positionName) else { continue }
+            if !(rolesByPersonID[id] ?? []).contains(where: { $0.caseInsensitiveCompare(position) == .orderedSame }) {
+                rolesByPersonID[id, default: []].append(position)
+            }
+        }
+        func role(forPersonID id: String) -> String? {
+            guard let roles = rolesByPersonID[id], !roles.isEmpty else { return nil }
+            return roles.joined(separator: " / ")
+        }
+
+        var memberLeadersByPersonID: [String: Leader] = [:]
+        for member in members {
+            guard let id = member.personID, let name = nonEmpty(member.personName) else { continue }
+            let existing = memberLeadersByPersonID[id]
+            if existing == nil || (existing?.photoURL == nil && nonEmpty(member.photoThumbnailURL) != nil) {
+                memberLeadersByPersonID[id] = Leader(name: name, photoURL: nonEmpty(member.photoThumbnailURL), role: role(forPersonID: id))
+            }
         }
 
         var result: [String: [Leader]] = [:]
@@ -180,7 +209,7 @@ enum PCOItemLeaders {
                     if let leader = memberLeadersByPersonID[assignment.id] {
                         append(leader)
                     } else if let looked = peopleByID[assignment.id], let name = nonEmpty(looked.name) {
-                        append(Leader(name: name, photoURL: nonEmpty(looked.photoURL)))
+                        append(Leader(name: name, photoURL: nonEmpty(looked.photoURL), role: role(forPersonID: assignment.id)))
                     }
                 case .teamPosition:
                     guard let position = positionsByID[assignment.id],
@@ -195,7 +224,7 @@ enum PCOItemLeaders {
                     }
                     .compactMap { member -> Leader? in
                         guard let name = nonEmpty(member.personName) else { return nil }
-                        return Leader(name: name, photoURL: nonEmpty(member.photoThumbnailURL))
+                        return Leader(name: name, photoURL: nonEmpty(member.photoThumbnailURL), role: positionName)
                     }
 
                     if filledBy.isEmpty {

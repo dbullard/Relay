@@ -239,8 +239,8 @@ final class PCOItemLeadersTests: XCTestCase {
             peopleByID: ["p-guest": .init(name: "Guest Speaker", photoURL: "https://avatars.planningcenteronline.com/uploads/person/9/avatar.png")]
         )
 
-        XCTAssertEqual(leaders["1"], [.init(name: "Jordan Hale", photoURL: "https://avatars.planningcenteronline.com/uploads/person/1/avatar.png")])
-        XCTAssertEqual(leaders["2"], [.init(name: "Dana Reyes", photoURL: "https://avatars.planningcenteronline.com/uploads/initials/DR.png")])
+        XCTAssertEqual(leaders["1"], [.init(name: "Jordan Hale", photoURL: "https://avatars.planningcenteronline.com/uploads/person/1/avatar.png", role: "Acoustic Guitar")])
+        XCTAssertEqual(leaders["2"], [.init(name: "Dana Reyes", photoURL: "https://avatars.planningcenteronline.com/uploads/initials/DR.png", role: "Worship Leader")])
         XCTAssertEqual(leaders["3"], [.init(name: "Host", isUnfilledPosition: true)])
         XCTAssertEqual(leaders["5"]?.map(\.photoURL), [
             "https://avatars.planningcenteronline.com/uploads/person/9/avatar.png",

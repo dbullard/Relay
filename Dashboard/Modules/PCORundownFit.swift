@@ -75,6 +75,7 @@ struct PCORundownFit: Equatable {
         case .arrangement, .bpm, .sequence, .notes: return !stacksDetails
         case .key, .length: return !stacksKeyAndLength
         case .myNotes: return !stacksMyNotes
+        case .itemDescription, .people, .author, .meter: return !stacksDetails
         case .time, .item, .leader: return true
         }
     }
@@ -161,7 +162,7 @@ struct PCORundownFit: Equatable {
 
 extension PCORundownRow {
     /// What moves to the line under the title at `fit`, in reading order: start time, key,
-    /// length, arrangement, BPM, sequence, notes. Only columns the tile turned on, and only
+    /// length, arrangement, BPM, sequence, notes, description, people, author, meter. Only columns the tile turned on, and only
     /// values the row has. `capitalize` is the tile's capitalization for words (not keys or times).
     func stackedDetails(
         fit: PCORundownFit,
@@ -188,6 +189,10 @@ extension PCORundownRow {
             }
             if config.showRundownSequenceColumn { parts.append(capitalize(sequenceText)) }
             if config.showRundownNotesColumn { parts.append(capitalize(notesText)) }
+            if config.isRundownColumnShown(.itemDescription) { parts.append(capitalize(descriptionText)) }
+            if config.isRundownColumnShown(.people) { parts.append(PCOItemLeaders.Leader.peopleText(for: leaders)) }
+            if config.isRundownColumnShown(.author) { parts.append(capitalize(authorText)) }
+            if config.isRundownColumnShown(.meter) { parts.append(meterText) }
         }
         return parts
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -269,6 +274,8 @@ extension PCOModuleConfig {
         case .sequence: return rundownSequenceColumnWidth
         case .notes: return rundownNotesColumnWidth
         case .myNotes: return rundownMyNotesColumnWidth
+        case .itemDescription, .people, .author, .meter:
+            return rundownExtraColumnWidths[column.rawValue] ?? column.defaultWidth
         }
     }
 
@@ -288,6 +295,8 @@ extension PCOModuleConfig {
         case .sequence: rundownSequenceColumnWidth = value
         case .notes: rundownNotesColumnWidth = value
         case .myNotes: rundownMyNotesColumnWidth = value
+        case .itemDescription, .people, .author, .meter:
+            rundownExtraColumnWidths[column.rawValue] = value == column.defaultWidth ? nil : value
         }
     }
 

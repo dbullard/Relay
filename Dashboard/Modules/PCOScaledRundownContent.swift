@@ -27,30 +27,53 @@ struct PCOScaledRundownContent<Content: View>: View {
 
     let minimumScale: CGFloat
     let captionFont: Font
+    /// Set when text wraps: see `PCORundownShrinkLock`.
+    let contentWraps: Bool
+    /// Changes whenever the rows or the settings that size them change.
+    let contentKey: Int
     let onScaleChange: (CGFloat) -> Void
     let content: Content
 
     @State private var measuredHeight: CGFloat = 0
     @State private var availableHeight: CGFloat = 0
+    @State private var availableWidth: CGFloat = 0
     @State private var rowBottoms: [String: CGFloat] = [:]
+    @State private var shrinkLock = PCORundownShrinkLock()
 
     init(
         minimumScale: CGFloat,
         captionFont: Font,
+        contentWraps: Bool = false,
+        contentKey: Int = 0,
         onScaleChange: @escaping (CGFloat) -> Void,
         @ViewBuilder content: () -> Content
     ) {
         self.minimumScale = minimumScale
         self.captionFont = captionFont
+        self.contentWraps = contentWraps
+        self.contentKey = contentKey
         self.onScaleChange = onScaleChange
         self.content = content()
     }
 
-    private var scale: CGFloat {
+    private var targetScale: CGFloat {
         PCOTeamAssignmentsOverflow.scale(
             availableHeight: availableHeight,
             contentHeight: measuredHeight,
             minimumScale: minimumScale
+        )
+    }
+
+    private var scale: CGFloat {
+        guard contentWraps else { return targetScale }
+        return shrinkLock.scale(
+            target: targetScale,
+            context: PCORundownShrinkLock.Context(
+                availableWidth: availableWidth,
+                availableHeight: availableHeight,
+                minimumScale: minimumScale,
+                contentKey: contentKey
+            )
         )
     }
 
@@ -106,6 +129,10 @@ struct PCOScaledRundownContent<Content: View>: View {
             guard PCOTeamAssignmentsOverflow.isMeaningfulChange(from: availableHeight, to: newHeight) else { return }
             availableHeight = newHeight
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
+            guard PCOTeamAssignmentsOverflow.isMeaningfulChange(from: availableWidth, to: newWidth) else { return }
+            availableWidth = newWidth
+        }
         .onPreferenceChange(PCORundownContentHeightPreferenceKey.self) { newHeight in
             guard newHeight > 0,
                   PCOTeamAssignmentsOverflow.isMeaningfulChange(from: measuredHeight, to: newHeight) else { return }
@@ -131,6 +158,35 @@ struct PCOScaledRundownContent<Content: View>: View {
                     .accessibilityLabel("\(hidden) more items not shown")
             }
         }
+    }
+}
+
+/// Keeps a wrapping rundown's shrink-to-fit from see-sawing.
+///
+/// The rundown is laid out at `width ÷ scale`, so shrinking it widens its columns, fewer lines
+/// wrap, the content gets shorter and the scale wants to grow again, which narrows the columns
+/// and wraps more lines. Left alone it can stop mid-swing with the last rows cut off. While the
+/// tile's size, the smallest scale and the content stay the same, the scale here only goes
+/// down, so it settles on a scale at which everything measured fits. Any change starts over.
+final class PCORundownShrinkLock {
+    struct Context: Equatable {
+        var availableWidth: CGFloat
+        var availableHeight: CGFloat
+        var minimumScale: CGFloat
+        var contentKey: Int
+    }
+
+    private(set) var context: Context?
+    private(set) var lockedScale: CGFloat = 1
+
+    func scale(target: CGFloat, context newContext: Context) -> CGFloat {
+        if newContext != context {
+            context = newContext
+            lockedScale = target
+        } else if target < lockedScale {
+            lockedScale = target
+        }
+        return lockedScale
     }
 }
 
