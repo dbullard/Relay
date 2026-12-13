@@ -8380,7 +8380,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
             let distributable = tabs[selectedTabIndex].tiles
                 .filter { selectedTileIDs.contains($0.id) }
-                .map { DistributableTile(id: $0.id, offset: $0.offset) }
+                .map { DistributableTile(id: $0.id, offset: $0.offset, size: effectiveSize(for: $0)) }
 
             guard let newFrames = TileDistribution.distribute(tiles: distributable, into: region.rect(in: canvasSize)) else {
                 return
@@ -8408,7 +8408,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
             let distributable = tabs[selectedTabIndex].tiles
                 .filter { selectedTileIDs.contains($0.id) }
-                .map { DistributableTile(id: $0.id, offset: $0.offset) }
+                .map { DistributableTile(id: $0.id, offset: $0.offset, size: effectiveSize(for: $0)) }
 
             let newFrames = TileDistribution.distribute(tiles: distributable, axis: axis, canvasSize: canvasSize)
             guard !newFrames.isEmpty else { return }

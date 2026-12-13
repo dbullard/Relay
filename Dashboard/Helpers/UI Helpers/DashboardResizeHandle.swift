@@ -130,9 +130,10 @@ struct ResizeHandle: View {
     let showsIndicator: Bool
     let isEnabled: Bool
     let dragState: ResizeHandleDragState
-    /// The tile's rendered size, for the hit radius's tile-size cap. `size` is the
-    /// stored size, which is nil (so `defaultSize`) for auto-sized tiles that render
-    /// taller; the move-drag guard and the handles layer use the rendered size.
+    /// The tile's rendered size: the size a resize starts from, and the hit radius's
+    /// tile-size cap. `size` is the stored size, which is nil (so `defaultSize`) for
+    /// auto-sized tiles that render taller; the move-drag guard and the handles
+    /// layer use the rendered size.
     let hitTestTileSize: CGSize?
     init(
         size: CGSize?,
@@ -186,7 +187,11 @@ struct ResizeHandle: View {
         }
 
         if dragState.dragStartSize == nil {
-            dragState.dragStartSize = size ?? defaultSize
+            // Start from the size the tile is drawn at. An auto-sized tile has no
+            // stored size but is drawn at its modules' height (an Image tile is
+            // 340pt), so starting from `defaultSize` made the first drag event
+            // snap it to the default height, even when only its width was dragged.
+            dragState.dragStartSize = hitTestTileSize ?? size ?? defaultSize
         }
 
         guard let baseSize = dragState.dragStartSize else {

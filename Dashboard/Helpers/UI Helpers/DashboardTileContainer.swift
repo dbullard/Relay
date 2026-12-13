@@ -1076,7 +1076,7 @@ struct DashboardTileContainer: View {
                             if TileDistribution.isMultiTileSelection(anchorID: tile.id, selectedTileIDs: selection) {
                                 let distributable = liveTab.tiles
                                     .filter { selection.contains($0.id) }
-                                    .map { DistributableTile(id: $0.id, offset: $0.offset) }
+                                    .map { DistributableTile(id: $0.id, offset: $0.offset, size: DashboardTileMetrics.effectiveSize(for: $0, defaultTileSize: defaultTileSize)) }
                                 if let frames = TileDistribution.distribute(tiles: distributable, into: region.rect(in: canvasSize)) {
                                     updateActiveSnapRegionIfNeeded(region, tileFrames: frames)
                                 } else {

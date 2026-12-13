@@ -124,10 +124,13 @@ enum DistributeAxis {
 }
 
 /// Just enough of a tile's geometry to compute a distribute pass, decoupled from
-/// `DashboardTileModel` so this logic has no SwiftUI/view dependencies.
+/// `DashboardTileModel` so this logic has no SwiftUI/view dependencies. `size` is
+/// the size the tile is drawn at: it lets tiles that sit roughly level count as one
+/// row. Zero means unknown, and each tile is then ordered by its offset alone.
 struct DistributableTile {
     let id: UUID
     let offset: CGSize
+    var size: CGSize = .zero
 }
 
 enum TileDistribution {
@@ -251,10 +254,10 @@ enum TileDistribution {
     /// column (vertical) has its tiles stretched to still span the full
     /// canvas extent rather than leaving a gap.
     ///
-    /// Tiles are assigned to panes in reading order for the grid — row-major
-    /// (by `offset.height` then `offset.width`) for horizontal, column-major
-    /// (by `offset.width` then `offset.height`) for vertical — so a
-    /// left-to-right/top-to-bottom arrangement is preserved.
+    /// Tiles are assigned to panes in reading order (see `readingOrder`), so a
+    /// left-to-right/top-to-bottom arrangement is preserved even when the tiles
+    /// aren't perfectly level. Pane edges are whole points, so 7 tiles on a
+    /// 1000pt canvas don't land at 333.33.
     ///
     /// Returns an empty dictionary if fewer than 2 tiles are given, if
     /// `canvasSize` has zero width/height, or if no grid shape's panes would
@@ -265,45 +268,7 @@ enum TileDistribution {
         axis: DistributeAxis,
         canvasSize: CGSize
     ) -> [UUID: CGRect] {
-        guard tiles.count >= 2, canvasSize.width > 0, canvasSize.height > 0 else { return [:] }
-        guard let shape = fittingShape(count: tiles.count, axis: axis, canvasSize: canvasSize) else { return [:] }
-
-        let sorted: [DistributableTile]
-        switch axis {
-        case .horizontal:
-            sorted = tiles.sorted {
-                if $0.offset.height != $1.offset.height { return $0.offset.height < $1.offset.height }
-                return $0.offset.width < $1.offset.width
-            }
-        case .vertical:
-            sorted = tiles.sorted {
-                if $0.offset.width != $1.offset.width { return $0.offset.width < $1.offset.width }
-                return $0.offset.height < $1.offset.height
-            }
-        }
-
-        let primaryCount = axis == .horizontal ? shape.columns : shape.rows
-        let secondaryCount = axis == .horizontal ? shape.rows : shape.columns
-        let secondaryLength = (axis == .horizontal ? canvasSize.height : canvasSize.width) / CGFloat(secondaryCount)
-
-        var result: [UUID: CGRect] = [:]
-        for (index, tile) in sorted.enumerated() {
-            let line = index / primaryCount
-            let positionInLine = index % primaryCount
-            let tilesInThisLine = min(primaryCount, sorted.count - line * primaryCount)
-            let primaryLength = (axis == .horizontal ? canvasSize.width : canvasSize.height) / CGFloat(tilesInThisLine)
-
-            let primaryOrigin = CGFloat(positionInLine) * primaryLength
-            let secondaryOrigin = CGFloat(line) * secondaryLength
-
-            switch axis {
-            case .horizontal:
-                result[tile.id] = CGRect(x: primaryOrigin, y: secondaryOrigin, width: primaryLength, height: secondaryLength)
-            case .vertical:
-                result[tile.id] = CGRect(x: secondaryOrigin, y: primaryOrigin, width: secondaryLength, height: primaryLength)
-            }
-        }
-        return result
+        distribute(tiles: tiles, axis: axis, in: CGRect(origin: .zero, size: canvasSize))
     }
 
     /// `distribute(tiles:axis:canvasSize:)`, scoped to an arbitrary target
@@ -318,10 +283,88 @@ enum TileDistribution {
         guard regionRect.width > 0, regionRect.height > 0 else { return nil }
 
         let axis: DistributeAxis = regionRect.width >= regionRect.height ? .horizontal : .vertical
-        let localFrames = distribute(tiles: tiles, axis: axis, canvasSize: regionRect.size)
-        guard !localFrames.isEmpty else { return nil }
+        let frames = distribute(tiles: tiles, axis: axis, in: regionRect)
+        return frames.isEmpty ? nil : frames
+    }
 
-        return localFrames.mapValues { $0.offsetBy(dx: regionRect.minX, dy: regionRect.minY) }
+    private static func distribute(
+        tiles: [DistributableTile],
+        axis: DistributeAxis,
+        in area: CGRect
+    ) -> [UUID: CGRect] {
+        guard tiles.count >= 2, area.width > 0, area.height > 0 else { return [:] }
+        guard let shape = fittingShape(count: tiles.count, axis: axis, canvasSize: area.size) else { return [:] }
+
+        let sorted = readingOrder(tiles, axis: axis)
+        let horizontal = axis == .horizontal
+        let primaryCount = horizontal ? shape.columns : shape.rows
+        let secondaryCount = horizontal ? shape.rows : shape.columns
+        let (primaryStart, primaryEnd) = horizontal ? (area.minX, area.maxX) : (area.minY, area.maxY)
+        let (secondaryStart, secondaryEnd) = horizontal ? (area.minY, area.maxY) : (area.minX, area.maxX)
+
+        /// Edge `index` of `count` equal parts of start...end, on a whole point. The
+        /// outer edges are exact, so the panes always fill the area.
+        func edge(_ index: Int, of count: Int, from start: CGFloat, to end: CGFloat) -> CGFloat {
+            if index <= 0 { return start }
+            if index >= count { return end }
+            return (start + (end - start) * CGFloat(index) / CGFloat(count)).rounded()
+        }
+
+        var result: [UUID: CGRect] = [:]
+        for (index, tile) in sorted.enumerated() {
+            let line = index / primaryCount
+            let positionInLine = index % primaryCount
+            let tilesInThisLine = min(primaryCount, sorted.count - line * primaryCount)
+
+            let p0 = edge(positionInLine, of: tilesInThisLine, from: primaryStart, to: primaryEnd)
+            let p1 = edge(positionInLine + 1, of: tilesInThisLine, from: primaryStart, to: primaryEnd)
+            let s0 = edge(line, of: secondaryCount, from: secondaryStart, to: secondaryEnd)
+            let s1 = edge(line + 1, of: secondaryCount, from: secondaryStart, to: secondaryEnd)
+
+            result[tile.id] = horizontal
+                ? CGRect(x: p0, y: s0, width: p1 - p0, height: s1 - s0)
+                : CGRect(x: s0, y: p0, width: s1 - s0, height: p1 - p0)
+        }
+        return result
+    }
+
+    /// The order tiles fill panes in: row by row for horizontal (column by column for
+    /// vertical), and along each row in the order you see them. Tiles count as one
+    /// row when each one's middle is above the bottom of the row's first tile, so a
+    /// row that's a few points off level keeps its left-to-right order. (Sorting by
+    /// exact height first put the lowest tile of a row last.) A column of tiles
+    /// distributed horizontally is one tile per row, so top-to-bottom becomes
+    /// left-to-right.
+    static func readingOrder(_ tiles: [DistributableTile], axis: DistributeAxis) -> [DistributableTile] {
+        let horizontal = axis == .horizontal
+        func along(_ t: DistributableTile) -> CGFloat { horizontal ? t.offset.width : t.offset.height }
+        func crossMin(_ t: DistributableTile) -> CGFloat { horizontal ? t.offset.height : t.offset.width }
+        func crossLength(_ t: DistributableTile) -> CGFloat { horizontal ? t.size.height : t.size.width }
+
+        let indexed = tiles.enumerated().sorted { lhs, rhs in
+            if crossMin(lhs.element) != crossMin(rhs.element) { return crossMin(lhs.element) < crossMin(rhs.element) }
+            if along(lhs.element) != along(rhs.element) { return along(lhs.element) < along(rhs.element) }
+            return lhs.offset < rhs.offset
+        }
+
+        var lines: [[(offset: Int, element: DistributableTile)]] = []
+        var lineEnd: CGFloat = 0
+        for entry in indexed {
+            let middle = crossMin(entry.element) + crossLength(entry.element) / 2
+            if !lines.isEmpty, middle < lineEnd {
+                lines[lines.count - 1].append(entry)
+            } else {
+                lines.append([entry])
+                lineEnd = crossMin(entry.element) + crossLength(entry.element)
+            }
+        }
+
+        return lines.flatMap { line in
+            line.sorted { lhs, rhs in
+                if along(lhs.element) != along(rhs.element) { return along(lhs.element) < along(rhs.element) }
+                return lhs.offset < rhs.offset
+            }.map(\.element)
+        }
     }
 
     /// Whether an option-drag-snap (or the "Distribute" toolbar buttons)

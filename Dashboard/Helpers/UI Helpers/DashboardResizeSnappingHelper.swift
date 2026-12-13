@@ -302,17 +302,42 @@ enum DashboardResizeSnappingHelper {
 
         // Grid snapping for resize dimensions: the Snap to Grid setting on its own
         // (a touchscreen has no Shift key), or Shift as before.
+        // The edge being dragged lands on a grid line; the opposite edge stays put.
+        // (Rounding the width instead only lined up for tiles already on the grid:
+        // a tile at x = 13, or one Distribute made 171.43pt wide, ended between lines.)
         if snapToGrid || isShiftDown, gridSize > 0, activeGuides.isEmpty {
-            func snapDim(_ v: CGFloat) -> CGFloat { (v / gridSize).rounded() * gridSize }
+            func nearestLine(_ v: CGFloat) -> CGFloat { (v / gridSize).rounded() * gridSize }
+            func lineAtOrAfter(_ v: CGFloat) -> CGFloat { (v / gridSize).rounded(.up) * gridSize }
+            func lineAtOrBefore(_ v: CGFloat) -> CGFloat { (v / gridSize).rounded(.down) * gridSize }
 
             switch orientation {
-            case .horizontal, .horizontalLeft:
-                newWidth = max(minWidth, snapDim(newWidth))
+            case .horizontal, .diagonal, .diagonalTopRight:
+                let left = tileOffset.width
+                var right = nearestLine(left + newWidth)
+                if right - left < minWidth { right = lineAtOrAfter(left + minWidth) }
+                newWidth = right - left
+            case .horizontalLeft, .diagonalTopLeft, .diagonalBottomLeft:
+                let right = dragStartRight ?? (tileOffset.width + baseSize.width)
+                var left = nearestLine(right - newWidth)
+                if right - left < minWidth { left = lineAtOrBefore(right - minWidth) }
+                newWidth = right - left
             case .vertical, .verticalTop:
-                newHeight = max(minHeight, snapDim(newHeight))
-            case .diagonal, .diagonalTopRight, .diagonalTopLeft, .diagonalBottomLeft:
-                newWidth = max(minWidth, snapDim(newWidth))
-                newHeight = max(minHeight, snapDim(newHeight))
+                break
+            }
+
+            switch orientation {
+            case .vertical, .diagonal, .diagonalBottomLeft:
+                let top = tileOffset.height
+                var bottom = nearestLine(top + newHeight)
+                if bottom - top < minHeight { bottom = lineAtOrAfter(top + minHeight) }
+                newHeight = bottom - top
+            case .verticalTop, .diagonalTopRight, .diagonalTopLeft:
+                let bottom = dragStartBottom ?? (tileOffset.height + baseSize.height)
+                var top = nearestLine(bottom - newHeight)
+                if bottom - top < minHeight { top = lineAtOrBefore(bottom - minHeight) }
+                newHeight = bottom - top
+            case .horizontal, .horizontalLeft:
+                break
             }
         }
 
