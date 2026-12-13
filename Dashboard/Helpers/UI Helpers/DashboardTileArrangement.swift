@@ -195,12 +195,13 @@ enum TileDistribution {
     /// `count`) for the one closest to the ideal shape's squareness whose
     /// panes still meet the minimum, tie-broken by the same axis bias as
     /// `idealShape`. Returns `nil` if no shape's panes meet the minimum.
-    static func fittingShape(count: Int, axis: DistributeAxis, canvasSize: CGSize) -> GridShape? {
+    /// `gap` is the space left between neighbouring panes.
+    static func fittingShape(count: Int, axis: DistributeAxis, canvasSize: CGSize, gap: CGFloat = 0) -> GridShape? {
         guard count > 0, canvasSize.width > 0, canvasSize.height > 0 else { return nil }
 
         func paneFits(_ shape: GridShape) -> Bool {
-            let paneWidth = canvasSize.width / CGFloat(shape.columns)
-            let paneHeight = canvasSize.height / CGFloat(shape.rows)
+            let paneWidth = (canvasSize.width - gap * CGFloat(shape.columns - 1)) / CGFloat(shape.columns)
+            let paneHeight = (canvasSize.height - gap * CGFloat(shape.rows - 1)) / CGFloat(shape.rows)
             return paneWidth >= DashboardTileMetrics.minWidth && paneHeight >= DashboardTileMetrics.minHeight
         }
 
@@ -240,9 +241,46 @@ enum TileDistribution {
     /// `canvasSize` — i.e. whether any grid shape's panes meet the minimum
     /// tile size. Used to disable the toolbar's distribute buttons instead
     /// of letting them silently no-op.
-    static func canDistribute(count: Int, axis: DistributeAxis, canvasSize: CGSize) -> Bool {
+    static func canDistribute(count: Int, axis: DistributeAxis, canvasSize: CGSize, gap: CGFloat = 0) -> Bool {
         guard count >= 2 else { return false }
-        return fittingShape(count: count, axis: axis, canvasSize: canvasSize) != nil
+        return fittingShape(count: count, axis: axis, canvasSize: canvasSize, gap: gap) != nil
+    }
+
+    /// The box `tiles` cover, from their offsets and drawn sizes.
+    static func bounds(of tiles: [DistributableTile]) -> CGRect {
+        let rects = tiles.map { CGRect(x: $0.offset.width, y: $0.offset.height, width: $0.size.width, height: $0.size.height) }
+        guard let first = rects.first else { return .null }
+        return rects.dropFirst().reduce(first) { $0.union($1) }
+    }
+
+    /// Fill: `tiles` resized into a grid of equal panes that fills the box they already
+    /// cover (`bounds(of:)`), `gap` apart, in reading order. Tiles outside the selection
+    /// aren't covered the way filling the whole canvas covered them, and the outer edges
+    /// of the selection stay where they are. Empty if fewer than 2 tiles are given or
+    /// the box is too small to give every tile the minimum tile size.
+    static func fill(
+        tiles: [DistributableTile],
+        axis: DistributeAxis,
+        gap: CGFloat = DashboardTilePlacement.gap
+    ) -> [UUID: CGRect] {
+        let area = bounds(of: tiles)
+        guard !area.isNull else { return [:] }
+        return distribute(tiles: tiles, axis: axis, in: area, gap: gap)
+    }
+
+    /// Distribute: `tiles` spread along `axis` with equal gaps between them, keeping
+    /// their sizes, in their current order (`RectArrangement.evenlySpaced`, the same
+    /// spacing Automation View's Distribute uses). Tiles closer than `minimumGap` are
+    /// pushed apart. Only tiles that move are returned.
+    static func spaced(
+        tiles: [DistributableTile],
+        axis: DistributeAxis,
+        minimumGap: CGFloat = DashboardTilePlacement.gap
+    ) -> [UUID: CGRect] {
+        let rects = Dictionary(uniqueKeysWithValues: tiles.map {
+            ($0.id, CGRect(x: $0.offset.width, y: $0.offset.height, width: $0.size.width, height: $0.size.height))
+        })
+        return RectArrangement.evenlySpaced(rects, axis: axis, minimumGap: minimumGap)
     }
 
     /// Divides `canvasSize` into a grid of equal panes and resizes/repositions
@@ -279,36 +317,39 @@ enum TileDistribution {
     /// nil if the region is too small to give every tile the minimum tile
     /// size (the same condition `distribute` itself returns an empty
     /// dictionary for), or if `regionRect` has zero width/height.
-    static func distribute(tiles: [DistributableTile], into regionRect: CGRect) -> [UUID: CGRect]? {
+    static func distribute(tiles: [DistributableTile], into regionRect: CGRect, gap: CGFloat = 0) -> [UUID: CGRect]? {
         guard regionRect.width > 0, regionRect.height > 0 else { return nil }
 
         let axis: DistributeAxis = regionRect.width >= regionRect.height ? .horizontal : .vertical
-        let frames = distribute(tiles: tiles, axis: axis, in: regionRect)
+        let frames = distribute(tiles: tiles, axis: axis, in: regionRect, gap: gap)
         return frames.isEmpty ? nil : frames
     }
 
     private static func distribute(
         tiles: [DistributableTile],
         axis: DistributeAxis,
-        in area: CGRect
+        in area: CGRect,
+        gap: CGFloat = 0
     ) -> [UUID: CGRect] {
         guard tiles.count >= 2, area.width > 0, area.height > 0 else { return [:] }
-        guard let shape = fittingShape(count: tiles.count, axis: axis, canvasSize: area.size) else { return [:] }
+        guard let shape = fittingShape(count: tiles.count, axis: axis, canvasSize: area.size, gap: gap) else { return [:] }
 
         let sorted = readingOrder(tiles, axis: axis)
-        let rects = panes(count: sorted.count, shape: shape, axis: axis, in: area, wholePoints: true)
+        let rects = panes(count: sorted.count, shape: shape, axis: axis, in: area, gap: gap, wholePoints: true)
         return Dictionary(uniqueKeysWithValues: zip(sorted.map(\.id), rects))
     }
 
     /// `count` panes filling `area` in `shape`, in reading order: row by row for
     /// horizontal (column by column for vertical), with a short last row or column
-    /// stretched to fill. With `wholePoints`, inner pane edges land on whole points;
-    /// the outer edges are exact, so the panes always fill the area.
+    /// stretched to fill, and `gap` between neighbouring panes (none at the area's
+    /// edges). With `wholePoints`, inner pane edges land on whole points; the outer
+    /// edges are exact, so the panes always reach the area's edges.
     private static func panes(
         count: Int,
         shape: GridShape,
         axis: DistributeAxis,
         in area: CGRect,
+        gap: CGFloat = 0,
         wholePoints: Bool
     ) -> [CGRect] {
         let horizontal = axis == .horizontal
@@ -318,12 +359,13 @@ enum TileDistribution {
         let (primaryStart, primaryEnd) = horizontal ? (area.minX, area.maxX) : (area.minY, area.maxY)
         let (secondaryStart, secondaryEnd) = horizontal ? (area.minY, area.maxY) : (area.minX, area.maxX)
 
-        /// Edge `index` of `parts` equal parts of start...end.
-        func edge(_ index: Int, of parts: Int, from start: CGFloat, to end: CGFloat) -> CGFloat {
-            if index <= 0 { return start }
-            if index >= parts { return end }
-            let value = start + (end - start) * CGFloat(index) / CGFloat(parts)
-            return wholePoints ? value.rounded() : value
+        /// Pane `index` of `parts` equal panes along start...end, `gap` apart.
+        func span(_ index: Int, of parts: Int, from start: CGFloat, to end: CGFloat) -> (CGFloat, CGFloat) {
+            let cell = (end - start + gap) / CGFloat(parts)
+            func snap(_ value: CGFloat) -> CGFloat { wholePoints ? value.rounded() : value }
+            let lower = index <= 0 ? start : snap(start + cell * CGFloat(index))
+            let upper = index >= parts - 1 ? end : snap(start + cell * CGFloat(index + 1) - gap)
+            return (lower, upper)
         }
 
         return (0..<count).map { index in
@@ -331,10 +373,8 @@ enum TileDistribution {
             let positionInLine = index % primaryCount
             let tilesInThisLine = min(primaryCount, count - line * primaryCount)
 
-            let p0 = edge(positionInLine, of: tilesInThisLine, from: primaryStart, to: primaryEnd)
-            let p1 = edge(positionInLine + 1, of: tilesInThisLine, from: primaryStart, to: primaryEnd)
-            let s0 = edge(line, of: secondaryCount, from: secondaryStart, to: secondaryEnd)
-            let s1 = edge(line + 1, of: secondaryCount, from: secondaryStart, to: secondaryEnd)
+            let (p0, p1) = span(positionInLine, of: tilesInThisLine, from: primaryStart, to: primaryEnd)
+            let (s0, s1) = span(line, of: secondaryCount, from: secondaryStart, to: secondaryEnd)
 
             return horizontal
                 ? CGRect(x: p0, y: s0, width: p1 - p0, height: s1 - s0)
@@ -405,14 +445,27 @@ enum TileDistribution {
             .map { DistributableTile(id: $0.id, offset: $0.offset, size: size($0)) }
     }
 
-    /// The panes `distribute` makes for `count` tiles on `canvasSize`, scaled into a
-    /// 1 × 1 square: what the toolbar's Distribute icons draw. Uses the same shape
-    /// search and pane math as `distribute`, so a short last row shows stretched.
-    static func previewPanes(count: Int, axis: DistributeAxis, canvasSize: CGSize) -> [CGRect] {
+    /// The panes `distribute` (or `fill`, with its `gap`) makes for `count` tiles in an
+    /// area of `canvasSize`, scaled into a 1 × 1 square: what the toolbar's Fill icons
+    /// draw. Uses the same shape search and pane math, so a short last row shows
+    /// stretched.
+    static func previewPanes(count: Int, axis: DistributeAxis, canvasSize: CGSize, gap: CGFloat = 0) -> [CGRect] {
         guard count > 0 else { return [] }
-        let shape = fittingShape(count: count, axis: axis, canvasSize: canvasSize)
+        guard canvasSize.width > 0, canvasSize.height > 0 else {
+            let shape = idealShape(count: count, axis: axis)
+            return panes(count: count, shape: shape, axis: axis, in: CGRect(x: 0, y: 0, width: 1, height: 1), wholePoints: false)
+        }
+        let shape = fittingShape(count: count, axis: axis, canvasSize: canvasSize, gap: gap)
             ?? idealShape(count: count, axis: axis)
-        return panes(count: count, shape: shape, axis: axis, in: CGRect(x: 0, y: 0, width: 1, height: 1), wholePoints: false)
+        return panes(count: count, shape: shape, axis: axis, in: CGRect(origin: .zero, size: canvasSize), gap: gap, wholePoints: false)
+            .map {
+                CGRect(
+                    x: $0.minX / canvasSize.width,
+                    y: $0.minY / canvasSize.height,
+                    width: $0.width / canvasSize.width,
+                    height: $0.height / canvasSize.height
+                )
+            }
     }
 }
 

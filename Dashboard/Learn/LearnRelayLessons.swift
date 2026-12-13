@@ -159,7 +159,7 @@ enum LearnRelayCatalog {
                 summary: "Line tiles up quickly instead of nudging them by hand.",
                 steps: [
                     "\(LearnCopy.multiSelect). A layout bar appears above them.",
-                    "Use the bar to snap a tile to half, a third or a quarter of the canvas, or to spread tiles evenly.",
+                    "Use the bar to snap a tile to half, a third or a quarter of the canvas, or to fill the space selected tiles cover with an even grid.",
                     "Hold Option while dragging to drop a tile into a region of the canvas.",
                     "Group tiles that belong together so they move as one."
                 ],
@@ -170,7 +170,7 @@ enum LearnRelayCatalog {
                     LearnShortcut(keys: "⌘;", action: "Guides")
                 ],
                 showMe: nil,
-                clipDescription: "A selection box is dragged around three tiles and the layout bar appears above them. Distribute Horizontally turns them into three equal columns across the canvas."
+                clipDescription: "A selection box is dragged around three tiles and the layout bar appears above them. Fill Horizontally turns them into three equal columns in the space they cover."
             ),
             LearnLesson(
                 id: "inspector",

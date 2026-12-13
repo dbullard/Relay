@@ -74,7 +74,7 @@ struct RelayCommands: Commands {
     private var canEditGraphNodes: Bool {
         isAutomationView && !liveModeEnabled && menu.isEditableTabSelected
     }
-    /// Align and Distribute act on two or more selected tiles, or nodes in Automation View.
+    /// Align, Distribute and Fill act on two or more selected tiles, or nodes in Automation View.
     private var canArrangeSelection: Bool {
         isAutomationView
             ? canEditGraphNodes && menu.selectedGraphNodeCount >= 2
@@ -312,6 +312,18 @@ struct RelayCommands: Commands {
                     post(.dashboardDistributeSelectedTilesRequested, DistributeAxis.vertical)
                 }
                 .disabled(!canArrangeSelection)
+
+                if !isAutomationView {
+                    Button("Fill Horizontally") {
+                        post(.dashboardFillSelectedTilesRequested, DistributeAxis.horizontal)
+                    }
+                    .disabled(!canArrangeSelection)
+
+                    Button("Fill Vertically") {
+                        post(.dashboardFillSelectedTilesRequested, DistributeAxis.vertical)
+                    }
+                    .disabled(!canArrangeSelection)
+                }
 
                 Divider()
 
@@ -658,8 +670,10 @@ extension Notification.Name {
     /// The root view's forward of `dashboardViewportZoomRequested` to the graph in Automation view.
     static let dashboardGraphZoomRequested = Notification.Name("Relay.GraphZoomRequested")
     static let dashboardShowRostersRequested = Notification.Name("Relay.ShowRostersRequested")
-    /// object: `DistributeAxis`.
+    /// object: `DistributeAxis`. Spaces the selected tiles (or nodes) evenly, keeping their sizes.
     static let dashboardDistributeSelectedTilesRequested = Notification.Name("Relay.DistributeSelectedTilesRequested")
+    /// object: `DistributeAxis`. Resizes the selected tiles into a grid that fills the space they cover.
+    static let dashboardFillSelectedTilesRequested = Notification.Name("Relay.FillSelectedTilesRequested")
     static let dashboardAlignSelectedTilesToGridRequested = Notification.Name("Relay.AlignSelectedTilesToGridRequested")
     static let dashboardResolveTileOverlapsRequested = Notification.Name("Relay.ResolveTileOverlapsRequested")
     /// object: `ArrangeAlignment`. Tiles on the canvas, nodes in Automation View.

@@ -1079,7 +1079,7 @@ struct DashboardTileContainer: View {
                                 size: { DashboardTileMetrics.effectiveSize(for: $0, defaultTileSize: defaultTileSize) }
                             )
                             if TileDistribution.isMultiTileSelection(anchorID: tile.id, distributable: distributable) {
-                                if let frames = TileDistribution.distribute(tiles: distributable, into: region.rect(in: canvasSize)) {
+                                if let frames = TileDistribution.distribute(tiles: distributable, into: region.rect(in: canvasSize), gap: DashboardTilePlacement.gap) {
                                     updateActiveSnapRegionIfNeeded(region, tileFrames: frames)
                                 } else {
                                     clearActiveSnapRegionIfNeeded()

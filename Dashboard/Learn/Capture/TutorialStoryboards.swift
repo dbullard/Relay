@@ -281,11 +281,11 @@ enum TutorialStoryboards {
         }
     )
 
-    /// Marquee-select three tiles, then Distribute Horizontally in the layout bar.
+    /// Marquee-select three tiles, then Fill Horizontally in the layout bar.
     static let arrangeTiles = TutorialStoryboard(
         id: "arrange-tiles",
-        // Distribute fills the canvas. A small canvas, moved down below the toolbar, keeps the
-        // full-height columns in view.
+        // Fill works inside the box the three tiles cover. A small canvas, moved down below
+        // the toolbar, keeps them all in view.
         prepare: canvasScene([{
             var tab = TutorialDemoContent.sampleServiceTab()
             tab.canvasSize = CGSize(width: 1080, height: 600)
@@ -302,7 +302,7 @@ enum TutorialStoryboards {
                 duration: 1.0
             )
             await session.wait(0.7)
-            await session.tap(.anchor("layoutBar.distributeHorizontally"))
+            await session.tap(.anchor("layoutBar.fillHorizontally"))
             await session.movePointer(to: .point(CGPoint(x: 1180, y: 690)), duration: 0.6)
             await session.wait(1.4)
         }

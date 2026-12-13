@@ -2,16 +2,15 @@ import SwiftUI
 
 /// Floating toolbar shown above (or, near the top of the canvas, below) the current
 /// tile selection. Offers canvas-fraction sizing for a single selected tile, and
-/// even-spacing distribution for 2+ selected tiles. Renders nothing when neither
-/// action applies (e.g. exactly 0 or 1 tiles selected).
+/// Fill (a grid inside the space the selection covers) for 2+ selected tiles.
+/// Renders nothing when there's no selection.
 struct SelectionActionToolbarView: View {
     let selectionRect: CGRect
     let selectedTileCount: Int
     let viewportZoom: CGFloat
     let shouldFlipBelow: Bool
     let onApplyFractionRegion: (CanvasFractionRegion) -> Void
-    let onDistribute: (DistributeAxis) -> Void
-    let canvasSize: CGSize
+    let onFill: (DistributeAxis) -> Void
 
     @State private var isRegionPickerPresented = false
 
@@ -33,19 +32,28 @@ struct SelectionActionToolbarView: View {
     }
 
     private var showsSizeButton: Bool { selectedTileCount == 1 }
-    private var showsDistributeButtons: Bool { selectedTileCount >= 2 }
-    private var canDistributeHorizontally: Bool {
-        TileDistribution.canDistribute(count: selectedTileCount, axis: .horizontal, canvasSize: canvasSize)
+    private var showsFillButtons: Bool { selectedTileCount >= 2 }
+    /// Fill works inside the box the selection covers, so that box decides whether
+    /// every tile still gets the minimum size.
+    private func canFill(_ axis: DistributeAxis) -> Bool {
+        TileDistribution.canDistribute(
+            count: selectedTileCount,
+            axis: axis,
+            canvasSize: selectionRect.size,
+            gap: DashboardTilePlacement.gap
+        )
     }
-    private var canDistributeVertically: Bool {
-        TileDistribution.canDistribute(count: selectedTileCount, axis: .vertical, canvasSize: canvasSize)
-    }
-    /// The panes Distribute would make for this selection on this canvas, so the icon
-    /// shows the real layout (7 tiles: 3 + 3 + 1, the last one full width). It used to
-    /// draw the ideal grid for at most 6 tiles, which was wrong from 7 tiles up.
+    /// The panes Fill would make for this selection, so the icon shows the real
+    /// layout (7 tiles: 3 + 3 + 1, the last one full width).
     private func previewPanes(axis: DistributeAxis) -> [CGRect] {
-        TileDistribution.previewPanes(count: selectedTileCount, axis: axis, canvasSize: canvasSize)
+        TileDistribution.previewPanes(
+            count: selectedTileCount,
+            axis: axis,
+            canvasSize: selectionRect.size,
+            gap: DashboardTilePlacement.gap
+        )
     }
+    private static let tooSmallHelp = "The selection is too small to fit these tiles at minimum size"
 
     /// The selection's current dimensions, rounded to whole points (e.g. "780 × 360").
     private var sizeLabel: String {
@@ -53,7 +61,7 @@ struct SelectionActionToolbarView: View {
     }
 
     var body: some View {
-        if showsSizeButton || showsDistributeButtons {
+        if showsSizeButton || showsFillButtons {
             HStack(spacing: 8) {
                 Text(sizeLabel)
                     .font(.caption2.weight(.medium))
@@ -76,29 +84,29 @@ struct SelectionActionToolbarView: View {
                         regionPickerPopover
                     }
                 }
-                if showsDistributeButtons {
+                if showsFillButtons {
                     Button {
-                        onDistribute(.horizontal)
+                        onFill(.horizontal)
                     } label: {
                         DistributeGridPreview(panes: previewPanes(axis: .horizontal))
                             .frame(minWidth: Self.minimumHitSize, minHeight: Self.minimumHitSize)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Distribute Horizontally")
-                    .tutorialAnchor("layoutBar.distributeHorizontally")
-                    .help(canDistributeHorizontally ? "Distribute Horizontally" : "Too many tiles to fit at minimum size")
-                    .disabled(!canDistributeHorizontally)
+                    .accessibilityLabel("Fill Horizontally")
+                    .tutorialAnchor("layoutBar.fillHorizontally")
+                    .help(canFill(.horizontal) ? "Fill Horizontally" : Self.tooSmallHelp)
+                    .disabled(!canFill(.horizontal))
 
                     Button {
-                        onDistribute(.vertical)
+                        onFill(.vertical)
                     } label: {
                         DistributeGridPreview(panes: previewPanes(axis: .vertical))
                             .frame(minWidth: Self.minimumHitSize, minHeight: Self.minimumHitSize)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Distribute Vertically")
-                    .help(canDistributeVertically ? "Distribute Vertically" : "Too many tiles to fit at minimum size")
-                    .disabled(!canDistributeVertically)
+                    .accessibilityLabel("Fill Vertically")
+                    .help(canFill(.vertical) ? "Fill Vertically" : Self.tooSmallHelp)
+                    .disabled(!canFill(.vertical))
                 }
             }
             .labelStyle(.iconOnly)
