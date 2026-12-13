@@ -29,8 +29,9 @@ Hold **Option** while dragging a tile to snap it into a region of the canvas. A 
 Selecting more than one tile brings up a floating toolbar with quick layout actions:
 
 - **Region presets** — snap a single tile to a half, third, or quarter of the canvas with one click, similar to macOS window tiling.
-- **Distribute** — with three or more tiles selected, spread them evenly horizontally or vertically.
-- **Grid Distribute** — arrange the selected tiles into an even grid in one click, including a one-click fill-window layout that expands the grid to use the whole canvas. Distribute buttons show a live preview of the resulting grid instead of a generic icon, so you can see the layout before applying it.
+- **Fill** — resize the selected tiles into an even grid that fills the space they already cover, with a 20-point gap between tiles. Tiles you didn't select aren't covered. The Fill buttons draw the grid you'll get: two to four tiles make one row or column, and more make rows, with a short last row stretched to full width.
+
+**Edit ▸ Arrange** also has **Distribute Horizontally** and **Distribute Vertically**, which space the selected tiles evenly and keep their sizes. The first and last tiles stay put, and tiles closer than 20 points are pushed apart. To fill half, a third or a quarter of the canvas with several tiles, hold **Option** and drag one of them into that region.
 
 ## Tile Overview
 

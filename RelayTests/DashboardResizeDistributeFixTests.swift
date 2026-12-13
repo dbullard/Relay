@@ -361,3 +361,129 @@ final class DashboardResizeDistributeFollowUpTests: XCTestCase {
         XCTAssertFalse(TileDistribution.isMultiTileSelection(anchorID: shown.id, distributable: tiles))
     }
 }
+
+/// Fill arranges the selection inside the space it covers, with gaps; Distribute
+/// spaces tiles evenly and keeps their sizes (2026-12-12).
+@MainActor
+final class DashboardFillAndSpacingTests: XCTestCase {
+
+    private func tile(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat = 200, _ h: CGFloat = 150) -> DistributableTile {
+        DistributableTile(id: UUID(), offset: CGSize(width: x, height: y), size: CGSize(width: w, height: h))
+    }
+
+    // MARK: - Fill stays inside the selection
+
+    /// Three tiles in a row covering x 100…900, y 100…270: Fill keeps them inside that
+    /// box (it used to stretch them across the whole canvas, over other tiles).
+    func testFillStaysInsideTheBoxTheSelectionCovers() {
+        let a = tile(100, 100), b = tile(400, 120), c = tile(700, 110)
+        let frames = TileDistribution.fill(tiles: [a, b, c], axis: .horizontal)
+        let bounds = CGRect(x: 100, y: 100, width: 800, height: 170)
+
+        XCTAssertEqual(frames.count, 3)
+        for frame in frames.values {
+            XCTAssertTrue(bounds.contains(frame), "\(frame) is outside \(bounds)")
+            XCTAssertEqual(frame.minY, 100)
+            XCTAssertEqual(frame.height, 170)
+        }
+        XCTAssertEqual(frames[a.id]?.minX, 100)
+        XCTAssertEqual(frames[c.id]?.maxX, 900)
+    }
+
+    /// Neighbouring panes are 20pt apart, the gap Add Tile leaves, on whole points.
+    func testFillLeavesTheNewTileGapBetweenTiles() {
+        let a = tile(100, 100), b = tile(400, 120), c = tile(700, 110)
+        let frames = TileDistribution.fill(tiles: [a, b, c], axis: .horizontal)
+        let row = [a, b, c].compactMap { frames[$0.id] }
+        XCTAssertEqual(row.count, 3)
+        for (left, right) in zip(row, row.dropFirst()) {
+            XCTAssertEqual(right.minX - left.maxX, DashboardTilePlacement.gap, accuracy: 1)
+        }
+        for frame in row {
+            XCTAssertEqual(frame.minX, frame.minX.rounded())
+            XCTAssertEqual(frame.maxX, frame.maxX.rounded())
+        }
+        // Equal widths, give or take the rounding.
+        let widths = row.map(\.width)
+        XCTAssertLessThanOrEqual((widths.max() ?? 0) - (widths.min() ?? 0), 1)
+    }
+
+    /// Seven tiles in a grid: gaps between columns and between rows, none at the edges.
+    func testFillGridHasGapsBetweenRowsAndColumns() {
+        let tiles = [tile(0, 0), tile(300, 0), tile(600, 0), tile(900, 0),
+                     tile(0, 300), tile(300, 300), tile(600, 300)]
+        let frames = TileDistribution.fill(tiles: tiles, axis: .horizontal)
+        XCTAssertEqual(frames.count, 7)
+        let bounds = TileDistribution.bounds(of: tiles)
+        let rows = Dictionary(grouping: frames.values, by: \.minY).sorted { $0.key < $1.key }.map { $0.value.sorted { $0.minX < $1.minX } }
+        XCTAssertEqual(rows.first?.first?.minX, bounds.minX)
+        XCTAssertEqual(rows.first?.last?.maxX, bounds.maxX)
+        XCTAssertEqual(rows.first?.first?.minY, bounds.minY)
+        XCTAssertEqual(rows.last?.first?.maxY, bounds.maxY)
+        for row in rows {
+            for (left, right) in zip(row, row.dropFirst()) {
+                XCTAssertEqual(right.minX - left.maxX, 20, accuracy: 1)
+            }
+        }
+        for (upper, lower) in zip(rows, rows.dropFirst()) {
+            XCTAssertEqual((lower.first?.minY ?? 0) - (upper.first?.maxY ?? 0), 20, accuracy: 1)
+        }
+    }
+
+    /// A selection too small for this many tiles at the minimum size can't be filled,
+    /// and the toolbar knows it before you click.
+    func testFillRefusesASelectionTooSmallForTheTiles() {
+        let tiles = [tile(0, 0, 50, 50), tile(60, 0, 50, 50), tile(120, 0, 50, 50)] // 170 x 50
+        XCTAssertTrue(TileDistribution.fill(tiles: tiles, axis: .horizontal).isEmpty)
+        let size = TileDistribution.bounds(of: tiles).size
+        XCTAssertFalse(TileDistribution.canDistribute(count: 3, axis: .horizontal, canvasSize: size, gap: DashboardTilePlacement.gap))
+    }
+
+    /// The Fill icon draws the same panes Fill makes, gaps included.
+    func testFillIconMatchesFill() {
+        let tiles = [tile(100, 100), tile(400, 120), tile(700, 110)]
+        let bounds = TileDistribution.bounds(of: tiles)
+        let frames = TileDistribution.fill(tiles: tiles, axis: .horizontal).values.sorted { $0.minX < $1.minX }
+        let panes = TileDistribution.previewPanes(count: 3, axis: .horizontal, canvasSize: bounds.size, gap: DashboardTilePlacement.gap)
+            .sorted { $0.minX < $1.minX }
+        XCTAssertEqual(panes.count, frames.count)
+        for (pane, frame) in zip(panes, frames) {
+            XCTAssertEqual(pane.minX, (frame.minX - bounds.minX) / bounds.width, accuracy: 0.002)
+            XCTAssertEqual(pane.width, frame.width / bounds.width, accuracy: 0.002)
+        }
+    }
+
+    /// Option-drag into a canvas region leaves the same gap between the tiles.
+    func testOptionDragRegionLeavesTheGapBetweenTiles() {
+        let tiles = [tile(0, 0), tile(300, 0)]
+        let frames = TileDistribution.distribute(tiles: tiles, into: CGRect(x: 0, y: 0, width: 500, height: 700), gap: 20)
+        let sorted = frames?.values.sorted { $0.minY < $1.minY } ?? []
+        XCTAssertEqual(sorted.count, 2)
+        XCTAssertEqual(sorted.first?.minY, 0)
+        XCTAssertEqual(sorted.last?.maxY, 700)
+        XCTAssertEqual((sorted.last?.minY ?? 0) - (sorted.first?.maxY ?? 0), 20, accuracy: 1)
+    }
+
+    // MARK: - Distribute spaces tiles evenly and keeps their sizes
+
+    /// Uneven gaps (A–B 20, B–C 180) become equal; the end tiles stay put; sizes don't change.
+    func testDistributeEvensTheGapsAndKeepsSizes() {
+        let a = tile(0, 0, 200, 150), b = tile(220, 40, 100, 80), c = tile(500, 10, 300, 200)
+        let moved = TileDistribution.spaced(tiles: [a, b, c], axis: .horizontal)
+        XCTAssertNil(moved[a.id], "the first tile stays put")
+        XCTAssertNil(moved[c.id], "the last tile stays put")
+        let newB = moved[b.id]
+        XCTAssertEqual(newB?.size, CGSize(width: 100, height: 80))
+        XCTAssertEqual(newB?.minY, 40, "only the distributed axis changes")
+        // Gaps: 200…newB.minX and newB.maxX…500 are equal (100 each).
+        XCTAssertEqual(newB?.minX ?? 0, 300, accuracy: 0.5)
+    }
+
+    /// Tiles crowded closer than the new-tile gap are pushed apart to it.
+    func testDistributePushesCrowdedTilesApartToTheGap() {
+        let a = tile(0, 0), b = tile(150, 0), c = tile(300, 0) // overlapping 200-wide tiles
+        let moved = TileDistribution.spaced(tiles: [a, b, c], axis: .horizontal)
+        XCTAssertEqual(moved[b.id]?.minX ?? 0, 220, accuracy: 0.5)
+        XCTAssertEqual(moved[c.id]?.minX ?? 0, 440, accuracy: 0.5)
+    }
+}

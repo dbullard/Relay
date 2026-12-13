@@ -2453,7 +2453,6 @@ var body: some View {
                 selectedTileIDs: selectedTileIDs,
                 canvasViewportZoom: canvasViewportZoom,
                 canvasViewportPan: canvasViewportPan,
-                canvasSize: canvasSize,
                 mainToolbarInset: SelectionToolbarPlacement.topInset(
                     mainToolbarFrame: mainToolbarFrame,
                     canvasMinY: canvasStackMinY
@@ -2463,8 +2462,8 @@ var body: some View {
                         applyFractionRegion(region, toTileID: tileID)
                     }
                 },
-                onDistribute: { axis in
-                    distributeSelectedTiles(axis: axis)
+                onFill: { axis in
+                    fillSelectedTiles(axis: axis)
                 }
             )
         }
@@ -4532,6 +4531,11 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                     distributeSelectedTiles(axis: axis)
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .dashboardFillSelectedTilesRequested)) { note in
+                guard let axis = note.object as? DistributeAxis,
+                      layoutMode != .graph, canApplyCanvasMenuEdit else { return }
+                fillSelectedTiles(axis: axis)
+            }
             // A tile's context menu names the tiles it acts on; the menu bar uses the selection.
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAlignSelectedTilesToGridRequested)) { note in
                 guard canApplyCanvasMenuEdit else { return }
@@ -4853,6 +4857,16 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                                systemImage: "distribute.vertical.center", keywords: ["arrange", "space evenly"]) {
                 post(.dashboardDistributeSelectedTilesRequested, DistributeAxis.vertical)
             })
+            if !isGraph {
+                items.append(.init(id: "arrange.fill.h", title: "Fill Horizontally", section: .commands,
+                                   systemImage: "rectangle.split.3x1", keywords: ["arrange", "grid", "resize", "distribute"]) {
+                    post(.dashboardFillSelectedTilesRequested, DistributeAxis.horizontal)
+                })
+                items.append(.init(id: "arrange.fill.v", title: "Fill Vertically", section: .commands,
+                                   systemImage: "rectangle.split.1x2", keywords: ["arrange", "grid", "resize", "distribute"]) {
+                    post(.dashboardFillSelectedTilesRequested, DistributeAxis.vertical)
+                })
+            }
         }
         if isGraph {
             items.append(.init(id: "arrange.tidyUp", title: "Tidy Up", section: .commands,
@@ -8376,15 +8390,12 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
         /// Commits an option-drag-to-snap. A single dragged tile behaves
         /// exactly like `applyFractionRegion` (the Size button); a 2+ tile
-        /// selection whose anchor was dragged instead distributes every
-        /// selected tile edge-to-edge within the target region's rect,
-        /// reusing `TileDistribution` exactly as `distributeSelectedTiles`
-        /// does -- just scoped to `region.rect(in: canvasSize)` instead of
-        /// the whole canvas. Reuses `applyFractionRegion`'s "Resize Tile"
-        /// undo title and `distributeSelectedTiles`'s "Distribute Tiles"
-        /// undo title rather than inventing new ones, since both paths are
-        /// the same underlying operation as their button-triggered
-        /// counterparts, just reached via a drag instead of a click.
+        /// selection whose anchor was dragged instead fills the target
+        /// region's rect with every selected tile, the new-tile gap apart --
+        /// Fill, scoped to `region.rect(in: canvasSize)` instead of the
+        /// selection's own box. Reuses the "Resize Tile" and "Fill Tiles"
+        /// undo titles, since both paths are the same operation as their
+        /// button-triggered counterparts, just reached via a drag.
         private func applySnapRegion(_ region: CanvasFractionRegion, anchorID: UUID) {
             guard tabs.indices.contains(selectedTabIndex) else { return }
             let distributable = TileDistribution.distributableTiles(
@@ -8398,11 +8409,15 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             }
             guard canvasSize.width > 0, canvasSize.height > 0 else { return }
 
-            guard let newFrames = TileDistribution.distribute(tiles: distributable, into: region.rect(in: canvasSize)) else {
+            guard let newFrames = TileDistribution.distribute(
+                tiles: distributable,
+                into: region.rect(in: canvasSize),
+                gap: DashboardTilePlacement.gap
+            ) else {
                 return
             }
 
-            pushUndoSnapshot("Distribute Tiles")
+            pushUndoSnapshot("Fill Tiles")
 
             for idx in tabs[selectedTabIndex].tiles.indices {
                 if let newFrame = newFrames[tabs[selectedTabIndex].tiles[idx].id] {
@@ -8415,10 +8430,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             scheduleTabsSaveDebounced()
         }
 
-        /// Divides the canvas into equal panes along `axis` and resizes/repositions
-        /// the currently-selected tiles to exactly fill them, edge-to-edge — like
-        /// macOS's split-screen thirds, generalized to the selection count. No-ops
-        /// below 2 selected tiles (matches `TileDistribution.distribute`'s own guard).
+        /// Distribute: spaces the selected tiles evenly along `axis`, keeping their
+        /// sizes, the same as Distribute in Automation View. The first and last tiles
+        /// stay put; tiles closer than the new-tile gap are pushed apart to it.
         private func distributeSelectedTiles(axis: DistributeAxis) {
             guard tabs.indices.contains(selectedTabIndex), selectedTileIDs.count >= 2 else { return }
 
@@ -8427,16 +8441,37 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 selectedTileIDs: selectedTileIDs,
                 size: { effectiveSize(for: $0) }
             )
+            applyArrangedFrames(TileDistribution.spaced(tiles: distributable, axis: axis), resize: false, undoTitle: "Distribute Tiles")
+        }
 
-            let newFrames = TileDistribution.distribute(tiles: distributable, axis: axis, canvasSize: canvasSize)
-            guard !newFrames.isEmpty else { return }
+        /// Fill: resizes the selected tiles into a grid of equal panes that fills the
+        /// box they already cover, the new-tile gap apart, in reading order. Tiles
+        /// outside the selection aren't covered. No-ops below 2 tiles, or when the box
+        /// is too small to give every tile the minimum size.
+        private func fillSelectedTiles(axis: DistributeAxis) {
+            guard tabs.indices.contains(selectedTabIndex), selectedTileIDs.count >= 2 else { return }
 
-            pushUndoSnapshot("Distribute Tiles")
+            let distributable = TileDistribution.distributableTiles(
+                in: tabs[selectedTabIndex].tiles,
+                selectedTileIDs: selectedTileIDs,
+                size: { effectiveSize(for: $0) }
+            )
+            applyArrangedFrames(TileDistribution.fill(tiles: distributable, axis: axis), resize: true, undoTitle: "Fill Tiles")
+        }
+
+        /// Moves tiles to `newFrames` (canvas points) as one undo step, and with `resize`
+        /// sizes them too. Distribute only moves, so a tile that sizes itself still does.
+        private func applyArrangedFrames(_ newFrames: [UUID: CGRect], resize: Bool, undoTitle: String) {
+            guard tabs.indices.contains(selectedTabIndex), !newFrames.isEmpty else { return }
+
+            pushUndoSnapshot(undoTitle)
 
             for idx in tabs[selectedTabIndex].tiles.indices {
                 if let newFrame = newFrames[tabs[selectedTabIndex].tiles[idx].id] {
                     tabs[selectedTabIndex].tiles[idx].offset = CGSize(width: newFrame.origin.x, height: newFrame.origin.y)
-                    tabs[selectedTabIndex].tiles[idx].size = CGSize(width: newFrame.width, height: newFrame.height)
+                    if resize {
+                        tabs[selectedTabIndex].tiles[idx].size = CGSize(width: newFrame.width, height: newFrame.height)
+                    }
                 }
             }
 
@@ -11514,12 +11549,11 @@ private struct DashboardSelectionActionToolbarHost: View {
     let selectedTileIDs: Set<UUID>
     let canvasViewportZoom: CGFloat
     let canvasViewportPan: CGSize
-    let canvasSize: CGSize
     /// How far the main toolbar reaches into the canvas from the top, in screen
     /// points (`SelectionToolbarPlacement.topInset`).
     let mainToolbarInset: CGFloat
     let onApplyFractionRegion: (CanvasFractionRegion) -> Void
-    let onDistribute: (DistributeAxis) -> Void
+    let onFill: (DistributeAxis) -> Void
 
     /// The live, uncommitted translation currently being applied to `tileID`
     /// during an active drag -- either as the tile the cursor is directly
@@ -11566,8 +11600,7 @@ private struct DashboardSelectionActionToolbarHost: View {
                 viewportZoom: canvasViewportZoom,
                 shouldFlipBelow: flipBelow,
                 onApplyFractionRegion: onApplyFractionRegion,
-                onDistribute: onDistribute,
-                canvasSize: canvasSize
+                onFill: onFill
             )
             .scaleEffect(canvasViewportZoom, anchor: .topLeading)
             .offset(canvasViewportPan)

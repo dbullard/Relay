@@ -167,6 +167,16 @@ struct DashboardTileContextMenu: View {
         }
         .disabled(!canArrangeGroup)
 
+        Button("Fill Horizontally") {
+            NotificationCenter.default.post(name: .dashboardFillSelectedTilesRequested, object: DistributeAxis.horizontal)
+        }
+        .disabled(!canArrangeGroup)
+
+        Button("Fill Vertically") {
+            NotificationCenter.default.post(name: .dashboardFillSelectedTilesRequested, object: DistributeAxis.vertical)
+        }
+        .disabled(!canArrangeGroup)
+
         if gridSize > 0 {
             Divider()
 
