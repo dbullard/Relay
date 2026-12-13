@@ -11,20 +11,11 @@ final class ShureUDPAndChargerReconnectTests: XCTestCase {
     private var charger: ShureChargerConnection?
     private var tcpDevice: FakeShureTCPDevice?
     private var udpDevice: FakeShureUDPDevice?
-    /// ANX4/ADTD/ADTQ are Preview models; the UDP tests switch Preview on and put it back.
-    private var savedPreviewSetting: Any??
 
     override func tearDown() async throws {
-        if let saved = savedPreviewSetting {
-            if let value = saved {
-                UserDefaults.standard.set(value, forKey: RelayBuildConfig.previewFeaturesKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: RelayBuildConfig.previewFeaturesKey)
-            }
-            savedPreviewSetting = nil
-        }
         service?.setLiveModeEnabled(false)
         service = nil
+        RelayBuildConfig.previewOverrideForTesting = nil
         charger?.stop()
         charger = nil
         tcpDevice?.stop()
@@ -109,10 +100,11 @@ final class ShureUDPAndChargerReconnectTests: XCTestCase {
     // MARK: - Helpers
 
     private func makeUDPService(port: NWEndpoint.Port, silenceThreshold: TimeInterval) -> ShureWirelessService {
-        if savedPreviewSetting == nil {
-            savedPreviewSetting = .some(UserDefaults.standard.object(forKey: RelayBuildConfig.previewFeaturesKey))
-        }
-        UserDefaults.standard.set(true, forKey: RelayBuildConfig.previewFeaturesKey)
+        // ANX4/ADTD/ADTQ are Preview models: without Preview "ANX4" doesn't resolve and the
+        // reconnect goes to TCP instead of UDP. Set it for this process only. The defaults
+        // key is shared by the parallel test copies of Relay, and `PreviewFeaturesTests`
+        // clearing it in another copy mid-test once sent the reconnect to TCP.
+        RelayBuildConfig.previewOverrideForTesting = true
         let service = ShureWirelessService(deviceID: nil)
         var config = ExternalDeviceConfig(name: "Test ANX4", kind: .shureWireless, host: "127.0.0.1", port: 2202)
         config.shureModelIdentifier = "ANX4"
