@@ -336,129 +336,11 @@ private enum DAWTransportProtocol: String {
     case hui = "HUI"
 }
 
-enum DAWTransportFrameRateSetting: String, CaseIterable, Codable, Identifiable {
-    case auto
-    case fps23976
-    case fps24
-    case fps25
-    case fps2997Drop
-    case fps2997NonDrop
-    case fps30
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .auto:
-            return "Auto"
-        case .fps23976:
-            return "23.976"
-        case .fps24:
-            return "24"
-        case .fps25:
-            return "25"
-        case .fps2997Drop:
-            return "29.97 drop"
-        case .fps2997NonDrop:
-            return "29.97 non-drop"
-        case .fps30:
-            return "30"
-        }
-    }
-
-    func resolvedFrameRate(autoDetected: DAWTransportResolvedFrameRate?) -> DAWTransportResolvedFrameRate? {
-        switch self {
-        case .auto:
-            return autoDetected
-        case .fps23976:
-            return .fps23976
-        case .fps24:
-            return .fps24
-        case .fps25:
-            return .fps25
-        case .fps2997Drop:
-            return .fps2997Drop
-        case .fps2997NonDrop:
-            return .fps2997NonDrop
-        case .fps30:
-            return .fps30
-        }
-    }
-}
-
-enum DAWTransportResolvedFrameRate: String, Codable, Equatable {
-    case fps23976
-    case fps24
-    case fps25
-    case fps2997Drop
-    case fps2997NonDrop
-    case fps30
-
-    static func autoDetected(rateBits: Int) -> DAWTransportResolvedFrameRate? {
-        switch rateBits {
-        case 0:
-            return .fps24
-        case 1:
-            return .fps25
-        case 2:
-            return .fps2997Drop
-        case 3:
-            return .fps30
-        default:
-            return nil
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .fps23976:
-            return "23.976"
-        case .fps24:
-            return "24"
-        case .fps25:
-            return "25"
-        case .fps2997Drop:
-            return "29.97 DF"
-        case .fps2997NonDrop:
-            return "29.97 NDF"
-        case .fps30:
-            return "30"
-        }
-    }
-
-    var framesPerSecond: Double {
-        switch self {
-        case .fps23976:
-            return 24_000.0 / 1_001.0
-        case .fps24:
-            return 24.0
-        case .fps25:
-            return 25.0
-        case .fps2997Drop, .fps2997NonDrop:
-            return 30_000.0 / 1_001.0
-        case .fps30:
-            return 30.0
-        }
-    }
-
-    var nominalFramesPerSecond: Int {
-        switch self {
-        case .fps23976, .fps24:
-            return 24
-        case .fps25:
-            return 25
-        case .fps2997Drop, .fps2997NonDrop, .fps30:
-            return 30
-        }
-    }
-}
-
 struct DAWTransportModuleConfiguration: Codable, Equatable {
     var dawType: DAWTransportType = .proToolsHUI
     var connectionName: String = ""
     var midiInputSourceID: Int32? = nil
     var midiOutputDestinationID: Int32? = nil
-    var frameRateSetting: DAWTransportFrameRateSetting = .auto
     var commandMode: DAWTransportCommandMode = .automatic
     var displayMode: DAWTransportDisplayMode = .automatic
     var appendMTCToDAWDisplay: Bool = false
@@ -493,7 +375,6 @@ struct DAWTransportModuleConfiguration: Codable, Equatable {
         case connectionName
         case midiInputSourceID
         case midiOutputDestinationID
-        case frameRateSetting
         case commandMode
         case displayMode
         case appendMTCToDAWDisplay
@@ -509,7 +390,6 @@ struct DAWTransportModuleConfiguration: Codable, Equatable {
         connectionName = try container.decodeIfPresent(String.self, forKey: .connectionName) ?? ""
         midiInputSourceID = try container.decodeIfPresent(Int32.self, forKey: .midiInputSourceID)
         midiOutputDestinationID = try container.decodeIfPresent(Int32.self, forKey: .midiOutputDestinationID)
-        frameRateSetting = try container.decodeIfPresent(DAWTransportFrameRateSetting.self, forKey: .frameRateSetting) ?? .auto
         commandMode = try container.decodeIfPresent(DAWTransportCommandMode.self, forKey: .commandMode) ?? dawType.preferredCommandMode
         displayMode = try container.decodeIfPresent(DAWTransportDisplayMode.self, forKey: .displayMode) ?? dawType.defaultDisplayMode
         appendMTCToDAWDisplay = try container.decodeIfPresent(Bool.self, forKey: .appendMTCToDAWDisplay) ?? false
@@ -525,7 +405,6 @@ struct DAWTransportModuleConfiguration: Codable, Equatable {
         try container.encode(connectionName, forKey: .connectionName)
         try container.encodeIfPresent(midiInputSourceID, forKey: .midiInputSourceID)
         try container.encodeIfPresent(midiOutputDestinationID, forKey: .midiOutputDestinationID)
-        try container.encode(frameRateSetting, forKey: .frameRateSetting)
         try container.encode(commandMode, forKey: .commandMode)
         try container.encode(displayMode, forKey: .displayMode)
         try container.encode(appendMTCToDAWDisplay, forKey: .appendMTCToDAWDisplay)
@@ -625,70 +504,26 @@ enum DAWTransportConnectionState: String {
     /// `hasKnownTransportPlayState` is false until the DAW has sent at least one
     /// HUI/MCU transport control update. Some DAW protocols (pure MTC followers)
     /// never send one, so a stale signal with an unknown play state falls back to
-    /// `.stale` rather than guessing `.paused`.
+    /// `.stale` rather than guessing `.paused`. MIDI timecode that ran and then stopped
+    /// (`isMTCStopped`) is the DAW's transport stopping, so it is `.paused` too.
     static func resolved(
         hasFreshSignal: Bool,
         hasStaleSignal: Bool,
         hasKnownTransportPlayState: Bool,
-        isPlaying: Bool
+        isPlaying: Bool,
+        isMTCStopped: Bool = false
     ) -> DAWTransportConnectionState {
         if hasFreshSignal {
             return .connected
         }
         if hasStaleSignal {
-            if hasKnownTransportPlayState, !isPlaying {
+            if (hasKnownTransportPlayState && !isPlaying) || isMTCStopped {
                 return .paused
             }
             return .stale
         }
         return .disconnected
     }
-}
-
-struct DAWTimecode: Codable, Equatable {
-    var hours: Int
-    var minutes: Int
-    var seconds: Int
-    var frames: Int
-
-    static let placeholder = "--:--:--:--"
-
-    var formatted: String {
-        String(format: "%02d:%02d:%02d:%02d", hours, minutes, seconds, frames)
-    }
-
-    var clockFormatted: String {
-        String(format: "%02d:%02d:%02d", hours, minutes, seconds)
-    }
-
-    func advanced(by elapsed: TimeInterval, frameRate: DAWTransportResolvedFrameRate) -> DAWTimecode {
-        let additionalFrames = max(0, Int((elapsed * frameRate.framesPerSecond).rounded(.down)))
-        return advanced(byFrames: additionalFrames, nominalFramesPerSecond: frameRate.nominalFramesPerSecond)
-    }
-
-    private func advanced(byFrames additionalFrames: Int, nominalFramesPerSecond: Int) -> DAWTimecode {
-        guard nominalFramesPerSecond > 0 else { return self }
-
-        let secondsPerDay = 24 * 60 * 60
-        let currentFrameCount =
-            ((((hours * 60) + minutes) * 60) + seconds) * nominalFramesPerSecond
-            + frames
-        let wrappedFrameCount = (currentFrameCount + additionalFrames) % (secondsPerDay * nominalFramesPerSecond)
-
-        let totalSeconds = wrappedFrameCount / nominalFramesPerSecond
-        let nextFrames = wrappedFrameCount % nominalFramesPerSecond
-        let nextHours = (totalSeconds / 3600) % 24
-        let nextMinutes = (totalSeconds / 60) % 60
-        let nextSeconds = totalSeconds % 60
-
-        return DAWTimecode(hours: nextHours, minutes: nextMinutes, seconds: nextSeconds, frames: nextFrames)
-    }
-}
-
-struct DAWMTCUpdate: Equatable {
-    var timecode: DAWTimecode
-    var detectedFrameRate: DAWTransportResolvedFrameRate?
-    var receivedAt: Date
 }
 
 struct DAWHUIDisplayUpdate: Equatable {
@@ -1081,64 +916,29 @@ enum DAWTransportCommandEncoder {
     }
 }
 
-final class DAWMTCParser {
-    private var pieceValues: [Int?] = Array(repeating: nil, count: 8)
-    private var seenPieces: Set<Int> = []
-
-    nonisolated deinit {}
-
-    func consume(bytes: [UInt8], receivedAt: Date = Date()) -> DAWMTCUpdate? {
-        guard !bytes.isEmpty else { return nil }
-
-        var lastUpdate: DAWMTCUpdate?
+/// A complete MIDI timecode message in a packet: the last quarter frame of a set (piece 7,
+/// every two frames) or a full-frame locate. The DAW reads the timecode itself from the
+/// shared stream (`TimecodeService`), the same one Timecode tiles read; this only tells it
+/// MTC is arriving on its input, without waking the main thread for every quarter frame.
+enum DAWMTCActivity {
+    static func completesTimecode(_ bytes: [UInt8]) -> Bool {
         var index = 0
         while index < bytes.count {
-            let status = bytes[index]
-            if status == 0xF1, index + 1 < bytes.count {
-                lastUpdate = consumeQuarterFrame(bytes[index + 1], receivedAt: receivedAt) ?? lastUpdate
+            switch bytes[index] {
+            case 0xF1 where index + 1 < bytes.count:
+                if bytes[index + 1] & 0x70 == 0x70 { return true }
                 index += 2
-            } else {
+            case 0xF0:
+                // F0 7F <device> 01 01 hr mn sc fr F7
+                if index + 4 < bytes.count, bytes[index + 1] == 0x7F, bytes[index + 3] == 0x01, bytes[index + 4] == 0x01 {
+                    return true
+                }
+                index += 1
+            default:
                 index += 1
             }
         }
-
-        return lastUpdate
-    }
-
-    @discardableResult
-    func consumeQuarterFrame(_ dataByte: UInt8, receivedAt: Date = Date()) -> DAWMTCUpdate? {
-        let pieceIndex = Int((dataByte & 0x70) >> 4)
-        let valueNibble = Int(dataByte & 0x0F)
-
-        guard pieceValues.indices.contains(pieceIndex) else { return nil }
-        pieceValues[pieceIndex] = valueNibble
-        seenPieces.insert(pieceIndex)
-
-        guard pieceIndex == 7, seenPieces.count == 8 else { return nil }
-        guard
-            let frameLow = pieceValues[0],
-            let frameHigh = pieceValues[1],
-            let secondLow = pieceValues[2],
-            let secondHigh = pieceValues[3],
-            let minuteLow = pieceValues[4],
-            let minuteHigh = pieceValues[5],
-            let hourLow = pieceValues[6],
-            let hourHighAndRate = pieceValues[7]
-        else {
-            return nil
-        }
-
-        let frames = frameLow | ((frameHigh & 0x1) << 4)
-        let seconds = secondLow | ((secondHigh & 0x3) << 4)
-        let minutes = minuteLow | ((minuteHigh & 0x3) << 4)
-        let hours = hourLow | ((hourHighAndRate & 0x1) << 4)
-        let rateBits = (hourHighAndRate & 0x6) >> 1
-
-        return DAWMTCUpdate(
-            timecode: DAWTimecode(hours: hours, minutes: minutes, seconds: seconds, frames: frames),
-            detectedFrameRate: DAWTransportResolvedFrameRate.autoDetected(rateBits: rateBits),
-            receivedAt: receivedAt
-        )
+        return false
     }
 }
 
@@ -1577,6 +1377,7 @@ private enum MIDISourceDiscovery {
 
 private enum DAWTransportConstants {
     static let mtcStaleAfter: TimeInterval = 1.0
+    static let timecodePlaceholder = "--:--:--:--"
     static let dawDisplayStaleAfter: TimeInterval = 5.0
     static let mcuDisplayStaleAfter: TimeInterval = 15.0
     static let statusTimerInterval: TimeInterval = 0.2
@@ -1588,10 +1389,10 @@ final class DAWTransportViewModel: ObservableObject {
     // Not `@Published`: the status snapshot rebuilds every value at 5 Hz and on every MIDI
     // message, and a `@Published` write notifies even when the value is unchanged, which
     // redrew the tile on every pass. These notify only on a real change.
-    private(set) var displayedTimecode: String = DAWTimecode.placeholder {
+    private(set) var displayedTimecode: String = DAWTransportConstants.timecodePlaceholder {
         willSet { if newValue != displayedTimecode { objectWillChange.send() } }
     }
-    private(set) var displayPlaceholder: String = DAWTimecode.placeholder {
+    private(set) var displayPlaceholder: String = DAWTransportConstants.timecodePlaceholder {
         willSet { if newValue != displayPlaceholder { objectWillChange.send() } }
     }
     private(set) var connectionLabel: DAWTransportConnectionLabel = DAWTransportConnectionLabelResolver.resolve(
@@ -1617,8 +1418,16 @@ final class DAWTransportViewModel: ObservableObject {
     private(set) var lastReceivedAgeText: String = "Last: -" {
         willSet { if newValue != lastReceivedAgeText { objectWillChange.send() } }
     }
-    private(set) var frameRateText: String = "Rate: Auto" {
+    private(set) var frameRateText: String = "Rate: detecting" {
         willSet { if newValue != frameRateText { objectWillChange.send() } }
+    }
+    /// The MIDI timecode's rate, as the shared reader detected it; kept after MTC stops.
+    private(set) var frameRate: TimecodeRate? {
+        willSet { if newValue != frameRate { objectWillChange.send() } }
+    }
+    /// The line under the counter while it shows MIDI timecode: its rate.
+    private(set) var counterCaption: String? {
+        willSet { if newValue != counterCaption { objectWillChange.send() } }
     }
     private(set) var transportProtocolText: String = "Transport: MMC" {
         willSet { if newValue != transportProtocolText { objectWillChange.send() } }
@@ -1649,7 +1458,9 @@ final class DAWTransportViewModel: ObservableObject {
     }
 
     private var configuration: DAWTransportModuleConfiguration
-    private let mtcParser = DAWMTCParser()
+    /// The shared MIDI timecode reader (the Timecode tile's): detects 23.976 and 29.97
+    /// from the real speed and counts drop-frame properly.
+    private let mtcStream: TimecodeSourceRouter
     private let huiDisplayParser = DAWHUIDisplayParser()
     private let mcuDisplayParser = DAWMCUDisplayParser()
     private let huiControlParser = DAWHUIControlParser()
@@ -1658,6 +1469,9 @@ final class DAWTransportViewModel: ObservableObject {
     private var inputPort = MIDIPortRef()
     private var connectedSources: [MIDIEndpointRef] = []
     private var statusTimer: Timer?
+    /// While the counter shows running MIDI timecode: the next redraw, a quarter frame after
+    /// the next frame edge (see `TimecodeChannelDriver`).
+    private var counterTimer: Timer?
     /// Port lists as of the last refresh. Enumerating CoreMIDI on every 5 Hz status pass
     /// cost more than the rest of the pass; lists refresh on CoreMIDI setup changes instead.
     private var cachedSources: [MIDISourceOption] = []
@@ -1665,8 +1479,8 @@ final class DAWTransportViewModel: ObservableObject {
     /// Tiles currently on screen for this model. The status timer only runs while one is:
     /// the store keeps models alive for every DAW tile ever shown.
     private var visibleTileCount = 0
-    private var lastResolvedFrameRate: DAWTransportResolvedFrameRate? = nil
-    private var lastReceivedTimecode: DAWTimecode? = nil
+    /// The last MIDI timecode position shown, kept while MTC is stale.
+    private var lastMTCText: String? = nil
     private var lastMTCReceivedAt: Date? = nil
     private var lastDAWCounterDisplay: DAWCounterDisplay? = nil
     private var lastHUIDisplayAt: Date? = nil
@@ -1680,7 +1494,8 @@ final class DAWTransportViewModel: ObservableObject {
     private var hasLoggedDisplayRawFallback: Bool = false
     private var receiveDebugLogCount: Int = 0
 
-    init(configuration: DAWTransportModuleConfiguration) {
+    init(configuration: DAWTransportModuleConfiguration, mtcStream: TimecodeSourceRouter? = nil, startsMIDI: Bool = true) {
+        self.mtcStream = mtcStream ?? TimecodeService.shared.router
         self.configuration = {
             var normalizedConfiguration = configuration
             normalizedConfiguration.dawType = configuration.dawType.normalizedForCurrentBuild
@@ -1697,8 +1512,10 @@ final class DAWTransportViewModel: ObservableObject {
             }
             return normalizedConfiguration
         }()
-        setupMIDI()
-        refreshMIDIPorts()
+        if startsMIDI {
+            setupMIDI()
+            refreshMIDIPorts()
+        }
         updateStatusSnapshot()
     }
 
@@ -1716,18 +1533,20 @@ final class DAWTransportViewModel: ObservableObject {
         guard visibleTileCount == 0 else { return }
         statusTimer?.invalidate()
         statusTimer = nil
+        counterTimer?.invalidate()
+        counterTimer = nil
     }
 
     deinit {
         disconnectSources()
         statusTimer?.invalidate()
+        counterTimer?.invalidate()
     }
 
     func updateConfiguration(_ configuration: DAWTransportModuleConfiguration) {
         let normalizedConfiguration = normalized(configuration)
         let inputChanged = self.configuration.midiInputSourceID != normalizedConfiguration.midiInputSourceID
         let outputChanged = self.configuration.midiOutputDestinationID != normalizedConfiguration.midiOutputDestinationID
-        let frameRateChanged = self.configuration.frameRateSetting != normalizedConfiguration.frameRateSetting
         let modeChanged = self.configuration.commandMode != normalizedConfiguration.commandMode
         let dawChanged = self.configuration.dawType != normalizedConfiguration.dawType
         let debugUIChanged = self.configuration.showDebugUI != normalizedConfiguration.showDebugUI
@@ -1738,14 +1557,15 @@ final class DAWTransportViewModel: ObservableObject {
             hasKnownTransportPlayState = false
             transportStates = [:]
             lastDAWCounterDisplay = nil
-            lastReceivedTimecode = nil
+            lastMTCText = nil
+            frameRate = nil
             lastHUIDisplayAt = nil
             lastMTCReceivedAt = nil
         }
 
         if inputChanged || outputChanged {
             refreshMIDIPorts()
-        } else if frameRateChanged || modeChanged || dawChanged || debugUIChanged {
+        } else if modeChanged || dawChanged || debugUIChanged {
             updateStatusSnapshot()
         }
     }
@@ -1814,8 +1634,8 @@ final class DAWTransportViewModel: ObservableObject {
             logReceivedBytesIfNeeded(bytes, sourceID: sourceID)
             respondToHUIPingIfNeeded(bytes: bytes)
             let receivedAt = Date()
-            if let update = mtcParser.consume(bytes: bytes, receivedAt: receivedAt) {
-                handle(update: update, sourceID: sourceID)
+            if DAWMTCActivity.completesTimecode(bytes) {
+                handleMTCActivity(receivedAt: receivedAt, sourceID: sourceID)
             }
             if configuration.dawType.supportsHUI,
                let update = huiDisplayParser.consume(bytes: bytes, receivedAt: receivedAt) {
@@ -1863,11 +1683,9 @@ final class DAWTransportViewModel: ObservableObject {
         }
     }
 
-    private func handle(update: DAWMTCUpdate, sourceID: Int32?) {
+    private func handleMTCActivity(receivedAt: Date, sourceID: Int32?) {
         DispatchQueue.main.async {
-            self.lastReceivedTimecode = update.timecode
-            self.lastMTCReceivedAt = update.receivedAt
-            self.lastResolvedFrameRate = self.configuration.frameRateSetting.resolvedFrameRate(autoDetected: update.detectedFrameRate)
+            self.lastMTCReceivedAt = receivedAt
 
             if !self.hasLoggedMTCReceivingState {
                 let sourceLabel = sourceID.map(String.init) ?? "automatic"
@@ -2061,8 +1879,20 @@ final class DAWTransportViewModel: ObservableObject {
             ? DAWTransportConstants.mcuDisplayStaleAfter
             : DAWTransportConstants.dawDisplayStaleAfter
         let isHUIFresh = huiAge.map { $0 <= displayStaleAfter } ?? false
-        let isMTCFresh = mtcAge.map { $0 <= DAWTransportConstants.mtcStaleAfter } ?? false
-        let frameRate = configuration.frameRateSetting.resolvedFrameRate(autoDetected: lastResolvedFrameRate)
+        let mtcReading = mtcStream.reading(forSourceID: configuration.midiInputSourceID, nowNs: TimecodeHostClock.nowNs())
+        // Running timecode on the shared reader counts as fresh too: it stops within a few
+        // frames of silence, well inside `mtcStaleAfter`.
+        let isMTCFresh = mtcReading.status == .locked
+            || (mtcAge.map { $0 <= DAWTransportConstants.mtcStaleAfter } ?? false)
+        if let rate = mtcReading.rate {
+            frameRate = rate
+            if let frame = mtcReading.frame {
+                lastMTCText = TimecodeMath.format(frame: frame, rate: rate)
+            }
+        }
+        let rateName = frameRate?.displayName
+        // The shared reader saw quarter frames end: the DAW stopped, as the Timecode tile says.
+        let isMTCStopped = mtcReading.status == .stopped && lastMTCText != nil
 
         isRecordEnabled = transportStates[.record] == true
         isRecordFlashVisible = isRecordEnabled && Int(now.timeIntervalSinceReferenceDate / 0.35).isMultiple(of: 2)
@@ -2071,13 +1901,7 @@ final class DAWTransportViewModel: ObservableObject {
 
         let dawCounterDisplay = lastDAWCounterDisplay
 
-        let mtcDisplayText: String? = {
-            guard let lastReceivedTimecode else { return nil }
-            if let mtcAge, let frameRate, isMTCFresh {
-                return lastReceivedTimecode.advanced(by: mtcAge, frameRate: frameRate).formatted
-            }
-            return lastReceivedTimecode.formatted
-        }()
+        let mtcDisplayText = lastMTCText
         let prefersMTCDisplay = configuration.displayMode == .timecode
         let appendedDisplayText: String? = {
             guard
@@ -2092,7 +1916,7 @@ final class DAWTransportViewModel: ObservableObject {
             return "\(dawCounterDisplay.displayText)\n\(mtcDisplayText)"
         }()
 
-        let hasAnySignalHistory = lastDAWCounterDisplay != nil || lastReceivedTimecode != nil
+        let hasAnySignalHistory = lastDAWCounterDisplay != nil || lastMTCText != nil
         let hasFreshSignal = (!prefersMTCDisplay && (isHUIFresh || isMTCFresh)) || (prefersMTCDisplay && isMTCFresh)
         let hasStaleSignal = hasAnySignalHistory && !hasFreshSignal
 
@@ -2100,16 +1924,18 @@ final class DAWTransportViewModel: ObservableObject {
             hasFreshSignal: hasFreshSignal,
             hasStaleSignal: hasStaleSignal,
             hasKnownTransportPlayState: hasKnownTransportPlayState,
-            isPlaying: isPlaying
+            isPlaying: isPlaying,
+            isMTCStopped: isMTCStopped
         )
 
-        if prefersMTCDisplay, isMTCFresh, let mtcDisplayText, let mtcAge {
+        if prefersMTCDisplay, isMTCFresh, let mtcDisplayText {
             isReceivingMTC = true
             isMTCStale = false
             displayedTimecode = mtcDisplayText
             mtcStatusText = "Receiving MTC"
-            lastReceivedAgeText = ageText(mtcAge)
-            frameRateText = "Rate: \((frameRate ?? lastResolvedFrameRate)?.label ?? "Auto")"
+            lastReceivedAgeText = ageText(mtcAge ?? 0)
+            frameRateText = "Rate: \(rateName ?? "detecting")"
+            counterCaption = rateName
             hasLoggedMTCStaleState = false
         } else if !prefersMTCDisplay, let appendedDisplayText, isHUIFresh, let dawCounterDisplay, let huiAge {
             isReceivingMTC = true
@@ -2117,7 +1943,8 @@ final class DAWTransportViewModel: ObservableObject {
             displayedTimecode = appendedDisplayText
             mtcStatusText = "\(receivingStatusText(for: dawCounterDisplay)) + MTC"
             lastReceivedAgeText = ageText(huiAge)
-            frameRateText = "Rate: DAW display + \((frameRate ?? lastResolvedFrameRate)?.label ?? "MTC")"
+            frameRateText = "Rate: DAW display + \(rateName ?? "MTC")"
+            counterCaption = rateName
             hasLoggedHUIStaleState = false
             hasLoggedMTCStaleState = false
         } else if !prefersMTCDisplay, isHUIFresh, let dawCounterDisplay, let huiAge {
@@ -2127,18 +1954,20 @@ final class DAWTransportViewModel: ObservableObject {
             mtcStatusText = receivingStatusText(for: dawCounterDisplay)
             lastReceivedAgeText = ageText(huiAge)
             frameRateText = "Rate: DAW display"
+            counterCaption = nil
             hasLoggedHUIStaleState = false
 
             if hasLoggedMTCReceivingState, !isMTCFresh {
                 hasLoggedMTCReceivingState = false
             }
-        } else if !prefersMTCDisplay, isMTCFresh, let mtcDisplayText, let mtcAge {
+        } else if !prefersMTCDisplay, isMTCFresh, let mtcDisplayText {
             isReceivingMTC = true
             isMTCStale = false
             displayedTimecode = mtcDisplayText
             mtcStatusText = configuration.displayMode == .clock ? "Receiving MTC fallback" : "Receiving MTC"
-            lastReceivedAgeText = ageText(mtcAge)
-            frameRateText = "Rate: \((frameRate ?? lastResolvedFrameRate)?.label ?? "Auto")"
+            lastReceivedAgeText = ageText(mtcAge ?? 0)
+            frameRateText = "Rate: \(rateName ?? "detecting")"
+            counterCaption = rateName
             hasLoggedMTCStaleState = false
         } else if !prefersMTCDisplay, let dawCounterDisplay, let huiAge {
             isReceivingMTC = false
@@ -2149,24 +1978,26 @@ final class DAWTransportViewModel: ObservableObject {
                 : "\(receivingStatusText(for: dawCounterDisplay).replacingOccurrences(of: "Receiving ", with: "")) stale"
             lastReceivedAgeText = ageText(huiAge)
             frameRateText = "Rate: DAW display"
+            counterCaption = nil
 
             if !hasLoggedHUIStaleState {
                 print("[DAWTransport] HUI display stale daw=\(configuration.dawType.rawValue) after \(String(format: "%.2f", huiAge))s")
                 hasLoggedHUIStaleState = true
                 hasLoggedHUIReceivingState = false
             }
-        } else if let mtcDisplayText, let mtcAge {
+        } else if let mtcDisplayText {
             isReceivingMTC = false
             isMTCStale = true
             displayedTimecode = mtcDisplayText
             mtcStatusText = connectionState == .paused
                 ? "Paused"
                 : (configuration.displayMode == .clock ? "MTC fallback stale" : "MTC stale")
-            lastReceivedAgeText = ageText(mtcAge)
-            frameRateText = "Rate: \((frameRate ?? lastResolvedFrameRate)?.label ?? "Auto")"
+            lastReceivedAgeText = ageText(mtcAge ?? 0)
+            frameRateText = "Rate: \(rateName ?? "detecting")"
+            counterCaption = TimecodeReadoutCaption.text(rate: frameRate, note: isMTCStopped ? "Stopped" : nil)
 
             if !hasLoggedMTCStaleState {
-                print("[DAWTransport] MTC stale daw=\(configuration.dawType.rawValue) after \(String(format: "%.2f", mtcAge))s")
+                print("[DAWTransport] MTC stale daw=\(configuration.dawType.rawValue) after \(String(format: "%.2f", mtcAge ?? 0))s")
                 hasLoggedMTCStaleState = true
                 hasLoggedMTCReceivingState = false
             }
@@ -2176,7 +2007,8 @@ final class DAWTransportViewModel: ObservableObject {
             displayedTimecode = displayPlaceholder
             mtcStatusText = waitingStatusText()
             lastReceivedAgeText = "Last: -"
-            frameRateText = "Rate: \((configuration.frameRateSetting.resolvedFrameRate(autoDetected: lastResolvedFrameRate) ?? lastResolvedFrameRate)?.label ?? "Auto")"
+            frameRateText = "Rate: \(rateName ?? "detecting")"
+            counterCaption = nil
         }
 
         connectionStatusText = connectionState.title
@@ -2187,6 +2019,30 @@ final class DAWTransportViewModel: ObservableObject {
             resolvedProtocol: resolvedProtocol,
             isMTCStale: isMTCStale && connectionState != .paused
         )
+
+        let counterShowsRunningMTC = mtcReading.status == .locked
+            && (prefersMTCDisplay || (appendedDisplayText != nil && isHUIFresh))
+        bookCounterRedraw(after: mtcReading, running: counterShowsRunningMTC)
+    }
+
+    /// Keeps the MIDI timecode counter moving frame by frame, each redraw just after a frame
+    /// edge so a busy main thread can't show a frame twice and skip the next.
+    private func bookCounterRedraw(after reading: LinkTimecodeFollowerClock.Reading, running: Bool) {
+        guard running, visibleTileCount > 0 else {
+            counterTimer?.invalidate()
+            counterTimer = nil
+            return
+        }
+        guard counterTimer == nil else { return }
+        let delay = TimecodeChannelDriver.delayToNextEdge(position: reading.position,
+                                                          framesPerSecond: reading.rate?.framesPerSecond ?? 30)
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            self?.counterTimer = nil
+            self?.updateStatusSnapshot()
+        }
+        timer.tolerance = 0.002
+        RunLoop.main.add(timer, forMode: .common)
+        counterTimer = timer
     }
 
     private func warningSummary(
@@ -2459,6 +2315,14 @@ struct DAWTransportTileView: View {
                             ? Color.red
                             : (viewModel.isMTCStale && viewModel.connectionState != .paused ? Color.orange : primaryColor)
                         )
+                }
+
+                // The MIDI timecode's rate, as the Timecode tile shows it.
+                if let caption = viewModel.counterCaption {
+                    Text(caption)
+                        .font(.system(size: baseFontSize * 0.5, weight: .regular))
+                        .foregroundStyle(secondaryColor)
+                        .lineLimit(1)
                 }
             }
 
@@ -2816,9 +2680,9 @@ struct DAWTransportModuleSettingsHost: View {
         case .dawMain:
             return "Shows whatever the DAW main counter is sending over HUI or MCU, including bars|beats or time."
         case .mtc:
-            return "Shows MIDI Timecode from the selected MIDI input instead of the DAW HUI/MCU counter."
+            return "Shows MIDI timecode from the selected MIDI input instead of the DAW HUI/MCU counter."
         case .dawMainPlusMTC:
-            return "Shows the DAW main counter and adds separate MIDI Timecode underneath when MTC is available."
+            return "Shows the DAW main counter and adds separate MIDI timecode underneath when MTC is available."
         }
     }
 
@@ -2997,21 +2861,10 @@ struct DAWTransportModuleSettingsHost: View {
                 }
 
                 if isMTCActive {
-                    ModuleSettingsRow("Frame rate") {
-                        Picker("Frame rate", selection: Binding(
-                            get: { config.frameRateSetting },
-                            set: { newValue in
-                                config.frameRateSetting = newValue
-                                onPersist()
-                            }
-                        )) {
-                            ForEach(DAWTransportFrameRateSetting.allCases) { setting in
-                                Text(setting.title).tag(setting)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
+                    TimecodeFrameRateRow(
+                        channel: TimecodeService.shared.channel(forStoredSourceID: config.midiInputSourceID.map(Int.init) ?? -1)
+                    )
+                    .id(config.midiInputSourceID)
                 }
             }
 

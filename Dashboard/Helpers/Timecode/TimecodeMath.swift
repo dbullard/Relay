@@ -40,14 +40,16 @@ nonisolated enum TimecodeRate: UInt8, Codable, CaseIterable, Sendable {
 
     var isDropFrame: Bool { self == .fps2997DF }
 
-    var label: String {
+    /// The one way Relay names a rate, on tiles, in settings and in status lines: always
+    /// "fps", and drop or non-drop only for 29.97, the one rate that has both.
+    var displayName: String {
         switch self {
-        case .fps23976: return "23.976"
-        case .fps24: return "24"
-        case .fps25: return "25"
-        case .fps2997NDF: return "29.97"
-        case .fps2997DF: return "29.97 DF"
-        case .fps30: return "30"
+        case .fps23976: return "23.976 fps"
+        case .fps24: return "24 fps"
+        case .fps25: return "25 fps"
+        case .fps2997NDF: return "29.97 fps NDF"
+        case .fps2997DF: return "29.97 fps DF"
+        case .fps30: return "30 fps"
         }
     }
 

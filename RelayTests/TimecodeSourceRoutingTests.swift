@@ -83,7 +83,7 @@ final class TimecodeSourceRoutingTests: XCTestCase {
         feed(quarterFrames0102_0304, fps: 25, sourceID: 1111, into: service)
         await drainMain { channel.isLocked }
         XCTAssertTrue(channel.isLocked)
-        XCTAssertEqual(channel.frameRateLabel, "25")
+        XCTAssertEqual(channel.frameRate, .fps25)
 
         // Quarter frames stopped: after four frames the tile says Stopped at the last position.
         await drainMain(timeout: 1.5) { channel.statusNote == "Stopped" }

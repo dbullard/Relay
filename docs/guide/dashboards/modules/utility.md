@@ -57,3 +57,4 @@ Relay provides several utility modules that help you structure your dashboard, d
 ### Timecode
 - **Setup:** Configure incoming MIDI or OSC timecode in your global settings, then add the Timecode module.
 - **Features:** Monitors and displays incoming timecode data, ensuring operators stay synchronized with your DAW or lighting timeline.
+- **Frame rate:** Relay detects the frame rate on its own and shows it under the digits and in the inspector, for example **29.97 fps DF**. Drop-frame timecode uses a semicolon before the frames (`01:00:00;00`). Telling 23.976 from 24 fps, or 29.97 NDF from 30 fps, takes about three seconds of running timecode.

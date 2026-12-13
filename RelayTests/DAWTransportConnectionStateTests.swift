@@ -72,6 +72,20 @@ final class DAWTransportConnectionStateTests: XCTestCase {
         )
     }
 
+    func testMIDITimecodeThatStoppedIsPausedNotStale() {
+        // Pure MTC never sends a transport state; quarter frames ending is the stop.
+        XCTAssertEqual(
+            DAWTransportConnectionState.resolved(
+                hasFreshSignal: false,
+                hasStaleSignal: true,
+                hasKnownTransportPlayState: false,
+                isPlaying: false,
+                isMTCStopped: true
+            ),
+            .paused
+        )
+    }
+
     func testPausedStateHasCalmStyling() {
         XCTAssertEqual(DAWTransportConnectionState.paused.title, "Paused")
         XCTAssertEqual(DAWTransportConnectionState.paused.systemImage, "pause.circle.fill")

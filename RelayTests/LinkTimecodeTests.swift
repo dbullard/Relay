@@ -426,7 +426,7 @@ final class LinkTimecodeHubTests: XCTestCase {
             try await Task.sleep(nanoseconds: 50_000_000)
         }
         XCTAssertTrue(channel.isLocked)
-        XCTAssertEqual(channel.frameRateLabel, "25")
+        XCTAssertEqual(channel.frameRate, .fps25)
         XCTAssertTrue(channel.timecodeString.hasPrefix("01:00:0"), channel.timecodeString)
         XCTAssertNil(channel.statusNote)
     }
