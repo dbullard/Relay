@@ -2006,6 +2006,7 @@ extension DashboardTileEditView {
                     Text(currentModel.app.title)
                         .foregroundStyle(.secondary)
                 }
+                MusicPlayerSetupStatusView(app: currentModel.app)
                 ModuleSettingsFootnote("Controls the \(currentModel.app.title) app on the Mac running Relay, as its AppleScript commands do. Relay doesn\u{2019}t sign in to \(currentModel.app.title) or play anything itself; macOS asks once whether Relay may control it.")
             }
             settingsSection("Show") {

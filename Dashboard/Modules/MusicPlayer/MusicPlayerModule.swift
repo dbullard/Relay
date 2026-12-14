@@ -316,10 +316,20 @@ struct MusicPlayerTileView: View {
         VStack(spacing: 10) {
             ModuleEmptyState(title, systemImage: systemImage, hint: hint)
                 .fixedSize(horizontal: false, vertical: true)
-            if !isLANSnapshotRendering {
+            if isLANSnapshotRendering {
+                EmptyView()
+            } else if controlsEnabled {
                 Button(button, action: action)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+            } else {
+                // While editing, a click selects the tile instead of reaching this button,
+                // so point to the same button in the tile's settings.
+                Text("Use \u{201C}\(button)\u{201D} in the tile\u{2019}s settings, or in Live Mode.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(8)
@@ -337,4 +347,56 @@ struct MusicPlayerTileView: View {
 
 private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+// MARK: - Settings status
+
+/// The tile settings' status row: whether Relay can control the app, with the same setup
+/// button the tile shows. The tile's own button only takes clicks in Live Mode (or with
+/// Allow while editing on), so setup has to be reachable from the settings too.
+struct MusicPlayerSetupStatusView: View {
+    let app: MusicPlayerApp
+    @ObservedObject var hub: MusicPlayerHub
+
+    init(app: MusicPlayerApp, hub: MusicPlayerHub = .shared) {
+        self.app = app
+        self.hub = hub
+    }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            ModuleSettingsRow("Status") {
+                Label(status.text, systemImage: status.symbol)
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(status.isReady ? Color.green : Color.secondary)
+                    .lineLimit(1)
+            }
+            if let button = status.button {
+                Button(button, action: perform)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .onAppear { hub.startMonitoring() }
+    }
+
+    private var status: (text: String, symbol: String, button: String?, isReady: Bool) {
+        switch hub.snapshot.availability {
+        case .unsupported: return ("Only on a Mac", "desktopcomputer", nil, false)
+        case .notInstalled: return ("Not installed", "xmark.circle", nil, false)
+        case .notRunning: return ("Not open", "moon.zzz", "Open \(app.title)", false)
+        case .needsPermission: return ("Not allowed yet", "lock.open", "Allow Control", false)
+        case .permissionDenied: return ("Turned off", "lock", "Open Settings", false)
+        case .ready: return ("Connected", "checkmark.circle.fill", nil, true)
+        }
+    }
+
+    private func perform() {
+        switch hub.snapshot.availability {
+        case .notRunning: hub.openApp()
+        case .needsPermission: hub.requestPermission()
+        case .permissionDenied: MusicPlayerTileView.openAutomationSettings()
+        default: break
+        }
+    }
 }
