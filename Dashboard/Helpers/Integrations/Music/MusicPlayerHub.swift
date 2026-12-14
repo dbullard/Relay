@@ -37,6 +37,11 @@ final class MusicPlayerHub: ObservableObject {
     @Published private(set) var isFading = false
     /// The last command that failed, for the tile to show.
     @Published private(set) var lastError: String?
+    /// Spotify account: the account's playlists, once loaded.
+    @Published private(set) var playlists: [MusicPlaylist] = []
+    /// Why the playlists couldn't be read, if they couldn't.
+    @Published private(set) var playlistProblem: String?
+    @Published private(set) var isLoadingPlaylists = false
 
     let app: MusicPlayerApp
     /// Nil where this player can't be reached (Spotify on this Mac, on an iPad) and in previews.
@@ -140,6 +145,31 @@ final class MusicPlayerHub: ObservableObject {
                 "summary": event == .quit ? "" : (next.track?.summary ?? "")
             ])
         }
+    }
+
+    // MARK: Playlists (Spotify account)
+
+    /// Read the account's playlists. Cheap to call often: the list is kept for 2 minutes
+    /// unless `force`.
+    func loadPlaylists(force: Bool = false) {
+        guard let account = backend as? SpotifyAccountBackend, !isLoadingPlaylists else { return }
+        isLoadingPlaylists = true
+        Task { @MainActor in
+            defer { isLoadingPlaylists = false }
+            switch await account.listPlaylists(fresh: force) {
+            case .success(let list):
+                if list != playlists { playlists = list }
+                playlistProblem = nil
+            case .failure(let error):
+                playlistProblem = error.errorDescription
+            }
+        }
+    }
+
+    /// Forget playlists read for another sign-in.
+    func clearPlaylists() {
+        playlists = []
+        playlistProblem = nil
     }
 
     // MARK: Permission and app (Spotify on this Mac)

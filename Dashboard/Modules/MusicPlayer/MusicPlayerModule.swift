@@ -12,6 +12,8 @@ struct MusicPlayerModuleModel: Codable, Equatable {
     var showsArtwork: Bool
     var showsVolume: Bool
     var showsFadeOutButton: Bool
+    /// Spotify account: a Playlists menu next to the transport buttons.
+    var showsPlaylists: Bool
     /// Length of the tile's Fade Out.
     var fadeOutSeconds: Double
     /// Controls also work outside Live Mode.
@@ -19,19 +21,21 @@ struct MusicPlayerModuleModel: Codable, Equatable {
 
     init(
         app: MusicPlayerApp = .spotify, showsArtwork: Bool = true, showsVolume: Bool = true,
-        showsFadeOutButton: Bool = true, fadeOutSeconds: Double = 5, worksWhileEditing: Bool = false
+        showsFadeOutButton: Bool = true, showsPlaylists: Bool = true, fadeOutSeconds: Double = 5,
+        worksWhileEditing: Bool = false
     ) {
         self.app = app
         self.showsArtwork = showsArtwork
         self.showsVolume = showsVolume
         self.showsFadeOutButton = showsFadeOutButton
+        self.showsPlaylists = showsPlaylists
         self.fadeOutSeconds = fadeOutSeconds
         self.worksWhileEditing = worksWhileEditing
         clamp()
     }
 
     private enum CodingKeys: String, CodingKey {
-        case app, showsArtwork, showsVolume, showsFadeOutButton, fadeOutSeconds, worksWhileEditing
+        case app, showsArtwork, showsVolume, showsFadeOutButton, showsPlaylists, fadeOutSeconds, worksWhileEditing
     }
 
     init(from decoder: Decoder) throws {
@@ -40,6 +44,7 @@ struct MusicPlayerModuleModel: Codable, Equatable {
         showsArtwork = (try? c.decodeIfPresent(Bool.self, forKey: .showsArtwork)) ?? true
         showsVolume = (try? c.decodeIfPresent(Bool.self, forKey: .showsVolume)) ?? true
         showsFadeOutButton = (try? c.decodeIfPresent(Bool.self, forKey: .showsFadeOutButton)) ?? true
+        showsPlaylists = (try? c.decodeIfPresent(Bool.self, forKey: .showsPlaylists)) ?? true
         fadeOutSeconds = (try? c.decodeIfPresent(Double.self, forKey: .fadeOutSeconds)) ?? 5
         worksWhileEditing = (try? c.decodeIfPresent(Bool.self, forKey: .worksWhileEditing)) ?? false
         clamp()
@@ -160,6 +165,13 @@ struct MusicPlayerTileContent: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
+                    if let from = snapshot.contextName?.nonEmpty {
+                        Text("From \(from)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .accessibilityLabel("Playing from \(from)")
+                    }
                     Text(statusLine(snapshot))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -266,7 +278,47 @@ struct MusicPlayerTileContent: View {
                 hub.send(.toggle, source: "Music tile")
             }
             transportButton("forward.fill", label: "Next Track") { hub.send(.next, source: "Music tile") }
+            if model.app == .spotifyAccount && model.showsPlaylists {
+                playlistsMenu(snapshot: snapshot)
+            }
         }
+    }
+
+    /// Starts one of the account's playlists on the chosen computer. The list loads the first
+    /// time the tile shows, and again (if old) each time the menu opens.
+    private func playlistsMenu(snapshot: MusicPlayerSnapshot) -> some View {
+        Menu {
+            if hub.playlists.isEmpty {
+                Text(hub.playlistProblem ?? (hub.isLoadingPlaylists ? "Loading\u{2026}" : "No playlists in this account."))
+            } else {
+                ForEach(hub.playlists) { playlist in
+                    Button {
+                        hub.send(.playItem(uri: playlist.uri), source: "Music tile")
+                    } label: {
+                        if playlist.uri == snapshot.contextURI {
+                            Label(playlist.name, systemImage: "speaker.wave.2.fill")
+                        } else {
+                            Text(playlist.name)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Reload Playlists") { hub.loadPlaylists(force: true) }
+        } label: {
+            Image(systemName: "music.note.list")
+                .font(.body)
+                .frame(minWidth: 28, minHeight: 36)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.bordered)
+        .fixedSize()
+        .disabled(!controlsEnabled)
+        .accessibilityLabel("Playlists")
+        .help("Play one of the account\u{2019}s playlists")
+        .onAppear { hub.loadPlaylists() }
     }
 
     private func fadeOutButton(snapshot: MusicPlayerSnapshot) -> some View {

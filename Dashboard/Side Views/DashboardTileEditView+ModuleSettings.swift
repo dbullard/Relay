@@ -2036,6 +2036,12 @@ extension DashboardTileEditView {
                     get: { currentModel.showsFadeOutButton },
                     set: { v in var u = currentModel; u.showsFadeOutButton = v; update(u) }
                 ))
+                if currentModel.app == .spotifyAccount {
+                    Toggle("Playlists menu", isOn: Binding(
+                        get: { currentModel.showsPlaylists },
+                        set: { v in var u = currentModel; u.showsPlaylists = v; update(u) }
+                    ))
+                }
                 if currentModel.showsFadeOutButton {
                     ModuleSettingsRow("Fade length") {
                         Text(MusicFade.secondsText(currentModel.fadeOutSeconds))

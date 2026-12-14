@@ -15,7 +15,9 @@ import Foundation
 nonisolated enum SpotifyAccountConfiguration {
     /// Register this exact Redirect URI on the Spotify developer app.
     static let redirectURI = "app.relay.spotify://callback"
-    static let scope = "user-read-playback-state user-modify-playback-state user-read-currently-playing"
+    /// Playback, plus reading the account's playlists for the pickers. A sign-in made before
+    /// the playlist permissions were added gets `.missingPermission` from the playlist calls.
+    static let scope = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative"
     /// The device to control, by its Spotify name ("HALLWAY-PC"). Empty: whichever device
     /// is playing.
     static let deviceNameKey = "relay_spotify_device_name"
@@ -68,12 +70,15 @@ enum SpotifyAccountSignIn {
                                  provider: SpotifyAccountConfiguration.provider)
         try await oauth.startLogin(forceReauthenticate: true, clearStoredTokens: true)
         await SpotifyAccountBackend.shared.forgetCachedState()
+        MusicPlayerHub.account.clearPlaylists()
         MusicPlayerHub.account.refresh()
+        MusicPlayerHub.account.loadPlaylists(force: true)
     }
 
     static func signOut() async {
         SpotifyAccountConfiguration.makeTokenStore().clear()
         await SpotifyAccountBackend.shared.forgetCachedState()
+        MusicPlayerHub.account.clearPlaylists()
         MusicPlayerHub.account.refresh()
     }
 }
@@ -212,6 +217,9 @@ actor SpotifyWebAPIClient {
             if status == 403 && (error.reason == "PREMIUM_REQUIRED" || error.message.localizedCaseInsensitiveContains("premium")) {
                 return .failure(.premiumRequired)
             }
+            if status == 403 && error.message.localizedCaseInsensitiveContains("scope") {
+                return .failure(.missingPermission)
+            }
             if status == 404 && (error.reason == "NO_ACTIVE_DEVICE" || error.message.localizedCaseInsensitiveContains("active device")) {
                 return .failure(.deviceOffline(""))
             }
@@ -277,7 +285,6 @@ nonisolated enum SpotifyAPI {
     }
 
     nonisolated struct Image: Decodable { var url: String; var width: Int? }
-    nonisolated struct Named: Decodable { var name: String }
     nonisolated struct Album: Decodable { var name: String; var images: [Image]? }
     nonisolated struct Show: Decodable { var name: String; var images: [Image]? }
 
@@ -292,6 +299,11 @@ nonisolated enum SpotifyAPI {
         var images: [Image]?
     }
 
+    nonisolated struct Context: Decodable {
+        var uri: String?
+        var type: String?
+    }
+
     nonisolated struct Player: Decodable {
         var device: Device?
         var is_playing: Bool?
@@ -299,6 +311,31 @@ nonisolated enum SpotifyAPI {
         var shuffle_state: Bool?
         var repeat_state: String?
         var item: Item?
+        var context: Context?
+    }
+
+    nonisolated struct Owner: Decodable { var display_name: String? }
+
+    nonisolated struct PlaylistSummary: Decodable {
+        var uri: String
+        var name: String
+        var owner: Owner?
+        var images: [Image]?
+    }
+
+    /// One page of `GET /me/playlists`. Spotify can send null entries.
+    nonisolated struct PlaylistPage: Decodable {
+        var items: [PlaylistSummary?]
+        var next: String?
+    }
+
+    nonisolated struct Named: Decodable { var name: String }
+
+    static func playlist(_ summary: PlaylistSummary) -> MusicPlaylist {
+        let images = summary.images ?? []
+        let small = images.filter { ($0.width ?? 0) >= 60 }.min { ($0.width ?? 0) < ($1.width ?? 0) } ?? images.last
+        return MusicPlaylist(uri: summary.uri, name: summary.name, ownerName: summary.owner?.display_name ?? "",
+                             imageURL: small.flatMap { URL(string: $0.url) })
     }
 
     /// A snapshot of `player`, or of a device that isn't playing.
@@ -313,6 +350,7 @@ nonisolated enum SpotifyAPI {
         next.position = (player.progress_ms ?? 0) / 1000
         next.shuffling = player.shuffle_state ?? false
         next.repeating = (player.repeat_state ?? "off") != "off"
+        next.contextURI = player.context?.uri
         if let item = player.item {
             let images = item.album?.images ?? item.images ?? item.show?.images ?? []
             // The smallest picture that's still sharp on the tile.
@@ -360,6 +398,15 @@ actor SpotifyAccountBackend: MusicPlayerBackend {
     private let now: @Sendable () -> Date
     private var devices: [SpotifyAPI.Device] = []
     private var devicesReadAt: Date = .distantPast
+    private var playlists: [MusicPlaylist] = []
+    private var playlistsReadAt: Date = .distantPast
+    /// Names of what tracks played from, by URI. "" when Spotify wouldn't say, so Relay
+    /// doesn't ask again every read.
+    private var contextNames: [String: String] = [:]
+    /// How long the playlist list is trusted before asking again.
+    static let playlistListLifetime: TimeInterval = 120
+    /// The most playlists read (4 pages of 50).
+    static let playlistLimit = 200
 
     init(client: SpotifyWebAPIClient = SpotifyWebAPIClient(),
          deviceName: @escaping @Sendable () -> String = { SpotifyAccountConfiguration.deviceName },
@@ -386,6 +433,9 @@ actor SpotifyAccountBackend: MusicPlayerBackend {
     func forgetCachedState() async {
         devices = []
         devicesReadAt = .distantPast
+        playlists = []
+        playlistsReadAt = .distantPast
+        contextNames = [:]
         await client.forgetRateLimit()
     }
 
@@ -403,6 +453,70 @@ actor SpotifyAccountBackend: MusicPlayerBackend {
             devicesReadAt = now()
             return .success(list)
         }
+    }
+
+    /// The account's playlists (its own and those it follows), from Spotify when the list is
+    /// old or `fresh`.
+    func listPlaylists(fresh: Bool = false) async -> Result<[MusicPlaylist], MusicPlayerError> {
+        if !fresh, now().timeIntervalSince(playlistsReadAt) < Self.playlistListLifetime {
+            return .success(playlists)
+        }
+        var list: [MusicPlaylist] = []
+        var offset = 0
+        while offset < Self.playlistLimit {
+            let query = [URLQueryItem(name: "limit", value: "50"), URLQueryItem(name: "offset", value: String(offset))]
+            switch await client.request("GET", "me/playlists", query: query) {
+            case .failure(let error):
+                return .failure(error)
+            case .success(let response):
+                guard let page = try? JSONDecoder().decode(SpotifyAPI.PlaylistPage.self, from: response.data) else {
+                    return .failure(.requestFailed("Spotify sent a playlist list Relay couldn\u{2019}t read."))
+                }
+                list.append(contentsOf: page.items.compactMap { $0.map(SpotifyAPI.playlist) })
+                guard page.next != nil, !page.items.isEmpty else { offset = Self.playlistLimit; break }
+                offset += page.items.count
+            }
+        }
+        playlists = list
+        playlistsReadAt = now()
+        for playlist in list { contextNames[playlist.uri] = playlist.name }
+        return .success(list)
+    }
+
+    /// The snapshot with the name of what it's playing from: a playlist (from the list, or
+    /// asked once), an album (the track's), or an artist (asked once).
+    private func naming(_ snapshot: MusicPlayerSnapshot) async -> MusicPlayerSnapshot {
+        guard let uri = snapshot.contextURI else { return snapshot }
+        var named = snapshot
+        if let known = contextNames[uri] {
+            named.contextName = known.isEmpty ? nil : known
+            return named
+        }
+        let parts = uri.split(separator: ":")
+        guard parts.count == 3, parts[0] == "spotify" else { return snapshot }
+        let kind = String(parts[1]), id = String(parts[2])
+        let name: String
+        switch kind {
+        case "album":
+            name = snapshot.track?.album ?? ""
+        case "playlist", "artist":
+            let path = kind == "playlist" ? "playlists/\(id)" : "artists/\(id)"
+            let query = kind == "playlist" ? [URLQueryItem(name: "fields", value: "name")] : []
+            switch await client.request("GET", path, query: query) {
+            case .success(let response):
+                name = (try? JSONDecoder().decode(SpotifyAPI.Named.self, from: response.data))?.name ?? ""
+            case .failure(.rateLimited), .failure(.requestFailed):
+                // Try again on a later read.
+                return snapshot
+            case .failure:
+                name = ""
+            }
+        default:
+            name = ""
+        }
+        contextNames[uri] = name
+        named.contextName = name.isEmpty ? nil : name
+        return named
     }
 
     // MARK: Reading
@@ -428,10 +542,10 @@ actor SpotifyAccountBackend: MusicPlayerBackend {
         if target.isEmpty {
             // Whichever device Spotify is using.
             guard let player, player.device != nil else { return Self.state(.deviceOffline) }
-            return SpotifyAPI.snapshot(player: player, device: player.device, readAt: now())
+            return await naming(SpotifyAPI.snapshot(player: player, device: player.device, readAt: now()))
         }
         if let playing = player?.device, playing.name.caseInsensitiveCompare(target) == .orderedSame {
-            return SpotifyAPI.snapshot(player: player, device: playing, readAt: now())
+            return await naming(SpotifyAPI.snapshot(player: player, device: playing, readAt: now()))
         }
         // The chosen device isn't the one playing: is it there at all?
         switch await listDevices() {

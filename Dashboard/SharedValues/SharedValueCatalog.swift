@@ -185,6 +185,9 @@ enum SharedValueCatalog {
             result.append(.init(key: key + "album", name: name + "_album", payload: .text(track.album), status: status))
             result.append(.init(key: key + "now_playing", name: name + "_now_playing", payload: .text(track.summary), status: status))
         }
+        if let from = snapshot.contextName, !from.isEmpty {
+            result.append(.init(key: key + "playing_from", name: name + "_playing_from", payload: .text(from), status: status))
+        }
         return result
     }
 

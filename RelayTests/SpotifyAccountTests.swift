@@ -284,6 +284,78 @@ final class SpotifyAccountTests: XCTestCase {
         XCTAssertTrue(both.contains { $0.name == "spotify_title" })
         XCTAssertTrue(both.contains { $0.name == "spotify_account_title" })
     }
+
+    // MARK: Playlists
+
+    private static func playlistPage(_ names: [String], next: Bool) -> String {
+        let items = names.map { name in
+            #"{"uri":"spotify:playlist:\#(name)","name":"\#(name)","owner":{"display_name":"Church"},"images":[{"url":"https://i.scdn.co/\#(name)","width":300}]}"#
+        }
+        return #"{"items":[\#(items.joined(separator: ",")),null],"next":\#(next ? "\"more\"" : "null")}"#
+    }
+
+    func testPlaylistsAreReadPageByPageAndKept() async throws {
+        let (backend, spotify) = makeBackend()
+        spotify.on("GET", "/v1/me/playlists",
+                   .init(status: 200, body: Self.playlistPage(["Walkin", "Background"], next: true)),
+                   .init(status: 200, body: Self.playlistPage(["Christmas"], next: false)))
+        let list = try await backend.listPlaylists().get()
+        XCTAssertEqual(list.map(\.name), ["Walkin", "Background", "Christmas"], "Null entries are skipped")
+        XCTAssertEqual(list.first?.uri, "spotify:playlist:Walkin")
+        XCTAssertEqual(list.first?.ownerName, "Church")
+        XCTAssertEqual(spotify.requests.count, 2)
+        let offsets = spotify.requests.compactMap { URLComponents(url: $0.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "offset" }?.value }
+        XCTAssertEqual(offsets, ["0", "3"])
+
+        _ = try await backend.listPlaylists().get()
+        XCTAssertEqual(spotify.requests.count, 2, "A fresh list isn't asked for again")
+        _ = try await backend.listPlaylists(fresh: true).get()
+        XCTAssertEqual(spotify.requests.count, 3, "Reload asks again")
+    }
+
+    func testOldSignInWithoutPlaylistPermissionSaysSignInAgain() async {
+        let (backend, spotify) = makeBackend()
+        spotify.on("GET", "/v1/me/playlists", .init(status: 403, body: #"{"error":{"status":403,"message":"Insufficient client scope"}}"#))
+        let result = await backend.listPlaylists()
+        XCTAssertEqual(result.failure, .missingPermission)
+    }
+
+    func testSnapshotNamesThePlaylistItPlaysFromOnce() async {
+        let (backend, spotify) = makeBackend()
+        let playing = Self.playerJSON.replacingOccurrences(
+            of: #""is_playing":true"#,
+            with: #""is_playing":true,"context":{"type":"playlist","uri":"spotify:playlist:abc"}"#)
+        spotify.on("GET", "/v1/me/player", .init(status: 200, body: playing))
+        spotify.on("GET", "/v1/playlists/abc", .init(status: 200, body: #"{"name":"Walk-in"}"#))
+        let first = await backend.readSnapshot(previous: MusicPlayerSnapshot())
+        XCTAssertEqual(first.contextURI, "spotify:playlist:abc")
+        XCTAssertEqual(first.contextName, "Walk-in")
+        let second = await backend.readSnapshot(previous: first)
+        XCTAssertEqual(second.contextName, "Walk-in")
+        XCTAssertEqual(spotify.requests.filter { $0.url!.path == "/v1/playlists/abc" }.count, 1, "The name is asked for once")
+        let values = SharedValueCatalog.musicObservations(app: .spotifyAccount, snapshot: second)
+        XCTAssertEqual(values.first { $0.name == "spotify_account_playing_from" }?.payload, .text("Walk-in"))
+    }
+
+    func testAlbumContextIsNamedFromTheTrack() async {
+        let (backend, spotify) = makeBackend()
+        let playing = Self.playerJSON.replacingOccurrences(
+            of: #""is_playing":true"#,
+            with: #""is_playing":true,"context":{"type":"album","uri":"spotify:album:xyz"}"#)
+        spotify.on("GET", "/v1/me/player", .init(status: 200, body: playing))
+        let s = await backend.readSnapshot(previous: MusicPlayerSnapshot())
+        XCTAssertEqual(s.contextName, "Album")
+        XCTAssertEqual(spotify.requests.count, 1)
+    }
+
+    func testTileKeepsThePlaylistsMenuSetting() throws {
+        let old = try JSONDecoder().decode(MusicPlayerModuleModel.self, from: Data(#"{"app":"spotifyAccount"}"#.utf8))
+        XCTAssertTrue(old.showsPlaylists, "Older tiles show the menu")
+        var model = MusicPlayerModuleModel(app: .spotifyAccount)
+        model.showsPlaylists = false
+        let decoded = try JSONDecoder().decode(MusicPlayerModuleModel.self, from: JSONEncoder().encode(model))
+        XCTAssertFalse(decoded.showsPlaylists)
+    }
 }
 
 private extension Result {

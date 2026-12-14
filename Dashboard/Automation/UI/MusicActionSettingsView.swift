@@ -29,6 +29,17 @@ struct MusicActionSettingsView: View {
                 .labelsHidden()
             }
 
+            if config.kind == .playItem, config.app == .spotifyAccount {
+                row("Playlist") {
+                    SpotifyPlaylistMenu(selectedURI: SpotifyURI.normalize(config.item)) { playlist in
+                        itemDraft = nil
+                        var v = config
+                        v.item = playlist.uri
+                        config = v
+                    }
+                }
+            }
+
             if config.kind == .playItem {
                 row("Link") {
                     TextField("Spotify link or URI", text: Binding(
@@ -92,6 +103,8 @@ struct MusicActionSettingsView: View {
 
     private var footnote: String {
         switch config.kind {
+        case .playItem where config.app == .spotifyAccount:
+            return "Choose one of the account\u{2019}s playlists, or paste a link: in Spotify, Share \u{203A} Copy link to playlist (or album, or song)."
         case .playItem:
             return "In Spotify, choose Share \u{203A} Copy link to playlist (or album, or song) and paste it here."
         case .fadeOut:
@@ -119,5 +132,60 @@ struct MusicActionSettingsView: View {
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// A menu of the signed-in Spotify account's playlists. Shows the chosen one's name, and
+/// loads the list when it first appears.
+struct SpotifyPlaylistMenu: View {
+    /// The `spotify:` URI chosen now, if any.
+    var selectedURI: String?
+    var onPick: (MusicPlaylist) -> Void
+
+    @ObservedObject private var hub = MusicPlayerHub.account
+
+    var body: some View {
+        Menu {
+            if hub.playlists.isEmpty {
+                Text(emptyText)
+            } else {
+                ForEach(hub.playlists) { playlist in
+                    Button {
+                        onPick(playlist)
+                    } label: {
+                        if playlist.uri == selectedURI {
+                            Label(playlist.name, systemImage: "checkmark")
+                        } else {
+                            Text(playlist.name)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Reload Playlists") { hub.loadPlaylists(force: true) }
+        } label: {
+            Text(title)
+                .lineLimit(1)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel("Playlist")
+        .accessibilityValue(title)
+        .onAppear { hub.loadPlaylists() }
+        .help(hub.playlistProblem ?? "")
+    }
+
+    private var title: String {
+        if let selectedURI, let match = hub.playlists.first(where: { $0.uri == selectedURI }) {
+            return match.name
+        }
+        if hub.isLoadingPlaylists && hub.playlists.isEmpty { return "Loading\u{2026}" }
+        if hub.playlistProblem != nil && hub.playlists.isEmpty { return "Playlists unavailable" }
+        return "Choose\u{2026}"
+    }
+
+    private var emptyText: String {
+        if let problem = hub.playlistProblem { return problem }
+        if hub.isLoadingPlaylists { return "Loading\u{2026}" }
+        return "No playlists in this account."
     }
 }

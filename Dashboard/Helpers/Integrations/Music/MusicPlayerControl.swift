@@ -118,6 +118,10 @@ nonisolated struct MusicPlayerSnapshot: Equatable {
     var readAt: Date = .distantPast
     /// Spotify account: the device the snapshot describes ("HALLWAY-PC").
     var deviceName: String?
+    /// Spotify account: what the track is playing from (a playlist, album, artist or show).
+    var contextURI: String?
+    /// Its name ("Walk-in"), once Relay knows it.
+    var contextName: String?
 
     var isPlaying: Bool { availability == .ready && playback == .playing }
 
@@ -345,6 +349,9 @@ nonisolated enum MusicPlayerError: Error, Equatable, LocalizedError {
     case premiumRequired
     /// Spotify asked Relay to wait this many seconds.
     case rateLimited(Int)
+    /// Spotify account: the sign-in predates a permission Relay now asks for (reading
+    /// playlists), so Relay has to be signed in again.
+    case missingPermission
     case requestFailed(String)
 
     var errorDescription: String? {
@@ -371,6 +378,8 @@ nonisolated enum MusicPlayerError: Error, Equatable, LocalizedError {
                 : "\(name) isn\u{2019}t available. Open Spotify on it, signed in to this account."
         case .premiumRequired:
             return "Spotify only lets Relay control playback for Premium accounts."
+        case .missingPermission:
+            return "Sign in to Spotify again in Settings \u{203A} Spotify so Relay can read your playlists."
         case .rateLimited(let seconds):
             return "Spotify asked Relay to slow down. Try again in \(seconds) s."
         case .requestFailed(let message):
@@ -436,6 +445,17 @@ nonisolated enum SpotifyURI {
     private static func isBase62(_ s: String) -> Bool {
         !s.isEmpty && s.unicodeScalars.allSatisfy { ("0"..."9").contains($0) || ("a"..."z").contains($0) || ("A"..."Z").contains($0) }
     }
+}
+
+/// A playlist of the signed-in Spotify account, for pickers and the tile's Playlists menu.
+nonisolated struct MusicPlaylist: Equatable, Identifiable, Hashable {
+    /// `spotify:playlist:…`
+    var uri: String
+    var name: String
+    var ownerName: String
+    var imageURL: URL?
+
+    var id: String { uri }
 }
 
 // MARK: - Backends
