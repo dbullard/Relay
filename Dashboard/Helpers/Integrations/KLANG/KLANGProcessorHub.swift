@@ -174,7 +174,7 @@ final class KLANGMeterSource: ConsoleMeterSource {
         }
         switch client.snapshot.phase {
         case .failed(let reason): return reason
-        case .versionMismatch: return "The processor refused Relay's KLANG version. Update the processor to KOS 6.1 or later."
+        case .versionMismatch: return KLANGProtocol.versionMismatchAdvice(kos: client.snapshot.state.unit?.kos)
         default: return nil
         }
     }
