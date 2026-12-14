@@ -2602,7 +2602,7 @@ private struct ShureWirelessTriggerSettings: View {
                     .font(.caption)
                     .opacity(0.8)
 
-            case .disconnected:
+            case .disconnected, .interference, .encryptionWarning:
                 EmptyView()
             }
 
@@ -2616,6 +2616,8 @@ private struct ShureWirelessTriggerSettings: View {
         case .rfBelow: return "RF below"
         case .audioClip: return "Audio clip"
         case .disconnected: return "Disconnected"
+        case .interference: return "Interference (Preview)"
+        case .encryptionWarning: return "Encryption mismatch (Preview)"
         }
     }
 
@@ -2623,7 +2625,7 @@ private struct ShureWirelessTriggerSettings: View {
         switch kind {
         case .batteryBelow, .rfBelow:
             return true
-        case .audioClip, .disconnected:
+        case .audioClip, .disconnected, .interference, .encryptionWarning:
             return false
         }
     }
@@ -2752,7 +2754,7 @@ private struct SennheiserWirelessTriggerSettings: View {
                     .opacity(0.8)
 
                 GraphPicker("Trigger", selection: $config.triggerKind) {
-                    ForEach(DashboardGraph.WirelessTriggerConfig.TriggerKind.allCases, id: \.self) { k in
+                    ForEach(DashboardGraph.WirelessTriggerConfig.TriggerKind.sennheiserKinds, id: \.self) { k in
                         Text(displayName(for: k)).tag(k)
                     }
                 }
@@ -2816,7 +2818,7 @@ private struct SennheiserWirelessTriggerSettings: View {
                         .opacity(0.85)
                 }
 
-            case .disconnected:
+            case .disconnected, .interference, .encryptionWarning:
                 EmptyView()
             }
 
@@ -2830,6 +2832,8 @@ private struct SennheiserWirelessTriggerSettings: View {
         case .rfBelow: return "RF below"
         case .audioClip: return "Audio clip"
         case .disconnected: return "Disconnected"
+        case .interference: return "Interference (Preview)"
+        case .encryptionWarning: return "Encryption mismatch (Preview)"
         }
     }
 
@@ -2837,7 +2841,7 @@ private struct SennheiserWirelessTriggerSettings: View {
         switch kind {
         case .batteryBelow, .rfBelow, .audioClip:
             return true
-        case .disconnected:
+        case .disconnected, .interference, .encryptionWarning:
             return false
         }
     }

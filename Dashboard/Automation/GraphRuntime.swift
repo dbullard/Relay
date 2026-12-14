@@ -115,6 +115,7 @@ enum GraphTriggerPoller {
             let batteryPct = Double(svc.standardReportBatteryPercentage(for: ch) ?? -1)
             let rfBars = Double(svc.standardReportRfBarCount(for: ch) ?? -1)
             let audio = svc.liveAudioLevel(for: ch)
+            let channelStatus = svc.channelStatus.status(for: ch)
 
             let condition: Bool = {
                 switch cfg.triggerKind {
@@ -129,12 +130,16 @@ enum GraphTriggerPoller {
                     return a >= cfg.threshold
                 case .disconnected:
                     return !connected
+                case .interference:
+                    return connected && channelStatus?.interferenceDetected == true
+                case .encryptionWarning:
+                    return connected && channelStatus?.encryptionProblem == true
                 }
             }()
 
             let lastCondition = lastTriggerConditionByNode[nodeKey] ?? false
             lastTriggerConditionByNode[nodeKey] = condition
-            let shouldEdgeFire = (cfg.triggerKind == .disconnected) ? (condition && !lastCondition) : condition
+            let shouldEdgeFire = cfg.triggerKind.firesOnEdge ? (condition && !lastCondition) : condition
 
             if shouldEdgeFire, canFireTrigger(nodeKey: nodeKey, now: now, cooldownSeconds: cfg.cooldownSeconds) {
                 markFired(nodeKey: nodeKey, now: now)
@@ -145,6 +150,8 @@ enum GraphTriggerPoller {
                 ]
                 if let a = audio { fields["audio"] = .float(a) }
                 fields["connected"] = .bool(connected)
+                if let interference = channelStatus?.interferenceDetected { fields["interference"] = .bool(interference) }
+                if let encryption = channelStatus?.encryptionProblem { fields["encryptionWarning"] = .bool(encryption) }
 
                 let kind: String = {
                     switch cfg.triggerKind {
@@ -152,6 +159,8 @@ enum GraphTriggerPoller {
                     case .rfBelow: return "wireless.shure.rfBelow"
                     case .audioClip: return "wireless.shure.audioClip"
                     case .disconnected: return "wireless.shure.disconnected"
+                    case .interference: return "wireless.shure.interference"
+                    case .encryptionWarning: return "wireless.shure.encryptionWarning"
                     }
                 }()
 
@@ -202,12 +211,15 @@ enum GraphTriggerPoller {
                     return v >= cfg.threshold
                 case .disconnected:
                     return !connected
+                case .interference, .encryptionWarning:
+                    // Shure only.
+                    return false
                 }
             }()
 
             let lastCondition = lastTriggerConditionByNode[nodeKey] ?? false
             lastTriggerConditionByNode[nodeKey] = condition
-            let shouldEdgeFire = (cfg.triggerKind == .disconnected) ? (condition && !lastCondition) : condition
+            let shouldEdgeFire = cfg.triggerKind.firesOnEdge ? (condition && !lastCondition) : condition
 
             if shouldEdgeFire, canFireTrigger(nodeKey: nodeKey, now: now, cooldownSeconds: cfg.cooldownSeconds) {
                 markFired(nodeKey: nodeKey, now: now)
@@ -225,6 +237,8 @@ enum GraphTriggerPoller {
                     case .rfBelow: return "wireless.sennheiser.rfBelow"
                     case .audioClip: return "wireless.sennheiser.audioClip"
                     case .disconnected: return "wireless.sennheiser.disconnected"
+                    case .interference: return "wireless.sennheiser.interference"
+                    case .encryptionWarning: return "wireless.sennheiser.encryptionWarning"
                     }
                 }()
 

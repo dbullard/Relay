@@ -9257,6 +9257,9 @@ struct ShureWirelessModuleView: View {
                     let micMeterIsActive = effectiveLiveMode && (isPsmTransmitter || isChannelPoweredOn(for: descriptor))
 
                     VStack(alignment: .leading, spacing: 6) {
+                        if effectiveLiveMode, !isPsmTransmitter {
+                            ShureChannelWarningBadges(store: service.channelStatus, channel: descriptor.channelIndex, font: captionFont)
+                        }
                         if showFrequency {
                             HStack(spacing: 8) {
                                 HStack(spacing: 4) {

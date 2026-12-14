@@ -2092,6 +2092,32 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             case rfBelow
             case audioClip
             case disconnected
+            /// Shure only (Preview): the receiver reports interference on the channel
+            /// (`RF_INT_DET` / `INTERFERENCE_STATUS`).
+            case interference
+            /// Shure only (Preview): the receiver reports an encryption mismatch with the
+            /// transmitter (`ENCRYPTION_WARNING` / `ENCRYPTION_STATUS`).
+            case encryptionWarning
+
+            /// Kinds every Relay understands. Newer kinds are saved as one of these (see
+            /// `WirelessTriggerConfig.encode`), so an older Relay still reads the graph.
+            var isLegacy: Bool {
+                switch self {
+                case .batteryBelow, .rfBelow, .audioClip, .disconnected: return true
+                case .interference, .encryptionWarning: return false
+                }
+            }
+
+            /// Fires once when the condition starts, not on every poll while it holds.
+            var firesOnEdge: Bool {
+                switch self {
+                case .disconnected, .interference, .encryptionWarning: return true
+                case .batteryBelow, .rfBelow, .audioClip: return false
+                }
+            }
+
+            /// Kinds Sennheiser receivers can be watched for.
+            static let sennheiserKinds: [TriggerKind] = [.batteryBelow, .rfBelow, .audioClip, .disconnected]
         }
 
         /// Selected wireless device to watch.
@@ -2119,6 +2145,43 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             self.triggerKind = triggerKind
             self.threshold = threshold
             self.cooldownSeconds = cooldownSeconds
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, deviceID, channelIndex, triggerKind, threshold, cooldownSeconds, warningKind
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+            deviceID = try c.decodeIfPresent(UUID.self, forKey: .deviceID)
+            channelIndex = try c.decodeIfPresent(Int.self, forKey: .channelIndex)
+            triggerKind = try c.decode(TriggerKind.self, forKey: .triggerKind)
+            threshold = try c.decode(Double.self, forKey: .threshold)
+            cooldownSeconds = try c.decode(Double.self, forKey: .cooldownSeconds)
+            if let warning = try? c.decodeIfPresent(TriggerKind.self, forKey: .warningKind), !warning.isLegacy {
+                triggerKind = warning
+                threshold = 0
+            }
+        }
+
+        /// A newer kind is written as "Battery below -1%", which can never fire, with the real
+        /// kind in `warningKind`: an older Relay reads a trigger that stays quiet instead of
+        /// failing on a kind it doesn't know.
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encodeIfPresent(deviceID, forKey: .deviceID)
+            try c.encodeIfPresent(channelIndex, forKey: .channelIndex)
+            if triggerKind.isLegacy {
+                try c.encode(triggerKind, forKey: .triggerKind)
+                try c.encode(threshold, forKey: .threshold)
+            } else {
+                try c.encode(TriggerKind.batteryBelow, forKey: .triggerKind)
+                try c.encode(-1.0, forKey: .threshold)
+                try c.encode(triggerKind, forKey: .warningKind)
+            }
+            try c.encode(cooldownSeconds, forKey: .cooldownSeconds)
         }
     }
 
