@@ -32,6 +32,61 @@ public enum PCOJSONValue: Decodable, Hashable {
     }
 }
 
+/// Anything that trades a refresh token for new tokens: `OAuthService` in the app, a stub in tests.
+protocol PCOTokenRefreshing: AnyObject {
+    func refreshTokens(refreshToken: String) async throws -> OAuthTokens
+}
+
+extension OAuthService: PCOTokenRefreshing {}
+
+/// One Planning Center token refresh at a time, for the whole app.
+///
+/// Every tile, the auto-advance coordinator and the LIVE marker make their own `PCOClient`,
+/// and before this each one refreshed on its own when it met a 401. Planning Center hands
+/// out a new refresh token with each refresh, so two refreshes racing with the same
+/// refresh token could leave the second rejected, and Relay signed out mid-service.
+/// Callers now share one refresh, and a caller that finds the token already replaced
+/// uses the new one instead of refreshing again.
+/// On the main actor, like `PCOClient` and the token store: callers interleave only at
+/// `await`, so the in-flight check and the start of a refresh can't race.
+@MainActor
+final class PCOTokenRefreshCoordinator {
+    static let shared = PCOTokenRefreshCoordinator()
+
+    /// Refresh this long before the access token expires, so a request never meets the 401.
+    static let proactiveWindow: TimeInterval = 5 * 60
+
+    private var inFlight: Task<OAuthTokens, Error>?
+
+    /// - Parameter staleAccessToken: the token the caller found wanting (about to expire, or
+    ///   rejected). If the store already holds a different one, another caller refreshed
+    ///   meanwhile, and that one is returned without asking Planning Center again.
+    func refresh(staleAccessToken: String?, refresher: PCOTokenRefreshing, store: TokenStore) async throws -> OAuthTokens {
+        if let inFlight {
+            return try await inFlight.value
+        }
+        guard let current = store.loadTokens() else {
+            throw NSError(domain: "PCO", code: 401,
+                          userInfo: [NSLocalizedDescriptionKey: "Not signed in to Planning Center."])
+        }
+        if let staleAccessToken, current.accessToken != staleAccessToken {
+            return current
+        }
+        guard let refreshToken = current.refreshToken else {
+            throw NSError(domain: "PCO", code: 401,
+                          userInfo: [NSLocalizedDescriptionKey: "Planning Center sign-in has no refresh token. Sign in again."])
+        }
+        let task = Task { () throws -> OAuthTokens in
+            let fresh = try await refresher.refreshTokens(refreshToken: refreshToken)
+            store.saveTokens(fresh)
+            return fresh
+        }
+        inFlight = task
+        defer { inFlight = nil }
+        return try await task.value
+    }
+}
+
 public final class PCOClient {
     private static let log = Logger(subsystem: "Relay", category: "PCO")
     private static let requestGate = PCORequestGate()
@@ -84,7 +139,7 @@ public final class PCOClient {
     }
 
     private let tokenStore: TokenStore?
-    private let oauth: OAuthService?
+    private let oauth: PCOTokenRefreshing?
 
     public struct Credentials: Codable, Equatable {
         public var appID: String
@@ -107,6 +162,27 @@ public final class PCOClient {
         self.session = session
         self.tokenStore = tokenStore
         self.oauth = oauthService
+    }
+
+    /// For tests: a stub refresher in place of the real OAuth service.
+    init(tokenRefresher: PCOTokenRefreshing, tokenStore: TokenStore, session: URLSession) {
+        self.creds = Credentials(appID: "", secret: "")
+        self.session = session
+        self.tokenStore = tokenStore
+        self.oauth = tokenRefresher
+    }
+
+    /// Refreshes the access token a few minutes before it expires. A failure here is left
+    /// to the request itself, which still refreshes on a 401.
+    private func refreshIfExpiringSoon() async {
+        guard let oauth, let tokenStore,
+              let tokens = tokenStore.loadTokens(),
+              tokens.refreshToken != nil,
+              let expiresAt = tokens.expiresAt,
+              expiresAt.timeIntervalSinceNow < PCOTokenRefreshCoordinator.proactiveWindow else { return }
+        _ = try? await PCOTokenRefreshCoordinator.shared.refresh(
+            staleAccessToken: tokens.accessToken, refresher: oauth, store: tokenStore
+        )
     }
 
     private func request(_ url: URL, query: [String:String] = [:]) throws -> URLRequest {
@@ -136,6 +212,8 @@ public final class PCOClient {
 
     @preconcurrency
     private func get<T: Decodable>(_ url: URL, query: [String:String] = [:]) async throws -> T {
+        await refreshIfExpiringSoon()
+        let sentAccessToken = tokenStore?.loadTokens()?.accessToken
         var req = try request(url, query: query)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("PCO-MacApp/1.0", forHTTPHeaderField: "User-Agent")
@@ -151,14 +229,12 @@ public final class PCOClient {
             guard (200..<300).contains(http.statusCode) else {
                 if http.statusCode == 401,
                    let oauth = self.oauth,
-                   let tokenStore = self.tokenStore,
-                   let existingTokens = tokenStore.loadTokens(),
-                   let refreshToken = existingTokens.refreshToken {
-                    // Attempt refresh once and retry
+                   let tokenStore = self.tokenStore {
+                    // Refresh (shared with every other client) and retry once.
                     do {
-                        let refreshed = try await oauth.refreshTokens(refreshToken: refreshToken)
-                        tokenStore.saveTokens(refreshed)
-                        // retry once
+                        _ = try await PCOTokenRefreshCoordinator.shared.refresh(
+                            staleAccessToken: sentAccessToken, refresher: oauth, store: tokenStore
+                        )
                         await Self.requestGate.waitForTurn()
                         var retryReq = try self.request(url, query: query)
                         retryReq.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -217,6 +293,32 @@ public final class PCOClient {
             }
             throw error
         }
+    }
+
+    /// Every page of a collection, `pageSize` at a time, with the pages' `included`
+    /// resources merged (each once). Stops at `maxPages` so a misbehaving server can't loop it.
+    func getAllPages<T>(_ url: URL, query: [String: String], pageSize: Int, maxPages: Int = 20) async throws -> PCOCollection<T> {
+        var data: [PCOResource<T>] = []
+        var included: [PCOIncluded] = []
+        var includedKeys = Set<String>()
+        var sawIncluded = false
+        var offset = 0
+        for _ in 0..<maxPages {
+            var pageQuery = query
+            pageQuery["per_page"] = String(pageSize)
+            if offset > 0 { pageQuery["offset"] = String(offset) }
+            let page: PCOCollection<T> = try await get(url, query: pageQuery)
+            data += page.data
+            if let pageIncluded = page.included {
+                sawIncluded = true
+                for resource in pageIncluded where includedKeys.insert("\(resource.type)/\(resource.id)").inserted {
+                    included.append(resource)
+                }
+            }
+            if page.data.count < pageSize { break }
+            offset += pageSize
+        }
+        return PCOCollection(data: data, included: sawIncluded ? included : nil)
     }
 
     /// Rate headers and the server clock, from any response.
@@ -459,7 +561,12 @@ public final class PCOClient {
                           userInfo: [NSLocalizedDescriptionKey: "Invalid URL constructed from API data: \(base)/plan_times"])
         }
 
-        let items: PCOCollection<ItemAttr> = try await get(itemsURL, query: ["per_page": "100", "include": "item_times,song,arrangement,item_notes,item_assignments"])
+        // Paged: a plan with more than 100 items was cut off silently before.
+        let items: PCOCollection<ItemAttr> = try await getAllPages(
+            itemsURL,
+            query: ["include": "item_times,song,arrangement,item_notes,item_assignments"],
+            pageSize: 100
+        )
         let times: PCOCollection<PlanTimeAttr> = try await get(timesURL, query: ["per_page": "50"])
         return ItemsAndTimes(items: items, planTimes: times)
     }
