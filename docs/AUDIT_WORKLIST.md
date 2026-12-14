@@ -391,7 +391,8 @@ audio meters) that stays smooth across many receivers. Judge wireless items by t
 
 ## 4. Correctness
 
-- [ ] **Data race in the X32/M32 OSC client** — M
+- [x] **Data race in the X32/M32 OSC client** — fixed
+  - Every read and write of the client's state now happens on its queue (`configure`, `setLocalReceivePort` and the sends hop onto it). `X32OSCClientConcurrencyTests` sends from 8 threads at once to a local UDP listener. Under Thread Sanitizer it reports a race in `configure` on main, and none with the fix.
   - **Where:** `ConsoleConnector.swift`: `X32OSCClient` (~606–790). `configure()` and
     `sendNowOrQueue` mutate `connection`, `isReady`, `pendingSends`, `lastSendAt`, `isConfiguring`
     on the caller's thread while network-queue handlers mutate them too (`@unchecked Sendable`).
