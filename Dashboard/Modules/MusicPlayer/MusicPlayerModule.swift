@@ -125,7 +125,7 @@ struct MusicPlayerTileContent: View {
             case .signedOut:
                 setupState("Not signed in to Spotify", systemImage: "person.crop.circle",
                            hint: "Sign in under Settings \u{203A} Spotify.",
-                           button: "Open Spotify Settings") { ModuleSourceSettingsPage.spotify.open() }
+                           button: "Open Spotify Settings\u{2026}") { ModuleSourceSettingsPage.spotify.open() }
             case .deviceOffline:
                 setupState(hub.snapshot.deviceName.map { "\($0) isn\u{2019}t available" } ?? "Nothing is playing Spotify",
                            systemImage: "wifi.slash",
@@ -413,7 +413,8 @@ struct MusicPlayerSetupStatusView: View {
         case .notRunning: return ("Not open", "moon.zzz", "Open \(app.title)", false)
         case .needsPermission: return ("Not allowed yet", "lock.open", "Allow Control", false)
         case .permissionDenied: return ("Turned off", "lock", "Open Settings", false)
-        case .signedOut: return ("Not signed in", "person.crop.circle", "Open Spotify Settings", false)
+        // The tile settings show an "Open Spotify Settings…" link under this row.
+        case .signedOut: return ("Not signed in", "person.crop.circle", nil, false)
         case .deviceOffline: return (hub.snapshot.deviceName.map { "\($0) offline" } ?? "Not playing anywhere", "wifi.slash", "Check Again", false)
         case .ready: return (hub.snapshot.deviceName.map { "Connected to \($0)" } ?? "Connected", "checkmark.circle.fill", nil, true)
         }
@@ -425,7 +426,6 @@ struct MusicPlayerSetupStatusView: View {
         case .needsPermission: hub.requestPermission()
         case .permissionDenied: MusicPlayerTileView.openAutomationSettings()
         case .deviceOffline: hub.refresh()
-        case .signedOut: ModuleSourceSettingsPage.spotify.open()
         default: break
         }
     }
