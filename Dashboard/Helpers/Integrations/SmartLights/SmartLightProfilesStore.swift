@@ -53,6 +53,17 @@ final class SmartLightProfilesStore: ObservableObject {
     func removeProfile(id: UUID) {
         profiles.removeAll { $0.id == id }
         SmartLightKeychainStore.shared.clearSecrets(for: id)
+        HueBridgeSessionPool.shared.invalidate(profileID: id)
+    }
+
+    /// Saves the Hue bridge ID learned from the bridge's certificate, unless a valid one is already saved.
+    func recordLearnedBridgeID(_ bridgeID: String, for profileID: UUID) {
+        guard let normalized = HueBridgeTrust.normalizedBridgeID(bridgeID),
+              let index = profiles.firstIndex(where: { $0.id == profileID }),
+              HueBridgeTrust.normalizedBridgeID(profiles[index].bridgeIdentifier) == nil else {
+            return
+        }
+        profiles[index].bridgeIdentifier = normalized.uppercased()
     }
 
     func profile(id: UUID?) -> SmartLightProfile? {

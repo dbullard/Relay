@@ -613,7 +613,13 @@ struct DashboardSmartLightsSettingsView: View {
                     onSave: { updated, hueKey, goveeKey in
                         draftHueApplicationKey = hueKey
                         draftGoveeAPIKey = goveeKey
-                        profilesStore.upsert(updated)
+                        var merged = updated
+                        // The bridge ID isn't edited in this sheet: Relay learns it from the bridge's
+                        // certificate (or a re-pair). Keep the stored one so an older draft can't wipe it.
+                        if let stored = profilesStore.profile(id: updated.id) {
+                            merged.bridgeIdentifier = stored.bridgeIdentifier
+                        }
+                        profilesStore.upsert(merged)
                         SmartLightKeychainStore.shared.saveSecret(hueKey, profileID: updated.id, kind: .hueApplicationKey)
                         SmartLightKeychainStore.shared.saveSecret(goveeKey, profileID: updated.id, kind: .goveeAPIKey)
                     },
@@ -656,12 +662,20 @@ struct DashboardSmartLightsSettingsView: View {
         isBusy = true
         Task {
             do {
-                let provider = HueSmartLightProvider(profile: profile)
+                // Pressing the link button proves this is the bridge to use, so pairing accepts whichever
+                // bridge answers at this address (a replaced bridge included) and saves its ID.
+                var pairingProfile = profilesStore.profile(id: profile.id) ?? profile
+                pairingProfile.bridgeIdentifier = nil
+                let provider = HueSmartLightProvider(profile: pairingProfile)
                 let applicationKey = try await provider.pairBridge()
+                let pairedBridgeID = provider.observedBridgeID
                 await MainActor.run {
                     SmartLightKeychainStore.shared.saveSecret(applicationKey, profileID: profile.id, kind: .hueApplicationKey)
                     draftHueApplicationKey = applicationKey
                     updateProfile(profile) {
+                        if let pairedBridgeID {
+                            $0.bridgeIdentifier = pairedBridgeID.uppercased()
+                        }
                         $0.lastValidatedAt = Date()
                         $0.lastValidationMessage = "Hue bridge paired successfully."
                     }
@@ -872,7 +886,11 @@ private struct SmartLightEditorSheet: View {
                     workingMessage: workingMessage,
                     isWorkingMessageError: isWorkingMessageError,
                     onDelete: { onDelete(); dismiss() },
-                    onPairBridge: onPairBridge,
+                    onPairBridge: {
+                        // Save first so pairing uses the address just typed, not the one the sheet opened with.
+                        persistDraft()
+                        onPairBridge()
+                    },
                     onValidate: {
                         persistDraft()
                         onValidate(draft)

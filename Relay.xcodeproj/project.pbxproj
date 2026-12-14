@@ -285,6 +285,7 @@
 				Helpers/Integrations/SmartLights/SmartLightProfilesStore.swift,
 				Helpers/Integrations/SmartLights/SmartLightProvider.swift,
 				Helpers/Integrations/SmartLights/SmartLightProviders.swift,
+				Helpers/Integrations/SmartLights/SmartLightReliability.swift,
 				Helpers/Integrations/SmartLights/SmartLightViews.swift,
 				Helpers/Integrations/TransportEventState.swift,
 				Helpers/Integrations/WingDiscoveryService.swift,
