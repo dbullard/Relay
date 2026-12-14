@@ -268,7 +268,7 @@ final class SpotifyAccountTests: XCTestCase {
         let config = MusicActionConfig(app: .spotifyAccount, kind: .next)
         let decoded = try JSONDecoder().decode(MusicActionConfig.self, from: JSONEncoder().encode(config))
         XCTAssertEqual(decoded.app, .spotifyAccount)
-        let unknown = try JSONDecoder().decode(MusicActionConfig.self, from: Data(#"{"app":"appleMusic","kind":"next"}"#.utf8))
+        let unknown = try JSONDecoder().decode(MusicActionConfig.self, from: Data(#"{"app":"tidal","kind":"next"}"#.utf8))
         XCTAssertEqual(unknown.app, .spotify)
         let tile = try JSONDecoder().decode(MusicPlayerModuleModel.self, from: Data(#"{"app":"spotifyAccount"}"#.utf8))
         XCTAssertEqual(tile.app, .spotifyAccount)
