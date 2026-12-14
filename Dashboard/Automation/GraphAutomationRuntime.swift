@@ -1552,13 +1552,16 @@ final class GraphAutomationRuntime: ObservableObject {
 
     /// Music triggers need `MusicPlayerHub` watching the player even with no Music Player
     /// tile on screen. Checked on the trigger poll; starting it twice does nothing.
-    private var hasStartedMusicMonitoring = false
+    private var musicAppsMonitored: Set<MusicPlayerApp> = []
 
     private func startMusicMonitoringIfNeeded(graph: DashboardGraph) {
-        guard !hasStartedMusicMonitoring, !graph.musicTriggerConfigByNodeId.isEmpty else { return }
-        hasStartedMusicMonitoring = true
+        let apps = Set(graph.musicTriggerConfigByNodeId.values.map(\.app)).subtracting(musicAppsMonitored)
+        guard !apps.isEmpty else { return }
+        musicAppsMonitored.formUnion(apps)
         DispatchQueue.main.async {
-            MainActor.assumeIsolated { MusicPlayerHub.shared.startMonitoring() }
+            MainActor.assumeIsolated {
+                for app in apps { MusicPlayerHub.hub(for: app).startMonitoring() }
+            }
         }
     }
 

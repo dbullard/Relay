@@ -16,10 +16,14 @@ public protocol TokenStore: AnyObject {
 
 // A simple Keychain-backed token store for iOS and macOS.
 public final class KeychainTokenStore: TokenStore {
-    private let service = "app.relay.pco.oauth"
-    private let account = "pcoplanningcenter"
+    private let service: String
+    private let account: String
 
-    public init() {}
+    /// The default item is Planning Center's; other services pass their own.
+    public init(service: String = "app.relay.pco.oauth", account: String = "pcoplanningcenter") {
+        self.service = service
+        self.account = account
+    }
 
     public func loadTokens() -> OAuthTokens? {
         let context = LAContext()

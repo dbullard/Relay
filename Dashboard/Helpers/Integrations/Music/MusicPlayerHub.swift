@@ -6,17 +6,31 @@ import AppKit
 
 // MARK: - Music player hub
 
-/// Keeps track of the music app on this Mac and sends it commands, for the Music Player
-/// tile, the Music automation node, Button tile actions and the Music trigger.
+/// Keeps track of one player and sends it commands, for the Music Player tile, the Music
+/// automation node, Button tile actions and the Music trigger. There is one hub per
+/// `MusicPlayerApp`: Spotify on this Mac (`shared`) and Spotify on the signed-in account's
+/// devices (`account`).
 ///
-/// Relay only reads the player after macOS has said it may control it, so opening a
-/// dashboard never pops the Automation prompt by itself: the prompt appears when someone
-/// presses a control or "Allow Control". Spotify announces each play, pause and track change
-/// (`com.spotify.client.PlaybackStateChanged`), which Relay uses as its cue to read the
+/// Spotify on this Mac: Relay only reads the player after macOS has said it may control it,
+/// so opening a dashboard never pops the Automation prompt by itself: the prompt appears when
+/// someone presses a control or "Allow Control". Spotify announces each play, pause and track
+/// change (`com.spotify.client.PlaybackStateChanged`), which Relay uses as its cue to read the
 /// player; a slow poll catches volume changes made in Spotify itself.
+///
+/// Spotify account: read every few seconds through the Web API while something watches it.
 @MainActor
 final class MusicPlayerHub: ObservableObject {
-    static let shared = MusicPlayerHub()
+    static let shared = MusicPlayerHub(app: .spotify)
+    static let account = MusicPlayerHub(app: .spotifyAccount)
+
+    static func hub(for app: MusicPlayerApp) -> MusicPlayerHub {
+        switch app {
+        case .spotify: return shared
+        case .spotifyAccount: return account
+        }
+    }
+
+    static var all: [MusicPlayerHub] { [shared, account] }
 
     @Published private(set) var snapshot = MusicPlayerSnapshot()
     /// True while a fade is running.
@@ -24,14 +38,10 @@ final class MusicPlayerHub: ObservableObject {
     /// The last command that failed, for the tile to show.
     @Published private(set) var lastError: String?
 
-    let app: MusicPlayerApp = .spotify
+    let app: MusicPlayerApp
+    /// Nil where this player can't be reached (Spotify on this Mac, on an iPad) and in previews.
+    private let backend: MusicPlayerBackend?
 
-    /// How often to read the player while it's open and Relay may control it.
-    static let pollInterval: TimeInterval = 2
-
-    #if os(macOS)
-    private let bridge = SpotifyScriptingBridge()
-    #endif
     /// Whether a tile, trigger or command has started watching the player.
     private(set) var isMonitoring = false
     private var pollTimer: Timer?
@@ -40,15 +50,27 @@ final class MusicPlayerHub: ObservableObject {
     private var refreshAgain = false
     private var observers: [NSObjectProtocol] = []
 
-    private init() {
-        #if !os(macOS)
-        snapshot.availability = .unsupported
-        #endif
+    private init(app: MusicPlayerApp) {
+        self.app = app
+        switch app {
+        case .spotify:
+            #if os(macOS)
+            backend = SpotifyScriptingBridge()
+            #else
+            backend = nil
+            #endif
+        case .spotifyAccount:
+            backend = SpotifyAccountBackend.shared
+            snapshot.availability = .signedOut
+        }
+        if backend == nil { snapshot.availability = .unsupported }
     }
 
     /// A hub that shows `snapshot` and never reads or controls the player: for SwiftUI
     /// previews and rendering tests.
-    init(previewSnapshot: MusicPlayerSnapshot) {
+    init(previewSnapshot: MusicPlayerSnapshot, app: MusicPlayerApp = .spotify) {
+        self.app = app
+        backend = nil
         snapshot = previewSnapshot
         isMonitoring = true
     }
@@ -57,43 +79,42 @@ final class MusicPlayerHub: ObservableObject {
 
     /// Start watching the player. Safe to call often (each tile and trigger calls it).
     func startMonitoring() {
-        guard !isMonitoring else { return }
+        guard !isMonitoring, let backend else { return }
         isMonitoring = true
         #if os(macOS)
-        let workspace = NSWorkspace.shared.notificationCenter
-        let bundleID = app.bundleIdentifier
-        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
-            observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { note in
-                let launched = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard launched?.bundleIdentifier == bundleID else { return }
-                Task { @MainActor in MusicPlayerHub.shared.refresh() }
+        if app == .spotify {
+            let workspace = NSWorkspace.shared.notificationCenter
+            let bundleID = app.bundleIdentifier
+            for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+                observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    let launched = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    guard launched?.bundleIdentifier == bundleID else { return }
+                    Task { @MainActor in self?.refresh() }
+                })
+            }
+            observers.append(DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.spotify.client.PlaybackStateChanged"), object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
             })
         }
-        observers.append(DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("com.spotify.client.PlaybackStateChanged"), object: nil, queue: .main
-        ) { _ in
-            Task { @MainActor in MusicPlayerHub.shared.refresh() }
-        })
-        let timer = Timer(timeInterval: Self.pollInterval, repeats: true) { _ in
+        #endif
+        let timer = Timer(timeInterval: backend.pollInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                let hub = MusicPlayerHub.shared
-                // Reading needs the app open and Relay allowed; otherwise the launch and
-                // quit notifications are enough.
-                guard hub.snapshot.availability == .ready, !hub.isFading else { return }
-                hub.refresh()
+                guard let self, let backend = self.backend else { return }
+                guard backend.shouldPoll(self.snapshot), !self.isFading else { return }
+                self.refresh()
             }
         }
-        timer.tolerance = 0.5
+        timer.tolerance = backend.pollInterval / 4
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
-        #endif
         refresh()
     }
 
     /// Read the player now. Calls made while a read is running are folded into one more read.
     func refresh() {
-        #if os(macOS)
-        guard self === MusicPlayerHub.shared else { return }
+        guard let backend else { return }
         if refreshTask != nil {
             refreshAgain = true
             return
@@ -101,12 +122,11 @@ final class MusicPlayerHub: ObservableObject {
         refreshTask = Task { @MainActor in
             repeat {
                 refreshAgain = false
-                let next = await bridge.readSnapshot(previous: snapshot)
+                let next = await backend.readSnapshot(previous: snapshot)
                 apply(next)
             } while refreshAgain
             refreshTask = nil
         }
-        #endif
     }
 
     private func apply(_ next: MusicPlayerSnapshot) {
@@ -122,12 +142,13 @@ final class MusicPlayerHub: ObservableObject {
         }
     }
 
-    // MARK: Permission and app
+    // MARK: Permission and app (Spotify on this Mac)
 
     /// Ask macOS whether Relay may control the app, showing the Automation prompt if it
     /// hasn't been answered. Needs the app open.
     func requestPermission() {
         #if os(macOS)
+        guard let bridge = backend as? SpotifyScriptingBridge else { return }
         startMonitoring()
         Task { @MainActor in
             _ = await bridge.permission(ask: true)
@@ -139,6 +160,7 @@ final class MusicPlayerHub: ObservableObject {
     /// Open the music app without playing anything.
     func openApp() {
         #if os(macOS)
+        guard app == .spotify else { return }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleIdentifier) else {
             lastError = MusicPlayerError.notInstalled(app).errorDescription
             return
@@ -157,21 +179,23 @@ final class MusicPlayerHub: ObservableObject {
     /// `source` names who asked ("Automation", "Button", "Music tile"), for the log.
     @discardableResult
     func perform(_ command: MusicPlayerCommand, source: String) async -> Result<String, MusicPlayerError> {
-        guard self === MusicPlayerHub.shared else { return .failure(.unsupportedDevice) }
+        guard let backend else {
+            lastError = MusicPlayerError.unsupportedDevice.errorDescription
+            return .failure(.unsupportedDevice)
+        }
         startMonitoring()
-        #if os(macOS)
-        if let problem = await readinessProblem() {
+        if let problem = await backend.readinessProblem() {
             lastError = problem.errorDescription
-            print("[Music] \(source): \(command.title) refused: \(problem.errorDescription ?? "")")
+            print("[Music] \(source): \(app.title) \(command.title) refused: \(problem.errorDescription ?? "")")
             return .failure(problem)
         }
 
         let result: Result<Void, MusicPlayerError>
         switch command {
         case .fade(let target, let seconds, let pauseAtEnd, let restore):
-            result = await startFade(to: target, seconds: seconds, pauseAtEnd: pauseAtEnd, restoreVolume: restore, fadeInFrom: nil)
+            result = await startFade(backend, to: target, seconds: seconds, pauseAtEnd: pauseAtEnd, restoreVolume: restore, fadeInFrom: nil)
         case .fadeIn(let target, let seconds):
-            result = await startFade(to: target, seconds: seconds, pauseAtEnd: false, restoreVolume: false, fadeInFrom: 0)
+            result = await startFade(backend, to: target, seconds: seconds, pauseAtEnd: false, restoreVolume: false, fadeInFrom: 0)
         default:
             // A direct volume or transport command takes over from a fade; skipping tracks
             // doesn't.
@@ -179,44 +203,29 @@ final class MusicPlayerHub: ObservableObject {
             case .next, .previous, .seek, .setShuffle, .setRepeat: break
             default: cancelFade()
             }
-            result = await bridge.send(command)
+            result = await backend.send(command)
         }
 
         switch result {
         case .success:
             lastError = nil
-            print("[Music] \(source): \(command.title)")
+            print("[Music] \(source): \(app.title) \(command.title)")
             refresh()
             return .success(command.title)
         case .failure(let error):
             lastError = error.errorDescription
-            print("[Music] \(source): \(command.title) failed: \(error.errorDescription ?? "")")
+            print("[Music] \(source): \(app.title) \(command.title) failed: \(error.errorDescription ?? "")")
             refresh()
             return .failure(error)
         }
-        #else
-        lastError = MusicPlayerError.unsupportedDevice.errorDescription
-        return .failure(.unsupportedDevice)
-        #endif
     }
 
-    /// A problem known without asking macOS or the app: for callers that must answer at
-    /// once (a Button tile press). Nil doesn't promise the command will work.
+    /// A problem known without asking macOS, the app or Spotify: for callers that must answer
+    /// at once (a Button tile press). Nil doesn't promise the command will work.
     var immediateProblem: MusicPlayerError? {
+        guard let backend else { return .unsupportedDevice }
         startMonitoring()
-        switch snapshot.availability {
-        case .unsupported: return .unsupportedDevice
-        case .notInstalled: return .notInstalled(app)
-        case .notRunning:
-            #if os(macOS)
-            // The hub may not have read the player yet; check the app itself.
-            return bridge.isRunning ? nil : .notRunning(app)
-            #else
-            return .unsupportedDevice
-            #endif
-        case .permissionDenied: return .permissionDenied(app)
-        case .needsPermission, .ready: return nil
-        }
+        return backend.immediateProblem(snapshot)
     }
 
     /// Convenience for UI buttons: fire and forget, errors land in `lastError`.
@@ -230,41 +239,28 @@ final class MusicPlayerHub: ObservableObject {
         isFading = false
     }
 
-    #if os(macOS)
-    /// Why a command can't go to the app now, asking for permission if it was never asked.
-    private func readinessProblem() async -> MusicPlayerError? {
-        guard bridge.isInstalled else { return .notInstalled(app) }
-        guard bridge.isRunning else { return .notRunning(app) }
-        switch await bridge.permission(ask: true) {
-        case .granted: return nil
-        case .denied: return .permissionDenied(app)
-        case .notRunning: return .notRunning(app)
-        case .undetermined: return .permissionDenied(app)
-        }
-    }
-
-    private func startFade(to target: Int, seconds: Double, pauseAtEnd: Bool, restoreVolume: Bool, fadeInFrom: Int?) async -> Result<Void, MusicPlayerError> {
+    private func startFade(_ backend: MusicPlayerBackend, to target: Int, seconds: Double, pauseAtEnd: Bool, restoreVolume: Bool, fadeInFrom: Int?) async -> Result<Void, MusicPlayerError> {
         cancelFade()
         let start: Int
         if let fadeInFrom {
-            if case .failure(let error) = await bridge.send(.setVolume(fadeInFrom)) { return .failure(error) }
-            if case .failure(let error) = await bridge.send(.play) { return .failure(error) }
+            if case .failure(let error) = await backend.send(.setVolume(fadeInFrom)) { return .failure(error) }
+            if case .failure(let error) = await backend.send(.play) { return .failure(error) }
             start = fadeInFrom
         } else {
-            switch await bridge.readVolume() {
+            switch await backend.readVolume() {
             case .success(let volume): start = volume
             case .failure(let error): return .failure(error)
             }
         }
-        let steps = MusicFade.steps(from: start, to: target, seconds: seconds)
+        let steps = MusicFade.steps(from: start, to: target, seconds: seconds, interval: backend.fadeStepInterval)
         isFading = true
-        fadeTask = Task { @MainActor [bridge] in
+        fadeTask = Task { @MainActor [weak self] in
             let began = Date()
             for step in steps {
                 let wait = step.delay - Date().timeIntervalSince(began)
                 if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
                 if Task.isCancelled { return }
-                _ = await bridge.send(.setVolume(step.volume))
+                _ = await backend.send(.setVolume(step.volume))
             }
             if Task.isCancelled { return }
             if pauseAtEnd {
@@ -272,14 +268,14 @@ final class MusicPlayerHub: ObservableObject {
                 let rest = seconds - Date().timeIntervalSince(began)
                 if rest > 0 { try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000)) }
                 if Task.isCancelled { return }
-                _ = await bridge.send(.pause)
+                _ = await backend.send(.pause)
                 if restoreVolume && start != target {
                     // Give Spotify a moment to stop before the level comes back.
                     try? await Task.sleep(nanoseconds: 300_000_000)
-                    _ = await bridge.send(.setVolume(start))
+                    _ = await backend.send(.setVolume(start))
                 }
             }
-            MusicPlayerHub.shared.fadeFinished()
+            self?.fadeFinished()
         }
         return .success(())
     }
@@ -289,7 +285,6 @@ final class MusicPlayerHub: ObservableObject {
         isFading = false
         refresh()
     }
-    #endif
 }
 
 // MARK: - Spotify over Apple Events (macOS)
@@ -300,8 +295,39 @@ import Carbon
 /// Runs Spotify's AppleScript commands on one background queue, with short timeouts so a
 /// hung Spotify can't stall Relay. Nothing here launches Spotify: every script checks that
 /// it's running first, and the hub checks before sending.
-final class SpotifyScriptingBridge: @unchecked Sendable {
+final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
     enum Permission { case granted, denied, undetermined, notRunning }
+
+    let pollInterval: TimeInterval = 2
+    /// Spotify takes a volume change in a few milliseconds.
+    let fadeStepInterval: Double = MusicFade.stepInterval
+
+    /// Reading needs the app open and Relay allowed; otherwise the launch and quit
+    /// notifications are enough.
+    func shouldPoll(_ snapshot: MusicPlayerSnapshot) -> Bool { snapshot.availability == .ready }
+
+    /// Why a command can't go to the app now, asking for permission if it was never asked.
+    func readinessProblem() async -> MusicPlayerError? {
+        guard isInstalled else { return .notInstalled(.spotify) }
+        guard isRunning else { return .notRunning(.spotify) }
+        switch await permission(ask: true) {
+        case .granted: return nil
+        case .denied: return .permissionDenied(.spotify)
+        case .notRunning: return .notRunning(.spotify)
+        case .undetermined: return .permissionDenied(.spotify)
+        }
+    }
+
+    func immediateProblem(_ snapshot: MusicPlayerSnapshot) -> MusicPlayerError? {
+        switch snapshot.availability {
+        case .unsupported: return .unsupportedDevice
+        case .notInstalled: return .notInstalled(.spotify)
+        // The hub may not have read the player yet; check the app itself.
+        case .notRunning, .deviceOffline: return isRunning ? nil : .notRunning(.spotify)
+        case .permissionDenied: return .permissionDenied(.spotify)
+        case .needsPermission, .ready, .signedOut: return nil
+        }
+    }
 
     private let bundleID = MusicPlayerApp.spotify.bundleIdentifier
     private let queue = DispatchQueue(label: "app.relay.music.spotify", qos: .userInitiated)

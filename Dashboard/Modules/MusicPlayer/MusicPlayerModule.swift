@@ -5,8 +5,8 @@ import AppKit
 
 // MARK: - Model
 
-/// Settings for a "Music Player" module: what's playing in Spotify on this Mac, with play,
-/// skip, volume and a fade-out button.
+/// Settings for a "Music Player" module: what's playing in Spotify (on this Mac, or on a
+/// computer signed in to the Spotify account), with play, skip, volume and a fade-out button.
 struct MusicPlayerModuleModel: Codable, Equatable {
     var app: MusicPlayerApp
     var showsArtwork: Bool
@@ -68,13 +68,27 @@ struct MusicPlayerModulePlugin: DashboardModulePlugin {
 
 // MARK: - Tile
 
-/// Now playing, transport, volume and Fade Out for the music app on this Mac. Every press
-/// goes through `MusicPlayerHub`, the same path as automations and Button tiles.
+/// Picks the hub for the tile's player, so a change of player in the settings swaps it.
 struct MusicPlayerTileView: View {
     @Binding var module: DashboardModuleModel
     let isLiveMode: Bool
 
-    @ObservedObject var hub: MusicPlayerHub = .shared
+    var body: some View {
+        let app: MusicPlayerApp = {
+            if case .musicPlayer(let m) = module.kind { return m.app }
+            return .spotify
+        }()
+        MusicPlayerTileContent(module: $module, isLiveMode: isLiveMode, hub: .hub(for: app))
+    }
+}
+
+/// Now playing, transport, volume and Fade Out for the tile's player. Every press goes
+/// through `MusicPlayerHub`, the same path as automations and Button tiles.
+struct MusicPlayerTileContent: View {
+    @Binding var module: DashboardModuleModel
+    let isLiveMode: Bool
+
+    @ObservedObject var hub: MusicPlayerHub
     @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Volume while the slider is being dragged, so reads don't fight the finger.
@@ -107,7 +121,16 @@ struct MusicPlayerTileView: View {
             case .permissionDenied:
                 setupState("Relay can\u{2019}t control \(model.app.title)", systemImage: "lock",
                            hint: "Turn on \(model.app.title) under Relay in Privacy & Security \u{203A} Automation.",
-                           button: "Open Settings") { Self.openAutomationSettings() }
+                           button: "Open Settings") { MusicPlayerTileView.openAutomationSettings() }
+            case .signedOut:
+                setupState("Not signed in to Spotify", systemImage: "person.crop.circle",
+                           hint: "Sign in under Settings \u{203A} Spotify.",
+                           button: "Open Spotify Settings\u{2026}") { ModuleSourceSettingsPage.spotify.open() }
+            case .deviceOffline:
+                setupState(hub.snapshot.deviceName.map { "\($0) isn\u{2019}t available" } ?? "Nothing is playing Spotify",
+                           systemImage: "wifi.slash",
+                           hint: "Open Spotify on the music computer, signed in to the same account.",
+                           button: "Check Again") { hub.refresh() }
             case .ready:
                 player
             }
@@ -181,7 +204,7 @@ struct MusicPlayerTileView: View {
 
     private func statusLine(_ snapshot: MusicPlayerSnapshot) -> String {
         if hub.isFading { return "Fading\u{2026}" }
-        var parts: [String] = [model.app.title]
+        var parts: [String] = [snapshot.deviceName ?? model.app.appName]
         switch snapshot.playback {
         case .playing: parts.append("Playing")
         case .paused: parts.append("Paused")
@@ -336,6 +359,9 @@ struct MusicPlayerTileView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+}
+
+extension MusicPlayerTileView {
     static func openAutomationSettings() {
         #if os(macOS)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
@@ -358,9 +384,9 @@ struct MusicPlayerSetupStatusView: View {
     let app: MusicPlayerApp
     @ObservedObject var hub: MusicPlayerHub
 
-    init(app: MusicPlayerApp, hub: MusicPlayerHub = .shared) {
+    init(app: MusicPlayerApp, hub: MusicPlayerHub? = nil) {
         self.app = app
-        self.hub = hub
+        self.hub = hub ?? .hub(for: app)
     }
 
     var body: some View {
@@ -387,7 +413,10 @@ struct MusicPlayerSetupStatusView: View {
         case .notRunning: return ("Not open", "moon.zzz", "Open \(app.title)", false)
         case .needsPermission: return ("Not allowed yet", "lock.open", "Allow Control", false)
         case .permissionDenied: return ("Turned off", "lock", "Open Settings", false)
-        case .ready: return ("Connected", "checkmark.circle.fill", nil, true)
+        // The tile settings show an "Open Spotify Settings…" link under this row.
+        case .signedOut: return ("Not signed in", "person.crop.circle", nil, false)
+        case .deviceOffline: return (hub.snapshot.deviceName.map { "\($0) offline" } ?? "Not playing anywhere", "wifi.slash", "Check Again", false)
+        case .ready: return (hub.snapshot.deviceName.map { "Connected to \($0)" } ?? "Connected", "checkmark.circle.fill", nil, true)
         }
     }
 
@@ -396,6 +425,7 @@ struct MusicPlayerSetupStatusView: View {
         case .notRunning: hub.openApp()
         case .needsPermission: hub.requestPermission()
         case .permissionDenied: MusicPlayerTileView.openAutomationSettings()
+        case .deviceOffline: hub.refresh()
         default: break
         }
     }

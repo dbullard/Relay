@@ -2002,12 +2002,26 @@ extension DashboardTileEditView {
 
         VStack(alignment: .leading, spacing: 12) {
             settingsSection("Player") {
-                ModuleSettingsRow("App") {
-                    Text(currentModel.app.title)
-                        .foregroundStyle(.secondary)
+                ModuleSettingsRow("Player") {
+                    Picker("Player", selection: Binding(
+                        get: { currentModel.app },
+                        set: { v in var u = currentModel; u.app = v; update(u) }
+                    )) {
+                        ForEach(MusicPlayerApp.allCases) { app in
+                            Text(app.pickerTitle).tag(app)
+                        }
+                    }
+                    .labelsHidden()
                 }
                 MusicPlayerSetupStatusView(app: currentModel.app)
-                ModuleSettingsFootnote("Controls the \(currentModel.app.title) app on the Mac running Relay, as its AppleScript commands do. Relay doesn\u{2019}t sign in to \(currentModel.app.title) or play anything itself; macOS asks once whether Relay may control it.")
+                    .id(currentModel.app)
+                switch currentModel.app {
+                case .spotify:
+                    ModuleSettingsFootnote("Controls the Spotify app on the Mac running Relay, as its AppleScript commands do. Relay doesn\u{2019}t sign in to Spotify or play anything itself; macOS asks once whether Relay may control it.")
+                case .spotifyAccount:
+                    ModuleSettingsFootnote("Controls Spotify on another computer, such as a PC playing hallway music, through the Spotify account Relay is signed in to. Sign in and choose the computer in Settings \u{203A} Spotify.")
+                    ModuleSourceSettingsLink(page: .spotify)
+                }
             }
             settingsSection("Show") {
                 Toggle("Album art", isOn: Binding(
