@@ -75,6 +75,55 @@ final class PCOLiveSessionTests: XCTestCase {
         XCTAssertEqual(state.controller?.name, "Ada Lee")
     }
 
+    func testLiveAsPlanningCenterSendsItAfterAService() throws {
+        // Trimmed from a real response (2026-12-13, a past plan): nobody controls it, no
+        // current item, and a next item time whose item is null.
+        let json = """
+        {"data":{"type":"Live","id":"92718373",
+          "attributes":{"can_chat":true,"can_control":true,"can_control_video_feed":true,"can_take_control":true,
+            "chat_room_channel":"organization_1_2","dates":"December 9, 2026","live_channel":"live_1_2_plan_3_4",
+            "series_title":null,"title":null},
+          "relationships":{"controller":{"data":null},"current_item_time":{"data":null},
+            "next_item_time":{"data":{"id":"229707396","type":"ItemTime"}}}},
+         "included":[{"type":"ItemTime","id":"229707396",
+           "attributes":{"exclude":false,"length":4828,"length_offset":null,"live_end_at":null,"live_start_at":null},
+           "relationships":{"item":{"data":null},"plan":{"data":{"id":"92718373","type":"Plan"}},
+             "plan_time":{"data":{"id":"229707396","type":"PlanTime"}}}}],
+         "meta":{"can_include":["controller","current_item_time","items","next_item_time","service_type"]}}
+        """
+        let state = PCOLiveState(envelope: try JSONDecoder().decode(PCOLiveEnvelope.self, from: Data(json.utf8)))
+        XCTAssertFalse(state.isRunning)
+        XCTAssertNil(state.controller)
+        XCTAssertNil(state.nextItemID)
+        XCTAssertTrue(state.canControl)
+        XCTAssertTrue(state.canTakeControl)
+    }
+
+    func testItemsWithOddArrangementSequencesStillDecode() throws {
+        // A plan's items failed to decode when one item's sequence held non-strings.
+        let json = """
+        {"title":"Song","item_type":"song","length":240,
+         "custom_arrangement_sequence_full":[{"label":"Verse","number":1},{"name":"Chorus"},null,7,"Bridge"],
+         "custom_arrangement_sequence_short":["V1","C"],
+         "custom_arrangement_sequence":{"unexpected":true}}
+        """
+        let item = try JSONDecoder().decode(ItemAttr.self, from: Data(json.utf8))
+        XCTAssertEqual(item.title, "Song")
+        XCTAssertEqual(item.length, 240)
+        XCTAssertEqual(item.custom_arrangement_sequence_full, ["Verse 1", "Chorus", "7", "Bridge"])
+        XCTAssertEqual(item.custom_arrangement_sequence_short, ["V1", "C"])
+        XCTAssertNil(item.custom_arrangement_sequence)
+    }
+
+    func testUnnamedServiceTimeShowsItsStartTime() throws {
+        let start = date("2026-12-13T16:30:00Z")
+        let unnamed = PCOLivePlanOutline.ServiceTime(id: "t", name: " ", startsAt: start, liveStartsAt: nil, itemIDs: [], plannedStarts: [:])
+        XCTAssertEqual(PCOLiveClock.serviceTimeLabel(unnamed, timeZone: TimeZone(identifier: "UTC")!, locale: Locale(identifier: "en_US")),
+                       "4:30\u{202F}PM")
+        let named = PCOLivePlanOutline.ServiceTime(id: "t", name: "10:30 AM", startsAt: start, liveStartsAt: nil, itemIDs: [], plannedStarts: [:])
+        XCTAssertEqual(PCOLiveClock.serviceTimeLabel(named), "10:30 AM")
+    }
+
     // MARK: - Plan outline
 
     private let itemsJSON = """
@@ -346,6 +395,9 @@ final class PCOLiveSessionTests: XCTestCase {
         XCTAssertNil(PCORateLimitPacing.State(limit: nil, count: "3", period: nil))
         XCTAssertNil(PCORateLimitPacing.State(limit: "0", count: "3", period: nil))
         XCTAssertEqual(PCORateLimitPacing.State(limit: "75", count: "1", period: nil)?.periodSeconds, 20)
+        // What Planning Center actually sends (2026-12-13): a bare number of seconds.
+        XCTAssertEqual(PCORateLimitPacing.State(limit: "100", count: "4", period: "20"),
+                       .init(limit: 100, count: 4, periodSeconds: 20))
     }
 
     func testRetryAfterIsHonoured() {

@@ -385,7 +385,7 @@ enum PCOLiveClock {
             next: entry(nextID),
             remainingSeconds: remaining,
             itemElapsedSeconds: itemElapsed,
-            serviceTimeName: serviceTime.map(\.name).flatMap { $0.isEmpty ? nil : $0 },
+            serviceTimeName: serviceTime.flatMap(Self.serviceTimeLabel),
             serviceElapsedSeconds: serviceStart.map { Int(now.timeIntervalSince($0).rounded(.down)) },
             serviceRemainingSeconds: plannedEnd.map { Int($0.timeIntervalSince(now).rounded(.down)) },
             projectedEnd: projectedEnd,
@@ -410,6 +410,24 @@ enum PCOLiveClock {
     }
 
     /// "4:05", "1:02:03", or "+0:12" for overrun when `signed`.
+    /// The service time's name, or its start time when it has none (Planning Center leaves
+    /// most service times unnamed).
+    static func serviceTimeLabel(_ time: PCOLivePlanOutline.ServiceTime) -> String? {
+        serviceTimeLabel(time, timeZone: .current, locale: .current)
+    }
+
+    static func serviceTimeLabel(_ time: PCOLivePlanOutline.ServiceTime, timeZone: TimeZone, locale: Locale) -> String? {
+        let name = time.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { return name }
+        guard let start = time.startsAt else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter.string(from: start)
+    }
+
     static func format(seconds: Int, signed: Bool = false) -> String {
         let magnitude = abs(seconds)
         let hours = magnitude / 3600

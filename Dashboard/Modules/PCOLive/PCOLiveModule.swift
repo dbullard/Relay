@@ -195,7 +195,7 @@ struct PCOLiveTileView: View {
     }
 
     /// The first line of a Planning Center error, without the URL path detail.
-    static func shortError(_ text: String) -> String {
+    nonisolated static func shortError(_ text: String) -> String {
         let first = text.split(separator: "\n").first.map(String.init) ?? text
         if first.hasPrefix("HTTP 401") || first.hasPrefix("HTTP 403") {
             return "Planning Center refused the request. Sign in again, or check you can view this plan's LIVE."
