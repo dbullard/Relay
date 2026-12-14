@@ -77,7 +77,7 @@ struct ExternalDevicesSettingsView: View {
     @State private var selectedDiscoveryKeys: Set<String> = []
     @FocusState private var isListFocused: Bool
     private let hiddenKinds: Set<ExternalDeviceKind> = {
-        var set: Set<ExternalDeviceKind> = [.lightingConsole, .genericOsc]
+        var set: Set<ExternalDeviceKind> = []
         if !RelayBuildConfig.isVistaIntegrationEnabled {
             set.insert(.vistaConsole)
         }
@@ -1964,7 +1964,7 @@ private struct ExternalDeviceDetailEditor: View {
             if kind == .vistaConsole && !RelayBuildConfig.isVistaIntegrationEnabled {
                 return false
             }
-            return kind != .lightingConsole && kind != .genericOsc
+            return true
         }
     )
 
@@ -3293,9 +3293,14 @@ private struct ExternalDeviceDetailEditor: View {
                                         }
 
                                         SecureField("TLS Password", text: Binding<String>(
-                                            get: { device.consoleTLSPassword ?? "" },
+                                            get: { device.resolvedConsoleTLSPassword ?? "" },
                                             set: {
-                                                device.consoleTLSPassword = $0
+                                                if Keychain.usesSystemKeychain {
+                                                    ConsoleTLSPasswordStore.setPassword($0, for: device.id)
+                                                    device.consoleTLSPassword = nil
+                                                } else {
+                                                    device.consoleTLSPassword = $0
+                                                }
                                                 onChange()
                                             }
                                         ))
@@ -4309,10 +4314,6 @@ private struct ExternalDeviceDetailEditor: View {
             return "Use the host/IP and control port for your Sennheiser monitoring/control endpoint (e.g., Control Cockpit or receiver API)."
         case .klangProcessor:
             return nil
-        case .lightingConsole:
-            return "Use the console's OSC or remote control port."
-        case .genericOsc:
-            return "Standard OSC devices often use ports like 8000 or 9000."
         }
     }
 
