@@ -7,7 +7,7 @@ Relay can receive and send MIDI on Mac.
 ## Enable MIDI receive
 
 1. Open `Relay > Settings`.
-2. Select **MIDI & OSC Input**.
+2. Select **MIDI, OSC & Timecode**, under Connections.
 3. Switch to `MIDI`.
 4. Turn on `MIDI Input`.
 5. Choose all sources or a specific input.
@@ -21,7 +21,17 @@ Relay can receive and send MIDI on Mac.
 - Timecode display workflows — Relay includes a built-in MIDI timecode parser for the Timecode module and DAW Transport's timecode display mode.
 - DAW Transport module workflows. On a Mac, the module adds Relay's own **Relay HUI In** and **Relay HUI Out** ports, for a DAW on the same Mac. MIDI triggers, the Timecode module and MIDI pickers ignore Relay's own ports (these two and the **Relay Timecode** output), so Relay never hears its own output.
 
-The `MIDI & OSC Input` page also shows message counts and the last received MIDI event, which makes it much easier to verify routing before you build an automation.
+The **MIDI, OSC & Timecode** page also shows message counts and the last received MIDI event, which makes it much easier to verify routing before you build an automation.
+
+## Send MIDI timecode
+
+On a Mac, Relay can pass on timecode it receives as MIDI timecode (MTC), so lighting, video, and DAW apps can chase it without a network MIDI session.
+
+1. Open `Relay > Settings` → **MIDI, OSC & Timecode**.
+2. Under **Timecode Out**, set **Send MIDI timecode** to the timecode to pass on: an LTC audio input on this Mac, or a linked Relay computer that shares its timecode.
+3. Set **MIDI output**. **Relay Timecode (virtual port)** is a MIDI input other apps on this Mac can pick; or choose a MIDI interface or network session to send to another device.
+
+Relay doesn't send MIDI timecode it hears on its own MIDI inputs back out, so it can't loop timecode between devices.
 
 ## Troubleshooting
 
