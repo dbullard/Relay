@@ -141,7 +141,8 @@ enum SmartLightActionService {
         execute(nodeId: nodeId, profileID: profileID, deviceIDs: [deviceID], action: action, center: center)
     }
 
-    private static func runAction(
+    /// Internal (not private) so tests can drive it with `MockSmartLightProvider`.
+    static func runAction(
         provider: any SmartLightProvider,
         profileID: UUID,
         deviceID: String,
@@ -149,28 +150,39 @@ enum SmartLightActionService {
     ) async throws -> SmartLightDeviceState {
         switch action.kind {
         case .turnOn:
-            return try await provider.setPower(deviceID: deviceID, isOn: true)
+            return try await setPower(provider: provider, profileID: profileID, deviceID: deviceID, isOn: true)
         case .turnOff:
-            return try await provider.setPower(deviceID: deviceID, isOn: false)
+            return try await setPower(provider: provider, profileID: profileID, deviceID: deviceID, isOn: false)
         case .toggle:
-            // Groups and some devices don't support state reads — default to turning on if unknown.
-            let current = (try? await provider.getDeviceState(deviceID: deviceID)) ?? SmartLightDeviceState()
-            return try await provider.setPower(deviceID: deviceID, isOn: !(current.isOn ?? true))
+            // Groups and some devices can't report their state. Fall back to the last state Relay set or
+            // read, and if there is none, turn the light on (a dark stage is the worse surprise).
+            let current = try? await provider.getDeviceState(deviceID: deviceID)
+            let remembered = await SmartLightPowerMemory.shared.lastKnown(profileID: profileID, deviceID: deviceID)
+            let isOn = current?.isOn ?? remembered ?? false
+            return try await setPower(provider: provider, profileID: profileID, deviceID: deviceID, isOn: !isOn)
         case .setBrightness:
             guard let brightness = action.brightnessPercent else {
                 throw SmartLightProviderError.invalidConfiguration("Enter a brightness value before running this node.")
             }
-            return try await provider.setBrightness(deviceID: deviceID, percent: brightness)
+            // Level changes can arrive many times a second (a fader linked to this node): only the
+            // latest waiting value is sent once the previous request finishes.
+            return try await SmartLightCommandCoalescer.shared.submit(key: coalescingKey(profileID, deviceID, "level")) {
+                try await provider.setBrightness(deviceID: deviceID, percent: brightness)
+            }
         case .setColor:
             guard let color = action.color else {
                 throw SmartLightProviderError.invalidConfiguration("Choose a color before running this node.")
             }
-            return try await provider.setColor(deviceID: deviceID, color: color)
+            return try await SmartLightCommandCoalescer.shared.submit(key: coalescingKey(profileID, deviceID, "color")) {
+                try await provider.setColor(deviceID: deviceID, color: color)
+            }
         case .setColorTemperature:
             guard let kelvin = action.colorTemperatureKelvin else {
                 throw SmartLightProviderError.invalidConfiguration("Enter a color temperature before running this node.")
             }
-            return try await provider.setColorTemperature(deviceID: deviceID, kelvin: kelvin)
+            return try await SmartLightCommandCoalescer.shared.submit(key: coalescingKey(profileID, deviceID, "color")) {
+                try await provider.setColorTemperature(deviceID: deviceID, kelvin: kelvin)
+            }
         case .activateScene:
             guard let rawSceneID = action.sceneID, !rawSceneID.isEmpty else {
                 throw SmartLightProviderError.invalidConfiguration("Choose a scene before running this node.")
@@ -198,7 +210,7 @@ enum SmartLightActionService {
             // (Govee) enough time to process each command before the next arrives.
             for i in 0..<count {
                 if i == 0 {
-                    try await provider.setPower(deviceID: deviceID, isOn: true)
+                    _ = try await setPower(provider: provider, profileID: profileID, deviceID: deviceID, isOn: true)
                     try await Task.sleep(nanoseconds: 500_000_000)
                 }
                 try await provider.setPower(deviceID: deviceID, isOn: false)
@@ -210,8 +222,26 @@ enum SmartLightActionService {
             }
             return SmartLightDeviceState(isOn: true, isReachable: true)
         case .queryState:
-            return try await provider.getDeviceState(deviceID: deviceID)
+            let state = try await provider.getDeviceState(deviceID: deviceID)
+            await SmartLightPowerMemory.shared.record(state.isOn, profileID: profileID, deviceID: deviceID)
+            return state
         }
+    }
+
+    private static func setPower(
+        provider: any SmartLightProvider,
+        profileID: UUID,
+        deviceID: String,
+        isOn: Bool
+    ) async throws -> SmartLightDeviceState {
+        let state = try await provider.setPower(deviceID: deviceID, isOn: isOn)
+        await SmartLightPowerMemory.shared.record(state.isOn ?? isOn, profileID: profileID, deviceID: deviceID)
+        return state
+    }
+
+    /// Colour and colour temperature share a key: whichever was sent last is what the light should show.
+    private static func coalescingKey(_ profileID: UUID, _ deviceID: String, _ channel: String) -> String {
+        "\(profileID.uuidString)|\(deviceID)|\(channel)"
     }
 
     private static func successMessage(for action: SmartLightActionKind, profileName: String, deviceCount: Int) -> String {

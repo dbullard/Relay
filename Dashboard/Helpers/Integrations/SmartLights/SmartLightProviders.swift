@@ -26,11 +26,26 @@ private actor HueCatalogCache {
     }
 }
 
-private final class HueBridgeURLSessionDelegate: NSObject, URLSessionDelegate {
-    private let allowedHostnames: [String]
+/// Checks the bridge's certificate with `HueBridgeTrust` and remembers what it saw, so the provider can
+/// save a learned bridge ID and explain a rejection instead of reporting "could not reach".
+nonisolated final class HueBridgeURLSessionDelegate: NSObject, URLSessionDelegate, @unchecked Sendable {
+    private let expectedBridgeID: String?
+    private let lock = NSLock()
+    private var _observedBridgeID: String?
+    private var _lastRejection: String?
 
-    init(allowedHostnames: [String]) {
-        self.allowedHostnames = allowedHostnames
+    init(expectedBridgeID: String?) {
+        self.expectedBridgeID = expectedBridgeID
+    }
+
+    var observedBridgeID: String? {
+        lock.lock(); defer { lock.unlock() }
+        return _observedBridgeID
+    }
+
+    var lastRejection: String? {
+        lock.lock(); defer { lock.unlock() }
+        return _lastRejection
     }
 
     func urlSession(
@@ -38,20 +53,68 @@ private final class HueBridgeURLSessionDelegate: NSObject, URLSessionDelegate {
         didReceive challenge: URLAuthenticationChallenge,
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-           let trust = challenge.protectionSpace.serverTrust {
-            for hostname in allowedHostnames where !hostname.isEmpty {
-                SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, hostname as CFString))
-                var error: CFError?
-                if SecTrustEvaluateWithError(trust, &error) {
-                    completionHandler(.useCredential, URLCredential(trust: trust))
-                    return
-                }
-            }
-            completionHandler(.cancelAuthenticationChallenge, nil)
-        } else {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
             completionHandler(.performDefaultHandling, nil)
+            return
         }
+        switch HueBridgeTrust.evaluate(trust: trust, expectedBridgeID: expectedBridgeID) {
+        case .trusted(let bridgeID):
+            lock.lock()
+            _observedBridgeID = bridgeID
+            _lastRejection = nil
+            lock.unlock()
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        case .rejected(let reason):
+            lock.lock()
+            _lastRejection = reason
+            lock.unlock()
+            print("[Relay] [Hue] TLS rejected: \(reason)")
+            completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+    }
+}
+
+/// One URLSession per Hue profile, reused across commands.
+///
+/// Relay used to build a new delegate-backed URLSession for every request and never invalidate it, so each
+/// command leaked a session (a session keeps its delegate until invalidated) and paid a fresh TLS
+/// handshake. The bridge only serves a handful of connections, so reusing keep-alive connections matters
+/// during a busy service. A session is rebuilt when the profile's host or bridge ID changes.
+nonisolated final class HueBridgeSessionPool: @unchecked Sendable {
+    static let shared = HueBridgeSessionPool()
+
+    private struct Entry {
+        var host: String
+        var bridgeID: String?
+        var session: URLSession
+        var delegate: HueBridgeURLSessionDelegate
+    }
+
+    private let lock = NSLock()
+    private var entries: [UUID: Entry] = [:]
+
+    func session(for profileID: UUID, host: String, bridgeID: String?, timeout: TimeInterval) -> (URLSession, HueBridgeURLSessionDelegate) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let entry = entries[profileID], entry.host == host, entry.bridgeID == bridgeID {
+            return (entry.session, entry.delegate)
+        }
+        entries[profileID]?.session.finishTasksAndInvalidate()
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = timeout
+        config.timeoutIntervalForResource = timeout
+        config.httpMaximumConnectionsPerHost = 2
+        let delegate = HueBridgeURLSessionDelegate(expectedBridgeID: bridgeID)
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        entries[profileID] = Entry(host: host, bridgeID: bridgeID, session: session, delegate: delegate)
+        return (session, delegate)
+    }
+
+    func invalidate(profileID: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeValue(forKey: profileID)?.session.finishTasksAndInvalidate()
     }
 }
 
@@ -60,9 +123,14 @@ struct HueSmartLightProvider: SmartLightProvider {
     let profile: SmartLightProfile
 
     private let timeout: TimeInterval = 5
+    /// Tests pass a session backed by a stub URLProtocol; the app uses `HueBridgeSessionPool`.
+    private let sessionOverride: URLSession?
+    private let secrets: SmartLightKeychainStore
 
-    init(profile: SmartLightProfile) {
+    init(profile: SmartLightProfile, session: URLSession? = nil, secrets: SmartLightKeychainStore = .shared) {
         self.profile = profile
+        self.sessionOverride = session
+        self.secrets = secrets
     }
 
     func discoverDevices() async throws -> [SmartLightDevice] {
@@ -78,19 +146,13 @@ struct HueSmartLightProvider: SmartLightProvider {
                   let light = catalog.lightsByID[lightID] else {
                 return nil
             }
-            let mappedScenes = (device.groupID.flatMap { catalog.scenesByOwner[$0] } ?? []).map {
-                SmartLightSceneSummary(id: $0.id, name: $0.name)
-            }
-            var capabilities = light.capabilities
-            if !mappedScenes.isEmpty {
-                capabilities.insert(.scene)
-            }
+            let mappedScenes = catalog.scenes(deviceID: device.id, lightID: lightID)
             return SmartLightDevice(
                 id: lightID,
                 providerType: providerType,
                 name: device.metadata.name,
                 model: device.productData.modelID,
-                capabilities: capabilities,
+                capabilities: sceneAwareCapabilities(from: light, scenes: mappedScenes),
                 isOnline: true,
                 scenes: mappedScenes,
                 currentState: light.deviceState
@@ -183,42 +245,47 @@ struct HueSmartLightProvider: SmartLightProvider {
             return cached
         }
 
-        // One session for all three parallel fetches — avoids creating a new URLSession per request.
-        let session = makeSession()
-        async let devicesData = performRequest(path: "/clip/v2/resource/device", applicationKey: applicationKey, session: session)
-        async let lightsData = performRequest(path: "/clip/v2/resource/light", applicationKey: applicationKey, session: session)
-        async let scenesData = performRequest(path: "/clip/v2/resource/scene", applicationKey: applicationKey, session: session)
+        async let devicesData = performRequest(path: "/clip/v2/resource/device", applicationKey: applicationKey)
+        async let lightsData = performRequest(path: "/clip/v2/resource/light", applicationKey: applicationKey)
+        async let scenesData = performRequest(path: "/clip/v2/resource/scene", applicationKey: applicationKey)
+        // Rooms and zones only map scenes to lights; a failure there must not stop the lights loading.
+        async let roomsData = try? performRequest(path: "/clip/v2/resource/room", applicationKey: applicationKey)
+        async let zonesData = try? performRequest(path: "/clip/v2/resource/zone", applicationKey: applicationKey)
 
-        let devices = try JSONDecoder().decode(HueResourceEnvelope<HueDeviceResource>.self, from: try await devicesData).data
-        let lights = try JSONDecoder().decode(HueResourceEnvelope<HueLightResource>.self, from: try await lightsData).data
-        let sceneResources = try JSONDecoder().decode(HueResourceEnvelope<HueSceneResource>.self, from: try await scenesData).data
+        let devices = try decodeEnvelope(HueDeviceResource.self, from: try await devicesData)
+        let lights = try decodeEnvelope(HueLightResource.self, from: try await lightsData)
+        let sceneResources = try decodeEnvelope(HueSceneResource.self, from: try await scenesData)
+        let rooms = (await roomsData).flatMap { try? JSONDecoder().decode(HueResourceEnvelope<HueGroupResource>.self, from: $0).data } ?? []
+        let zones = (await zonesData).flatMap { try? JSONDecoder().decode(HueResourceEnvelope<HueGroupResource>.self, from: $0).data } ?? []
 
-        let scenesByOwner = Dictionary(
-            grouping: sceneResources.compactMap { scene -> (String, HueSceneResource)? in
-                guard let groupID = scene.groupID else { return nil }
-                return (groupID, scene)
-            },
-            by: \.0
-        )
-        .mapValues { $0.map(\.1) }
-
-        let catalog = HueCatalog(
-            devices: devices,
-            lightsByID: Dictionary(uniqueKeysWithValues: lights.map { ($0.id, $0) }),
-            scenesByOwner: scenesByOwner
-        )
+        let catalog = HueCatalog(devices: devices, lights: lights, scenes: sceneResources, groups: rooms + zones)
         await HueCatalogCache.shared.store(catalog, for: profile.id)
         return catalog
     }
 
-    private func resolveLightTarget(for deviceID: String, applicationKey: String) async throws -> HueResolvedLightTarget {
-        let catalog = try await loadCatalog(applicationKey: applicationKey)
+    private func decodeEnvelope<Resource: Decodable>(_ type: Resource.Type, from data: Data) throws -> [Resource] {
+        do {
+            return try JSONDecoder().decode(HueResourceEnvelope<Resource>.self, from: data).data
+        } catch {
+            throw SmartLightProviderError.transportFailure("Relay could not read the Hue bridge's reply. The bridge may need a firmware update.")
+        }
+    }
 
+    private func resolveLightTarget(for deviceID: String, applicationKey: String) async throws -> HueResolvedLightTarget {
+        if let target = resolveLightTarget(for: deviceID, in: try await loadCatalog(applicationKey: applicationKey)) {
+            return target
+        }
+        // The cached catalog may predate a light being added or re-paired: look again before giving up.
+        if let target = resolveLightTarget(for: deviceID, in: try await loadCatalog(applicationKey: applicationKey, bypassCache: true)) {
+            return target
+        }
+        throw SmartLightProviderError.invalidConfiguration("The saved Hue light could not be found. Refresh devices and choose the light again.")
+    }
+
+    private func resolveLightTarget(for deviceID: String, in catalog: HueCatalog) -> HueResolvedLightTarget? {
         if let directDevice = catalog.devices.first(where: { $0.lightServiceIDs.contains(deviceID) }),
            let light = catalog.lightsByID[deviceID] {
-            let scenes = (directDevice.groupID.flatMap { catalog.scenesByOwner[$0] } ?? []).map {
-                SmartLightSceneSummary(id: $0.id, name: $0.name)
-            }
+            let scenes = catalog.scenes(deviceID: directDevice.id, lightID: deviceID)
             return HueResolvedLightTarget(
                 lightID: deviceID,
                 name: directDevice.metadata.name,
@@ -230,9 +297,7 @@ struct HueSmartLightProvider: SmartLightProvider {
         if let legacyDevice = catalog.devices.first(where: { $0.id == deviceID }),
            let lightID = legacyDevice.lightServiceIDs.first(where: { catalog.lightsByID[$0] != nil }),
            let light = catalog.lightsByID[lightID] {
-            let scenes = (legacyDevice.groupID.flatMap { catalog.scenesByOwner[$0] } ?? []).map {
-                SmartLightSceneSummary(id: $0.id, name: $0.name)
-            }
+            let scenes = catalog.scenes(deviceID: legacyDevice.id, lightID: lightID)
             return HueResolvedLightTarget(
                 lightID: lightID,
                 name: legacyDevice.metadata.name,
@@ -240,8 +305,7 @@ struct HueSmartLightProvider: SmartLightProvider {
                 scenes: scenes
             )
         }
-
-        throw SmartLightProviderError.invalidConfiguration("The saved Hue light could not be found. Refresh devices and choose the light again.")
+        return nil
     }
 
     private func ensureCapability(_ capability: SmartLightCapability, for target: HueResolvedLightTarget) throws {
@@ -260,8 +324,7 @@ struct HueSmartLightProvider: SmartLightProvider {
 
     private func fetchLightState(lightID: String, applicationKey: String) async throws -> SmartLightDeviceState {
         let data = try await performRequest(path: "/clip/v2/resource/light/\(lightID)", applicationKey: applicationKey)
-        let response = try JSONDecoder().decode(HueResourceEnvelope<HueLightResource>.self, from: data)
-        guard let light = response.data.first else {
+        guard let light = try decodeEnvelope(HueLightResource.self, from: data).first else {
             throw SmartLightProviderError.transportFailure("Relay could not read the Hue light state.")
         }
         return light.deviceState
@@ -288,15 +351,19 @@ struct HueSmartLightProvider: SmartLightProvider {
     }
 
     private func requiredSecret(_ kind: SmartLightSecretKind, label: String) throws -> String {
-        guard let secret = SmartLightKeychainStore.shared.loadSecret(profileID: profile.id, kind: kind),
+        guard let secret = secrets.loadSecret(profileID: profile.id, kind: kind),
               !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SmartLightProviderError.secretMissing(label)
         }
         return secret
     }
 
+    private var trimmedHost: String {
+        profile.host.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func makeURL(path: String) throws -> URL {
-        let host = profile.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = trimmedHost
         guard !host.isEmpty else {
             throw SmartLightProviderError.invalidConfiguration("Enter a Hue bridge IP address or host name in Smart Lights settings.")
         }
@@ -306,29 +373,64 @@ struct HueSmartLightProvider: SmartLightProvider {
         return url
     }
 
-    private func makeSession() -> URLSession {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = timeout
-        config.timeoutIntervalForResource = timeout
-        return URLSession(
-            configuration: config,
-            delegate: HueBridgeURLSessionDelegate(allowedHostnames: tlsValidationNames()),
-            delegateQueue: nil
-        )
+    /// The bridge ID the bridge's certificate carried on this profile's latest connection.
+    var observedBridgeID: String? {
+        sessionAndDelegate().1?.observedBridgeID
     }
 
-    private func tlsValidationNames() -> [String] {
-        [profile.bridgeIdentifier, profile.host]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+    private func sessionAndDelegate() -> (URLSession, HueBridgeURLSessionDelegate?) {
+        if let sessionOverride {
+            return (sessionOverride, nil)
+        }
+        let (session, delegate) = HueBridgeSessionPool.shared.session(
+            for: profile.id,
+            host: trimmedHost,
+            bridgeID: HueBridgeTrust.normalizedBridgeID(profile.bridgeIdentifier),
+            timeout: timeout
+        )
+        return (session, delegate)
+    }
+
+    /// Sends one request, pacing writes per bridge and retrying once when a retry is likely to help.
+    private func send(_ request: URLRequest, authenticated: Bool) async throws -> (Data, HTTPURLResponse) {
+        let (session, delegate) = sessionAndDelegate()
+        let isWrite = (request.httpMethod ?? "GET") != "GET"
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                if isWrite {
+                    await SmartLightRateGate.shared.waitForSlot(key: "hue|\(trimmedHost.lowercased())", interval: SmartLightPacing.hueCommandInterval)
+                }
+                let (data, response) = try await session.data(for: request)
+                guard let http = response as? HTTPURLResponse else {
+                    throw SmartLightProviderError.transportFailure("Relay received an invalid response from the Hue bridge.")
+                }
+                logHueResponse(request: request, response: http, data: data, authenticated: authenticated)
+                // 429 / 503: the bridge is overloaded. Back off once, then report it.
+                if attempt == 1, http.statusCode == 429 || http.statusCode == 503 {
+                    try? await Task.sleep(for: SmartLightRetryPolicy.retryDelay)
+                    continue
+                }
+                await rememberLearnedBridgeID(from: delegate)
+                return (data, http)
+            } catch let error as SmartLightProviderError {
+                throw error
+            } catch {
+                if attempt == 1, SmartLightRetryPolicy.isTransient(error) {
+                    try? await Task.sleep(for: SmartLightRetryPolicy.retryDelay)
+                    continue
+                }
+                throw mapTransportError(error, delegate: delegate)
+            }
+        }
     }
 
     private func performRequest(
         path: String,
         method: String = "GET",
         applicationKey: String,
-        bodyData: Data? = nil,
-        session: URLSession? = nil
+        bodyData: Data? = nil
     ) async throws -> Data {
         let url = try makeURL(path: path)
         var request = URLRequest(url: url, timeoutInterval: timeout)
@@ -339,36 +441,21 @@ struct HueSmartLightProvider: SmartLightProvider {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = bodyData
         }
-        do {
-            let (data, response) = try await (session ?? makeSession()).data(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                throw SmartLightProviderError.transportFailure("Relay received an invalid response from the Hue bridge.")
-            }
-            logHueResponse(request: request, response: http, data: data, authenticated: true)
-            if http.statusCode == 401 { throw SmartLightProviderError.invalidAPIKey }
-            if http.statusCode == 403 { throw SmartLightProviderError.bridgePairingRequired }
-            guard (200..<300).contains(http.statusCode) else {
-                throw SmartLightProviderError.transportFailure("Hue bridge request failed with status \(http.statusCode).")
-            }
+        let (data, http) = try await send(request, authenticated: true)
+        switch http.statusCode {
+        case 200..<300:
             return data
-        } catch let error as SmartLightProviderError {
-            throw error
-        } catch {
-            if let urlError = error as? URLError {
-                if urlError.code == .timedOut {
-                    throw SmartLightProviderError.requestTimedOut
-                }
-                if [
-                    URLError.serverCertificateUntrusted,
-                    .serverCertificateHasBadDate,
-                    .serverCertificateHasUnknownRoot,
-                    .serverCertificateNotYetValid,
-                    .secureConnectionFailed
-                ].contains(urlError.code) {
-                    throw SmartLightProviderError.transportFailure("Relay could not verify the Hue bridge's secure certificate. Check the saved host or bridge ID and try again.")
-                }
-            }
-            throw SmartLightProviderError.unreachableHost(profile.host)
+        case 401, 403:
+            throw SmartLightProviderError.bridgePairingRequired
+        case 404:
+            await HueCatalogCache.shared.invalidate(for: profile.id)
+            throw SmartLightProviderError.invalidConfiguration("That Hue light or scene no longer exists on the bridge. Refresh devices and choose it again.")
+        case 429:
+            throw SmartLightProviderError.rateLimited
+        case 503:
+            throw SmartLightProviderError.transportFailure("The Hue bridge is busy. Try again in a moment.")
+        default:
+            throw SmartLightProviderError.transportFailure("Hue bridge request failed with status \(http.statusCode).")
         }
     }
 
@@ -378,30 +465,47 @@ struct HueSmartLightProvider: SmartLightProvider {
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = bodyData
-        do {
-            let (data, response) = try await makeSession().data(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                throw SmartLightProviderError.bridgePairingRequired
+        let (data, http) = try await send(request, authenticated: false)
+        guard (200..<300).contains(http.statusCode) else {
+            throw SmartLightProviderError.bridgePairingRequired
+        }
+        return data
+    }
+
+    private func mapTransportError(_ error: Error, delegate: HueBridgeURLSessionDelegate?) -> SmartLightProviderError {
+        guard let urlError = error as? URLError else {
+            return .unreachableHost(trimmedHost)
+        }
+        if urlError.code == .timedOut {
+            return .requestTimedOut
+        }
+        let certificateCodes: [URLError.Code] = [
+            .cancelled,
+            .serverCertificateUntrusted,
+            .serverCertificateHasBadDate,
+            .serverCertificateHasUnknownRoot,
+            .serverCertificateNotYetValid,
+            .secureConnectionFailed
+        ]
+        if certificateCodes.contains(urlError.code) {
+            if let reason = delegate?.lastRejection {
+                return .transportFailure(reason)
             }
-            logHueResponse(request: request, response: http, data: data, authenticated: false)
-            guard (200..<300).contains(http.statusCode) else {
-                throw SmartLightProviderError.bridgePairingRequired
+            if urlError.code != .cancelled {
+                return .transportFailure("Relay could not verify the Hue bridge's secure certificate. Check the saved host or bridge ID and try again.")
             }
-            return data
-        } catch let error as SmartLightProviderError {
-            throw error
-        } catch {
-            if let urlError = error as? URLError,
-               [
-                    URLError.serverCertificateUntrusted,
-                    .serverCertificateHasBadDate,
-                    .serverCertificateHasUnknownRoot,
-                    .serverCertificateNotYetValid,
-                    .secureConnectionFailed
-               ].contains(urlError.code) {
-                throw SmartLightProviderError.transportFailure("Relay could not verify the Hue bridge's secure certificate. Check the saved host or bridge ID and try again.")
-            }
-            throw SmartLightProviderError.unreachableHost(profile.host)
+        }
+        return .unreachableHost(trimmedHost)
+    }
+
+    /// Saves the bridge ID the certificate carried the first time Relay connects, so later connections
+    /// insist on the same bridge.
+    private func rememberLearnedBridgeID(from delegate: HueBridgeURLSessionDelegate?) async {
+        guard HueBridgeTrust.normalizedBridgeID(profile.bridgeIdentifier) == nil,
+              let learned = delegate?.observedBridgeID else { return }
+        let profileID = profile.id
+        await MainActor.run {
+            SmartLightProfilesStore.shared.recordLearnedBridgeID(learned, for: profileID)
         }
     }
 
@@ -438,11 +542,19 @@ struct GoveeSmartLightProvider: SmartLightProvider {
     let providerType: SmartLightProviderType = .govee
     let profile: SmartLightProfile
     private let session: URLSession
-    private let baseURL = URL(string: "https://openapi.api.govee.com")!
+    private let baseURL: URL
+    private let secrets: SmartLightKeychainStore
 
-    init(profile: SmartLightProfile, session: URLSession = .shared) {
+    init(
+        profile: SmartLightProfile,
+        session: URLSession = .shared,
+        baseURL: URL = URL(string: "https://openapi.api.govee.com")!,
+        secrets: SmartLightKeychainStore = .shared
+    ) {
         self.profile = profile
         self.session = session
+        self.baseURL = baseURL
+        self.secrets = secrets
     }
 
     func discoverDevices() async throws -> [SmartLightDevice] {
@@ -486,7 +598,10 @@ struct GoveeSmartLightProvider: SmartLightProvider {
         }
         let body = StateRequest(requestId: UUID().uuidString, payload: .init(sku: id.model, device: id.device))
         let response: GoveeV2StateResponse = try await post(path: "/router/api/v1/device/state", body: body)
-        return response.data?.toState() ?? SmartLightDeviceState(isReachable: true)
+        guard let payload = response.payload ?? response.data else {
+            throw SmartLightProviderError.transportFailure("Govee did not return a state for this device.")
+        }
+        return payload.toState()
     }
 
     func setPower(deviceID: String, isOn: Bool) async throws -> SmartLightDeviceState {
@@ -537,6 +652,7 @@ struct GoveeSmartLightProvider: SmartLightProvider {
                 )
             )
         )
+        await SmartLightRateGate.shared.waitForSlot(key: "govee|\(deviceID)", interval: SmartLightPacing.goveeCommandInterval)
         let _: GoveeV2Response = try await post(path: "/router/api/v1/device/control", body: body)
         return SmartLightDeviceState(activeSceneID: sceneID, isReachable: true)
     }
@@ -558,11 +674,12 @@ struct GoveeSmartLightProvider: SmartLightProvider {
             payload: .init(sku: id.model, device: id.device,
                            capability: .init(type: type, instance: instance, value: AnyEncodable(value)))
         )
+        await SmartLightRateGate.shared.waitForSlot(key: "govee|\(deviceID)", interval: SmartLightPacing.goveeCommandInterval)
         let _: GoveeV2Response = try await post(path: "/router/api/v1/device/control", body: body)
     }
 
     private func requiredAPIKey() throws -> String {
-        guard let apiKey = SmartLightKeychainStore.shared.loadSecret(profileID: profile.id, kind: .goveeAPIKey),
+        guard let apiKey = secrets.loadSecret(profileID: profile.id, kind: .goveeAPIKey),
               !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SmartLightProviderError.secretMissing("Govee API key")
         }
@@ -584,6 +701,17 @@ struct GoveeSmartLightProvider: SmartLightProvider {
 
     private func perform<Response: Decodable>(_ request: URLRequest) async throws -> Response {
         do {
+            return try await performOnce(request)
+        } catch {
+            // One quick retry when the connection dropped mid-request (Wi-Fi blip, stale keep-alive).
+            guard SmartLightRetryPolicy.isTransient(error) else { throw error }
+            try? await Task.sleep(for: SmartLightRetryPolicy.retryDelay)
+            return try await performOnce(request)
+        }
+    }
+
+    private func performOnce<Response: Decodable>(_ request: URLRequest) async throws -> Response {
+        do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw SmartLightProviderError.transportFailure("Relay received an invalid response from Govee.")
@@ -599,27 +727,35 @@ struct GoveeSmartLightProvider: SmartLightProvider {
             // Govee uses HTTP 200 for both success and soft errors.
             // Check the body code field and surface failures as proper errors.
             if let code = envelope?.code, code != 200 {
-                let msg = envelope?.message ?? ""
+                let msg = envelope?.text ?? ""
                 let isAuthError = code == 401 || code == 403
                     || msg.localizedCaseInsensitiveContains("api key")
                     || msg.localizedCaseInsensitiveContains("api-key")
                 if isAuthError {
                     throw SmartLightProviderError.invalidAPIKey
                 }
-                if code == 429 || (envelope?.message?.localizedCaseInsensitiveContains("too many request") == true) {
+                if code == 429 || (envelope?.text?.localizedCaseInsensitiveContains("too many request") == true) {
                     throw SmartLightProviderError.rateLimited
                 }
-                let message = envelope?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let message = envelope?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
                 throw SmartLightProviderError.transportFailure(
                     "Govee error \(code): \((message?.isEmpty == false ? message : nil) ?? "Unknown error")"
                 )
             }
 
-            return try JSONDecoder().decode(Response.self, from: data)
+            do {
+                return try JSONDecoder().decode(Response.self, from: data)
+            } catch {
+                throw SmartLightProviderError.transportFailure("Relay could not read Govee's reply.")
+            }
         } catch let error as SmartLightProviderError {
             throw error
+        } catch let urlError as URLError {
+            if urlError.code == .timedOut { throw SmartLightProviderError.requestTimedOut }
+            // Keep the URLError for the retry check; anything else becomes a readable message.
+            if SmartLightRetryPolicy.isTransient(urlError) { throw urlError }
+            throw SmartLightProviderError.transportFailure("Relay could not reach Govee's cloud: \(urlError.localizedDescription)")
         } catch {
-            if (error as? URLError)?.code == .timedOut { throw SmartLightProviderError.requestTimedOut }
             throw SmartLightProviderError.transportFailure(error.localizedDescription)
         }
     }
@@ -635,7 +771,7 @@ struct GoveeSmartLightProvider: SmartLightProvider {
             ?? response.value(forHTTPHeaderField: "Trace-Id")
             ?? response.value(forHTTPHeaderField: "X-Request-Id")
         let dateHeader = response.value(forHTTPHeaderField: "Date")
-        let message = envelope?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = envelope?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var parts = ["[Relay] [Govee] \(request.httpMethod ?? "GET") \(path)", "status=\(response.statusCode)"]
         if let code = envelope?.code {
@@ -658,7 +794,7 @@ struct GoveeSmartLightProvider: SmartLightProvider {
     }
 
     private func httpFailureMessage(statusCode: Int, envelope: GoveeV2Response?) -> String {
-        let trimmedMessage = envelope?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMessage = envelope?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let code = envelope?.code {
             if let trimmedMessage, !trimmedMessage.isEmpty {
                 return "Govee request failed with status \(statusCode) (code \(code)): \(trimmedMessage)"
@@ -679,7 +815,7 @@ private func sanitizedResponseBody(_ data: Data, limit: Int = 400) -> String {
         return ""
     }
 
-    let collapsed = raw.replacingOccurrences(of: "\n", with: " ")
+    let collapsed = SmartLightLogRedaction.redact(raw.replacingOccurrences(of: "\n", with: " "))
     if collapsed.count <= limit {
         return collapsed
     }
@@ -828,18 +964,12 @@ private struct HueDeviceResource: Decodable {
     var metadata: Metadata
     var productData: ProductData
     var services: [Service]
-    var group: HueResourceReference?
 
     enum CodingKeys: String, CodingKey {
         case id
         case metadata
         case productData = "product_data"
         case services
-        case group
-    }
-
-    var groupID: String? {
-        group?.rid
     }
 
     var lightServiceIDs: [String] {
@@ -1030,6 +1160,10 @@ private struct GoveeV2StateResponse: Decodable {
             var state = SmartLightDeviceState(isReachable: true)
             for cap in capabilities ?? [] {
                 switch cap.instance {
+                case "online":
+                    if let value = cap.state?.value {
+                        state.isReachable = value.boolValue ?? (value.intValue.map { $0 != 0 }) ?? true
+                    }
                 case "powerSwitch":
                     state.isOn = cap.state?.value?.intValue == 1
                 case "brightness":
@@ -1053,7 +1187,10 @@ private struct GoveeV2StateResponse: Decodable {
 
     var code: Int?
     var message: String?
-    var data: Payload?  // nil when API returns an error envelope with no data key
+    /// Govee's v2 state endpoint answers with `payload` (see developer.govee.com "Get Device State").
+    /// Relay used to read only `data`, so every state read came back empty. `data` is kept as a fallback.
+    var payload: Payload?
+    var data: Payload?
 }
 
 private struct GoveeV2ControlRequest: Encodable {
@@ -1074,6 +1211,10 @@ private struct GoveeV2ControlRequest: Encodable {
 private struct GoveeV2Response: Decodable {
     var code: Int?
     var message: String?
+    /// Control and state replies carry `msg`; the device list carries `message`.
+    var msg: String?
+
+    var text: String? { message ?? msg }
 }
 
 nonisolated struct GoveeDeviceStateResponse: Decodable {
@@ -1219,7 +1360,40 @@ private struct DynamicCodingKey: CodingKey {
 private struct HueCatalog {
     var devices: [HueDeviceResource]
     var lightsByID: [String: HueLightResource]
-    var scenesByOwner: [String: [HueSceneResource]]
+    var scenes: [HueSceneResource]
+    /// Room and zone IDs → the IDs of their children (devices for rooms, lights for zones).
+    var groupChildren: [String: Set<String>]
+
+    init(devices: [HueDeviceResource], lights: [HueLightResource], scenes: [HueSceneResource], groups: [HueGroupResource]) {
+        self.devices = devices
+        self.lightsByID = Dictionary(lights.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.scenes = scenes
+        self.groupChildren = Dictionary(
+            groups.map { ($0.id, Set($0.children.map(\.rid))) },
+            uniquingKeysWith: { first, second in first.union(second) }
+        )
+    }
+
+    /// Scenes of every room or zone that holds this light. In CLIP v2 a scene belongs to a room or zone
+    /// (`scene.group`); a room lists its devices and a zone its lights, so a light is matched through both.
+    func scenes(deviceID: String, lightID: String) -> [SmartLightSceneSummary] {
+        let groupIDs = groupChildren.compactMap { groupID, children in
+            children.contains(deviceID) || children.contains(lightID) ? groupID : nil
+        }
+        guard !groupIDs.isEmpty else { return [] }
+        let groupSet = Set(groupIDs)
+        var seen = Set<String>()
+        return scenes
+            .filter { scene in scene.groupID.map(groupSet.contains) ?? false }
+            .filter { seen.insert($0.id).inserted }
+            .map { SmartLightSceneSummary(id: $0.id, name: $0.name) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+}
+
+private struct HueGroupResource: Decodable {
+    var id: String
+    var children: [HueResourceReference]
 }
 
 private struct HueResolvedLightTarget {
