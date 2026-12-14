@@ -150,6 +150,7 @@ struct TriggerGraphNodeView: View {
         if key.contains("button") { return "button.programmable" }
         if key.contains("pcoItemChanged") { return "arrow.triangle.2.circlepath" }
         if key.contains("musicPlayer") { return "music.note" }
+        if key == DashboardGraph.dawTransportTriggerGroupKey { return "record.circle" }
         if key.contains("appState") { return "app.badge" }
         if key.contains("proPresenterTrigger") { return "tv" }
         return "bolt.circle.fill"
@@ -167,6 +168,7 @@ struct TriggerGraphNodeView: View {
         if key.contains("wordTrigger") { return "Emit events when specific words are spoken." }
         if key.contains("dbThreshold") { return "Emit events when a SPL Meter crosses the selected threshold." }
         if key.contains("manualTrigger") { return "Manually fire a trigger event for testing." }
+        if key == DashboardGraph.dawTransportTriggerGroupKey { return "Fires when a DAW Transport tile\u{2019}s DAW starts or stops playing or recording." }
         if key.contains("pcoItemChanged") { return "Fires when Planning Center LIVE moves to the next item or an item runs over, or when the plan is loaded or refreshed in Relay." }
         if key.contains("musicPlayer") { return "Fires when Spotify changes track, starts, pauses or closes." }
         if key.contains("appState") { return "Emit events on app launch, live mode changes, or tab switches." }
@@ -281,6 +283,12 @@ struct TriggerGraphNodeView: View {
         if group.key.contains("musicPlayer") {
             if graph?.musicTriggerConfigByNodeId[nodeKey] == nil {
                 graph?.musicTriggerConfigByNodeId[nodeKey] = MusicPlayerTriggerConfig()
+            }
+        }
+
+        if group.key == DashboardGraph.dawTransportTriggerGroupKey {
+            if graph?.dawTransportTriggerConfigByNodeId[nodeKey] == nil {
+                graph?.dawTransportTriggerConfigByNodeId[nodeKey] = DashboardGraph.DAWTransportTriggerConfig()
             }
         }
 
@@ -442,6 +450,17 @@ struct TriggerGraphNodeView: View {
             set: { newValue in
                 applyGraphEdit {
                     graph?.musicTriggerConfigByNodeId[nodeKey] = newValue
+                }
+            }
+        )
+    }
+
+    private var dawTransportCfg: Binding<DashboardGraph.DAWTransportTriggerConfig> {
+        Binding(
+            get: { graph?.dawTransportTriggerConfigByNodeId[nodeKey] ?? DashboardGraph.DAWTransportTriggerConfig() },
+            set: { newValue in
+                applyGraphEdit {
+                    graph?.dawTransportTriggerConfigByNodeId[nodeKey] = newValue
                 }
             }
         )
@@ -743,6 +762,8 @@ struct TriggerGraphNodeView: View {
                     wordTriggerSettings
                 } else if group.key.contains("transcription") {
                     wordTriggerSettings
+                } else if group.key == DashboardGraph.dawTransportTriggerGroupKey {
+                    DAWTransportTriggerSettings(config: dawTransportCfg)
                 } else if group.key.contains("pcoItemChanged") {
                     pcoItemChangedSettings
                 } else if group.key.contains("musicPlayer") {
@@ -2426,6 +2447,54 @@ private final class TriggerNodeFocusRegistry: ObservableObject {
 }
 
 // MARK: - Shure trigger settings
+
+/// Settings for the DAW Transport trigger: which change, and which DAW Transport tile.
+private struct DAWTransportTriggerSettings: View {
+    @Binding var config: DashboardGraph.DAWTransportTriggerConfig
+
+    /// DAW Transport tiles shown this session, by the DAW each follows.
+    private var tiles: [(id: UUID, title: String)] {
+        DAWTransportStatusBoard.shared.statuses
+            .map { (id: $0.key, title: "\($0.value.dawName) (\($0.key.uuidString.prefix(4)))") }
+            .sorted { $0.title < $1.title }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            GraphPicker("When the DAW", selection: $config.event) {
+                ForEach(DashboardGraph.DAWTransportTriggerConfig.Event.allCases, id: \.self) {
+                    Text($0.displayName).tag($0)
+                }
+            }
+            .graphPickerStyle(.menu)
+
+            GraphPicker("Tile", selection: $config.moduleID) {
+                Text("Any DAW Transport tile").tag(UUID?.none)
+                ForEach(tiles, id: \.id) { tile in
+                    Text(tile.title).tag(Optional(tile.id))
+                }
+                if let saved = config.moduleID, !tiles.contains(where: { $0.id == saved }) {
+                    Text("Saved tile (not shown yet)").tag(Optional(saved))
+                }
+            }
+            .graphPickerStyle(.menu)
+
+            Text("Reads the DAW\u{2019}s Play and Record lights over HUI or MCU. The tile must have been shown since Relay opened.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack {
+                Text("Cooldown (s)")
+                    .font(.caption)
+                    .opacity(0.8)
+                GraphTextField("0", value: $config.cooldownSeconds, format: .number)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 70)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
 
 private struct ShureWirelessTriggerSettings: View {
     @Binding var config: DashboardGraph.WirelessTriggerConfig

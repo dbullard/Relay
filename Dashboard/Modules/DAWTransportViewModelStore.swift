@@ -16,11 +16,13 @@ final class DAWTransportViewModelStore {
             return existing
         }
         let model = DAWTransportViewModel(configuration: configuration)
+        model.reportingModuleId = moduleId
         cache[moduleId] = model
         return model
     }
 
     func evict(_ moduleId: UUID) {
         cache.removeValue(forKey: moduleId)
+        DAWTransportStatusBoard.shared.remove(moduleId)
     }
 }

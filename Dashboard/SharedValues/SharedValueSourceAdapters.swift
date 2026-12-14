@@ -701,7 +701,8 @@ final class SharedValueSourceCoordinator {
                     devices: ExternalDevicesStore.shared.devices,
                     klangChannels: klangSources.map(KLANGChannelValuesInput.init)
                 )
-                await store.syncCatalog(live, stable: stable.observations, stableGeneration: stable.generation)
+                let dawLive = SharedValueCatalog.dawTransportObservations(DAWTransportStatusBoard.shared.statuses)
+                await store.syncCatalog(live + dawLive, stable: stable.observations, stableGeneration: stable.generation)
                 await store.recomputeComputedValues()
                 await self.pruneIfDue()
                 if adapter.hasWirelessValues {

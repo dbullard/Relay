@@ -695,6 +695,13 @@ final class GraphAutomationRuntime: ObservableObject {
             }
             .store(in: &cancellables)
 
+        center.publisher(for: DAWTransportEvents.phaseChanged)
+            .receive(on: queue)
+            .sink { [weak self] note in
+                self?.handleDAWTransportPhaseChanged(note)
+            }
+            .store(in: &cancellables)
+
         center.publisher(for: .relayProPresenterStateDidChange)
             .receive(on: queue)
             .sink { [weak self] note in
@@ -1278,6 +1285,7 @@ final class GraphAutomationRuntime: ObservableObject {
         case "runtime.dbReader": return "dbLevel"
         case "runtime.keystroke": return "keystroke"
         case "runtime.timecode": return "timecode"
+        case "runtime.dawTransport": return "dawTransport"
         default: break
         }
         let graphs = ([cachedUniversalGraphSnapshot()] + tabsToProcess().map { effectiveGraph(for: $0) }).compactMap { $0 }
@@ -1291,6 +1299,7 @@ final class GraphAutomationRuntime: ObservableObject {
             if has(graph.dbThresholdConfigByNodeId) { return "dbLevel" }
             if has(graph.keystrokeTriggerConfigByNodeId) { return "keystroke" }
             if has(graph.timecodeTriggerConfigByNodeId) { return "timecode" }
+            if has(graph.dawTransportTriggerConfigByNodeId) { return "dawTransport" }
         }
         return nil
     }
@@ -1556,6 +1565,48 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
+    /// A DAW Transport tile's DAW started or stopped playing or recording
+    /// (`DAWTransportEvents.phaseChanged`). Fires the DAW Transport triggers set to that event
+    /// for that tile, or for any tile.
+    private func handleDAWTransportPhaseChanged(_ note: Notification) {
+        guard isEnabled else { return }
+        let info = note.userInfo ?? [:]
+        guard let moduleId = info["moduleId"] as? UUID,
+              let from = (info["from"] as? String).flatMap(DAWTransportPhase.init(rawValue:)),
+              let to = (info["to"] as? String).flatMap(DAWTransportPhase.init(rawValue:))
+        else { return }
+        let events = DAWTransportPhase.events(from: from, to: to)
+        guard !events.isEmpty else { return }
+
+        for tab in tabsToProcess() {
+            guard let graph = effectiveGraph(for: tab) else { continue }
+            for (key, cfg) in graph.dawTransportTriggerConfigByNodeId where events.contains(cfg.event) {
+                guard Self.dawTransportTriggerMatches(cfg, moduleId: moduleId) else { continue }
+                let nodeId = resolveTriggerNodeId(key: key, cfgAny: cfg, graph: graph)
+
+                let now = Date().timeIntervalSince1970
+                let last = lastSynthesizedFireByTriggerId[nodeId] ?? 0
+                guard (now - last) >= max(synthFireMinInterval, cfg.cooldownSeconds) else { continue }
+                lastSynthesizedFireByTriggerId[nodeId] = now
+
+                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: nodeId)
+                      || !directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: nodeId).isEmpty
+                else { continue }
+
+                NotificationCenter.default.post(
+                    name: TriggerNodeNotifications.fired,
+                    object: nil,
+                    userInfo: [
+                        TriggerNodeUserInfoKeys.triggerNodeId: nodeId,
+                        TriggerNodeUserInfoKeys.payloadText: to.rawValue,
+                        "source": "runtime.dawTransport",
+                        "timestamp": Date()
+                    ]
+                )
+            }
+        }
+    }
+
     /// Music triggers need `MusicPlayerHub` watching the player even with no Music Player
     /// tile on screen. Checked on the trigger poll; starting it twice does nothing.
     private var musicAppsMonitored: Set<MusicPlayerApp> = []
@@ -1569,6 +1620,11 @@ final class GraphAutomationRuntime: ObservableObject {
                 for app in apps { MusicPlayerHub.hub(for: app).startMonitoring() }
             }
         }
+    }
+
+    /// No tile chosen matches every DAW Transport tile.
+    nonisolated static func dawTransportTriggerMatches(_ cfg: DashboardGraph.DAWTransportTriggerConfig, moduleId: UUID) -> Bool {
+        cfg.moduleID == nil || cfg.moduleID == moduleId
     }
 
     /// An empty filter matches any item; otherwise the exact title, ignoring case.
