@@ -20,6 +20,23 @@ The Planning Center module connects to your PCO account to display service rundo
 
 ---
 
+## Planning Center LIVE
+
+Follows the tab's plan in Planning Center LIVE: the item that's on now, a countdown, what's next and how the service is running against time. It reads LIVE through the Planning Center API with your sign-in, so there's no web page to log into and nothing to click. Relay only follows LIVE; whoever runs the service still moves it on in Planning Center.
+
+### Setup
+1. Connect Planning Center in `Relay > Settings` → **Planning Center**.
+2. Choose the Service Type and Plan in the tab's settings.
+3. Add the **Planning Center LIVE** module to a tile.
+
+### Features
+- **Countdown:** Count down the item's full planned length, to its planned end time in this service, or to the time it must end for the whole service to finish on time. The countdown turns orange in the warning window you choose, then red and counts up once the item runs over. An item with no planned length counts up instead.
+- **Next item, service clock and who's running LIVE:** Each can be turned off. Short tiles drop the item description first, then the service clock, then the next item.
+- **Updates:** Relay checks LIVE every 2–10 seconds (5 by default), while the countdown ticks every second. Every tile, trigger and value on one Mac shares a single check per plan, checks less often while LIVE isn't running, and slows down when Planning Center asks it to.
+- **Values:** While a plan is followed, its tab publishes `planningcenter:<tab>:live:` values: `running`, `current_title`, `current_type`, `next_title`, `controller`, `service_time`, `remaining`, `remaining_seconds`, `elapsed_seconds`, `overrun` and `drift_seconds`.
+
+---
+
 ## PCO Team Assignments
 
 This module surfaces the people scheduled in Planning Center for specific roles.

@@ -50,7 +50,8 @@ enum DashboardCanvasCullingPolicy {
              .shureOverview,        // continuous device poll
              .sennheiserWireless,   // continuous device poll
              .resolume,             // live OSC connection
-             .dbReader:             // live audio-level tap
+             .dbReader,             // live audio-level tap
+             .pcoLive:              // polls Planning Center LIVE while shown
             return true
 
         // Static/derived content: renders from already-fetched data, local

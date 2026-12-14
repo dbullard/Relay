@@ -1624,7 +1624,7 @@ struct ModuleGroupNodeView: View {
         case "moduleGroup.manualTrigger":    return "Manual Trigger"
         case "moduleGroup.keystrokeTrigger": return "Keystroke"
         case "moduleGroup.wordTrigger":      return "Word Trigger"
-        case "moduleGroup.pcoItemChanged":   return "PCO Plan Updated"
+        case "moduleGroup.pcoItemChanged":   return "Planning Center"
         case "moduleGroup.appState":         return "App State"
         default:
             if key == DashboardGraph.buttonTriggerGroupKey { return "Canvas Button" }

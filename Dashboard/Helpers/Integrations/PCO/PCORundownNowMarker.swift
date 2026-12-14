@@ -209,10 +209,11 @@ enum PCORundownNowMarker {
 
 // MARK: - Planning Center LIVE
 
-/// `GET …/plans/{id}/live?include=current_item_time`.
+/// `GET …/plans/{id}/live?include=current_item_time,next_item_time,controller`.
 struct PCOLiveEnvelope: Decodable {
     struct Resource: Decodable {
         let id: String
+        let attributes: [String: PCODynamic]?
         let relationships: [String: PCORelationship]?
     }
 
@@ -233,90 +234,212 @@ struct PCOLiveCurrentItem: Equatable {
     }
 
     init(envelope: PCOLiveEnvelope) {
-        guard case .single(let timeRef)? = envelope.data?.relationships?["current_item_time"]?.data,
-              let itemTime = envelope.included?.first(where: { $0.type == "ItemTime" && $0.id == timeRef.id }),
-              case .single(let itemRef)? = itemTime.relationships?["item"]?.data else {
-            self = .notRunning
-            return
-        }
-        var started: Date?
-        if case .string(let raw)? = itemTime.attributes["live_start_at"] {
-            started = Self.parse(raw)
-        }
-        self.init(itemID: itemRef.id, startedAt: started)
-    }
-
-    private static func parse(_ raw: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+        self = PCOLiveState(envelope: envelope).currentItem
     }
 }
 
-/// Polls LIVE for each plan a tile shows with a LIVE marker, once per plan however many
-/// tiles show it, and only while one does.
+extension Notification.Name {
+    /// LIVE moved to another item. userInfo: `PCOLiveStatusService.UserInfoKey`.
+    static let pcoLiveItemChanged = Notification.Name("Relay.PCOLive.ItemChanged")
+    /// The current LIVE item passed the end of its planned length.
+    static let pcoLiveItemOverran = Notification.Name("Relay.PCOLive.ItemOverran")
+}
+
+/// Follows Planning Center LIVE for each plan something on this computer shows (a LIVE tile,
+/// the rundown's "now" marker, a LIVE automation trigger): one poll per plan however many
+/// subscribe, and only while one does. Relay only reads LIVE; it never advances it.
 @MainActor
 final class PCOLiveStatusService: ObservableObject {
     static let shared = PCOLiveStatusService()
 
+    /// While LIVE is running, unless a subscriber asks for faster (down to `fastestInterval`).
     static let pollInterval: TimeInterval = 5
-    /// After a failed request (no LIVE for this plan, offline), wait longer.
+    static let fastestInterval: TimeInterval = 2
+    /// While nobody is running LIVE for the plan.
+    static let idleInterval: TimeInterval = 10
+    /// After a failed request (no LIVE for this plan, offline, signed out).
     static let failureInterval: TimeInterval = 30
+    /// The plan outline is fetched again after this long while LIVE runs.
+    static let outlineMaxAge: TimeInterval = 120
+    /// …and no sooner than this after the last fetch when LIVE lands on an unknown item.
+    static let outlineMinRefetchInterval: TimeInterval = 20
+
+    enum UserInfoKey {
+        static let serviceTypeID = "serviceTypeID"
+        static let planID = "planID"
+        static let itemID = "itemID"
+        static let title = "title"
+        static let controllerName = "controllerName"
+    }
 
     @Published private(set) var currentItems: [String: PCOLiveCurrentItem] = [:]
+    @Published private(set) var states: [String: PCOLiveState] = [:]
+    @Published private(set) var outlines: [String: PCOLivePlanOutline] = [:]
+    /// When each plan's last poll succeeded, for the tiles' stale badge.
+    @Published private(set) var lastSuccessAt: [String: Date] = [:]
+    /// Why each plan's last poll failed, cleared on success.
+    @Published private(set) var lastErrors: [String: String] = [:]
 
-    private var subscriberCounts: [String: Int] = [:]
+    /// Subscriber token -> (plan key, wanted interval).
+    private var subscriptions: [UUID: (key: String, interval: TimeInterval)] = [:]
     private var pollTasks: [String: Task<Void, Never>] = [:]
-    var makeClient: () -> PCOClient = {
+    private var overrunTasks: [String: Task<Void, Never>] = [:]
+    private var outlineFetchedAt: [String: Date] = [:]
+
+    var fetchState: (_ serviceTypeID: String, _ planID: String) async throws -> PCOLiveState = { serviceTypeID, planID in
+        try await PCOLiveStatusService.makeDefaultClient().fetchLiveState(serviceTypeID: serviceTypeID, planID: planID)
+    }
+    var fetchOutline: (_ serviceTypeID: String, _ planID: String) async throws -> PCOLivePlanOutline = { serviceTypeID, planID in
+        let itemsAndTimes = try await PCOLiveStatusService.makeDefaultClient().fetchItemsAndTimes(serviceTypeID: serviceTypeID, planID: planID)
+        return PCOLivePlanOutline(itemsAndTimes: itemsAndTimes)
+    }
+    var now: () -> Date = Date.init
+
+    static func makeDefaultClient() -> PCOClient {
         let tokenStore = KeychainTokenStore()
         let oauth = OAuthService(clientID: PCOOAuthConfiguration.clientID, tokenStore: tokenStore)
         return PCOClient(oauthService: oauth, tokenStore: tokenStore)
     }
 
-    static func key(serviceTypeID: String, planID: String) -> String {
+    nonisolated static func key(serviceTypeID: String, planID: String) -> String {
         "\(serviceTypeID)|\(planID)"
+    }
+
+    nonisolated static func parts(of key: String) -> (serviceTypeID: String, planID: String)? {
+        let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return (parts[0], parts[1])
     }
 
     func currentItem(serviceTypeID: String, planID: String) -> PCOLiveCurrentItem? {
         currentItems[Self.key(serviceTypeID: serviceTypeID, planID: planID)]
     }
 
-    func subscribe(serviceTypeID: String, planID: String) {
+    func state(for key: String) -> PCOLiveState? { states[key] }
+    func outline(for key: String) -> PCOLivePlanOutline? { outlines[key] }
+
+    /// Starts following a plan; keep the token and pass it to `unsubscribe`.
+    @discardableResult
+    func subscribe(serviceTypeID: String, planID: String, interval: TimeInterval = pollInterval) -> UUID {
         let key = Self.key(serviceTypeID: serviceTypeID, planID: planID)
-        subscriberCounts[key, default: 0] += 1
-        guard pollTasks[key] == nil else { return }
-        pollTasks[key] = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                let interval = await self.poll(key: key, serviceTypeID: serviceTypeID, planID: planID)
-                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+        let token = UUID()
+        subscriptions[token] = (key, max(Self.fastestInterval, interval))
+        if pollTasks[key] == nil {
+            pollTasks[key] = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let self else { return }
+                    let wait = await self.pollOnce(key: key)
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                }
             }
         }
+        return token
     }
 
-    func unsubscribe(serviceTypeID: String, planID: String) {
-        let key = Self.key(serviceTypeID: serviceTypeID, planID: planID)
-        let remaining = max(0, (subscriberCounts[key] ?? 0) - 1)
-        subscriberCounts[key] = remaining
-        guard remaining == 0 else { return }
-        subscriberCounts[key] = nil
+    func unsubscribe(_ token: UUID) {
+        guard let removed = subscriptions.removeValue(forKey: token) else { return }
+        let key = removed.key
+        guard !subscriptions.values.contains(where: { $0.key == key }) else { return }
         pollTasks[key]?.cancel()
         pollTasks[key] = nil
+        overrunTasks[key]?.cancel()
+        overrunTasks[key] = nil
         currentItems[key] = nil
+        states[key] = nil
+        outlines[key] = nil
+        outlineFetchedAt[key] = nil
+        lastSuccessAt[key] = nil
+        lastErrors[key] = nil
     }
 
-    private func poll(key: String, serviceTypeID: String, planID: String) async -> TimeInterval {
+    var subscribedKeys: Set<String> { Set(subscriptions.values.map(\.key)) }
+
+    /// The fastest interval any subscriber of `key` asked for.
+    func requestedInterval(for key: String) -> TimeInterval {
+        subscriptions.values.filter { $0.key == key }.map(\.interval).min() ?? Self.pollInterval
+    }
+
+    /// One poll; returns how long to wait before the next.
+    func pollOnce(key: String) async -> TimeInterval {
+        guard let parts = Self.parts(of: key) else { return Self.failureInterval }
         do {
-            let current = try await makeClient().fetchLiveCurrentItem(serviceTypeID: serviceTypeID, planID: planID)
-            guard subscriberCounts[key] != nil else { return Self.pollInterval }
-            if currentItems[key] != current { currentItems[key] = current }
-            return Self.pollInterval
+            let state = try await fetchState(parts.serviceTypeID, parts.planID)
+            guard subscribedKeys.contains(key) else { return Self.pollInterval }
+            await refreshOutlineIfNeeded(key: key, parts: parts, state: state)
+            guard subscribedKeys.contains(key) else { return Self.pollInterval }
+            apply(state, for: key)
+            lastSuccessAt[key] = now()
+            if lastErrors[key] != nil { lastErrors[key] = nil }
+            return state.isRunning ? requestedInterval(for: key) : max(Self.idleInterval, requestedInterval(for: key))
         } catch is CancellationError {
             return Self.pollInterval
         } catch {
-            guard subscriberCounts[key] != nil else { return Self.failureInterval }
+            guard subscribedKeys.contains(key) else { return Self.failureInterval }
+            lastErrors[key] = error.localizedDescription
+            // Keep the last good state on screen (tiles dim it as stale); the rundown's marker
+            // stops trusting it, as before.
             if currentItems[key] != .notRunning { currentItems[key] = .notRunning }
             return Self.failureInterval
+        }
+    }
+
+    private func refreshOutlineIfNeeded(key: String, parts: (serviceTypeID: String, planID: String), state: PCOLiveState) async {
+        let current = outlines[key]
+        let fetchedAt = outlineFetchedAt[key]
+        let age = fetchedAt.map { now().timeIntervalSince($0) } ?? .infinity
+        let knowsItems = [state.currentItemID, state.nextItemID].compactMap { $0 }.allSatisfy { current?.item($0) != nil }
+        let needed = current == nil
+            || (!knowsItems && age >= Self.outlineMinRefetchInterval)
+            || (state.isRunning && age >= Self.outlineMaxAge)
+        guard needed else { return }
+        outlineFetchedAt[key] = now()
+        if let outline = try? await fetchOutline(parts.serviceTypeID, parts.planID) {
+            if outlines[key] != outline { outlines[key] = outline }
+        }
+    }
+
+    /// Stores a poll's state and tells automation when LIVE moved.
+    func apply(_ state: PCOLiveState, for key: String) {
+        let previous = states[key]
+        if previous != state { states[key] = state }
+        if currentItems[key] != state.currentItem { currentItems[key] = state.currentItem }
+
+        if let previous, previous.currentItemID != state.currentItemID, let itemID = state.currentItemID,
+           let parts = Self.parts(of: key) {
+            NotificationCenter.default.post(name: .pcoLiveItemChanged, object: nil, userInfo: [
+                UserInfoKey.serviceTypeID: parts.serviceTypeID,
+                UserInfoKey.planID: parts.planID,
+                UserInfoKey.itemID: itemID,
+                UserInfoKey.title: outlines[key]?.item(itemID)?.title ?? "",
+                UserInfoKey.controllerName: state.controller?.name ?? ""
+            ])
+        }
+        if previous?.currentItemID != state.currentItemID || previous?.currentStartedAt != state.currentStartedAt {
+            scheduleOverrun(key: key, state: state)
+        }
+    }
+
+    /// Posts `.pcoLiveItemOverran` when the current item reaches the end of its full length,
+    /// if LIVE is still on it then.
+    private func scheduleOverrun(key: String, state: PCOLiveState) {
+        overrunTasks[key]?.cancel()
+        overrunTasks[key] = nil
+        guard let itemID = state.currentItemID, let startedAt = state.currentStartedAt,
+              let parts = Self.parts(of: key) else { return }
+        let length = outlines[key]?.item(itemID)?.lengthSeconds ?? state.currentItemTimeLength ?? 0
+        guard length > 0 else { return }
+        let localEnd = startedAt.addingTimeInterval(TimeInterval(length) - PCOClient.serverClockOffset)
+        let delay = localEnd.timeIntervalSince(now())
+        guard delay > -1 else { return } // Already over when first seen: not a new overrun.
+        overrunTasks[key] = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            guard !Task.isCancelled, let self, self.states[key]?.currentItemID == itemID else { return }
+            NotificationCenter.default.post(name: .pcoLiveItemOverran, object: nil, userInfo: [
+                UserInfoKey.serviceTypeID: parts.serviceTypeID,
+                UserInfoKey.planID: parts.planID,
+                UserInfoKey.itemID: itemID,
+                UserInfoKey.title: self.outlines[key]?.item(itemID)?.title ?? ""
+            ])
         }
     }
 }

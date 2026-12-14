@@ -6953,6 +6953,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                         case .spectrograph: moduleTypesSet.insert("spectrograph")
                         case .consoleMeters: moduleTypesSet.insert("consoleMeters")
                         case .klangCue: moduleTypesSet.insert("klangCue")
+                        case .pcoLive: moduleTypesSet.insert("pcoLive")
                         case .unsupported: moduleTypesSet.insert("unsupported")
                         }
                     }
@@ -7397,6 +7398,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                         case .spectrograph: moduleTypesSet.insert("spectrograph")
                         case .consoleMeters: moduleTypesSet.insert("consoleMeters")
                         case .klangCue: moduleTypesSet.insert("klangCue")
+                        case .pcoLive: moduleTypesSet.insert("pcoLive")
                         case .unsupported: moduleTypesSet.insert("unsupported")
                         }
                     }
@@ -8287,6 +8289,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                         return "Console Meters"
                     case .klangCue:
                         return "KLANG Cue"
+                    case .pcoLive:
+                        return "Planning Center LIVE"
                     case .unsupported:
                         return "Unsupported module"
                     }
