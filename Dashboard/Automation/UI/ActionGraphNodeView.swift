@@ -1659,93 +1659,212 @@ struct OSCSendActionSettingsView: View {
     }
 }
 
-private enum ProPresenterTriggerAction: String, CaseIterable, Identifiable {
-    case mediaNext
-    case mediaPrevious
-    case audioNext
-    case audioPrevious
-    case next
-    case previous
+/// The choices in the ProPresenter node's Action menu. Each maps to a
+/// `ProPresenterControlCommand`; the item, layer, number or text comes from the rows below it.
+private enum ProPresenterActionKind: String, CaseIterable, Identifiable {
+    case slideNext, slidePrevious, goToCue, goToPlaylistItem
+    case mediaNext, mediaPrevious, audioNext, audioPrevious
+    case clearAll, clearLayer, clearGroup
+    case macro, look
+    case timer, allTimers
+    case showMessage, hideMessage, showStageMessage, hideStageMessage
+    /// A saved path this Relay doesn't model; kept as is until another action is chosen.
+    case custom
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .slideNext: return "Slide Next"
+        case .slidePrevious: return "Slide Previous"
+        case .goToCue: return "Go to Slide (active presentation)"
+        case .goToPlaylistItem: return "Go to Playlist Item"
         case .mediaNext: return "Media Bin Next"
         case .mediaPrevious: return "Media Bin Previous"
         case .audioNext: return "Audio Next"
         case .audioPrevious: return "Audio Previous"
-        case .next: return "Slide Next"
-        case .previous: return "Slide Previous"
+        case .clearAll: return "Clear All"
+        case .clearLayer: return "Clear Layer"
+        case .clearGroup: return "Clear Group"
+        case .macro: return "Macro"
+        case .look: return "Look"
+        case .timer: return "Timer"
+        case .allTimers: return "All Timers"
+        case .showMessage: return "Show Message"
+        case .hideMessage: return "Hide Message"
+        case .showStageMessage: return "Show Stage Message"
+        case .hideStageMessage: return "Hide Stage Message"
+        case .custom: return "Custom request"
         }
     }
 
-    var path: String {
+    static let sections: [(title: String, kinds: [ProPresenterActionKind])] = [
+        ("Slides", [.slideNext, .slidePrevious, .goToCue, .goToPlaylistItem]),
+        ("Media & Audio", [.mediaNext, .mediaPrevious, .audioNext, .audioPrevious]),
+        ("Clear", [.clearAll, .clearLayer, .clearGroup]),
+        ("Macros & Looks", [.macro, .look]),
+        ("Timers", [.timer, .allTimers]),
+        ("Messages", [.showMessage, .hideMessage, .showStageMessage, .hideStageMessage])
+    ]
+
+    init(_ command: ProPresenterControlCommand?) {
+        switch command {
+        case .slideNext?: self = .slideNext
+        case .slidePrevious?: self = .slidePrevious
+        case .activePresentationCue?: self = .goToCue
+        case .activePlaylistItem?: self = .goToPlaylistItem
+        case .mediaNext?: self = .mediaNext
+        case .mediaPrevious?: self = .mediaPrevious
+        case .audioNext?: self = .audioNext
+        case .audioPrevious?: self = .audioPrevious
+        case .clearAllLayers?: self = .clearAll
+        case .clearLayer?: self = .clearLayer
+        case .clearGroup?: self = .clearGroup
+        case .macro?: self = .macro
+        case .look?: self = .look
+        case .timer?: self = .timer
+        case .allTimers?: self = .allTimers
+        case .showMessage?: self = .showMessage
+        case .hideMessage?: self = .hideMessage
+        case .showStageMessage?: self = .showStageMessage
+        case .hideStageMessage?: self = .hideStageMessage
+        case nil: self = .custom
+        }
+    }
+
+    /// Where ProPresenter lists the items this action picks from.
+    var listPath: String? {
         switch self {
-        case .mediaNext: return "/v1/trigger/media/next"
-        case .mediaPrevious: return "/v1/trigger/media/previous"
-        case .audioNext: return "/v1/trigger/audio/next"
-        case .audioPrevious: return "/v1/trigger/audio/previous"
-        case .next: return "/v1/trigger/next"
-        case .previous: return "/v1/trigger/previous"
+        case .clearGroup: return "/v1/clear/groups"
+        case .macro: return "/v1/macros"
+        case .look: return "/v1/looks"
+        case .timer: return "/v1/timers"
+        case .showMessage, .hideMessage: return "/v1/messages"
+        default: return nil
         }
     }
 
-    static func fromPath(_ path: String) -> ProPresenterTriggerAction? {
-        let normalized = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Self.allCases.first(where: { $0.path == normalized })
+    /// The command for this action, carrying over what still fits from `current`.
+    func command(from current: ProPresenterControlCommand?) -> ProPresenterControlCommand? {
+        let item = current?.targetID ?? ""
+        switch self {
+        case .slideNext: return .slideNext
+        case .slidePrevious: return .slidePrevious
+        case .goToCue: return .activePresentationCue(index: 0)
+        case .goToPlaylistItem: return .activePlaylistItem(index: 0)
+        case .mediaNext: return .mediaNext
+        case .mediaPrevious: return .mediaPrevious
+        case .audioNext: return .audioNext
+        case .audioPrevious: return .audioPrevious
+        case .clearAll: return .clearAllLayers
+        case .clearLayer: return .clearLayer(.slide)
+        case .clearGroup: return .clearGroup(id: "")
+        case .macro: return .macro(id: "")
+        case .look: return .look(id: "")
+        case .timer: return .timer(id: "", .start)
+        case .allTimers: return .allTimers(.start)
+        // Show and Hide pick from the same list, so the chosen message carries over.
+        case .showMessage: return .showMessage(id: item)
+        case .hideMessage: return .hideMessage(id: item)
+        case .showStageMessage: return .showStageMessage(text: "")
+        case .hideStageMessage: return .hideStageMessage
+        case .custom: return nil
+        }
     }
 }
 
+extension ProPresenterControlCommand {
+    /// The chosen macro, look, timer, message or clear group, if this command picks one.
+    var targetID: String? {
+        switch self {
+        case .clearGroup(let id), .macro(let id), .look(let id), .timer(let id, _),
+             .showMessage(let id), .hideMessage(let id):
+            return id
+        default:
+            return nil
+        }
+    }
+
+    /// The same command aimed at another item.
+    func withTarget(_ id: String) -> ProPresenterControlCommand {
+        switch self {
+        case .clearGroup: return .clearGroup(id: id)
+        case .macro: return .macro(id: id)
+        case .look: return .look(id: id)
+        case .timer(_, let op): return .timer(id: id, op)
+        case .showMessage: return .showMessage(id: id)
+        case .hideMessage: return .hideMessage(id: id)
+        default: return self
+        }
+    }
+}
+
+/// Settings for the ProPresenter node: which connection, and what to do there. Lists of
+/// macros, looks, timers, messages and clear groups are read from ProPresenter when shown
+/// (and on Refresh); if it can't be reached the saved choice stays, with its name.
 struct ProPresenterTriggerActionSettingsView: View {
-    @Binding var profileId: UUID?
-    @Binding var triggerPath: String
+    @Binding var config: DashboardGraph.ProPresenterTriggerActionConfig
     let profiles: [ProPresenterConnectionProfile]
     let showMissingProfilesWarning: Bool
 
-    private var selectedAction: Binding<ProPresenterTriggerAction> {
+    @State private var items: [ProPresenterNamedItem] = []
+    @State private var loadError: String?
+    @State private var isLoading = false
+    @State private var refreshToken = 0
+
+    private var command: ProPresenterControlCommand? { ProPresenterControlCommand(config: config) }
+    private var kind: ProPresenterActionKind { ProPresenterActionKind(command) }
+
+    private func apply(_ command: ProPresenterControlCommand, targetName: String? = nil) {
+        config = command.config(from: config, targetName: targetName)
+    }
+
+    private var kindBinding: Binding<ProPresenterActionKind> {
         Binding(
-            get: { ProPresenterTriggerAction.fromPath(triggerPath) ?? .next },
-            set: { triggerPath = $0.path }
+            get: { kind },
+            set: { newKind in
+                guard newKind != kind, let next = newKind.command(from: command) else { return }
+                let keepsItem = next.targetID != nil && next.targetID == command?.targetID && !(next.targetID ?? "").isEmpty
+                apply(next, targetName: keepsItem ? config.targetName : nil)
+            }
         )
+    }
+
+    private var listKey: String {
+        "\(kind.listPath ?? "")|\(config.profileId?.uuidString ?? "")|\(refreshToken)"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("ProPresenter Trigger")
+            Text("ProPresenter")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
-            HStack(spacing: 10) {
-                Text("Profile")
-                    .font(.caption)
-                    .opacity(0.8)
-                    .frame(width: 60, alignment: .leading)
-
-                GraphPicker("Profile", selection: $profileId) {
+            row("Profile") {
+                GraphPicker("Profile", selection: $config.profileId) {
                     Text("Active / Global").tag(UUID?.none)
                     ForEach(profiles) { profile in
                         Text(profile.name).tag(Optional(profile.id))
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            HStack(spacing: 10) {
-                Text("Trigger")
-                    .font(.caption)
-                    .opacity(0.8)
-                    .frame(width: 60, alignment: .leading)
-
-                GraphPicker("Trigger", selection: selectedAction) {
-                    ForEach(ProPresenterTriggerAction.allCases) { action in
-                        Text(action.title).tag(action)
+            row("Action") {
+                GraphPicker("Action", selection: kindBinding) {
+                    ForEach(ProPresenterActionKind.sections, id: \.title) { section in
+                        Section(section.title) {
+                            ForEach(section.kinds) { Text($0.title).tag($0) }
+                        }
+                    }
+                    if kind == .custom {
+                        Text(ProPresenterActionKind.custom.title).tag(ProPresenterActionKind.custom)
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            details
 
             if showMissingProfilesWarning {
                 Label("No ProPresenter connections configured.", systemImage: "exclamationmark.triangle.fill")
@@ -1753,6 +1872,153 @@ struct ProPresenterTriggerActionSettingsView: View {
                     .foregroundStyle(.yellow)
             }
         }
+        .task(id: listKey) { await loadList() }
+    }
+
+    private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.caption)
+                .opacity(0.8)
+                .frame(width: 60, alignment: .leading)
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var details: some View {
+        switch command {
+        case .activePresentationCue(let index)?:
+            numberRow("Slide", index: index) { .activePresentationCue(index: $0) }
+        case .activePlaylistItem(let index)?:
+            numberRow("Item", index: index) { .activePlaylistItem(index: $0) }
+        case .clearLayer(let layer)?:
+            row("Layer") {
+                GraphPicker("Layer", selection: Binding(get: { layer }, set: { apply(.clearLayer($0)) })) {
+                    ForEach(ProPresenterClearLayer.allCases) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+            }
+        case .clearAllLayers?:
+            Text("Clears slides, media, audio, props, messages, announcements and video input.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .timer(_, let op)?:
+            itemPicker
+            operationRow(op) { command?.timerWithOperation($0) ?? .allTimers($0) }
+        case .allTimers(let op)?:
+            operationRow(op) { .allTimers($0) }
+        case .clearGroup?, .macro?, .look?, .showMessage?, .hideMessage?:
+            itemPicker
+        case .showStageMessage(let text)?:
+            row("Text") {
+                GraphTextField("Message for the stage screens", text: Binding(
+                    get: { text },
+                    set: { apply(.showStageMessage(text: $0)) }
+                ))
+                .textFieldStyle(.roundedBorder)
+            }
+        case nil:
+            Text("Sends \(config.method ?? "GET") \(config.triggerPath)")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func numberRow(_ label: String, index: Int, make: @escaping (Int) -> ProPresenterControlCommand) -> some View {
+        row(label) {
+            HStack(spacing: 6) {
+                GraphTextField("1", value: Binding(
+                    get: { index + 1 },
+                    set: { apply(make(max(1, $0) - 1)) }
+                ), format: .number)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 60)
+                Text("counting from 1")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func operationRow(_ op: ProPresenterTimerOperation, make: @escaping (ProPresenterTimerOperation) -> ProPresenterControlCommand) -> some View {
+        row("Do") {
+            GraphPicker("Operation", selection: Binding(get: { op }, set: { apply(make($0), targetName: config.targetName) })) {
+                ForEach(ProPresenterTimerOperation.allCases) { Text($0.title).tag($0) }
+            }
+            .graphPickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+
+    @ViewBuilder
+    private var itemPicker: some View {
+        let selected = command?.targetID ?? ""
+        row(kind == .timer ? "Timer" : (kind == .look ? "Look" : (kind == .macro ? "Macro" : (kind == .clearGroup ? "Group" : "Message")))) {
+            HStack(spacing: 6) {
+                GraphPicker("Item", selection: Binding(
+                    get: { selected },
+                    set: { id in
+                        guard let command else { return }
+                        apply(command.withTarget(id), targetName: items.first { $0.uuid == id }?.name)
+                    }
+                )) {
+                    Text("Choose\u{2026}").tag("")
+                    ForEach(items) { Text($0.name).tag($0.uuid) }
+                    if !selected.isEmpty, !items.contains(where: { $0.uuid == selected }) {
+                        Text(config.targetName.map { "\($0) (saved)" } ?? "Saved item").tag(selected)
+                    }
+                }
+                .labelsHidden()
+                Button {
+                    refreshToken += 1
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .disabled(isLoading)
+                .help("Reload the list from ProPresenter")
+            }
+        }
+        if let loadError {
+            Text(loadError)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else if !isLoading, items.isEmpty, kind.listPath != nil {
+            Text("ProPresenter has none set up yet.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func loadList() async {
+        guard let path = kind.listPath else {
+            items = []
+            loadError = nil
+            return
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let list = try await ProPresenterAutomationService.fetchList(path, profileId: config.profileId)
+            guard !Task.isCancelled else { return }
+            items = list
+            loadError = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            items = []
+            loadError = "Couldn\u{2019}t read the list from ProPresenter. The saved choice still runs."
+        }
+    }
+}
+
+private extension ProPresenterControlCommand {
+    func timerWithOperation(_ op: ProPresenterTimerOperation) -> ProPresenterControlCommand {
+        if case .timer(let id, _) = self { return .timer(id: id, op) }
+        return self
     }
 }
 
