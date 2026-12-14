@@ -126,6 +126,10 @@ struct DashboardTileOverviewSidebar: View {
                 onCollapse: onCollapseSidebar
             )
 
+            if !isSearching {
+                ConnectionHealthSidebarSection()
+            }
+
             if !issues.isEmpty {
                 Section {
                     ForEach(issues) { issue in

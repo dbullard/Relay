@@ -2642,6 +2642,7 @@ struct DashboardTopToolbarView: View {
 
                 // MARK: - Right cluster
                 HStack(spacing: 8) {
+                    ConnectionHealthPill(height: iconH + 12, font: barFont)
                     HeldActionsBadge(isLive: isLiveMode, height: iconH + 12, font: barFont) {
                         showingSettings = true
                     }
@@ -3387,6 +3388,7 @@ struct DashboardTopToolbarView: View {
 
             // Trailing cluster in a capsule
             HStack(spacing: 8) {
+                ConnectionHealthPill(height: iconH, font: barFont)
                 HeldActionsBadge(isLive: isLiveMode, height: iconH, font: barFont) {
                     showingSettings = true
                 }

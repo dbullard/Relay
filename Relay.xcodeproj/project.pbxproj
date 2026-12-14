@@ -249,6 +249,7 @@
 				Modules/PCOLive/PCOLiveModule.swift,
 				Helpers/Integrations/KLANG/KLANGProcessorClient.swift,
 				Helpers/Integrations/KLANG/KLANGProcessorHub.swift,
+				Helpers/Integrations/Health/ConnectionHealthCenter.swift,
 				Helpers/Integrations/KLANG/KLANGProtocol.swift,
 				Helpers/Integrations/MIDI/DAWHUIVirtualPorts.swift,
 				Helpers/Integrations/MIDI/MIDIProcessing.swift,
