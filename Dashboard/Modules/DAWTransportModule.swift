@@ -1499,6 +1499,11 @@ final class DAWTransportViewModel: ObservableObject {
     }
 
     private var configuration: DAWTransportModuleConfiguration
+    /// The tile's module ID, set by `DAWTransportViewModelStore`: transport changes are
+    /// reported under it for DAW Transport triggers and shared values. Nil in previews.
+    var reportingModuleId: UUID?
+    /// The last phase reported, so only changes are posted.
+    private var lastReportedPhase: DAWTransportPhase?
     private var lastRecordLightAt: Date?
     /// The shared MIDI timecode reader (the Timecode tile's): detects 23.976 and 29.97
     /// from the real speed and counts drop-frame properly.
@@ -1929,6 +1934,7 @@ final class DAWTransportViewModel: ObservableObject {
     }
 
     private func updateStatusSnapshot() {
+        defer { publishTransportStatus() }
         let availableSources = cachedSources
         let availableDestinations = cachedDestinations
         let selectedSourceID = configuration.midiInputSourceID
@@ -3139,5 +3145,91 @@ enum DAWTransportModulePlugin: DashboardModulePlugin {
             config: configBinding,
             isLiveMode: isLiveMode
         ))
+    }
+}
+
+// MARK: - Transport changes for triggers and shared values
+
+extension DAWTransportViewModel {
+    /// After each status pass: record this tile's transport on the board and, when the phase
+    /// changed, post it for DAW Transport triggers.
+    fileprivate func publishTransportStatus() {
+        guard let moduleId = reportingModuleId else { return }
+        let known = hasKnownTransportPlayState
+        let phase = DAWTransportPhase(isPlaying: isPlaying, recordState: recordState)
+        DAWTransportStatusBoard.shared.update(moduleId, status: DAWTransportStatus(
+            phase: known ? phase : nil,
+            counter: displayedTimecode == DAWTransportConstants.timecodePlaceholder ? nil : displayedTimecode,
+            connection: connectionState,
+            dawName: configuration.dawType.title
+        ))
+        guard known else { return }
+        let previous = lastReportedPhase
+        guard previous != phase else { return }
+        lastReportedPhase = phase
+        // The first phase seen is a baseline, not a change: opening a dashboard while the DAW
+        // is already rolling mustn't fire "Starts playing".
+        guard let previous else { return }
+        DAWTransportEvents.post(moduleId: moduleId, from: previous, to: phase)
+    }
+}
+
+/// Where a DAW's transport is, read from its Play and Record lights.
+nonisolated enum DAWTransportPhase: String, Equatable, Sendable {
+    case stopped
+    case playing
+    case recording
+
+    init(isPlaying: Bool, recordState: DAWRecordState) {
+        if recordState == .recording { self = .recording }
+        else if isPlaying { self = .playing }
+        else { self = .stopped }
+    }
+
+    var isRolling: Bool { self != .stopped }
+
+    /// The trigger events a change from `old` to `new` fires, in order.
+    static func events(from old: DAWTransportPhase, to new: DAWTransportPhase) -> [DashboardGraph.DAWTransportTriggerConfig.Event] {
+        guard old != new else { return [] }
+        var events: [DashboardGraph.DAWTransportTriggerConfig.Event] = []
+        if old == .recording { events.append(.recordStopped) }
+        if !old.isRolling, new.isRolling { events.append(.playStarted) }
+        if old.isRolling, !new.isRolling { events.append(.stopped) }
+        if new == .recording { events.append(.recordStarted) }
+        return events
+    }
+}
+
+/// One DAW Transport tile's transport, for shared values.
+struct DAWTransportStatus: Equatable {
+    /// Nil until the DAW has sent its transport lights.
+    var phase: DAWTransportPhase?
+    var counter: String?
+    var connection: DAWTransportConnectionState
+    var dawName: String
+}
+
+/// The latest transport of every DAW Transport tile this session has shown, by module ID.
+final class DAWTransportStatusBoard {
+    static let shared = DAWTransportStatusBoard()
+    private(set) var statuses: [UUID: DAWTransportStatus] = [:]
+
+    func update(_ moduleId: UUID, status: DAWTransportStatus) {
+        if statuses[moduleId] != status { statuses[moduleId] = status }
+    }
+
+    func remove(_ moduleId: UUID) {
+        statuses.removeValue(forKey: moduleId)
+    }
+}
+
+enum DAWTransportEvents {
+    /// userInfo: `moduleId` (UUID), `from` and `to` (`DAWTransportPhase` raw values).
+    static let phaseChanged = Notification.Name("relay.dawTransport.phaseChanged")
+
+    static func post(moduleId: UUID, from: DAWTransportPhase, to: DAWTransportPhase) {
+        NotificationCenter.default.post(name: phaseChanged, object: nil, userInfo: [
+            "moduleId": moduleId, "from": from.rawValue, "to": to.rawValue
+        ])
     }
 }

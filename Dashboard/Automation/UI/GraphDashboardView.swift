@@ -719,6 +719,8 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.pcoItemChangedConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "moduleGroup.appState":
         tab.graph?.appStateTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case DashboardGraph.dawTransportTriggerGroupKey:
+        tab.graph?.dawTransportTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     default:
         break
     }
@@ -2604,6 +2606,15 @@ private var addableGroups: [AddableGroup] {
             category: "Triggers",
             subtitle: "Fire when LIVE moves to the next item or runs over, or the plan reloads",
             isEnabled: true
+        ),
+        AddableGroup(
+            id: DashboardGraph.dawTransportTriggerGroupKey,
+            title: "DAW Transport",
+            systemImage: "record.circle",
+            category: "Triggers",
+            subtitle: "Fire when a DAW Transport tile's DAW starts or stops playing or recording",
+            isEnabled: true,
+            isPreview: true
         ),
         AddableGroup(
             id: "moduleGroup.proPresenterTrigger",
@@ -9464,6 +9475,8 @@ private func triggerNodeConfigDetail(nodeId: UUID, groupKey: String) -> String {
     case "moduleGroup.wordTrigger":
         let phrase = tab.graph?.wordTriggerConfigByNodeId[key]?.rules.first?.phrase ?? ""
         return phrase.isEmpty ? "" : "\"\(phrase)\""
+    case DashboardGraph.dawTransportTriggerGroupKey:
+        return tab.graph?.dawTransportTriggerConfigByNodeId[key]?.event.shortName ?? ""
     default:
         return ""
     }
@@ -9511,6 +9524,7 @@ private func triggerGroupKeyDisplayName(_ key: String) -> String {
     case "moduleGroup.appState":         return "App State"
     case "moduleGroup.pcoItemChanged":   return "Planning Center"
     case "source.currentTime":           return "Current Time"
+    case DashboardGraph.dawTransportTriggerGroupKey: return "DAW Transport"
     default:
         if key == DashboardGraph.buttonTriggerGroupKey { return "Button" }
         return "Trigger"

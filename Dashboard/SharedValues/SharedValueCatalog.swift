@@ -96,6 +96,26 @@ enum SharedValueCatalog {
     }
 
     /// Values that change from pass to pass: clocks, ProPresenter, transcription and KLANG.
+    /// Each DAW Transport tile's transport: `daw_<id>_state` (stopped, playing, recording),
+    /// `_playing`, `_recording` and `_counter`. Nothing for a tile whose DAW hasn't sent its
+    /// transport lights yet.
+    static func dawTransportObservations(_ statuses: [UUID: DAWTransportStatus]) -> [SharedValueCatalogObservation] {
+        var result: [SharedValueCatalogObservation] = []
+        for (moduleID, status) in statuses {
+            guard let phase = status.phase else { continue }
+            let prefix = "daw_\(moduleID.uuidString.prefix(8))"
+            let base = "daw:\(moduleID):"
+            let dataStatus: SharedValueStatus = status.connection == .connected || status.connection == .paused ? .live : .disconnected
+            result.append(.init(key: base + "state", name: prefix + "_state", payload: .text(phase.rawValue), status: dataStatus))
+            result.append(.init(key: base + "playing", name: prefix + "_playing", payload: .boolean(phase.isRolling), status: dataStatus))
+            result.append(.init(key: base + "recording", name: prefix + "_recording", payload: .boolean(phase == .recording), status: dataStatus))
+            if let counter = status.counter {
+                result.append(.init(key: base + "counter", name: prefix + "_counter", payload: .text(counter), status: dataStatus))
+            }
+        }
+        return result
+    }
+
     static func liveObservations(
         now: Date,
         timeZone: TimeZone = .current,

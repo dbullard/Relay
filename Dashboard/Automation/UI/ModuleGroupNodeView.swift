@@ -475,6 +475,7 @@ struct ModuleGroupNodeView: View {
         if group.key.contains("manualTrigger") { return .trigger }
         if group.key.contains("button") { return .trigger }
         if group.key.contains("pcoItemChanged") { return .trigger }
+        if group.key == DashboardGraph.dawTransportTriggerGroupKey { return .trigger }
         // Default everything else in this view to source for now.
         return .source
     }
@@ -1626,6 +1627,7 @@ struct ModuleGroupNodeView: View {
         case "moduleGroup.wordTrigger":      return "Word Trigger"
         case "moduleGroup.pcoItemChanged":   return "Planning Center"
         case "moduleGroup.appState":         return "App State"
+        case DashboardGraph.dawTransportTriggerGroupKey: return "DAW Transport"
         default:
             if key == DashboardGraph.buttonTriggerGroupKey { return "Canvas Button" }
             return "Trigger"
@@ -1633,6 +1635,7 @@ struct ModuleGroupNodeView: View {
     }
 
     private func iconName(for key: String) -> String {
+        if key == DashboardGraph.dawTransportTriggerGroupKey { return "record.circle" }
         if key.contains("roster") { return "tablecells" }
         if key.contains("consoleImport") { return "slider.horizontal.3" }
         if key.contains("wirelessImport") { return "dot.radiowaves.left.and.right" }

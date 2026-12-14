@@ -155,7 +155,8 @@ enum GraphNodeCategory: String, CaseIterable {
              "moduleGroup.button",
              "moduleGroup.proPresenterTrigger",
              "moduleGroup.appState",
-             "moduleGroup.pcoItemChanged":
+             "moduleGroup.pcoItemChanged",
+             DashboardGraph.dawTransportTriggerGroupKey:
             self = .triggers
         default:
             if nodeKey.hasPrefix("action.") {
@@ -1399,6 +1400,67 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
 
     // MARK: - New node configs (2026-06-03)
 
+    /// The DAW Transport trigger: fires when a DAW Transport tile's DAW starts or stops playing,
+    /// or starts or stops recording. Read from the tile's HUI/MCU transport lights.
+    struct DAWTransportTriggerConfig: Identifiable, Codable, Equatable {
+        enum Event: String, Codable, CaseIterable {
+            case playStarted
+            case stopped
+            case recordStarted
+            case recordStopped
+
+            var displayName: String {
+                switch self {
+                case .playStarted:   return "Starts playing"
+                case .stopped:       return "Stops"
+                case .recordStarted: return "Starts recording"
+                case .recordStopped: return "Stops recording"
+                }
+            }
+
+            var shortName: String {
+                switch self {
+                case .playStarted:   return "Play"
+                case .stopped:       return "Stop"
+                case .recordStarted: return "Record"
+                case .recordStopped: return "Record off"
+                }
+            }
+        }
+
+        var id: UUID = UUID()
+        var event: Event = .playStarted
+        /// The DAW Transport tile's module ID, or nil for any DAW Transport tile.
+        var moduleID: UUID? = nil
+        var cooldownSeconds: Double = 0
+
+        init(id: UUID = UUID(), event: Event = .playStarted, moduleID: UUID? = nil, cooldownSeconds: Double = 0) {
+            self.id = id
+            self.event = event
+            self.moduleID = moduleID
+            self.cooldownSeconds = cooldownSeconds
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, event, moduleID, cooldownSeconds }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+            // An event a newer Relay added reads as "Starts playing" rather than failing.
+            event = (try? c.decode(Event.self, forKey: .event)) ?? .playStarted
+            moduleID = try? c.decodeIfPresent(UUID.self, forKey: .moduleID)
+            cooldownSeconds = (try? c.decode(Double.self, forKey: .cooldownSeconds)) ?? 0
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(event, forKey: .event)
+            try c.encodeIfPresent(moduleID, forKey: .moduleID)
+            try c.encode(cooldownSeconds, forKey: .cooldownSeconds)
+        }
+    }
+
     /// The Planning Center trigger. Its key is still "pcoItemChanged" for saved graphs; it
     /// fires on a plan reload (the original behaviour, kept for older graphs) or on
     /// Planning Center LIVE events.
@@ -2478,6 +2540,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     /// Per-node Word Trigger configuration, keyed by node UUID string.
     var wordTriggerConfigByNodeId: [String: WordTriggerConfig] = [:]
     var pcoItemChangedConfigByNodeId: [String: PCOItemChangedTriggerConfig] = [:]
+    var dawTransportTriggerConfigByNodeId: [String: DAWTransportTriggerConfig] = [:]
     var proPresenterTriggerConfigByNodeId: [String: ProPresenterTriggerConfig] = [:]
     var appStateTriggerConfigByNodeId: [String: AppStateTriggerConfig] = [:]
     var httpRequestActionConfigByNodeId: [String: HTTPRequestActionConfig] = [:]
@@ -2537,6 +2600,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case sennheiserSendActionConfigByNodeId
         case wordTriggerConfigByNodeId
         case pcoItemChangedConfigByNodeId
+        case dawTransportTriggerConfigByNodeId
         case proPresenterTriggerConfigByNodeId
         case appStateTriggerConfigByNodeId
         case httpRequestActionConfigByNodeId
@@ -2597,6 +2661,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.sennheiserSendActionConfigByNodeId = try c.decodeIfPresent([String: SennheiserSendActionConfig].self, forKey: .sennheiserSendActionConfigByNodeId) ?? [:]
         self.wordTriggerConfigByNodeId = try c.decodeIfPresent([String: WordTriggerConfig].self, forKey: .wordTriggerConfigByNodeId) ?? [:]
         self.pcoItemChangedConfigByNodeId = try c.decodeIfPresent([String: PCOItemChangedTriggerConfig].self, forKey: .pcoItemChangedConfigByNodeId) ?? [:]
+        self.dawTransportTriggerConfigByNodeId = (try? c.decodeIfPresent([String: DAWTransportTriggerConfig].self, forKey: .dawTransportTriggerConfigByNodeId)) ?? [:]
         self.proPresenterTriggerConfigByNodeId = try c.decodeIfPresent([String: ProPresenterTriggerConfig].self, forKey: .proPresenterTriggerConfigByNodeId) ?? [:]
         self.appStateTriggerConfigByNodeId = try c.decodeIfPresent([String: AppStateTriggerConfig].self, forKey: .appStateTriggerConfigByNodeId) ?? [:]
         self.httpRequestActionConfigByNodeId = try c.decodeIfPresent([String: HTTPRequestActionConfig].self, forKey: .httpRequestActionConfigByNodeId) ?? [:]
@@ -2657,6 +2722,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(sennheiserSendActionConfigByNodeId, forKey: .sennheiserSendActionConfigByNodeId)
         try c.encode(wordTriggerConfigByNodeId, forKey: .wordTriggerConfigByNodeId)
         try c.encode(pcoItemChangedConfigByNodeId, forKey: .pcoItemChangedConfigByNodeId)
+        try c.encode(dawTransportTriggerConfigByNodeId, forKey: .dawTransportTriggerConfigByNodeId)
         try c.encode(proPresenterTriggerConfigByNodeId, forKey: .proPresenterTriggerConfigByNodeId)
         try c.encode(appStateTriggerConfigByNodeId, forKey: .appStateTriggerConfigByNodeId)
         try c.encode(httpRequestActionConfigByNodeId, forKey: .httpRequestActionConfigByNodeId)
@@ -2862,4 +2928,9 @@ enum GraphEvent: Equatable {
 
     /// A PCO current item changed (rundown follow).
     case pcoCurrentItemChanged(itemId: String?, title: String?)
+}
+
+extension DashboardGraph {
+    /// Group key of the DAW Transport trigger node (`dawTransportTriggerConfigByNodeId`).
+    static let dawTransportTriggerGroupKey = "moduleGroup.dawTransportTrigger"
 }

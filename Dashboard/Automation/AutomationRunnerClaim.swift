@@ -260,7 +260,7 @@ struct ForwardedTriggerFire: Codable, Equatable {
     /// The dashboard's automation graph id, so a computer with another dashboard open refuses it.
     var dashboardID: String
     let nodeId: UUID
-    /// "osc", "midi", "dbLevel" or "keystroke" (`GraphAutomationRuntime.localInputKind`).
+    /// "osc", "midi", "dbLevel", "keystroke" or "dawTransport" (`GraphAutomationRuntime.localInputKind`).
     let kind: String
     /// What the fire carries into the flow (`GraphTriggerPayload`).
     let eventKind: String?
