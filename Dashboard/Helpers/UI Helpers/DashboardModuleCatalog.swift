@@ -13,7 +13,6 @@ enum DashboardModuleCategory: String, CaseIterable, Identifiable, Hashable {
     case audio = "Audio"
     case videoPlayback = "Video"
     case utility = "Utility"
-    case systems = "Systems"
 
     var id: String { rawValue }
 
@@ -24,7 +23,6 @@ enum DashboardModuleCategory: String, CaseIterable, Identifiable, Hashable {
         case .audio: return 2
         case .videoPlayback: return 3
         case .utility: return 4
-        case .systems: return 5
         }
     }
 
@@ -35,7 +33,6 @@ enum DashboardModuleCategory: String, CaseIterable, Identifiable, Hashable {
         case .audio: return "waveform"
         case .videoPlayback: return "play.rectangle"
         case .utility: return "wrench.and.screwdriver"
-        case .systems: return "slider.horizontal.3"
         }
     }
 }
