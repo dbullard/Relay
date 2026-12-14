@@ -1338,6 +1338,84 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         var faderDb: Double = 0.0     // fader level in dB; 0.0 = unity
     }
 
+    /// A DiGiCo snapshot action sent as MIDI (Preview, not yet tried on a console). SD-series
+    /// consoles with "MIDI Received Fires Snapshots" on listen on MIDI channel 16 for General
+    /// Purpose Controllers 16–19 (SD manual 2.4.15). Kept in its own list,
+    /// `digicoSnapshotMIDIActionsByNodeId`, so an older Relay skips it instead of reading an
+    /// action kind it doesn't know.
+    struct DiGiCoSnapshotMIDIAction: Identifiable, Codable, Equatable {
+        enum Operation: String, Codable, CaseIterable {
+            case next
+            case previous
+            case fire
+
+            var displayName: String {
+                switch self {
+                case .next: return "Next snapshot"
+                case .previous: return "Previous snapshot"
+                case .fire: return "Fire snapshot"
+                }
+            }
+        }
+
+        var id: UUID = UUID()
+        var isEnabled: Bool = true
+        var operation: Operation = .next
+        /// For `.fire`: the snapshot's number in the console's list, 1–509.
+        var snapshotNumber: Int = 1
+        /// The MIDI output wired to the console, or nil for Relay's default MIDI output.
+        var destinationUniqueID: Int32?
+
+        init(id: UUID = UUID(), isEnabled: Bool = true, operation: Operation = .next,
+             snapshotNumber: Int = 1, destinationUniqueID: Int32? = nil) {
+            self.id = id
+            self.isEnabled = isEnabled
+            self.operation = operation
+            self.snapshotNumber = snapshotNumber
+            self.destinationUniqueID = destinationUniqueID
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, isEnabled, operation, snapshotNumber, destinationUniqueID }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+            isEnabled = (try? c.decode(Bool.self, forKey: .isEnabled)) ?? true
+            // An operation a newer Relay added is skipped (disabled) rather than guessed.
+            if let op = try? c.decode(Operation.self, forKey: .operation) {
+                operation = op
+            } else {
+                operation = .next
+                isEnabled = false
+            }
+            snapshotNumber = (try? c.decode(Int.self, forKey: .snapshotNumber)) ?? 1
+            destinationUniqueID = try? c.decodeIfPresent(Int32.self, forKey: .destinationUniqueID)
+        }
+
+        /// The MIDI message for this action, or nil if the snapshot number is out of range.
+        /// Channel 16; CC16 fires 1–127, CC17 128–255, CC18 256–383, CC19 384–509;
+        /// CC19 value 126 is Previous and 127 is Next.
+        nonisolated var midiBytes: [UInt8]? {
+            Self.midiBytes(operation: operation, snapshotNumber: snapshotNumber)
+        }
+
+        nonisolated static func midiBytes(operation: Operation, snapshotNumber: Int) -> [UInt8]? {
+            let status: UInt8 = 0xBF  // Control Change, channel 16
+            switch operation {
+            case .next: return [status, 19, 127]
+            case .previous: return [status, 19, 126]
+            case .fire:
+                switch snapshotNumber {
+                case 1...127: return [status, 16, UInt8(snapshotNumber)]
+                case 128...255: return [status, 17, UInt8(snapshotNumber - 128)]
+                case 256...383: return [status, 18, UInt8(snapshotNumber - 256)]
+                case 384...509: return [status, 19, UInt8(snapshotNumber - 384)]
+                default: return nil
+                }
+            }
+        }
+    }
+
     // MARK: - Standard console action config (X32/M32, Yamaha DM7/Rivage, Allen & Heath)
 
     enum StandardActionKind: String, Codable, CaseIterable {
@@ -2398,6 +2476,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
 
     /// Per-console DiGiCo action list, keyed by console node UUID string.
     var digicoConsoleActionsByNodeId: [String: [DiGiCoConsoleAction]] = [:]
+    var digicoSnapshotMIDIActionsByNodeId: [String: [DiGiCoSnapshotMIDIAction]] = [:]
 
     /// Per-console-node trigger send bindings. Keyed by console node UUID string.
     var consoleTriggerSendConfigByNodeId: [String: ConsoleTriggerSendConfig] = [:]
@@ -2561,6 +2640,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case quConsoleActionsByNodeId
         case standardConsoleActionsByNodeId
         case digicoConsoleActionsByNodeId
+        case digicoSnapshotMIDIActionsByNodeId
         case consoleTriggerSendConfigByNodeId
         case consoleDeviceIdByNodeId
         case nodeIdByPortId
@@ -2621,6 +2701,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.quConsoleActionsByNodeId = try c.decodeIfPresent([String: [QuConsoleAction]].self, forKey: .quConsoleActionsByNodeId) ?? [:]
         self.standardConsoleActionsByNodeId = try c.decodeIfPresent([String: [StandardConsoleAction]].self, forKey: .standardConsoleActionsByNodeId) ?? [:]
         self.digicoConsoleActionsByNodeId = try c.decodeIfPresent([String: [DiGiCoConsoleAction]].self, forKey: .digicoConsoleActionsByNodeId) ?? [:]
+        self.digicoSnapshotMIDIActionsByNodeId = (try? c.decodeIfPresent([String: [DiGiCoSnapshotMIDIAction]].self, forKey: .digicoSnapshotMIDIActionsByNodeId)) ?? [:]
         self.consoleTriggerSendConfigByNodeId = try c.decodeIfPresent([String: ConsoleTriggerSendConfig].self, forKey: .consoleTriggerSendConfigByNodeId) ?? [:]
         self.consoleDeviceIdByNodeId = try c.decodeIfPresent([String: UUID].self, forKey: .consoleDeviceIdByNodeId) ?? [:]
         self.nodeIdByPortId = try c.decodeIfPresent([String: UUID].self, forKey: .nodeIdByPortId) ?? [:]
@@ -2681,6 +2762,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(quConsoleActionsByNodeId, forKey: .quConsoleActionsByNodeId)
         try c.encode(standardConsoleActionsByNodeId, forKey: .standardConsoleActionsByNodeId)
         try c.encode(digicoConsoleActionsByNodeId, forKey: .digicoConsoleActionsByNodeId)
+        try c.encode(digicoSnapshotMIDIActionsByNodeId, forKey: .digicoSnapshotMIDIActionsByNodeId)
         try c.encode(consoleTriggerSendConfigByNodeId, forKey: .consoleTriggerSendConfigByNodeId)
         try c.encode(consoleDeviceIdByNodeId, forKey: .consoleDeviceIdByNodeId)
         try c.encode(nodeIdByPortId, forKey: .nodeIdByPortId)

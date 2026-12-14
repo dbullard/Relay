@@ -2928,7 +2928,9 @@ final class GraphAutomationRuntime: ObservableObject {
         Task { @MainActor in
             let devices = ExternalDevicesStore.shared.devices
             for nodeId in consoleNodeIds {
-                guard let actions = graph.digicoConsoleActionsByNodeId[nodeId.uuidString], !actions.isEmpty else { continue }
+                let actions = graph.digicoConsoleActionsByNodeId[nodeId.uuidString] ?? []
+                let snapshotActions = (graph.digicoSnapshotMIDIActionsByNodeId[nodeId.uuidString] ?? []).filter(\.isEnabled)
+                guard !actions.isEmpty || !snapshotActions.isEmpty else { continue }
                 guard let externalId = externalDeviceIdForConsoleNode(graph: graph, nodeId: nodeId) else {
                     postConsoleActionFailed(nodeId: nodeId, message: "Not linked to a console device")
                     continue
@@ -2942,13 +2944,20 @@ final class GraphAutomationRuntime: ObservableObject {
                     continue
                 }
 
+                let midiFailure = Self.sendDiGiCoSnapshotMIDI(snapshotActions)
+                guard !actions.isEmpty else {
+                    if let midiFailure { postConsoleActionFailed(nodeId: nodeId, message: midiFailure) }
+                    else { postConsoleActionSucceeded(nodeId: nodeId) }
+                    continue
+                }
                 let commands = buildDigiCoOSCCommands(actions: actions, device: device)
                 guard !commands.isEmpty else {
                     postConsoleActionFailed(nodeId: nodeId, message: "No valid commands could be built for the configured actions")
                     continue
                 }
                 let skipped = actions.filter(\.isEnabled).count - commands.count
-                let result = await ConsoleConnectorRegistry.shared.execute(commands)
+                var result = await ConsoleConnectorRegistry.shared.execute(commands)
+                if let midiFailure { result.fail(midiFailure) }
                 postConsoleResult(result, skippedActions: skipped, nodeId: nodeId)
             }
         }
@@ -2997,8 +3006,9 @@ final class GraphAutomationRuntime: ObservableObject {
     func testDigiCoConsoleActions(graph: DashboardGraph, consoleNodeId: UUID) {
         Task { @MainActor in
             postConsoleActionStarted(nodeId: consoleNodeId)
-            guard let actions = graph.digicoConsoleActionsByNodeId[consoleNodeId.uuidString],
-                  !actions.isEmpty else {
+            let actions = graph.digicoConsoleActionsByNodeId[consoleNodeId.uuidString] ?? []
+            let snapshotActions = (graph.digicoSnapshotMIDIActionsByNodeId[consoleNodeId.uuidString] ?? []).filter(\.isEnabled)
+            guard !actions.isEmpty || !snapshotActions.isEmpty else {
                 postConsoleActionFailed(nodeId: consoleNodeId, message: "No DiGiCo actions configured on this node")
                 return
             }
@@ -3015,15 +3025,40 @@ final class GraphAutomationRuntime: ObservableObject {
                 return
             }
 
+            let midiFailure = Self.sendDiGiCoSnapshotMIDI(snapshotActions)
+            guard !actions.isEmpty else {
+                if let midiFailure { postConsoleActionFailed(nodeId: consoleNodeId, message: midiFailure) }
+                else { postConsoleActionSucceeded(nodeId: consoleNodeId) }
+                return
+            }
             let commands = buildDigiCoOSCCommands(actions: actions, device: device)
             guard !commands.isEmpty else {
                 postConsoleActionFailed(nodeId: consoleNodeId, message: "No valid commands could be built for the configured actions")
                 return
             }
             let skipped = actions.filter(\.isEnabled).count - commands.count
-            let result = await ConsoleConnectorRegistry.shared.execute(commands)
+            var result = await ConsoleConnectorRegistry.shared.execute(commands)
+            if let midiFailure { result.fail(midiFailure) }
             postConsoleResult(result, skippedActions: skipped, nodeId: consoleNodeId)
         }
+    }
+
+    /// Sends DiGiCo snapshot actions as MIDI, in order. Returns why any failed, or nil.
+    static func sendDiGiCoSnapshotMIDI(
+        _ actions: [DashboardGraph.DiGiCoSnapshotMIDIAction],
+        send: ([UInt8], Int32?) -> Bool = { MIDISendManager.shared.send(bytes: $0, to: $1) }
+    ) -> String? {
+        var problems: [String] = []
+        for action in actions where action.isEnabled {
+            guard let bytes = action.midiBytes else {
+                problems.append("Snapshot \(action.snapshotNumber) is outside 1\u{2013}509")
+                continue
+            }
+            if !send(bytes, action.destinationUniqueID) {
+                problems.append("Couldn\u{2019}t send \(action.operation.displayName.lowercased()) over MIDI: check the MIDI output")
+            }
+        }
+        return problems.isEmpty ? nil : problems.joined(separator: "; ")
     }
 
     private func runStandardConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil) {

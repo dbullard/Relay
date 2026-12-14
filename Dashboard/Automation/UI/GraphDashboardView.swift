@@ -712,6 +712,7 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.consoleDeviceIdByNodeId.removeValue(forKey: nodeId.uuidString)
         tab.graph?.quConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
         tab.graph?.digicoConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
+        tab.graph?.digicoSnapshotMIDIActionsByNodeId.removeValue(forKey: nodeId.uuidString)
         tab.graph?.standardConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
         consoleActionErrors.removeValue(forKey: nodeId)
         consoleActionRunningNodeIds.remove(nodeId)
@@ -1359,6 +1360,13 @@ private func cloneGraphNodeConfiguration(
         }
         if let digicoActions = source?.digicoConsoleActionsByNodeId[sourceKey] {
             tab.graph?.digicoConsoleActionsByNodeId[destinationKey] = digicoActions
+        }
+        if let snapshotActions = source?.digicoSnapshotMIDIActionsByNodeId[sourceKey] {
+            tab.graph?.digicoSnapshotMIDIActionsByNodeId[destinationKey] = snapshotActions.map { action in
+                var copy = action
+                copy.id = UUID()
+                return copy
+            }
         }
         if let standardActions = source?.standardConsoleActionsByNodeId[sourceKey] {
             tab.graph?.standardConsoleActionsByNodeId[destinationKey] = standardActions
@@ -3230,6 +3238,7 @@ private func removeGraphOnlyModuleGroupNodeInstance(nodeId: UUID) {
         if inst.groupKey == "destination.console" {
             tab.graph?.quConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
             tab.graph?.digicoConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
+            tab.graph?.digicoSnapshotMIDIActionsByNodeId.removeValue(forKey: nodeId.uuidString)
             tab.graph?.standardConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
         }
         if inst.groupKey == "destination.vista" {
@@ -8381,6 +8390,7 @@ private func makeDetailedConsoleNodeView(
         },
         showDigiCoActions: showDigiCoActions,
         digicoActions: digicoActionsBinding(forConsoleNodeId: nodeId),
+        digicoSnapshotActions: digicoSnapshotMIDIActionsBinding(forConsoleNodeId: nodeId),
         onTestDigiCoActions: { [self] in
             guard let graph = tab.graph else { return }
             consoleActionErrors.removeValue(forKey: nodeId)
@@ -8953,6 +8963,20 @@ private func standardActionsBinding(forConsoleNodeId nodeId: UUID) -> Binding<[D
             commitGraphEdit {
                 if tab.graph == nil { tab.graph = DashboardGraph() }
                 tab.graph?.standardConsoleActionsByNodeId[nodeId.uuidString] = newValue
+            }
+        }
+    )
+}
+
+private func digicoSnapshotMIDIActionsBinding(forConsoleNodeId nodeId: UUID) -> Binding<[DashboardGraph.DiGiCoSnapshotMIDIAction]> {
+    Binding(
+        get: {
+            tab.graph?.digicoSnapshotMIDIActionsByNodeId[nodeId.uuidString] ?? []
+        },
+        set: { newValue in
+            commitGraphEdit {
+                if tab.graph == nil { tab.graph = DashboardGraph() }
+                tab.graph?.digicoSnapshotMIDIActionsByNodeId[nodeId.uuidString] = newValue.isEmpty ? nil : newValue
             }
         }
     )

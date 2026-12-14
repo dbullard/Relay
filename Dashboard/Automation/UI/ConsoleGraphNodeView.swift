@@ -315,6 +315,7 @@ struct ConsoleGraphNodeView: View {
     let onTestStandardActions: () -> Void
     let showDigiCoActions: Bool
     let digicoActions: Binding<[DashboardGraph.DiGiCoConsoleAction]>
+    var digicoSnapshotActions: Binding<[DashboardGraph.DiGiCoSnapshotMIDIAction]> = .constant([])
     let onTestDigiCoActions: () -> Void
     let capabilityMismatchedSources: [String]
     let consoleActionWarningText: String?
@@ -1609,7 +1610,7 @@ struct ConsoleGraphNodeView: View {
     private var actionCount: Int {
         (showQuActions ? quActions.wrappedValue.count : 0)
             + (showStandardActions ? standardActions.wrappedValue.count : 0)
-            + (showDigiCoActions ? digicoActions.wrappedValue.count : 0)
+            + (showDigiCoActions ? digicoActions.wrappedValue.count + digicoSnapshotActions.wrappedValue.count : 0)
     }
 
     /// Inside a tab a section is always open, so it ignores its collapsed state.
@@ -2244,7 +2245,8 @@ struct ConsoleGraphNodeView: View {
             }
 
             actionSectionFooter(
-                enabledCount: actionsBinding.wrappedValue.filter(\.isEnabled).count,
+                enabledCount: actionsBinding.wrappedValue.filter(\.isEnabled).count
+                    + digicoSnapshotActions.wrappedValue.filter(\.isEnabled).count,
                 testDescription: "the DiGiCo actions",
                 addLabel: "Add DiGiCo action",
                 onTest: onTestDigiCoActions,
@@ -2253,6 +2255,8 @@ struct ConsoleGraphNodeView: View {
                     expandNewestAction(in: digicoActions.wrappedValue)
                 }
             )
+
+            DiGiCoSnapshotMIDISection(actions: digicoSnapshotActions)
         }
     }
 
@@ -3102,3 +3106,84 @@ let allowedSourceGroupKeysForConsoleDestinations: Set<String> = [
 
 // Back-compat alias (other files may still refer to the old constant name)
 let allowedSenderGroupKeysForConsole = allowedSourceGroupKeysForConsoleDestinations
+
+/// DiGiCo snapshot Next, Previous and Fire by number, sent as MIDI to the console (Preview:
+/// built from the SD manual, not yet tried on a console). Needs a MIDI connection to the
+/// console and "MIDI Received Fires Snapshots" on in its Snapshot Control By MIDI panel.
+private struct DiGiCoSnapshotMIDISection: View {
+    @Binding var actions: [DashboardGraph.DiGiCoSnapshotMIDIAction]
+    @State private var destinations: [MIDIDestinationOption] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Snapshots over MIDI")
+                    .font(.caption.weight(.semibold))
+                Text("Preview")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.orange.opacity(0.25)))
+                Spacer(minLength: 0)
+                Button {
+                    actions.append(.init(destinationUniqueID: actions.last?.destinationUniqueID))
+                } label: {
+                    Label("Add", systemImage: "plus")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+            }
+
+            ForEach($actions) { $action in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Toggle("", isOn: $action.isEnabled)
+                            .labelsHidden()
+                        GraphPicker("Snapshot", selection: $action.operation) {
+                            ForEach(DashboardGraph.DiGiCoSnapshotMIDIAction.Operation.allCases, id: \.self) {
+                                Text($0.displayName).tag($0)
+                            }
+                        }
+                        .labelsHidden()
+                        if action.operation == .fire {
+                            GraphTextField("1", value: $action.snapshotNumber, format: .number)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 56)
+                        }
+                        Spacer(minLength: 0)
+                        Button(role: .destructive) {
+                            let id = action.id
+                            actions.removeAll { $0.id == id }
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Remove")
+                    }
+                    GraphPicker("MIDI out", selection: $action.destinationUniqueID) {
+                        Text("Default MIDI output").tag(Int32?.none)
+                        ForEach(destinations) { dest in
+                            Text(dest.name).tag(Optional(dest.id))
+                        }
+                        if let saved = action.destinationUniqueID, !destinations.contains(where: { $0.id == saved }) {
+                            Text("Saved MIDI output (not connected)").tag(Optional(saved))
+                        }
+                    }
+                    .font(.caption)
+                    if action.operation == .fire, action.midiBytes == nil {
+                        Text("Snapshot numbers go from 1 to 509.")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            if !actions.isEmpty {
+                Text("Sent on MIDI channel 16. Turn on MIDI Received Fires Snapshots on the console (Snapshot Control By MIDI).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { destinations = MIDIDestinationDiscovery.currentDestinations() }
+    }
+}
