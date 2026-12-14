@@ -2599,10 +2599,10 @@ private var addableGroups: [AddableGroup] {
         ),
         AddableGroup(
             id: "moduleGroup.pcoItemChanged",
-            title: "PCO Plan Updated",
+            title: "Planning Center",
             systemImage: "arrow.triangle.2.circlepath",
             category: "Triggers",
-            subtitle: "Fire when the Planning Center service plan is loaded or refreshed",
+            subtitle: "Fire when LIVE moves to the next item or runs over, or the plan reloads",
             isEnabled: true
         ),
         AddableGroup(
@@ -9509,7 +9509,7 @@ private func triggerGroupKeyDisplayName(_ key: String) -> String {
     case "moduleGroup.keystrokeTrigger": return "Keystroke"
     case "moduleGroup.wordTrigger":      return "Word Trigger"
     case "moduleGroup.appState":         return "App State"
-    case "moduleGroup.pcoItemChanged":   return "PCO Plan Updated"
+    case "moduleGroup.pcoItemChanged":   return "Planning Center"
     case "source.currentTime":           return "Current Time"
     default:
         if key == DashboardGraph.buttonTriggerGroupKey { return "Button" }
@@ -10965,7 +10965,7 @@ private static func describeModuleForGroupingStatic(module: DashboardModuleModel
     case .liveTranscription:
         return ModuleDescription(key: key, title: "Word Trigger", memberTitle: tileName)
     case .rosterTeamAssignments, .rosterPicker, .text, .image, .document, .ndi, .webpage, .separator,
-         .dawTransport, .proPresenter, .button, .rta, .spectrograph, .consoleMeters, .klangCue, .unsupported:
+         .dawTransport, .proPresenter, .button, .rta, .spectrograph, .consoleMeters, .klangCue, .pcoLive, .unsupported:
         // The catalog gives these no node, so the guard above has already returned.
         return ModuleDescription(key: "", title: "", memberTitle: "")
     }

@@ -550,6 +550,8 @@ final class RelayDiagnosticsStore: ObservableObject {
             return "Console Meters"
         case .klangCue:
             return "KLANG Cue"
+        case .pcoLive:
+            return "Planning Center LIVE"
         case .unsupported:
             return "Unsupported module"
         }

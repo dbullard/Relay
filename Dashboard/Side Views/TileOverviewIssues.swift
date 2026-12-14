@@ -87,6 +87,8 @@ enum TileOverviewIssues {
             if model.resolvedDeviceID(in: lookup.devices) != nil { return nil }
             guard let id = model.deviceID else { return "no console chosen" }
             return lookup.deviceName(id) == nil ? "its console was removed" : "its console can’t show meters"
+        case .pcoLive:
+            return nil
         case .klangCue(let model):
             if model.resolvedDeviceID(in: lookup.devices) != nil { return nil }
             guard let id = model.deviceID else { return "no processor chosen" }

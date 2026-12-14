@@ -4899,15 +4899,13 @@ struct PCOTileView: View {
             }
         }
         .task(id: nowMarkerLiveKey) {
-            guard let key = nowMarkerLiveKey else { return }
-            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { return }
-            liveStatus.subscribe(serviceTypeID: parts[0], planID: parts[1])
+            guard let key = nowMarkerLiveKey, let parts = PCOLiveStatusService.parts(of: key) else { return }
+            let token = liveStatus.subscribe(serviceTypeID: parts.serviceTypeID, planID: parts.planID)
             // Held until the key changes or the tile goes away.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
             }
-            liveStatus.unsubscribe(serviceTypeID: parts[0], planID: parts[1])
+            liveStatus.unsubscribe(token)
         }
         .task(id: nowMarkerTimecodeStreamID) {
             guard nowMarkerTimecodeStreamID != nil else {

@@ -255,6 +255,8 @@ enum ModuleGraphNodeCatalog {
         case .shureWireless, .shureOverview: return "moduleGroup.shure"
         case .sennheiserWireless: return "moduleGroup.sennheiser"
         case .pcoRundown, .pcoTeamAssignments: return "moduleGroup.pco"
+        // LIVE events are on the Planning Center trigger (`moduleGroup.pcoItemChanged`).
+        case .pcoLive: return nil
         case .time, .timecode: return "moduleGroup.time"
         case .dbReader: return "moduleGroup.dbThreshold"
         case .liveTranscription: return "moduleGroup.transcription"
@@ -1397,10 +1399,57 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
 
     // MARK: - New node configs (2026-06-03)
 
+    /// The Planning Center trigger. Its key is still "pcoItemChanged" for saved graphs; it
+    /// fires on a plan reload (the original behaviour, kept for older graphs) or on
+    /// Planning Center LIVE events.
     struct PCOItemChangedTriggerConfig: Identifiable, Codable, Equatable {
+        enum Event: String, Codable, CaseIterable, Identifiable {
+            /// The plan was loaded or refreshed in Relay.
+            case planUpdated
+            /// Planning Center LIVE moved to another item.
+            case liveItemChanged
+            /// The LIVE item reached the end of its planned length.
+            case liveItemOverran
+
+            var id: String { rawValue }
+            var isLive: Bool { self != .planUpdated }
+
+            var title: String {
+                switch self {
+                case .planUpdated: return "Plan updated"
+                case .liveItemChanged: return "LIVE item changed"
+                case .liveItemOverran: return "LIVE item ran over"
+                }
+            }
+
+            init(from decoder: Decoder) throws {
+                let raw = try decoder.singleValueContainer().decode(String.self)
+                self = Event(rawValue: raw) ?? .planUpdated
+            }
+        }
+
         var id: UUID = UUID()
         var cooldownSeconds: Double = 2.0
         var titleFilter: String = ""
+        var event: Event = .planUpdated
+
+        init(id: UUID = UUID(), cooldownSeconds: Double = 2.0, titleFilter: String = "", event: Event = .planUpdated) {
+            self.id = id
+            self.cooldownSeconds = cooldownSeconds
+            self.titleFilter = titleFilter
+            self.event = event
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, cooldownSeconds, titleFilter, event }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+            cooldownSeconds = (try? c.decodeIfPresent(Double.self, forKey: .cooldownSeconds)) ?? 2.0
+            titleFilter = (try? c.decodeIfPresent(String.self, forKey: .titleFilter)) ?? ""
+            // Graphs saved before LIVE events keep firing on plan updates.
+            event = (try? c.decodeIfPresent(Event.self, forKey: .event)) ?? .planUpdated
+        }
     }
 
     enum ProPresenterTriggerEvent: String, Codable, CaseIterable {

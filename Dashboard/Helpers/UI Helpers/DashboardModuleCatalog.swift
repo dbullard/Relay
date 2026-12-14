@@ -114,6 +114,7 @@ enum DashboardModuleCatalog {
         var items: [DashboardModuleCatalogItem] = [
             .init(id: "pcoRundown", title: "PCO Rundown", subtitle: "Service rundown, summary, and Live view", systemImage: "list.bullet.rectangle.portrait", category: .peoplePlanning, kind: .pcoRundown, isPreview: false),
             .init(id: "pcoTeamAssignments", title: "PCO Team Assignments", subtitle: "Assigned positions with avatars and wireless picks", systemImage: "person.2.crop.square.stack", category: .peoplePlanning, kind: .pcoTeamAssignments, isPreview: false),
+            .init(id: "pcoLive", title: "Planning Center LIVE", subtitle: "Now, countdown, next and service clock from Services LIVE", systemImage: "dot.radiowaves.left.and.right", category: .peoplePlanning, kind: .pcoLive(PCOLiveModuleModel()), isPreview: false),
             .init(id: "rosterTeamAssignments", title: "Roster Team Assignments", subtitle: "People-roster positions with avatars and equipment picks", systemImage: "person.2.crop.square.stack.fill", category: .peoplePlanning, kind: .rosterTeamAssignments, isPreview: false),
             .init(id: "person", title: "Person", subtitle: "Team member tile with role and badge", systemImage: "person.crop.square", category: .peoplePlanning, kind: .person(basePerson), isPreview: false),
 

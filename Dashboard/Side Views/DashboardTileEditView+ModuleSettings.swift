@@ -1983,6 +1983,111 @@ extension DashboardTileEditView {
             }
         }
     }
+    // MARK: - Planning Center LIVE Module Settings
+
+    @ViewBuilder func moduleSettings_pcoLive(module: DashboardModuleModel) -> some View {
+        let moduleID = module.id
+        let currentModel: PCOLiveModuleModel = {
+            if let latest = editableModules.first(where: { $0.id == moduleID }),
+               case .pcoLive(let m) = latest.kind { return m }
+            if case .pcoLive(let m) = module.kind { return m }
+            return PCOLiveModuleModel()
+        }()
+        let update: (PCOLiveModuleModel) -> Void = { updated in
+            var clamped = updated
+            clamped.clamp()
+            commitModuleEdit(moduleID, settingsName: "Planning Center LIVE") { $0.kind = .pcoLive(clamped) }
+            persistChanges()
+        }
+        let planText: String = {
+            let plan = [tab.serviceTypeName, tab.planTitle ?? tab.planDateLabel]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            return plan.isEmpty ? "No plan chosen. Choose one in Tab Settings." : plan.joined(separator: " \u{00B7} ")
+        }()
+
+        VStack(alignment: .leading, spacing: 12) {
+            settingsSection("Plan") {
+                Text(planText)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ModuleSettingsFootnote("Follows the tab\u{2019}s plan in Planning Center LIVE using your Planning Center sign-in. Relay only follows LIVE; run it from Planning Center.")
+            }
+            settingsSection("Countdown") {
+                ModuleSettingsRow("Count down to") {
+                    Picker("Count down to", selection: Binding(
+                        get: { currentModel.countdownMode },
+                        set: { v in var u = currentModel; u.countdownMode = v; update(u) }
+                    )) {
+                        ForEach(PCOLiveCountdownMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                ModuleSettingsRow("Warn") {
+                    Picker("Warn", selection: Binding(
+                        get: { currentModel.warningSeconds },
+                        set: { v in var u = currentModel; u.warningSeconds = v; update(u) }
+                    )) {
+                        ForEach(PCOLiveModuleModel.warningChoices, id: \.self) { seconds in
+                            Text(seconds == 0 ? "Off" : "\(PCOLiveClock.format(seconds: seconds)) before the end").tag(seconds)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                ModuleSettingsFootnote(Self.pcoLiveCountdownFootnote(currentModel.countdownMode))
+            }
+            settingsSection("Show") {
+                Toggle("Next item", isOn: Binding(
+                    get: { currentModel.showsNext },
+                    set: { v in var u = currentModel; u.showsNext = v; update(u) }
+                ))
+                Toggle("Service clock", isOn: Binding(
+                    get: { currentModel.showsServiceClock },
+                    set: { v in var u = currentModel; u.showsServiceClock = v; update(u) }
+                ))
+                Toggle("Who\u{2019}s running LIVE", isOn: Binding(
+                    get: { currentModel.showsController },
+                    set: { v in var u = currentModel; u.showsController = v; update(u) }
+                ))
+                Toggle("Item description", isOn: Binding(
+                    get: { currentModel.showsItemDetail },
+                    set: { v in var u = currentModel; u.showsItemDetail = v; update(u) }
+                ))
+                ModuleSettingsFootnote("Short tiles leave out the description, then the service clock, then the next item.")
+            }
+            settingsSection("Updates") {
+                ModuleSettingsRow("Check LIVE every") {
+                    Picker("Check LIVE every", selection: Binding(
+                        get: { currentModel.updateIntervalSeconds },
+                        set: { v in var u = currentModel; u.updateIntervalSeconds = v; update(u) }
+                    )) {
+                        ForEach(PCOLiveModuleModel.updateIntervalChoices, id: \.self) { seconds in
+                            Text("\(seconds) s").tag(seconds)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                ModuleSettingsFootnote("A new item shows within this time; the countdown itself ticks every second. Every tile and trigger on this computer shares one check per plan, and Relay slows down if Planning Center asks it to.")
+            }
+        }
+    }
+
+    static func pcoLiveCountdownFootnote(_ mode: PCOLiveCountdownMode) -> String {
+        switch mode {
+        case .fullItemLength:
+            return "The item\u{2019}s whole planned length from when it started, even if the service is running long."
+        case .endItemOnTime:
+            return "Until the item\u{2019}s planned end time in this service, so it stays in step with the plan."
+        case .endServiceOnTime:
+            return "What\u{2019}s left for this item if the service is to end on time, given the items still to come."
+        }
+    }
+
     // MARK: - KLANG Cue Module Settings
 
     @ViewBuilder func moduleSettings_klangCue(module: DashboardModuleModel) -> some View {
