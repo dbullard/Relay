@@ -2062,19 +2062,26 @@ public func pushSyncedSnapshot(
 
     guard let body = try? JSONEncoder().encode(snapshot) else { return }
 
-    for p in peers {
+    var pushPath = "/syncedTab/push"
+    if let tid = presenceTileID, let gid = presenceGroupID {
+        pushPath += "?presenceTileID=\(tid)&presenceGroupID=\(gid)"
+    }
+    let peersSnapshot = peers
+    var requests: [(key: String, request: URLRequest)] = []
+    for p in peersSnapshot {
         if disabledPeerEndpointKeys.contains(p.endpointKey) {
             print("🟢 pushSyncedSnapshot(\(groupID)): SKIPPED peer \(p.endpointKey) — disabled")
             continue
         }
-        var pushPath = "/syncedTab/push"
-        if let tid = presenceTileID, let gid = presenceGroupID {
-            pushPath += "?presenceTileID=\(tid)&presenceGroupID=\(gid)"
-        }
         guard let url = makePeerURL(host: p.host, port: p.port, path: pushPath) else { continue }
-        let req = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
+        requests.append((p.endpointKey, makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")))
+    }
+    // To every peer at once, so one that's asleep doesn't delay the edit reaching the rest.
+    let fetched = await Self.fetchConcurrently(requests)
+    for p in peersSnapshot {
+        guard let result = fetched[p.endpointKey] else { continue }
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try result.get()
             let status = (resp as? HTTPURLResponse)?.statusCode ?? -1
             let bodyText = String(decoding: data, as: UTF8.self)
             print("🟢 pushSyncedSnapshot(\(groupID)) → \(p.endpointKey): status=\(status) body=\(bodyText)")
@@ -2091,12 +2098,13 @@ public func pushPresence(_ payload: SyncedPresencePayload) async {
     let hasJoinedGroups = !joinedSyncGroupIDs.isEmpty
     guard fullRelaySharingEnabled || hasJoinedGroups else { return }
     guard let body = try? JSONEncoder().encode(payload) else { return }
+    var requests: [(key: String, request: URLRequest)] = []
     for p in peers {
         if disabledPeerEndpointKeys.contains(p.endpointKey) { continue }
         guard let url = makePeerURL(host: p.host, port: p.port, path: "/syncedPresence") else { continue }
-        let req = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
-        _ = try? await URLSession.shared.data(for: req)
+        requests.append((p.endpointKey, makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")))
     }
+    _ = await Self.fetchConcurrently(requests)
 }
 
 /// Pushes a stop signal to all known peers, notifying them that `groupID` is no longer syncing.
@@ -2128,12 +2136,13 @@ public func pushSyncStop(groupID: String) async {
     guard fullRelaySharingEnabled else { return }
     let payload = SyncedTabStopPayload(groupID: groupID, deviceID: deviceId, deviceName: deviceName)
     guard let body = try? JSONEncoder().encode(payload) else { return }
+    var requests: [(key: String, request: URLRequest)] = []
     for p in peers {
         if disabledPeerEndpointKeys.contains(p.endpointKey) { continue }
         guard let url = makePeerURL(host: p.host, port: p.port, path: "/syncedTab/stop") else { continue }
-        let req = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
-        _ = try? await URLSession.shared.data(for: req)
+        requests.append((p.endpointKey, makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")))
     }
+    _ = await Self.fetchConcurrently(requests)
 }
 
 // Serializes concurrent pairing handshakes. activePairingRequest is a single-slot
@@ -4224,17 +4233,18 @@ private func pollPeersOnce() async {
         }
     }
 
-    for p in peersSnapshot {
-        if disabledPeerEndpointKeys.contains(p.endpointKey) {
-            continue
-        }
+    var requests: [(key: String, request: URLRequest)] = []
+    for p in peersSnapshot where !disabledPeerEndpointKeys.contains(p.endpointKey) {
         // Skip if port isn’t resolved yet
-        guard let url = makePeerURL(host: p.host, port: p.port, path: "/sharedTabs") else {
-            continue
-        }
-        let req = makePeerRequest(url: url)
+        guard let url = makePeerURL(host: p.host, port: p.port, path: "/sharedTabs") else { continue }
+        requests.append((p.endpointKey, makePeerRequest(url: url)))
+    }
+    let fetched = await Self.fetchConcurrently(requests)
+
+    for p in peersSnapshot {
+        guard let result = fetched[p.endpointKey] else { continue }
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try result.get()
             let statusCode: Int = (resp as? HTTPURLResponse)?.statusCode ?? -1
             if statusCode != 200 {
 #if DEBUG
@@ -4300,18 +4310,28 @@ private func pollSyncedPeersOnce() async {
     guard !pollingOverrideDisabled else { return }
     let peersSnapshot = peers
 
-    for p in peersSnapshot {
-        if disabledPeerEndpointKeys.contains(p.endpointKey) { continue }
-        let syncedTabsPath = joinedSyncGroupIDs.isEmpty
-            ? "/syncedTabs"
-            : "/syncedTabs?joined=\(joinedSyncGroupIDs.joined(separator: ","))"
+    // Every peer's synced-tab list and presence at once (see fetchConcurrently).
+    let syncedTabsPath = joinedSyncGroupIDs.isEmpty
+        ? "/syncedTabs"
+        : "/syncedTabs?joined=\(joinedSyncGroupIDs.joined(separator: ","))"
+    var requests: [(key: String, request: URLRequest)] = []
+    for p in peersSnapshot where !disabledPeerEndpointKeys.contains(p.endpointKey) {
         guard let url = makePeerURL(host: p.host, port: p.port, path: syncedTabsPath) else { continue }
-        let req = makePeerRequest(url: url)
+        requests.append(("tabs " + p.endpointKey, makePeerRequest(url: url)))
+        if let presenceURL = makePeerURL(host: p.host, port: p.port, path: "/syncedPresence") {
+            requests.append(("presence " + p.endpointKey, makePeerRequest(url: presenceURL)))
+        }
+    }
+    let fetched = await Self.fetchConcurrently(requests)
+    guard pollingEnabled else { return }
+
+    for p in peersSnapshot {
+        guard let tabsResult = fetched["tabs " + p.endpointKey] else { continue }
 
         let manifests: [SyncedTabManifest]
         var remoteLiveSubscribers: [String: Set<String>] = [:]
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try tabsResult.get()
             let status = (resp as? HTTPURLResponse)?.statusCode ?? -1
             guard status == 200 else {
                 peerSyncedManifests.removeValue(forKey: p.endpointKey)
@@ -4349,9 +4369,8 @@ private func pollSyncedPeersOnce() async {
         // local edits happen), so its status code is what drives authFailedPeerEndpointKeys /
         // hasAuthFailedSyncedTab now that /sharedTabs is intentionally un-gated (see
         // authFailureState's doc comment).
-        if let presenceURL = makePeerURL(host: p.host, port: p.port, path: "/syncedPresence") {
-            let presenceReq = makePeerRequest(url: presenceURL)
-            if let (presenceData, presenceResp) = try? await URLSession.shared.data(for: presenceReq) {
+        if let presenceResult = fetched["presence " + p.endpointKey] {
+            if let (presenceData, presenceResp) = try? presenceResult.get() {
                 let presenceStatus = (presenceResp as? HTTPURLResponse)?.statusCode ?? -1
                 switch Self.authFailureState(forPresencePollStatusCode: presenceStatus) {
                 case true:
@@ -4431,16 +4450,25 @@ private func pollLinkedVariablesOnce() async {
     for entry in LinkedDeviceVariableStore.shared.entries where !availableIDs.contains(entry.deviceID) {
         LinkedDeviceVariableStore.shared.disconnected(deviceID: entry.deviceID)
     }
-    for peer in peers {
+    let peersSnapshot = peers
+    var requests: [(key: String, request: URLRequest)] = []
+    for peer in peersSnapshot {
+        guard !disabledPeerEndpointKeys.contains(peer.endpointKey),
+              let pair = pairedDevices[peer.deviceId], pair.isEnabled, pair.sharesVariables,
+              let url = makePeerURL(host: peer.host, port: peer.port, path: "/linkedVariables/v1") else { continue }
+        requests.append((peer.endpointKey, makePeerRequest(url: url)))
+    }
+    let fetched = await Self.fetchConcurrently(requests)
+    guard backgroundPollingAllowed else { return }
+    for peer in peersSnapshot {
         guard !disabledPeerEndpointKeys.contains(peer.endpointKey),
               let pair = pairedDevices[peer.deviceId], pair.isEnabled, pair.sharesVariables else {
             LinkedDeviceVariableStore.shared.clear(deviceID: peer.deviceId)
             continue
         }
-        guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/linkedVariables/v1") else { continue }
+        guard let result = fetched[peer.endpointKey] else { continue }
         do {
-            let (data, response) = try await URLSession.shared.data(for: makePeerRequest(url: url))
-            guard backgroundPollingAllowed else { return }
+            let (data, response) = try result.get()
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200:
                 guard data.count <= 2_000_000,
@@ -4470,13 +4498,21 @@ private func pollBatteryNamesOnce() async {
     lastBatteryNamesPollAt = now
     let service = ConsoleBatteryNameService.shared
     var polled = Set<String>()
-    for peer in peers {
+    let peersSnapshot = peers
+    var requests: [(key: String, request: URLRequest)] = []
+    for peer in peersSnapshot {
         guard !disabledPeerEndpointKeys.contains(peer.endpointKey),
               let pair = pairedDevices[peer.deviceId], pair.isEnabled,
               let url = makePeerURL(host: peer.host, port: peer.port, path: "/batteryNames/v1") else { continue }
+        requests.append((peer.endpointKey, makePeerRequest(url: url)))
+    }
+    let fetched = await Self.fetchConcurrently(requests)
+    for peer in peersSnapshot {
+        guard let result = fetched[peer.endpointKey],
+              let pair = pairedDevices[peer.deviceId], pair.isEnabled else { continue }
         polled.insert(peer.deviceId)
         let name = peer.deviceName ?? pair.deviceName
-        guard let (data, response) = try? await URLSession.shared.data(for: makePeerRequest(url: url)),
+        guard let (data, response) = try? result.get(),
               backgroundPollingAllowed else {
             service.notePeerSharing(peerID: peer.deviceId, name: name, sharing: nil)
             continue
@@ -4537,18 +4573,26 @@ private func pollPeerHealthOnce() async {
 
 private func pollSyncedVariablesOnce() async {
     guard backgroundPollingAllowed else { return }
-    for manifest in joinedSyncedManifests where joinedSyncGroupIDs.contains(manifest.groupID) {
-        guard let peer = peers.first(where: { $0.deviceId == manifest.deviceID && !disabledPeerEndpointKeys.contains($0.endpointKey) }) else {
-            SyncedTabVariableStore.shared.disconnected(groupID: manifest.groupID)
-            continue
-        }
-        guard let baseURL = makePeerURL(host: peer.host, port: peer.port, path: "/syncedVariables/v1"),
+    let manifests = joinedSyncedManifests.filter { joinedSyncGroupIDs.contains($0.groupID) }
+    var requests: [(key: String, request: URLRequest)] = []
+    for manifest in manifests {
+        guard let peer = peers.first(where: { $0.deviceId == manifest.deviceID && !disabledPeerEndpointKeys.contains($0.endpointKey) }),
+              let baseURL = makePeerURL(host: peer.host, port: peer.port, path: "/syncedVariables/v1"),
               var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { continue }
         components.queryItems = [URLQueryItem(name: "groupID", value: manifest.groupID)]
         guard let url = components.url else { continue }
+        requests.append((manifest.groupID, makePeerRequest(url: url)))
+    }
+    let fetched = await Self.fetchConcurrently(requests)
+    guard backgroundPollingAllowed else { return }
+    for manifest in manifests {
+        guard peers.contains(where: { $0.deviceId == manifest.deviceID && !disabledPeerEndpointKeys.contains($0.endpointKey) }) else {
+            SyncedTabVariableStore.shared.disconnected(groupID: manifest.groupID)
+            continue
+        }
+        guard let result = fetched[manifest.groupID] else { continue }
         do {
-            let (data, response) = try await URLSession.shared.data(for: makePeerRequest(url: url))
-            guard backgroundPollingAllowed else { return }
+            let (data, response) = try result.get()
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200:
                 guard data.count <= 1_000_000,
@@ -4607,6 +4651,31 @@ private func peerDeviceId(for url: URL) -> String? {
     return peers.first { String(describing: $0.host) == bare && Int($0.port.rawValue) == port }?.deviceId
 }
 
+/// Sends every request at once and returns each answer under its key. A computer that's
+/// asleep or unplugged costs its own timeout alongside the others, instead of holding up every
+/// computer polled after it.
+nonisolated static func fetchConcurrently<Key: Hashable & Sendable>(
+    _ requests: [(key: Key, request: URLRequest)],
+    session: URLSession = .shared
+) async -> [Key: Result<(Data, URLResponse), Error>] {
+    await withTaskGroup(of: (Key, Result<(Data, URLResponse), Error>).self) { group in
+        for (key, request) in requests {
+            group.addTask {
+                do {
+                    return (key, .success(try await session.data(for: request)))
+                } catch {
+                    return (key, .failure(error))
+                }
+            }
+        }
+        var results: [Key: Result<(Data, URLResponse), Error>] = [:]
+        for await (key, result) in group {
+            results[key] = result
+        }
+        return results
+    }
+}
+
 private func makePeerRequest(
     url: URL,
     method: String = "GET",
@@ -4616,8 +4685,8 @@ private func makePeerRequest(
     var req = URLRequest(url: url)
     req.httpMethod = method
     req.httpBody = body
-    // Peers are polled one after another; with the 60 s default a single sleeping or
-    // unplugged peer stalled synced tabs and variables from every other peer for minutes.
+    // With the 60 s default a single sleeping or unplugged peer stalled a whole poll pass for
+    // a minute. Passes now ask every peer at once (fetchConcurrently), so this caps the pass.
     req.timeoutInterval = (method == "GET") ? 5 : 20
     if let contentType {
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")

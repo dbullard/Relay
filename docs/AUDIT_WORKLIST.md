@@ -375,7 +375,8 @@ audio meters) that stays smooth across many receivers. Judge wireless items by t
     `.ready`; browser restarted every 10 s; each `mergePeer` kicks an extra poll.
   - **Fix:** cancel on `.failed`/`.waiting` or timeout; stop the periodic restart; coalesce kicks.
 
-- [ ] **Peers are polled one after another** — M
+- [x] **Peers are polled one after another** — fixed
+  - Poll passes (`/sharedTabs`, synced tabs and presence, linked and synced variables, battery names) and the pushes (synced snapshot, presence, stop) now ask every peer at once through `LANSharedTabsService.fetchConcurrently`; one dead peer costs its own 5 s timeout, not everyone's. `LANConcurrentPeerFetchTests`.
   - **Where:** `LANSharedTabsService` poll passes and `pushSyncedSnapshot`.
   - **What goes wrong:** with the new 5 s timeout one dead peer still delays the rest by 5 s per request.
   - **Fix:** poll peers concurrently with a task group.
