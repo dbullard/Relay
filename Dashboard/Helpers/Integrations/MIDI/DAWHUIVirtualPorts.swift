@@ -62,6 +62,11 @@ final class DAWHUIVirtualPorts {
     private var source = MIDIEndpointRef()
     private(set) var isRunning = false
 
+    /// This process's "Relay HUI In" and "Relay HUI Out". Another Relay on the Mac (or a
+    /// parallel test runner) has ports with the same names, so look them up here, not by name.
+    var inputEndpoint: MIDIEndpointRef { destination }
+    var outputEndpoint: MIDIEndpointRef { source }
+
     /// Tiles listening on "Relay HUI In". Read on CoreMIDI's thread, so it sits behind a lock.
     private let subscribersLock = NSLock()
     private var subscribers: [WeakDAWTransportViewModel] = []

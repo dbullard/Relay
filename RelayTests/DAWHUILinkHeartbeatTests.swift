@@ -203,8 +203,14 @@ final class DAWHUILinkHeartbeatTests: XCTestCase {
         defer { model.tileDidDisappear() }
         XCTAssertTrue(DAWHUIVirtualPorts.shared.isRunning)
 
-        let relayIn = try XCTUnwrap(endpoint(named: DAWHUIVirtualPorts.inputName, sources: false))
-        let relayOut = try XCTUnwrap(endpoint(named: DAWHUIVirtualPorts.outputName, sources: true))
+        // This process's ports, not the first ones named "Relay HUI In/Out": the full suite runs
+        // in several Relay processes at once, and each one that opens a DAW tile has its own pair.
+        let relayIn = DAWHUIVirtualPorts.shared.inputEndpoint
+        let relayOut = DAWHUIVirtualPorts.shared.outputEndpoint
+        XCTAssertNotEqual(relayIn, 0)
+        XCTAssertNotEqual(relayOut, 0)
+        XCTAssertEqual(endpointName(relayIn), DAWHUIVirtualPorts.inputName)
+        XCTAssertEqual(endpointName(relayOut), DAWHUIVirtualPorts.outputName)
         XCTAssertTrue(RelayOwnMIDIEndpoint.isOwn(relayIn))
         XCTAssertTrue(RelayOwnMIDIEndpoint.isOwn(relayOut))
         // Pickers and "Automatic" never offer Relay's own ports.
@@ -231,15 +237,8 @@ final class DAWHUILinkHeartbeatTests: XCTestCase {
         // Relay checks its output is present on a status pass; run one before the ping.
         model.tileDidDisappear()
         model.tileDidAppear()
-        // Pro Tools pings about once a second, so a ping Relay misses is answered on the next.
-        // Keep pinging, as Pro Tools would: one lone ping with a short wait failed under the
-        // load of the full suite when the reply was late or the ping arrived too early.
         Self.send(DAWTransportCommandEncoder.huiPingRequest, from: outPort, to: relayIn)
-        let repeatPing = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
-            Self.send(DAWTransportCommandEncoder.huiPingRequest, from: outPort, to: relayIn)
-        }
-        wait(for: [replyReceived], timeout: 10)
-        repeatPing.invalidate()
+        wait(for: [replyReceived], timeout: 5)
 
         drainMainQueue()
         model.tileDidDisappear()
@@ -247,17 +246,10 @@ final class DAWHUILinkHeartbeatTests: XCTestCase {
         XCTAssertEqual(model.connectionState, .connected)
     }
 
-    private func endpoint(named name: String, sources: Bool) -> MIDIEndpointRef? {
-        let count = sources ? MIDIGetNumberOfSources() : MIDIGetNumberOfDestinations()
-        for index in 0..<count {
-            let endpoint = sources ? MIDIGetSource(index) : MIDIGetDestination(index)
-            var nameRef: Unmanaged<CFString>?
-            MIDIObjectGetStringProperty(endpoint, kMIDIPropertyName, &nameRef)
-            if (nameRef?.takeRetainedValue() as String?) == name, RelayOwnMIDIEndpoint.isOwn(endpoint) {
-                return endpoint
-            }
-        }
-        return nil
+    private func endpointName(_ endpoint: MIDIEndpointRef) -> String? {
+        var nameRef: Unmanaged<CFString>?
+        MIDIObjectGetStringProperty(endpoint, kMIDIPropertyName, &nameRef)
+        return nameRef?.takeRetainedValue() as String?
     }
 
     nonisolated private static func send(_ bytes: [UInt8], from port: MIDIPortRef, to destination: MIDIEndpointRef) {
