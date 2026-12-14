@@ -8,43 +8,46 @@ import AppKit
 
 /// Keeps track of one player and sends it commands, for the Music Player tile, the Music
 /// automation node, Button tile actions and the Music trigger. There is one hub per
-/// `MusicPlayerApp`: Spotify on this Mac (`shared`) and Spotify on the signed-in account's
-/// devices (`account`).
+/// `MusicPlayerApp`: Spotify on this Mac (`shared`), Apple Music on this Mac (`appleMusic`)
+/// and Spotify on the signed-in account's devices (`account`).
 ///
-/// Spotify on this Mac: Relay only reads the player after macOS has said it may control it,
+/// An app on this Mac: Relay only reads the player after macOS has said it may control it,
 /// so opening a dashboard never pops the Automation prompt by itself: the prompt appears when
-/// someone presses a control or "Allow Control". Spotify announces each play, pause and track
-/// change (`com.spotify.client.PlaybackStateChanged`), which Relay uses as its cue to read the
-/// player; a slow poll catches volume changes made in Spotify itself.
+/// someone presses a control or "Allow Control". Both apps announce each play, pause and track
+/// change (`com.spotify.client.PlaybackStateChanged`, `com.apple.Music.playerInfo`), which
+/// Relay uses as its cue to read the player; a slow poll catches volume changes made in the
+/// app itself.
 ///
 /// Spotify account: read every few seconds through the Web API while something watches it.
 @MainActor
 final class MusicPlayerHub: ObservableObject {
     static let shared = MusicPlayerHub(app: .spotify)
     static let account = MusicPlayerHub(app: .spotifyAccount)
+    static let appleMusic = MusicPlayerHub(app: .appleMusic)
 
     static func hub(for app: MusicPlayerApp) -> MusicPlayerHub {
         switch app {
         case .spotify: return shared
         case .spotifyAccount: return account
+        case .appleMusic: return appleMusic
         }
     }
 
-    static var all: [MusicPlayerHub] { [shared, account] }
+    static var all: [MusicPlayerHub] { [shared, appleMusic, account] }
 
     @Published private(set) var snapshot = MusicPlayerSnapshot()
     /// True while a fade is running.
     @Published private(set) var isFading = false
     /// The last command that failed, for the tile to show.
     @Published private(set) var lastError: String?
-    /// Spotify account: the account's playlists, once loaded.
+    /// Spotify account or Apple Music: the playlists, once loaded.
     @Published private(set) var playlists: [MusicPlaylist] = []
     /// Why the playlists couldn't be read, if they couldn't.
     @Published private(set) var playlistProblem: String?
     @Published private(set) var isLoadingPlaylists = false
 
     let app: MusicPlayerApp
-    /// Nil where this player can't be reached (Spotify on this Mac, on an iPad) and in previews.
+    /// Nil where this player can't be reached (an app on this Mac, on an iPad) and in previews.
     private let backend: MusicPlayerBackend?
 
     /// Whether a tile, trigger or command has started watching the player.
@@ -58,9 +61,9 @@ final class MusicPlayerHub: ObservableObject {
     private init(app: MusicPlayerApp) {
         self.app = app
         switch app {
-        case .spotify:
+        case .spotify, .appleMusic:
             #if os(macOS)
-            backend = SpotifyScriptingBridge()
+            backend = MacMusicScriptingBridge(app: app)
             #else
             backend = nil
             #endif
@@ -87,7 +90,7 @@ final class MusicPlayerHub: ObservableObject {
         guard !isMonitoring, let backend else { return }
         isMonitoring = true
         #if os(macOS)
-        if app == .spotify {
+        if let bridge = backend as? MacMusicScriptingBridge {
             let workspace = NSWorkspace.shared.notificationCenter
             let bundleID = app.bundleIdentifier
             for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
@@ -98,7 +101,7 @@ final class MusicPlayerHub: ObservableObject {
                 })
             }
             observers.append(DistributedNotificationCenter.default().addObserver(
-                forName: Notification.Name("com.spotify.client.PlaybackStateChanged"), object: nil, queue: .main
+                forName: bridge.changeNotification, object: nil, queue: .main
             ) { [weak self] _ in
                 Task { @MainActor in self?.refresh() }
             })
@@ -147,16 +150,16 @@ final class MusicPlayerHub: ObservableObject {
         }
     }
 
-    // MARK: Playlists (Spotify account)
+    // MARK: Playlists (Spotify account, Apple Music)
 
-    /// Read the account's playlists. Cheap to call often: the list is kept for 2 minutes
+    /// Read the player's playlists. Cheap to call often: the list is kept for a minute or two
     /// unless `force`.
     func loadPlaylists(force: Bool = false) {
-        guard let account = backend as? SpotifyAccountBackend, !isLoadingPlaylists else { return }
+        guard app.supportsPlaylists, let backend, !isLoadingPlaylists else { return }
         isLoadingPlaylists = true
         Task { @MainActor in
             defer { isLoadingPlaylists = false }
-            switch await account.listPlaylists(fresh: force) {
+            switch await backend.listPlaylists(fresh: force) {
             case .success(let list):
                 if list != playlists { playlists = list }
                 playlistProblem = nil
@@ -172,17 +175,18 @@ final class MusicPlayerHub: ObservableObject {
         playlistProblem = nil
     }
 
-    // MARK: Permission and app (Spotify on this Mac)
+    // MARK: Permission and app (an app on this Mac)
 
     /// Ask macOS whether Relay may control the app, showing the Automation prompt if it
     /// hasn't been answered. Needs the app open.
     func requestPermission() {
         #if os(macOS)
-        guard let bridge = backend as? SpotifyScriptingBridge else { return }
+        guard let bridge = backend as? MacMusicScriptingBridge else { return }
         startMonitoring()
         Task { @MainActor in
             _ = await bridge.permission(ask: true)
             refresh()
+            loadPlaylists(force: true)
         }
         #endif
     }
@@ -190,7 +194,7 @@ final class MusicPlayerHub: ObservableObject {
     /// Open the music app without playing anything.
     func openApp() {
         #if os(macOS)
-        guard app == .spotify else { return }
+        guard app.isOnThisMac else { return }
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleIdentifier) else {
             lastError = MusicPlayerError.notInstalled(app).errorDescription
             return
@@ -198,7 +202,7 @@ final class MusicPlayerHub: ObservableObject {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in
-            Task { @MainActor in MusicPlayerHub.shared.refresh() }
+            Task { @MainActor [weak self] in self?.refresh() }
         }
         #endif
     }
@@ -317,20 +321,36 @@ final class MusicPlayerHub: ObservableObject {
     }
 }
 
-// MARK: - Spotify over Apple Events (macOS)
+// MARK: - Music apps over Apple Events (macOS)
 
 #if os(macOS)
 import Carbon
 
-/// Runs Spotify's AppleScript commands on one background queue, with short timeouts so a
-/// hung Spotify can't stall Relay. Nothing here launches Spotify: every script checks that
-/// it's running first, and the hub checks before sending.
-final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
+/// Runs a music app's AppleScript commands (Spotify's or the Music app's) on one background
+/// queue, with short timeouts so a hung app can't stall Relay. Nothing here launches the
+/// app: every script checks that it's running first, and the hub checks before sending.
+final class MacMusicScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
     enum Permission { case granted, denied, undetermined, notRunning }
 
+    let app: MusicPlayerApp
     let pollInterval: TimeInterval = 2
-    /// Spotify takes a volume change in a few milliseconds.
+    /// Both apps take a volume change in a few milliseconds.
     let fadeStepInterval: Double = MusicFade.stepInterval
+
+    init(app: MusicPlayerApp) {
+        precondition(app.isOnThisMac)
+        self.app = app
+        bundleID = app.bundleIdentifier
+        queue = DispatchQueue(label: "app.relay.music.\(app.rawValue)", qos: .userInitiated)
+    }
+
+    /// The app's own "something changed" announcement, Relay's cue to read the player.
+    var changeNotification: Notification.Name {
+        switch app {
+        case .appleMusic: return Notification.Name("com.apple.Music.playerInfo")
+        default: return Notification.Name("com.spotify.client.PlaybackStateChanged")
+        }
+    }
 
     /// Reading needs the app open and Relay allowed; otherwise the launch and quit
     /// notifications are enough.
@@ -338,31 +358,35 @@ final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
 
     /// Why a command can't go to the app now, asking for permission if it was never asked.
     func readinessProblem() async -> MusicPlayerError? {
-        guard isInstalled else { return .notInstalled(.spotify) }
-        guard isRunning else { return .notRunning(.spotify) }
+        guard isInstalled else { return .notInstalled(app) }
+        guard isRunning else { return .notRunning(app) }
         switch await permission(ask: true) {
         case .granted: return nil
-        case .denied: return .permissionDenied(.spotify)
-        case .notRunning: return .notRunning(.spotify)
-        case .undetermined: return .permissionDenied(.spotify)
+        case .denied: return .permissionDenied(app)
+        case .notRunning: return .notRunning(app)
+        case .undetermined: return .permissionDenied(app)
         }
     }
 
     func immediateProblem(_ snapshot: MusicPlayerSnapshot) -> MusicPlayerError? {
         switch snapshot.availability {
         case .unsupported: return .unsupportedDevice
-        case .notInstalled: return .notInstalled(.spotify)
+        case .notInstalled: return .notInstalled(app)
         // The hub may not have read the player yet; check the app itself.
-        case .notRunning, .deviceOffline: return isRunning ? nil : .notRunning(.spotify)
-        case .permissionDenied: return .permissionDenied(.spotify)
+        case .notRunning, .deviceOffline: return isRunning ? nil : .notRunning(app)
+        case .permissionDenied: return .permissionDenied(app)
         case .needsPermission, .ready, .signedOut: return nil
         }
     }
 
-    private let bundleID = MusicPlayerApp.spotify.bundleIdentifier
-    private let queue = DispatchQueue(label: "app.relay.music.spotify", qos: .userInitiated)
+    private let bundleID: String
+    private let queue: DispatchQueue
     /// Compiled scripts by source text; used only on `queue`.
     private var compiled: [String: NSAppleScript] = [:]
+    /// Apple Music: the artwork file for this track id, so it's read once per track.
+    private var artwork: (trackID: String, url: URL?)?
+    private var playlists: [MusicPlaylist] = []
+    private var playlistsReadAt: Date = .distantPast
 
     var isInstalled: Bool {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
@@ -372,7 +396,7 @@ final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
         !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
     }
 
-    /// Whether Relay may send Apple Events to Spotify. With `ask`, macOS shows its prompt if
+    /// Whether Relay may send Apple Events to the app. With `ask`, macOS shows its prompt if
     /// the user hasn't answered yet (the call waits for the answer).
     func permission(ask: Bool) async -> Permission {
         await withCheckedContinuation { continuation in
@@ -392,83 +416,169 @@ final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
 
     // MARK: Reading
 
-    private static let stateScript = """
-    if application id "com.spotify.client" is not running then return {"notRunning"}
-    tell application id "com.spotify.client"
-        with timeout of 3 seconds
-            set ps to (player state as string)
-            set vol to sound volume
-            set pos to player position
-            set sh to shuffling
-            set rp to repeating
-            set tid to ""
-            set tn to ""
-            set ta to ""
-            set tal to ""
-            set td to 0
-            set tu to ""
-            try
-                set t to current track
-                set tid to id of t
-                set tn to name of t
-                set ta to artist of t
-                set tal to album of t
-                set td to duration of t
-                set tu to artwork url of t
-            end try
-        end timeout
-    end tell
-    return {"ok", ps, vol, pos, sh, rp, tid, tn, ta, tal, td, tu}
-    """
+    /// Both scripts answer {"ok", state, volume, position, shuffle, repeat, track id, title,
+    /// artist, album, duration, artwork URL, playlist id, playlist name}.
+    static func stateScript(for app: MusicPlayerApp) -> String {
+        switch app {
+        case .appleMusic:
+            return """
+            if application id "com.apple.Music" is not running then return {"notRunning"}
+            tell application id "com.apple.Music"
+                with timeout of 3 seconds
+                    set ps to (player state as string)
+                    set vol to sound volume
+                    set pos to 0
+                    try
+                        set pos to player position
+                    end try
+                    set sh to shuffle enabled
+                    set rp to ((song repeat as string) is not "off")
+                    set tid to ""
+                    set tn to ""
+                    set ta to ""
+                    set tal to ""
+                    set td to 0
+                    set cpid to ""
+                    set cpn to ""
+                    try
+                        set t to current track
+                        set tid to persistent ID of t
+                        set tn to name of t
+                        set ta to artist of t
+                        set tal to album of t
+                        set td to duration of t
+                    end try
+                    try
+                        set cp to current playlist
+                        set cpid to persistent ID of cp
+                        set cpn to name of cp
+                    end try
+                end timeout
+            end tell
+            return {"ok", ps, vol, pos, sh, rp, tid, tn, ta, tal, td, "", cpid, cpn}
+            """
+        default:
+            return """
+            if application id "com.spotify.client" is not running then return {"notRunning"}
+            tell application id "com.spotify.client"
+                with timeout of 3 seconds
+                    set ps to (player state as string)
+                    set vol to sound volume
+                    set pos to player position
+                    set sh to shuffling
+                    set rp to repeating
+                    set tid to ""
+                    set tn to ""
+                    set ta to ""
+                    set tal to ""
+                    set td to 0
+                    set tu to ""
+                    try
+                        set t to current track
+                        set tid to id of t
+                        set tn to name of t
+                        set ta to artist of t
+                        set tal to album of t
+                        set td to duration of t
+                        set tu to artwork url of t
+                    end try
+                end timeout
+            end tell
+            return {"ok", ps, vol, pos, sh, rp, tid, tn, ta, tal, td, tu, "", ""}
+            """
+        }
+    }
 
     /// The player as it is now. Reads nothing (and so can't prompt) until macOS has said
-    /// Relay may control Spotify.
+    /// Relay may control the app.
     func readSnapshot(previous: MusicPlayerSnapshot) async -> MusicPlayerSnapshot {
-        var next = previous
-        guard isInstalled else { return Self.cleared(previous, .notInstalled) }
-        guard isRunning else { return Self.cleared(previous, .notRunning) }
+        guard isInstalled else { return Self.cleared(.notInstalled) }
+        guard isRunning else { return Self.cleared(.notRunning) }
         switch await permission(ask: false) {
         case .granted: break
-        case .denied: return Self.cleared(previous, .permissionDenied)
-        case .undetermined: return Self.cleared(previous, .needsPermission)
-        case .notRunning: return Self.cleared(previous, .notRunning)
+        case .denied: return Self.cleared(.permissionDenied)
+        case .undetermined: return Self.cleared(.needsPermission)
+        case .notRunning: return Self.cleared(.notRunning)
         }
-        switch await run(Self.stateScript) {
+        switch await run(Self.stateScript(for: app)) {
         case .failure(let error):
-            if case .permissionDenied = error { return Self.cleared(previous, .permissionDenied) }
+            if case .permissionDenied = error { return Self.cleared(.permissionDenied) }
             return previous
         case .success(let list):
-            guard list.numberOfItems >= 1, list.atIndex(1)?.stringValue == "ok", list.numberOfItems >= 12 else {
-                return Self.cleared(previous, .notRunning)
+            guard var next = Self.snapshot(from: list, app: app, previous: previous) else {
+                return Self.cleared(.notRunning)
             }
-            next.availability = .ready
-            next.playback = MusicPlaybackState(scriptValue: list.atIndex(2)?.stringValue ?? "")
-            next.volume = Int(list.atIndex(3)?.int32Value ?? 0)
-            next.position = list.atIndex(4)?.doubleValue ?? 0
-            next.shuffling = list.atIndex(5)?.booleanValue ?? false
-            next.repeating = list.atIndex(6)?.booleanValue ?? false
-            let id = list.atIndex(7)?.stringValue ?? ""
-            if id.isEmpty {
-                next.track = nil
-            } else {
-                next.track = MusicTrack(
-                    id: id,
-                    title: list.atIndex(8)?.stringValue ?? "",
-                    artist: list.atIndex(9)?.stringValue ?? "",
-                    album: list.atIndex(10)?.stringValue ?? "",
-                    duration: Self.seconds(fromDuration: list.atIndex(11)?.doubleValue ?? 0),
-                    artworkURL: (list.atIndex(12)?.stringValue).flatMap { $0.isEmpty ? nil : URL(string: $0) }
-                )
+            if app == .appleMusic, let track = next.track {
+                next.track?.artworkURL = await appleMusicArtwork(for: track.id)
             }
-            next.readAt = Date()
             return next
         }
     }
 
+    /// A snapshot from the state script's answer, or nil if the app wasn't running.
+    static func snapshot(from list: NSAppleEventDescriptor, app: MusicPlayerApp, previous: MusicPlayerSnapshot, now: Date = Date()) -> MusicPlayerSnapshot? {
+        guard list.numberOfItems >= 12, list.atIndex(1)?.stringValue == "ok" else { return nil }
+        var next = previous
+        next.availability = .ready
+        next.playback = MusicPlaybackState(scriptValue: list.atIndex(2)?.stringValue ?? "")
+        next.volume = Int(list.atIndex(3)?.int32Value ?? 0)
+        next.position = list.atIndex(4)?.doubleValue ?? 0
+        next.shuffling = list.atIndex(5)?.booleanValue ?? false
+        next.repeating = list.atIndex(6)?.booleanValue ?? false
+        let id = list.atIndex(7)?.stringValue ?? ""
+        if id.isEmpty {
+            next.track = nil
+        } else {
+            let raw = list.atIndex(11)?.doubleValue ?? 0
+            next.track = MusicTrack(
+                id: id,
+                title: list.atIndex(8)?.stringValue ?? "",
+                artist: list.atIndex(9)?.stringValue ?? "",
+                album: list.atIndex(10)?.stringValue ?? "",
+                duration: app == .spotify ? seconds(fromDuration: raw) : raw,
+                artworkURL: (list.atIndex(12)?.stringValue).flatMap { $0.isEmpty ? nil : URL(string: $0) }
+            )
+        }
+        let playlistID = list.numberOfItems >= 13 ? (list.atIndex(13)?.stringValue ?? "") : ""
+        let playlistName = list.numberOfItems >= 14 ? (list.atIndex(14)?.stringValue ?? "") : ""
+        next.contextURI = playlistID.isEmpty ? nil : AppleMusicURI.playlist(persistentID: playlistID)
+        next.contextName = playlistName.isEmpty ? nil : playlistName
+        next.readAt = now
+        return next
+    }
+
+    /// Apple Music gives artwork as picture data, not a link: written once per track to a
+    /// file in Caches the tile can show.
+    private func appleMusicArtwork(for trackID: String) async -> URL? {
+        if let artwork, artwork.trackID == trackID { return artwork.url }
+        let script = """
+        if application id "com.apple.Music" is not running then return ""
+        tell application id "com.apple.Music"
+            with timeout of 3 seconds
+                try
+                    return raw data of artwork 1 of current track
+                end try
+            end timeout
+        end tell
+        return ""
+        """
+        var url: URL?
+        if case .success(let value) = await run(script), value.descriptorType != typeUnicodeText, !value.data.isEmpty {
+            let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Relay/MusicArtwork", isDirectory: true)
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("\(trackID.filter(\.isHexDigit)).artwork")
+            if (try? value.data.write(to: file)) != nil { url = file }
+        }
+        artwork = (trackID, url)
+        return url
+    }
+
     func readVolume() async -> Result<Int, MusicPlayerError> {
         let script = """
-        if application id "com.spotify.client" is not running then return -1
-        tell application id "com.spotify.client"
+        if application id "\(bundleID)" is not running then return -1
+        tell application id "\(bundleID)"
             with timeout of 3 seconds
                 return sound volume
             end timeout
@@ -477,7 +587,7 @@ final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
         switch await run(script) {
         case .success(let value):
             let volume = Int(value.int32Value)
-            return volume < 0 ? .failure(.notRunning(.spotify)) : .success(volume)
+            return volume < 0 ? .failure(.notRunning(app)) : .success(volume)
         case .failure(let error):
             return .failure(error)
         }
@@ -489,19 +599,63 @@ final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
         raw > 36_000 ? raw / 1000 : raw
     }
 
-    private static func cleared(_ previous: MusicPlayerSnapshot, _ availability: MusicPlayerSnapshot.Availability) -> MusicPlayerSnapshot {
+    private static func cleared(_ availability: MusicPlayerSnapshot.Availability) -> MusicPlayerSnapshot {
         var next = MusicPlayerSnapshot()
         next.availability = availability
         return next
     }
 
+    // MARK: Playlists (Apple Music)
+
+    /// The Music app's own playlists (not folders or the library), kept for a minute.
+    func listPlaylists(fresh: Bool) async -> Result<[MusicPlaylist], MusicPlayerError> {
+        guard app == .appleMusic else { return .success([]) }
+        if !fresh, Date().timeIntervalSince(playlistsReadAt) < 60 { return .success(playlists) }
+        guard isRunning else { return .failure(.notRunning(app)) }
+        switch await permission(ask: false) {
+        case .granted: break
+        case .notRunning: return .failure(.notRunning(app))
+        default: return .failure(.permissionDenied(app))
+        }
+        let script = """
+        if application id "com.apple.Music" is not running then return {"notRunning"}
+        tell application id "com.apple.Music"
+            with timeout of 10 seconds
+                set ids to persistent ID of every user playlist whose special kind is none
+                set ns to name of every user playlist whose special kind is none
+            end timeout
+        end tell
+        return {"ok", ids, ns}
+        """
+        switch await run(script) {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let list):
+            guard list.numberOfItems == 3, list.atIndex(1)?.stringValue == "ok",
+                  let ids = list.atIndex(2), let names = list.atIndex(3) else {
+                return .failure(.notRunning(app))
+            }
+            var result: [MusicPlaylist] = []
+            let count = min(ids.numberOfItems, names.numberOfItems)
+            if count > 0 {
+                for i in 1...count {
+                    guard let id = ids.atIndex(i)?.stringValue, let uri = AppleMusicURI.normalize(AppleMusicURI.prefix + id) else { continue }
+                    result.append(MusicPlaylist(uri: uri, name: names.atIndex(i)?.stringValue ?? "", ownerName: "", imageURL: nil))
+                }
+            }
+            playlists = result
+            playlistsReadAt = Date()
+            return .success(result)
+        }
+    }
+
     // MARK: Sending
 
     func send(_ command: MusicPlayerCommand) async -> Result<Void, MusicPlayerError> {
-        guard let body = Self.scriptBody(for: command) else { return .failure(.badItem) }
+        guard let body = Self.scriptBody(for: command, app: app) else { return .failure(.badItem) }
         let script = """
-        if application id "com.spotify.client" is not running then return "notRunning"
-        tell application id "com.spotify.client"
+        if application id "\(bundleID)" is not running then return "notRunning"
+        tell application id "\(bundleID)"
             with timeout of 3 seconds
                 \(body)
             end timeout
@@ -510,15 +664,17 @@ final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
         """
         switch await run(script) {
         case .success(let value):
-            return value.stringValue == "notRunning" ? .failure(.notRunning(.spotify)) : .success(())
+            return value.stringValue == "notRunning" ? .failure(.notRunning(app)) : .success(())
         case .failure(let error):
             return .failure(error)
         }
     }
 
     /// The AppleScript line for a command. Text that goes into the script is checked first:
-    /// a URI must be a normalized `spotify:` URI (letters, digits and colons only).
-    static func scriptBody(for command: MusicPlayerCommand) -> String? {
+    /// a URI must be a normalized `spotify:` URI (letters, digits and colons only) or, for
+    /// Apple Music, a normalized `applemusic:playlist:` URI (hex ID).
+    static func scriptBody(for command: MusicPlayerCommand, app: MusicPlayerApp = .spotify) -> String? {
+        let music = app == .appleMusic
         switch command {
         case .play: return "play"
         case .pause: return "pause"
@@ -526,14 +682,18 @@ final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
         case .next: return "next track"
         case .previous: return "previous track"
         case .playItem(let uri):
+            if music {
+                guard AppleMusicURI.normalize(uri) == uri, let id = AppleMusicURI.persistentID(uri) else { return nil }
+                return "play (first user playlist whose persistent ID is \"\(id)\")"
+            }
             guard SpotifyURI.normalize(uri) == uri else { return nil }
             return "play track \"\(uri)\""
         case .setVolume(let volume):
             return "set sound volume to \(min(max(volume, 0), 100))"
         case .setShuffle(let on):
-            return "set shuffling to \(on)"
+            return music ? "set shuffle enabled to \(on)" : "set shuffling to \(on)"
         case .setRepeat(let on):
-            return "set repeating to \(on)"
+            return music ? "set song repeat to \(on ? "all" : "off")" : "set repeating to \(on)"
         case .seek(let seconds):
             return "set player position to \(max(0, seconds.isFinite ? seconds : 0))"
         case .fade, .fadeIn:
@@ -542,18 +702,19 @@ final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
     }
 
     private func run(_ source: String) async -> Result<NSAppleEventDescriptor, MusicPlayerError> {
-        await withCheckedContinuation { continuation in
+        let app = app
+        return await withCheckedContinuation { continuation in
             queue.async { [self] in
                 let script: NSAppleScript
                 if let cached = compiled[source] {
                     script = cached
                 } else {
                     guard let made = NSAppleScript(source: source) else {
-                        return continuation.resume(returning: .failure(.scriptFailed("Couldn\u{2019}t build the Spotify command.")))
+                        return continuation.resume(returning: .failure(.scriptFailed("Couldn\u{2019}t build the \(app.title) command.")))
                     }
                     var compileError: NSDictionary?
                     if !made.compileAndReturnError(&compileError) {
-                        let message = (compileError?[NSAppleScript.errorMessage] as? String) ?? "Couldn\u{2019}t build the Spotify command."
+                        let message = (compileError?[NSAppleScript.errorMessage] as? String) ?? "Couldn\u{2019}t build the \(app.title) command."
                         return continuation.resume(returning: .failure(.scriptFailed(message)))
                     }
                     compiled[source] = made
@@ -564,15 +725,15 @@ final class SpotifyScriptingBridge: MusicPlayerBackend, @unchecked Sendable {
                 if let error {
                     let number = (error[NSAppleScript.errorNumber] as? Int) ?? 0
                     if number == -1743 || number == -1744 {
-                        return continuation.resume(returning: .failure(.permissionDenied(.spotify)))
+                        return continuation.resume(returning: .failure(.permissionDenied(app)))
                     }
                     if number == -600 || number == -609 {
-                        return continuation.resume(returning: .failure(.notRunning(.spotify)))
+                        return continuation.resume(returning: .failure(.notRunning(app)))
                     }
                     if number == -1712 {
-                        return continuation.resume(returning: .failure(.scriptFailed("Spotify didn\u{2019}t answer in time.")))
+                        return continuation.resume(returning: .failure(.scriptFailed("\(app.title) didn\u{2019}t answer in time.")))
                     }
-                    let message = (error[NSAppleScript.errorMessage] as? String) ?? "Spotify returned error \(number)."
+                    let message = (error[NSAppleScript.errorMessage] as? String) ?? "\(app.title) returned error \(number)."
                     return continuation.resume(returning: .failure(.scriptFailed(message)))
                 }
                 continuation.resume(returning: .success(result))

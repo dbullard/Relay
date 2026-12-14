@@ -64,7 +64,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .shureSend: return "Send control commands to a Shure receiver"
         case .sennheiserSend: return "Send control commands to a Sennheiser receiver"
         case .klang: return "Cue, mute, level or snapshot commands for a KLANG processor"
-        case .musicPlayer: return "Play, pause, skip, volume or fade Spotify on this Mac"
+        case .musicPlayer: return "Play, pause, skip, volume or fade Spotify or Apple Music"
         }
     }
 

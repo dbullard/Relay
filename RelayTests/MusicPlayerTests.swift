@@ -247,21 +247,104 @@ final class MusicPlayerTests: XCTestCase {
 
     #if os(macOS)
     func testScriptLines() {
-        XCTAssertEqual(SpotifyScriptingBridge.scriptBody(for: .toggle), "playpause")
-        XCTAssertEqual(SpotifyScriptingBridge.scriptBody(for: .setVolume(150)), "set sound volume to 100")
-        XCTAssertEqual(SpotifyScriptingBridge.scriptBody(for: .setShuffle(true)), "set shuffling to true")
+        XCTAssertEqual(MacMusicScriptingBridge.scriptBody(for: .toggle), "playpause")
+        XCTAssertEqual(MacMusicScriptingBridge.scriptBody(for: .setVolume(150)), "set sound volume to 100")
+        XCTAssertEqual(MacMusicScriptingBridge.scriptBody(for: .setShuffle(true)), "set shuffling to true")
         XCTAssertEqual(
-            SpotifyScriptingBridge.scriptBody(for: .playItem(uri: "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M")),
+            MacMusicScriptingBridge.scriptBody(for: .playItem(uri: "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M")),
             "play track \"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M\""
         )
-        XCTAssertNil(SpotifyScriptingBridge.scriptBody(for: .playItem(uri: "spotify:track:x\" & quit")))
-        XCTAssertNil(SpotifyScriptingBridge.scriptBody(for: .fade(to: 0, seconds: 1, pauseAtEnd: true, restoreVolume: true)))
+        XCTAssertNil(MacMusicScriptingBridge.scriptBody(for: .playItem(uri: "spotify:track:x\" & quit")))
+        XCTAssertNil(MacMusicScriptingBridge.scriptBody(for: .fade(to: 0, seconds: 1, pauseAtEnd: true, restoreVolume: true)))
     }
 
     /// Spotify reports a track's duration in milliseconds, though its dictionary says seconds.
     func testDurationUnits() {
-        XCTAssertEqual(SpotifyScriptingBridge.seconds(fromDuration: 215_000), 215, accuracy: 0.001)
-        XCTAssertEqual(SpotifyScriptingBridge.seconds(fromDuration: 215), 215, accuracy: 0.001)
+        XCTAssertEqual(MacMusicScriptingBridge.seconds(fromDuration: 215_000), 215, accuracy: 0.001)
+        XCTAssertEqual(MacMusicScriptingBridge.seconds(fromDuration: 215), 215, accuracy: 0.001)
     }
     #endif
+
+    // MARK: Apple Music
+
+    func testAppleMusicPlaylistURIsAreCheckedAndUpperCased() {
+        XCTAssertEqual(AppleMusicURI.normalize("applemusic:playlist:a1b2c3d4e5f60718"), "applemusic:playlist:A1B2C3D4E5F60718")
+        XCTAssertEqual(AppleMusicURI.persistentID("applemusic:playlist:A1B2C3D4E5F60718"), "A1B2C3D4E5F60718")
+        XCTAssertNil(AppleMusicURI.normalize("applemusic:playlist:A1B2\" & quit"))
+        XCTAssertNil(AppleMusicURI.normalize("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"))
+        XCTAssertNil(AppleMusicURI.normalize(""))
+    }
+
+    func testAppleMusicCommandsUseTheMusicDictionary() {
+        let uri = "applemusic:playlist:A1B2C3D4E5F60718"
+        XCTAssertEqual(MacMusicScriptingBridge.scriptBody(for: .playItem(uri: uri), app: .appleMusic),
+                       "play (first user playlist whose persistent ID is \"A1B2C3D4E5F60718\")")
+        XCTAssertEqual(MacMusicScriptingBridge.scriptBody(for: .setShuffle(true), app: .appleMusic), "set shuffle enabled to true")
+        XCTAssertEqual(MacMusicScriptingBridge.scriptBody(for: .setRepeat(true), app: .appleMusic), "set song repeat to all")
+        XCTAssertEqual(MacMusicScriptingBridge.scriptBody(for: .setRepeat(false), app: .appleMusic), "set song repeat to off")
+        XCTAssertEqual(MacMusicScriptingBridge.scriptBody(for: .toggle, app: .appleMusic), "playpause")
+        // A Spotify link can't go to the Music app, nor an Apple Music playlist to Spotify.
+        XCTAssertNil(MacMusicScriptingBridge.scriptBody(for: .playItem(uri: "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"), app: .appleMusic))
+        XCTAssertNil(MacMusicScriptingBridge.scriptBody(for: .playItem(uri: uri), app: .spotify))
+    }
+
+    func testAppleMusicPlayActionNeedsAPlaylist() {
+        var config = MusicActionConfig(app: .appleMusic, kind: .playItem)
+        XCTAssertEqual(config.command, .failure(.noItem))
+        config.item = "applemusic:playlist:a1b2c3d4e5f60718"
+        XCTAssertEqual(config.command, .success(.playItem(uri: "applemusic:playlist:A1B2C3D4E5F60718")))
+        XCTAssertEqual(config.summary, "Apple Music: Play playlist")
+        config.item = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+        XCTAssertEqual(config.command, .failure(.badItem))
+    }
+
+    func testAppleMusicAnswerBecomesASnapshotWithItsPlaylist() throws {
+        let list = NSAppleEventDescriptor.list()
+        let items: [NSAppleEventDescriptor] = [
+            .init(string: "ok"), .init(string: "playing"), .init(int32: 64), .init(double: 12.5),
+            .init(boolean: true), .init(boolean: false), .init(string: "0123456789ABCDEF"),
+            .init(string: "Song"), .init(string: "Band"), .init(string: "Album"), .init(double: 245),
+            .init(string: ""), .init(string: "A1B2C3D4E5F60718"), .init(string: "Walk-in")
+        ]
+        for (i, item) in items.enumerated() { list.insert(item, at: i + 1) }
+        let s = try XCTUnwrap(MacMusicScriptingBridge.snapshot(from: list, app: .appleMusic, previous: MusicPlayerSnapshot()))
+        XCTAssertEqual(s.availability, .ready)
+        XCTAssertEqual(s.playback, .playing)
+        XCTAssertEqual(s.volume, 64)
+        XCTAssertTrue(s.shuffling)
+        XCTAssertEqual(s.track?.title, "Song")
+        XCTAssertEqual(s.track?.duration ?? 0, 245, accuracy: 0.001)
+        XCTAssertNil(s.track?.artworkURL)
+        XCTAssertEqual(s.contextURI, "applemusic:playlist:A1B2C3D4E5F60718")
+        XCTAssertEqual(s.contextName, "Walk-in")
+        XCTAssertNil(MacMusicScriptingBridge.snapshot(from: .list(), app: .appleMusic, previous: s))
+    }
+
+    func testAppleMusicIsSavedAndHasItsOwnValues() throws {
+        let tile = try JSONDecoder().decode(MusicPlayerModuleModel.self, from: Data(#"{"app":"appleMusic"}"#.utf8))
+        XCTAssertEqual(tile.app, .appleMusic)
+        let action = try JSONDecoder().decode(MusicActionConfig.self, from: Data(#"{"app":"appleMusic","kind":"next"}"#.utf8))
+        XCTAssertEqual(action.app, .appleMusic)
+        var s = MusicPlayerSnapshot()
+        s.availability = .ready
+        s.track = MusicTrack(id: "0123456789ABCDEF", title: "Song", artist: "Band", album: "", duration: 1, artworkURL: nil)
+        let values = SharedValueCatalog.musicObservations(app: .appleMusic, snapshot: s)
+        XCTAssertEqual(values.first { $0.key == "music:appleMusic:title" }?.name, "apple_music_title")
+    }
+
+    func testPlayerMenusSplitThisMacFromAccounts() {
+        XCTAssertEqual(Set(MusicPlayerApp.onThisMac + MusicPlayerApp.throughAccount), Set(MusicPlayerApp.allCases))
+        XCTAssertTrue(MusicPlayerApp.onThisMac.allSatisfy(\.isOnThisMac))
+        XCTAssertFalse(MusicPlayerApp.throughAccount.contains(where: \.isOnThisMac))
+        XCTAssertTrue(MusicPlayerApp.appleMusic.pickerTitle.contains("this Mac"))
+        XCTAssertTrue(MusicPlayerApp.spotifyAccount.pickerTitle.contains("another computer"))
+    }
+
+    func testOldSpotifySettingsLinkOpensTheMusicPage() {
+        for value in ["spotify", "music"] {
+            guard case .music = DashboardSettingsInitialSelection(notificationPageValue: value) else {
+                return XCTFail("\(value) should open the Music page")
+            }
+        }
+    }
 }

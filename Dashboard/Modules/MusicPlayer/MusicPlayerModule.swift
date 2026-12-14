@@ -12,7 +12,7 @@ struct MusicPlayerModuleModel: Codable, Equatable {
     var showsArtwork: Bool
     var showsVolume: Bool
     var showsFadeOutButton: Bool
-    /// Spotify account: a Playlists menu next to the transport buttons.
+    /// Spotify account and Apple Music: a Playlists menu next to the transport buttons.
     var showsPlaylists: Bool
     /// Length of the tile's Fade Out.
     var fadeOutSeconds: Double
@@ -129,8 +129,8 @@ struct MusicPlayerTileContent: View {
                            button: "Open Settings") { MusicPlayerTileView.openAutomationSettings() }
             case .signedOut:
                 setupState("Not signed in to Spotify", systemImage: "person.crop.circle",
-                           hint: "Sign in under Settings \u{203A} Spotify.",
-                           button: "Open Spotify Settings\u{2026}") { ModuleSourceSettingsPage.spotify.open() }
+                           hint: "Sign in under Settings \u{203A} Music.",
+                           button: "Open Music Settings\u{2026}") { ModuleSourceSettingsPage.music.open() }
             case .deviceOffline:
                 setupState(hub.snapshot.deviceName.map { "\($0) isn\u{2019}t available" } ?? "Nothing is playing Spotify",
                            systemImage: "wifi.slash",
@@ -278,18 +278,18 @@ struct MusicPlayerTileContent: View {
                 hub.send(.toggle, source: "Music tile")
             }
             transportButton("forward.fill", label: "Next Track") { hub.send(.next, source: "Music tile") }
-            if model.app == .spotifyAccount && model.showsPlaylists {
+            if model.app.supportsPlaylists && model.showsPlaylists {
                 playlistsMenu(snapshot: snapshot)
             }
         }
     }
 
-    /// Starts one of the account's playlists on the chosen computer. The list loads the first
-    /// time the tile shows, and again (if old) each time the menu opens.
+    /// Starts one of the player's playlists (on the chosen computer, for the Spotify account).
+    /// The list loads the first time the tile shows.
     private func playlistsMenu(snapshot: MusicPlayerSnapshot) -> some View {
         Menu {
             if hub.playlists.isEmpty {
-                Text(hub.playlistProblem ?? (hub.isLoadingPlaylists ? "Loading\u{2026}" : "No playlists in this account."))
+                Text(hub.playlistProblem ?? (hub.isLoadingPlaylists ? "Loading\u{2026}" : "No playlists."))
             } else {
                 ForEach(hub.playlists) { playlist in
                     Button {
@@ -317,7 +317,7 @@ struct MusicPlayerTileContent: View {
         .fixedSize()
         .disabled(!controlsEnabled)
         .accessibilityLabel("Playlists")
-        .help("Play one of the account\u{2019}s playlists")
+        .help("Play a playlist")
         .onAppear { hub.loadPlaylists() }
     }
 
@@ -434,16 +434,19 @@ private extension String {
 /// Allow while editing on), so setup has to be reachable from the settings too.
 struct MusicPlayerSetupStatusView: View {
     let app: MusicPlayerApp
+    /// The row's name ("Status"; "Spotify app" where several players are listed).
+    var label: String = "Status"
     @ObservedObject var hub: MusicPlayerHub
 
-    init(app: MusicPlayerApp, hub: MusicPlayerHub? = nil) {
+    init(app: MusicPlayerApp, label: String = "Status", hub: MusicPlayerHub? = nil) {
         self.app = app
+        self.label = label
         self.hub = hub ?? .hub(for: app)
     }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            ModuleSettingsRow("Status") {
+            ModuleSettingsRow(label) {
                 Label(status.text, systemImage: status.symbol)
                     .labelStyle(.titleAndIcon)
                     .foregroundStyle(status.isReady ? Color.green : Color.secondary)
@@ -465,7 +468,7 @@ struct MusicPlayerSetupStatusView: View {
         case .notRunning: return ("Not open", "moon.zzz", "Open \(app.title)", false)
         case .needsPermission: return ("Not allowed yet", "lock.open", "Allow Control", false)
         case .permissionDenied: return ("Turned off", "lock", "Open Settings", false)
-        // The tile settings show an "Open Spotify Settings…" link under this row.
+        // The tile settings show an "Open Music Settings…" link under this row.
         case .signedOut: return ("Not signed in", "person.crop.circle", nil, false)
         case .deviceOffline: return (hub.snapshot.deviceName.map { "\($0) offline" } ?? "Not playing anywhere", "wifi.slash", "Check Again", false)
         case .ready: return (hub.snapshot.deviceName.map { "Connected to \($0)" } ?? "Connected", "checkmark.circle.fill", nil, true)

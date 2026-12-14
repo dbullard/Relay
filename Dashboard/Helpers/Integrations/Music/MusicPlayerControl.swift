@@ -2,9 +2,11 @@ import Foundation
 
 // MARK: - Music player control: shared types
 //
-// Relay plays nothing itself. It drives Spotify in one of two ways:
-// - On this Mac, through Apple Events: the same scripting commands Spotify's own AppleScript
-//   dictionary offers. No account or client ID (`SpotifyScriptingBridge`).
+// Relay plays nothing itself. It drives a music player in one of two ways:
+// - An app on this Mac (Spotify or Apple Music), through Apple Events: the same scripting
+//   commands the app's own AppleScript dictionary offers. No account or client ID
+//   (`MacMusicScriptingBridge`). Apple Music has no way to be controlled on another
+//   computer, so it is only ever this kind.
 // - On any computer signed in to a Spotify account, through Spotify Connect and the Web API,
 //   after signing Relay in to that account with the church's own client ID
 //   (`SpotifyAccountBackend`). This is how a Windows PC in a hallway is reached.
@@ -16,38 +18,79 @@ nonisolated enum MusicPlayerApp: String, Codable, CaseIterable, Identifiable {
     case spotify
     /// Spotify on a device signed in to the Spotify account Relay is signed in to.
     case spotifyAccount
+    /// The Music app (Apple Music) on this Mac.
+    case appleMusic
 
     var id: String { rawValue }
+
+    /// Players that are an app on the Mac running Relay, in picker order.
+    static let onThisMac: [MusicPlayerApp] = [.spotify, .appleMusic]
+    /// Players reached through a signed-in account, on any computer.
+    static let throughAccount: [MusicPlayerApp] = [.spotifyAccount]
+
+    /// An app on the Mac running Relay (no sign-in), rather than an account.
+    var isOnThisMac: Bool { self != .spotifyAccount }
 
     /// Name in commands and logs ("Spotify account: Play").
     var title: String {
         switch self {
         case .spotify: return "Spotify"
         case .spotifyAccount: return "Spotify account"
+        case .appleMusic: return "Apple Music"
         }
     }
 
     /// Name in a player picker.
     var pickerTitle: String {
         switch self {
-        case .spotify: return "Spotify on this Mac"
-        case .spotifyAccount: return "Spotify account (any computer)"
+        case .spotify: return "Spotify app on this Mac"
+        case .appleMusic: return "Apple Music app on this Mac"
+        case .spotifyAccount: return "Spotify account (another computer)"
         }
     }
 
     /// The app itself, in help text ("Spotify's volume").
-    var appName: String { "Spotify" }
+    var appName: String {
+        switch self {
+        case .spotify, .spotifyAccount: return "Spotify"
+        case .appleMusic: return "Music"
+        }
+    }
 
     /// Start of the player's value names ("spotify_title", "spotify_account_title").
     var valueNamePrefix: String {
         switch self {
         case .spotify: return "spotify"
         case .spotifyAccount: return "spotify_account"
+        case .appleMusic: return "apple_music"
         }
     }
 
     /// The Mac app Apple Events go to.
-    var bundleIdentifier: String { "com.spotify.client" }
+    var bundleIdentifier: String {
+        switch self {
+        case .spotify, .spotifyAccount: return "com.spotify.client"
+        case .appleMusic: return "com.apple.Music"
+        }
+    }
+
+    /// Whether Relay can list the player's playlists (for the Playlists menus).
+    var supportsPlaylists: Bool { self != .spotify }
+
+    /// What Play Item can play: Spotify links, or playlists picked from a menu.
+    var playsLinks: Bool { self != .appleMusic }
+
+    /// What a player choice means, for the footnote under a Player menu.
+    static func settingsFootnote(_ app: MusicPlayerApp) -> String {
+        switch app {
+        case .spotify:
+            return "Controls the Spotify app on this Mac (the one running Relay). No sign-in: macOS asks once whether Relay may control Spotify."
+        case .appleMusic:
+            return "Controls the Music app on this Mac (the one running Relay). No sign-in: macOS asks once whether Relay may control Music. Apple Music can\u{2019}t be controlled on another computer."
+        case .spotifyAccount:
+            return "Controls Spotify on another computer, such as a PC playing hallway music, through the Spotify account Relay is signed in to. Sign in and choose the computer in Settings \u{203A} Music."
+        }
+    }
 }
 
 /// Spotify's playback state, as its scripting dictionary reports it.
@@ -148,7 +191,7 @@ enum MusicPlayerEvent: String, Codable, CaseIterable, Identifiable {
         case .trackChanged: return "Track Changed"
         case .started: return "Playback Started"
         case .paused: return "Playback Paused or Stopped"
-        case .quit: return "Spotify Closed"
+        case .quit: return "Player Closed or Offline"
         }
     }
 
@@ -181,7 +224,8 @@ nonisolated enum MusicPlayerCommand: Equatable {
     case toggle
     case next
     case previous
-    /// A `spotify:` URI: a track, album, playlist, artist or show.
+    /// A `spotify:` URI (a track, album, playlist, artist or show), or an
+    /// `applemusic:playlist:` URI for Apple Music.
     case playItem(uri: String)
     case setVolume(Int)
     /// Fade to `volume` over `seconds`. With `pauseAtEnd`, pauses when it gets there and then,
@@ -252,7 +296,8 @@ struct MusicActionConfig: Codable, Equatable {
 
     var app: MusicPlayerApp = .spotify
     var kind: Kind = .toggle
-    /// For `.playItem`: a `spotify:` URI or an `open.spotify.com` link.
+    /// For `.playItem`: a `spotify:` URI or an `open.spotify.com` link, or for Apple Music
+    /// an `applemusic:playlist:` URI.
     var item: String = ""
     /// Target volume, 0–100.
     var volume: Int = 70
@@ -303,7 +348,8 @@ struct MusicActionConfig: Codable, Equatable {
         case .next: return .success(.next)
         case .previous: return .success(.previous)
         case .playItem:
-            guard let uri = SpotifyURI.normalize(item) else {
+            let uri = app == .appleMusic ? AppleMusicURI.normalize(item) : SpotifyURI.normalize(item)
+            guard let uri else {
                 return .failure(item.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .noItem : .badItem)
             }
             return .success(.playItem(uri: uri))
@@ -322,7 +368,7 @@ struct MusicActionConfig: Codable, Equatable {
     var summary: String {
         switch kind {
         case .playItem:
-            let kindName = SpotifyURI.normalize(item).flatMap(SpotifyURI.kindName) ?? "item"
+            let kindName = app == .appleMusic ? "playlist" : (SpotifyURI.normalize(item).flatMap(SpotifyURI.kindName) ?? "item")
             return "\(app.title): Play \(kindName)"
         case .setVolume: return "\(app.title): Volume \(volume)%"
         case .fadeOut: return "\(app.title): Fade Out (\(MusicFade.secondsText(seconds)))"
@@ -365,13 +411,13 @@ nonisolated enum MusicPlayerError: Error, Equatable, LocalizedError {
         case .permissionDenied(let app):
             return "Relay isn\u{2019}t allowed to control \(app.title). Turn it on in System Settings \u{203A} Privacy & Security \u{203A} Automation."
         case .noItem:
-            return "Paste a Spotify link or URI to play."
+            return "Choose a playlist, or paste a Spotify link, to play."
         case .badItem:
             return "That isn\u{2019}t a Spotify link or URI."
         case .scriptFailed(let message):
             return message
         case .signedOut:
-            return "Relay isn\u{2019}t signed in to Spotify. Sign in under Settings \u{203A} Spotify."
+            return "Relay isn\u{2019}t signed in to Spotify. Sign in under Settings \u{203A} Music."
         case .deviceOffline(let name):
             return name.isEmpty
                 ? "No computer is playing Spotify on this account. Open Spotify on the music computer."
@@ -379,12 +425,36 @@ nonisolated enum MusicPlayerError: Error, Equatable, LocalizedError {
         case .premiumRequired:
             return "Spotify only lets Relay control playback for Premium accounts."
         case .missingPermission:
-            return "Sign in to Spotify again in Settings \u{203A} Spotify so Relay can read your playlists."
+            return "Sign in to Spotify again in Settings \u{203A} Music so Relay can read your playlists."
         case .rateLimited(let seconds):
             return "Spotify asked Relay to slow down. Try again in \(seconds) s."
         case .requestFailed(let message):
             return message
         }
+    }
+}
+
+// MARK: - Apple Music playlists
+
+/// `applemusic:playlist:<persistent ID>`: an Apple Music playlist on this Mac, by the
+/// 16-digit hex ID the Music app gives it (it stays the same when the playlist is renamed).
+nonisolated enum AppleMusicURI {
+    static let prefix = "applemusic:playlist:"
+
+    static func playlist(persistentID: String) -> String { prefix + persistentID.uppercased() }
+
+    /// The URI with its ID upper-cased, or nil if it isn't one. Only hex IDs pass, so the ID
+    /// is safe to put inside an AppleScript string.
+    static func normalize(_ raw: String) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.lowercased().hasPrefix(prefix) else { return nil }
+        let id = String(text.dropFirst(prefix.count))
+        guard (8...32).contains(id.count), id.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "0123456789abcdefABCDEF").contains($0) }) else { return nil }
+        return playlist(persistentID: id)
+    }
+
+    static func persistentID(_ uri: String) -> String? {
+        normalize(uri).map { String($0.dropFirst(prefix.count)) }
     }
 }
 
@@ -447,9 +517,10 @@ nonisolated enum SpotifyURI {
     }
 }
 
-/// A playlist of the signed-in Spotify account, for pickers and the tile's Playlists menu.
+/// A playlist of the signed-in Spotify account or of Apple Music on this Mac, for pickers and
+/// the tile's Playlists menu.
 nonisolated struct MusicPlaylist: Equatable, Identifiable, Hashable {
-    /// `spotify:playlist:…`
+    /// `spotify:playlist:…` or `applemusic:playlist:…`
     var uri: String
     var name: String
     var ownerName: String
@@ -476,6 +547,12 @@ protocol MusicPlayerBackend: AnyObject, Sendable {
     func readinessProblem() async -> MusicPlayerError?
     /// A problem known at once from the last read, for a Button tile press.
     func immediateProblem(_ snapshot: MusicPlayerSnapshot) -> MusicPlayerError?
+    /// The player's playlists, from the player when the kept list is old or `fresh`.
+    func listPlaylists(fresh: Bool) async -> Result<[MusicPlaylist], MusicPlayerError>
+}
+
+extension MusicPlayerBackend {
+    func listPlaylists(fresh: Bool) async -> Result<[MusicPlaylist], MusicPlayerError> { .success([]) }
 }
 
 // MARK: - Fades

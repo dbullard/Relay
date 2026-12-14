@@ -79,7 +79,7 @@
 		<string>_http._tcp</string>
 	</array>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Relay controls music apps such as Spotify for the Music Player tile and automations: play, pause, skip, volume and fades.</string>
+	<string>Relay controls music apps such as Spotify and Apple Music for the Music Player tile and automations: play, pause, skip, volume and fades.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Relay may capture system audio for transcription when enabled.</string>
 	<key>RELAY_API_BASE_URL</key>

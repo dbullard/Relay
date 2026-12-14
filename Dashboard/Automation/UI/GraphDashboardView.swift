@@ -2478,7 +2478,7 @@ private var addableGroups: [AddableGroup] {
             title: "Music Player",
             systemImage: "music.note",
             category: "Destinations",
-            subtitle: "Play a playlist, pause, skip, set the volume or fade Spotify on the Mac that runs automations",
+            subtitle: "Play a playlist, pause, skip, set the volume or fade Spotify or Apple Music",
             isEnabled: true
         ),
         AddableGroup(
@@ -2622,7 +2622,7 @@ private var addableGroups: [AddableGroup] {
             title: "Music Player",
             systemImage: "music.note",
             category: "Triggers",
-            subtitle: "Fire when Spotify on this Mac changes track, starts, pauses or quits",
+            subtitle: "Fire when Spotify or Apple Music changes track, starts, pauses or quits",
             isEnabled: true
         ),
         AddableGroup(

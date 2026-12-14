@@ -13,7 +13,11 @@ struct MusicActionSettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             row("Player") {
                 GraphPicker("Player", selection: $config.app) {
-                    ForEach(MusicPlayerApp.allCases) { app in
+                    ForEach(MusicPlayerApp.onThisMac) { app in
+                        Text(app.pickerTitle).tag(app)
+                    }
+                    Divider()
+                    ForEach(MusicPlayerApp.throughAccount) { app in
                         Text(app.pickerTitle).tag(app)
                     }
                 }
@@ -23,15 +27,15 @@ struct MusicActionSettingsView: View {
             row("Command") {
                 GraphPicker("Command", selection: $config.kind) {
                     ForEach(MusicActionConfig.Kind.allCases) { kind in
-                        Text(kind.title).tag(kind)
+                        Text(kind == .playItem && !config.app.playsLinks ? "Play Playlist" : kind.title).tag(kind)
                     }
                 }
                 .labelsHidden()
             }
 
-            if config.kind == .playItem, config.app == .spotifyAccount {
+            if config.kind == .playItem, config.app.supportsPlaylists {
                 row("Playlist") {
-                    SpotifyPlaylistMenu(selectedURI: SpotifyURI.normalize(config.item)) { playlist in
+                    MusicPlaylistMenu(app: config.app, selectedURI: selectedURI) { playlist in
                         itemDraft = nil
                         var v = config
                         v.item = playlist.uri
@@ -40,7 +44,7 @@ struct MusicActionSettingsView: View {
                 }
             }
 
-            if config.kind == .playItem {
+            if config.kind == .playItem, config.app.playsLinks {
                 row("Link") {
                     TextField("Spotify link or URI", text: Binding(
                         get: { itemDraft ?? config.item },
@@ -59,7 +63,7 @@ struct MusicActionSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.yellow)
                         .fixedSize(horizontal: false, vertical: true)
-                } else if let uri = SpotifyURI.normalize(config.item), let kind = SpotifyURI.kindName(uri) {
+                } else if config.app.playsLinks, let uri = SpotifyURI.normalize(config.item), let kind = SpotifyURI.kindName(uri) {
                     Text("Plays the \(kind) from the start.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -96,6 +100,10 @@ struct MusicActionSettingsView: View {
         }
     }
 
+    private var selectedURI: String? {
+        config.app == .appleMusic ? AppleMusicURI.normalize(config.item) : SpotifyURI.normalize(config.item)
+    }
+
     private var itemProblem: String? {
         guard case .failure(let error) = config.command else { return nil }
         return error.errorDescription
@@ -103,22 +111,26 @@ struct MusicActionSettingsView: View {
 
     private var footnote: String {
         switch config.kind {
+        case .playItem where config.app == .appleMusic:
+            return "Plays one of the Music app\u{2019}s playlists on this Mac, from the start."
         case .playItem where config.app == .spotifyAccount:
             return "Choose one of the account\u{2019}s playlists, or paste a link: in Spotify, Share \u{203A} Copy link to playlist (or album, or song)."
         case .playItem:
             return "In Spotify, choose Share \u{203A} Copy link to playlist (or album, or song) and paste it here."
         case .fadeOut:
             return config.restoreVolume
-                ? "Fades to silence, pauses, then puts Spotify\u{2019}s volume back so the next Play isn\u{2019}t silent."
-                : "Fades to silence and pauses. Spotify\u{2019}s volume stays at 0."
+                ? "Fades to silence, pauses, then puts \(config.app.appName)\u{2019}s volume back so the next Play isn\u{2019}t silent."
+                : "Fades to silence and pauses. \(config.app.appName)\u{2019}s volume stays at 0."
         case .fadeIn:
-            return "Sets Spotify\u{2019}s volume to 0, plays, then fades up."
+            return "Sets \(config.app.appName)\u{2019}s volume to 0, plays, then fades up."
         default:
             switch config.app {
             case .spotify:
                 return "Controls the Spotify app on the Mac that runs automations. Spotify must be open."
+            case .appleMusic:
+                return "Controls the Music app on the Mac that runs automations. Music must be open."
             case .spotifyAccount:
-                return "Controls Spotify on the computer chosen in Settings \u{203A} Spotify, through the signed-in account. Spotify must be open there."
+                return "Controls Spotify on the computer chosen in Settings \u{203A} Music, through the signed-in account. Spotify must be open there."
             }
         }
     }
@@ -135,14 +147,20 @@ struct MusicActionSettingsView: View {
     }
 }
 
-/// A menu of the signed-in Spotify account's playlists. Shows the chosen one's name, and
-/// loads the list when it first appears.
-struct SpotifyPlaylistMenu: View {
-    /// The `spotify:` URI chosen now, if any.
+/// A menu of a player's playlists (the signed-in Spotify account's, or the Music app's on
+/// this Mac). Shows the chosen one's name, and loads the list when it first appears.
+struct MusicPlaylistMenu: View {
+    /// The URI chosen now, if any.
     var selectedURI: String?
     var onPick: (MusicPlaylist) -> Void
 
-    @ObservedObject private var hub = MusicPlayerHub.account
+    @ObservedObject private var hub: MusicPlayerHub
+
+    init(app: MusicPlayerApp, selectedURI: String?, onPick: @escaping (MusicPlaylist) -> Void) {
+        self.selectedURI = selectedURI
+        self.onPick = onPick
+        _hub = ObservedObject(wrappedValue: .hub(for: app))
+    }
 
     var body: some View {
         Menu {
@@ -186,6 +204,6 @@ struct SpotifyPlaylistMenu: View {
     private var emptyText: String {
         if let problem = hub.playlistProblem { return problem }
         if hub.isLoadingPlaylists { return "Loading\u{2026}" }
-        return "No playlists in this account."
+        return "No playlists."
     }
 }

@@ -2007,21 +2007,23 @@ extension DashboardTileEditView {
                         get: { currentModel.app },
                         set: { v in var u = currentModel; u.app = v; update(u) }
                     )) {
-                        ForEach(MusicPlayerApp.allCases) { app in
-                            Text(app.pickerTitle).tag(app)
+                        Section("On this Mac") {
+                            ForEach(MusicPlayerApp.onThisMac) { app in
+                                Text(app.pickerTitle).tag(app)
+                            }
+                        }
+                        Section("Through a signed-in account") {
+                            ForEach(MusicPlayerApp.throughAccount) { app in
+                                Text(app.pickerTitle).tag(app)
+                            }
                         }
                     }
                     .labelsHidden()
                 }
                 MusicPlayerSetupStatusView(app: currentModel.app)
                     .id(currentModel.app)
-                switch currentModel.app {
-                case .spotify:
-                    ModuleSettingsFootnote("Controls the Spotify app on the Mac running Relay, as its AppleScript commands do. Relay doesn\u{2019}t sign in to Spotify or play anything itself; macOS asks once whether Relay may control it.")
-                case .spotifyAccount:
-                    ModuleSettingsFootnote("Controls Spotify on another computer, such as a PC playing hallway music, through the Spotify account Relay is signed in to. Sign in and choose the computer in Settings \u{203A} Spotify.")
-                    ModuleSourceSettingsLink(page: .spotify)
-                }
+                ModuleSettingsFootnote(MusicPlayerApp.settingsFootnote(currentModel.app))
+                ModuleSourceSettingsLink(page: .music)
             }
             settingsSection("Show") {
                 Toggle("Album art", isOn: Binding(
@@ -2036,7 +2038,7 @@ extension DashboardTileEditView {
                     get: { currentModel.showsFadeOutButton },
                     set: { v in var u = currentModel; u.showsFadeOutButton = v; update(u) }
                 ))
-                if currentModel.app == .spotifyAccount {
+                if currentModel.app.supportsPlaylists {
                     Toggle("Playlists menu", isOn: Binding(
                         get: { currentModel.showsPlaylists },
                         set: { v in var u = currentModel; u.showsPlaylists = v; update(u) }

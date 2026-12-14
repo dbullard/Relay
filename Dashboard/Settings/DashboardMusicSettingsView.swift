@@ -5,10 +5,14 @@ import AppKit
 import UIKit
 #endif
 
-/// Settings › Spotify: the church's own Spotify app (its Client ID and Redirect URI),
-/// signing Relay in to and out of the Spotify account, and which computer to control.
-/// Used by every Music Player tile, Music action and Music trigger set to the Spotify account.
-struct DashboardSpotifySettingsView: View {
+/// Settings › Music: the two ways Relay controls music, kept apart so it's clear which needs
+/// what.
+/// - On this Mac: the Spotify and Apple Music apps on the Mac running Relay, through Apple
+///   Events. Nothing to set up beyond macOS's Automation permission; shown as status rows.
+/// - Spotify account: the church's own Spotify app (its Client ID and Redirect URI), signing
+///   Relay in to and out of the account, and which computer to control. Used by every tile,
+///   action and trigger set to the Spotify account.
+struct DashboardMusicSettingsView: View {
     @ObservedObject private var hub: MusicPlayerHub = .account
 
     @State private var clientID = ""
@@ -24,13 +28,30 @@ struct DashboardSpotifySettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Spotify")
+                    Text("Music")
                         .font(.title2.bold())
-                    Text("Control Spotify on another computer, such as a PC playing hallway music, through Spotify Connect. Relay signs in to that computer\u{2019}s Spotify account; nothing on this Mac or that computer is signed out. Needs Spotify Premium and internet. Spotify on this Mac needs none of this.")
+                    Text("Relay controls music in two ways. Each Music Player tile, Music action and Music trigger picks one in its Player menu.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                sectionHeader("On This Mac",
+                              detail: "The Spotify or Apple Music app running on this Mac, controlled the way its AppleScript commands do. Nothing to sign in to: macOS asks once whether Relay may control each app.")
+
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 10) {
+                        MusicPlayerSetupStatusView(app: .spotify, label: "Spotify app")
+                        Divider()
+                        MusicPlayerSetupStatusView(app: .appleMusic, label: "Apple Music app")
+                        ModuleSettingsFootnote("Apple Music can only be controlled on this Mac. For music playing on another computer, use a Spotify account below.")
+                    }
+                    .padding(4)
+                }
+
+                sectionHeader("Spotify Account on Another Computer",
+                              detail: "For music playing on another computer, such as a Windows PC in the hallway. Relay signs in to that computer\u{2019}s Spotify account and controls it through Spotify Connect; nothing here or there is signed out. Needs Spotify Premium and internet.")
+                    .padding(.top, 8)
 
                 GroupBox {
                     VStack(alignment: .leading, spacing: 10) {
@@ -128,6 +149,17 @@ struct DashboardSpotifySettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear(perform: load)
+    }
+
+    private func sectionHeader(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var deviceChoices: [String] {
