@@ -122,11 +122,29 @@ struct KeychainSpotifyTokenSource: SpotifyTokenSource {
         } catch let error as URLError {
             throw error
         } catch {
+            guard SpotifyRefreshError.isRefusal(error.localizedDescription) else {
+                // Spotify had trouble (a 5xx, a garbled answer): keep the sign-in and try
+                // again on the next request, rather than signing the church out mid-service.
+                throw SpotifyRefreshError.unavailable(error.localizedDescription)
+            }
             // Spotify refused the refresh token (access removed, or the app changed):
             // the sign-in is gone, so settings shouldn't still say "Signed in".
             store.clear()
-            throw error
+            throw SpotifyRefreshError.refused
         }
+    }
+}
+
+/// Why a token refresh didn't work. Only a refusal ends the sign-in.
+nonisolated enum SpotifyRefreshError: Error, Equatable {
+    /// Spotify no longer accepts the refresh token or the app (`invalid_grant`, `invalid_client`).
+    case refused
+    /// Spotify couldn't answer properly just now; the stored sign-in is still good.
+    case unavailable(String)
+
+    /// Whether Spotify's token answer says the sign-in itself is gone.
+    static func isRefusal(_ text: String) -> Bool {
+        text.contains("invalid_grant") || text.contains("invalid_client")
     }
 }
 
@@ -246,10 +264,13 @@ actor SpotifyWebAPIClient {
         return try await task.value.accessToken
     }
 
-    /// A refresh that can't reach Spotify is a network problem; one Spotify refuses means the
-    /// sign-in is gone.
-    private static func tokenFailure(_ error: Error) -> MusicPlayerError {
+    /// A refresh that can't reach Spotify, or that Spotify fumbles, is a passing problem; only
+    /// one Spotify refuses means the sign-in is gone.
+    static func tokenFailure(_ error: Error) -> MusicPlayerError {
         if error is URLError { return .requestFailed("Couldn\u{2019}t reach Spotify: \(error.localizedDescription)") }
+        if case SpotifyRefreshError.unavailable = error {
+            return .requestFailed("Spotify couldn\u{2019}t renew the sign-in just now. Relay will try again.")
+        }
         return .signedOut
     }
 

@@ -45,13 +45,16 @@ final class SpotifyAccountTests: XCTestCase {
         private var tokens: OAuthTokens?
         private var _refreshes = 0
         var refreshes: Int { lock.withLock { _refreshes } }
+        /// Thrown by the next refresh instead of new tokens.
+        var refreshError: Error?
 
         init(_ tokens: OAuthTokens?) { self.tokens = tokens }
 
         func storedTokens() -> OAuthTokens? { lock.withLock { tokens } }
 
         func refresh(_ refreshToken: String) async throws -> OAuthTokens {
-            lock.withLock {
+            if let refreshError { throw refreshError }
+            return lock.withLock {
                 _refreshes += 1
                 let fresh = OAuthTokens(accessToken: "fresh", refreshToken: refreshToken, expiresAt: Date().addingTimeInterval(3600))
                 tokens = fresh
@@ -232,6 +235,29 @@ final class SpotifyAccountTests: XCTestCase {
         _ = await backend.send(.next)
         XCTAssertEqual(tokens.refreshes, 1)
         XCTAssertEqual(spotify.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer fresh")
+    }
+
+    func testSpotifyTroubleDuringRefreshKeepsTheSignIn() async {
+        let tokens = FakeTokens(OAuthTokens(accessToken: "old", refreshToken: "r", expiresAt: Date().addingTimeInterval(10)))
+        tokens.refreshError = SpotifyRefreshError.unavailable("Token refresh failed: 503")
+        let (backend, spotify) = makeBackend(tokens: tokens)
+        var previous = MusicPlayerSnapshot()
+        previous.availability = .ready
+        previous.deviceName = "HALLWAY-PC"
+        let s = await backend.readSnapshot(previous: previous)
+        XCTAssertEqual(s, previous, "a passing refresh problem keeps the last read, not Signed Out")
+        XCTAssertTrue(spotify.requests.isEmpty)
+        XCTAssertNotNil(tokens.storedTokens())
+    }
+
+    func testOnlyARefusedRefreshSignsOut() {
+        XCTAssertTrue(SpotifyRefreshError.isRefusal(#"Token refresh failed: {"error":"invalid_grant","error_description":"Refresh token revoked"}"#))
+        XCTAssertTrue(SpotifyRefreshError.isRefusal(#"Token refresh failed: {"error":"invalid_client","error_description":"Invalid client"}"#))
+        XCTAssertFalse(SpotifyRefreshError.isRefusal("Token refresh failed: <html>503 Service Unavailable</html>"))
+        XCTAssertEqual(SpotifyWebAPIClient.tokenFailure(SpotifyRefreshError.refused), .signedOut)
+        guard case .requestFailed = SpotifyWebAPIClient.tokenFailure(SpotifyRefreshError.unavailable("503")) else {
+            return XCTFail("a 503 while refreshing isn't a sign-out")
+        }
     }
 
     func testSignedOutSendsNothing() async {
