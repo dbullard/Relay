@@ -231,8 +231,15 @@ final class DAWHUILinkHeartbeatTests: XCTestCase {
         // Relay checks its output is present on a status pass; run one before the ping.
         model.tileDidDisappear()
         model.tileDidAppear()
-        send(DAWTransportCommandEncoder.huiPingRequest, from: outPort, to: relayIn)
-        wait(for: [replyReceived], timeout: 2)
+        // Pro Tools pings about once a second, so a ping Relay misses is answered on the next.
+        // Keep pinging, as Pro Tools would: one lone ping with a short wait failed under the
+        // load of the full suite when the reply was late or the ping arrived too early.
+        Self.send(DAWTransportCommandEncoder.huiPingRequest, from: outPort, to: relayIn)
+        let repeatPing = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+            Self.send(DAWTransportCommandEncoder.huiPingRequest, from: outPort, to: relayIn)
+        }
+        wait(for: [replyReceived], timeout: 10)
+        repeatPing.invalidate()
 
         drainMainQueue()
         model.tileDidDisappear()
@@ -253,7 +260,7 @@ final class DAWHUILinkHeartbeatTests: XCTestCase {
         return nil
     }
 
-    private func send(_ bytes: [UInt8], from port: MIDIPortRef, to destination: MIDIEndpointRef) {
+    nonisolated private static func send(_ bytes: [UInt8], from port: MIDIPortRef, to destination: MIDIEndpointRef) {
         let size = MemoryLayout<MIDIPacketList>.size + bytes.count
         let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: MemoryLayout<MIDIPacketList>.alignment)
         defer { raw.deallocate() }
