@@ -820,7 +820,15 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     struct ProPresenterTriggerActionConfig: Identifiable, Codable, Equatable {
         var id: UUID = UUID()
         var profileId: UUID?
+        /// The API route, e.g. "/v1/trigger/next" (see `ProPresenterControlCommand`).
         var triggerPath: String
+        /// nil is GET. Set for messages (POST) and the stage message (PUT, DELETE).
+        var method: String?
+        /// The stage message text.
+        var bodyText: String?
+        /// The chosen macro's, look's, timer's, message's or clear group's name, shown while
+        /// ProPresenter can't be reached.
+        var targetName: String?
 
         init(id: UUID = UUID(), profileId: UUID? = nil, triggerPath: String = "/v1/trigger/next") {
             self.id = id

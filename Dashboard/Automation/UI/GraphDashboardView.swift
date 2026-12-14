@@ -2423,7 +2423,7 @@ private var addableGroups: [AddableGroup] {
             title: "ProPresenter",
             systemImage: "play.rectangle.on.rectangle",
             category: "Destinations",
-            subtitle: "Trigger a ProPresenter action",
+            subtitle: "Slides, clear, macros, looks, timers and messages in ProPresenter",
             isEnabled: true
         ),
         AddableGroup(
@@ -5025,22 +5025,7 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
             } else if key == "action.proPresenterTrigger" {
                 let cfg = proPresenterTriggerActionConfigBinding(forNodeId: nodeId)
                 ProPresenterTriggerActionSettingsView(
-                    profileId: Binding(
-                        get: { cfg.wrappedValue.profileId },
-                        set: { newValue in
-                            var v = cfg.wrappedValue
-                            v.profileId = newValue
-                            cfg.wrappedValue = v
-                        }
-                    ),
-                    triggerPath: Binding(
-                        get: { cfg.wrappedValue.triggerPath },
-                        set: { newValue in
-                            var v = cfg.wrappedValue
-                            v.triggerPath = newValue
-                            cfg.wrappedValue = v
-                        }
-                    ),
+                    config: cfg,
                     profiles: proPresenterProfiles,
                     showMissingProfilesWarning: showProPresenterWarning
                 )
