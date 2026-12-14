@@ -1983,6 +1983,67 @@ extension DashboardTileEditView {
             }
         }
     }
+    // MARK: - Music Player Module Settings
+
+    @ViewBuilder func moduleSettings_musicPlayer(module: DashboardModuleModel) -> some View {
+        let moduleID = module.id
+        let currentModel: MusicPlayerModuleModel = {
+            if let latest = editableModules.first(where: { $0.id == moduleID }),
+               case .musicPlayer(let m) = latest.kind { return m }
+            if case .musicPlayer(let m) = module.kind { return m }
+            return MusicPlayerModuleModel()
+        }()
+        let update: (MusicPlayerModuleModel) -> Void = { updated in
+            var clamped = updated
+            clamped.clamp()
+            commitModuleEdit(moduleID, settingsName: "Music Player") { $0.kind = .musicPlayer(clamped) }
+            persistChanges()
+        }
+
+        VStack(alignment: .leading, spacing: 12) {
+            settingsSection("Player") {
+                ModuleSettingsRow("App") {
+                    Text(currentModel.app.title)
+                        .foregroundStyle(.secondary)
+                }
+                ModuleSettingsFootnote("Controls the \(currentModel.app.title) app on the Mac running Relay, as its AppleScript commands do. Relay doesn\u{2019}t sign in to \(currentModel.app.title) or play anything itself; macOS asks once whether Relay may control it.")
+            }
+            settingsSection("Show") {
+                Toggle("Album art", isOn: Binding(
+                    get: { currentModel.showsArtwork },
+                    set: { v in var u = currentModel; u.showsArtwork = v; update(u) }
+                ))
+                Toggle("Volume slider", isOn: Binding(
+                    get: { currentModel.showsVolume },
+                    set: { v in var u = currentModel; u.showsVolume = v; update(u) }
+                ))
+                Toggle("Fade Out button", isOn: Binding(
+                    get: { currentModel.showsFadeOutButton },
+                    set: { v in var u = currentModel; u.showsFadeOutButton = v; update(u) }
+                ))
+                if currentModel.showsFadeOutButton {
+                    ModuleSettingsRow("Fade length") {
+                        Text(MusicFade.secondsText(currentModel.fadeOutSeconds))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        Stepper("Fade length", value: Binding(
+                            get: { currentModel.fadeOutSeconds },
+                            set: { v in var u = currentModel; u.fadeOutSeconds = v; update(u) }
+                        ), in: 1...MusicActionConfig.maxSeconds, step: 1)
+                            .labelsHidden()
+                    }
+                    ModuleSettingsFootnote("Fades to silence, pauses, then puts the volume back so the next Play isn\u{2019}t silent.")
+                }
+            }
+            settingsSection("Controls") {
+                Toggle("Allow while editing", isOn: Binding(
+                    get: { currentModel.worksWhileEditing },
+                    set: { v in var u = currentModel; u.worksWhileEditing = v; update(u) }
+                ))
+            }
+        }
+    }
+
     // MARK: - KLANG Cue Module Settings
 
     @ViewBuilder func moduleSettings_klangCue(module: DashboardModuleModel) -> some View {

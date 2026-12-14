@@ -1251,6 +1251,8 @@ enum DashboardModuleRegistry {
             return ConsoleMetersModulePlugin.self
         case .klangCue:
             return KLANGCueModulePlugin.self
+        case .musicPlayer:
+            return MusicPlayerModulePlugin.self
         case .unsupported:
             return nil
         }
@@ -1830,6 +1832,7 @@ enum DashboardModuleKind: Codable, Equatable {
     case spectrograph(SpectrogramModuleModel)
     case consoleMeters(ConsoleMetersModuleModel)
     case klangCue(KLANGCueModuleModel)
+    case musicPlayer(MusicPlayerModuleModel)
     /// A module this build can't read: a kind from a newer Relay, or settings that no
     /// longer decode. It shows as a placeholder and is saved back unchanged.
     case unsupported(UnsupportedModulePayload)
@@ -2009,6 +2012,8 @@ extension DashboardModuleModel {
             return true
         case .spectrograph:
             return true
+        case .musicPlayer:
+            return true
         default:
             return false
         }
@@ -2035,6 +2040,7 @@ extension DashboardModuleKind {
         case spectrograph
         case consoleMeters
         case klangCue
+        case musicPlayer
     }
 
     private enum KindType: String, Codable {
@@ -2066,6 +2072,7 @@ extension DashboardModuleKind {
         case spectrograph
         case consoleMeters
         case klangCue
+        case musicPlayer
     }
 
     init(from decoder: Decoder) throws {
@@ -2144,6 +2151,9 @@ extension DashboardModuleKind {
         case .klangCue:
             let model = try container.decode(KLANGCueModuleModel.self, forKey: .klangCue)
             self = .klangCue(model)
+        case .musicPlayer:
+            let model = try container.decode(MusicPlayerModuleModel.self, forKey: .musicPlayer)
+            self = .musicPlayer(model)
         }
     }
 
@@ -2228,6 +2238,9 @@ extension DashboardModuleKind {
         case .klangCue(let model):
             try container.encode(KindType.klangCue, forKey: .type)
             try container.encode(model, forKey: .klangCue)
+        case .musicPlayer(let model):
+            try container.encode(KindType.musicPlayer, forKey: .type)
+            try container.encode(model, forKey: .musicPlayer)
         }
     }
 }

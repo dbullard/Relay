@@ -683,10 +683,14 @@ final class SharedValueSourceCoordinator {
                         mixLevelsDB: klangHub.client(for: device.id)?.meters.mixLevelsDB ?? []
                     )
                 }
+                let musicHub = MusicPlayerHub.shared
                 let live = SharedValueCatalog.liveObservations(
                     now: Date(), clockFormats: ClockFormatPreferences.load(),
                     proPresenterStatuses: statuses, transcriptionPayloads: transcriptionPayloads,
-                    klangSources: klangSources
+                    klangSources: klangSources,
+                    // Only once something uses the player, so a Relay that never plays music
+                    // gets no music values.
+                    music: musicHub.isMonitoring ? (musicHub.app, musicHub.snapshot) : nil
                 )
                 let stable = self.stableCatalogObservations(
                     devices: ExternalDevicesStore.shared.devices,

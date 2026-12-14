@@ -53,6 +53,7 @@ enum DashboardModuleSizing {
         case .rta, .spectrograph: return 120
         case .consoleMeters: return 140
         case .klangCue: return 120
+        case .musicPlayer: return 200
         case .unsupported: return 72
         }
     }
@@ -76,7 +77,7 @@ enum DashboardModuleSizing {
         case .proPresenter: return 190
         case .dawTransport: return 210
         case .shureOverview: return 200
-        case .pcoRundown: return 220
+        case .pcoRundown, .musicPlayer: return 220
         }
     }
 }
@@ -143,7 +144,7 @@ extension DashboardModuleSizing {
             return ModuleOwnContentInset(horizontal: 0, vertical: 0)
         case .text:
             return ModuleOwnContentInset(horizontal: 10, vertical: 6)
-        case .liveTranscription, .proPresenter, .dbReader, .klangCue:
+        case .liveTranscription, .proPresenter, .dbReader, .klangCue, .musicPlayer:
             return ModuleOwnContentInset(horizontal: 10, vertical: 10)
         case .person, .pcoRundown, .unsupported:
             return ModuleOwnContentInset(horizontal: 16, vertical: 16)

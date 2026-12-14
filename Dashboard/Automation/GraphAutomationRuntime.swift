@@ -664,6 +664,13 @@ final class GraphAutomationRuntime: ObservableObject {
             }
             .store(in: &cancellables)
 
+        center.publisher(for: .relayMusicPlayerEvent)
+            .receive(on: queue)
+            .sink { [weak self] note in
+                self?.handleMusicPlayerEvent(note)
+            }
+            .store(in: &cancellables)
+
         center.publisher(for: .relayProPresenterStateDidChange)
             .receive(on: queue)
             .sink { [weak self] note in
@@ -1448,6 +1455,54 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
+    /// Fires Music Player triggers for a play, pause, track change or quit that
+    /// `MusicPlayerHub` saw. The text passed on is "Title — Artist".
+    private func handleMusicPlayerEvent(_ note: Notification) {
+        guard isEnabled else { return }
+        guard let raw = note.userInfo?["event"] as? String, let event = MusicPlayerEvent(rawValue: raw) else { return }
+        let app = (note.userInfo?["app"] as? String).flatMap(MusicPlayerApp.init(rawValue:)) ?? .spotify
+        let summary = (note.userInfo?["summary"] as? String) ?? ""
+
+        for tab in tabsToProcess() {
+            guard let graph = effectiveGraph(for: tab) else { continue }
+            for (key, cfg) in graph.musicTriggerConfigByNodeId where cfg.event == event && cfg.app == app {
+                let nodeId = resolveTriggerNodeId(key: key, cfgAny: cfg, graph: graph)
+
+                let now = Date().timeIntervalSince1970
+                let last = lastSynthesizedFireByTriggerId[nodeId] ?? 0
+                guard (now - last) >= max(synthFireMinInterval, cfg.cooldownSeconds) else { continue }
+                lastSynthesizedFireByTriggerId[nodeId] = now
+
+                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: nodeId)
+                      || !directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: nodeId).isEmpty
+                else { continue }
+
+                NotificationCenter.default.post(
+                    name: TriggerNodeNotifications.fired,
+                    object: nil,
+                    userInfo: [
+                        TriggerNodeUserInfoKeys.triggerNodeId: nodeId,
+                        TriggerNodeUserInfoKeys.payloadText: summary,
+                        "source": "runtime.musicPlayer",
+                        "timestamp": Date()
+                    ]
+                )
+            }
+        }
+    }
+
+    /// Music triggers need `MusicPlayerHub` watching the player even with no Music Player
+    /// tile on screen. Checked on the trigger poll; starting it twice does nothing.
+    private var hasStartedMusicMonitoring = false
+
+    private func startMusicMonitoringIfNeeded(graph: DashboardGraph) {
+        guard !hasStartedMusicMonitoring, !graph.musicTriggerConfigByNodeId.isEmpty else { return }
+        hasStartedMusicMonitoring = true
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { MusicPlayerHub.shared.startMonitoring() }
+        }
+    }
+
     private func handleProPresenterStateChanged(_ note: Notification) {
         guard isEnabled else { return }
         guard let eventRaw = note.userInfo?["event"] as? String,
@@ -1789,6 +1844,7 @@ final class GraphAutomationRuntime: ObservableObject {
         var emittedEvents = 0
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
+            startMusicMonitoringIfNeeded(graph: graph)
             let pollResult = GraphTriggerPoller.poll(graph: graph, now: now)
             let events = pollResult.events
             for metric in pollResult.familyMetrics where metric.configCount > 0 {

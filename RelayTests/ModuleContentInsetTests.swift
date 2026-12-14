@@ -133,6 +133,7 @@ final class ModuleContentInsetTests: XCTestCase {
             .rosterTeamAssignments, .rosterPicker(RosterPickerModuleModel()), .shureWireless, .shureOverview,
             .sennheiserWireless, .dbReader(DbReaderModuleModel()), .rta(RTAModuleModel()),
             .consoleMeters(ConsoleMetersModuleModel()), .klangCue(KLANGCueModuleModel()),
+            .musicPlayer(MusicPlayerModuleModel()),
             .youtubeStreamMonitor(YouTubeStreamMonitorModuleModel()), .document(DocumentModuleModel()),
         ]
         let edgeValues = TileSpacingPreset.allCases.compactMap { $0.values?.edges } + [4]

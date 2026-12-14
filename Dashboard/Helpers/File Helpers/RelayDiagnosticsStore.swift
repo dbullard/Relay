@@ -550,6 +550,8 @@ final class RelayDiagnosticsStore: ObservableObject {
             return "Console Meters"
         case .klangCue:
             return "KLANG Cue"
+        case .musicPlayer:
+            return "Music Player"
         case .unsupported:
             return "Unsupported module"
         }

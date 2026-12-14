@@ -1802,6 +1802,7 @@ extension DashboardTileEditView {
         case .spectrograph: AnyView(moduleSettings_spectrograph(module: module))
         case .consoleMeters: AnyView(moduleSettings_consoleMeters(module: module))
         case .klangCue: AnyView(moduleSettings_klangCue(module: module))
+        case .musicPlayer: AnyView(moduleSettings_musicPlayer(module: module))
         case .unsupported:
             AnyView(UnavailableModuleView(
                 title: moduleLabel(for: module),
@@ -1940,6 +1941,8 @@ extension DashboardTileEditView {
             onAddModule(.consoleMeters(ConsoleMetersModuleModel()))
         case "klangCue":
             onAddModule(.klangCue(KLANGCueModuleModel()))
+        case "musicPlayer":
+            onAddModule(.musicPlayer(MusicPlayerModuleModel()))
         case "transcription":
 #if os(iOS)
             let transcriptionBlocked = tabHasLiveTranscription()
@@ -2480,6 +2483,7 @@ extension DashboardTileEditView {
         case .spectrograph: return "spectrograph"
         case .consoleMeters: return "consoleMeters"
         case .klangCue: return "klangCue"
+        case .musicPlayer: return "musicPlayer"
         case .unsupported: return "unsupported"
         }
     }
@@ -2604,6 +2608,8 @@ extension DashboardTileEditView {
             return "Console Meters"
         case .klangCue:
             return "KLANG Cue"
+        case .musicPlayer:
+            return "Music Player"
         case .unsupported:
             return "Unsupported module"
         }

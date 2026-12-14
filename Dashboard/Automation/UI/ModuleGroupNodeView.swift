@@ -475,6 +475,7 @@ struct ModuleGroupNodeView: View {
         if group.key.contains("manualTrigger") { return .trigger }
         if group.key.contains("button") { return .trigger }
         if group.key.contains("pcoItemChanged") { return .trigger }
+        if group.key.contains("musicPlayer") { return .trigger }
         // Default everything else in this view to source for now.
         return .source
     }
@@ -1625,6 +1626,7 @@ struct ModuleGroupNodeView: View {
         case "moduleGroup.keystrokeTrigger": return "Keystroke"
         case "moduleGroup.wordTrigger":      return "Word Trigger"
         case "moduleGroup.pcoItemChanged":   return "PCO Plan Updated"
+        case "moduleGroup.musicPlayer":      return "Music Player"
         case "moduleGroup.appState":         return "App State"
         default:
             if key == DashboardGraph.buttonTriggerGroupKey { return "Canvas Button" }

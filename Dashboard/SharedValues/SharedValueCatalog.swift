@@ -85,23 +85,26 @@ enum SharedValueCatalog {
         proPresenterStatuses: [UUID: ProPresenterSlideStatus] = [:],
         disconnectedGroupIDs: Set<String> = [],
         transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:],
-        klangSources: [KLANGSharedValueSource] = []
+        klangSources: [KLANGSharedValueSource] = [],
+        music: (app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)? = nil
     ) -> [SharedValueCatalogObservation] {
         liveObservations(
             now: now, timeZone: timeZone, clockFormats: clockFormats,
             proPresenterStatuses: proPresenterStatuses, transcriptionPayloads: transcriptionPayloads,
-            klangSources: klangSources
+            klangSources: klangSources, music: music
         ) + stableObservations(tabs: tabs, devices: devices, disconnectedGroupIDs: disconnectedGroupIDs)
     }
 
-    /// Values that change from pass to pass: clocks, ProPresenter, transcription and KLANG.
+    /// Values that change from pass to pass: clocks, ProPresenter, transcription, KLANG
+    /// and the music player.
     static func liveObservations(
         now: Date,
         timeZone: TimeZone = .current,
         clockFormats: [String: ClockFormatPreference] = [:],
         proPresenterStatuses: [UUID: ProPresenterSlideStatus] = [:],
         transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:],
-        klangSources: [KLANGSharedValueSource] = []
+        klangSources: [KLANGSharedValueSource] = [],
+        music: (app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)? = nil
     ) -> [SharedValueCatalogObservation] {
         var result: [SharedValueCatalogObservation] = []
         let dateFormatter = posixFormatter("yyyy-MM-dd", timeZone: timeZone)
@@ -149,6 +152,33 @@ enum SharedValueCatalog {
 
         for source in klangSources {
             result.append(contentsOf: klangObservations(source))
+        }
+        if let music {
+            result.append(contentsOf: musicObservations(app: music.app, snapshot: music.snapshot))
+        }
+        return result
+    }
+
+    /// The music app on this Mac: whether Relay can read it, what's playing and the volume.
+    /// Track values are left out while nothing is loaded rather than set to empty text.
+    static func musicObservations(app: MusicPlayerApp, snapshot: MusicPlayerSnapshot) -> [SharedValueCatalogObservation] {
+        let key = "music:\(app.rawValue):"
+        let name = app.rawValue
+        let ready = snapshot.availability == .ready
+        let status: SharedValueStatus = ready ? .live : .disconnected
+        var result: [SharedValueCatalogObservation] = [
+            .init(key: key + "connected", name: name + "_connected", payload: .boolean(ready)),
+            .init(key: key + "playing", name: name + "_playing", payload: .boolean(snapshot.isPlaying), status: status),
+            .init(key: key + "state", name: name + "_state", payload: .text(ready ? snapshot.playback.rawValue : "unavailable"), status: status)
+        ]
+        if let volume = snapshot.volume {
+            result.append(.init(key: key + "volume", name: name + "_volume", payload: .number(Double(volume)), status: status))
+        }
+        if let track = snapshot.track {
+            result.append(.init(key: key + "title", name: name + "_title", payload: .text(track.title), status: status))
+            result.append(.init(key: key + "artist", name: name + "_artist", payload: .text(track.artist), status: status))
+            result.append(.init(key: key + "album", name: name + "_album", payload: .text(track.album), status: status))
+            result.append(.init(key: key + "now_playing", name: name + "_now_playing", payload: .text(track.summary), status: status))
         }
         return result
     }

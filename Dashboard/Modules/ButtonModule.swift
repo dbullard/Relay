@@ -788,6 +788,8 @@ enum ButtonModuleAction: Equatable, Codable {
     case midi(MIDIButtonAction)
     /// A command for a KLANG processor (cue, mute, level, snapshot).
     case klang(KLANGActionConfig)
+    /// A command for the music app on this Mac (play, pause, volume, fade).
+    case music(MusicActionConfig)
 
     enum CodingKeys: String, CodingKey {
         case type
@@ -795,6 +797,7 @@ enum ButtonModuleAction: Equatable, Codable {
         case osc
         case midi
         case klang
+        case music
     }
 
     enum Kind: String, Codable {
@@ -802,6 +805,7 @@ enum ButtonModuleAction: Equatable, Codable {
         case osc
         case midi
         case klang
+        case music
     }
 
     init(from decoder: Decoder) throws {
@@ -820,6 +824,9 @@ enum ButtonModuleAction: Equatable, Codable {
         case .klang:
             let action = try container.decode(KLANGActionConfig.self, forKey: .klang)
             self = .klang(action)
+        case .music:
+            let action = try container.decode(MusicActionConfig.self, forKey: .music)
+            self = .music(action)
         }
     }
 
@@ -838,6 +845,9 @@ enum ButtonModuleAction: Equatable, Codable {
         case .klang(let action):
             try container.encode(Kind.klang, forKey: .type)
             try container.encode(action, forKey: .klang)
+        case .music(let action):
+            try container.encode(Kind.music, forKey: .type)
+            try container.encode(action, forKey: .music)
         }
     }
 }
@@ -1662,6 +1672,16 @@ struct ButtonItemView: View {
                 return refusal.localizedDescription
             }
             return nil
+        case .music(let action):
+            switch action.command {
+            case .failure(let error):
+                return error.localizedDescription
+            case .success(let command):
+                let hub = MusicPlayerHub.shared
+                if let problem = hub.immediateProblem { return problem.localizedDescription }
+                hub.send(command, source: "Button")
+                return nil
+            }
         }
     }
 
@@ -2023,6 +2043,11 @@ struct ButtonModuleSettingsView: View {
                 Button("MIDI message") {
                     addButtonCommand(.midi(MIDIButtonAction()), entry: entry)
                 }
+                #if os(macOS)
+                Button("Music Player") {
+                    addButtonCommand(.music(MusicActionConfig()), entry: entry)
+                }
+                #endif
                 if !Self.klangDevices.isEmpty {
                     Button("KLANG") {
                         let devices = Self.klangDevices
@@ -2152,6 +2177,7 @@ struct ButtonModuleSettingsView: View {
                 case .klang:
                     let devices = Self.klangDevices
                     updated.action = .klang(KLANGActionConfig(deviceId: devices.count == 1 ? devices.first?.id : nil, kind: .cue))
+                case .music: updated.action = .music(MusicActionConfig())
                 }
                 actionEntry.wrappedValue = updated
             }
@@ -2184,6 +2210,14 @@ struct ButtonModuleSettingsView: View {
                     set: { var u = actionEntry.wrappedValue; u.action = .klang($0); actionEntry.wrappedValue = u }
                 ),
                 devices: Self.klangDevices,
+                showsHeader: false
+            )
+        case .music:
+            MusicActionSettingsView(
+                config: Binding(
+                    get: { if case .music(let a) = actionEntry.wrappedValue.action { return a }; return MusicActionConfig() },
+                    set: { var u = actionEntry.wrappedValue; u.action = .music($0); actionEntry.wrappedValue = u }
+                ),
                 showsHeader: false
             )
         }
@@ -2658,6 +2692,8 @@ struct ButtonModuleSettingsView: View {
             default:
                 return "KLANG \(action.kind.title)"
             }
+        case .music(let action):
+            return action.summary
         }
     }
 
@@ -2835,6 +2871,7 @@ enum ButtonModuleActionKind: String, CaseIterable, Identifiable {
     case osc
     case midi
     case klang
+    case music
 
     var id: String { rawValue }
 
@@ -2844,6 +2881,7 @@ enum ButtonModuleActionKind: String, CaseIterable, Identifiable {
         case .osc: return "OSC"
         case .midi: return "MIDI"
         case .klang: return "KLANG"
+        case .music: return "Music Player"
         }
     }
 }
@@ -2879,6 +2917,8 @@ extension ButtonModuleAction {
             return .midi
         case .klang:
             return .klang
+        case .music:
+            return .music
         }
     }
 }

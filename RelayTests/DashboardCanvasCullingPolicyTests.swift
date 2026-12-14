@@ -43,6 +43,11 @@ final class DashboardCanvasCullingPolicyTests: XCTestCase {
         XCTAssertFalse(DashboardCanvasCullingPolicy.holdsLiveResource(.klangCue(KLANGCueModuleModel())))
     }
 
+    /// The music hub reads the player whether or not the tile is drawn.
+    func testMusicPlayerHoldsNoLiveResource() {
+        XCTAssertFalse(DashboardCanvasCullingPolicy.holdsLiveResource(.musicPlayer(MusicPlayerModuleModel())))
+    }
+
     func testDAWTransportHoldsLiveResource() {
         XCTAssertTrue(DashboardCanvasCullingPolicy.holdsLiveResource(.dawTransport))
     }

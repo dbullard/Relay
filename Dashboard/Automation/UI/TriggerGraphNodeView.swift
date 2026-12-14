@@ -148,6 +148,7 @@ struct TriggerGraphNodeView: View {
         if key.contains("manualTrigger") { return "hand.tap" }
         if key.contains("button") { return "button.programmable" }
         if key.contains("pcoItemChanged") { return "arrow.triangle.2.circlepath" }
+        if key.contains("musicPlayer") { return "music.note" }
         if key.contains("appState") { return "app.badge" }
         if key.contains("proPresenterTrigger") { return "tv" }
         return "bolt.circle.fill"
@@ -165,6 +166,7 @@ struct TriggerGraphNodeView: View {
         if key.contains("dbThreshold") { return "Emit events when a SPL Meter crosses the selected threshold." }
         if key.contains("manualTrigger") { return "Manually fire a trigger event for testing." }
         if key.contains("pcoItemChanged") { return "Fires when the Planning Center service plan is loaded or refreshed in Relay." }
+        if key.contains("musicPlayer") { return "Fires when Spotify on this Mac changes track, starts, pauses or quits." }
         if key.contains("appState") { return "Emit events on app launch, live mode changes, or tab switches." }
         if key.contains("proPresenterTrigger") { return "Emit events when the ProPresenter slide, presentation, message, or timer changes." }
         if key == DashboardGraph.buttonTriggerGroupKey { return "Fires when this canvas button is pressed." }
@@ -267,6 +269,12 @@ struct TriggerGraphNodeView: View {
         if group.key.contains("dbThreshold") {
             if graph?.dbThresholdConfigByNodeId[nodeKey] == nil {
                 graph?.dbThresholdConfigByNodeId[nodeKey] = DashboardGraph.DbThresholdTriggerConfig()
+            }
+        }
+
+        if group.key.contains("musicPlayer") {
+            if graph?.musicTriggerConfigByNodeId[nodeKey] == nil {
+                graph?.musicTriggerConfigByNodeId[nodeKey] = MusicPlayerTriggerConfig()
             }
         }
 
@@ -406,6 +414,17 @@ struct TriggerGraphNodeView: View {
             set: { newValue in
                 applyGraphEdit {
                     graph?.wordTriggerConfigByNodeId[wordTriggerConfigKey] = newValue
+                }
+            }
+        )
+    }
+
+    private var musicTriggerCfg: Binding<MusicPlayerTriggerConfig> {
+        Binding(
+            get: { graph?.musicTriggerConfigByNodeId[nodeKey] ?? MusicPlayerTriggerConfig() },
+            set: { newValue in
+                applyGraphEdit {
+                    graph?.musicTriggerConfigByNodeId[nodeKey] = newValue
                 }
             }
         )
@@ -707,6 +726,8 @@ struct TriggerGraphNodeView: View {
                     wordTriggerSettings
                 } else if group.key.contains("pcoItemChanged") {
                     pcoItemChangedSettings
+                } else if group.key.contains("musicPlayer") {
+                    musicTriggerSettings
                 } else if group.key.contains("appState") {
                     appStateSettings
                 } else if group.key.contains("proPresenterTrigger") {
@@ -2097,6 +2118,43 @@ struct TriggerGraphNodeView: View {
                 GraphTextField("", value: Binding(
                     get: { cfg.wrappedValue.cooldownSeconds },
                     set: { var v = cfg.wrappedValue; v.cooldownSeconds = max(0, $0); cfg.wrappedValue = v }
+                ), format: .number)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 60)
+            }
+        }
+    }
+
+    private var musicTriggerSettings: some View {
+        let cfg = musicTriggerCfg
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Fire when")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            GraphPicker("", selection: Binding<MusicPlayerEvent>(
+                get: { cfg.wrappedValue.event },
+                set: { var v = cfg.wrappedValue; v.event = $0; cfg.wrappedValue = v }
+            )) {
+                ForEach(MusicPlayerEvent.allCases) { event in
+                    Text(event.title).tag(event)
+                }
+            }
+            .labelsHidden()
+            .graphPickerStyle(.menu)
+
+            Text(cfg.wrappedValue.event == .quit
+                 ? "Fires when \(cfg.wrappedValue.app.title) is quit on this Mac."
+                 : "Passes on \u{201C}Title \u{2014} Artist\u{201D}. Relay must be allowed to control \(cfg.wrappedValue.app.title); add a Music Player tile and press Allow Control once.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Text("Cooldown (s)")
+                Spacer()
+                GraphTextField("", value: Binding(
+                    get: { cfg.wrappedValue.cooldownSeconds },
+                    set: { var v = cfg.wrappedValue; v.cooldownSeconds = min(max(0, $0), 60); cfg.wrappedValue = v }
                 ), format: .number)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 60)

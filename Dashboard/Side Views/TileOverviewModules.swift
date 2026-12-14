@@ -88,6 +88,7 @@ enum TileOverviewModules {
         case .spectrograph: return "Spectrograph"
         case .consoleMeters: return "Console Meters"
         case .klangCue: return "KLANG Cue"
+        case .musicPlayer: return "Music Player"
         case .unsupported: return "Unsupported module"
         }
     }
@@ -121,6 +122,7 @@ enum TileOverviewModules {
         case .spectrograph: return "waveform"
         case .consoleMeters: return "slider.vertical.3"
         case .klangCue: return "headphones"
+        case .musicPlayer: return "music.note"
         case .unsupported: return "questionmark.square.dashed"
         }
     }

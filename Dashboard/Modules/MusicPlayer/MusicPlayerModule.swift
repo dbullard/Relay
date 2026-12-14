@@ -1,0 +1,340 @@
+import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
+
+// MARK: - Model
+
+/// Settings for a "Music Player" module: what's playing in Spotify on this Mac, with play,
+/// skip, volume and a fade-out button.
+struct MusicPlayerModuleModel: Codable, Equatable {
+    var app: MusicPlayerApp
+    var showsArtwork: Bool
+    var showsVolume: Bool
+    var showsFadeOutButton: Bool
+    /// Length of the tile's Fade Out.
+    var fadeOutSeconds: Double
+    /// Controls also work outside Live Mode.
+    var worksWhileEditing: Bool
+
+    init(
+        app: MusicPlayerApp = .spotify, showsArtwork: Bool = true, showsVolume: Bool = true,
+        showsFadeOutButton: Bool = true, fadeOutSeconds: Double = 5, worksWhileEditing: Bool = false
+    ) {
+        self.app = app
+        self.showsArtwork = showsArtwork
+        self.showsVolume = showsVolume
+        self.showsFadeOutButton = showsFadeOutButton
+        self.fadeOutSeconds = fadeOutSeconds
+        self.worksWhileEditing = worksWhileEditing
+        clamp()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case app, showsArtwork, showsVolume, showsFadeOutButton, fadeOutSeconds, worksWhileEditing
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        app = (try? c.decodeIfPresent(String.self, forKey: .app)).flatMap { $0.flatMap(MusicPlayerApp.init(rawValue:)) } ?? .spotify
+        showsArtwork = (try? c.decodeIfPresent(Bool.self, forKey: .showsArtwork)) ?? true
+        showsVolume = (try? c.decodeIfPresent(Bool.self, forKey: .showsVolume)) ?? true
+        showsFadeOutButton = (try? c.decodeIfPresent(Bool.self, forKey: .showsFadeOutButton)) ?? true
+        fadeOutSeconds = (try? c.decodeIfPresent(Double.self, forKey: .fadeOutSeconds)) ?? 5
+        worksWhileEditing = (try? c.decodeIfPresent(Bool.self, forKey: .worksWhileEditing)) ?? false
+        clamp()
+    }
+
+    mutating func clamp() {
+        if !fadeOutSeconds.isFinite { fadeOutSeconds = 5 }
+        fadeOutSeconds = min(max(fadeOutSeconds, 1), MusicActionConfig.maxSeconds)
+    }
+}
+
+// MARK: - Plugin
+
+struct MusicPlayerModulePlugin: DashboardModulePlugin {
+    static var kind: DashboardModuleKind { .musicPlayer(MusicPlayerModuleModel()) }
+
+    static func tileView(
+        tab: Binding<DashboardTab>,
+        tile: Binding<DashboardTileModel>,
+        module: Binding<DashboardModuleModel>,
+        isLiveMode: Bool
+    ) -> AnyView {
+        AnyView(MusicPlayerTileView(module: module, isLiveMode: isLiveMode))
+    }
+}
+
+// MARK: - Tile
+
+/// Now playing, transport, volume and Fade Out for the music app on this Mac. Every press
+/// goes through `MusicPlayerHub`, the same path as automations and Button tiles.
+struct MusicPlayerTileView: View {
+    @Binding var module: DashboardModuleModel
+    let isLiveMode: Bool
+
+    @ObservedObject var hub: MusicPlayerHub = .shared
+    @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Volume while the slider is being dragged, so reads don't fight the finger.
+    @State private var draggingVolume: Double?
+
+    private var model: MusicPlayerModuleModel {
+        if case .musicPlayer(let m) = module.kind { return m }
+        return MusicPlayerModuleModel()
+    }
+
+    private var controlsEnabled: Bool {
+        isLANSnapshotRendering || isLiveMode || model.worksWhileEditing
+    }
+
+    var body: some View {
+        Group {
+            switch hub.snapshot.availability {
+            case .unsupported:
+                ModuleEmptyState("Plays through \(model.app.title) on a Mac", systemImage: "music.note",
+                                 hint: "Add this tile on the Mac that runs \(model.app.title).")
+            case .notInstalled:
+                ModuleEmptyState("\(model.app.title) isn\u{2019}t installed", systemImage: "music.note",
+                                 hint: "Install the \(model.app.title) app on this Mac.")
+            case .notRunning:
+                setupState("\(model.app.title) isn\u{2019}t open", systemImage: "music.note",
+                           hint: nil, button: "Open \(model.app.title)") { hub.openApp() }
+            case .needsPermission:
+                setupState("Allow Relay to control \(model.app.title)", systemImage: "lock.open",
+                           hint: "macOS asks once.", button: "Allow Control") { hub.requestPermission() }
+            case .permissionDenied:
+                setupState("Relay can\u{2019}t control \(model.app.title)", systemImage: "lock",
+                           hint: "Turn on \(model.app.title) under Relay in Privacy & Security \u{203A} Automation.",
+                           button: "Open Settings") { Self.openAutomationSettings() }
+            case .ready:
+                player
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { hub.startMonitoring() }
+    }
+
+    // MARK: Player
+
+    private var player: some View {
+        let snapshot = hub.snapshot
+        let model = model
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
+                if model.showsArtwork {
+                    artwork(snapshot.track?.artworkURL)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(snapshot.track?.title.nonEmpty ?? "Nothing loaded")
+                        .font(.headline)
+                        .lineLimit(2)
+                        .foregroundStyle(snapshot.track == nil ? .secondary : .primary)
+                    if let artist = snapshot.track?.artist.nonEmpty {
+                        Text(artist)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Text(statusLine(snapshot))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if let duration = snapshot.track?.duration, duration > 0 {
+                progress(snapshot: snapshot, duration: duration)
+            }
+
+            transport(snapshot: snapshot)
+
+            if model.showsVolume || model.showsFadeOutButton {
+                HStack(spacing: 8) {
+                    if model.showsVolume {
+                        volumeRow(snapshot: snapshot)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                    if model.showsFadeOutButton {
+                        fadeOutButton(snapshot: snapshot)
+                    }
+                }
+            }
+
+            if let error = hub.lastError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.yellow)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !controlsEnabled {
+                Text("Controls work in Live Mode.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+    }
+
+    private func statusLine(_ snapshot: MusicPlayerSnapshot) -> String {
+        if hub.isFading { return "Fading\u{2026}" }
+        var parts: [String] = [model.app.title]
+        switch snapshot.playback {
+        case .playing: parts.append("Playing")
+        case .paused: parts.append("Paused")
+        case .stopped: parts.append("Stopped")
+        }
+        if snapshot.shuffling { parts.append("Shuffle") }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    private func artwork(_ url: URL?) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return ZStack {
+            shape.fill(Color.primary.opacity(0.08))
+            Image(systemName: "music.note")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            if let url {
+                AsyncImage(url: url, transaction: Transaction(animation: reduceMotion ? nil : .easeOut(duration: 0.2))) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill().transition(.opacity)
+                    }
+                }
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
+        .accessibilityHidden(true)
+    }
+
+    private func progress(snapshot: MusicPlayerSnapshot, duration: Double) -> some View {
+        TimelineView(.periodic(from: .now, by: snapshot.isPlaying ? 0.5 : 3600)) { context in
+            let position = snapshot.position(at: context.date)
+            VStack(spacing: 2) {
+                ProgressView(value: min(position, duration), total: duration)
+                    .progressViewStyle(.linear)
+                    .tint(.primary.opacity(0.7))
+                HStack {
+                    Text(MusicFade.clock(position))
+                    Spacer()
+                    Text("\u{2212}" + MusicFade.clock(max(0, duration - position)))
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Position")
+            .accessibilityValue("\(MusicFade.clock(position)) of \(MusicFade.clock(duration))")
+        }
+    }
+
+    private func transport(snapshot: MusicPlayerSnapshot) -> some View {
+        HStack(spacing: 8) {
+            transportButton("backward.fill", label: "Previous Track") { hub.send(.previous, source: "Music tile") }
+            transportButton(snapshot.isPlaying ? "pause.fill" : "play.fill",
+                            label: snapshot.isPlaying ? "Pause" : "Play", prominent: true,
+                            // The play triangle looks left of centre without a nudge.
+                            opticalOffset: snapshot.isPlaying ? 0 : 1.5) {
+                hub.send(.toggle, source: "Music tile")
+            }
+            transportButton("forward.fill", label: "Next Track") { hub.send(.next, source: "Music tile") }
+        }
+    }
+
+    private func fadeOutButton(snapshot: MusicPlayerSnapshot) -> some View {
+        Button {
+            if hub.isFading {
+                hub.cancelFade()
+            } else {
+                hub.send(.fade(to: 0, seconds: model.fadeOutSeconds, pauseAtEnd: true, restoreVolume: true), source: "Music tile")
+            }
+        } label: {
+            Text(hub.isFading ? "Stop Fade" : "Fade Out")
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+                .frame(minHeight: 28)
+        }
+        .buttonStyle(.bordered)
+        .fixedSize()
+        .disabled(!controlsEnabled || (!snapshot.isPlaying && !hub.isFading))
+        .help("Fade to silence over \(MusicFade.secondsText(model.fadeOutSeconds)), then pause and put the volume back")
+    }
+
+    private func transportButton(_ systemImage: String, label: String, prominent: Bool = false,
+                                 opticalOffset: CGFloat = 0, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(prominent ? .title3 : .body)
+                .contentTransition(.symbolEffect(.replace))
+                .offset(x: opticalOffset)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .tint(prominent ? .accentColor : nil)
+        .disabled(!controlsEnabled)
+        .accessibilityLabel(label)
+    }
+
+    private func volumeRow(snapshot: MusicPlayerSnapshot) -> some View {
+        let current = Double(snapshot.volume ?? 0)
+        return HStack(spacing: 6) {
+            Image(systemName: "speaker.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Slider(
+                value: Binding(
+                    get: { draggingVolume ?? current },
+                    set: { draggingVolume = $0 }
+                ),
+                in: 0...100,
+                onEditingChanged: { editing in
+                    if !editing, let value = draggingVolume {
+                        hub.send(.setVolume(Int(value.rounded())), source: "Music tile")
+                        draggingVolume = nil
+                    }
+                }
+            )
+            .disabled(!controlsEnabled || snapshot.volume == nil)
+            .accessibilityLabel("Volume")
+            Text("\(Int((draggingVolume ?? current).rounded()))")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 26, alignment: .trailing)
+        }
+    }
+
+    // MARK: Setup states
+
+    private func setupState(_ title: String, systemImage: String, hint: String?, button: String, action: @escaping () -> Void) -> some View {
+        VStack(spacing: 10) {
+            ModuleEmptyState(title, systemImage: systemImage, hint: hint)
+                .fixedSize(horizontal: false, vertical: true)
+            if !isLANSnapshotRendering {
+                Button(button, action: action)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    static func openAutomationSettings() {
+        #if os(macOS)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+            NSWorkspace.shared.open(url)
+        }
+        #endif
+    }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}
