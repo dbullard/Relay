@@ -157,7 +157,8 @@ enum GraphNodeCategory: String, CaseIterable {
              "moduleGroup.proPresenterTrigger",
              "moduleGroup.appState",
              "moduleGroup.pcoItemChanged",
-             "moduleGroup.musicPlayer":
+             "moduleGroup.musicPlayer",
+             DashboardGraph.timecodeTriggerGroupKey:
             self = .triggers
         default:
             if nodeKey.hasPrefix("action.") {
@@ -1499,6 +1500,69 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         var cooldownSeconds: Double = 0
     }
 
+    /// The Timecode trigger: fires when incoming MIDI timecode passes a set time, starts or
+    /// stops. Kept apart from `TimeTriggerConfig` so an older Relay that reads a graph with
+    /// this trigger skips it instead of failing on a mode it doesn't know.
+    struct TimecodeTriggerConfig: Identifiable, Codable, Equatable {
+        enum Event: String, Codable, CaseIterable {
+            case atTimecode
+            case started
+            case stopped
+
+            var displayName: String {
+                switch self {
+                case .atTimecode: return "Reaches a timecode"
+                case .started:    return "Timecode starts"
+                case .stopped:    return "Timecode stops"
+                }
+            }
+        }
+
+        var id: UUID = UUID()
+        var event: Event = .atTimecode
+        /// "HH:MM:SS:FF" (";" before the frames is accepted for drop-frame). Used by `.atTimecode`.
+        var timecode: String = "01:00:00:00"
+        /// The MIDI source's CoreMIDI unique ID, or -1 for Automatic (every MIDI source), the
+        /// same values a Timecode tile stores.
+        var sourceID: Int = -1
+        var cooldownSeconds: Double = 0
+
+        init(id: UUID = UUID(), event: Event = .atTimecode, timecode: String = "01:00:00:00",
+             sourceID: Int = -1, cooldownSeconds: Double = 0) {
+            self.id = id
+            self.event = event
+            self.timecode = timecode
+            self.sourceID = sourceID
+            self.cooldownSeconds = cooldownSeconds
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, event, timecode, sourceID, cooldownSeconds }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+            // An event a newer Relay added reads as "Reaches a timecode" rather than failing.
+            event = (try? c.decode(Event.self, forKey: .event)) ?? .atTimecode
+            timecode = (try? c.decode(String.self, forKey: .timecode)) ?? "01:00:00:00"
+            sourceID = (try? c.decode(Int.self, forKey: .sourceID)) ?? -1
+            cooldownSeconds = (try? c.decode(Double.self, forKey: .cooldownSeconds)) ?? 0
+        }
+
+        /// The timecode as hours, minutes, seconds and frames, or nil if it doesn't read as one.
+        nonisolated var parsedTimecode: TimecodeValue? { Self.parse(timecode) }
+
+        nonisolated static func parse(_ text: String) -> TimecodeValue? {
+            let parts = text.trimmingCharacters(in: .whitespaces)
+                .split(whereSeparator: { $0 == ":" || $0 == ";" || $0 == "." })
+                .map { Int($0) }
+            guard parts.count == 4, parts.allSatisfy({ $0 != nil }) else { return nil }
+            let v = parts.map { $0! }
+            guard (0..<24).contains(v[0]), (0..<60).contains(v[1]), (0..<60).contains(v[2]),
+                  (0..<60).contains(v[3]) else { return nil }
+            return TimecodeValue(hours: v[0], minutes: v[1], seconds: v[2], frames: v[3])
+        }
+    }
+
     struct HTTPRequestActionConfig: Identifiable, Codable, Equatable {
         enum Method: String, Codable, CaseIterable {
             case get = "GET"
@@ -2484,6 +2548,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     var pcoItemChangedConfigByNodeId: [String: PCOItemChangedTriggerConfig] = [:]
     var proPresenterTriggerConfigByNodeId: [String: ProPresenterTriggerConfig] = [:]
     var appStateTriggerConfigByNodeId: [String: AppStateTriggerConfig] = [:]
+    var timecodeTriggerConfigByNodeId: [String: TimecodeTriggerConfig] = [:]
     var httpRequestActionConfigByNodeId: [String: HTTPRequestActionConfig] = [:]
     var setVariableActionConfigByNodeId: [String: SetVariableActionConfig] = [:]
     var smartLightActionConfigByNodeId: [String: SmartLightActionConfig] = [:]
@@ -2543,6 +2608,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case pcoItemChangedConfigByNodeId
         case proPresenterTriggerConfigByNodeId
         case appStateTriggerConfigByNodeId
+        case timecodeTriggerConfigByNodeId
         case httpRequestActionConfigByNodeId
         case setVariableActionConfigByNodeId
         case smartLightActionConfigByNodeId
@@ -2605,6 +2671,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.pcoItemChangedConfigByNodeId = try c.decodeIfPresent([String: PCOItemChangedTriggerConfig].self, forKey: .pcoItemChangedConfigByNodeId) ?? [:]
         self.proPresenterTriggerConfigByNodeId = try c.decodeIfPresent([String: ProPresenterTriggerConfig].self, forKey: .proPresenterTriggerConfigByNodeId) ?? [:]
         self.appStateTriggerConfigByNodeId = try c.decodeIfPresent([String: AppStateTriggerConfig].self, forKey: .appStateTriggerConfigByNodeId) ?? [:]
+        self.timecodeTriggerConfigByNodeId = (try? c.decodeIfPresent([String: TimecodeTriggerConfig].self, forKey: .timecodeTriggerConfigByNodeId)) ?? [:]
         self.httpRequestActionConfigByNodeId = try c.decodeIfPresent([String: HTTPRequestActionConfig].self, forKey: .httpRequestActionConfigByNodeId) ?? [:]
         self.setVariableActionConfigByNodeId = try c.decodeIfPresent([String: SetVariableActionConfig].self, forKey: .setVariableActionConfigByNodeId) ?? [:]
         self.smartLightActionConfigByNodeId = try c.decodeIfPresent([String: SmartLightActionConfig].self, forKey: .smartLightActionConfigByNodeId) ?? [:]
@@ -2667,6 +2734,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(pcoItemChangedConfigByNodeId, forKey: .pcoItemChangedConfigByNodeId)
         try c.encode(proPresenterTriggerConfigByNodeId, forKey: .proPresenterTriggerConfigByNodeId)
         try c.encode(appStateTriggerConfigByNodeId, forKey: .appStateTriggerConfigByNodeId)
+        try c.encode(timecodeTriggerConfigByNodeId, forKey: .timecodeTriggerConfigByNodeId)
         try c.encode(httpRequestActionConfigByNodeId, forKey: .httpRequestActionConfigByNodeId)
         try c.encode(setVariableActionConfigByNodeId, forKey: .setVariableActionConfigByNodeId)
         try c.encode(smartLightActionConfigByNodeId, forKey: .smartLightActionConfigByNodeId)
@@ -2876,4 +2944,10 @@ enum GraphEvent: Equatable {
 
     /// A PCO current item changed (rundown follow).
     case pcoCurrentItemChanged(itemId: String?, title: String?)
+}
+
+extension DashboardGraph {
+    /// Group key of the Timecode trigger node (`timecodeTriggerConfigByNodeId`). It contains
+    /// "time", so checks for the Time trigger must rule it out first.
+    static let timecodeTriggerGroupKey = "moduleGroup.timecodeTrigger"
 }

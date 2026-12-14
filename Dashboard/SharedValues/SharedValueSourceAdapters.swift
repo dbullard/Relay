@@ -690,7 +690,12 @@ final class SharedValueSourceCoordinator {
                     // Only once something uses the player, so a Relay that never plays music
                     // gets no music values.
                     music: MusicPlayerHub.all.filter(\.isMonitoring).map { ($0.app, $0.snapshot) },
-                    pcoLiveSources: self.pcoLiveSources()
+                    pcoLiveSources: self.pcoLiveSources(),
+                    // Only once something else started the timecode service: reading it here
+                    // must not open MIDI on its own.
+                    midiTimecode: TimecodeService.hasStarted
+                        ? TimecodeService.shared.router.reading(forSourceID: nil, nowNs: TimecodeHostClock.nowNs())
+                        : nil
                 )
                 let stable = self.stableCatalogObservations(
                     devices: ExternalDevicesStore.shared.devices,

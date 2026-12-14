@@ -723,6 +723,8 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.musicTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "moduleGroup.appState":
         tab.graph?.appStateTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case DashboardGraph.timecodeTriggerGroupKey:
+        tab.graph?.timecodeTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     default:
         break
     }
@@ -2584,6 +2586,15 @@ private var addableGroups: [AddableGroup] {
             category: "Triggers",
             subtitle: "Time-based triggers",
             isEnabled: true
+        ),
+        AddableGroup(
+            id: DashboardGraph.timecodeTriggerGroupKey,
+            title: "Timecode",
+            systemImage: "timer",
+            category: "Triggers",
+            subtitle: "Fire when MIDI timecode reaches a set time, starts, or stops",
+            isEnabled: true,
+            isPreview: true
         ),
         AddableGroup(
             id: "moduleGroup.dbThreshold",
@@ -9505,6 +9516,13 @@ private func triggerNodeConfigDetail(nodeId: UUID, groupKey: String) -> String {
         case .controlChange: return "CC"
         case .sysex:         return "SysEx"
         }
+    case DashboardGraph.timecodeTriggerGroupKey:
+        guard let cfg = tab.graph?.timecodeTriggerConfigByNodeId[key] else { return "" }
+        switch cfg.event {
+        case .atTimecode: return cfg.timecode
+        case .started:    return "Start"
+        case .stopped:    return "Stop"
+        }
     case "moduleGroup.time":
         guard let cfg = tab.graph?.timeTriggerConfigByNodeId[key] else { return "" }
         switch cfg.mode {
@@ -9564,6 +9582,7 @@ private func triggerGroupKeyDisplayName(_ key: String) -> String {
     case "moduleGroup.appState":         return "App State"
     case "moduleGroup.pcoItemChanged":   return "Planning Center"
     case "moduleGroup.musicPlayer":      return "Music Player"
+    case DashboardGraph.timecodeTriggerGroupKey: return "Timecode"
     case "source.currentTime":           return "Current Time"
     default:
         if key == DashboardGraph.buttonTriggerGroupKey { return "Button" }

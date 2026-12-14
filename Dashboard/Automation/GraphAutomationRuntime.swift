@@ -29,6 +29,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
     private var cancellables: Set<AnyCancellable> = []
     private let queue = DispatchQueue(label: "prodlink.automation.runtime")
+    /// Checks Timecode triggers 25 times a second, on `queue`, while any graph has one.
+    private var timecodeTimer: DispatchSourceTimer?
+    /// Read on `queue`; set on the main thread when the first Timecode trigger appears.
+    private var timecodeRouter: TimecodeSourceRouter?
     private var hasStarted: Bool = false
     #if os(macOS)
     private var localKeyMonitor: Any?
@@ -1273,6 +1277,7 @@ final class GraphAutomationRuntime: ObservableObject {
         case "runtime.midi": return "midi"
         case "runtime.dbReader": return "dbLevel"
         case "runtime.keystroke": return "keystroke"
+        case "runtime.timecode": return "timecode"
         default: break
         }
         let graphs = ([cachedUniversalGraphSnapshot()] + tabsToProcess().map { effectiveGraph(for: $0) }).compactMap { $0 }
@@ -1285,6 +1290,7 @@ final class GraphAutomationRuntime: ObservableObject {
             if has(graph.midiReceiveConfigByNodeId) { return "midi" }
             if has(graph.dbThresholdConfigByNodeId) { return "dbLevel" }
             if has(graph.keystrokeTriggerConfigByNodeId) { return "keystroke" }
+            if has(graph.timecodeTriggerConfigByNodeId) { return "timecode" }
         }
         return nil
     }
@@ -1952,7 +1958,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
         let startedAt = CFAbsoluteTimeGetCurrent()
         let tabs = tabsToProcess()
-        guard !tabs.isEmpty else { return }
+        guard !tabs.isEmpty else {
+            updateTimecodeTimer(tabs: [])
+            return
+        }
 
         var emittedEvents = 0
         for tab in tabs {
@@ -1999,6 +2008,7 @@ final class GraphAutomationRuntime: ObservableObject {
         if emittedEvents > 0 {
             recordRuntimeCounter("runtime.triggerPoll.eventsEmitted", by: emittedEvents)
         }
+        updateTimecodeTimer(tabs: tabs)
 
         // Update Current Time source node values every tick.
         for tab in tabs {
@@ -2017,6 +2027,62 @@ final class GraphAutomationRuntime: ObservableObject {
             }
             if timeMutated {
                 persistUpdatedGraph(graph, for: tab.id)
+            }
+        }
+    }
+
+    /// Starts the Timecode trigger check when a graph has a Timecode trigger and stops it
+    /// when none is left. Runs on `queue` with the once-a-second poll.
+    private func updateTimecodeTimer(tabs: [DashboardTab]) {
+        var keys = Set<String>()
+        for tab in tabs {
+            if let graph = effectiveGraph(for: tab) { keys.formUnion(graph.timecodeTriggerConfigByNodeId.keys) }
+        }
+        GraphTriggerPoller.forgetTimecodeTriggers(except: keys)
+        if keys.isEmpty {
+            timecodeTimer?.cancel()
+            timecodeTimer = nil
+            return
+        }
+        guard timecodeTimer == nil else { return }
+        if timecodeRouter == nil {
+            // The timecode service listens to MIDI from the main thread; make it there, then
+            // come back. The timer starts on the next poll.
+            DispatchQueue.main.async { [weak self] in
+                let router = TimecodeService.shared.router
+                self?.queue.async { self?.timecodeRouter = router }
+            }
+            return
+        }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(40), leeway: .milliseconds(5))
+        timer.setEventHandler { [weak self] in self?.handleTimecodeTick() }
+        timer.resume()
+        timecodeTimer = timer
+    }
+
+    private func handleTimecodeTick() {
+        guard isEnabled, let router = timecodeRouter else { return }
+        let now = Date()
+        let nowNs = TimecodeHostClock.nowNs()
+        for tab in tabsToProcess() {
+            guard let graph = effectiveGraph(for: tab), !graph.timecodeTriggerConfigByNodeId.isEmpty else { continue }
+            let events = GraphTriggerPoller.pollTimecode(graph: graph, now: now) { sourceID in
+                router.reading(forSourceID: sourceID == -1 ? nil : Int32(exactly: sourceID), nowNs: nowNs)
+            }
+            for event in events {
+                let triggerId = event.sourceNodeId
+                let directConsoleIds = directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: triggerId)
+                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: triggerId) || !directConsoleIds.isEmpty else { continue }
+                var info: [AnyHashable: Any] = [
+                    TriggerNodeUserInfoKeys.triggerNodeId: triggerId,
+                    "source": "runtime.timecode",
+                    "timestamp": now
+                ]
+                if case .string(let label)? = event.fields["timecode"], !label.isEmpty {
+                    info[TriggerNodeUserInfoKeys.payloadText] = label
+                }
+                NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
             }
         }
     }
