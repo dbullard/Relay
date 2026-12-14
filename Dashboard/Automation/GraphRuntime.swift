@@ -714,21 +714,58 @@ struct GraphRuntime {
             return nil
 
         case "shure.label":
-            // Shure label prefers cached channel name if selection present.
-            if let sel = tile.shureChannelSelection,
-               let device = ExternalDevicesStore.shared.devices.first(where: { $0.id == sel.deviceID }) {
-                // Try cached channel display label (includes name + device + CH)
-                return ExternalDevicesStore.shared.shureChannelDisplayLabel(device: device, channelIndex: sel.channelIndex)
-            }
-            return nil
+            return shureLabel(for: tile)
 
         case "sennheiser.label":
-            // Placeholder; Sennheiser selection is stored per-module config right now.
-            return nil
+            return sennheiserLabel(for: tile)
 
         default:
             return nil
         }
+    }
+
+    /// The channel a tile's Shure module shows, as "name — device — CH n". Reads the module's
+    /// own settings first, which is where the inspector saves the channel; the tile-wide
+    /// selection is what older dashboards used.
+    static func shureLabel(for tile: DashboardTileModel) -> String? {
+        let store = ExternalDevicesStore.shared
+        return shureLabel(for: tile, devices: store.devices, label: store.shureChannelDisplayLabel)
+    }
+
+    static func shureLabel(
+        for tile: DashboardTileModel,
+        devices: [ExternalDeviceConfig],
+        label: (ExternalDeviceConfig, Int) -> String
+    ) -> String? {
+        let moduleSelection = tile.modules?
+            .first { $0.kind == .shureWireless && $0.shureConfig?.selectedChannel != nil }?
+            .shureConfig?.selectedChannel
+        guard let selection = moduleSelection ?? tile.shureChannelSelection,
+              let device = devices.first(where: { $0.id == selection.deviceID }) else {
+            return nil
+        }
+        return label(device, selection.channelIndex)
+    }
+
+    /// The channel a tile's Sennheiser module shows, as "name — device — CH n".
+    static func sennheiserLabel(for tile: DashboardTileModel) -> String? {
+        let store = ExternalDevicesStore.shared
+        return sennheiserLabel(for: tile, devices: store.devices, label: store.sennheiserChannelDisplayLabel)
+    }
+
+    static func sennheiserLabel(
+        for tile: DashboardTileModel,
+        devices: [ExternalDeviceConfig],
+        label: (ExternalDeviceConfig, Int) -> String
+    ) -> String? {
+        guard let config = tile.modules?
+                .first(where: { $0.kind == .sennheiserWireless && $0.sennheiserConfig?.externalDeviceID != nil })?
+                .sennheiserConfig,
+              let deviceID = config.externalDeviceID,
+              let device = devices.first(where: { $0.id == deviceID }) else {
+            return nil
+        }
+        return label(device, config.channelIndex)
     }
 
     private static func resolveConsoleChannelNames(
