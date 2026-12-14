@@ -1,11 +1,11 @@
 # YouTube Live: monitor stream health and viewers
 
-Monitor viewer count, chat activity, and stream health for a live broadcast from your dashboard.
+Monitor viewer count, broadcast status, and stream health for a live broadcast from your dashboard.
 
 > [!WARNING]
 > The YouTube Live Stream Monitor is a Preview feature (turn on **Settings → Preview Features** and restart), and needs your own Google OAuth client ([setup steps](../../INTEGRATIONS.md#youtube-stream-monitor)). Test it before you rely on it in a live show.
 
-Keep an eye on your live broadcasts directly from your dashboard, so you can confirm your stream is healthy and track viewer engagement.
+Keep an eye on your live broadcasts directly from your dashboard, so you can confirm your stream is healthy and see how many people are watching.
 
 ## Setup
 
@@ -15,7 +15,15 @@ Keep an eye on your live broadcasts directly from your dashboard, so you can con
 
 ## Features
 
-- **Live statistics:** Concurrent viewers, total likes, and chat activity.
-- **Stream health:** Incoming video bitrate and overall connection quality.
+- **Viewers:** Concurrent viewers while the broadcast is live.
+- **Broadcast status:** Whether the broadcast is upcoming, live, or complete.
+- **Stream health:** YouTube's health rating for the incoming stream (good, OK, bad, or no data), and the first configuration issue YouTube reports, if any.
+- **Refresh rate:** Set **Poll every** in the inspector, from 10 to 60 seconds. Faster polling uses more of your Google API quota.
+- **Open in YouTube:** The **Open** button opens the broadcast's watch page.
 - **Fast loading:** The broadcast picker loads results quickly and filters out streams that have already ended.
 - **Persistence:** Your previously selected broadcast stays in the picker even if it momentarily drops from the active results list.
+
+## Limits
+
+- The broadcast picker lists broadcasts on the channel you signed in with (up to 50). Broadcasts on a Brand Account you manage don't appear unless you sign in as that Brand Account.
+- Likes, chat activity, and incoming bitrate aren't shown.

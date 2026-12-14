@@ -55,6 +55,10 @@ Relay provides several utility modules that help you structure your dashboard, d
 - **Features:** Displays the current system time in a highly visible format to keep your team on schedule. A new clock grows to fill its tile; turn off **Fill the tile** under Clock to set its size with the tile's font size instead.
 
 ### Timecode
-- **Setup:** Configure incoming MIDI or OSC timecode in your global settings, then add the Timecode module.
+- **Setup:** Add the Timecode module, then pick a **Source** in the inspector:
+  - **MIDI:** MIDI timecode (MTC) from any MIDI input, or **Automatic (all sources)**. A DAW on the same Mac, a network MIDI session, or a USB MIDI interface all work.
+  - **Audio (LTC):** Linear timecode on an audio input and channel. Mac only.
+  - **Relay link:** Timecode another linked Relay computer is sharing. The list appears once a linked computer shares timecode (see [Share timecode with linked computers](../../protocols/lan-sharing.md#share-timecode-with-linked-computers)).
 - **Features:** Monitors and displays incoming timecode data, ensuring operators stay synchronized with your DAW or lighting timeline.
 - **Frame rate:** Relay detects the frame rate on its own and shows it under the digits and in the inspector, for example **29.97 fps DF**. Drop-frame timecode uses a semicolon before the frames (`01:00:00;00`). Telling 23.976 from 24 fps, or 29.97 NDF from 30 fps, takes about three seconds of running timecode.
+- **Send timecode out:** Relay can pass on timecode it receives as MIDI timecode, so lighting, video, or DAW apps can chase it. See [Send MIDI timecode](../../protocols/midi.md#send-midi-timecode).

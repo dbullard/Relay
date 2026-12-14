@@ -54,6 +54,16 @@ You can review or revoke trust for any device at any time from `Relay > Settings
 - **Allow view-only without pairing** — lets browser view-only connections through without going via the approval flow.
 - **Devices** — one row per device Relay has discovered on the network, showing its pairing status, how many tabs are mirrored or synced with it, and a switch to enable or revoke it.
 
+## Share timecode with linked computers
+
+One Relay computer can share the timecode it receives, so a Timecode tile on another linked computer can follow it without a network MIDI session.
+
+1. On the computer that receives the timecode, open `Relay > Settings` → **Linked Computers**.
+2. Under **Shared with linked computers**, set **Timecode** to **Automatic (all MIDI sources)**, one MIDI source, or (on a Mac) an LTC audio input and channel.
+3. On the other computer, add a Timecode module and choose the sharing computer under **Relay link** in its **Source** picker.
+
+The following computer can also send that timecode out as MIDI timecode. See [Send MIDI timecode](midi.md#send-midi-timecode).
+
 ## Troubleshooting
 
 ### Peers or browser links are not reachable

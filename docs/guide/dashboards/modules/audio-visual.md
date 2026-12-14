@@ -60,6 +60,21 @@ A scrolling waterfall view that visualizes audio frequency distributions over ti
 
 ---
 
+## Console Meters `Preview`
+
+Live input meters from a Behringer X32, Midas M32, or DiGiCo console (Behringer WING too, but it hasn't been tested on a console yet), or one meter per mix from a [KLANG processor](../../integrations/klang.md).
+
+### Setup
+1. Add the console under `Relay > Settings` → **External Devices**.
+2. Add the Console Meters module to a tile and pick the **Console**.
+3. Under **Channels** (**Mixes** on a KLANG processor), choose a range, or pick channels one by one. A module shows up to 32 meters.
+
+### Features
+- **Style:** **Bridge** draws meters side by side like the console; **Rows** draws one meter per row with the full name and an optional dB number; **Automatic** picks bridge for wide tiles and rows for tall ones.
+- **Channel names** from the console, and **Peak hold**.
+- **Compressor and gate:** Orange shows gain reduction, up to 18 dB. The gate light is green when open, yellow while closing, and red when shut. Each shows only while that section is switched in on the console. Not on KLANG processors.
+- On a DiGiCo console Relay reads meters over the console's OSC connection. If a DiGiCo iPad shares that connection through Relay, both keep their meters (see [Share a DiGiCo console with a DiGiCo iPad](../../integrations/audio-consoles.md#share-a-digico-console-with-a-digico-ipad)).
+
 ## DAW Transport
 
 Keep your dashboard in sync with your playback rigs by monitoring and controlling supported DAW (Digital Audio Workstation) transport workflows.
