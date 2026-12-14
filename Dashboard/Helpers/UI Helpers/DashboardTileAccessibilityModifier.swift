@@ -63,12 +63,20 @@ struct DashboardTileAccessibilityModifier: ViewModifier {
         return "Use actions to select, edit, move, resize, or delete this tile."
     }
 
-    private var traits: AccessibilityTraits {
-        var traits: AccessibilityTraits = .isButton
+    /// While editing, the tile is one button that VoiceOver selects. In Live Mode a click
+    /// on the tile itself does nothing (its gestures only reach its controls), so it is a
+    /// plain group: VoiceOver can then move into it and reach the module's own buttons and
+    /// sliders, which a button would hide.
+    static func traits(isSelected: Bool, isLiveMode: Bool) -> AccessibilityTraits {
+        var traits: AccessibilityTraits = isLiveMode ? [] : .isButton
         if isSelected {
             _ = traits.insert(.isSelected)
         }
         return traits
+    }
+
+    private var traits: AccessibilityTraits {
+        Self.traits(isSelected: isSelected, isLiveMode: isLiveMode)
     }
 
     @ViewBuilder
