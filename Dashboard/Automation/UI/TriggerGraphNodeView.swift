@@ -166,7 +166,7 @@ struct TriggerGraphNodeView: View {
         if key.contains("dbThreshold") { return "Emit events when a SPL Meter crosses the selected threshold." }
         if key.contains("manualTrigger") { return "Manually fire a trigger event for testing." }
         if key.contains("pcoItemChanged") { return "Fires when Planning Center LIVE moves to the next item or an item runs over, or when the plan is loaded or refreshed in Relay." }
-        if key.contains("musicPlayer") { return "Fires when Spotify on this Mac changes track, starts, pauses or quits." }
+        if key.contains("musicPlayer") { return "Fires when Spotify changes track, starts, pauses or closes." }
         if key.contains("appState") { return "Emit events on app launch, live mode changes, or tab switches." }
         if key.contains("proPresenterTrigger") { return "Emit events when the ProPresenter slide, presentation, message, or timer changes." }
         if key == DashboardGraph.buttonTriggerGroupKey { return "Fires when this canvas button is pressed." }
@@ -2138,9 +2138,36 @@ struct TriggerGraphNodeView: View {
         }
     }
 
+    private func musicTriggerHelp(_ cfg: MusicPlayerTriggerConfig) -> String {
+        switch (cfg.app, cfg.event == .quit) {
+        case (.spotify, true):
+            return "Fires when Spotify is quit on this Mac."
+        case (.spotify, false):
+            return "Passes on \u{201C}Title \u{2014} Artist\u{201D}. Relay must be allowed to control Spotify; add a Music Player tile and press Allow Control once."
+        case (.spotifyAccount, true):
+            return "Fires when the Spotify computer goes offline or Spotify is closed on it. Relay checks every 5 seconds."
+        case (.spotifyAccount, false):
+            return "Passes on \u{201C}Title \u{2014} Artist\u{201D}. Relay checks every 5 seconds. Sign in under a Music Player tile\u{2019}s settings."
+        }
+    }
+
     private var musicTriggerSettings: some View {
         let cfg = musicTriggerCfg
         return VStack(alignment: .leading, spacing: 10) {
+            Text("Player")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            GraphPicker("", selection: Binding<MusicPlayerApp>(
+                get: { cfg.wrappedValue.app },
+                set: { var v = cfg.wrappedValue; v.app = $0; cfg.wrappedValue = v }
+            )) {
+                ForEach(MusicPlayerApp.allCases) { app in
+                    Text(app.pickerTitle).tag(app)
+                }
+            }
+            .labelsHidden()
+            .graphPickerStyle(.menu)
+
             Text("Fire when")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -2155,9 +2182,7 @@ struct TriggerGraphNodeView: View {
             .labelsHidden()
             .graphPickerStyle(.menu)
 
-            Text(cfg.wrappedValue.event == .quit
-                 ? "Fires when \(cfg.wrappedValue.app.title) is quit on this Mac."
-                 : "Passes on \u{201C}Title \u{2014} Artist\u{201D}. Relay must be allowed to control \(cfg.wrappedValue.app.title); add a Music Player tile and press Allow Control once.")
+            Text(musicTriggerHelp(cfg.wrappedValue))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

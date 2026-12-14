@@ -1677,7 +1677,7 @@ struct ButtonItemView: View {
             case .failure(let error):
                 return error.localizedDescription
             case .success(let command):
-                let hub = MusicPlayerHub.shared
+                let hub = MusicPlayerHub.hub(for: action.app)
                 if let problem = hub.immediateProblem { return problem.localizedDescription }
                 hub.send(command, source: "Button")
                 return nil
@@ -2217,8 +2217,7 @@ struct ButtonModuleSettingsView: View {
                 config: Binding(
                     get: { if case .music(let a) = actionEntry.wrappedValue.action { return a }; return MusicActionConfig() },
                     set: { var u = actionEntry.wrappedValue; u.action = .music($0); actionEntry.wrappedValue = u }
-                ),
-                showsHeader: false
+                )
             )
         }
     }

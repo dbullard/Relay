@@ -2,33 +2,56 @@ import Foundation
 
 // MARK: - Music player control: shared types
 //
-// Relay plays nothing itself. It drives a music app on a Mac (Spotify today) through Apple
-// Events: the same scripting commands the app's own AppleScript dictionary offers. That keeps
-// Relay outside Spotify's Developer Terms (no client ID, no Web API) and needs no account.
-// See `MusicPlayerHub` for the runtime and `SpotifyScriptingBridge` for the Apple Events.
+// Relay plays nothing itself. It drives Spotify in one of two ways:
+// - On this Mac, through Apple Events: the same scripting commands Spotify's own AppleScript
+//   dictionary offers. No account or client ID (`SpotifyScriptingBridge`).
+// - On any computer signed in to a Spotify account, through Spotify Connect and the Web API,
+//   after signing Relay in to that account with the church's own client ID
+//   (`SpotifyAccountBackend`). This is how a Windows PC in a hallway is reached.
+// See `MusicPlayerHub` for the runtime both share.
 
-/// Which music app a tile or action drives. Only Spotify for now; the enum leaves room for
-/// Apple Music, which has an official scripting dictionary of the same shape.
-enum MusicPlayerApp: String, Codable, CaseIterable, Identifiable {
+/// Which player a tile or action drives.
+nonisolated enum MusicPlayerApp: String, Codable, CaseIterable, Identifiable {
+    /// The Spotify app on this Mac.
     case spotify
+    /// Spotify on a device signed in to the Spotify account Relay is signed in to.
+    case spotifyAccount
 
     var id: String { rawValue }
 
+    /// Name in commands and logs ("Spotify account: Play").
     var title: String {
         switch self {
         case .spotify: return "Spotify"
+        case .spotifyAccount: return "Spotify account"
         }
     }
 
-    var bundleIdentifier: String {
+    /// Name in a player picker.
+    var pickerTitle: String {
         switch self {
-        case .spotify: return "com.spotify.client"
+        case .spotify: return "Spotify on this Mac"
+        case .spotifyAccount: return "Spotify account (any computer)"
         }
     }
+
+    /// The app itself, in help text ("Spotify's volume").
+    var appName: String { "Spotify" }
+
+    /// Start of the player's value names ("spotify_title", "spotify_account_title").
+    var valueNamePrefix: String {
+        switch self {
+        case .spotify: return "spotify"
+        case .spotifyAccount: return "spotify_account"
+        }
+    }
+
+    /// The Mac app Apple Events go to.
+    var bundleIdentifier: String { "com.spotify.client" }
 }
 
 /// Spotify's playback state, as its scripting dictionary reports it.
-enum MusicPlaybackState: String, Codable, Equatable {
+nonisolated enum MusicPlaybackState: String, Codable, Equatable {
     case playing
     case paused
     case stopped
@@ -43,7 +66,7 @@ enum MusicPlaybackState: String, Codable, Equatable {
 }
 
 /// The track the player has loaded.
-struct MusicTrack: Equatable {
+nonisolated struct MusicTrack: Equatable {
     var id: String
     var title: String
     var artist: String
@@ -64,8 +87,8 @@ struct MusicTrack: Equatable {
 }
 
 /// Everything Relay knows about the player right now.
-struct MusicPlayerSnapshot: Equatable {
-    enum Availability: Equatable {
+nonisolated struct MusicPlayerSnapshot: Equatable {
+    nonisolated enum Availability: Equatable {
         /// This device can't drive the app (iPad, or a Mac without it).
         case unsupported
         case notInstalled
@@ -74,6 +97,11 @@ struct MusicPlayerSnapshot: Equatable {
         case needsPermission
         /// The user said no in System Settings › Privacy & Security › Automation.
         case permissionDenied
+        /// Spotify account: Relay isn't signed in (or has no client ID).
+        case signedOut
+        /// Spotify account: the chosen device (or, with none chosen, any device) isn't
+        /// signed in to Spotify right now.
+        case deviceOffline
         case ready
     }
 
@@ -88,6 +116,8 @@ struct MusicPlayerSnapshot: Equatable {
     var repeating: Bool = false
     /// When `position` was read, so a tile can move the progress bar between reads.
     var readAt: Date = .distantPast
+    /// Spotify account: the device the snapshot describes ("HALLWAY-PC").
+    var deviceName: String?
 
     var isPlaying: Bool { availability == .ready && playback == .playing }
 
@@ -114,7 +144,7 @@ enum MusicPlayerEvent: String, Codable, CaseIterable, Identifiable {
         case .trackChanged: return "Track Changed"
         case .started: return "Playback Started"
         case .paused: return "Playback Paused or Stopped"
-        case .quit: return "App Quit"
+        case .quit: return "Spotify Closed"
         }
     }
 
@@ -122,7 +152,7 @@ enum MusicPlayerEvent: String, Codable, CaseIterable, Identifiable {
     static func transitions(from old: MusicPlayerSnapshot, to new: MusicPlayerSnapshot) -> [MusicPlayerEvent] {
         var events: [MusicPlayerEvent] = []
         let running: Set<MusicPlayerSnapshot.Availability> = [.ready, .needsPermission, .permissionDenied]
-        if running.contains(old.availability) && new.availability == .notRunning {
+        if running.contains(old.availability) && (new.availability == .notRunning || new.availability == .deviceOffline) {
             return [.quit]
         }
         // Only compare two real reads: the first read after launch (or after Relay is
@@ -141,7 +171,7 @@ enum MusicPlayerEvent: String, Codable, CaseIterable, Identifiable {
 
 /// One thing to tell the player to do. Built from a `MusicActionConfig` (automation node or
 /// Button tile) or a press on the Music Player tile.
-enum MusicPlayerCommand: Equatable {
+nonisolated enum MusicPlayerCommand: Equatable {
     case play
     case pause
     case toggle
@@ -299,7 +329,7 @@ struct MusicActionConfig: Codable, Equatable {
     }
 }
 
-enum MusicPlayerError: Error, Equatable, LocalizedError {
+nonisolated enum MusicPlayerError: Error, Equatable, LocalizedError {
     case unsupportedDevice
     case notInstalled(MusicPlayerApp)
     case notRunning(MusicPlayerApp)
@@ -307,6 +337,15 @@ enum MusicPlayerError: Error, Equatable, LocalizedError {
     case noItem
     case badItem
     case scriptFailed(String)
+    /// Spotify account: no client ID, never signed in, or the sign-in ran out.
+    case signedOut
+    /// Spotify account: the device isn't signed in to Spotify. "" when no device is chosen
+    /// and none is active.
+    case deviceOffline(String)
+    case premiumRequired
+    /// Spotify asked Relay to wait this many seconds.
+    case rateLimited(Int)
+    case requestFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -324,13 +363,25 @@ enum MusicPlayerError: Error, Equatable, LocalizedError {
             return "That isn\u{2019}t a Spotify link or URI."
         case .scriptFailed(let message):
             return message
+        case .signedOut:
+            return "Relay isn\u{2019}t signed in to Spotify. Sign in from a Music Player tile\u{2019}s settings."
+        case .deviceOffline(let name):
+            return name.isEmpty
+                ? "No computer is playing Spotify on this account. Open Spotify on the music computer."
+                : "\(name) isn\u{2019}t available. Open Spotify on it, signed in to this account."
+        case .premiumRequired:
+            return "Spotify only lets Relay control playback for Premium accounts."
+        case .rateLimited(let seconds):
+            return "Spotify asked Relay to slow down. Try again in \(seconds) s."
+        case .requestFailed(let message):
+            return message
         }
     }
 }
 
 // MARK: - Spotify links and URIs
 
-enum SpotifyURI {
+nonisolated enum SpotifyURI {
     /// Item types Relay will ask Spotify to play.
     static let playableKinds: Set<String> = ["track", "album", "playlist", "artist", "show", "episode"]
 
@@ -387,9 +438,29 @@ enum SpotifyURI {
     }
 }
 
+// MARK: - Backends
+
+/// One way of reaching a player. The hub owns the state, monitoring and fades; a backend
+/// only reads and sends.
+protocol MusicPlayerBackend: AnyObject, Sendable {
+    /// How often to read the player while watching it.
+    var pollInterval: TimeInterval { get }
+    /// Time between volume steps in a fade.
+    var fadeStepInterval: Double { get }
+    /// Whether the regular read should run in this state (other cues cover the rest).
+    func shouldPoll(_ snapshot: MusicPlayerSnapshot) -> Bool
+    func readSnapshot(previous: MusicPlayerSnapshot) async -> MusicPlayerSnapshot
+    func readVolume() async -> Result<Int, MusicPlayerError>
+    func send(_ command: MusicPlayerCommand) async -> Result<Void, MusicPlayerError>
+    /// Why a command can't be sent now. May ask macOS for permission.
+    func readinessProblem() async -> MusicPlayerError?
+    /// A problem known at once from the last read, for a Button tile press.
+    func immediateProblem(_ snapshot: MusicPlayerSnapshot) -> MusicPlayerError?
+}
+
 // MARK: - Fades
 
-enum MusicFade {
+nonisolated enum MusicFade {
     /// Time between volume steps. Spotify takes a volume change in a few milliseconds.
     static let stepInterval: Double = 0.1
 

@@ -27,6 +27,22 @@ public enum PCOOAuthConfiguration {
     public static var isConfigured: Bool { !clientID.isEmpty }
 }
 
+/// Where and how `OAuthService` signs in. Planning Center is the default; Spotify passes its own.
+public struct OAuthProvider {
+    public var authURL: URL
+    public var tokenURL: URL
+    public var redirectURI: String
+    /// Space-separated.
+    public var scope: String
+
+    public static let planningCenter = OAuthProvider(
+        authURL: URL(string: "https://api.planningcenteronline.com/oauth/authorize")!,
+        tokenURL: URL(string: "https://api.planningcenteronline.com/oauth/token")!,
+        redirectURI: PCOOAuthConfiguration.redirectURI,
+        scope: "services people"
+    )
+}
+
 public final class OAuthService: NSObject {
     public enum OAuthError: LocalizedError, Equatable {
         case missingCode
@@ -46,10 +62,10 @@ public final class OAuthService: NSObject {
     }
 
     private let clientID: String
-    private let authURL = URL(string: "https://api.planningcenteronline.com/oauth/authorize")!
-    private let tokenURL = URL(string: "https://api.planningcenteronline.com/oauth/token")!
-    private let redirectURI = PCOOAuthConfiguration.redirectURI
-    private let scope = "services people" // Add additional scopes space-separated if needed, e.g., "services people"
+    private let authURL: URL
+    private let tokenURL: URL
+    private let redirectURI: String
+    private let scope: String
 
     private let tokenStore: TokenStore
     private var currentSession: ASWebAuthenticationSession?
@@ -60,9 +76,13 @@ public final class OAuthService: NSObject {
     private weak var iosAnchor: ASPresentationAnchor?
 #endif
 
-    public init(clientID: String, tokenStore: TokenStore) {
+    public init(clientID: String, tokenStore: TokenStore, provider: OAuthProvider = .planningCenter) {
         self.clientID = clientID
         self.tokenStore = tokenStore
+        self.authURL = provider.authURL
+        self.tokenURL = provider.tokenURL
+        self.redirectURI = provider.redirectURI
+        self.scope = provider.scope
     }
 
     private func platformRedirectURI() -> String {
@@ -103,7 +123,7 @@ public final class OAuthService: NSObject {
     public func startLogin(forceReauthenticate: Bool = false, clearStoredTokens: Bool = false, forcePromptLogin: Bool = false, presentingAnchor: ASPresentationAnchor? = nil) async throws {
         // Validate scope is non-empty for PCO
         if scope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            print("ERROR: OAuthService: Scope must not be empty for Planning Center. Update the scope string (e.g., 'services'). Aborting login.")
+            print("ERROR: OAuthService: Scope must not be empty. Aborting login.")
             return
         }
 #if os(macOS)
@@ -160,7 +180,7 @@ if let presentingAnchor = presentingAnchor {
 
         let expectedScheme = URL(string: redirect)!.scheme ?? "<nil>"
         print("\n===== OAuth Debug =====\nAuth URL (copy to inspect):\n\(authURL.absoluteString)\nRedirect URI: \(redirect)\nExpected callback scheme: \(expectedScheme)\nEphemeral session: \(forceReauthenticate)\nForce prompt login: \(forcePromptLogin)\n========================\n")
-        print("NOTE: Ensure your macOS target Info → URL Types includes scheme: \(expectedScheme) and that your Planning Center app registration Redirect URI matches exactly: \(redirect)")
+        print("NOTE: Ensure your macOS target Info → URL Types includes scheme: \(expectedScheme) and that your app registration Redirect URI matches exactly: \(redirect)")
 
         let callbackURL = try await presentAuthSession(authURL: authURL, callbackScheme: URL(string: redirect)!.scheme!, ephemeral: forceReauthenticate)
         guard let code = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "code" })?.value else {

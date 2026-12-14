@@ -2002,12 +2002,30 @@ extension DashboardTileEditView {
 
         VStack(alignment: .leading, spacing: 12) {
             settingsSection("Player") {
-                ModuleSettingsRow("App") {
-                    Text(currentModel.app.title)
-                        .foregroundStyle(.secondary)
+                ModuleSettingsRow("Player") {
+                    Picker("Player", selection: Binding(
+                        get: { currentModel.app },
+                        set: { v in var u = currentModel; u.app = v; update(u) }
+                    )) {
+                        ForEach(MusicPlayerApp.allCases) { app in
+                            Text(app.pickerTitle).tag(app)
+                        }
+                    }
+                    .labelsHidden()
                 }
                 MusicPlayerSetupStatusView(app: currentModel.app)
-                ModuleSettingsFootnote("Controls the \(currentModel.app.title) app on the Mac running Relay, as its AppleScript commands do. Relay doesn\u{2019}t sign in to \(currentModel.app.title) or play anything itself; macOS asks once whether Relay may control it.")
+                    .id(currentModel.app)
+                switch currentModel.app {
+                case .spotify:
+                    ModuleSettingsFootnote("Controls the Spotify app on the Mac running Relay, as its AppleScript commands do. Relay doesn\u{2019}t sign in to Spotify or play anything itself; macOS asks once whether Relay may control it.")
+                case .spotifyAccount:
+                    ModuleSettingsFootnote("Controls Spotify on another computer, such as a PC playing hallway music, through Spotify Connect. Relay signs in to that computer\u{2019}s Spotify account; nothing on this Mac or that computer is signed out. Needs Spotify Premium and internet.")
+                }
+            }
+            if currentModel.app == .spotifyAccount {
+                settingsSection("Spotify Account") {
+                    SpotifyAccountSettingsView()
+                }
             }
             settingsSection("Show") {
                 Toggle("Album art", isOn: Binding(

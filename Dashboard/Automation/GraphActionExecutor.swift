@@ -424,7 +424,7 @@ enum GraphActionExecutor {
             case .success(let command):
                 reportRunStatus(.running, nodeId: nodeId)
                 Task { @MainActor in
-                    switch await MusicPlayerHub.shared.perform(command, source: "Automation") {
+                    switch await MusicPlayerHub.hub(for: cfg.app).perform(command, source: "Automation") {
                     case .success(let summary):
                         reportRunStatus(.succeeded("\(cfg.app.title): \(summary)"), nodeId: nodeId)
                     case .failure(let error):

@@ -4,7 +4,6 @@ import SwiftUI
 /// actions): what to do, and the playlist, volume or fade length it needs.
 struct MusicActionSettingsView: View {
     @Binding var config: MusicActionConfig
-    var showsHeader = true
 
     /// Typed text for the item, kept while it's being edited so a half-pasted link isn't
     /// thrown away; written to the config as typed.
@@ -12,10 +11,13 @@ struct MusicActionSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if showsHeader {
-                Text(config.app.title)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+            row("Player") {
+                GraphPicker("Player", selection: $config.app) {
+                    ForEach(MusicPlayerApp.allCases) { app in
+                        Text(app.pickerTitle).tag(app)
+                    }
+                }
+                .labelsHidden()
             }
 
             row("Command") {
@@ -91,15 +93,20 @@ struct MusicActionSettingsView: View {
     private var footnote: String {
         switch config.kind {
         case .playItem:
-            return "In \(config.app.title), choose Share \u{203A} Copy link to playlist (or album, or song) and paste it here."
+            return "In Spotify, choose Share \u{203A} Copy link to playlist (or album, or song) and paste it here."
         case .fadeOut:
             return config.restoreVolume
-                ? "Fades to silence, pauses, then puts \(config.app.title)\u{2019}s volume back so the next Play isn\u{2019}t silent."
-                : "Fades to silence and pauses. \(config.app.title)\u{2019}s volume stays at 0."
+                ? "Fades to silence, pauses, then puts Spotify\u{2019}s volume back so the next Play isn\u{2019}t silent."
+                : "Fades to silence and pauses. Spotify\u{2019}s volume stays at 0."
         case .fadeIn:
-            return "Sets \(config.app.title)\u{2019}s volume to 0, plays, then fades up."
+            return "Sets Spotify\u{2019}s volume to 0, plays, then fades up."
         default:
-            return "Controls the \(config.app.title) app on the Mac that runs automations. \(config.app.title) must be open."
+            switch config.app {
+            case .spotify:
+                return "Controls the Spotify app on the Mac that runs automations. Spotify must be open."
+            case .spotifyAccount:
+                return "Controls Spotify on the computer chosen under a Music Player tile\u{2019}s settings, through the signed-in account. Spotify must be open there."
+            }
         }
     }
 

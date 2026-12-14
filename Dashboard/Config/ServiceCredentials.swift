@@ -2,12 +2,13 @@ import Foundation
 import Security
 
 /// Credentials people supply for services Relay can't ship keys for (Planning Center,
-/// YouTube). Values entered in Settings (Planning Center, Live Stream) take priority over build-time
+/// YouTube, Spotify). Values entered in Settings (Planning Center, Live Stream) take priority over build-time
 /// values from Info.plist / `Config/Local.xcconfig`. OAuth client IDs are not secret and live
 /// in UserDefaults; the YouTube client secret is kept in the Keychain.
 enum ServiceCredentials {
     enum Key {
         static let pcoClientID = "relay_pco_oauth_client_id"
+        static let spotifyClientID = "relay_spotify_oauth_client_id"
         static let youTubeClientID = "relay_youtube_oauth_client_id"
         static let youTubeRedirectURI = "relay_youtube_oauth_redirect_uri"
     }

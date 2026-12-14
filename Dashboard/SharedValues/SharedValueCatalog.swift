@@ -86,7 +86,7 @@ enum SharedValueCatalog {
         disconnectedGroupIDs: Set<String> = [],
         transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:],
         klangSources: [KLANGSharedValueSource] = [],
-        music: (app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)? = nil,
+        music: [(app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)] = [],
         pcoLiveSources: [PCOLiveSharedValueSource] = []
     ) -> [SharedValueCatalogObservation] {
         liveObservations(
@@ -105,7 +105,7 @@ enum SharedValueCatalog {
         proPresenterStatuses: [UUID: ProPresenterSlideStatus] = [:],
         transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:],
         klangSources: [KLANGSharedValueSource] = [],
-        music: (app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)? = nil,
+        music: [(app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)] = [],
         pcoLiveSources: [PCOLiveSharedValueSource] = []
     ) -> [SharedValueCatalogObservation] {
         var result: [SharedValueCatalogObservation] = []
@@ -155,8 +155,8 @@ enum SharedValueCatalog {
         for source in klangSources {
             result.append(contentsOf: klangObservations(source))
         }
-        if let music {
-            result.append(contentsOf: musicObservations(app: music.app, snapshot: music.snapshot))
+        for player in music {
+            result.append(contentsOf: musicObservations(app: player.app, snapshot: player.snapshot))
         }
         for source in pcoLiveSources {
             result.append(contentsOf: pcoLiveObservations(source, now: now))
@@ -164,11 +164,11 @@ enum SharedValueCatalog {
         return result
     }
 
-    /// The music app on this Mac: whether Relay can read it, what's playing and the volume.
+    /// A music player (Spotify on this Mac, or on the account's device): whether Relay can read it, what's playing and the volume.
     /// Track values are left out while nothing is loaded rather than set to empty text.
     static func musicObservations(app: MusicPlayerApp, snapshot: MusicPlayerSnapshot) -> [SharedValueCatalogObservation] {
         let key = "music:\(app.rawValue):"
-        let name = app.rawValue
+        let name = app.valueNamePrefix
         let ready = snapshot.availability == .ready
         let status: SharedValueStatus = ready ? .live : .disconnected
         var result: [SharedValueCatalogObservation] = [
