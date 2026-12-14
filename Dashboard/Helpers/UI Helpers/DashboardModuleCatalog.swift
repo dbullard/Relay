@@ -11,7 +11,7 @@ enum DashboardModuleCategory: String, CaseIterable, Identifiable, Hashable {
     case peoplePlanning = "People & Planning"
     case wireless = "Wireless"
     case audio = "Audio"
-    case videoPlayback = "Video & Playback"
+    case videoPlayback = "Video"
     case utility = "Utility"
     case systems = "Systems"
 
