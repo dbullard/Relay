@@ -727,6 +727,12 @@ final class KLANGCueModuleModelTests: XCTestCase {
         XCTAssertEqual(KLANGCueModuleModel(mixes: [2, 12]).shownMixes(mixCount: 10), [2])
     }
 
+    @MainActor
+    func testCueButtonsTakeTapsInLiveMode() {
+        let module = DashboardModuleModel(kind: .klangCue(KLANGCueModuleModel()), order: 0)
+        XCTAssertTrue(module.allowsInteractionLiveMode)
+    }
+
     func testModuleKindRoundTrips() throws {
         let kind = DashboardModuleKind.klangCue(KLANGCueModuleModel(mixes: [12]))
         let decoded = try JSONDecoder().decode(DashboardModuleKind.self, from: JSONEncoder().encode(kind))
