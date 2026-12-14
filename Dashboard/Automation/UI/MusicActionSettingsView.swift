@@ -105,7 +105,7 @@ struct MusicActionSettingsView: View {
             case .spotify:
                 return "Controls the Spotify app on the Mac that runs automations. Spotify must be open."
             case .spotifyAccount:
-                return "Controls Spotify on the computer chosen under a Music Player tile\u{2019}s settings, through the signed-in account. Spotify must be open there."
+                return "Controls Spotify on the computer chosen in Settings \u{203A} Spotify, through the signed-in account. Spotify must be open there."
             }
         }
     }

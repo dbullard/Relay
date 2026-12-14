@@ -2019,12 +2019,8 @@ extension DashboardTileEditView {
                 case .spotify:
                     ModuleSettingsFootnote("Controls the Spotify app on the Mac running Relay, as its AppleScript commands do. Relay doesn\u{2019}t sign in to Spotify or play anything itself; macOS asks once whether Relay may control it.")
                 case .spotifyAccount:
-                    ModuleSettingsFootnote("Controls Spotify on another computer, such as a PC playing hallway music, through Spotify Connect. Relay signs in to that computer\u{2019}s Spotify account; nothing on this Mac or that computer is signed out. Needs Spotify Premium and internet.")
-                }
-            }
-            if currentModel.app == .spotifyAccount {
-                settingsSection("Spotify Account") {
-                    SpotifyAccountSettingsView()
+                    ModuleSettingsFootnote("Controls Spotify on another computer, such as a PC playing hallway music, through the Spotify account Relay is signed in to. Sign in and choose the computer in Settings \u{203A} Spotify.")
+                    ModuleSourceSettingsLink(page: .spotify)
                 }
             }
             settingsSection("Show") {

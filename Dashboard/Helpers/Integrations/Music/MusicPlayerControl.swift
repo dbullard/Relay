@@ -364,7 +364,7 @@ nonisolated enum MusicPlayerError: Error, Equatable, LocalizedError {
         case .scriptFailed(let message):
             return message
         case .signedOut:
-            return "Relay isn\u{2019}t signed in to Spotify. Sign in from a Music Player tile\u{2019}s settings."
+            return "Relay isn\u{2019}t signed in to Spotify. Sign in under Settings \u{203A} Spotify."
         case .deviceOffline(let name):
             return name.isEmpty
                 ? "No computer is playing Spotify on this account. Open Spotify on the music computer."

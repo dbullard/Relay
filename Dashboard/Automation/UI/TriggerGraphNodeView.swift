@@ -2147,7 +2147,7 @@ struct TriggerGraphNodeView: View {
         case (.spotifyAccount, true):
             return "Fires when the Spotify computer goes offline or Spotify is closed on it. Relay checks every 5 seconds."
         case (.spotifyAccount, false):
-            return "Passes on \u{201C}Title \u{2014} Artist\u{201D}. Relay checks every 5 seconds. Sign in under a Music Player tile\u{2019}s settings."
+            return "Passes on \u{201C}Title \u{2014} Artist\u{201D}. Relay checks every 5 seconds. Sign in under Settings \u{203A} Spotify."
         }
     }
 

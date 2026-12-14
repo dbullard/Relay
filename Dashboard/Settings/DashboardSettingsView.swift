@@ -28,6 +28,8 @@ enum DashboardSettingsInitialSelection {
     case resolume
     /// The Linked Computers page.
     case lan
+    /// The Spotify page (Spotify account sign-in and computer).
+    case spotify
 
     /// `userInfo` key on `.openSettingsRequested` naming the page to open.
     static let notificationPageKey = "page"
@@ -36,6 +38,7 @@ enum DashboardSettingsInitialSelection {
     static let lanPageValue = "lan"
     static let proPresenterPageValue = "proPresenter"
     static let resolumePageValue = "resolume"
+    static let spotifyPageValue = "spotify"
 
     /// The page a `.openSettingsRequested` page value names, if it names one.
     init?(notificationPageValue value: String?) {
@@ -45,6 +48,7 @@ enum DashboardSettingsInitialSelection {
         case Self.lanPageValue: self = .lan
         case Self.proPresenterPageValue: self = .proPresenter
         case Self.resolumePageValue: self = .resolume
+        case Self.spotifyPageValue: self = .spotify
         default: return nil
         }
     }
@@ -68,6 +72,7 @@ struct DashboardSettingsView: View {
         case planningCenter = "Planning Center"
         case proPresenter = "ProPresenter"
         case resolume = "Resolume"
+        case spotify = "Spotify"
         case liveStream = "Live Stream"
         case smartLights = "Smart Lights"
         case devices = "External Devices"
@@ -83,7 +88,7 @@ struct DashboardSettingsView: View {
         var section: SettingsSection {
             switch self {
             case .general, .audio: return .general
-            case .planningCenter, .proPresenter, .resolume, .liveStream, .smartLights, .devices, .controlInputs:
+            case .planningCenter, .proPresenter, .resolume, .spotify, .liveStream, .smartLights, .devices, .controlInputs:
                 return .connections
             case .lan, .webBrowser: return .network
             case .access, .preview, .help: return .advanced
@@ -97,6 +102,7 @@ struct DashboardSettingsView: View {
             case .planningCenter: return "calendar"
             case .proPresenter: return "play.rectangle.on.rectangle"
             case .resolume: return "square.grid.3x3.square"
+            case .spotify: return "music.note"
             case .liveStream: return "antenna.radiowaves.left.and.right"
             case .smartLights: return "lightbulb.2"
             case .devices: return "externaldrive.connected.to.line.below"
@@ -122,6 +128,7 @@ struct DashboardSettingsView: View {
                 return ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"]
             case .proPresenter: return ["slides", "presentation", "host", "port", "profiles"]
             case .resolume: return ["resolume", "arena", "avenue", "clips", "layers", "vj"]
+            case .spotify: return ["spotify", "music", "hallway", "walk-in", "connect", "premium", "client id", "sign in"]
             case .liveStream: return ["youtube", "stream", "google", "client id", "credentials"]
             case .smartLights: return ["hue", "govee", "lights", "scenes"]
             case .devices:
@@ -205,6 +212,9 @@ struct DashboardSettingsView: View {
         case .resolume:
             _selection = State(initialValue: .resolume)
             _initialAudioTab = State(initialValue: .measurement)
+        case .spotify:
+            _selection = State(initialValue: .spotify)
+            _initialAudioTab = State(initialValue: .measurement)
         }
     }
 
@@ -230,6 +240,8 @@ struct DashboardSettingsView: View {
             DashboardProPresenterSettingsView()
         case .resolume:
             DashboardResolumeSettingsView()
+        case .spotify:
+            DashboardSpotifySettingsView()
         case .liveStream:
             DashboardLiveStreamSettingsView(showsCredentials: true)
         case .smartLights:

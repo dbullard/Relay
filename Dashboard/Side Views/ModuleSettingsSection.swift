@@ -376,6 +376,7 @@ enum ModuleSourceSettingsPage {
     case externalDevices
     case proPresenter
     case resolume
+    case spotify
     case audioInputs
 
     var linkTitle: String {
@@ -383,6 +384,7 @@ enum ModuleSourceSettingsPage {
         case .externalDevices: return "Open External Devices…"
         case .proPresenter: return "Open ProPresenter Settings…"
         case .resolume: return "Open Resolume Settings…"
+        case .spotify: return "Open Spotify Settings…"
         case .audioInputs: return "Configure Inputs…"
         }
     }
@@ -396,6 +398,7 @@ enum ModuleSourceSettingsPage {
         case .externalDevices: pageValue = DashboardSettingsInitialSelection.externalDevicesPageValue
         case .proPresenter: pageValue = DashboardSettingsInitialSelection.proPresenterPageValue
         case .resolume: pageValue = DashboardSettingsInitialSelection.resolumePageValue
+        case .spotify: pageValue = DashboardSettingsInitialSelection.spotifyPageValue
         }
         NotificationCenter.default.post(
             name: .openSettingsRequested,
