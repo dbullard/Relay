@@ -2012,6 +2012,9 @@ extension DashboardModuleModel {
             return true
         case .spectrograph:
             return true
+        case .klangCue:
+            // Cue buttons are meant to be pressed in Live Mode.
+            return true
         default:
             return false
         }
