@@ -1858,6 +1858,7 @@ final class DAWTransportViewModel: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var newClient = MIDIClientRef()
             var newPort = MIDIPortRef()
+            RelayMIDIClientSetup.prepare()
             // The notify block runs on a CoreMIDI thread; port lists refresh on main.
             MIDIClientCreateWithBlock("RelayDAWTransport" as CFString, &newClient) { notification in
                 guard notification.pointee.messageID == .msgSetupChanged else { return }

@@ -100,6 +100,7 @@ nonisolated final class MTCOutputEngine: MTCOutputDriving, @unchecked Sendable {
         var virtualSource = MIDIEndpointRef()
 
         init() {
+            RelayMIDIClientSetup.prepare()
             guard MIDIClientCreateWithBlock("RelayMTCOut" as CFString, &client, nil) == noErr else { return }
             MIDIOutputPortCreate(client, "RelayMTCOutPort" as CFString, &outputPort)
             if MIDISourceCreateWithProtocol(client, MTCOutputEngine.virtualPortName as CFString, ._1_0, &virtualSource) == noErr {
