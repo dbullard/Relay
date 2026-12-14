@@ -252,6 +252,7 @@ final class TimecodeService: ObservableObject {
     // MARK: - CoreMIDI (midiQueue)
 
     private nonisolated func setUpMIDI(refCon: UnsafeMutableRawPointer) {
+        RelayMIDIClientSetup.prepare()
         MIDIClientCreateWithBlock("RelayTimecodeClient" as CFString, &client) { [weak self] notification in
             // Runs on a CoreMIDI thread. A device was added, removed or renamed.
             guard notification.pointee.messageID == .msgSetupChanged else { return }

@@ -78,6 +78,7 @@ final class DAWHUIVirtualPorts {
         subscribersLock.unlock()
         guard !isRunning else { return }
 
+        RelayMIDIClientSetup.prepare()
         guard MIDIClientCreate("RelayDAWVirtualPorts" as CFString, nil, nil, &client) == noErr else { return }
         let refCon = Unmanaged.passUnretained(self).toOpaque()
         guard MIDIDestinationCreate(client, Self.inputName as CFString, dawHUIVirtualInputReadProc, refCon, &destination) == noErr else {
