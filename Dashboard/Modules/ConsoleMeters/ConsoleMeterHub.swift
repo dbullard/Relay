@@ -335,11 +335,7 @@ final class ConsoleMeterHub {
         case .x32(let host):
             return X32MeterSource(host: host)
         case .digico(let host, let port, let replyPort):
-            #if os(macOS)
             return DiGiCoMeterSource(deviceID: deviceID, host: host, port: port, replyPort: replyPort)
-            #else
-            return UnavailableMeterSource(reason: "DiGiCo meters work in Relay on the Mac.")
-            #endif
         case .wing(let host):
             return WingMeterSource(host: host)
         case .klang:
@@ -361,16 +357,4 @@ final class ConsoleMeterHub {
             )
         }
     }
-}
-
-/// A source for a console this build can't read; it only reports why.
-@MainActor
-final class UnavailableMeterSource: ConsoleMeterSource {
-    let failureReason: String?
-    init(reason: String) { failureReason = reason }
-    var latestFrame: ConsoleMeterFrame? { nil }
-    var staleAfter: TimeInterval { ConsoleMeterDisplay.staleAfter }
-    func start() {}
-    func stop() {}
-    func setChannels(_ channels: [Int]) {}
 }

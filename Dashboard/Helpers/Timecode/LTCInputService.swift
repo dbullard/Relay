@@ -2,9 +2,9 @@
 //  LTCInputService.swift
 //  Relay
 //
-//  Reads SMPTE LTC from one channel of an audio input (macOS). One capture per input and
-//  channel, shared by Timecode tiles and Relay-link sharing; it runs only while something
-//  uses it.
+//  Reads SMPTE LTC from one channel of an audio input (a Core Audio device on the Mac, an
+//  input port on iPad). One capture per input and channel, shared by Timecode tiles,
+//  Relay-link sharing and MTC Out; it runs only while something uses it.
 //
 
 import Foundation
@@ -13,6 +13,7 @@ import Combine
 
 #if os(macOS)
 import CoreAudio
+#endif
 
 /// One channel of one audio input, reading LTC. Thread-safe.
 nonisolated final class LTCCapture: @unchecked Sendable {
@@ -31,7 +32,11 @@ nonisolated final class LTCCapture: @unchecked Sendable {
 
     // Control-queue state.
     private let controlQueue = DispatchQueue(label: "Relay.LTCCapture")
+    #if os(macOS)
     private var hal: DeviceInputCaptureHAL?
+    #else
+    private var hal: EngineInputCapture?
+    #endif
     private var retryTimer: DispatchSourceTimer?
 
     init(ref: LTCInputRef) {
@@ -122,8 +127,10 @@ nonisolated final class LTCCapture: @unchecked Sendable {
 
     // MARK: - Audio
 
-    private func ingest(_ buffer: AVAudioPCMBuffer, hostTimeNs: UInt64) {
-        guard let channel = buffer.floatChannelData?[0] else { return }
+    /// `channel` picks the channel within `buffer` (the Mac capture already delivers only the
+    /// chosen one; iPad delivers every channel of the port).
+    private func ingest(_ buffer: AVAudioPCMBuffer, hostTimeNs: UInt64, channel index: Int = 0) {
+        guard index < Int(buffer.format.channelCount), let channel = buffer.floatChannelData?[index] else { return }
         let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
         let sampleRate = buffer.format.sampleRate
         lock.lock()
@@ -154,14 +161,66 @@ nonisolated final class LTCCapture: @unchecked Sendable {
 
     private func checkLocked() {
         guard isInUse else { return }
+        #if os(iOS)
+        if let hal, !hal.isRunning || !Self.isPortAvailable(ref.deviceUID) {
+            hal.stop()
+            self.hal = nil
+            setFailure("\(ref.deviceName ?? "Input") disconnected")
+        }
+        #else
         if let hal, hal.isDeviceLost {
             hal.stop()
             self.hal = nil
             setFailure("\(ref.deviceName ?? "Input") disconnected")
         }
+        #endif
         if hal == nil { openLocked() }
     }
 
+    #if os(iOS)
+    /// Whether the input port is offered now ("current" means whatever the route is).
+    private static func isPortAvailable(_ uid: String) -> Bool {
+        guard uid != MeasurementAudioSession.currentRouteUID else { return true }
+        return AVAudioSession.sharedInstance().availableInputs?.contains { $0.uid == uid } ?? false
+    }
+
+    /// iPad: one input port at a time for the whole app, so another Relay input on a
+    /// different port takes it over (the tile then shows no signal).
+    private func openLocked() {
+        guard hal == nil else { return }
+        guard Self.isPortAvailable(ref.deviceUID) else {
+            setFailure("\(ref.deviceName ?? "Input") not connected")
+            return
+        }
+        let capture = EngineInputCapture()
+        capture.preferredInputUID = ref.deviceUID
+        capture.channelIndex = ref.channel
+        let channel = ref.channel
+        capture.onTimedBuffer = { [weak self] buffer, hostTimeNs in
+            self?.ingest(buffer, hostTimeNs: hostTimeNs, channel: channel)
+        }
+        do {
+            try capture.start()
+        } catch {
+            setFailure("Can't open \(ref.deviceName ?? "input")")
+            return
+        }
+        let session = AVAudioSession.sharedInstance()
+        guard ref.channel < max(1, session.inputNumberOfChannels) else {
+            capture.stop()
+            setFailure("Channel \(ref.channel + 1) not on \(ref.deviceName ?? "input")")
+            return
+        }
+        hal = capture
+        let latency = UInt64(max(0, session.inputLatency) * 1e9)
+        lock.lock()
+        latencyNs = latency
+        failure = nil
+        reader = nil
+        isStarting = true
+        lock.unlock()
+    }
+    #else
     private func openLocked() {
         guard hal == nil else { return }
         guard let deviceId = AudioDeviceEnumerator.deviceId(for: ref.deviceUID) else {
@@ -193,6 +252,7 @@ nonisolated final class LTCCapture: @unchecked Sendable {
         isStarting = true
         lock.unlock()
     }
+    #endif
 
     private func stopLocked() {
         guard !isInUse else { return }
@@ -215,6 +275,7 @@ nonisolated final class LTCCapture: @unchecked Sendable {
         lock.unlock()
     }
 
+    #if os(macOS)
     /// Device latency, safety offset and stream latency on the input side: how much earlier
     /// the sound reached the connector than the HAL's timestamp says.
     private static func inputLatencyNs(deviceId: AudioDeviceID) -> UInt64 {
@@ -240,6 +301,7 @@ nonisolated final class LTCCapture: @unchecked Sendable {
         guard let sampleRate = AudioDeviceEnumerator.inputSampleRate(deviceId: deviceId), sampleRate > 0 else { return 0 }
         return UInt64(Double(frames) / sampleRate * 1e9)
     }
+    #endif
 }
 
 /// Sharing reads the capture through this; releasing it drops the share user.
@@ -257,7 +319,7 @@ nonisolated private final class LTCShareHandle: TimecodeShareInput, @unchecked S
     }
 }
 
-/// The LTC inputs on this Mac: the device list for pickers, and one capture and tile
+/// The LTC inputs on this computer: the device list for pickers, and one capture and tile
 /// driver per input and channel.
 final class LTCInputService: ObservableObject {
     static let shared = LTCInputService()
@@ -268,8 +330,16 @@ final class LTCInputService: ObservableObject {
     private var drivers: [LTCInputRef: TimecodeChannelDriver] = [:]
 
     func refreshDevices() {
+        #if os(iOS)
+        // Listing ports sets up the audio session, so it runs off the main thread.
+        Task {
+            let list = await Task.detached(priority: .userInitiated) { AudioDeviceEnumerator.inputDevices() }.value
+            if list != devices { devices = list }
+        }
+        #else
         let list = AudioDeviceEnumerator.inputDevices()
         if list != devices { devices = list }
+        #endif
     }
 
     func capture(for ref: LTCInputRef) -> LTCCapture {
@@ -304,4 +374,3 @@ final class LTCInputService: ObservableObject {
         return LTCShareHandle(capture: capture)
     }
 }
-#endif

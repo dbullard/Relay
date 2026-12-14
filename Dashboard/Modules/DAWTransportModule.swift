@@ -149,7 +149,7 @@ enum DAWTransportType: String, CaseIterable, Codable, Identifiable {
             return DAWTransportProfileInfo(
                 title: "Pro Tools HUI",
                 protocolLabel: "HUI",
-                setupSummary: "Pro Tools on this Mac: click Use Relay HUI ports, then in Pro Tools enable Relay HUI Out under Setup > MIDI > MIDI Input Devices, and under Setup > Peripherals > MIDI Controllers set Type = HUI, Receive From = Relay HUI Out, Send To = Relay HUI In. Pro Tools on another computer: see Network MIDI.",
+                setupSummary: "Pro Tools on this Mac: click Use Relay HUI ports, then in Pro Tools enable Relay HUI Out under Setup > MIDI > MIDI Input Devices, and under Setup > Peripherals > MIDI Controllers set Type = HUI, Receive From = Relay HUI Out, Send To = Relay HUI In. Pro Tools on another computer, or Relay on iPad: see Network MIDI.",
                 expectedCounterSource: "Pro Tools main counter over HUI SysEx",
                 supportedCounterFormats: "SMPTE, Bars|Beats, Feet+Frames, Minutes:Seconds, Samples, or other Pro Tools main counter modes",
                 recommendedDisplayMode: .automatic,
@@ -3001,7 +3001,7 @@ struct DAWTransportModuleSettingsHost: View {
 
                 if selectedInputMissing {
                     Text(DAWHUIVirtualPorts.isVirtualInput(config.midiInputSourceID)
-                         ? "\(DAWHUIVirtualPorts.inputName) exists only in Relay on a Mac."
+                         ? "\(DAWHUIVirtualPorts.inputName) exists only in Relay on a Mac. On iPad, connect the DAW through Network MIDI below."
                          : "The selected MIDI input port is not currently available.")
                         .font(.caption)
                         .foregroundStyle(.red)
@@ -3028,7 +3028,7 @@ struct DAWTransportModuleSettingsHost: View {
 
                 if selectedOutputMissing {
                     Text(DAWHUIVirtualPorts.isVirtualOutput(config.midiOutputDestinationID)
-                         ? "\(DAWHUIVirtualPorts.outputName) exists only in Relay on a Mac."
+                         ? "\(DAWHUIVirtualPorts.outputName) exists only in Relay on a Mac. On iPad, connect the DAW through Network MIDI below."
                          : "The selected MIDI output port is not currently available.")
                         .font(.caption)
                         .foregroundStyle(.red)

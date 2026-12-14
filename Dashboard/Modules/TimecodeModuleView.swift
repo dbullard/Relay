@@ -32,9 +32,7 @@ extension TimecodeModuleConfig {
     /// Identifies the chosen stream; changes when the source does.
     var streamID: String {
         if let deviceID = linkSourceDeviceID { return "link:\(deviceID)" }
-        #if os(macOS)
         if let ltc = ltcInput { return ltc.storedValue }
-        #endif
         return "midi:\(timecodeMIDISourceID)"
     }
 
@@ -44,11 +42,9 @@ extension TimecodeModuleConfig {
         if let deviceID = linkSourceDeviceID {
             return LinkTimecodeHub.shared.channel(forDeviceID: deviceID, name: linkSourceName)
         }
-        #if os(macOS)
         if let ltc = ltcInput {
             return LTCInputService.shared.channel(for: ltc)
         }
-        #endif
         return TimecodeService.shared.channel(forStoredSourceID: timecodeMIDISourceID)
     }
 }
@@ -259,7 +255,6 @@ struct TimecodeSettingsView: View {
 
     @ObservedObject private var service = TimecodeService.shared
     @ObservedObject private var hub = LinkTimecodeHub.shared
-    #if os(macOS)
     @ObservedObject private var ltcInputs = LTCInputService.shared
 
     /// The stored LTC input when it isn't plugged in right now.
@@ -267,7 +262,6 @@ struct TimecodeSettingsView: View {
         guard let uid = config.ltcDeviceUID else { return nil }
         return ltcInputs.devices.contains { $0.uid == uid } ? nil : uid
     }
-    #endif
 
     /// The stored source when it isn't plugged in right now, so the picker still names it.
     private var missingStoredSourceID: Int? {
@@ -287,9 +281,7 @@ struct TimecodeSettingsView: View {
         Binding(
             get: {
                 if let id = config.linkSourceDeviceID { return "link:\(id)" }
-                #if os(macOS)
                 if let uid = config.ltcInput?.deviceUID { return "ltcdev:\(uid)" }
-                #endif
                 return "midi:\(config.timecodeMIDISourceID)"
             },
             set: { tag in
@@ -306,9 +298,7 @@ struct TimecodeSettingsView: View {
                         config.ltcChannel = 0
                     }
                     config.ltcDeviceUID = uid
-                    #if os(macOS)
                     config.ltcDeviceName = ltcInputs.devices.first { $0.uid == uid }?.name ?? config.ltcDeviceName
-                    #endif
                 } else if let midi = Int(tag.dropFirst("midi:".count)) {
                     config.linkSourceDeviceID = nil
                     config.linkSourceName = nil
@@ -341,7 +331,6 @@ struct TimecodeSettingsView: View {
                             Text("Saved source (not connected)").tag("midi:\(missing)")
                         }
                     }
-                    #if os(macOS)
                     Section("Audio (LTC)") {
                         ForEach(ltcInputs.devices) { device in
                             Text(device.name).tag("ltcdev:\(device.uid)")
@@ -350,7 +339,6 @@ struct TimecodeSettingsView: View {
                             Text("\(config.ltcDeviceName ?? "Saved input") (not connected)").tag("ltcdev:\(missing)")
                         }
                     }
-                    #endif
                     if !hub.availableSources.isEmpty || missingLinkSourceID != nil {
                         Section("Relay link") {
                             ForEach(hub.availableSources) { source in
@@ -365,7 +353,6 @@ struct TimecodeSettingsView: View {
                 .labelsHidden()
             }
 
-            #if os(macOS)
             if config.linkSourceDeviceID == nil, let uid = config.ltcInput?.deviceUID {
                 ModuleSettingsRow("Channel") {
                     LTCChannelPicker(deviceUID: uid, channel: Binding(
@@ -380,7 +367,6 @@ struct TimecodeSettingsView: View {
                 }
                 ModuleSettingsFootnote("Reads SMPTE LTC from this input channel. Relay listens only while a tile shows it.")
             }
-            #endif
 
             if hub.availableSources.isEmpty && config.linkSourceDeviceID == nil {
                 ModuleSettingsFootnote("To follow another Relay device's timecode, choose a source under Timecode in its Linked Computers settings.")
@@ -388,19 +374,14 @@ struct TimecodeSettingsView: View {
 
             Button("Refresh devices") {
                 service.refreshSources()
-                #if os(macOS)
                 ltcInputs.refreshDevices()
-                #endif
             }
             .dashboardLinkButtonStyle()
         }
-        #if os(macOS)
         .onAppear { ltcInputs.refreshDevices() }
-        #endif
     }
 }
 
-#if os(macOS)
 /// The channel choice under an LTC audio input.
 struct LTCChannelPicker: View {
     let deviceUID: String
@@ -417,7 +398,6 @@ struct LTCChannelPicker: View {
         }
     }
 }
-#endif
 
 enum TimecodeModulePlugin: DashboardModulePlugin {
     static var kind: DashboardModuleKind { .timecode }

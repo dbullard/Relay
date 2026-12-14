@@ -213,10 +213,8 @@ struct RelayDashboardApp: App {
 
                 _ = YamahaConsoleServiceRegistry.shared
 
-                #if os(macOS)
-                // Relays a DiGiCo iPad through this Mac for consoles that have sharing on.
+                // Relays a DiGiCo iPad through this computer for consoles that have sharing on.
                 DiGiCoIPadShareController.shared.start()
-                #endif
 
                 // Reads KLANG processors set up in Settings > Devices (read only).
                 KLANGProcessorHub.shared.start()

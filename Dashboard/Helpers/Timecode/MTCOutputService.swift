@@ -66,7 +66,6 @@ nonisolated enum MTCOutDestination: Hashable, Sendable {
 /// in as a timecode input (which could loop between devices).
 nonisolated var relayTimecodeOutputProperty: CFString { "RelayTimecodeOutput" as CFString }
 
-#if os(macOS)
 
 /// What `MTCOutputService` drives (a fake in tests, so they never create a MIDI port).
 protocol MTCOutputDriving: AnyObject, Sendable {
@@ -290,6 +289,7 @@ final class MTCOutputService: ObservableObject {
     /// One line for the settings: what MTC out is doing right now.
     func statusLine() -> String? {
         guard source != .off else { return nil }
+        if Self.needsChosenOutput(destination) { return "Choose a MIDI output to send timecode" }
         let (reading, failed) = engine.status
         if failed {
             return destination == .virtualPort ? "Can't send on the Relay Timecode port" : "Can't send to that MIDI output"
@@ -307,11 +307,23 @@ final class MTCOutputService: ObservableObject {
         }
     }
 
+    /// True on iPad until a real MIDI output is chosen: iPadOS doesn't let Relay make its
+    /// own port (that needs background audio, which Relay doesn't use).
+    nonisolated static func needsChosenOutput(_ destination: MTCOutDestination) -> Bool {
+        #if os(iOS)
+        return destination == .virtualPort
+        #else
+        return false
+        #endif
+    }
+
     private func apply() {
         releaseSource?()
         releaseSource = nil
         let provider: MTCOutputEngine.ReadingProvider?
         switch source {
+        case _ where Self.needsChosenOutput(destination):
+            provider = nil
         case .off:
             provider = nil
         case .link(let deviceID):
@@ -324,4 +336,3 @@ final class MTCOutputService: ObservableObject {
         engine.configure(provider: provider, destination: destination)
     }
 }
-#endif

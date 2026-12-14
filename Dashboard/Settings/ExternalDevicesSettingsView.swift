@@ -4132,11 +4132,9 @@ private struct ExternalDeviceDetailEditor: View {
                 if hasSelectedModel {
                     networkSection
 
-                    #if os(macOS)
                     if DiGiCoIPadShareController.isDiGiCoConsole(device) {
                         DiGiCoIPadShareCard(device: device)
                     }
-                    #endif
 
                     GroupBox {
                         TextEditor(text: Binding(
@@ -4862,7 +4860,7 @@ private struct DigicoPadHelpView: View {
                         }
                     }
 
-                    Text("Tip: The console enables only one DiGiCo Pad device at a time. To use a DiGiCo iPad alongside Relay, turn on DiGiCo iPad Sharing on this console's page in Relay on a Mac, and connect the iPad to that Mac instead of the console.")
+                    Text("Tip: The console enables only one DiGiCo Pad device at a time. To use a DiGiCo iPad alongside Relay, turn on DiGiCo iPad Sharing on this console's page in Relay, and connect the iPad to the computer running Relay instead of the console.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(.top, 4)

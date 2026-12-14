@@ -5,6 +5,9 @@ import os
 #if canImport(Darwin)
 import Darwin
 #endif
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // MARK: - Settings
 
@@ -674,7 +677,7 @@ nonisolated final class DiGiCoOSCHub: @unchecked Sendable {
         }
         guard bound == 0 else {
             let reason = errno == EADDRINUSE
-                ? "Port \(port) is already in use on this Mac."
+                ? "Port \(port) is already in use on this \(DiGiCoIPadShareController.thisDevice)."
                 : "Couldn't listen on port \(port) (\(String(cString: strerror(errno))))."
             close(fd)
             return .failure(SocketFailure(message: reason))
@@ -745,6 +748,9 @@ final class DiGiCoIPadShareController: ObservableObject {
     private var meterAddresses: [UUID: [String]] = [:]
     private var meterHandler: MeterHandler?
     private var devicesCancellable: AnyCancellable?
+    private var foregroundCancellable: AnyCancellable?
+    /// True while this relay has turned the iPad’s idle timer off.
+    private var keepsScreenAwake = false
     private var tapID: UUID?
     private var sleepActivity: NSObjectProtocol?
     private static let listenerOwner = "digico-ipad-share"
@@ -761,6 +767,32 @@ final class DiGiCoIPadShareController: ObservableObject {
                 // `$devices` publishes before the property changes; use the new value given.
                 self?.reconcile(devices: devices)
             }
+        #if os(iOS)
+        // iPadOS pauses Relay in the background and can take its sockets back, so the
+        // relay starts again from scratch when Relay returns to the front.
+        foregroundCancellable = NotificationCenter.default
+            .publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.restartAll() }
+            }
+        #endif
+    }
+
+    /// "Mac" or "iPad", for text about the computer Relay runs on.
+    nonisolated static var thisDevice: String {
+        #if os(iOS)
+        "iPad"
+        #else
+        "Mac"
+        #endif
+    }
+
+    /// Stops every running relay and starts the ones still wanted again.
+    func restartAll() {
+        guard !hubs.isEmpty else { return }
+        for hub in hubs.values { hub.stop() }
+        hubs.removeAll()
+        reconcile(devices: ExternalDevicesStore.shared.devices)
     }
 
     func settings(for deviceId: UUID) -> DiGiCoIPadShareSettings {
@@ -875,6 +907,12 @@ final class DiGiCoIPadShareController: ObservableObject {
                 ProcessInfo.processInfo.endActivity(activity)
                 sleepActivity = nil
             }
+            #if os(iOS)
+            if keepsScreenAwake {
+                UIApplication.shared.isIdleTimerDisabled = false
+                keepsScreenAwake = false
+            }
+            #endif
         } else {
             if tapID == nil {
                 let registry = self.registry
@@ -888,6 +926,13 @@ final class DiGiCoIPadShareController: ObservableObject {
                     reason: "Relaying a DiGiCo iPad to the console"
                 )
             }
+            #if os(iOS)
+            // The idle timer would lock the screen, and iPadOS then pauses Relay.
+            if !keepsScreenAwake {
+                UIApplication.shared.isIdleTimerDisabled = true
+                keepsScreenAwake = true
+            }
+            #endif
         }
         revision += 1
     }

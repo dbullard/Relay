@@ -57,7 +57,7 @@ Relay provides several utility modules that help you structure your dashboard, d
 ### Timecode
 - **Setup:** Add the Timecode module, then pick a **Source** in the inspector:
   - **MIDI:** MIDI timecode (MTC) from any MIDI input, or **Automatic (all sources)**. A DAW on the same Mac, a network MIDI session, or a USB MIDI interface all work.
-  - **Audio (LTC):** Linear timecode on an audio input and channel. Mac only.
+  - **Audio (LTC):** Linear timecode on an audio input and channel. On iPad, the input is one of the iPad's audio inputs (a USB audio interface, for example). iPadOS uses one input at a time for the whole app, so an LTC tile and a dB Reader or Live Transcription tile on a different input take turns.
   - **Relay link:** Timecode another linked Relay computer is sharing. The list appears once a linked computer shares timecode (see [Share timecode with linked computers](../../protocols/lan-sharing.md#share-timecode-with-linked-computers)).
 - **Features:** Monitors and displays incoming timecode data, ensuring operators stay synchronized with your DAW or lighting timeline.
 - **Frame rate:** Relay detects the frame rate on its own and shows it under the digits and in the inspector, for example **29.97 fps DF**. Drop-frame timecode uses a semicolon before the frames (`01:00:00;00`). Telling 23.976 from 24 fps, or 29.97 NDF from 30 fps, takes about three seconds of running timecode.

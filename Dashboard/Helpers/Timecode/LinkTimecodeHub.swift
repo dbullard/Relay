@@ -186,11 +186,7 @@ final class LinkTimecodeHub: ObservableObject {
     }
 
     private static var defaultLTCOpener: LTCShareOpener {
-        #if os(macOS)
         return { ref, onEvent in LTCInputService.shared.openShare(ref, onEvent: onEvent) }
-        #else
-        return { _, _ in nil }
-        #endif
     }
 
     private func applyShareSelection() {
