@@ -60,12 +60,17 @@ Fires when a specific word or phrase is detected in a live transcript.
 - **Setup:** Requires an active Live Transcription module. Add the node, link it to the transcription module, and enter one or more trigger words or phrases as separate rules.
 - **Features:** Enables voice-activated workflows, like advancing a slide or firing a cue when a speaker says a specific phrase. Each rule has its own output port, so a matched phrase can route to its own downstream action instead of every match sharing a single output.
 
-## PCO Plan Updated
+## Planning Center
 
-Fires when your connected Planning Center plan is loaded or refreshed in Relay.
+Fires on a Planning Center event for the tab's plan.
 
-- **Setup:** Select the PCO Service Type and Plan. An optional title filter limits the trigger to items whose title matches, so you can fire only when a specific item (like "Sermon") changes rather than any plan update. Cooldown defaults to 2 seconds.
-- **Features:** Useful for firing a lighting cue or notification exactly when a specific rundown item goes live, or resyncing a dashboard automatically whenever the plan changes.
+- **Setup:** Choose the event:
+  - **LIVE item changed:** Planning Center LIVE moved to another item. The new item's title is the payload.
+  - **LIVE item ran over:** the LIVE item reached the end of its planned length. Fires once per item.
+  - **Plan updated:** the plan was loaded or refreshed in Relay. Triggers made before LIVE events keep this event.
+  
+  An optional item filter limits the trigger to one item (like "Sermon"). Cooldown defaults to 2 seconds.
+- **Features:** Fire a lighting cue or a notification when the sermon goes live in Planning Center, or warn the stage when an item runs long. Relay checks LIVE every few seconds, so a LIVE event can arrive up to about 5 seconds after the change. It isn't for cues that need frame accuracy.
 
 ## App State Trigger
 

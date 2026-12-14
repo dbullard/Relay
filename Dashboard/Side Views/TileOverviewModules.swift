@@ -89,6 +89,7 @@ enum TileOverviewModules {
         case .consoleMeters: return "Console Meters"
         case .klangCue: return "KLANG Cue"
         case .musicPlayer: return "Music Player"
+        case .pcoLive: return "Planning Center LIVE"
         case .unsupported: return "Unsupported module"
         }
     }
@@ -123,6 +124,7 @@ enum TileOverviewModules {
         case .consoleMeters: return "slider.vertical.3"
         case .klangCue: return "headphones"
         case .musicPlayer: return "music.note"
+        case .pcoLive: return "dot.radiowaves.left.and.right"
         case .unsupported: return "questionmark.square.dashed"
         }
     }

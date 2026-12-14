@@ -86,12 +86,13 @@ enum SharedValueCatalog {
         disconnectedGroupIDs: Set<String> = [],
         transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:],
         klangSources: [KLANGSharedValueSource] = [],
-        music: (app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)? = nil
+        music: (app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)? = nil,
+        pcoLiveSources: [PCOLiveSharedValueSource] = []
     ) -> [SharedValueCatalogObservation] {
         liveObservations(
             now: now, timeZone: timeZone, clockFormats: clockFormats,
             proPresenterStatuses: proPresenterStatuses, transcriptionPayloads: transcriptionPayloads,
-            klangSources: klangSources, music: music
+            klangSources: klangSources, music: music, pcoLiveSources: pcoLiveSources
         ) + stableObservations(tabs: tabs, devices: devices, disconnectedGroupIDs: disconnectedGroupIDs)
     }
 
@@ -104,7 +105,8 @@ enum SharedValueCatalog {
         proPresenterStatuses: [UUID: ProPresenterSlideStatus] = [:],
         transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:],
         klangSources: [KLANGSharedValueSource] = [],
-        music: (app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)? = nil
+        music: (app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)? = nil,
+        pcoLiveSources: [PCOLiveSharedValueSource] = []
     ) -> [SharedValueCatalogObservation] {
         var result: [SharedValueCatalogObservation] = []
         let dateFormatter = posixFormatter("yyyy-MM-dd", timeZone: timeZone)
@@ -156,6 +158,9 @@ enum SharedValueCatalog {
         if let music {
             result.append(contentsOf: musicObservations(app: music.app, snapshot: music.snapshot))
         }
+        for source in pcoLiveSources {
+            result.append(contentsOf: pcoLiveObservations(source, now: now))
+        }
         return result
     }
 
@@ -179,6 +184,43 @@ enum SharedValueCatalog {
             result.append(.init(key: key + "artist", name: name + "_artist", payload: .text(track.artist), status: status))
             result.append(.init(key: key + "album", name: name + "_album", payload: .text(track.album), status: status))
             result.append(.init(key: key + "now_playing", name: name + "_now_playing", payload: .text(track.summary), status: status))
+        }
+        return result
+    }
+
+    /// A tab's Planning Center LIVE values, while something on this computer follows its plan.
+    /// Keys sit under the tab's other Planning Center values. The countdown is the item's full
+    /// length (LIVE tiles can show other countdowns).
+    static func pcoLiveObservations(_ source: PCOLiveSharedValueSource, now: Date) -> [SharedValueCatalogObservation] {
+        var result: [SharedValueCatalogObservation] = []
+        let key = "planningcenter:\(source.tabID):live:"
+        let name = "planning_center_\(source.tabName)_live_"
+        let status: SharedValueStatus = source.isFresh ? .live : .stale
+        let state = source.state
+        result.append(.init(key: key + "running", name: name + "running", payload: .boolean(state.isRunning), status: status))
+        let serverNow = now.addingTimeInterval(source.serverClockOffset)
+        guard let readout = PCOLiveClock.readout(state: state, outline: source.outline, mode: .fullItemLength, now: serverNow) else {
+            return result
+        }
+        func text(_ field: String, _ value: String?) {
+            guard let value, !value.isEmpty else { return }
+            result.append(.init(key: key + field, name: name + field, payload: .text(value), status: status))
+        }
+        text("current_title", readout.current?.title)
+        text("current_type", readout.current?.type)
+        text("next_title", readout.next?.title)
+        text("controller", state.controller?.name)
+        text("service_time", readout.serviceTimeName)
+        if let remaining = readout.remainingSeconds {
+            result.append(.init(key: key + "remaining_seconds", name: name + "remaining_seconds", payload: .number(Double(remaining)), status: status))
+            text("remaining", PCOLiveClock.format(seconds: remaining, signed: true))
+            result.append(.init(key: key + "overrun", name: name + "overrun", payload: .boolean(remaining < 0), status: status))
+        }
+        if let elapsed = readout.itemElapsedSeconds {
+            result.append(.init(key: key + "elapsed_seconds", name: name + "elapsed_seconds", payload: .number(Double(max(0, elapsed))), status: status))
+        }
+        if let drift = readout.driftSeconds {
+            result.append(.init(key: key + "drift_seconds", name: name + "drift_seconds", payload: .number(Double(drift)), status: status))
         }
         return result
     }
@@ -508,4 +550,15 @@ private struct ArithmeticParser {
         return Double(String(input[start..<index]))
     }
     private func peek() -> Character? { index < input.count ? input[index] : nil }
+}
+
+/// One tab's Planning Center LIVE state for the shared values.
+struct PCOLiveSharedValueSource: Equatable {
+    let tabID: UUID
+    let tabName: String
+    let state: PCOLiveState
+    let outline: PCOLivePlanOutline?
+    /// False once polls have stopped succeeding.
+    let isFresh: Bool
+    let serverClockOffset: TimeInterval
 }

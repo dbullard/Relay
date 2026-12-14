@@ -552,6 +552,8 @@ final class RelayDiagnosticsStore: ObservableObject {
             return "KLANG Cue"
         case .musicPlayer:
             return "Music Player"
+        case .pcoLive:
+            return "Planning Center LIVE"
         case .unsupported:
             return "Unsupported module"
         }

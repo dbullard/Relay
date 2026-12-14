@@ -690,7 +690,8 @@ final class SharedValueSourceCoordinator {
                     klangSources: klangSources,
                     // Only once something uses the player, so a Relay that never plays music
                     // gets no music values.
-                    music: musicHub.isMonitoring ? (musicHub.app, musicHub.snapshot) : nil
+                    music: musicHub.isMonitoring ? (musicHub.app, musicHub.snapshot) : nil,
+                    pcoLiveSources: self.pcoLiveSources()
                 )
                 let stable = self.stableCatalogObservations(
                     devices: ExternalDevicesStore.shared.devices,
@@ -747,6 +748,28 @@ final class SharedValueSourceCoordinator {
                     )
                 }
             }
+    }
+
+    /// LIVE state for each tab whose plan something on this computer follows.
+    private func pcoLiveSources(now: Date = Date()) -> [PCOLiveSharedValueSource] {
+        let live = PCOLiveStatusService.shared
+        guard !live.states.isEmpty else { return [] }
+        var sources: [PCOLiveSharedValueSource] = []
+        for tab in tabs {
+            guard let serviceTypeID = tab.serviceTypeID, let planID = tab.planID else { continue }
+            let key = PCOLiveStatusService.key(serviceTypeID: serviceTypeID, planID: planID)
+            guard let state = live.state(for: key) else { continue }
+            let lastSuccess = live.lastSuccessAt[key] ?? .distantPast
+            sources.append(PCOLiveSharedValueSource(
+                tabID: tab.id,
+                tabName: tab.name,
+                state: state,
+                outline: live.outline(for: key),
+                isFresh: now.timeIntervalSince(lastSuccess) < PCOLiveStatusService.failureInterval * 2,
+                serverClockOffset: PCOClient.serverClockOffset
+            ))
+        }
+        return sources
     }
 
     private func reconcileWirelessServices() {

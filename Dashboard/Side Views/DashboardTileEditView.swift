@@ -1803,6 +1803,7 @@ extension DashboardTileEditView {
         case .consoleMeters: AnyView(moduleSettings_consoleMeters(module: module))
         case .klangCue: AnyView(moduleSettings_klangCue(module: module))
         case .musicPlayer: AnyView(moduleSettings_musicPlayer(module: module))
+        case .pcoLive: AnyView(moduleSettings_pcoLive(module: module))
         case .unsupported:
             AnyView(UnavailableModuleView(
                 title: moduleLabel(for: module),
@@ -1886,6 +1887,8 @@ extension DashboardTileEditView {
             onAddModule(.pcoRundown)
         case "pcoTeamAssignments":
             onAddModule(.pcoTeamAssignments)
+        case "pcoLive":
+            onAddModule(.pcoLive(PCOLiveModuleModel()))
         case "rosterTeamAssignments":
             onAddModule(.rosterTeamAssignments)
         case "separator":
@@ -2484,6 +2487,7 @@ extension DashboardTileEditView {
         case .consoleMeters: return "consoleMeters"
         case .klangCue: return "klangCue"
         case .musicPlayer: return "musicPlayer"
+        case .pcoLive: return "pcoLive"
         case .unsupported: return "unsupported"
         }
     }
@@ -2610,6 +2614,8 @@ extension DashboardTileEditView {
             return "KLANG Cue"
         case .musicPlayer:
             return "Music Player"
+        case .pcoLive:
+            return "Planning Center LIVE"
         case .unsupported:
             return "Unsupported module"
         }

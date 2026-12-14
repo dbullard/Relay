@@ -98,6 +98,56 @@ public struct ItemAttr: Decodable, Hashable {
     public let custom_arrangement_sequence_short: [String]?
 }
 
+extension ItemAttr {
+    private enum CodingKeys: String, CodingKey {
+        case title, item_type, length, key_name, description, html_details, sequence, service_position
+        case custom_arrangement_sequence, custom_arrangement_sequence_full, custom_arrangement_sequence_short
+    }
+
+    /// Lenient: one odd field mustn't fail the whole plan's items. Planning Center has sent
+    /// `custom_arrangement_sequence_full` entries that aren't strings (seen 2026-12-13).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try? c.decodeIfPresent(String.self, forKey: .title)
+        item_type = try? c.decodeIfPresent(String.self, forKey: .item_type)
+        length = (try? c.decodeIfPresent(Int.self, forKey: .length))
+            ?? (try? c.decodeIfPresent(Double.self, forKey: .length)).flatMap { $0.map { Int($0) } }
+        key_name = try? c.decodeIfPresent(String.self, forKey: .key_name)
+        description = try? c.decodeIfPresent(String.self, forKey: .description)
+        html_details = try? c.decodeIfPresent(String.self, forKey: .html_details)
+        sequence = try? c.decodeIfPresent(Int.self, forKey: .sequence)
+        service_position = try? c.decodeIfPresent(String.self, forKey: .service_position)
+        custom_arrangement_sequence = Self.sectionNames(c, .custom_arrangement_sequence)
+        custom_arrangement_sequence_full = Self.sectionNames(c, .custom_arrangement_sequence_full)
+        custom_arrangement_sequence_short = Self.sectionNames(c, .custom_arrangement_sequence_short)
+    }
+
+    /// Section names from strings, numbers or `{label, number}` / `{name}` objects; other
+    /// entries are skipped.
+    private static func sectionNames(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> [String]? {
+        guard let values = try? c.decodeIfPresent([PCODynamic].self, forKey: key) else { return nil }
+        return values.compactMap { value -> String? in
+            switch value {
+            case .string(let text): return text
+            case .int(let n): return String(n)
+            case .double(let n): return String(n)
+            case .obj(let fields):
+                func text(_ key: String) -> String? {
+                    switch fields[key] {
+                    case .string(let t)?: return t.isEmpty ? nil : t
+                    case .int(let n)?: return String(n)
+                    default: return nil
+                    }
+                }
+                if let name = text("name") { return name }
+                guard let label = text("label") else { return nil }
+                return [label, text("number")].compactMap { $0 }.joined(separator: " ")
+            default: return nil
+            }
+        }
+    }
+}
+
 public struct ItemTimeAttr: Decodable, Hashable {
     public let starts_at: String?
     public let live_start_at: String?

@@ -36,10 +36,13 @@ public final class PCOClient {
     private static let log = Logger(subsystem: "Relay", category: "PCO")
     private static let requestGate = PCORequestGate()
 
+    /// Paces every Planning Center request: at least 0.5 s apart, a pause after a 429 for as
+    /// long as its Retry-After says, and a slower pace when the rate headers show the budget
+    /// nearly spent (Planning Center's Developer Terms §7 ask for both).
     private actor PCORequestGate {
         private var lastRequestAt: Date = .distantPast
         private var cooldownUntil: Date?
-        private let minInterval: TimeInterval = 0.5
+        private var minInterval: TimeInterval = PCORateLimitPacing.normalInterval
 
         func waitForTurn() async {
             let now = Date()
@@ -48,7 +51,7 @@ public final class PCOClient {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
 
-            let elapsed = now.timeIntervalSince(lastRequestAt)
+            let elapsed = Date().timeIntervalSince(lastRequestAt)
             if elapsed < minInterval {
                 let delay = minInterval - elapsed
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
@@ -57,11 +60,29 @@ public final class PCOClient {
             lastRequestAt = Date()
         }
 
-        func noteRateLimited() {
-            cooldownUntil = Date().addingTimeInterval(10.0)
+        func noteRateLimited(retryAfter: TimeInterval) {
+            cooldownUntil = Date().addingTimeInterval(retryAfter)
             lastRequestAt = Date()
         }
+
+        func noteRateHeaders(_ state: PCORateLimitPacing.State?) {
+            minInterval = PCORateLimitPacing.interval(for: state)
+        }
     }
+
+    /// How far the server's clock is ahead of this computer's, from the last response's
+    /// `Date` header (smoothed). LIVE countdowns use it so a Mac clock that's off by a few
+    /// seconds doesn't skew them.
+    @MainActor static private(set) var serverClockOffset: TimeInterval = 0
+    @MainActor private static var hasServerClockOffset = false
+
+    @MainActor static func noteServerDate(_ serverDate: Date, receivedAt: Date = Date()) {
+        let sample = serverDate.timeIntervalSince(receivedAt)
+        // The header has whole-second resolution: average samples to settle near the truth.
+        serverClockOffset = hasServerClockOffset ? serverClockOffset * 0.8 + sample * 0.2 : sample
+        hasServerClockOffset = true
+    }
+
     private let tokenStore: TokenStore?
     private let oauth: OAuthService?
 
@@ -126,6 +147,7 @@ public final class PCOClient {
                 throw NSError(domain: "PCO", code: -1,
                               userInfo: [NSLocalizedDescriptionKey: "No HTTP response for \(url.absoluteString)"])
             }
+            await Self.observe(http)
             guard (200..<300).contains(http.statusCode) else {
                 if http.statusCode == 401,
                    let oauth = self.oauth,
@@ -142,6 +164,7 @@ public final class PCOClient {
                         retryReq.setValue("application/json", forHTTPHeaderField: "Accept")
                         retryReq.setValue("PCO-MacApp/1.0", forHTTPHeaderField: "User-Agent")
                         let (retryData, retryResp) = try await self.session.data(for: retryReq)
+                        if let retryHTTP = retryResp as? HTTPURLResponse { await Self.observe(retryHTTP) }
                         guard let retryHTTP = retryResp as? HTTPURLResponse, (200..<300).contains(retryHTTP.statusCode) else {
                             let bodyText = String(data: retryData, encoding: .utf8) ?? "<non-utf8 \(retryData.count) bytes>"
                             throw NSError(domain: "PCO", code: (retryResp as? HTTPURLResponse)?.statusCode ?? -1,
@@ -157,7 +180,9 @@ public final class PCOClient {
                     let message = "HTTP 429 \(url.path)\n\(bodyText)"
                     print("[PCO] \(message)")
                     Self.log.error("\(message, privacy: .public)")
-                    await Self.requestGate.noteRateLimited()
+                    await Self.requestGate.noteRateLimited(
+                        retryAfter: PCORateLimitPacing.retryAfter(http.value(forHTTPHeaderField: "Retry-After"))
+                    )
                 }
                 logPCOError("HTTP \(http.statusCode) \(url.path)", key: "pco_http_\(http.statusCode)_\(url.path)")
                 throw NSError(domain: "PCO", code: http.statusCode,
@@ -191,6 +216,19 @@ public final class PCOClient {
                                 "PCO transport error: \(urlErr.localizedDescription) (code \(urlErr.code.rawValue))"])
             }
             throw error
+        }
+    }
+
+    /// Rate headers and the server clock, from any response.
+    private static func observe(_ http: HTTPURLResponse) async {
+        await requestGate.noteRateHeaders(PCORateLimitPacing.State(
+            limit: http.value(forHTTPHeaderField: "X-PCO-API-Request-Rate-Limit"),
+            count: http.value(forHTTPHeaderField: "X-PCO-API-Request-Rate-Count"),
+            period: http.value(forHTTPHeaderField: "X-PCO-API-Request-Rate-Period")
+        ))
+        if let dateText = http.value(forHTTPHeaderField: "Date"),
+           let serverDate = PCORateLimitPacing.httpDate(dateText) {
+            await MainActor.run { noteServerDate(serverDate) }
         }
     }
 
@@ -426,17 +464,17 @@ public final class PCOClient {
         return ItemsAndTimes(items: items, planTimes: times)
     }
 
-    /// The item a Services LIVE controller is on for this plan; `notRunning` when no session
-    /// has a current item.
+    /// Planning Center LIVE for this plan: the current and next item, who runs it, and what
+    /// the signed-in person may do. `.notRunning` when no session has a current item.
     @MainActor
-    func fetchLiveCurrentItem(serviceTypeID: String, planID: String) async throws -> PCOLiveCurrentItem {
+    func fetchLiveState(serviceTypeID: String, planID: String) async throws -> PCOLiveState {
         let base = "https://api.planningcenteronline.com/services/v2/service_types/\(serviceTypeID)/plans/\(planID)/live"
         guard let url = URL(string: base) else {
             throw NSError(domain: "PCOClient", code: -2,
                           userInfo: [NSLocalizedDescriptionKey: "Invalid URL constructed from API data: \(base)"])
         }
-        let envelope: PCOLiveEnvelope = try await get(url, query: ["include": "current_item_time"])
-        return PCOLiveCurrentItem(envelope: envelope)
+        let envelope: PCOLiveEnvelope = try await get(url, query: ["include": "current_item_time,next_item_time,controller"])
+        return PCOLiveState(envelope: envelope)
     }
 
     // MARK: - Item leaders
@@ -1263,5 +1301,63 @@ public final class PCOClient {
         }
 
         return out
+    }
+}
+
+/// Pacing from Planning Center's rate headers (read, never hard-coded: limits can change).
+enum PCORateLimitPacing {
+    /// Spacing between requests while the budget is comfortable.
+    static let normalInterval: TimeInterval = 0.5
+    /// Past this share of the budget, requests slow down.
+    static let slowDownShare = 0.8
+    /// Used when a 429 has no usable Retry-After.
+    static let defaultRetryAfter: TimeInterval = 10
+
+    struct State: Equatable {
+        let limit: Int
+        let count: Int
+        /// The window in seconds ("20 seconds" → 20).
+        let periodSeconds: TimeInterval
+
+        init(limit: Int, count: Int, periodSeconds: TimeInterval) {
+            self.limit = limit
+            self.count = count
+            self.periodSeconds = periodSeconds
+        }
+
+        /// Nil unless limit and count are both whole numbers and the limit is positive.
+        init?(limit: String?, count: String?, period: String?) {
+            guard let limit = limit.flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), limit > 0,
+                  let count = count.flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }) else { return nil }
+            let seconds = period.flatMap { text in
+                text.split(separator: " ").first.flatMap { Double($0) }
+            } ?? 20
+            self.init(limit: limit, count: count, periodSeconds: max(1, seconds))
+        }
+    }
+
+    /// Spacing for the next request: normal, or the rest of the window spread over what's
+    /// left of the budget once past `slowDownShare`.
+    static func interval(for state: State?) -> TimeInterval {
+        guard let state, Double(state.count) >= Double(state.limit) * slowDownShare else { return normalInterval }
+        let remaining = max(1, state.limit - state.count)
+        return max(normalInterval, min(state.periodSeconds, state.periodSeconds / Double(remaining)))
+    }
+
+    /// Seconds from a Retry-After header (whole seconds or an HTTP date), at least 1 s.
+    static func retryAfter(_ header: String?, now: Date = Date()) -> TimeInterval {
+        guard let header = header?.trimmingCharacters(in: .whitespaces), !header.isEmpty else { return defaultRetryAfter }
+        if let seconds = Double(header) { return max(1, seconds) }
+        if let date = httpDate(header) { return max(1, date.timeIntervalSince(now)) }
+        return defaultRetryAfter
+    }
+
+    /// An RFC 7231 HTTP date ("Sun, 13 Dec 2026 20:51:00 GMT").
+    static func httpDate(_ text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter.date(from: text)
     }
 }

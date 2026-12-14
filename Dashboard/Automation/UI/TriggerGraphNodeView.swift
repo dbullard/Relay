@@ -165,7 +165,7 @@ struct TriggerGraphNodeView: View {
         if key.contains("wordTrigger") { return "Emit events when specific words are spoken." }
         if key.contains("dbThreshold") { return "Emit events when a SPL Meter crosses the selected threshold." }
         if key.contains("manualTrigger") { return "Manually fire a trigger event for testing." }
-        if key.contains("pcoItemChanged") { return "Fires when the Planning Center service plan is loaded or refreshed in Relay." }
+        if key.contains("pcoItemChanged") { return "Fires when Planning Center LIVE moves to the next item or an item runs over, or when the plan is loaded or refreshed in Relay." }
         if key.contains("musicPlayer") { return "Fires when Spotify on this Mac changes track, starts, pauses or quits." }
         if key.contains("appState") { return "Emit events on app launch, live mode changes, or tab switches." }
         if key.contains("proPresenterTrigger") { return "Emit events when the ProPresenter slide, presentation, message, or timer changes." }
@@ -2048,13 +2048,32 @@ struct TriggerGraphNodeView: View {
 
     private var pcoItemChangedSettings: some View {
         let cfg = pcoItemChangedCfg
+        let event = cfg.wrappedValue.event
         let cleanTitles = pcoRundownSnapshotTitles
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let selectedFilter = cfg.wrappedValue.titleFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let anyLabel = event.isLive ? "Any item" : "Any plan update"
 
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Only fire when plan includes")
+            HStack(spacing: 10) {
+                Text("Event")
+                    .font(.caption)
+                    .opacity(0.8)
+                    .frame(width: 60, alignment: .leading)
+                GraphPicker("", selection: Binding<DashboardGraph.PCOItemChangedTriggerConfig.Event>(
+                    get: { cfg.wrappedValue.event },
+                    set: { var v = cfg.wrappedValue; v.event = $0; cfg.wrappedValue = v }
+                )) {
+                    ForEach(DashboardGraph.PCOItemChangedTriggerConfig.Event.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .labelsHidden()
+                .graphPickerStyle(.menu)
+            }
+
+            Text(event.isLive ? "Only for the item" : "Only fire when plan includes")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 
@@ -2080,7 +2099,7 @@ struct TriggerGraphNodeView: View {
                         .font(.caption2)
                         .buttonStyle(GraphBorderlessButtonStyle())
                     } else {
-                        Text("Will fire on any plan update once a plan is loaded.")
+                        Text(event.isLive ? "Will fire for any item." : "Will fire on any plan update once a plan is loaded.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -2091,7 +2110,7 @@ struct TriggerGraphNodeView: View {
                     get: { selectedFilter },
                     set: { var v = cfg.wrappedValue; v.titleFilter = $0; cfg.wrappedValue = v }
                 )) {
-                    Text("Any plan update").tag("")
+                    Text(anyLabel).tag("")
                     Divider()
                     ForEach(cleanTitles, id: \.self) { title in
                         Text(title).tag(title)
@@ -2099,18 +2118,12 @@ struct TriggerGraphNodeView: View {
                 }
                 .labelsHidden()
                 .graphPickerStyle(.menu)
-
-                if !selectedFilter.isEmpty {
-                    Text("Fires only when the loaded plan contains \"\(selectedFilter)\".")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("Fires whenever the plan is loaded or refreshed in Relay.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
             }
+
+            Text(Self.pcoTriggerExplanation(event: event, filter: selectedFilter))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Text("Cooldown (s)")
@@ -2159,6 +2172,20 @@ struct TriggerGraphNodeView: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 60)
             }
+        }
+    }
+
+    static func pcoTriggerExplanation(event: DashboardGraph.PCOItemChangedTriggerConfig.Event, filter: String) -> String {
+        let item = filter.isEmpty ? "" : " \"\(filter)\""
+        switch event {
+        case .planUpdated:
+            return filter.isEmpty
+                ? "Fires whenever the plan is loaded or refreshed in Relay."
+                : "Fires only when the loaded plan contains \"\(filter)\"."
+        case .liveItemChanged:
+            return "Fires when Planning Center LIVE moves to\(filter.isEmpty ? " another item" : item), for the tab's plan. Relay checks LIVE every few seconds, so it can fire up to 5 s late. The new item's title is the payload."
+        case .liveItemOverran:
+            return "Fires once when the LIVE item\(item) reaches the end of its planned length."
         }
     }
 

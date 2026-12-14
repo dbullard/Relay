@@ -122,6 +122,11 @@ final class GraphAutomationRuntime: ObservableObject {
         tabSnapshotLock.lock()
         cachedUniversalGraph = graph
         tabSnapshotLock.unlock()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { reconcilePCOLiveTriggerSubscriptions() }
+        } else {
+            Task { @MainActor [weak self] in self?.reconcilePCOLiveTriggerSubscriptions() }
+        }
     }
 
     func effectiveGraph(for tab: DashboardTab) -> DashboardGraph? {
@@ -171,6 +176,7 @@ final class GraphAutomationRuntime: ObservableObject {
             lastKnownActiveTab = nil
         }
         tabSnapshotLock.unlock()
+        reconcilePCOLiveTriggerSubscriptions()
     }
 
     /// Explicitly set the current active tab value (recommended from owning views).
@@ -668,6 +674,20 @@ final class GraphAutomationRuntime: ObservableObject {
             .receive(on: queue)
             .sink { [weak self] note in
                 self?.handleMusicPlayerEvent(note)
+            }
+            .store(in: &cancellables)
+
+        center.publisher(for: .pcoLiveItemChanged)
+            .receive(on: queue)
+            .sink { [weak self] note in
+                self?.handlePCOLiveEvent(note, event: .liveItemChanged)
+            }
+            .store(in: &cancellables)
+
+        center.publisher(for: .pcoLiveItemOverran)
+            .receive(on: queue)
+            .sink { [weak self] note in
+                self?.handlePCOLiveEvent(note, event: .liveItemOverran)
             }
             .store(in: &cancellables)
 
@@ -1409,9 +1429,8 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
-    // NOTE: This currently fires when `pcoRundownSnapshotTitles` changes (plan loaded/refreshed),
-    // not when the live-service current item advances. PCO Live integration (subscribe to PCO's
-    // Live API WebSocket to track the current item in real time) is the planned future path.
+    /// "Plan updated": fires when `pcoRundownSnapshotTitles` changes (plan loaded/refreshed).
+    /// LIVE events come through `handlePCOLiveEvent`.
     private func handlePCOItemChanged(_ note: Notification) {
         guard isEnabled else { return }
         let titles = (note.userInfo?["titles"] as? [String]) ?? []
@@ -1421,7 +1440,7 @@ final class GraphAutomationRuntime: ObservableObject {
         let tabs = tabsToProcess()
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
-            for (key, cfg) in graph.pcoItemChangedConfigByNodeId {
+            for (key, cfg) in graph.pcoItemChangedConfigByNodeId where cfg.event == .planUpdated {
                 let nodeId = resolveTriggerNodeId(key: key, cfgAny: cfg, graph: graph)
 
                 let filter = cfg.titleFilter.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1448,6 +1467,46 @@ final class GraphAutomationRuntime: ObservableObject {
                         TriggerNodeUserInfoKeys.triggerNodeId: nodeId,
                         TriggerNodeUserInfoKeys.payloadText: firstTitle,
                         "source": "runtime.pcoItemChanged",
+                        "timestamp": Date()
+                    ]
+                )
+            }
+        }
+    }
+
+    /// Planning Center LIVE moved on or an item ran over (`PCOLiveStatusService`). Fires the
+    /// Planning Center triggers set to that event, on the graphs that run now, when the plan
+    /// is one of this dashboard's tabs' plans.
+    private func handlePCOLiveEvent(_ note: Notification, event: DashboardGraph.PCOItemChangedTriggerConfig.Event) {
+        guard isEnabled else { return }
+        let info = note.userInfo ?? [:]
+        let planID = info[PCOLiveStatusService.UserInfoKey.planID] as? String ?? ""
+        let title = (info[PCOLiveStatusService.UserInfoKey.title] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !planID.isEmpty, readActiveTabs().contains(where: { $0.planID == planID }) else { return }
+
+        for tab in tabsToProcess() {
+            guard let graph = effectiveGraph(for: tab) else { continue }
+            for (key, cfg) in graph.pcoItemChangedConfigByNodeId where cfg.event == event {
+                let nodeId = resolveTriggerNodeId(key: key, cfgAny: cfg, graph: graph)
+                guard Self.pcoLiveTriggerMatches(filter: cfg.titleFilter, title: title) else { continue }
+
+                let now = Date().timeIntervalSince1970
+                let last = lastSynthesizedFireByTriggerId[nodeId] ?? 0
+                guard (now - last) >= max(synthFireMinInterval, cfg.cooldownSeconds) else { continue }
+                lastSynthesizedFireByTriggerId[nodeId] = now
+
+                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: nodeId)
+                      || !directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: nodeId).isEmpty
+                else { continue }
+
+                NotificationCenter.default.post(
+                    name: TriggerNodeNotifications.fired,
+                    object: nil,
+                    userInfo: [
+                        TriggerNodeUserInfoKeys.triggerNodeId: nodeId,
+                        TriggerNodeUserInfoKeys.payloadText: title,
+                        "source": event == .liveItemChanged ? "runtime.pcoLiveItemChanged" : "runtime.pcoLiveItemOverran",
                         "timestamp": Date()
                     ]
                 )
@@ -1500,6 +1559,57 @@ final class GraphAutomationRuntime: ObservableObject {
         hasStartedMusicMonitoring = true
         DispatchQueue.main.async {
             MainActor.assumeIsolated { MusicPlayerHub.shared.startMonitoring() }
+        }
+    }
+
+    /// An empty filter matches any item; otherwise the exact title, ignoring case.
+    nonisolated static func pcoLiveTriggerMatches(filter: String, title: String) -> Bool {
+        let filter = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !filter.isEmpty else { return true }
+        return title.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(filter) == .orderedSame
+    }
+
+    // MARK: Following LIVE for triggers
+
+    /// Plans followed for LIVE triggers: plan key -> subscription token.
+    @MainActor private var pcoLiveTriggerTokens: [String: UUID] = [:]
+
+    /// The plans to follow so LIVE triggers can fire: every tab's plan, when any graph has a
+    /// Planning Center trigger set to a LIVE event; none otherwise.
+    nonisolated static func pcoLivePlanKeys(tabs: [DashboardTab], universalGraph: DashboardGraph?) -> Set<String> {
+        let graphs = tabs.compactMap(\.graph) + [universalGraph].compactMap { $0 }
+        let wantsLive = graphs.contains { graph in
+            graph.pcoItemChangedConfigByNodeId.values.contains { $0.event.isLive }
+        }
+        guard wantsLive else { return [] }
+        var keys: Set<String> = []
+        for tab in tabs {
+            let serviceTypeID = (tab.serviceTypeID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let planID = (tab.planID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !serviceTypeID.isEmpty, !planID.isEmpty else { continue }
+            keys.insert(PCOLiveStatusService.key(serviceTypeID: serviceTypeID, planID: planID))
+        }
+        return keys
+    }
+
+    @MainActor
+    private func reconcilePCOLiveTriggerSubscriptions() {
+        let universal: DashboardGraph? = {
+            tabSnapshotLock.lock()
+            defer { tabSnapshotLock.unlock() }
+            return cachedUniversalGraph
+        }()
+        let wanted = UserDefaults.standard.bool(forKey: "dashboard_pco_connected")
+            ? Self.pcoLivePlanKeys(tabs: activeTabs, universalGraph: universal)
+            : []
+        let service = PCOLiveStatusService.shared
+        for (key, token) in pcoLiveTriggerTokens where !wanted.contains(key) {
+            service.unsubscribe(token)
+            pcoLiveTriggerTokens[key] = nil
+        }
+        for key in wanted where pcoLiveTriggerTokens[key] == nil {
+            guard let parts = PCOLiveStatusService.parts(of: key) else { continue }
+            pcoLiveTriggerTokens[key] = service.subscribe(serviceTypeID: parts.serviceTypeID, planID: parts.planID)
         }
     }
 
