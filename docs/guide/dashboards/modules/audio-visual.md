@@ -101,6 +101,25 @@ Keep your dashboard in sync with your playback rigs by monitoring and controllin
 
 ---
 
+## Music Player `Preview`
+
+Shows what's playing in Spotify or Apple Music, with play, skip, volume and a Fade Out button.
+
+### Setup
+1. Set up the player under **Settings → Music**: Spotify or Apple Music on this Mac, or Spotify on another computer through your Spotify account. See [Music](../../integrations/music.md).
+2. Add the Music Player module to a tile and choose the player.
+
+It carries a Preview badge because it is new, but it doesn't need the Preview switch.
+
+### Features
+- **Now playing:** song, artist, album art and status (Playing, Paused, Fading). With the Spotify account player, the playlist it's playing from.
+- **Transport and volume:** previous, play/pause, next, and a volume slider.
+- **Fade Out:** fades to silence over a set length, pauses, then puts the volume back. Press it again to stop the fade.
+- **Playlists menu:** start one of the account's playlists from the tile (Apple Music and the Spotify account).
+- **Live Mode:** the controls work in Live Mode, or also while editing if you turn on **Allow while editing**.
+
+---
+
 ## Live Transcription
 
 Converts a selected audio input into scrolling text on the dashboard. This is incredibly useful for providing live cues or context to operators without an intercom.

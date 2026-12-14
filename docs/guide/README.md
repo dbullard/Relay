@@ -37,6 +37,7 @@ These pages live in the repository so they can be improved with pull requests. F
 - [KLANG in-ear processors](integrations/klang.md)
 - [NDI](integrations/ndi.md)
 - [Smart lights](integrations/lighting.md)
+- [Music: Spotify and Apple Music](integrations/music.md) (Preview badge; Spotify on another computer needs your own Spotify developer app)
 - [Vista](integrations/vista.md)
 - [YouTube Live](integrations/youtube-live.md) (Preview feature, needs your own Google OAuth client)
 

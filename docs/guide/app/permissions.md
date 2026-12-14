@@ -32,6 +32,10 @@ Needed for:
 
 May be required for system-audio transcription workflows depending on how audio is sourced. Unlike the permissions above, this one doesn't have its own row in **Access**, under `Relay > Settings` — check its status directly in macOS under `System Settings > Privacy & Security > Screen & System Audio Recording`.
 
+### Automation (controlling Spotify and Music)
+
+Needed for the [Music Player](../integrations/music.md) to control the Spotify or Music app on this Mac. macOS asks once per app the first time Relay controls it. If you chose **Don’t Allow**, turn it on under `System Settings > Privacy & Security > Automation`, under **Relay**. **Settings → Music** shows each app’s status and links there.
+
 ## After changing a permission
 
 Quit and reopen Relay, then test again.

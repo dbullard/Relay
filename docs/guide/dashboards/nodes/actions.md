@@ -66,6 +66,13 @@ Send control commands to a connected wireless receiver.
 - **Setup:** Select a configured Shure or Sennheiser device — each brand is its own action node.
 - **Features:** Mute or unmute a channel and adjust other supported per-channel settings without leaving the automation graph.
 
+## Music Player
+
+Control Spotify or Apple Music.
+
+- **Setup:** Choose the player (Spotify or Apple Music on this Mac, or the Spotify account) under **Settings → Music**, then the command.
+- **Features:** Play, pause, skip, start a playlist, album or song from the beginning, set or fade the volume, fade out and pause, play and fade in, and turn shuffle or repeat on or off. Use it to fade walk-in music when the service starts. See [Music](../../integrations/music.md) for the full guide.
+
 ## Smart Light Control `Preview`
 
 Control your environment's lighting.
