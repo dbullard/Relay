@@ -68,6 +68,7 @@ enum DashboardCanvasCullingPolicy {
              .time,
              .button,
              .klangCue,             // sends through the always-running KLANG hub
+             .musicPlayer,          // reads through the shared MusicPlayerHub
              .unsupported:          // static placeholder for a module this build can't read
             return false
         }

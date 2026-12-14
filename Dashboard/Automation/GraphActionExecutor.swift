@@ -416,6 +416,23 @@ enum GraphActionExecutor {
                 reportRunStatus(.failed(refusal.localizedDescription), nodeId: nodeId)
             }
 
+        case "action.musicPlayer":
+            let cfg = graph.musicActionConfigByNodeId[nodeId.uuidString] ?? MusicActionConfig()
+            switch cfg.command {
+            case .failure(let error):
+                reportRunStatus(.failed(error.localizedDescription), nodeId: nodeId)
+            case .success(let command):
+                reportRunStatus(.running, nodeId: nodeId)
+                Task { @MainActor in
+                    switch await MusicPlayerHub.shared.perform(command, source: "Automation") {
+                    case .success(let summary):
+                        reportRunStatus(.succeeded("\(cfg.app.title): \(summary)"), nodeId: nodeId)
+                    case .failure(let error):
+                        reportRunStatus(.failed(error.localizedDescription), nodeId: nodeId)
+                    }
+                }
+            }
+
         case "action.proPresenterTrigger":
             let cfg = graph.proPresenterTriggerActionConfigByNodeId[nodeId.uuidString]
                 ?? DashboardGraph.ProPresenterTriggerActionConfig()

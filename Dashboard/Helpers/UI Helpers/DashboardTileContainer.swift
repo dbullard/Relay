@@ -198,6 +198,7 @@ struct DashboardTileContainer: View {
         case .spectrograph: return "spectrograph"
         case .consoleMeters: return "consoleMeters"
         case .klangCue: return "klangCue"
+        case .musicPlayer: return "musicPlayer"
         case .pcoLive: return "pcoLive"
         case .unsupported: return "unsupported"
         }
@@ -2315,7 +2316,7 @@ struct DashboardTileContainer: View {
             // Drawn by the unavailable-module placeholder above; never reached.
             EmptyView()
 
-        case .rta, .spectrograph, .consoleMeters, .klangCue, .pcoLive:
+        case .rta, .spectrograph, .consoleMeters, .klangCue, .pcoLive, .musicPlayer:
             if let plugin = DashboardModuleRegistry.plugin(for: module.kind) {
                 let moduleBinding = DashboardTileModuleBinding.binding(for: module, tile: tileBinding)
                 plugin.tileView(

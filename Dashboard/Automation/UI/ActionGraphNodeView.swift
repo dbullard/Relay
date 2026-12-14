@@ -26,6 +26,7 @@ enum DashboardActionKind: String, CaseIterable {
     case shureSend = "action.shureSend"
     case sennheiserSend = "action.sennheiserSend"
     case klang = "action.klang"
+    case musicPlayer = "action.musicPlayer"
 
     init?(key: String) {
         self.init(rawValue: key)
@@ -45,6 +46,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .shureSend: return "Shure Wireless"
         case .sennheiserSend: return "Sennheiser Wireless"
         case .klang: return "KLANG"
+        case .musicPlayer: return "Music Player"
         }
     }
 
@@ -62,6 +64,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .shureSend: return "Send control commands to a Shure receiver"
         case .sennheiserSend: return "Send control commands to a Sennheiser receiver"
         case .klang: return "Cue, mute, level or snapshot commands for a KLANG processor"
+        case .musicPlayer: return "Play, pause, skip, volume or fade Spotify on this Mac"
         }
     }
 
@@ -79,6 +82,7 @@ enum DashboardActionKind: String, CaseIterable {
         case .shureSend: return "dot.radiowaves.left.and.right"
         case .sennheiserSend: return "dot.radiowaves.left.and.right"
         case .klang: return "headphones"
+        case .musicPlayer: return "music.note"
         }
     }
 }

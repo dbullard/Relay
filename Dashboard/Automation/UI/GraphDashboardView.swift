@@ -691,6 +691,8 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.sennheiserSendActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "action.klang":
         tab.graph?.klangActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case "action.musicPlayer":
+        tab.graph?.musicActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "utility.delay":
         tab.graph?.delayActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "utility.condition":
@@ -717,6 +719,8 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         consoleActionRunningNodeIds.remove(nodeId)
     case "moduleGroup.pcoItemChanged":
         tab.graph?.pcoItemChangedConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case "moduleGroup.musicPlayer":
+        tab.graph?.musicTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "moduleGroup.appState":
         tab.graph?.appStateTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     default:
@@ -2470,6 +2474,14 @@ private var addableGroups: [AddableGroup] {
             isEnabled: !availableKLANGDevices.isEmpty
         ),
         AddableGroup(
+            id: "action.musicPlayer",
+            title: "Music Player",
+            systemImage: "music.note",
+            category: "Destinations",
+            subtitle: "Play a playlist, pause, skip, set the volume or fade Spotify on the Mac that runs automations",
+            isEnabled: true
+        ),
+        AddableGroup(
             id: "action.sendAllConsoles",
             title: "Send to All Consoles",
             systemImage: "bolt.fill",
@@ -2603,6 +2615,14 @@ private var addableGroups: [AddableGroup] {
             systemImage: "arrow.triangle.2.circlepath",
             category: "Triggers",
             subtitle: "Fire when LIVE moves to the next item or runs over, or the plan reloads",
+            isEnabled: true
+        ),
+        AddableGroup(
+            id: "moduleGroup.musicPlayer",
+            title: "Music Player",
+            systemImage: "music.note",
+            category: "Triggers",
+            subtitle: "Fire when Spotify on this Mac changes track, starts, pauses or quits",
             isEnabled: true
         ),
         AddableGroup(
@@ -4444,6 +4464,29 @@ private func klangActionConfigBinding(forNodeId nodeId: UUID) -> Binding<KLANGAc
     )
 }
 
+private func musicActionConfigBinding(forNodeId nodeId: UUID) -> Binding<MusicActionConfig> {
+    Binding(
+        get: {
+            tab.graph?.musicActionConfigByNodeId[nodeId.uuidString] ?? MusicActionConfig()
+        },
+        set: { newValue in
+            commitGraphEdit {
+                ensureGraphForActionConfig()
+                var clamped = newValue
+                clamped.clamp()
+                tab.graph?.musicActionConfigByNodeId[nodeId.uuidString] = clamped
+            }
+        }
+    )
+}
+
+/// Why a Music Player node can't run as set up, or nil.
+private func musicActionWarning(forNodeId nodeId: UUID) -> String? {
+    let cfg = tab.graph?.musicActionConfigByNodeId[nodeId.uuidString] ?? MusicActionConfig()
+    if case .failure(let error) = cfg.command { return error.errorDescription }
+    return nil
+}
+
 /// Why a KLANG node can't run as set up, or nil.
 private func klangActionWarning(forNodeId nodeId: UUID) -> String? {
     let devices = availableKLANGDevices
@@ -4802,7 +4845,8 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
         ? "No Resolume connections configured"
         : nil
     let klangWarning: String? = key == "action.klang" ? klangActionWarning(forNodeId: nodeId) : nil
-    let destinationWarning: String? = shureWarning ?? sennheiserWarning ?? resolumeWarning ?? klangWarning
+    let musicWarning: String? = key == "action.musicPlayer" ? musicActionWarning(forNodeId: nodeId) : nil
+    let destinationWarning: String? = shureWarning ?? sennheiserWarning ?? resolumeWarning ?? klangWarning ?? musicWarning
 
     let warningText = appControlError
         ?? proPresenterError
@@ -4993,6 +5037,8 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
                 ResolumeTriggerActionSettingsView(config: resolumeTriggerActionConfigBinding(forNodeId: nodeId))
             } else if key == "action.klang" {
                 KLANGActionSettingsView(config: klangActionConfigBinding(forNodeId: nodeId), devices: availableKLANGDevices)
+            } else if key == "action.musicPlayer" {
+                MusicActionSettingsView(config: musicActionConfigBinding(forNodeId: nodeId))
             } else if key == "action.shureSend" {
                 let cfg = shureSendActionConfigBinding(forNodeId: nodeId)
                 let devices = availableShureDestinationDevices
@@ -6091,6 +6137,12 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
             if key == "action.sennheiserSend" {
                 if tab.graph?.sennheiserSendActionConfigByNodeId[nodeId.uuidString] == nil {
                     tab.graph?.sennheiserSendActionConfigByNodeId[nodeId.uuidString] = DashboardGraph.SennheiserSendActionConfig()
+                }
+            }
+
+            if key == "action.musicPlayer" {
+                if tab.graph?.musicActionConfigByNodeId[nodeId.uuidString] == nil {
+                    tab.graph?.musicActionConfigByNodeId[nodeId.uuidString] = MusicActionConfig()
                 }
             }
 
@@ -9399,6 +9451,7 @@ private func isTriggerGroupKey(_ key: String) -> Bool {
     if key.contains("manualTrigger") { return true }
     if key.contains("keystrokeTrigger") { return true }
     if key.contains("pcoItemChanged") { return true }
+    if key.contains("musicPlayer") { return true }
     if key.contains("appState") { return true }
     if key == DashboardGraph.buttonTriggerGroupKey { return true }
     return false
@@ -9510,6 +9563,7 @@ private func triggerGroupKeyDisplayName(_ key: String) -> String {
     case "moduleGroup.wordTrigger":      return "Word Trigger"
     case "moduleGroup.appState":         return "App State"
     case "moduleGroup.pcoItemChanged":   return "Planning Center"
+    case "moduleGroup.musicPlayer":      return "Music Player"
     case "source.currentTime":           return "Current Time"
     default:
         if key == DashboardGraph.buttonTriggerGroupKey { return "Button" }
@@ -10965,7 +11019,7 @@ private static func describeModuleForGroupingStatic(module: DashboardModuleModel
     case .liveTranscription:
         return ModuleDescription(key: key, title: "Word Trigger", memberTitle: tileName)
     case .rosterTeamAssignments, .rosterPicker, .text, .image, .document, .ndi, .webpage, .separator,
-         .dawTransport, .proPresenter, .button, .rta, .spectrograph, .consoleMeters, .klangCue, .pcoLive, .unsupported:
+         .dawTransport, .proPresenter, .button, .rta, .spectrograph, .consoleMeters, .klangCue, .pcoLive, .musicPlayer, .unsupported:
         // The catalog gives these no node, so the guard above has already returned.
         return ModuleDescription(key: "", title: "", memberTitle: "")
     }
@@ -11849,7 +11903,7 @@ private func confirmIfLive(title: String, message: String, confirmLabel: String 
 private static let liveGuardedActionKeys: Set<String> = [
     "action.oscSend", "action.httpRequest", "action.midiSend", "action.shureSend",
     "action.sennheiserSend", "action.sendAllConsoles", "action.proPresenterTrigger",
-    "action.resolumeTrigger", "action.smartLightControl", "action.klang"
+    "action.resolumeTrigger", "action.smartLightControl", "action.klang", "action.musicPlayer"
 ]
 
 /// What a Run of this action node would write to, for the Live Mode confirmation.
@@ -11882,6 +11936,9 @@ private func liveRunTargetDescription(nodeId: UUID, key: String) -> String {
         if let cfg = graph?.klangActionConfigByNodeId[id], let name = deviceName(cfg.deviceId) {
             return "KLANG \u{201C}\(name)\u{201D} (\(cfg.kind.title))"
         }
+    case "action.musicPlayer":
+        let cfg = graph?.musicActionConfigByNodeId[id] ?? MusicActionConfig()
+        return "\(cfg.app.title) (\(cfg.kind.title))"
     case "action.midiSend":
         return "the node\u{2019}s MIDI destination"
     case "action.sendAllConsoles":
@@ -12281,6 +12338,8 @@ extension GraphDashboardView {
                 errors[id] = "No Sennheiser devices with control support configured"
             case "action.klang":
                 if let warning = klangActionWarning(forNodeId: id) { errors[id] = warning }
+            case "action.musicPlayer":
+                if let warning = musicActionWarning(forNodeId: id) { errors[id] = warning }
             default:
                 break
             }
