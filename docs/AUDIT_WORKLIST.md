@@ -413,7 +413,8 @@ audio meters) that stays smooth across many receivers. Judge wireless items by t
     `syncGraphAutomationRuntimeSnapshots()` has the restored document.
   - **Fix:** post the launch event after the first snapshot that contains the restored document.
 
-- [ ] **ProPresenter TCP fallback can truncate large replies** — S
+- [x] **ProPresenter TCP fallback can truncate large replies** — fixed
+  - The one-shot TCP request keeps reading until a line break, a whole JSON value or the end of the stream (`ProPresenterLineReplyReader`, capped at 16 MB). `ProPresenterLineReplyReaderTests`.
   - **Where:** `ProPresenterConnection.swift` (~370, ~522): a single `receive(maximumLength: 64_000)`
     treated as the whole reply.
   - **Fix:** keep reading until newline or end of stream.

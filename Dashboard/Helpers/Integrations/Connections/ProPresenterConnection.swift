@@ -678,17 +678,20 @@ struct ProPresenterTCPBridgeOneShot {
                     let payload = (requestLine + "\r\n").data(using: .utf8) ?? Data()
                     conn.send(content: payload, completion: .contentProcessed { sendErr in
                         if let sendErr { finish(.failure(sendErr)); return }
-                        conn.receive(minimumIncompleteLength: 1, maximumLength: 64_000) { data, _, _, recvErr in
-                            if let recvErr { finish(.failure(recvErr)); return }
-                            guard let data, !data.isEmpty else {
-                                finish(.failure(NSError(domain: "ProPresenter", code: -1, userInfo: [NSLocalizedDescriptionKey: "No response"])) )
-                                return
+                        // A big reply (a long presentation) arrives over several reads; keep
+                        // reading until it's whole. Before, the first read was taken as all of it.
+                        let reader = ProPresenterLineReplyReader()
+                        @Sendable func readMore() {
+                            conn.receive(minimumIncompleteLength: 1, maximumLength: 64_000) { data, _, isComplete, recvErr in
+                                if let recvErr { finish(.failure(recvErr)); return }
+                                if let result = reader.append(data, isComplete: isComplete) {
+                                    finish(result)
+                                } else {
+                                    readMore()
+                                }
                             }
-                            // Best-effort: trim trailing CRLF if present.
-                            var trimmed = data
-                            while trimmed.last == 0x0A || trimmed.last == 0x0D { trimmed.removeLast() }
-                            finish(.success(trimmed))
                         }
+                        readMore()
                     })
                 case .failed(let err):
                     finish(.failure(err))
@@ -876,5 +879,44 @@ enum ProPresenterConnectionError: LocalizedError {
             if let body, !body.isEmpty { return "Response was not valid JSON: \(body)" }
             return "Response was not valid JSON."
         }
+    }
+}
+
+/// Collects one reply to a one-shot TCP request. ProPresenter ends a reply with a line break;
+/// a reply is also taken as whole once it parses as JSON, or when the connection closes.
+/// Used only on the connection's queue.
+nonisolated final class ProPresenterLineReplyReader: @unchecked Sendable {
+    /// Larger than any reply ProPresenter sends; a stream past this is given up on.
+    static let maxBytes = 16 * 1024 * 1024
+
+    private var buffer = Data()
+
+    /// Adds one read. Returns the reply (without its line break) once complete, an error if
+    /// nothing usable came, or nil to read more.
+    func append(_ data: Data?, isComplete: Bool) -> Result<Data, Error>? {
+        if let data { buffer.append(data) }
+
+        if let newline = buffer.firstIndex(of: 0x0A) {
+            return .success(Self.trimmed(buffer[buffer.startIndex..<newline]))
+        }
+        let reply = Self.trimmed(buffer[...])
+        if !reply.isEmpty, (try? JSONSerialization.jsonObject(with: reply, options: [.fragmentsAllowed])) != nil {
+            return .success(reply)
+        }
+        if isComplete {
+            return reply.isEmpty
+                ? .failure(NSError(domain: "ProPresenter", code: -1, userInfo: [NSLocalizedDescriptionKey: "No response"]))
+                : .success(reply)
+        }
+        if buffer.count > Self.maxBytes {
+            return .failure(NSError(domain: "ProPresenter", code: -1, userInfo: [NSLocalizedDescriptionKey: "Reply too large"]))
+        }
+        return nil
+    }
+
+    private static func trimmed(_ bytes: Data.SubSequence) -> Data {
+        var data = Data(bytes)
+        while data.last == 0x0A || data.last == 0x0D { data.removeLast() }
+        return data
     }
 }
