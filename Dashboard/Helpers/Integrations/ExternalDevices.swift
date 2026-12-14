@@ -26,10 +26,10 @@ enum ExternalDeviceKind: String, Codable, CaseIterable, Identifiable {
     case sennheiserWireless
     /// KLANG immersive in-ear processor (read only).
     case klangProcessor
-    /// Deprecated: hidden from UI (kept for backwards compatibility).
-    case lightingConsole
-    /// Deprecated: hidden from UI (kept for backwards compatibility).
-    case genericOsc
+
+    /// Kinds older Relays could save that did nothing and were never shown ("Lighting Console",
+    /// "Generic OSC Device"). Devices saved with them are skipped when a file or setting loads.
+    static let retiredRawValues: Set<String> = ["lightingConsole", "genericOsc"]
 
     var id: String { rawValue }
 
@@ -40,8 +40,6 @@ enum ExternalDeviceKind: String, Codable, CaseIterable, Identifiable {
         case .shureWireless:       return "Shure Wireless"
         case .sennheiserWireless:  return "Sennheiser Wireless"
         case .klangProcessor:      return "KLANG Processor"
-        case .lightingConsole:     return "Lighting Console"
-        case .genericOsc:          return "Generic OSC Device"
         }
     }
 
@@ -52,8 +50,6 @@ enum ExternalDeviceKind: String, Codable, CaseIterable, Identifiable {
         case .shureWireless:       return "dot.radiowaves.left.and.right"
         case .sennheiserWireless:  return "dot.radiowaves.left.and.right"
         case .klangProcessor:      return "headphones"
-        case .lightingConsole:     return "light.max"
-        case .genericOsc:          return "waveform"
         }
     }
 
@@ -799,8 +795,6 @@ extension ExternalDeviceConfig {
             return !(transports.count == 1 && transports.first == .midi)
         case .vistaConsole, .sennheiserWireless, .klangProcessor:
             return true
-        case .lightingConsole, .genericOsc:
-            return false
         }
     }
 
@@ -815,7 +809,7 @@ extension ExternalDeviceConfig {
         case .sennheiserWireless:
             if let code = sennheiserModelIdentifier, SennheiserNetworkModel(rawValue: code) != nil { return true }
             return SennheiserNetworkModel.from(deviceName: name) != nil
-        case .vistaConsole, .klangProcessor, .lightingConsole, .genericOsc:
+        case .vistaConsole, .klangProcessor:
             return true
         }
     }
@@ -1856,14 +1850,14 @@ final class ExternalDevicesStore: ObservableObject {
         init(from decoder: Decoder) throws {
             // Preferred (new) format: keyed object
             if let keyed = try? decoder.container(keyedBy: CodingKeys.self) {
-                self.devices = try keyed.decodeIfPresent([ExternalDeviceConfig].self, forKey: .devices) ?? []
+                self.devices = (try keyed.decodeIfPresent([ExternalDeviceConfig.Loadable].self, forKey: .devices) ?? []).compactMap(\.device)
                 self.shureSelectedChannel = try keyed.decodeIfPresent(ShureSelectedChannel.self, forKey: .shureSelectedChannel)
                 return
             }
 
             // Legacy format: snapshot was stored as a raw array of devices
             let single = try decoder.singleValueContainer()
-            self.devices = try single.decode([ExternalDeviceConfig].self)
+            self.devices = try single.decode([ExternalDeviceConfig.Loadable].self).compactMap(\.device)
             self.shureSelectedChannel = nil
         }
 
@@ -1892,7 +1886,11 @@ final class ExternalDevicesStore: ObservableObject {
     /// Apply a previously captured snapshot (e.g. from a dashboard or show file)
     /// to restore external device configuration.
     func applySnapshot(_ snapshot: Snapshot) {
-        devices = snapshot.devices
+        devices = snapshot.devices.map { device in
+            var device = device
+            device.moveConsoleTLSPasswordToKeychain()
+            return device
+        }
         shureSelectedChannel = snapshot.shureSelectedChannel
     }
     /// Merge a snapshot into the current configuration.
@@ -2008,7 +2006,12 @@ final class ExternalDevicesStore: ObservableObject {
                 updated.consoleSubmodelIdentifier = incoming.consoleSubmodelIdentifier
                 updated.consoleUseTLS = incoming.consoleUseTLS
                 updated.consoleTLSUserProfile = incoming.consoleTLSUserProfile
-                updated.consoleTLSPassword = incoming.consoleTLSPassword
+                // Newer Relays send no password (it stays in each Mac's Keychain); an older Relay
+                // or file may still carry one, which moves into this Mac's Keychain.
+                if let legacy = incoming.consoleTLSPassword, !legacy.isEmpty {
+                    updated.consoleTLSPassword = legacy
+                }
+                updated.moveConsoleTLSPasswordToKeychain()
                 if let fingerprint = incoming.consoleTLSCertificateSHA256 {
                     updated.consoleTLSCertificateSHA256 = fingerprint
                 }
@@ -2069,7 +2072,7 @@ final class ExternalDevicesStore: ObservableObject {
             applySnapshot(snap)
             return
         }
-        if let legacyDevices = try? decoder.decode([ExternalDeviceConfig].self, from: data) {
+        if let legacyDevices = try? decoder.decode([ExternalDeviceConfig.Loadable].self, from: data).compactMap(\.device) {
             applySnapshot(Snapshot(devices: legacyDevices, shureSelectedChannel: nil))
             return
         }
@@ -2084,7 +2087,7 @@ final class ExternalDevicesStore: ObservableObject {
             mergeSnapshot(snap)
             return
         }
-        if let legacyDevices = try? decoder.decode([ExternalDeviceConfig].self, from: data) {
+        if let legacyDevices = try? decoder.decode([ExternalDeviceConfig.Loadable].self, from: data).compactMap(\.device) {
             mergeSnapshot(Snapshot(devices: legacyDevices, shureSelectedChannel: nil))
             return
         }
@@ -2184,11 +2187,14 @@ final class ExternalDevicesStore: ObservableObject {
         let decoder = JSONDecoder()
         do {
             let state = try decoder.decode(Snapshot.self, from: data)
+            var movedPassword = false
             devices = state.devices.map { device in
                 var device = device
                 device.dropPSMNamesCopiedFromReceiver()
+                movedPassword = device.moveConsoleTLSPasswordToKeychain() || movedPassword
                 return device
             }
+            if movedPassword { persist() }
             shureSelectedChannel = state.shureSelectedChannel
         } catch {
             // Snapshot decoding already tries legacy, so landing here means total failure.
@@ -2237,5 +2243,87 @@ extension ExternalDevicesStore {
     struct ShureSelectedChannel: Codable, Equatable {
         var deviceID: UUID
         var channelIndex: Int
+    }
+}
+
+// MARK: - Retired kinds and the dLive TLS password
+
+extension ExternalDeviceConfig {
+    /// One saved device, or nothing if it was saved with a retired kind
+    /// (`ExternalDeviceKind.retiredRawValues`). Any other problem still fails the decode, as before.
+    struct Loadable: Decodable {
+        let device: ExternalDeviceConfig?
+
+        private enum KindKey: String, CodingKey { case kind }
+
+        init(from decoder: Decoder) throws {
+            if let raw = try? decoder.container(keyedBy: KindKey.self).decode(String.self, forKey: .kind),
+               ExternalDeviceKind.retiredRawValues.contains(raw) {
+                device = nil
+                return
+            }
+            device = try ExternalDeviceConfig(from: decoder)
+        }
+    }
+
+    /// The dLive TLS password: this Mac's Keychain first, then a password still saved in the
+    /// device settings (older files, or a build that can't use the Keychain).
+    nonisolated var resolvedConsoleTLSPassword: String? {
+        if let stored = ConsoleTLSPasswordStore.password(for: id), !stored.isEmpty { return stored }
+        return consoleTLSPassword
+    }
+
+    /// Moves a password saved in the settings into the Keychain and clears it from the settings,
+    /// so it is no longer written to UserDefaults, dashboard files or linked computers.
+    /// Builds that can't use the real Keychain (local test copies) keep it where it is, so a test
+    /// run never strands the real password in a throwaway in-memory keychain.
+    /// - Returns: true if the device changed.
+    @discardableResult
+    mutating func moveConsoleTLSPasswordToKeychain(usesSystemKeychain: Bool = Keychain.usesSystemKeychain) -> Bool {
+        guard usesSystemKeychain, let legacy = consoleTLSPassword else { return false }
+        if !legacy.isEmpty, (ConsoleTLSPasswordStore.password(for: id) ?? "").isEmpty {
+            ConsoleTLSPasswordStore.setPassword(legacy, for: id)
+        }
+        consoleTLSPassword = nil
+        return true
+    }
+}
+
+/// The dLive TLS password for each console, kept in this Mac's Keychain (like the Spectera
+/// password). It is not copied to linked computers: each Mac enters its own.
+nonisolated enum ConsoleTLSPasswordStore {
+    private static let service = "app.relay.console.tls"
+
+    static func password(for deviceID: UUID) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: deviceID.uuidString,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        guard Keychain.copyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Saves the password; an empty one removes it.
+    static func setPassword(_ password: String, for deviceID: UUID) {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: deviceID.uuidString
+        ]
+        guard !password.isEmpty else {
+            Keychain.delete(base as CFDictionary)
+            return
+        }
+        let data = Data(password.utf8)
+        if Keychain.update(base as CFDictionary, [kSecValueData as String: data] as CFDictionary) != errSecSuccess {
+            var add = base
+            add[kSecValueData as String] = data
+            Keychain.add(add as CFDictionary, nil)
+        }
     }
 }

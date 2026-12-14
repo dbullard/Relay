@@ -45,7 +45,7 @@ enum OnboardingTileCandidateFactory {
                 systemImage: device.kind.systemImage
             )
 
-        case .audioConsole, .vistaConsole, .klangProcessor, .lightingConsole, .genericOsc:
+        case .audioConsole, .vistaConsole, .klangProcessor:
             return nil
         }
     }

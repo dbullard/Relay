@@ -2053,7 +2053,7 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
 
         var config = AllenHeathTCPService.Config(host: device.host, model: model, useTLS: device.consoleUseTLS)
         config.dLiveTLSUserProfile = device.consoleTLSUserProfile
-        config.dLiveTLSPassword = device.consoleTLSPassword
+        config.dLiveTLSPassword = device.resolvedConsoleTLSPassword
         if let baseMidi = device.consoleBaseMidiChannel {
             config.baseMidiChannelN = baseMidi
         }
@@ -2142,7 +2142,7 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
                              model: model,
                              useTLS: device.consoleUseTLS,
                              tlsUserProfile: device.consoleTLSUserProfile,
-                             tlsPassword: device.consoleTLSPassword,
+                             tlsPassword: device.resolvedConsoleTLSPassword,
                              pinnedCertificateSHA256: device.consoleTLSCertificateSHA256,
                              baseMidiChannelN: device.consoleBaseMidiChannel)
         do {
@@ -2221,7 +2221,7 @@ final class AllenHeathConsoleConnector: ConsoleConnector, @unchecked Sendable {
                              model: model,
                              useTLS: device.consoleUseTLS,
                              tlsUserProfile: device.consoleTLSUserProfile,
-                             tlsPassword: device.consoleTLSPassword,
+                             tlsPassword: device.resolvedConsoleTLSPassword,
                              pinnedCertificateSHA256: device.consoleTLSCertificateSHA256,
                              baseMidiChannelN: device.consoleBaseMidiChannel)
 
