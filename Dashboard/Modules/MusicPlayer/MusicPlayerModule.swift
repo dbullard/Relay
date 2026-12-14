@@ -452,7 +452,7 @@ struct MusicPlayerSetupStatusView: View {
                     .foregroundStyle(status.isReady ? Color.green : Color.secondary)
                     .lineLimit(1)
             }
-            if let button = status.button {
+            if let button = status.buttonTitle {
                 Button(button, action: perform)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -461,21 +461,64 @@ struct MusicPlayerSetupStatusView: View {
         .onAppear { hub.startMonitoring() }
     }
 
-    private var status: (text: String, symbol: String, button: String?, isReady: Bool) {
+    private var status: MusicPlayerSetupStatus { MusicPlayerSetupStatus(app: app, hub: hub) }
+
+    private func perform() { status.perform() }
+}
+
+/// What a player's setup looks like now, and the one button that moves it along: shared by
+/// the tile settings' status row and Settings › Music.
+struct MusicPlayerSetupStatus {
+    let app: MusicPlayerApp
+    let hub: MusicPlayerHub
+
+    var text: String {
         switch hub.snapshot.availability {
-        case .unsupported: return ("Only on a Mac", "desktopcomputer", nil, false)
-        case .notInstalled: return ("Not installed", "xmark.circle", nil, false)
-        case .notRunning: return ("Not open", "moon.zzz", "Open \(app.title)", false)
-        case .needsPermission: return ("Not allowed yet", "lock.open", "Allow Control", false)
-        case .permissionDenied: return ("Turned off", "lock", "Open Settings", false)
-        // The tile settings show an "Open Music Settings…" link under this row.
-        case .signedOut: return ("Not signed in", "person.crop.circle", nil, false)
-        case .deviceOffline: return (hub.snapshot.deviceName.map { "\($0) offline" } ?? "Not playing anywhere", "wifi.slash", "Check Again", false)
-        case .ready: return (hub.snapshot.deviceName.map { "Connected to \($0)" } ?? "Connected", "checkmark.circle.fill", nil, true)
+        case .unsupported: return "Only on a Mac"
+        case .notInstalled: return "Not installed"
+        case .notRunning: return "Not open"
+        case .needsPermission: return "Not allowed yet"
+        case .permissionDenied: return "Turned off in System Settings"
+        case .signedOut: return "Not signed in"
+        case .deviceOffline: return hub.snapshot.deviceName.map { "\($0) is offline" } ?? "Not playing anywhere"
+        case .ready:
+            if let device = hub.snapshot.deviceName { return "Connected to \(device)" }
+            return app.isOnThisMac ? "Allowed" : "Connected"
         }
     }
 
-    private func perform() {
+    var symbol: String {
+        switch hub.snapshot.availability {
+        case .unsupported: return "desktopcomputer"
+        case .notInstalled: return "xmark.circle"
+        case .notRunning: return "moon.zzz"
+        case .needsPermission: return "lock.open"
+        case .permissionDenied: return "lock"
+        case .signedOut: return "person.crop.circle"
+        case .deviceOffline: return "wifi.slash"
+        case .ready: return "checkmark.circle.fill"
+        }
+    }
+
+    var isReady: Bool { hub.snapshot.availability == .ready }
+
+    /// Needs the person to do something (as opposed to waiting on an app to open).
+    var needsAttention: Bool {
+        [.needsPermission, .permissionDenied, .notInstalled].contains(hub.snapshot.availability)
+    }
+
+    /// Nil when nothing here helps (signing in has its own button in Settings › Music).
+    var buttonTitle: String? {
+        switch hub.snapshot.availability {
+        case .notRunning: return "Open \(app.appName)"
+        case .needsPermission: return "Allow Control"
+        case .permissionDenied: return "Open System Settings"
+        case .deviceOffline: return "Check Again"
+        default: return nil
+        }
+    }
+
+    func perform() {
         switch hub.snapshot.availability {
         case .notRunning: hub.openApp()
         case .needsPermission: hub.requestPermission()
