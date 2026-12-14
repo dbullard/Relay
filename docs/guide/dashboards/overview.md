@@ -68,6 +68,12 @@ Canvas View is for building and editing. Live Mode is for running the dashboard 
 
 Canvas panning and zooming stay smooth even on dashboards with lots of tiles, and trackpad pan/zoom gestures no longer get swallowed by scrollable content inside a module.
 
+## Connection health
+
+When something stops answering, a pill appears in the dashboard's toolbar, for example **2 offline · 1 failed**. It covers Shure and Sennheiser receivers, KLANG processors, Resolume, and automation sends that failed, so you see a drop even when the tile that would show it isn't on screen. Click the pill for the list, with the reason for each. Failed sends stay listed until you choose **Clear**, so one that failed overnight is still there in the morning. The pill is hidden while everything is online.
+
+Linked computers, ProPresenter, Planning Center LIVE, timecode and consoles aren't covered yet.
+
 ## What to read next
 
 - [Tiles](tiles.md) — Learn how to place, size, align, and group content on the canvas.

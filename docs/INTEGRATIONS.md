@@ -17,6 +17,7 @@ In xcconfig files, write URL slashes as `https:/$()/example.com`, because `//` s
 | [Planning Center](#planning-center-pco) | Your own PCO OAuth app | Settings → Planning Center (or `PCO_OAUTH_CLIENT_ID` in `Local.xcconfig`) |
 | [YouTube Stream Monitor](#youtube-stream-monitor) | Your own Google OAuth client | Settings → Live Stream with Preview on (or `YOUTUBE_OAUTH_*` in `Local.xcconfig`) |
 | [Sparkle updates](#sparkle-updates) | Only if you ship your own fork | `SUFeedURL` and `SUPublicEDKey` |
+| [Spotify on another computer](#spotify) | Your own Spotify developer app | Settings → Music → Spotify developer app |
 | [Hue and Govee smart lights](#smart-lights) | A Hue bridge, or a Govee API key | Entered in the app |
 | [NDI](#ndi) | The NDI runtime | See [DEVELOPMENT.md](DEVELOPMENT.md#ndi-runtime) |
 
@@ -57,6 +58,19 @@ This module is a Preview feature. Turn on **Settings → Preview Features** and 
 5. Rebuild, then open **Settings → Live Stream** and choose **Connect YouTube…**.
 
 iOS uses the matching `YOUTUBE_OAUTH_CLIENT_ID_IOS`, `YOUTUBE_OAUTH_REDIRECT_URI_IOS`, and `YOUTUBE_OAUTH_CALLBACK_SCHEME` keys. Relay Mobile is experimental: it builds for the iOS Simulator but hasn't been tested on devices.
+
+## Spotify
+
+Only the **Spotify account** player needs this: it controls Spotify on another computer through Spotify Connect. Spotify and Apple Music on the Mac running Relay need no credentials. See [Music](guide/integrations/music.md).
+
+Relay signs in with OAuth (PKCE), so no client secret is needed, and the client ID is entered in the app: there is no build setting for it.
+
+1. At the [Spotify developer dashboard](https://developer.spotify.com/dashboard), create an app and tick **Web API**.
+2. Add the Redirect URI exactly: `app.relay.spotify://callback`
+3. Under **User Management**, add the email of each Spotify account that will sign in. An app in Spotify's development mode only lets the accounts listed there sign in.
+4. In Relay, open **Settings → Music**, expand **Spotify developer app**, paste the **Client ID**, then choose **Sign In…**.
+
+The scopes requested are `user-read-playback-state`, `user-modify-playback-state`, `user-read-currently-playing`, `playlist-read-private` and `playlist-read-collaborative`. Controlling playback needs Spotify Premium. The sign-in is stored in your Keychain.
 
 ## Sparkle updates
 

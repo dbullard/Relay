@@ -72,6 +72,27 @@ Fires on a Planning Center event for the tab's plan.
   An optional item filter limits the trigger to one item (like "Sermon"). Cooldown defaults to 2 seconds.
 - **Features:** Fire a lighting cue or a notification when the sermon goes live in Planning Center, or warn the stage when an item runs long. Relay checks LIVE every few seconds, so a LIVE event can arrive up to about 5 seconds after the change. It isn't for cues that need frame accuracy.
 
+## Timecode `Preview`
+
+Fires when incoming MIDI timecode (MTC) reaches a set time, starts, or stops. It carries a Preview badge because it is new, but it doesn't need the Preview switch.
+
+- **Setup:** Choose the event: **Reaches a timecode**, **Timecode starts**, or **Timecode stops**. For **Reaches a timecode**, enter the time as `HH:MM:SS:FF` (use `;` before the frames for drop-frame). Choose the MIDI source, or **Automatic** to listen to every MIDI input, as a Timecode tile does.
+- **Features:** Fire lighting, slide or console cues from a DAW or show-control timeline. It works on the incoming timecode itself, so use it for cues rather than the `timecode_midi` [shared values](../variables.md), which refresh only every half second or so.
+
+## DAW Transport `Preview`
+
+Fires when a DAW Transport tile's DAW starts or stops playing or recording. It carries a Preview badge because it is new, but it doesn't need the Preview switch.
+
+- **Setup:** Choose the event: **Starts playing**, **Stops**, **Starts recording**, or **Stops recording**, and the DAW Transport tile to follow, or any DAW Transport tile.
+- **Features:** Turn on a "Recording" light or notify the booth when Pro Tools starts recording. Relay reads the DAW's HUI or MCU transport lights, so the tile must use HUI or MCU and receive the DAW's feedback. See [DAW Transport](../modules/audio-visual.md#daw-transport).
+
+## Music Player
+
+Fires when a music player changes track, starts, pauses, or closes.
+
+- **Setup:** Choose the player (Spotify or Apple Music on this Mac, or the Spotify account) and the event: **Track Changed**, **Playback Started**, **Playback Paused or Stopped**, or **Player Closed or Offline**.
+- **Features:** Dim the house lights when walk-in music starts, or show the song title on a display. See [Music](../../integrations/music.md).
+
 ## App State Trigger
 
 Fires on application-level events.

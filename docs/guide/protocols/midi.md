@@ -21,6 +21,8 @@ Relay can receive and send MIDI on Mac.
 - Timecode display workflows — Relay includes a built-in MIDI timecode parser for the Timecode module and DAW Transport's timecode display mode.
 - DAW Transport module workflows. On a Mac, the module adds Relay's own **Relay HUI In** and **Relay HUI Out** ports, for a DAW on the same Mac. On iPad, connect the DAW through a Network MIDI session instead. MIDI triggers, the Timecode module and MIDI pickers ignore Relay's own ports (these two and the **Relay Timecode** output), so Relay never hears its own output.
 
+MIDI Receive triggers pick up MIDI devices plugged in or removed while Relay is running, with no restart.
+
 The **MIDI, OSC & Timecode** page also shows message counts and the last received MIDI event, which makes it much easier to verify routing before you build an automation.
 
 ## Send MIDI timecode

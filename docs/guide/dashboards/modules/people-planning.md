@@ -18,6 +18,18 @@ The Planning Center module connects to your PCO account to display service rundo
 - **Auto-Update:** Changes made in Planning Center are reflected on the dashboard automatically.
 - **Timing:** Displays scheduled lengths and actual running times for items.
 
+### Rundown layout
+In the tile's settings you choose which columns show and how the rundown fits the tile:
+
+- **Columns:** turn columns on or off and drag them into any order. Besides Time, Item, Leader, Key, Type, Length, Arrangement, BPM, CCLI, Sequence, Notes and My notes, you can show the item's **Description**, the **People** assigned to it with their positions, the song's **Author**, and its **Meter**.
+- **Column width:** each column is **Fixed** (the width you drag it to), **Fit** (as wide as its widest content) or **Fill** (takes the room the other columns leave). Long text can wrap instead of being cut off.
+- **Row spacing:** **Comfortable** or **Compact**.
+- **Section headers:** **Full row**, **Compact** or **Hidden**.
+- **When items don't fit:**
+  - **Shrink:** text shrinks down to the smallest size you set, then the last items are counted as "+N more".
+  - **Scroll:** text stays full size and the list scrolls in Live Mode, keeping the current item in view.
+  - **Start at current item:** items before the current one drop off, so the next items always show. This needs a current item marker; without one the whole rundown shows.
+
 ---
 
 ## Planning Center LIVE
