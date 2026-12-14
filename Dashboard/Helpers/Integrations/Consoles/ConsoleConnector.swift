@@ -824,6 +824,11 @@ final class DiGiCoConsoleConnector: ConsoleConnector, @unchecked Sendable {
 
 /// Minimal X32/M32 OSC UDP client (adapted from legacy X32Service).
 /// Supports channel name set and scene load.
+///
+/// Every piece of state below is read and written only on `queue`: callers (automation runs,
+/// often two at once) hop onto it, and the connection's handlers already run there. Before,
+/// `configure()` and the sends changed this state on the caller's thread while the handlers
+/// changed it on the queue.
 final class X32OSCClient {
     // X32/M32 commonly uses 10024 as the client's local UDP port (optional but improves reliability)
     private var localPort: UInt16 = 10024
@@ -879,10 +884,18 @@ final class X32OSCClient {
 
     /// Optionally bind the local UDP port used for sending.
     func setLocalReceivePort(_ port: UInt16) {
-        guard port != localPort else { return }
-        localPort = port
-        // Rebind on the new local port while keeping the current remote endpoint
-        configure(host: endpointHost, port: endpointPort)
+        queue.async {
+            guard port != self.localPort else { return }
+            self.localPort = port
+            // Rebind on the new local port while keeping the current remote endpoint. Drop the
+            // connection first, or the same host and port would be taken as "already set up".
+            if let conn = self.connection {
+                conn.stateUpdateHandler = nil
+                conn.cancel()
+            }
+            self.connection = nil
+            self.configureOnQueue(host: self.endpointHost, port: self.endpointPort)
+        }
     }
 
     /// Tear down the UDP connection so a fresh bind can occur on the next configure.
@@ -899,6 +912,13 @@ final class X32OSCClient {
     }
 
     func configure(host: String, port: UInt16) {
+        queue.async {
+            self.configureOnQueue(host: host, port: port)
+        }
+    }
+
+    private func configureOnQueue(host: String, port: UInt16) {
+        dispatchPrecondition(condition: .onQueue(queue))
         guard !isConfiguring else {
             dbg("[X32OSCClient] configure skipped (already configuring)")
             return
@@ -1002,8 +1022,9 @@ final class X32OSCClient {
 
     private enum OSCArg { case string(String), int32(Int32), float32(Float) }
 
-    /// Send immediately if connection is .ready; else enqueue until ready.
+    /// Send immediately if connection is .ready; else enqueue until ready. On `queue` only.
     private func sendNowOrQueue(_ packet: Data, label: String) {
+        dispatchPrecondition(condition: .onQueue(queue))
         // Space bursts by ~8ms to reduce contention on some stacks.
         let delta = Date().timeIntervalSince(lastSendAt)
         if delta < 0.008 {
@@ -1030,7 +1051,6 @@ final class X32OSCClient {
     }
 
     private func sendOSC(address: String, args: [OSCArg]) {
-        guard !endpointHost.isEmpty, endpointPort > 0 else { return }
         var packet = Data()
         packet.append(paddedCString(address))
 
@@ -1057,16 +1077,23 @@ final class X32OSCClient {
             }
         }
 
-        sendNowOrQueue(packet, label: address)
+        enqueueSend(packet, label: address)
+    }
+
+    /// Hops onto `queue` to send, if a console has been set up.
+    private func enqueueSend(_ packet: Data, label: String) {
+        queue.async {
+            guard !self.endpointHost.isEmpty, self.endpointPort > 0 else { return }
+            self.sendNowOrQueue(packet, label: label)
+        }
     }
 
     /// Send an OSC message consisting of ONLY the address (no typetag string).
     /// Some X32 firmware responds more reliably to address-only GETs.
     fileprivate func sendOSCGetOnly(address: String) {
-        guard !endpointHost.isEmpty, endpointPort > 0 else { return }
         var packet = Data()
         packet.append(paddedCString(address))
-        sendNowOrQueue(packet, label: "GET \(address)")
+        enqueueSend(packet, label: "GET \(address)")
     }
 
     /// X32/M32 keepalive. Many OSC features require the client to periodically send /xremote.
@@ -1206,7 +1233,7 @@ final class X32OSCClient {
     /// Start a receive loop on the existing NWConnection. Non-blocking; caller controls how long to wait.
     private func startListeningForChannelNameReplies(until deadline: Date,
                                                      onName: @escaping (_ ch: Int, _ name: String) -> Void) {
-        guard let conn = self.connection else { return }
+        guard let conn = queue.sync(execute: { self.connection }) else { return }
 
         func receiveOnce() {
             conn.receiveMessage { (data, _, _, error) in
