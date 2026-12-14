@@ -96,6 +96,26 @@ enum SharedValueCatalog {
         ) + stableObservations(tabs: tabs, devices: devices, disconnectedGroupIDs: disconnectedGroupIDs)
     }
 
+    /// Each DAW Transport tile's transport: `daw_<id>_state` (stopped, playing, recording),
+    /// `_playing`, `_recording` and `_counter`. Nothing for a tile whose DAW hasn't sent its
+    /// transport lights yet.
+    static func dawTransportObservations(_ statuses: [UUID: DAWTransportStatus]) -> [SharedValueCatalogObservation] {
+        var result: [SharedValueCatalogObservation] = []
+        for (moduleID, status) in statuses {
+            guard let phase = status.phase else { continue }
+            let prefix = "daw_\(moduleID.uuidString.prefix(8))"
+            let base = "daw:\(moduleID):"
+            let dataStatus: SharedValueStatus = status.connection == .connected || status.connection == .paused ? .live : .disconnected
+            result.append(.init(key: base + "state", name: prefix + "_state", payload: .text(phase.rawValue), status: dataStatus))
+            result.append(.init(key: base + "playing", name: prefix + "_playing", payload: .boolean(phase.isRolling), status: dataStatus))
+            result.append(.init(key: base + "recording", name: prefix + "_recording", payload: .boolean(phase == .recording), status: dataStatus))
+            if let counter = status.counter {
+                result.append(.init(key: base + "counter", name: prefix + "_counter", payload: .text(counter), status: dataStatus))
+            }
+        }
+        return result
+    }
+
     /// Values that change from pass to pass: clocks, ProPresenter, transcription, KLANG
     /// and the music player.
     static func liveObservations(
@@ -106,7 +126,8 @@ enum SharedValueCatalog {
         transcriptionPayloads: [UUID: TranscriptOutputPayload] = [:],
         klangSources: [KLANGSharedValueSource] = [],
         music: [(app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)] = [],
-        pcoLiveSources: [PCOLiveSharedValueSource] = []
+        pcoLiveSources: [PCOLiveSharedValueSource] = [],
+        midiTimecode: LinkTimecodeFollowerClock.Reading? = nil
     ) -> [SharedValueCatalogObservation] {
         var result: [SharedValueCatalogObservation] = []
         let dateFormatter = posixFormatter("yyyy-MM-dd", timeZone: timeZone)
@@ -161,6 +182,9 @@ enum SharedValueCatalog {
         for source in pcoLiveSources {
             result.append(contentsOf: pcoLiveObservations(source, now: now))
         }
+        if let midiTimecode {
+            result.append(contentsOf: midiTimecodeObservations(midiTimecode))
+        }
         return result
     }
 
@@ -189,6 +213,21 @@ enum SharedValueCatalog {
             result.append(.init(key: key + "playing_from", name: name + "_playing_from", payload: .text(from), status: status))
         }
         return result
+    }
+
+    /// The incoming MIDI timecode (every MIDI input merged, as a Timecode tile's Automatic
+    /// source shows it). Nothing until timecode has arrived at least once. Refreshed with the
+    /// other values (every 0.5\u{2013}2 s), so for cues use the Timecode trigger, not these.
+    static func midiTimecodeObservations(_ reading: LinkTimecodeFollowerClock.Reading) -> [SharedValueCatalogObservation] {
+        guard let frame = reading.frame, let rate = reading.rate else { return [] }
+        let running = reading.status == .locked || reading.status == .freewheel
+        let status: SharedValueStatus = reading.status == .noSignal || reading.status == .lost ? .disconnected : .live
+        let seconds = (reading.position ?? Double(frame)) / max(1, rate.framesPerSecond)
+        return [
+            .init(key: "timecode:midi:value", name: "timecode_midi", payload: .text(TimecodeMath.format(frame: frame, rate: rate)), status: status),
+            .init(key: "timecode:midi:running", name: "timecode_midi_running", payload: .boolean(running), status: status),
+            .init(key: "timecode:midi:seconds", name: "timecode_midi_seconds", payload: .number((seconds * 100).rounded() / 100), status: status)
+        ]
     }
 
     /// A tab's Planning Center LIVE values, while something on this computer follows its plan.

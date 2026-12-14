@@ -57,13 +57,11 @@ struct ControlInputsSettingsView: View {
                     oscMonitor
                 }
 
-#if os(macOS)
                 GroupBox("Timecode Out") {
                     MTCOutSettings()
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 2)
                 }
-#endif
             }
             .padding(24)
         }
@@ -459,9 +457,14 @@ private enum ControlInputMIDIEndpointDiscovery {
 }
 #endif
 
-#if os(macOS)
-/// MTC out: send timecode this Mac receives (a linked Relay computer, or LTC) as MIDI timecode.
+/// MTC out: send timecode this computer receives (a linked Relay computer, or LTC) as MIDI timecode.
 struct MTCOutSettings: View {
+    #if os(iOS)
+    private static let caption = "Sends timecode this iPad receives as MIDI timecode, for lighting, video and DAW apps, through a USB MIDI interface or a Network MIDI session."
+    #else
+    private static let caption = "Sends timecode this Mac receives as MIDI timecode, for lighting, video and DAW apps. Other apps on this Mac can pick Relay Timecode as a MIDI input."
+    #endif
+
     @ObservedObject private var output = MTCOutputService.shared
     @ObservedObject private var hub = LinkTimecodeHub.shared
     @ObservedObject private var ltcInputs = LTCInputService.shared
@@ -550,7 +553,13 @@ struct MTCOutSettings: View {
             }
             if output.source != .off {
                 Picker("MIDI output", selection: destinationSelection) {
+                    #if os(iOS)
+                    // iPadOS lets an app make its own MIDI port only with background audio,
+                    // which Relay doesn't use, so the iPad sends to a real output instead.
+                    Text("Choose an output").tag(MTCOutDestination.virtualPort.storedValue)
+                    #else
                     Text("Relay Timecode (virtual port)").tag(MTCOutDestination.virtualPort.storedValue)
+                    #endif
                     ForEach(output.destinations) { destination in
                         Text(destination.name).tag(MTCOutDestination.midi(destination.id).storedValue)
                     }
@@ -565,7 +574,7 @@ struct MTCOutSettings: View {
                     }
                 }
             }
-            Text("Sends timecode this Mac receives as MIDI timecode, for lighting, video and DAW apps. Other apps on this Mac can pick Relay Timecode as a MIDI input.")
+            Text(Self.caption)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -576,4 +585,3 @@ struct MTCOutSettings: View {
         }
     }
 }
-#endif

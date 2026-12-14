@@ -136,6 +136,7 @@ struct TriggerGraphNodeView: View {
 
     private var triggerIcon: String {
         let key = group.key
+        if key == DashboardGraph.timecodeTriggerGroupKey { return "timer" }
         if key.contains("time") { return "clock.fill" }
         if key.contains("shure") { return "music.microphone" }
         if key.contains("sennheiser") { return "music.microphone" }
@@ -149,6 +150,7 @@ struct TriggerGraphNodeView: View {
         if key.contains("button") { return "button.programmable" }
         if key.contains("pcoItemChanged") { return "arrow.triangle.2.circlepath" }
         if key.contains("musicPlayer") { return "music.note" }
+        if key == DashboardGraph.dawTransportTriggerGroupKey { return "record.circle" }
         if key.contains("appState") { return "app.badge" }
         if key.contains("proPresenterTrigger") { return "tv" }
         return "bolt.circle.fill"
@@ -156,6 +158,7 @@ struct TriggerGraphNodeView: View {
 
     private var triggerSubtitle: String {
         let key = group.key
+        if key == DashboardGraph.timecodeTriggerGroupKey { return "Fires when MIDI timecode reaches a set time, starts, or stops." }
         if key.contains("time") { return "Emit events on a schedule or at specific times." }
         if key.contains("shure") { return "Emit events from Shure wireless state (battery/RF/audio) to drive actions." }
         if key.contains("sennheiser") { return "Emit events from Sennheiser wireless state (battery/RF/audio) to drive actions." }
@@ -165,6 +168,7 @@ struct TriggerGraphNodeView: View {
         if key.contains("wordTrigger") { return "Emit events when specific words are spoken." }
         if key.contains("dbThreshold") { return "Emit events when a SPL Meter crosses the selected threshold." }
         if key.contains("manualTrigger") { return "Manually fire a trigger event for testing." }
+        if key == DashboardGraph.dawTransportTriggerGroupKey { return "Fires when a DAW Transport tile\u{2019}s DAW starts or stops playing or recording." }
         if key.contains("pcoItemChanged") { return "Fires when Planning Center LIVE moves to the next item or an item runs over, or when the plan is loaded or refreshed in Relay." }
         if key.contains("musicPlayer") { return "Fires when Spotify or Apple Music changes track, starts, pauses or closes." }
         if key.contains("appState") { return "Emit events on app launch, live mode changes, or tab switches." }
@@ -260,7 +264,11 @@ struct TriggerGraphNodeView: View {
             }
         }
 
-        if group.key.contains("time") {
+        if group.key == DashboardGraph.timecodeTriggerGroupKey {
+            if graph?.timecodeTriggerConfigByNodeId[nodeKey] == nil {
+                graph?.timecodeTriggerConfigByNodeId[nodeKey] = DashboardGraph.TimecodeTriggerConfig()
+            }
+        } else if group.key.contains("time") {
             if graph?.timeTriggerConfigByNodeId[nodeKey] == nil {
                 graph?.timeTriggerConfigByNodeId[nodeKey] = DashboardGraph.TimeTriggerConfig()
             }
@@ -275,6 +283,12 @@ struct TriggerGraphNodeView: View {
         if group.key.contains("musicPlayer") {
             if graph?.musicTriggerConfigByNodeId[nodeKey] == nil {
                 graph?.musicTriggerConfigByNodeId[nodeKey] = MusicPlayerTriggerConfig()
+            }
+        }
+
+        if group.key == DashboardGraph.dawTransportTriggerGroupKey {
+            if graph?.dawTransportTriggerConfigByNodeId[nodeKey] == nil {
+                graph?.dawTransportTriggerConfigByNodeId[nodeKey] = DashboardGraph.DAWTransportTriggerConfig()
             }
         }
 
@@ -344,6 +358,17 @@ struct TriggerGraphNodeView: View {
             set: { newValue in
                 applyGraphEdit {
                     graph?.sennheiserTriggerConfigByNodeId[nodeKey] = newValue
+                }
+            }
+        )
+    }
+
+    private var timecodeCfg: Binding<DashboardGraph.TimecodeTriggerConfig> {
+        Binding(
+            get: { graph?.timecodeTriggerConfigByNodeId[nodeKey] ?? DashboardGraph.TimecodeTriggerConfig() },
+            set: { newValue in
+                applyGraphEdit {
+                    graph?.timecodeTriggerConfigByNodeId[nodeKey] = newValue
                 }
             }
         )
@@ -425,6 +450,17 @@ struct TriggerGraphNodeView: View {
             set: { newValue in
                 applyGraphEdit {
                     graph?.musicTriggerConfigByNodeId[nodeKey] = newValue
+                }
+            }
+        )
+    }
+
+    private var dawTransportCfg: Binding<DashboardGraph.DAWTransportTriggerConfig> {
+        Binding(
+            get: { graph?.dawTransportTriggerConfigByNodeId[nodeKey] ?? DashboardGraph.DAWTransportTriggerConfig() },
+            set: { newValue in
+                applyGraphEdit {
+                    graph?.dawTransportTriggerConfigByNodeId[nodeKey] = newValue
                 }
             }
         )
@@ -706,6 +742,8 @@ struct TriggerGraphNodeView: View {
                     ShureWirelessTriggerSettings(config: shureCfg)
                 } else if group.key.contains("sennheiser") {
                     SennheiserWirelessTriggerSettings(config: sennCfg)
+                } else if group.key == DashboardGraph.timecodeTriggerGroupKey {
+                    TimecodeTriggerSettings(config: timecodeCfg)
                 } else if group.key.contains("time") {
                     timeSettings
                 } else if group.key.contains("dbThreshold") {
@@ -724,6 +762,8 @@ struct TriggerGraphNodeView: View {
                     wordTriggerSettings
                 } else if group.key.contains("transcription") {
                     wordTriggerSettings
+                } else if group.key == DashboardGraph.dawTransportTriggerGroupKey {
+                    DAWTransportTriggerSettings(config: dawTransportCfg)
                 } else if group.key.contains("pcoItemChanged") {
                     pcoItemChangedSettings
                 } else if group.key.contains("musicPlayer") {
@@ -2326,6 +2366,71 @@ struct TriggerGraphNodeView: View {
 
 
 
+/// Settings for the Timecode trigger: which event, the timecode, and the MIDI source.
+private struct TimecodeTriggerSettings: View {
+    @Binding var config: DashboardGraph.TimecodeTriggerConfig
+    @ObservedObject private var timecode = TimecodeService.shared
+
+    init(config: Binding<DashboardGraph.TimecodeTriggerConfig>) {
+        _config = config
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            GraphPicker("Event", selection: $config.event) {
+                ForEach(DashboardGraph.TimecodeTriggerConfig.Event.allCases, id: \.self) {
+                    Text($0.displayName).tag($0)
+                }
+            }
+            .graphPickerStyle(.menu)
+
+            if config.event == .atTimecode {
+                HStack(spacing: 10) {
+                    Text("Timecode")
+                        .font(.caption)
+                        .opacity(0.8)
+                    GraphTextField("HH:MM:SS:FF", text: $config.timecode)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospacedDigit())
+                        .frame(width: 130)
+                    Spacer(minLength: 0)
+                }
+                if config.parsedTimecode == nil {
+                    Text("Enter hours, minutes, seconds and frames, like 01:00:10:00.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else {
+                    Text("Fires when timecode plays past this point. A jump past it doesn\u{2019}t fire.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            GraphPicker("MIDI source", selection: $config.sourceID) {
+                Text("Automatic (any MIDI input)").tag(-1)
+                ForEach(timecode.sources) { source in
+                    Text(source.name).tag(Int(source.id))
+                }
+                if config.sourceID != -1, !timecode.sources.contains(where: { Int($0.id) == config.sourceID }) {
+                    Text("Saved MIDI source (not connected)").tag(config.sourceID)
+                }
+            }
+            .graphPickerStyle(.menu)
+
+            HStack {
+                Text("Cooldown (s)")
+                Spacer()
+                GraphTextField("", value: Binding(
+                    get: { config.cooldownSeconds },
+                    set: { config.cooldownSeconds = max(0, $0) }
+                ), format: .number)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 60)
+            }
+        }
+    }
+}
+
 /// Shared focus registry so fields keep focus even if the node view is recreated by LAN polling.
 private final class TriggerNodeFocusRegistry: ObservableObject {
     static let shared = TriggerNodeFocusRegistry()
@@ -2346,6 +2451,54 @@ private final class TriggerNodeFocusRegistry: ObservableObject {
 }
 
 // MARK: - Shure trigger settings
+
+/// Settings for the DAW Transport trigger: which change, and which DAW Transport tile.
+private struct DAWTransportTriggerSettings: View {
+    @Binding var config: DashboardGraph.DAWTransportTriggerConfig
+
+    /// DAW Transport tiles shown this session, by the DAW each follows.
+    private var tiles: [(id: UUID, title: String)] {
+        DAWTransportStatusBoard.shared.statuses
+            .map { (id: $0.key, title: "\($0.value.dawName) (\($0.key.uuidString.prefix(4)))") }
+            .sorted { $0.title < $1.title }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            GraphPicker("When the DAW", selection: $config.event) {
+                ForEach(DashboardGraph.DAWTransportTriggerConfig.Event.allCases, id: \.self) {
+                    Text($0.displayName).tag($0)
+                }
+            }
+            .graphPickerStyle(.menu)
+
+            GraphPicker("Tile", selection: $config.moduleID) {
+                Text("Any DAW Transport tile").tag(UUID?.none)
+                ForEach(tiles, id: \.id) { tile in
+                    Text(tile.title).tag(Optional(tile.id))
+                }
+                if let saved = config.moduleID, !tiles.contains(where: { $0.id == saved }) {
+                    Text("Saved tile (not shown yet)").tag(Optional(saved))
+                }
+            }
+            .graphPickerStyle(.menu)
+
+            Text("Reads the DAW\u{2019}s Play and Record lights over HUI or MCU. The tile must have been shown since Relay opened.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack {
+                Text("Cooldown (s)")
+                    .font(.caption)
+                    .opacity(0.8)
+                GraphTextField("0", value: $config.cooldownSeconds, format: .number)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 70)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
 
 private struct ShureWirelessTriggerSettings: View {
     @Binding var config: DashboardGraph.WirelessTriggerConfig
@@ -2522,7 +2675,7 @@ private struct ShureWirelessTriggerSettings: View {
                     .font(.caption)
                     .opacity(0.8)
 
-            case .disconnected:
+            case .disconnected, .interference, .encryptionWarning:
                 EmptyView()
             }
 
@@ -2536,6 +2689,8 @@ private struct ShureWirelessTriggerSettings: View {
         case .rfBelow: return "RF below"
         case .audioClip: return "Audio clip"
         case .disconnected: return "Disconnected"
+        case .interference: return "Interference (Preview)"
+        case .encryptionWarning: return "Encryption mismatch (Preview)"
         }
     }
 
@@ -2543,7 +2698,7 @@ private struct ShureWirelessTriggerSettings: View {
         switch kind {
         case .batteryBelow, .rfBelow:
             return true
-        case .audioClip, .disconnected:
+        case .audioClip, .disconnected, .interference, .encryptionWarning:
             return false
         }
     }
@@ -2672,7 +2827,7 @@ private struct SennheiserWirelessTriggerSettings: View {
                     .opacity(0.8)
 
                 GraphPicker("Trigger", selection: $config.triggerKind) {
-                    ForEach(DashboardGraph.WirelessTriggerConfig.TriggerKind.allCases, id: \.self) { k in
+                    ForEach(DashboardGraph.WirelessTriggerConfig.TriggerKind.sennheiserKinds, id: \.self) { k in
                         Text(displayName(for: k)).tag(k)
                     }
                 }
@@ -2736,7 +2891,7 @@ private struct SennheiserWirelessTriggerSettings: View {
                         .opacity(0.85)
                 }
 
-            case .disconnected:
+            case .disconnected, .interference, .encryptionWarning:
                 EmptyView()
             }
 
@@ -2750,6 +2905,8 @@ private struct SennheiserWirelessTriggerSettings: View {
         case .rfBelow: return "RF below"
         case .audioClip: return "Audio clip"
         case .disconnected: return "Disconnected"
+        case .interference: return "Interference (Preview)"
+        case .encryptionWarning: return "Encryption mismatch (Preview)"
         }
     }
 
@@ -2757,7 +2914,7 @@ private struct SennheiserWirelessTriggerSettings: View {
         switch kind {
         case .batteryBelow, .rfBelow, .audioClip:
             return true
-        case .disconnected:
+        case .disconnected, .interference, .encryptionWarning:
             return false
         }
     }

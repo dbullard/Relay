@@ -139,7 +139,13 @@ struct KLANGCueTileView: View {
         let blocked = blockedReason(device: device, isOnline: isOnline)
 
         VStack(alignment: .leading, spacing: 8) {
-            header(device: device, isOnline: isOnline, cued: cued, state: state)
+            // Redrawn every 2 s so a processor that goes quiet shows as such even when
+            // nothing else on the tile changes.
+            TimelineView(.periodic(from: .now, by: 2)) { context in
+                header(device: device, health: snapshot.map {
+                    ConnectionHealthCenter.klangEntry(id: device.id, name: device.name, phase: $0.phase, lastHeardAt: $0.lastHeardAt, now: context.date)
+                }, cued: cued, state: state)
+            }
 
             GeometryReader { proxy in
                 let spacing: CGFloat = 6
@@ -183,22 +189,38 @@ struct KLANGCueTileView: View {
         .padding(10)
     }
 
-    private func header(device: ExternalDeviceConfig, isOnline: Bool, cued: Int?, state: KLANGProcessorState?) -> some View {
-        HStack(spacing: 6) {
+    private func header(device: ExternalDeviceConfig, health: ConnectionHealthEntry?, cued: Int?, state: KLANGProcessorState?) -> some View {
+        let healthState = health?.state ?? .connecting
+        return HStack(spacing: 6) {
             Circle()
-                .fill(isOnline ? Color.green : Color.orange)
+                .fill(Self.dotColor(healthState))
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
             Text(device.name)
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text(cueStatus(cued: cued, state: state))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            if healthState == .online {
+                Text(cueStatus(cued: cued, state: state))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else {
+                Text(health?.detail ?? healthState.label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Self.dotColor(healthState))
+                    .lineLimit(1)
+            }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    static func dotColor(_ state: ConnectionHealthState) -> Color {
+        switch state {
+        case .online: return .green
+        case .connecting, .stale: return .orange
+        case .offline: return .red
+        }
     }
 
     private func cueStatus(cued: Int?, state: KLANGProcessorState?) -> String {

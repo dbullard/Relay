@@ -115,6 +115,7 @@ enum GraphTriggerPoller {
             let batteryPct = Double(svc.standardReportBatteryPercentage(for: ch) ?? -1)
             let rfBars = Double(svc.standardReportRfBarCount(for: ch) ?? -1)
             let audio = svc.liveAudioLevel(for: ch)
+            let channelStatus = svc.channelStatus.status(for: ch)
 
             let condition: Bool = {
                 switch cfg.triggerKind {
@@ -129,12 +130,16 @@ enum GraphTriggerPoller {
                     return a >= cfg.threshold
                 case .disconnected:
                     return !connected
+                case .interference:
+                    return connected && channelStatus?.interferenceDetected == true
+                case .encryptionWarning:
+                    return connected && channelStatus?.encryptionProblem == true
                 }
             }()
 
             let lastCondition = lastTriggerConditionByNode[nodeKey] ?? false
             lastTriggerConditionByNode[nodeKey] = condition
-            let shouldEdgeFire = (cfg.triggerKind == .disconnected) ? (condition && !lastCondition) : condition
+            let shouldEdgeFire = cfg.triggerKind.firesOnEdge ? (condition && !lastCondition) : condition
 
             if shouldEdgeFire, canFireTrigger(nodeKey: nodeKey, now: now, cooldownSeconds: cfg.cooldownSeconds) {
                 markFired(nodeKey: nodeKey, now: now)
@@ -145,6 +150,8 @@ enum GraphTriggerPoller {
                 ]
                 if let a = audio { fields["audio"] = .float(a) }
                 fields["connected"] = .bool(connected)
+                if let interference = channelStatus?.interferenceDetected { fields["interference"] = .bool(interference) }
+                if let encryption = channelStatus?.encryptionProblem { fields["encryptionWarning"] = .bool(encryption) }
 
                 let kind: String = {
                     switch cfg.triggerKind {
@@ -152,6 +159,8 @@ enum GraphTriggerPoller {
                     case .rfBelow: return "wireless.shure.rfBelow"
                     case .audioClip: return "wireless.shure.audioClip"
                     case .disconnected: return "wireless.shure.disconnected"
+                    case .interference: return "wireless.shure.interference"
+                    case .encryptionWarning: return "wireless.shure.encryptionWarning"
                     }
                 }()
 
@@ -202,12 +211,15 @@ enum GraphTriggerPoller {
                     return v >= cfg.threshold
                 case .disconnected:
                     return !connected
+                case .interference, .encryptionWarning:
+                    // Shure only.
+                    return false
                 }
             }()
 
             let lastCondition = lastTriggerConditionByNode[nodeKey] ?? false
             lastTriggerConditionByNode[nodeKey] = condition
-            let shouldEdgeFire = (cfg.triggerKind == .disconnected) ? (condition && !lastCondition) : condition
+            let shouldEdgeFire = cfg.triggerKind.firesOnEdge ? (condition && !lastCondition) : condition
 
             if shouldEdgeFire, canFireTrigger(nodeKey: nodeKey, now: now, cooldownSeconds: cfg.cooldownSeconds) {
                 markFired(nodeKey: nodeKey, now: now)
@@ -225,6 +237,8 @@ enum GraphTriggerPoller {
                     case .rfBelow: return "wireless.sennheiser.rfBelow"
                     case .audioClip: return "wireless.sennheiser.audioClip"
                     case .disconnected: return "wireless.sennheiser.disconnected"
+                    case .interference: return "wireless.sennheiser.interference"
+                    case .encryptionWarning: return "wireless.sennheiser.encryptionWarning"
                     }
                 }()
 
@@ -714,21 +728,58 @@ struct GraphRuntime {
             return nil
 
         case "shure.label":
-            // Shure label prefers cached channel name if selection present.
-            if let sel = tile.shureChannelSelection,
-               let device = ExternalDevicesStore.shared.devices.first(where: { $0.id == sel.deviceID }) {
-                // Try cached channel display label (includes name + device + CH)
-                return ExternalDevicesStore.shared.shureChannelDisplayLabel(device: device, channelIndex: sel.channelIndex)
-            }
-            return nil
+            return shureLabel(for: tile)
 
         case "sennheiser.label":
-            // Placeholder; Sennheiser selection is stored per-module config right now.
-            return nil
+            return sennheiserLabel(for: tile)
 
         default:
             return nil
         }
+    }
+
+    /// The channel a tile's Shure module shows, as "name — device — CH n". Reads the module's
+    /// own settings first, which is where the inspector saves the channel; the tile-wide
+    /// selection is what older dashboards used.
+    static func shureLabel(for tile: DashboardTileModel) -> String? {
+        let store = ExternalDevicesStore.shared
+        return shureLabel(for: tile, devices: store.devices, label: store.shureChannelDisplayLabel)
+    }
+
+    static func shureLabel(
+        for tile: DashboardTileModel,
+        devices: [ExternalDeviceConfig],
+        label: (ExternalDeviceConfig, Int) -> String
+    ) -> String? {
+        let moduleSelection = tile.modules?
+            .first { $0.kind == .shureWireless && $0.shureConfig?.selectedChannel != nil }?
+            .shureConfig?.selectedChannel
+        guard let selection = moduleSelection ?? tile.shureChannelSelection,
+              let device = devices.first(where: { $0.id == selection.deviceID }) else {
+            return nil
+        }
+        return label(device, selection.channelIndex)
+    }
+
+    /// The channel a tile's Sennheiser module shows, as "name — device — CH n".
+    static func sennheiserLabel(for tile: DashboardTileModel) -> String? {
+        let store = ExternalDevicesStore.shared
+        return sennheiserLabel(for: tile, devices: store.devices, label: store.sennheiserChannelDisplayLabel)
+    }
+
+    static func sennheiserLabel(
+        for tile: DashboardTileModel,
+        devices: [ExternalDeviceConfig],
+        label: (ExternalDeviceConfig, Int) -> String
+    ) -> String? {
+        guard let config = tile.modules?
+                .first(where: { $0.kind == .sennheiserWireless && $0.sennheiserConfig?.externalDeviceID != nil })?
+                .sennheiserConfig,
+              let deviceID = config.externalDeviceID,
+              let device = devices.first(where: { $0.id == deviceID }) else {
+            return nil
+        }
+        return label(device, config.channelIndex)
     }
 
     private static func resolveConsoleChannelNames(
@@ -1551,5 +1602,86 @@ struct GraphRuntime {
             return nil
         }
         return channel
+    }
+}
+
+// MARK: - Timecode trigger
+
+/// Decides when a Timecode trigger fires, from two readings of its MIDI timecode stream taken
+/// a short time apart. Pure, so tests can drive it.
+nonisolated enum TimecodeTriggerEvaluator {
+    /// A move further than this between two readings is a locate (the DAW jumped), not
+    /// playback passing the cue, so it doesn't fire "Reaches a timecode".
+    static let maxPlaybackStepSeconds: Double = 2
+
+    static func isRunning(_ reading: LinkTimecodeFollowerClock.Reading) -> Bool {
+        reading.status == .locked || reading.status == .freewheel
+    }
+
+    static func shouldFire(
+        _ config: DashboardGraph.TimecodeTriggerConfig,
+        previous: LinkTimecodeFollowerClock.Reading?,
+        current: LinkTimecodeFollowerClock.Reading
+    ) -> Bool {
+        let wasRunning = previous.map(isRunning) ?? false
+        let running = isRunning(current)
+        switch config.event {
+        case .started:
+            // No previous reading is the app (or the trigger) just starting: not a start.
+            return previous != nil && !wasRunning && running
+        case .stopped:
+            return wasRunning && !running
+        case .atTimecode:
+            guard running, let previous, let rate = current.rate, let now = current.frame,
+                  let before = previous.frame, let target = config.parsedTimecode else { return false }
+            if let previousRate = previous.rate, previousRate != rate { return false }
+            let targetFrame = TimecodeMath.frameNumber(of: target, rate: rate)
+            let step = Double(now - before) / max(1, rate.framesPerSecond)
+            guard step >= 0, step <= maxPlaybackStepSeconds else { return false }
+            // Running past it, or starting to run from it (parked on the cue, then play).
+            return wasRunning
+                ? (before < targetFrame && targetFrame <= now)
+                : (before <= targetFrame && targetFrame <= now)
+        }
+    }
+}
+
+extension GraphTriggerPoller {
+    /// The last reading each Timecode trigger saw, by node key.
+    private static var lastTimecodeReadingByNode: [String: LinkTimecodeFollowerClock.Reading] = [:]
+    private static var lastTimecodeFireAtByNode: [String: Date] = [:]
+
+    /// Checks every Timecode trigger in `graph`. `reading` gives a stream's reading by stored
+    /// source ID (-1 is Automatic). Runs many times a second while the graph has one.
+    static func pollTimecode(
+        graph: DashboardGraph,
+        now: Date = Date(),
+        reading: (Int) -> LinkTimecodeFollowerClock.Reading
+    ) -> [TriggerEvent] {
+        var out: [TriggerEvent] = []
+        var readings: [Int: LinkTimecodeFollowerClock.Reading] = [:]
+        for (nodeKey, cfg) in graph.timecodeTriggerConfigByNodeId {
+            let current = readings[cfg.sourceID] ?? reading(cfg.sourceID)
+            readings[cfg.sourceID] = current
+            let previous = lastTimecodeReadingByNode[nodeKey]
+            lastTimecodeReadingByNode[nodeKey] = current
+            guard TimecodeTriggerEvaluator.shouldFire(cfg, previous: previous, current: current) else { continue }
+            if cfg.cooldownSeconds > 0, let last = lastTimecodeFireAtByNode[nodeKey],
+               now.timeIntervalSince(last) < cfg.cooldownSeconds { continue }
+            lastTimecodeFireAtByNode[nodeKey] = now
+            let label = current.frame.flatMap { frame in current.rate.map { TimecodeMath.format(frame: frame, rate: $0) } } ?? ""
+            out.append(TriggerEvent(
+                kind: "timecode.\(cfg.event.rawValue)",
+                sourceNodeId: UUID(uuidString: nodeKey) ?? cfg.id,
+                fields: ["timecode": .string(label)]
+            ))
+        }
+        return out
+    }
+
+    /// Forgets readings of triggers that are gone, so a re-added trigger starts fresh.
+    static func forgetTimecodeTriggers(except keys: Set<String>) {
+        lastTimecodeReadingByNode = lastTimecodeReadingByNode.filter { keys.contains($0.key) }
+        lastTimecodeFireAtByNode = lastTimecodeFireAtByNode.filter { keys.contains($0.key) }
     }
 }

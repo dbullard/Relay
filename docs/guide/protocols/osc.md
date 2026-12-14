@@ -7,7 +7,7 @@ Relay can receive and send OSC messages over the network.
 ## Enable OSC receive
 
 1. Open `Relay > Settings`.
-2. Select **MIDI & OSC Input**.
+2. Select **MIDI, OSC & Timecode**, under Connections.
 3. Switch to `OSC`.
 4. Turn on `OSC Listener`.
 5. Set the listen port.
@@ -21,7 +21,20 @@ Relay can receive and send OSC messages over the network.
 
 Beyond the main OSC listener, Relay can run additional custom listening ports at the same time — useful if you want to keep OSC traffic for different purposes (say, a console integration vs. a lighting console) isolated on separate ports rather than sharing one.
 
-The `MIDI & OSC Input` page also shows the current IP address, message counts, and the most recent OSC packet so you can validate traffic before wiring it into a graph.
+The **MIDI, OSC & Timecode** page also shows the current IP address, message counts, and the most recent OSC packet so you can validate traffic before wiring it into a graph.
+
+## Fire Relay from Bitfocus Companion, a Stream Deck, or QLab
+
+Anything that sends OSC can fire a Relay automation. Relay has no dedicated Companion or Stream Deck integration; OSC Receive does the job.
+
+1. Turn on the OSC listener as above, and note this Mac's IP address and the listen port (default `8000`).
+2. In Automation View, add an **OSC Receive** trigger with an address of your own, for example `/relay/walkin`, and wire it to the actions you want.
+3. In the sender, send an OSC message to this Mac's IP, that port, and that address:
+   - **Companion:** add a **Generic OSC** connection with this Mac's IP and port, then give a button a **Send message without arguments** action with the address.
+   - **QLab:** add a **Network** cue whose destination is this Mac and port, with the address as the message.
+4. Press the button or fire the cue, and check the message count on the **MIDI, OSC & Timecode** page goes up.
+
+To send the other way, from Relay to Companion or QLab, use an **OSC Send** action with their IP, port, and the address they listen for.
 
 ## Troubleshooting
 

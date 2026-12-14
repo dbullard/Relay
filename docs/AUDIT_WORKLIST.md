@@ -375,7 +375,8 @@ audio meters) that stays smooth across many receivers. Judge wireless items by t
     `.ready`; browser restarted every 10 s; each `mergePeer` kicks an extra poll.
   - **Fix:** cancel on `.failed`/`.waiting` or timeout; stop the periodic restart; coalesce kicks.
 
-- [ ] **Peers are polled one after another** — M
+- [x] **Peers are polled one after another** — fixed
+  - Poll passes (`/sharedTabs`, synced tabs and presence, linked and synced variables, battery names) and the pushes (synced snapshot, presence, stop) now ask every peer at once through `LANSharedTabsService.fetchConcurrently`; one dead peer costs its own 5 s timeout, not everyone's. `LANConcurrentPeerFetchTests`.
   - **Where:** `LANSharedTabsService` poll passes and `pushSyncedSnapshot`.
   - **What goes wrong:** with the new 5 s timeout one dead peer still delays the rest by 5 s per request.
   - **Fix:** poll peers concurrently with a task group.
@@ -391,7 +392,8 @@ audio meters) that stays smooth across many receivers. Judge wireless items by t
 
 ## 4. Correctness
 
-- [ ] **Data race in the X32/M32 OSC client** — M
+- [x] **Data race in the X32/M32 OSC client** — fixed
+  - Every read and write of the client's state now happens on its queue (`configure`, `setLocalReceivePort` and the sends hop onto it). `X32OSCClientConcurrencyTests` sends from 8 threads at once to a local UDP listener. Under Thread Sanitizer it reports a race in `configure` on main, and none with the fix.
   - **Where:** `ConsoleConnector.swift`: `X32OSCClient` (~606–790). `configure()` and
     `sendNowOrQueue` mutate `connection`, `isReady`, `pendingSends`, `lastSendAt`, `isConfiguring`
     on the caller's thread while network-queue handlers mutate them too (`@unchecked Sendable`).
@@ -411,7 +413,8 @@ audio meters) that stays smooth across many receivers. Judge wireless items by t
     `syncGraphAutomationRuntimeSnapshots()` has the restored document.
   - **Fix:** post the launch event after the first snapshot that contains the restored document.
 
-- [ ] **ProPresenter TCP fallback can truncate large replies** — S
+- [x] **ProPresenter TCP fallback can truncate large replies** — fixed
+  - The one-shot TCP request keeps reading until a line break, a whole JSON value or the end of the stream (`ProPresenterLineReplyReader`, capped at 16 MB). `ProPresenterLineReplyReaderTests`.
   - **Where:** `ProPresenterConnection.swift` (~370, ~522): a single `receive(maximumLength: 64_000)`
     treated as the whole reply.
   - **Fix:** keep reading until newline or end of stream.

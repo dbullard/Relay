@@ -60,6 +60,21 @@ A scrolling waterfall view that visualizes audio frequency distributions over ti
 
 ---
 
+## Console Meters `Preview`
+
+Live input meters from a Behringer X32, Midas M32, or DiGiCo console (Behringer WING too, but it hasn't been tested on a console yet), or one meter per mix from a [KLANG processor](../../integrations/klang.md).
+
+### Setup
+1. Add the console under `Relay > Settings` → **External Devices**.
+2. Add the Console Meters module to a tile and pick the **Console**.
+3. Under **Channels** (**Mixes** on a KLANG processor), choose a range, or pick channels one by one. A module shows up to 32 meters.
+
+### Features
+- **Style:** **Bridge** draws meters side by side like the console; **Rows** draws one meter per row with the full name and an optional dB number; **Automatic** picks bridge for wide tiles and rows for tall ones.
+- **Channel names** from the console, and **Peak hold**.
+- **Compressor and gate:** Orange shows gain reduction, up to 18 dB. The gate light is green when open, yellow while closing, and red when shut. Each shows only while that section is switched in on the console. Not on KLANG processors.
+- On a DiGiCo console Relay reads meters over the console's OSC connection. If a DiGiCo iPad shares that connection through Relay, both keep their meters (see [Share a DiGiCo console with a DiGiCo iPad](../../integrations/audio-consoles.md#share-a-digico-console-with-a-digico-ipad)).
+
 ## DAW Transport
 
 Keep your dashboard in sync with your playback rigs by monitoring and controlling supported DAW (Digital Audio Workstation) transport workflows.
@@ -68,7 +83,7 @@ Keep your dashboard in sync with your playback rigs by monitoring and controllin
 1. Connect your DAW via MIDI or network protocol in the External Devices settings, and choose the matching transport type. **Pro Tools HUI** and **Generic HUI** are always available. **Logic Pro HUI**, **Reaper HUI**, **Reaper MCU**, **Cubase/Nuendo HUI**, **Digital Performer HUI**, and **Generic MTC/MMC** are Preview protocols and appear after you turn on `Relay > Settings` → **Preview Features** and restart Relay. A saved Preview protocol is kept if Preview is turned off; Relay falls back to a supported protocol until you turn it back on.
 2. Add the DAW Transport module to a tile.
 
-**DAW on the same Mac:** Relay makes two MIDI ports of its own, **Relay HUI In** and **Relay HUI Out**. In the tile's settings, click **Use Relay HUI ports**. In Pro Tools, enable **Relay HUI Out** under `Setup > MIDI > MIDI Input Devices`, then under `Setup > Peripherals > MIDI Controllers` set Type to **HUI**, Receive From to **Relay HUI Out** and Send To to **Relay HUI In**. You don't need an IAC bus. The ports are Mac only.
+**DAW on the same Mac:** Relay makes two MIDI ports of its own, **Relay HUI In** and **Relay HUI Out**. In the tile's settings, click **Use Relay HUI ports**. In Pro Tools, enable **Relay HUI Out** under `Setup > MIDI > MIDI Input Devices`, then under `Setup > Peripherals > MIDI Controllers` set Type to **HUI**, Receive From to **Relay HUI Out** and Send To to **Relay HUI In**. You don't need an IAC bus. The ports are Mac only: with Relay on iPad, connect the DAW through **Network MIDI** in the tile's settings.
 
 **DAW on another computer:** use the tile's **Network MIDI** section.
 1. On the DAW computer, open Audio MIDI Setup, choose `Window > Show MIDI Studio`, then click the globe (Network). Add a session with **+**, tick **Enabled**, and set **Who may connect to me** to **Anyone**.

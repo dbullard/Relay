@@ -624,9 +624,7 @@ private struct LinkTimecodeShareSettings: View {
 
     @ObservedObject private var hub = LinkTimecodeHub.shared
     @ObservedObject private var timecode = TimecodeService.shared
-    #if os(macOS)
     @ObservedObject private var ltcInputs = LTCInputService.shared
-    #endif
 
     /// Tags are the stored values, except an LTC input is "ltcdev:<device UID>" (the channel
     /// has its own picker).
@@ -649,11 +647,7 @@ private struct LinkTimecodeShareSettings: View {
     }
 
     private func ltcDeviceName(_ uid: String) -> String? {
-        #if os(macOS)
         return ltcInputs.devices.first { $0.uid == uid }?.name
-        #else
-        return nil
-        #endif
     }
 
     /// A shared MIDI source that isn't plugged in right now, so the picker still names it.
@@ -685,7 +679,6 @@ private struct LinkTimecodeShareSettings: View {
                             Text("Saved source (not connected)").tag(TimecodeShareSelection.midi(missing).storedValue)
                         }
                     }
-                    #if os(macOS)
                     Section("Audio (LTC)") {
                         ForEach(ltcInputs.devices) { device in
                             Text(device.name).tag("ltcdev:\(device.uid)")
@@ -694,9 +687,7 @@ private struct LinkTimecodeShareSettings: View {
                             Text("Saved input (not connected)").tag("ltcdev:\(missing)")
                         }
                     }
-                    #endif
                 }
-                #if os(macOS)
                 if case .ltc(let ref) = hub.shareSelection {
                     LTCChannelPicker(deviceUID: ref.deviceUID, channel: Binding(
                         get: { ref.channel },
@@ -707,7 +698,6 @@ private struct LinkTimecodeShareSettings: View {
                         }
                     ))
                 }
-                #endif
                 Text(caption)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -715,18 +705,12 @@ private struct LinkTimecodeShareSettings: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        #if os(macOS)
         .onAppear { ltcInputs.refreshDevices() }
-        #endif
     }
 
     private var caption: String {
         if hub.shareSelection == .off {
-            #if os(macOS)
             return "Linked computers can follow this computer's MIDI or LTC timecode in a Timecode tile, without a Network MIDI session."
-            #else
-            return "Linked computers can follow this computer's MIDI timecode in a Timecode tile, without a Network MIDI session."
-            #endif
         }
         if !relaySharingEnabled {
             return "Turn on Work with other Relay computers so linked computers can see this computer's timecode."

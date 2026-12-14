@@ -77,7 +77,7 @@ struct ExternalDevicesSettingsView: View {
     @State private var selectedDiscoveryKeys: Set<String> = []
     @FocusState private var isListFocused: Bool
     private let hiddenKinds: Set<ExternalDeviceKind> = {
-        var set: Set<ExternalDeviceKind> = [.lightingConsole, .genericOsc]
+        var set: Set<ExternalDeviceKind> = []
         if !RelayBuildConfig.isVistaIntegrationEnabled {
             set.insert(.vistaConsole)
         }
@@ -1964,7 +1964,7 @@ private struct ExternalDeviceDetailEditor: View {
             if kind == .vistaConsole && !RelayBuildConfig.isVistaIntegrationEnabled {
                 return false
             }
-            return kind != .lightingConsole && kind != .genericOsc
+            return true
         }
     )
 
@@ -3293,9 +3293,14 @@ private struct ExternalDeviceDetailEditor: View {
                                         }
 
                                         SecureField("TLS Password", text: Binding<String>(
-                                            get: { device.consoleTLSPassword ?? "" },
+                                            get: { device.resolvedConsoleTLSPassword ?? "" },
                                             set: {
-                                                device.consoleTLSPassword = $0
+                                                if Keychain.usesSystemKeychain {
+                                                    ConsoleTLSPasswordStore.setPassword($0, for: device.id)
+                                                    device.consoleTLSPassword = nil
+                                                } else {
+                                                    device.consoleTLSPassword = $0
+                                                }
                                                 onChange()
                                             }
                                         ))
@@ -4127,11 +4132,9 @@ private struct ExternalDeviceDetailEditor: View {
                 if hasSelectedModel {
                     networkSection
 
-                    #if os(macOS)
                     if DiGiCoIPadShareController.isDiGiCoConsole(device) {
                         DiGiCoIPadShareCard(device: device)
                     }
-                    #endif
 
                     GroupBox {
                         TextEditor(text: Binding(
@@ -4309,10 +4312,6 @@ private struct ExternalDeviceDetailEditor: View {
             return "Use the host/IP and control port for your Sennheiser monitoring/control endpoint (e.g., Control Cockpit or receiver API)."
         case .klangProcessor:
             return nil
-        case .lightingConsole:
-            return "Use the console's OSC or remote control port."
-        case .genericOsc:
-            return "Standard OSC devices often use ports like 8000 or 9000."
         }
     }
 
@@ -4861,7 +4860,7 @@ private struct DigicoPadHelpView: View {
                         }
                     }
 
-                    Text("Tip: The console enables only one DiGiCo Pad device at a time. To use a DiGiCo iPad alongside Relay, turn on DiGiCo iPad Sharing on this console's page in Relay on a Mac, and connect the iPad to that Mac instead of the console.")
+                    Text("Tip: The console enables only one DiGiCo Pad device at a time. To use a DiGiCo iPad alongside Relay, turn on DiGiCo iPad Sharing on this console's page in Relay, and connect the iPad to the computer running Relay instead of the console.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(.top, 4)

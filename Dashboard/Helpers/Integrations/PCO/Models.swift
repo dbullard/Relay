@@ -4,6 +4,11 @@ import Foundation
 public struct PCOCollection<T: Decodable & Hashable>: Decodable {
     public let data: [PCOResource<T>]
     public let included: [PCOIncluded]?
+
+    public init(data: [PCOResource<T>], included: [PCOIncluded]?) {
+        self.data = data
+        self.included = included
+    }
 }
 
 public struct PCOResource<T: Decodable & Hashable>: Decodable, Identifiable, Hashable, Equatable {

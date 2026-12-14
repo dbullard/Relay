@@ -8677,6 +8677,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 graph.peopleTeamFiltersByNodeId = graph.peopleTeamFiltersByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.customPeopleByNodeId = graph.customPeopleByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.oscReceiveConfigByNodeId = graph.oscReceiveConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
+                graph.dawTransportTriggerConfigByNodeId = graph.dawTransportTriggerConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.midiReceiveConfigByNodeId = graph.midiReceiveConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.timeTriggerConfigByNodeId = graph.timeTriggerConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.dbThresholdConfigByNodeId = graph.dbThresholdConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
@@ -8685,6 +8686,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 graph.wordTriggerConfigByNodeId = graph.wordTriggerConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.pcoItemChangedConfigByNodeId   = graph.pcoItemChangedConfigByNodeId.filter   { !removedIdStrings.contains($0.key) }
                 graph.appStateTriggerConfigByNodeId  = graph.appStateTriggerConfigByNodeId.filter  { !removedIdStrings.contains($0.key) }
+                graph.timecodeTriggerConfigByNodeId = graph.timecodeTriggerConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.httpRequestActionConfigByNodeId = graph.httpRequestActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.setVariableActionConfigByNodeId = graph.setVariableActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.toggleNodeConfigByNodeId       = graph.toggleNodeConfigByNodeId.filter       { !removedIdStrings.contains($0.key) }

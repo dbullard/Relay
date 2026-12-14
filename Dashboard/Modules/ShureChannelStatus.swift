@@ -13,6 +13,7 @@
 
 import Combine
 import Foundation
+import SwiftUI
 
 struct ShureChannelStatus: Equatable {
     /// Signal strength per antenna, in dBm, keyed "A", "B" (Axient Digital quad diversity
@@ -201,5 +202,41 @@ final class ShureChannelStatusStore: ObservableObject {
     func reset() {
         pending = nil
         if !byChannel.isEmpty { byChannel = [:] }
+    }
+}
+
+/// Interference and encryption warnings for one channel, shown on the Shure Wireless tile
+/// only while the receiver reports one (Preview: not yet seen on real receivers). Observes the
+/// channel-status store itself so the rest of the tile doesn't redraw with it.
+struct ShureChannelWarningBadges: View {
+    @ObservedObject var store: ShureChannelStatusStore
+    let channel: Int
+    var font: Font = .caption
+
+    var body: some View {
+        let warnings = Self.warnings(for: store.status(for: channel))
+        if !warnings.isEmpty {
+            HStack(spacing: 6) {
+                ForEach(warnings, id: \.self) { warning in
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(font.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.red.opacity(0.85)))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// The warnings to show, in order.
+    nonisolated static func warnings(for status: ShureChannelStatus?) -> [String] {
+        var result: [String] = []
+        if status?.interferenceDetected == true { result.append("Interference") }
+        if status?.encryptionProblem == true { result.append("Encryption mismatch") }
+        return result
     }
 }

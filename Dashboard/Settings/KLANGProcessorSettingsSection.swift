@@ -90,7 +90,7 @@ struct KLANGProcessorSettingsSection: View {
         case .failed(let reason):
             return reason
         case .versionMismatch:
-            return "The processor didn\u{2019}t accept Relay\u{2019}s KLANG version (6.1.3). Update the processor to KOS 6.1 or later."
+            return KLANGProtocol.versionMismatchAdvice(kos: snapshot.state.unit?.kos)
         case .notAnswering:
             return "Check that it\u{2019}s on and on the same network as this \(DeviceStatusCard.thisDevice), and that the IP is right."
         case .connecting:

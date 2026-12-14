@@ -157,7 +157,9 @@ enum GraphNodeCategory: String, CaseIterable {
              "moduleGroup.proPresenterTrigger",
              "moduleGroup.appState",
              "moduleGroup.pcoItemChanged",
-             "moduleGroup.musicPlayer":
+             "moduleGroup.musicPlayer",
+             DashboardGraph.timecodeTriggerGroupKey,
+             DashboardGraph.dawTransportTriggerGroupKey:
             self = .triggers
         default:
             if nodeKey.hasPrefix("action.") {
@@ -819,7 +821,15 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     struct ProPresenterTriggerActionConfig: Identifiable, Codable, Equatable {
         var id: UUID = UUID()
         var profileId: UUID?
+        /// The API route, e.g. "/v1/trigger/next" (see `ProPresenterControlCommand`).
         var triggerPath: String
+        /// nil is GET. Set for messages (POST) and the stage message (PUT, DELETE).
+        var method: String?
+        /// The stage message text.
+        var bodyText: String?
+        /// The chosen macro's, look's, timer's, message's or clear group's name, shown while
+        /// ProPresenter can't be reached.
+        var targetName: String?
 
         init(id: UUID = UUID(), profileId: UUID? = nil, triggerPath: String = "/v1/trigger/next") {
             self.id = id
@@ -1340,6 +1350,84 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         var faderDb: Double = 0.0     // fader level in dB; 0.0 = unity
     }
 
+    /// A DiGiCo snapshot action sent as MIDI (Preview, not yet tried on a console). SD-series
+    /// consoles with "MIDI Received Fires Snapshots" on listen on MIDI channel 16 for General
+    /// Purpose Controllers 16–19 (SD manual 2.4.15). Kept in its own list,
+    /// `digicoSnapshotMIDIActionsByNodeId`, so an older Relay skips it instead of reading an
+    /// action kind it doesn't know.
+    struct DiGiCoSnapshotMIDIAction: Identifiable, Codable, Equatable {
+        enum Operation: String, Codable, CaseIterable {
+            case next
+            case previous
+            case fire
+
+            var displayName: String {
+                switch self {
+                case .next: return "Next snapshot"
+                case .previous: return "Previous snapshot"
+                case .fire: return "Fire snapshot"
+                }
+            }
+        }
+
+        var id: UUID = UUID()
+        var isEnabled: Bool = true
+        var operation: Operation = .next
+        /// For `.fire`: the snapshot's number in the console's list, 1–509.
+        var snapshotNumber: Int = 1
+        /// The MIDI output wired to the console, or nil for Relay's default MIDI output.
+        var destinationUniqueID: Int32?
+
+        init(id: UUID = UUID(), isEnabled: Bool = true, operation: Operation = .next,
+             snapshotNumber: Int = 1, destinationUniqueID: Int32? = nil) {
+            self.id = id
+            self.isEnabled = isEnabled
+            self.operation = operation
+            self.snapshotNumber = snapshotNumber
+            self.destinationUniqueID = destinationUniqueID
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, isEnabled, operation, snapshotNumber, destinationUniqueID }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+            isEnabled = (try? c.decode(Bool.self, forKey: .isEnabled)) ?? true
+            // An operation a newer Relay added is skipped (disabled) rather than guessed.
+            if let op = try? c.decode(Operation.self, forKey: .operation) {
+                operation = op
+            } else {
+                operation = .next
+                isEnabled = false
+            }
+            snapshotNumber = (try? c.decode(Int.self, forKey: .snapshotNumber)) ?? 1
+            destinationUniqueID = try? c.decodeIfPresent(Int32.self, forKey: .destinationUniqueID)
+        }
+
+        /// The MIDI message for this action, or nil if the snapshot number is out of range.
+        /// Channel 16; CC16 fires 1–127, CC17 128–255, CC18 256–383, CC19 384–509;
+        /// CC19 value 126 is Previous and 127 is Next.
+        nonisolated var midiBytes: [UInt8]? {
+            Self.midiBytes(operation: operation, snapshotNumber: snapshotNumber)
+        }
+
+        nonisolated static func midiBytes(operation: Operation, snapshotNumber: Int) -> [UInt8]? {
+            let status: UInt8 = 0xBF  // Control Change, channel 16
+            switch operation {
+            case .next: return [status, 19, 127]
+            case .previous: return [status, 19, 126]
+            case .fire:
+                switch snapshotNumber {
+                case 1...127: return [status, 16, UInt8(snapshotNumber)]
+                case 128...255: return [status, 17, UInt8(snapshotNumber - 128)]
+                case 256...383: return [status, 18, UInt8(snapshotNumber - 256)]
+                case 384...509: return [status, 19, UInt8(snapshotNumber - 384)]
+                default: return nil
+                }
+            }
+        }
+    }
+
     // MARK: - Standard console action config (X32/M32, Yamaha DM7/Rivage, Allen & Heath)
 
     enum StandardActionKind: String, Codable, CaseIterable {
@@ -1400,6 +1488,67 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     }
 
     // MARK: - New node configs (2026-06-03)
+
+    /// The DAW Transport trigger: fires when a DAW Transport tile's DAW starts or stops playing,
+    /// or starts or stops recording. Read from the tile's HUI/MCU transport lights.
+    struct DAWTransportTriggerConfig: Identifiable, Codable, Equatable {
+        enum Event: String, Codable, CaseIterable {
+            case playStarted
+            case stopped
+            case recordStarted
+            case recordStopped
+
+            var displayName: String {
+                switch self {
+                case .playStarted:   return "Starts playing"
+                case .stopped:       return "Stops"
+                case .recordStarted: return "Starts recording"
+                case .recordStopped: return "Stops recording"
+                }
+            }
+
+            var shortName: String {
+                switch self {
+                case .playStarted:   return "Play"
+                case .stopped:       return "Stop"
+                case .recordStarted: return "Record"
+                case .recordStopped: return "Record off"
+                }
+            }
+        }
+
+        var id: UUID = UUID()
+        var event: Event = .playStarted
+        /// The DAW Transport tile's module ID, or nil for any DAW Transport tile.
+        var moduleID: UUID? = nil
+        var cooldownSeconds: Double = 0
+
+        init(id: UUID = UUID(), event: Event = .playStarted, moduleID: UUID? = nil, cooldownSeconds: Double = 0) {
+            self.id = id
+            self.event = event
+            self.moduleID = moduleID
+            self.cooldownSeconds = cooldownSeconds
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, event, moduleID, cooldownSeconds }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+            // An event a newer Relay added reads as "Starts playing" rather than failing.
+            event = (try? c.decode(Event.self, forKey: .event)) ?? .playStarted
+            moduleID = try? c.decodeIfPresent(UUID.self, forKey: .moduleID)
+            cooldownSeconds = (try? c.decode(Double.self, forKey: .cooldownSeconds)) ?? 0
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(event, forKey: .event)
+            try c.encodeIfPresent(moduleID, forKey: .moduleID)
+            try c.encode(cooldownSeconds, forKey: .cooldownSeconds)
+        }
+    }
 
     /// The Planning Center trigger. Its key is still "pcoItemChanged" for saved graphs; it
     /// fires on a plan reload (the original behaviour, kept for older graphs) or on
@@ -1497,6 +1646,69 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         var id: UUID = UUID()
         var eventKind: EventKind = .enterLiveMode
         var cooldownSeconds: Double = 0
+    }
+
+    /// The Timecode trigger: fires when incoming MIDI timecode passes a set time, starts or
+    /// stops. Kept apart from `TimeTriggerConfig` so an older Relay that reads a graph with
+    /// this trigger skips it instead of failing on a mode it doesn't know.
+    struct TimecodeTriggerConfig: Identifiable, Codable, Equatable {
+        enum Event: String, Codable, CaseIterable {
+            case atTimecode
+            case started
+            case stopped
+
+            var displayName: String {
+                switch self {
+                case .atTimecode: return "Reaches a timecode"
+                case .started:    return "Timecode starts"
+                case .stopped:    return "Timecode stops"
+                }
+            }
+        }
+
+        var id: UUID = UUID()
+        var event: Event = .atTimecode
+        /// "HH:MM:SS:FF" (";" before the frames is accepted for drop-frame). Used by `.atTimecode`.
+        var timecode: String = "01:00:00:00"
+        /// The MIDI source's CoreMIDI unique ID, or -1 for Automatic (every MIDI source), the
+        /// same values a Timecode tile stores.
+        var sourceID: Int = -1
+        var cooldownSeconds: Double = 0
+
+        init(id: UUID = UUID(), event: Event = .atTimecode, timecode: String = "01:00:00:00",
+             sourceID: Int = -1, cooldownSeconds: Double = 0) {
+            self.id = id
+            self.event = event
+            self.timecode = timecode
+            self.sourceID = sourceID
+            self.cooldownSeconds = cooldownSeconds
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, event, timecode, sourceID, cooldownSeconds }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+            // An event a newer Relay added reads as "Reaches a timecode" rather than failing.
+            event = (try? c.decode(Event.self, forKey: .event)) ?? .atTimecode
+            timecode = (try? c.decode(String.self, forKey: .timecode)) ?? "01:00:00:00"
+            sourceID = (try? c.decode(Int.self, forKey: .sourceID)) ?? -1
+            cooldownSeconds = (try? c.decode(Double.self, forKey: .cooldownSeconds)) ?? 0
+        }
+
+        /// The timecode as hours, minutes, seconds and frames, or nil if it doesn't read as one.
+        nonisolated var parsedTimecode: TimecodeValue? { Self.parse(timecode) }
+
+        nonisolated static func parse(_ text: String) -> TimecodeValue? {
+            let parts = text.trimmingCharacters(in: .whitespaces)
+                .split(whereSeparator: { $0 == ":" || $0 == ";" || $0 == "." })
+                .map { Int($0) }
+            guard parts.count == 4, parts.allSatisfy({ $0 != nil }) else { return nil }
+            let v = parts.map { $0! }
+            guard (0..<24).contains(v[0]), (0..<60).contains(v[1]), (0..<60).contains(v[2]),
+                  (0..<60).contains(v[3]) else { return nil }
+            return TimecodeValue(hours: v[0], minutes: v[1], seconds: v[2], frames: v[3])
+        }
     }
 
     struct HTTPRequestActionConfig: Identifiable, Codable, Equatable {
@@ -1942,6 +2154,32 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             case rfBelow
             case audioClip
             case disconnected
+            /// Shure only (Preview): the receiver reports interference on the channel
+            /// (`RF_INT_DET` / `INTERFERENCE_STATUS`).
+            case interference
+            /// Shure only (Preview): the receiver reports an encryption mismatch with the
+            /// transmitter (`ENCRYPTION_WARNING` / `ENCRYPTION_STATUS`).
+            case encryptionWarning
+
+            /// Kinds every Relay understands. Newer kinds are saved as one of these (see
+            /// `WirelessTriggerConfig.encode`), so an older Relay still reads the graph.
+            var isLegacy: Bool {
+                switch self {
+                case .batteryBelow, .rfBelow, .audioClip, .disconnected: return true
+                case .interference, .encryptionWarning: return false
+                }
+            }
+
+            /// Fires once when the condition starts, not on every poll while it holds.
+            var firesOnEdge: Bool {
+                switch self {
+                case .disconnected, .interference, .encryptionWarning: return true
+                case .batteryBelow, .rfBelow, .audioClip: return false
+                }
+            }
+
+            /// Kinds Sennheiser receivers can be watched for.
+            static let sennheiserKinds: [TriggerKind] = [.batteryBelow, .rfBelow, .audioClip, .disconnected]
         }
 
         /// Selected wireless device to watch.
@@ -1969,6 +2207,43 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             self.triggerKind = triggerKind
             self.threshold = threshold
             self.cooldownSeconds = cooldownSeconds
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, deviceID, channelIndex, triggerKind, threshold, cooldownSeconds, warningKind
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+            deviceID = try c.decodeIfPresent(UUID.self, forKey: .deviceID)
+            channelIndex = try c.decodeIfPresent(Int.self, forKey: .channelIndex)
+            triggerKind = try c.decode(TriggerKind.self, forKey: .triggerKind)
+            threshold = try c.decode(Double.self, forKey: .threshold)
+            cooldownSeconds = try c.decode(Double.self, forKey: .cooldownSeconds)
+            if let warning = try? c.decodeIfPresent(TriggerKind.self, forKey: .warningKind), !warning.isLegacy {
+                triggerKind = warning
+                threshold = 0
+            }
+        }
+
+        /// A newer kind is written as "Battery below -1%", which can never fire, with the real
+        /// kind in `warningKind`: an older Relay reads a trigger that stays quiet instead of
+        /// failing on a kind it doesn't know.
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encodeIfPresent(deviceID, forKey: .deviceID)
+            try c.encodeIfPresent(channelIndex, forKey: .channelIndex)
+            if triggerKind.isLegacy {
+                try c.encode(triggerKind, forKey: .triggerKind)
+                try c.encode(threshold, forKey: .threshold)
+            } else {
+                try c.encode(TriggerKind.batteryBelow, forKey: .triggerKind)
+                try c.encode(-1.0, forKey: .threshold)
+                try c.encode(triggerKind, forKey: .warningKind)
+            }
+            try c.encode(cooldownSeconds, forKey: .cooldownSeconds)
         }
     }
 
@@ -2402,6 +2677,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
 
     /// Per-console DiGiCo action list, keyed by console node UUID string.
     var digicoConsoleActionsByNodeId: [String: [DiGiCoConsoleAction]] = [:]
+    var digicoSnapshotMIDIActionsByNodeId: [String: [DiGiCoSnapshotMIDIAction]] = [:]
 
     /// Per-console-node trigger send bindings. Keyed by console node UUID string.
     var consoleTriggerSendConfigByNodeId: [String: ConsoleTriggerSendConfig] = [:]
@@ -2482,8 +2758,10 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     /// Per-node Word Trigger configuration, keyed by node UUID string.
     var wordTriggerConfigByNodeId: [String: WordTriggerConfig] = [:]
     var pcoItemChangedConfigByNodeId: [String: PCOItemChangedTriggerConfig] = [:]
+    var dawTransportTriggerConfigByNodeId: [String: DAWTransportTriggerConfig] = [:]
     var proPresenterTriggerConfigByNodeId: [String: ProPresenterTriggerConfig] = [:]
     var appStateTriggerConfigByNodeId: [String: AppStateTriggerConfig] = [:]
+    var timecodeTriggerConfigByNodeId: [String: TimecodeTriggerConfig] = [:]
     var httpRequestActionConfigByNodeId: [String: HTTPRequestActionConfig] = [:]
     var setVariableActionConfigByNodeId: [String: SetVariableActionConfig] = [:]
     var smartLightActionConfigByNodeId: [String: SmartLightActionConfig] = [:]
@@ -2541,8 +2819,10 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case sennheiserSendActionConfigByNodeId
         case wordTriggerConfigByNodeId
         case pcoItemChangedConfigByNodeId
+        case dawTransportTriggerConfigByNodeId
         case proPresenterTriggerConfigByNodeId
         case appStateTriggerConfigByNodeId
+        case timecodeTriggerConfigByNodeId
         case httpRequestActionConfigByNodeId
         case setVariableActionConfigByNodeId
         case smartLightActionConfigByNodeId
@@ -2567,6 +2847,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case quConsoleActionsByNodeId
         case standardConsoleActionsByNodeId
         case digicoConsoleActionsByNodeId
+        case digicoSnapshotMIDIActionsByNodeId
         case consoleTriggerSendConfigByNodeId
         case consoleDeviceIdByNodeId
         case nodeIdByPortId
@@ -2603,8 +2884,10 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.sennheiserSendActionConfigByNodeId = try c.decodeIfPresent([String: SennheiserSendActionConfig].self, forKey: .sennheiserSendActionConfigByNodeId) ?? [:]
         self.wordTriggerConfigByNodeId = try c.decodeIfPresent([String: WordTriggerConfig].self, forKey: .wordTriggerConfigByNodeId) ?? [:]
         self.pcoItemChangedConfigByNodeId = try c.decodeIfPresent([String: PCOItemChangedTriggerConfig].self, forKey: .pcoItemChangedConfigByNodeId) ?? [:]
+        self.dawTransportTriggerConfigByNodeId = (try? c.decodeIfPresent([String: DAWTransportTriggerConfig].self, forKey: .dawTransportTriggerConfigByNodeId)) ?? [:]
         self.proPresenterTriggerConfigByNodeId = try c.decodeIfPresent([String: ProPresenterTriggerConfig].self, forKey: .proPresenterTriggerConfigByNodeId) ?? [:]
         self.appStateTriggerConfigByNodeId = try c.decodeIfPresent([String: AppStateTriggerConfig].self, forKey: .appStateTriggerConfigByNodeId) ?? [:]
+        self.timecodeTriggerConfigByNodeId = (try? c.decodeIfPresent([String: TimecodeTriggerConfig].self, forKey: .timecodeTriggerConfigByNodeId)) ?? [:]
         self.httpRequestActionConfigByNodeId = try c.decodeIfPresent([String: HTTPRequestActionConfig].self, forKey: .httpRequestActionConfigByNodeId) ?? [:]
         self.setVariableActionConfigByNodeId = try c.decodeIfPresent([String: SetVariableActionConfig].self, forKey: .setVariableActionConfigByNodeId) ?? [:]
         self.smartLightActionConfigByNodeId = try c.decodeIfPresent([String: SmartLightActionConfig].self, forKey: .smartLightActionConfigByNodeId) ?? [:]
@@ -2629,6 +2912,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.quConsoleActionsByNodeId = try c.decodeIfPresent([String: [QuConsoleAction]].self, forKey: .quConsoleActionsByNodeId) ?? [:]
         self.standardConsoleActionsByNodeId = try c.decodeIfPresent([String: [StandardConsoleAction]].self, forKey: .standardConsoleActionsByNodeId) ?? [:]
         self.digicoConsoleActionsByNodeId = try c.decodeIfPresent([String: [DiGiCoConsoleAction]].self, forKey: .digicoConsoleActionsByNodeId) ?? [:]
+        self.digicoSnapshotMIDIActionsByNodeId = (try? c.decodeIfPresent([String: [DiGiCoSnapshotMIDIAction]].self, forKey: .digicoSnapshotMIDIActionsByNodeId)) ?? [:]
         self.consoleTriggerSendConfigByNodeId = try c.decodeIfPresent([String: ConsoleTriggerSendConfig].self, forKey: .consoleTriggerSendConfigByNodeId) ?? [:]
         self.consoleDeviceIdByNodeId = try c.decodeIfPresent([String: UUID].self, forKey: .consoleDeviceIdByNodeId) ?? [:]
         self.nodeIdByPortId = try c.decodeIfPresent([String: UUID].self, forKey: .nodeIdByPortId) ?? [:]
@@ -2665,8 +2949,10 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(sennheiserSendActionConfigByNodeId, forKey: .sennheiserSendActionConfigByNodeId)
         try c.encode(wordTriggerConfigByNodeId, forKey: .wordTriggerConfigByNodeId)
         try c.encode(pcoItemChangedConfigByNodeId, forKey: .pcoItemChangedConfigByNodeId)
+        try c.encode(dawTransportTriggerConfigByNodeId, forKey: .dawTransportTriggerConfigByNodeId)
         try c.encode(proPresenterTriggerConfigByNodeId, forKey: .proPresenterTriggerConfigByNodeId)
         try c.encode(appStateTriggerConfigByNodeId, forKey: .appStateTriggerConfigByNodeId)
+        try c.encode(timecodeTriggerConfigByNodeId, forKey: .timecodeTriggerConfigByNodeId)
         try c.encode(httpRequestActionConfigByNodeId, forKey: .httpRequestActionConfigByNodeId)
         try c.encode(setVariableActionConfigByNodeId, forKey: .setVariableActionConfigByNodeId)
         try c.encode(smartLightActionConfigByNodeId, forKey: .smartLightActionConfigByNodeId)
@@ -2691,6 +2977,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(quConsoleActionsByNodeId, forKey: .quConsoleActionsByNodeId)
         try c.encode(standardConsoleActionsByNodeId, forKey: .standardConsoleActionsByNodeId)
         try c.encode(digicoConsoleActionsByNodeId, forKey: .digicoConsoleActionsByNodeId)
+        try c.encode(digicoSnapshotMIDIActionsByNodeId, forKey: .digicoSnapshotMIDIActionsByNodeId)
         try c.encode(consoleTriggerSendConfigByNodeId, forKey: .consoleTriggerSendConfigByNodeId)
         try c.encode(consoleDeviceIdByNodeId, forKey: .consoleDeviceIdByNodeId)
         try c.encode(nodeIdByPortId, forKey: .nodeIdByPortId)
@@ -2876,4 +3163,12 @@ enum GraphEvent: Equatable {
 
     /// A PCO current item changed (rundown follow).
     case pcoCurrentItemChanged(itemId: String?, title: String?)
+}
+
+extension DashboardGraph {
+    /// Group key of the Timecode trigger node (`timecodeTriggerConfigByNodeId`). It contains
+    /// "time", so checks for the Time trigger must rule it out first.
+    static let timecodeTriggerGroupKey = "moduleGroup.timecodeTrigger"
+    /// Group key of the DAW Transport trigger node (`dawTransportTriggerConfigByNodeId`).
+    static let dawTransportTriggerGroupKey = "moduleGroup.dawTransportTrigger"
 }

@@ -29,6 +29,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
     private var cancellables: Set<AnyCancellable> = []
     private let queue = DispatchQueue(label: "prodlink.automation.runtime")
+    /// Checks Timecode triggers 25 times a second, on `queue`, while any graph has one.
+    private var timecodeTimer: DispatchSourceTimer?
+    /// Read on `queue`; set on the main thread when the first Timecode trigger appears.
+    private var timecodeRouter: TimecodeSourceRouter?
     private var hasStarted: Bool = false
     #if os(macOS)
     private var localKeyMonitor: Any?
@@ -691,6 +695,13 @@ final class GraphAutomationRuntime: ObservableObject {
             }
             .store(in: &cancellables)
 
+        center.publisher(for: DAWTransportEvents.phaseChanged)
+            .receive(on: queue)
+            .sink { [weak self] note in
+                self?.handleDAWTransportPhaseChanged(note)
+            }
+            .store(in: &cancellables)
+
         center.publisher(for: .relayProPresenterStateDidChange)
             .receive(on: queue)
             .sink { [weak self] note in
@@ -1273,6 +1284,8 @@ final class GraphAutomationRuntime: ObservableObject {
         case "runtime.midi": return "midi"
         case "runtime.dbReader": return "dbLevel"
         case "runtime.keystroke": return "keystroke"
+        case "runtime.timecode": return "timecode"
+        case "runtime.dawTransport": return "dawTransport"
         default: break
         }
         let graphs = ([cachedUniversalGraphSnapshot()] + tabsToProcess().map { effectiveGraph(for: $0) }).compactMap { $0 }
@@ -1285,6 +1298,8 @@ final class GraphAutomationRuntime: ObservableObject {
             if has(graph.midiReceiveConfigByNodeId) { return "midi" }
             if has(graph.dbThresholdConfigByNodeId) { return "dbLevel" }
             if has(graph.keystrokeTriggerConfigByNodeId) { return "keystroke" }
+            if has(graph.timecodeTriggerConfigByNodeId) { return "timecode" }
+            if has(graph.dawTransportTriggerConfigByNodeId) { return "dawTransport" }
         }
         return nil
     }
@@ -1550,6 +1565,48 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
+    /// A DAW Transport tile's DAW started or stopped playing or recording
+    /// (`DAWTransportEvents.phaseChanged`). Fires the DAW Transport triggers set to that event
+    /// for that tile, or for any tile.
+    private func handleDAWTransportPhaseChanged(_ note: Notification) {
+        guard isEnabled else { return }
+        let info = note.userInfo ?? [:]
+        guard let moduleId = info["moduleId"] as? UUID,
+              let from = (info["from"] as? String).flatMap(DAWTransportPhase.init(rawValue:)),
+              let to = (info["to"] as? String).flatMap(DAWTransportPhase.init(rawValue:))
+        else { return }
+        let events = DAWTransportPhase.events(from: from, to: to)
+        guard !events.isEmpty else { return }
+
+        for tab in tabsToProcess() {
+            guard let graph = effectiveGraph(for: tab) else { continue }
+            for (key, cfg) in graph.dawTransportTriggerConfigByNodeId where events.contains(cfg.event) {
+                guard Self.dawTransportTriggerMatches(cfg, moduleId: moduleId) else { continue }
+                let nodeId = resolveTriggerNodeId(key: key, cfgAny: cfg, graph: graph)
+
+                let now = Date().timeIntervalSince1970
+                let last = lastSynthesizedFireByTriggerId[nodeId] ?? 0
+                guard (now - last) >= max(synthFireMinInterval, cfg.cooldownSeconds) else { continue }
+                lastSynthesizedFireByTriggerId[nodeId] = now
+
+                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: nodeId)
+                      || !directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: nodeId).isEmpty
+                else { continue }
+
+                NotificationCenter.default.post(
+                    name: TriggerNodeNotifications.fired,
+                    object: nil,
+                    userInfo: [
+                        TriggerNodeUserInfoKeys.triggerNodeId: nodeId,
+                        TriggerNodeUserInfoKeys.payloadText: to.rawValue,
+                        "source": "runtime.dawTransport",
+                        "timestamp": Date()
+                    ]
+                )
+            }
+        }
+    }
+
     /// Music triggers need `MusicPlayerHub` watching the player even with no Music Player
     /// tile on screen. Checked on the trigger poll; starting it twice does nothing.
     private var musicAppsMonitored: Set<MusicPlayerApp> = []
@@ -1563,6 +1620,11 @@ final class GraphAutomationRuntime: ObservableObject {
                 for app in apps { MusicPlayerHub.hub(for: app).startMonitoring() }
             }
         }
+    }
+
+    /// No tile chosen matches every DAW Transport tile.
+    nonisolated static func dawTransportTriggerMatches(_ cfg: DashboardGraph.DAWTransportTriggerConfig, moduleId: UUID) -> Bool {
+        cfg.moduleID == nil || cfg.moduleID == moduleId
     }
 
     /// An empty filter matches any item; otherwise the exact title, ignoring case.
@@ -1952,7 +2014,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
         let startedAt = CFAbsoluteTimeGetCurrent()
         let tabs = tabsToProcess()
-        guard !tabs.isEmpty else { return }
+        guard !tabs.isEmpty else {
+            updateTimecodeTimer(tabs: [])
+            return
+        }
 
         var emittedEvents = 0
         for tab in tabs {
@@ -1999,6 +2064,7 @@ final class GraphAutomationRuntime: ObservableObject {
         if emittedEvents > 0 {
             recordRuntimeCounter("runtime.triggerPoll.eventsEmitted", by: emittedEvents)
         }
+        updateTimecodeTimer(tabs: tabs)
 
         // Update Current Time source node values every tick.
         for tab in tabs {
@@ -2017,6 +2083,62 @@ final class GraphAutomationRuntime: ObservableObject {
             }
             if timeMutated {
                 persistUpdatedGraph(graph, for: tab.id)
+            }
+        }
+    }
+
+    /// Starts the Timecode trigger check when a graph has a Timecode trigger and stops it
+    /// when none is left. Runs on `queue` with the once-a-second poll.
+    private func updateTimecodeTimer(tabs: [DashboardTab]) {
+        var keys = Set<String>()
+        for tab in tabs {
+            if let graph = effectiveGraph(for: tab) { keys.formUnion(graph.timecodeTriggerConfigByNodeId.keys) }
+        }
+        GraphTriggerPoller.forgetTimecodeTriggers(except: keys)
+        if keys.isEmpty {
+            timecodeTimer?.cancel()
+            timecodeTimer = nil
+            return
+        }
+        guard timecodeTimer == nil else { return }
+        if timecodeRouter == nil {
+            // The timecode service listens to MIDI from the main thread; make it there, then
+            // come back. The timer starts on the next poll.
+            DispatchQueue.main.async { [weak self] in
+                let router = TimecodeService.shared.router
+                self?.queue.async { self?.timecodeRouter = router }
+            }
+            return
+        }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(40), leeway: .milliseconds(5))
+        timer.setEventHandler { [weak self] in self?.handleTimecodeTick() }
+        timer.resume()
+        timecodeTimer = timer
+    }
+
+    private func handleTimecodeTick() {
+        guard isEnabled, let router = timecodeRouter else { return }
+        let now = Date()
+        let nowNs = TimecodeHostClock.nowNs()
+        for tab in tabsToProcess() {
+            guard let graph = effectiveGraph(for: tab), !graph.timecodeTriggerConfigByNodeId.isEmpty else { continue }
+            let events = GraphTriggerPoller.pollTimecode(graph: graph, now: now) { sourceID in
+                router.reading(forSourceID: sourceID == -1 ? nil : Int32(exactly: sourceID), nowNs: nowNs)
+            }
+            for event in events {
+                let triggerId = event.sourceNodeId
+                let directConsoleIds = directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: triggerId)
+                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: triggerId) || !directConsoleIds.isEmpty else { continue }
+                var info: [AnyHashable: Any] = [
+                    TriggerNodeUserInfoKeys.triggerNodeId: triggerId,
+                    "source": "runtime.timecode",
+                    "timestamp": now
+                ]
+                if case .string(let label)? = event.fields["timecode"], !label.isEmpty {
+                    info[TriggerNodeUserInfoKeys.payloadText] = label
+                }
+                NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
             }
         }
     }
@@ -2987,7 +3109,9 @@ final class GraphAutomationRuntime: ObservableObject {
         Task { @MainActor in
             let devices = ExternalDevicesStore.shared.devices
             for nodeId in consoleNodeIds {
-                guard let actions = graph.digicoConsoleActionsByNodeId[nodeId.uuidString], !actions.isEmpty else { continue }
+                let actions = graph.digicoConsoleActionsByNodeId[nodeId.uuidString] ?? []
+                let snapshotActions = (graph.digicoSnapshotMIDIActionsByNodeId[nodeId.uuidString] ?? []).filter(\.isEnabled)
+                guard !actions.isEmpty || !snapshotActions.isEmpty else { continue }
                 guard let externalId = externalDeviceIdForConsoleNode(graph: graph, nodeId: nodeId) else {
                     postConsoleActionFailed(nodeId: nodeId, message: "Not linked to a console device")
                     continue
@@ -3001,13 +3125,20 @@ final class GraphAutomationRuntime: ObservableObject {
                     continue
                 }
 
+                let midiFailure = Self.sendDiGiCoSnapshotMIDI(snapshotActions)
+                guard !actions.isEmpty else {
+                    if let midiFailure { postConsoleActionFailed(nodeId: nodeId, message: midiFailure) }
+                    else { postConsoleActionSucceeded(nodeId: nodeId) }
+                    continue
+                }
                 let commands = buildDigiCoOSCCommands(actions: actions, device: device)
                 guard !commands.isEmpty else {
                     postConsoleActionFailed(nodeId: nodeId, message: "No valid commands could be built for the configured actions")
                     continue
                 }
                 let skipped = actions.filter(\.isEnabled).count - commands.count
-                let result = await ConsoleConnectorRegistry.shared.execute(commands)
+                var result = await ConsoleConnectorRegistry.shared.execute(commands)
+                if let midiFailure { result.fail(midiFailure) }
                 postConsoleResult(result, skippedActions: skipped, nodeId: nodeId)
             }
         }
@@ -3056,8 +3187,9 @@ final class GraphAutomationRuntime: ObservableObject {
     func testDigiCoConsoleActions(graph: DashboardGraph, consoleNodeId: UUID) {
         Task { @MainActor in
             postConsoleActionStarted(nodeId: consoleNodeId)
-            guard let actions = graph.digicoConsoleActionsByNodeId[consoleNodeId.uuidString],
-                  !actions.isEmpty else {
+            let actions = graph.digicoConsoleActionsByNodeId[consoleNodeId.uuidString] ?? []
+            let snapshotActions = (graph.digicoSnapshotMIDIActionsByNodeId[consoleNodeId.uuidString] ?? []).filter(\.isEnabled)
+            guard !actions.isEmpty || !snapshotActions.isEmpty else {
                 postConsoleActionFailed(nodeId: consoleNodeId, message: "No DiGiCo actions configured on this node")
                 return
             }
@@ -3074,15 +3206,40 @@ final class GraphAutomationRuntime: ObservableObject {
                 return
             }
 
+            let midiFailure = Self.sendDiGiCoSnapshotMIDI(snapshotActions)
+            guard !actions.isEmpty else {
+                if let midiFailure { postConsoleActionFailed(nodeId: consoleNodeId, message: midiFailure) }
+                else { postConsoleActionSucceeded(nodeId: consoleNodeId) }
+                return
+            }
             let commands = buildDigiCoOSCCommands(actions: actions, device: device)
             guard !commands.isEmpty else {
                 postConsoleActionFailed(nodeId: consoleNodeId, message: "No valid commands could be built for the configured actions")
                 return
             }
             let skipped = actions.filter(\.isEnabled).count - commands.count
-            let result = await ConsoleConnectorRegistry.shared.execute(commands)
+            var result = await ConsoleConnectorRegistry.shared.execute(commands)
+            if let midiFailure { result.fail(midiFailure) }
             postConsoleResult(result, skippedActions: skipped, nodeId: consoleNodeId)
         }
+    }
+
+    /// Sends DiGiCo snapshot actions as MIDI, in order. Returns why any failed, or nil.
+    static func sendDiGiCoSnapshotMIDI(
+        _ actions: [DashboardGraph.DiGiCoSnapshotMIDIAction],
+        send: ([UInt8], Int32?) -> Bool = { MIDISendManager.shared.send(bytes: $0, to: $1) }
+    ) -> String? {
+        var problems: [String] = []
+        for action in actions where action.isEnabled {
+            guard let bytes = action.midiBytes else {
+                problems.append("Snapshot \(action.snapshotNumber) is outside 1\u{2013}509")
+                continue
+            }
+            if !send(bytes, action.destinationUniqueID) {
+                problems.append("Couldn\u{2019}t send \(action.operation.displayName.lowercased()) over MIDI: check the MIDI output")
+            }
+        }
+        return problems.isEmpty ? nil : problems.joined(separator: "; ")
     }
 
     private func runStandardConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil) {

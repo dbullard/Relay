@@ -171,6 +171,9 @@ nonisolated final class TimecodeSourceRouter: @unchecked Sendable {
 /// change.
 final class TimecodeService: ObservableObject {
     static let shared = TimecodeService()
+    /// True once `shared` exists and listens to MIDI, so readers that shouldn't open MIDI
+    /// themselves (shared values) can tell.
+    private(set) static var hasStarted = false
 
     /// Sources currently on the system, sorted by name, for the module's settings.
     @Published private(set) var sources: [TimecodeMIDISource] = []
@@ -200,6 +203,7 @@ final class TimecodeService: ObservableObject {
         }
         owner.service = self
         if startsMIDI {
+            Self.hasStarted = true
             let refCon = Unmanaged.passUnretained(self).toOpaque()
             midiQueue.async { [weak self] in
                 self?.setUpMIDI(refCon: refCon)
@@ -252,6 +256,7 @@ final class TimecodeService: ObservableObject {
     // MARK: - CoreMIDI (midiQueue)
 
     private nonisolated func setUpMIDI(refCon: UnsafeMutableRawPointer) {
+        RelayMIDIClientSetup.prepare()
         MIDIClientCreateWithBlock("RelayTimecodeClient" as CFString, &client) { [weak self] notification in
             // Runs on a CoreMIDI thread. A device was added, removed or renamed.
             guard notification.pointee.messageID == .msgSetupChanged else { return }

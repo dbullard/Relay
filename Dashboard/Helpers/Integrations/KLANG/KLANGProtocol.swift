@@ -31,6 +31,23 @@ nonisolated enum KLANGProtocol {
     static let appPort: UInt16 = 9111
     /// Relay identifies as KLANG:app 6.1.3, the newest version tested.
     static let clientVersion: Int32 = 60103
+    /// `clientVersion` as KLANG:app writes it.
+    static let clientVersionText = "6.1.3"
+
+    /// What to tell the operator when a processor refuses `clientVersion`. A processor older
+    /// than KOS 6.1 needs updating; one newer than Relay knows about may have stopped
+    /// accepting this version, and then it's Relay that needs updating.
+    static func versionMismatchAdvice(kos: String?) -> String {
+        let refused = "The processor didn\u{2019}t accept Relay\u{2019}s KLANG version (\(clientVersionText))."
+        let parts = (kos ?? "").split(separator: ".").compactMap { Int($0.filter(\.isNumber)) }
+        guard parts.count >= 2 else {
+            return refused + " If it runs a KOS older than 6.1, update it. If it\u{2019}s newer, check for a Relay update."
+        }
+        if (parts[0], parts[1]) < (6, 1) {
+            return refused + " Update the processor to KOS 6.1 or later."
+        }
+        return refused + " It runs KOS \(kos ?? ""), which may be newer than this Relay supports. Check for a Relay update."
+    }
     /// The technician mode KLANG:app sends. 40 (Admin) is the only value tested.
     static let technicianMode: Int32 = 40
     static let keepAliveInterval: TimeInterval = 20

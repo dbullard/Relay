@@ -714,6 +714,7 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.consoleDeviceIdByNodeId.removeValue(forKey: nodeId.uuidString)
         tab.graph?.quConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
         tab.graph?.digicoConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
+        tab.graph?.digicoSnapshotMIDIActionsByNodeId.removeValue(forKey: nodeId.uuidString)
         tab.graph?.standardConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
         consoleActionErrors.removeValue(forKey: nodeId)
         consoleActionRunningNodeIds.remove(nodeId)
@@ -723,6 +724,10 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.musicTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "moduleGroup.appState":
         tab.graph?.appStateTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case DashboardGraph.timecodeTriggerGroupKey:
+        tab.graph?.timecodeTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case DashboardGraph.dawTransportTriggerGroupKey:
+        tab.graph?.dawTransportTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     default:
         break
     }
@@ -1363,6 +1368,13 @@ private func cloneGraphNodeConfiguration(
         }
         if let digicoActions = source?.digicoConsoleActionsByNodeId[sourceKey] {
             tab.graph?.digicoConsoleActionsByNodeId[destinationKey] = digicoActions
+        }
+        if let snapshotActions = source?.digicoSnapshotMIDIActionsByNodeId[sourceKey] {
+            tab.graph?.digicoSnapshotMIDIActionsByNodeId[destinationKey] = snapshotActions.map { action in
+                var copy = action
+                copy.id = UUID()
+                return copy
+            }
         }
         if let standardActions = source?.standardConsoleActionsByNodeId[sourceKey] {
             tab.graph?.standardConsoleActionsByNodeId[destinationKey] = standardActions
@@ -2421,7 +2433,7 @@ private var addableGroups: [AddableGroup] {
             title: "ProPresenter",
             systemImage: "play.rectangle.on.rectangle",
             category: "Destinations",
-            subtitle: "Trigger a ProPresenter action",
+            subtitle: "Slides, clear, macros, looks, timers and messages in ProPresenter",
             isEnabled: true
         ),
         AddableGroup(
@@ -2586,6 +2598,15 @@ private var addableGroups: [AddableGroup] {
             isEnabled: true
         ),
         AddableGroup(
+            id: DashboardGraph.timecodeTriggerGroupKey,
+            title: "Timecode",
+            systemImage: "timer",
+            category: "Triggers",
+            subtitle: "Fire when MIDI timecode reaches a set time, starts, or stops",
+            isEnabled: true,
+            isPreview: true
+        ),
+        AddableGroup(
             id: "moduleGroup.dbThreshold",
             title: "dB Threshold",
             systemImage: "speaker.wave.2.fill",
@@ -2624,6 +2645,15 @@ private var addableGroups: [AddableGroup] {
             category: "Triggers",
             subtitle: "Fire when Spotify or Apple Music changes track, starts, pauses or quits",
             isEnabled: true
+        ),
+        AddableGroup(
+            id: DashboardGraph.dawTransportTriggerGroupKey,
+            title: "DAW Transport",
+            systemImage: "record.circle",
+            category: "Triggers",
+            subtitle: "Fire when a DAW Transport tile's DAW starts or stops playing or recording",
+            isEnabled: true,
+            isPreview: true
         ),
         AddableGroup(
             id: "moduleGroup.proPresenterTrigger",
@@ -3250,6 +3280,7 @@ private func removeGraphOnlyModuleGroupNodeInstance(nodeId: UUID) {
         if inst.groupKey == "destination.console" {
             tab.graph?.quConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
             tab.graph?.digicoConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
+            tab.graph?.digicoSnapshotMIDIActionsByNodeId.removeValue(forKey: nodeId.uuidString)
             tab.graph?.standardConsoleActionsByNodeId.removeValue(forKey: nodeId.uuidString)
         }
         if inst.groupKey == "destination.vista" {
@@ -5014,22 +5045,7 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
             } else if key == "action.proPresenterTrigger" {
                 let cfg = proPresenterTriggerActionConfigBinding(forNodeId: nodeId)
                 ProPresenterTriggerActionSettingsView(
-                    profileId: Binding(
-                        get: { cfg.wrappedValue.profileId },
-                        set: { newValue in
-                            var v = cfg.wrappedValue
-                            v.profileId = newValue
-                            cfg.wrappedValue = v
-                        }
-                    ),
-                    triggerPath: Binding(
-                        get: { cfg.wrappedValue.triggerPath },
-                        set: { newValue in
-                            var v = cfg.wrappedValue
-                            v.triggerPath = newValue
-                            cfg.wrappedValue = v
-                        }
-                    ),
+                    config: cfg,
                     profiles: proPresenterProfiles,
                     showMissingProfilesWarning: showProPresenterWarning
                 )
@@ -8433,6 +8449,7 @@ private func makeDetailedConsoleNodeView(
         },
         showDigiCoActions: showDigiCoActions,
         digicoActions: digicoActionsBinding(forConsoleNodeId: nodeId),
+        digicoSnapshotActions: digicoSnapshotMIDIActionsBinding(forConsoleNodeId: nodeId),
         onTestDigiCoActions: { [self] in
             guard let graph = tab.graph else { return }
             consoleActionErrors.removeValue(forKey: nodeId)
@@ -9010,6 +9027,20 @@ private func standardActionsBinding(forConsoleNodeId nodeId: UUID) -> Binding<[D
     )
 }
 
+private func digicoSnapshotMIDIActionsBinding(forConsoleNodeId nodeId: UUID) -> Binding<[DashboardGraph.DiGiCoSnapshotMIDIAction]> {
+    Binding(
+        get: {
+            tab.graph?.digicoSnapshotMIDIActionsByNodeId[nodeId.uuidString] ?? []
+        },
+        set: { newValue in
+            commitGraphEdit {
+                if tab.graph == nil { tab.graph = DashboardGraph() }
+                tab.graph?.digicoSnapshotMIDIActionsByNodeId[nodeId.uuidString] = newValue.isEmpty ? nil : newValue
+            }
+        }
+    )
+}
+
 private func digicoActionsBinding(forConsoleNodeId nodeId: UUID) -> Binding<[DashboardGraph.DiGiCoConsoleAction]> {
     Binding<[DashboardGraph.DiGiCoConsoleAction]>(
         get: {
@@ -9505,6 +9536,13 @@ private func triggerNodeConfigDetail(nodeId: UUID, groupKey: String) -> String {
         case .controlChange: return "CC"
         case .sysex:         return "SysEx"
         }
+    case DashboardGraph.timecodeTriggerGroupKey:
+        guard let cfg = tab.graph?.timecodeTriggerConfigByNodeId[key] else { return "" }
+        switch cfg.event {
+        case .atTimecode: return cfg.timecode
+        case .started:    return "Start"
+        case .stopped:    return "Stop"
+        }
     case "moduleGroup.time":
         guard let cfg = tab.graph?.timeTriggerConfigByNodeId[key] else { return "" }
         switch cfg.mode {
@@ -9517,6 +9555,8 @@ private func triggerNodeConfigDetail(nodeId: UUID, groupKey: String) -> String {
     case "moduleGroup.wordTrigger":
         let phrase = tab.graph?.wordTriggerConfigByNodeId[key]?.rules.first?.phrase ?? ""
         return phrase.isEmpty ? "" : "\"\(phrase)\""
+    case DashboardGraph.dawTransportTriggerGroupKey:
+        return tab.graph?.dawTransportTriggerConfigByNodeId[key]?.event.shortName ?? ""
     default:
         return ""
     }
@@ -9564,7 +9604,9 @@ private func triggerGroupKeyDisplayName(_ key: String) -> String {
     case "moduleGroup.appState":         return "App State"
     case "moduleGroup.pcoItemChanged":   return "Planning Center"
     case "moduleGroup.musicPlayer":      return "Music Player"
+    case DashboardGraph.timecodeTriggerGroupKey: return "Timecode"
     case "source.currentTime":           return "Current Time"
+    case DashboardGraph.dawTransportTriggerGroupKey: return "DAW Transport"
     default:
         if key == DashboardGraph.buttonTriggerGroupKey { return "Button" }
         return "Trigger"

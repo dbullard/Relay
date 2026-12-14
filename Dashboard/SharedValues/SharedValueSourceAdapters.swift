@@ -690,13 +690,19 @@ final class SharedValueSourceCoordinator {
                     // Only once something uses the player, so a Relay that never plays music
                     // gets no music values.
                     music: MusicPlayerHub.all.filter(\.isMonitoring).map { ($0.app, $0.snapshot) },
-                    pcoLiveSources: self.pcoLiveSources()
+                    pcoLiveSources: self.pcoLiveSources(),
+                    // Only once something else started the timecode service: reading it here
+                    // must not open MIDI on its own.
+                    midiTimecode: TimecodeService.hasStarted
+                        ? TimecodeService.shared.router.reading(forSourceID: nil, nowNs: TimecodeHostClock.nowNs())
+                        : nil
                 )
                 let stable = self.stableCatalogObservations(
                     devices: ExternalDevicesStore.shared.devices,
                     klangChannels: klangSources.map(KLANGChannelValuesInput.init)
                 )
-                await store.syncCatalog(live, stable: stable.observations, stableGeneration: stable.generation)
+                let dawLive = SharedValueCatalog.dawTransportObservations(DAWTransportStatusBoard.shared.statuses)
+                await store.syncCatalog(live + dawLive, stable: stable.observations, stableGeneration: stable.generation)
                 await store.recomputeComputedValues()
                 await self.pruneIfDue()
                 if adapter.hasWirelessValues {

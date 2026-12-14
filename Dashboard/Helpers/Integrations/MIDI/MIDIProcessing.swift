@@ -9,8 +9,8 @@ import Foundation
 import CoreMIDI
 
 extension Notification.Name {
-    static let midiReceiveMessageDidArrive = Notification.Name("midiReceiveMessageDidArrive")
-    static let midiReceiveProgramChangeDidArrive = Notification.Name("midiReceiveProgramChangeDidArrive")
+    nonisolated static let midiReceiveMessageDidArrive = Notification.Name("midiReceiveMessageDidArrive")
+    nonisolated static let midiReceiveProgramChangeDidArrive = Notification.Name("midiReceiveProgramChangeDidArrive")
 }
 
 enum MIDIMessageKind: String, Codable, CaseIterable {
@@ -69,7 +69,41 @@ enum MIDIDestinationDiscovery {
     }
 }
 
-final class MIDISendManager {
+/// CoreMIDI sends every client's change notices (device added, removed, renamed) to the run
+/// loop of the thread that created the process's *first* MIDI client. Relay makes its
+/// clients on GCD queues so a hung driver can't freeze the UI, but a GCD thread never runs
+/// its run loop: if one of those came first, no client in Relay ever heard a device plugged
+/// in. Calling `prepare()` before any `MIDIClientCreate*` makes the first client on a
+/// dedicated thread that keeps its run loop running, so notices always arrive.
+nonisolated enum RelayMIDIClientSetup {
+    static func prepare() {
+        _ = started
+    }
+
+    private static let started: Bool = {
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            var client = MIDIClientRef()
+            MIDIClientCreateWithBlock("RelayMIDINotices" as CFString, &client) { _ in }
+            ready.signal()
+            // A timer keeps the run loop alive even if CoreMIDI hasn't added its source yet.
+            let keepAlive = Timer(timeInterval: 3600, repeats: true) { _ in }
+            RunLoop.current.add(keepAlive, forMode: .default)
+            while true {
+                RunLoop.current.run(mode: .default, before: .distantFuture)
+            }
+        }
+        thread.name = "Relay CoreMIDI notices"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        // A misbehaving MIDI driver can stall client creation; don't hold callers forever.
+        return ready.wait(timeout: .now() + 10) == .success
+    }()
+}
+
+/// Not on the main actor: sends come from the automation executor and tiles, and CoreMIDI's
+/// change notice arrives on its own thread. The destination cache is guarded by `cacheLock`.
+nonisolated final class MIDISendManager: @unchecked Sendable {
     static let shared = MIDISendManager()
 
     private var client = MIDIClientRef()
@@ -77,6 +111,8 @@ final class MIDISendManager {
 
     private var destinationsByID: [Int32: MIDIEndpointRef] = [:]
     private var destinationOrder: [Int32] = []
+    /// Guards the destination cache: CoreMIDI's change notice arrives on its own thread.
+    private let cacheLock = NSLock()
     private struct RecentSend {
         let timestamp: TimeInterval
         let destinationID: Int32?
@@ -86,12 +122,31 @@ final class MIDISendManager {
     private let signatureQueue = DispatchQueue(label: "Relay.MIDISendManager.Signatures")
 
     private init() {
-        MIDIClientCreate("RelayMIDISend" as CFString, nil, nil, &client)
+        // When a device is added, removed or comes back, the cached endpoints may be stale
+        // (a re-plugged interface can return as a new endpoint): rescan on the next send.
+        RelayMIDIClientSetup.prepare()
+        MIDIClientCreateWithBlock("RelayMIDISend" as CFString, &client) { [weak self] notification in
+            guard notification.pointee.messageID == .msgSetupChanged else { return }
+            self?.invalidateDestinations()
+        }
         MIDIOutputPortCreate(client, "RelayMIDISendOut" as CFString, &outputPort)
         refreshDestinations()
     }
 
+    private func invalidateDestinations() {
+        cacheLock.lock()
+        destinationsByID.removeAll()
+        destinationOrder.removeAll()
+        cacheLock.unlock()
+    }
+
     func refreshDestinations() {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        refreshDestinationsLocked()
+    }
+
+    private func refreshDestinationsLocked() {
         destinationsByID.removeAll()
         destinationOrder.removeAll()
 
@@ -109,8 +164,10 @@ final class MIDISendManager {
     }
 
     func destination(for uniqueID: Int32?) -> MIDIEndpointRef? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         if destinationsByID.isEmpty {
-            refreshDestinations()
+            refreshDestinationsLocked()
         }
 
         if let uniqueID {
@@ -118,7 +175,7 @@ final class MIDISendManager {
                 return cached
             }
             // A device connected after the last scan isn't cached yet: rescan once.
-            refreshDestinations()
+            refreshDestinationsLocked()
             return destinationsByID[uniqueID]
         }
 
@@ -148,7 +205,14 @@ final class MIDISendManager {
             _ = MIDIPacketListAdd(packetListPtr, listSize, packet, 0, buffer.count, base)
         }
 
-        let status = MIDISend(outputPort, destination, packetListPtr)
+        var status = MIDISend(outputPort, destination, packetListPtr)
+        if status != noErr {
+            // The cached endpoint may have gone away between the change notice and this send.
+            refreshDestinations()
+            if let fresh = self.destination(for: uniqueID), fresh != destination {
+                status = MIDISend(outputPort, fresh, packetListPtr)
+            }
+        }
         return status == noErr
     }
 
@@ -198,6 +262,8 @@ final class YamahaMIDIBridge {
     private var outputPort = MIDIPortRef()
     private var connectedSources: [MIDIEndpointRef] = []
     private var outputDestination: MIDIEndpointRef?
+    /// False once the console service stops listening, so a setup change doesn't reconnect.
+    private var wantsInput = false
 
     init() {
         setupMIDI()
@@ -219,7 +285,8 @@ final class YamahaMIDIBridge {
 
     func refreshConnections() {
         guard inputPort != 0 else { return }
-        disconnectSources()
+        wantsInput = true
+        disconnectAllSources()
 
         let sourceCount = MIDIGetNumberOfSources()
         for i in 0..<sourceCount {
@@ -280,6 +347,11 @@ final class YamahaMIDIBridge {
     }
 
     func disconnectSources() {
+        wantsInput = false
+        disconnectAllSources()
+    }
+
+    private func disconnectAllSources() {
         guard inputPort != 0 else { return }
         for src in connectedSources {
             MIDIPortDisconnectSource(inputPort, src)
@@ -288,9 +360,28 @@ final class YamahaMIDIBridge {
     }
 
     private func setupMIDI() {
-        MIDIClientCreate("RelayYamahaClient" as CFString, nil, nil, &client)
+        // A console's MIDI interface plugged in (or a network session started) after this
+        // bridge was set up is picked up when CoreMIDI reports the change.
+        let box = YamahaMIDIBridgeRef(self)
+        RelayMIDIClientSetup.prepare()
+        MIDIClientCreateWithBlock("RelayYamahaClient" as CFString, &client, Self.makeSetupChangeBlock(box))
         MIDIInputPortCreate(client, "YamahaIn" as CFString, yamahaMidiReadProc, Unmanaged.passUnretained(self).toOpaque(), &inputPort)
         MIDIOutputPortCreate(client, "YamahaOut" as CFString, &outputPort)
+    }
+
+    /// Built outside the main actor: CoreMIDI calls it on its own thread, and the work hops
+    /// to the main thread where the bridge lives.
+    private nonisolated static func makeSetupChangeBlock(_ box: YamahaMIDIBridgeRef) -> MIDINotifyBlock {
+        { notification in
+            guard notification.pointee.messageID == .msgSetupChanged else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let bridge = box.bridge else { return }
+                    if bridge.wantsInput { bridge.refreshConnections() }
+                    bridge.refreshDestination()
+                }
+            }
+        }
     }
 
     fileprivate func handlePacketList(_ pktList: UnsafePointer<MIDIPacketList>) {
@@ -308,13 +399,21 @@ final class YamahaMIDIBridge {
     }
 }
 
+nonisolated private final class YamahaMIDIBridgeRef: @unchecked Sendable {
+    weak var bridge: YamahaMIDIBridge?
+    init(_ bridge: YamahaMIDIBridge) { self.bridge = bridge }
+}
+
 private let yamahaMidiReadProc: MIDIReadProc = { pktList, readProcRefCon, srcConnRefCon in
     guard let readProcRefCon else { return }
     let bridge = Unmanaged<YamahaMIDIBridge>.fromOpaque(readProcRefCon).takeUnretainedValue()
     bridge.handlePacketList(pktList)
 }
 
-final class MIDIGlobalReceiveManager {
+/// Not on the main actor: CoreMIDI calls its change notice and read proc on its own
+/// threads, and all of its state lives on `midiQueue`. (A main-actor notice block was
+/// never run when CoreMIDI called it off the main thread.)
+nonisolated final class MIDIGlobalReceiveManager: @unchecked Sendable {
     static let shared = MIDIGlobalReceiveManager()
 
     /// All CoreMIDI calls (client/port setup, connect/disconnect) happen on this serial
@@ -329,7 +428,8 @@ final class MIDIGlobalReceiveManager {
 
     private var client = MIDIClientRef()
     private var inputPort = MIDIPortRef()
-    private var connectedSources: [MIDIEndpointRef] = []
+    /// What this port is connected to now, by CoreMIDI unique ID.
+    private var connectedSources: [Int32: MIDIEndpointRef] = [:]
 
     private init() {
         midiQueue.async { [self] in
@@ -345,38 +445,59 @@ final class MIDIGlobalReceiveManager {
         }
     }
 
+    /// The unique IDs of the sources MIDI Receive triggers hear right now. For tests.
+    func connectedSourceIDs() -> Set<Int32> {
+        midiQueue.sync { Set(connectedSources.keys) }
+    }
+
+    /// The listening settings last applied. For tests, to put them back.
+    func listeningState() -> (enabled: Bool, preferredSourceID: Int32?) {
+        midiQueue.sync { (isEnabled, preferredSourceID) }
+    }
+
     private func setupMIDI() {
-        MIDIClientCreate("RelayGlobalMIDI" as CFString, nil, nil, &client)
+        // The notify block runs when a device or network session is added, removed or
+        // changed. Without it a MIDI interface plugged in (or a network session started)
+        // after listening began was never heard until Relay relaunched or Settings changed.
+        RelayMIDIClientSetup.prepare()
+        MIDIClientCreateWithBlock("RelayGlobalMIDI" as CFString, &client) { [weak self] notification in
+            guard notification.pointee.messageID == .msgSetupChanged else { return }
+            guard let self else { return }
+            self.midiQueue.async { self.refreshConnections() }
+        }
         MIDIInputPortCreate(client, "RelayGlobalIn" as CFString, midiGlobalReadProc, Unmanaged.passUnretained(self).toOpaque(), &inputPort)
     }
 
+    /// Brings the port's connections in line with the sources present now. Sources already
+    /// connected stay connected, so a setup change doesn't drop messages from the others.
     private func refreshConnections() {
-        disconnectSources()
-        guard isEnabled, inputPort != 0 else { return }
+        guard inputPort != 0 else { return }
 
-        let sourceCount = MIDIGetNumberOfSources()
-        for i in 0..<sourceCount {
+        var present: [MIDISourceConnectionPlan.Source] = []
+        for i in 0..<MIDIGetNumberOfSources() {
             let source = MIDIGetSource(i)
             // Relay's own virtual ports (HUI out, MTC out) would echo Relay's output into triggers.
             guard source != 0, !RelayOwnMIDIEndpoint.isOwn(source) else { continue }
-
             var uniqueID: Int32 = 0
             MIDIObjectGetIntegerProperty(source, kMIDIPropertyUniqueID, &uniqueID)
-
-            if let preferred = preferredSourceID, uniqueID != preferred { continue }
-
-            let refCon = UnsafeMutableRawPointer(bitPattern: Int(uniqueID))
-            MIDIPortConnectSource(inputPort, source, refCon)
-            connectedSources.append(source)
+            present.append(.init(uniqueID: uniqueID, endpoint: source))
         }
-    }
 
-    private func disconnectSources() {
-        guard inputPort != 0 else { return }
-        for src in connectedSources {
-            MIDIPortDisconnectSource(inputPort, src)
+        let plan = MIDISourceConnectionPlan.make(
+            present: present,
+            connected: connectedSources,
+            isEnabled: isEnabled,
+            preferredSourceID: preferredSourceID
+        )
+        for (uniqueID, endpoint) in plan.disconnect {
+            MIDIPortDisconnectSource(inputPort, endpoint)
+            connectedSources[uniqueID] = nil
         }
-        connectedSources.removeAll()
+        for source in plan.connect {
+            let refCon = UnsafeMutableRawPointer(bitPattern: Int(source.uniqueID))
+            MIDIPortConnectSource(inputPort, source.endpoint, refCon)
+            connectedSources[source.uniqueID] = source.endpoint
+        }
     }
 
     fileprivate func handlePacketList(_ pktList: UnsafePointer<MIDIPacketList>, sourceID: Int32?) {
@@ -425,7 +546,52 @@ final class MIDIGlobalReceiveManager {
     }
 }
 
-private let midiGlobalReadProc: MIDIReadProc = { pktList, readProcRefCon, srcConnRefCon in
+/// Which MIDI sources an input port should connect to or drop, given the sources present.
+/// Pure, so the hot-plug rules can be tested without CoreMIDI devices.
+nonisolated enum MIDISourceConnectionPlan {
+    struct Source: Equatable {
+        var uniqueID: Int32
+        var endpoint: MIDIEndpointRef
+    }
+
+    struct Result: Equatable {
+        var connect: [Source]
+        var disconnect: [Int32: MIDIEndpointRef]
+    }
+
+    /// - present: the sources CoreMIDI lists now (Relay's own ports already left out).
+    /// - connected: what the port is connected to, by unique ID.
+    /// - preferredSourceID: one chosen source, or nil for every source.
+    static func make(
+        present: [Source],
+        connected: [Int32: MIDIEndpointRef],
+        isEnabled: Bool,
+        preferredSourceID: Int32?
+    ) -> Result {
+        var wanted: [Int32: MIDIEndpointRef] = [:]
+        var wantedOrder: [Int32] = []
+        if isEnabled {
+            for source in present where preferredSourceID == nil || source.uniqueID == preferredSourceID {
+                guard wanted[source.uniqueID] == nil else { continue }
+                wanted[source.uniqueID] = source.endpoint
+                wantedOrder.append(source.uniqueID)
+            }
+        }
+
+        var disconnect: [Int32: MIDIEndpointRef] = [:]
+        for (uniqueID, endpoint) in connected where wanted[uniqueID] != endpoint {
+            // Gone, no longer chosen, listening off, or the device came back as a new endpoint.
+            disconnect[uniqueID] = endpoint
+        }
+        let connect = wantedOrder.compactMap { uniqueID -> Source? in
+            guard let endpoint = wanted[uniqueID], connected[uniqueID] != endpoint else { return nil }
+            return Source(uniqueID: uniqueID, endpoint: endpoint)
+        }
+        return Result(connect: connect, disconnect: disconnect)
+    }
+}
+
+nonisolated private let midiGlobalReadProc: MIDIReadProc = { pktList, readProcRefCon, srcConnRefCon in
     guard let readProcRefCon else { return }
     let manager = Unmanaged<MIDIGlobalReceiveManager>.fromOpaque(readProcRefCon).takeUnretainedValue()
     let sourceID: Int32? = {
@@ -465,7 +631,7 @@ nonisolated enum MIDIPacketListParser {
     }
 }
 
-enum MIDIMessageParser {
+nonisolated enum MIDIMessageParser {
     static func parseProgramChanges(bytes: [UInt8], handle: (_ program: Int, _ channel: Int) -> Void) {
         var index = 0
         while index < bytes.count - 1 {
@@ -598,6 +764,25 @@ enum MIDIMessageParser {
                     continue
                 }
 
+                if status >= 0xF1 && status <= 0xF7 {
+                    // System common (MTC quarter frame, song position, song select, ...): skip
+                    // its data bytes and end running status. Read as running-status data, an
+                    // MTC quarter frame after a Program Change came out as another Program Change.
+                    runningStatus = nil
+                    let dataLen: Int
+                    switch status {
+                    case 0xF1, 0xF3: dataLen = 1
+                    case 0xF2: dataLen = 2
+                    default: dataLen = 0
+                    }
+                    var skipped = 0
+                    while skipped < dataLen, index < bytes.count, bytes[index] < 0x80 {
+                        index += 1
+                        skipped += 1
+                    }
+                }
+                // Real-time bytes (clock, start, stop, active sensing) carry no data and
+                // leave running status alone.
                 continue
             }
 

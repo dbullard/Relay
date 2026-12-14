@@ -439,10 +439,7 @@ enum GraphActionExecutor {
 
             Task {
                 do {
-                    try await ProPresenterAutomationService.sendTrigger(
-                        profileId: cfg.profileId,
-                        triggerPath: cfg.triggerPath
-                    )
+                    try await ProPresenterAutomationService.send(cfg)
                     NotificationCenter.default.post(
                         name: ActionNodeNotifications.proPresenterTriggerSucceeded,
                         object: nil,

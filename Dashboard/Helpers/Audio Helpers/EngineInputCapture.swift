@@ -59,6 +59,9 @@ nonisolated final class EngineInputCapture: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let queue = DispatchQueue(label: "Relay.EngineInputCapture")
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
+    /// Like `onBuffer`, with the host time of the buffer's first sample in nanoseconds
+    /// (the `DispatchTime.now().uptimeNanoseconds` clock), for timecode.
+    var onTimedBuffer: ((AVAudioPCMBuffer, UInt64) -> Void)?
     /// Input port to record from (an `AVAudioSessionPortDescription.uid`); nil keeps the
     /// current route.
     var preferredInputUID: String?
@@ -76,7 +79,7 @@ nonisolated final class EngineInputCapture: @unchecked Sendable {
         }
 
         input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, when in
             guard let self else { return }
             guard let copied = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameCapacity) else { return }
             copied.frameLength = buffer.frameLength
@@ -96,8 +99,12 @@ nonisolated final class EngineInputCapture: @unchecked Sendable {
                 }
             }
 
+            let hostTimeNs = when.isHostTimeValid
+                ? TimecodeHostClock.nanoseconds(fromMachTicks: when.hostTime)
+                : TimecodeHostClock.nowNs()
             self.queue.async { [weak self] in
                 self?.onBuffer?(copied)
+                self?.onTimedBuffer?(copied, hostTimeNs)
             }
         }
 
@@ -108,5 +115,7 @@ nonisolated final class EngineInputCapture: @unchecked Sendable {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
     }
+
+    var isRunning: Bool { engine.isRunning }
 }
 #endif

@@ -34,6 +34,7 @@ These pages live in the repository so they can be improved with pull requests. F
 - [Resolume](integrations/resolume.md) (Preview feature)
 - [Audio consoles](integrations/audio-consoles.md)
 - [Wireless devices](integrations/wireless-devices.md)
+- [KLANG in-ear processors](integrations/klang.md)
 - [NDI](integrations/ndi.md)
 - [Smart lights](integrations/lighting.md)
 - [Vista](integrations/vista.md)
