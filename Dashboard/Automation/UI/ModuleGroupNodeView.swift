@@ -1626,6 +1626,7 @@ struct ModuleGroupNodeView: View {
         case "moduleGroup.wordTrigger":      return "Word Trigger"
         case "moduleGroup.pcoItemChanged":   return "Planning Center"
         case "moduleGroup.appState":         return "App State"
+        case DashboardGraph.timecodeTriggerGroupKey: return "Timecode"
         default:
             if key == DashboardGraph.buttonTriggerGroupKey { return "Canvas Button" }
             return "Trigger"
@@ -1645,6 +1646,7 @@ struct ModuleGroupNodeView: View {
         if key.contains("oscSend") { return "paperplane" }
         if key.contains("oscReceive") { return "dot.radiowaves.left.and.right" }
         if key.contains("midiReceive") { return "pianokeys" }
+        if key == DashboardGraph.timecodeTriggerGroupKey { return "timer" }
         if key.contains("time") { return "clock.fill" }
         if key.contains("wordTrigger") { return "text.bubble.fill" }
         if key.contains("transcription") { return "text.bubble.fill" }

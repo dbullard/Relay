@@ -1553,3 +1553,84 @@ struct GraphRuntime {
         return channel
     }
 }
+
+// MARK: - Timecode trigger
+
+/// Decides when a Timecode trigger fires, from two readings of its MIDI timecode stream taken
+/// a short time apart. Pure, so tests can drive it.
+nonisolated enum TimecodeTriggerEvaluator {
+    /// A move further than this between two readings is a locate (the DAW jumped), not
+    /// playback passing the cue, so it doesn't fire "Reaches a timecode".
+    static let maxPlaybackStepSeconds: Double = 2
+
+    static func isRunning(_ reading: LinkTimecodeFollowerClock.Reading) -> Bool {
+        reading.status == .locked || reading.status == .freewheel
+    }
+
+    static func shouldFire(
+        _ config: DashboardGraph.TimecodeTriggerConfig,
+        previous: LinkTimecodeFollowerClock.Reading?,
+        current: LinkTimecodeFollowerClock.Reading
+    ) -> Bool {
+        let wasRunning = previous.map(isRunning) ?? false
+        let running = isRunning(current)
+        switch config.event {
+        case .started:
+            // No previous reading is the app (or the trigger) just starting: not a start.
+            return previous != nil && !wasRunning && running
+        case .stopped:
+            return wasRunning && !running
+        case .atTimecode:
+            guard running, let previous, let rate = current.rate, let now = current.frame,
+                  let before = previous.frame, let target = config.parsedTimecode else { return false }
+            if let previousRate = previous.rate, previousRate != rate { return false }
+            let targetFrame = TimecodeMath.frameNumber(of: target, rate: rate)
+            let step = Double(now - before) / max(1, rate.framesPerSecond)
+            guard step >= 0, step <= maxPlaybackStepSeconds else { return false }
+            // Running past it, or starting to run from it (parked on the cue, then play).
+            return wasRunning
+                ? (before < targetFrame && targetFrame <= now)
+                : (before <= targetFrame && targetFrame <= now)
+        }
+    }
+}
+
+extension GraphTriggerPoller {
+    /// The last reading each Timecode trigger saw, by node key.
+    private static var lastTimecodeReadingByNode: [String: LinkTimecodeFollowerClock.Reading] = [:]
+    private static var lastTimecodeFireAtByNode: [String: Date] = [:]
+
+    /// Checks every Timecode trigger in `graph`. `reading` gives a stream's reading by stored
+    /// source ID (-1 is Automatic). Runs many times a second while the graph has one.
+    static func pollTimecode(
+        graph: DashboardGraph,
+        now: Date = Date(),
+        reading: (Int) -> LinkTimecodeFollowerClock.Reading
+    ) -> [TriggerEvent] {
+        var out: [TriggerEvent] = []
+        var readings: [Int: LinkTimecodeFollowerClock.Reading] = [:]
+        for (nodeKey, cfg) in graph.timecodeTriggerConfigByNodeId {
+            let current = readings[cfg.sourceID] ?? reading(cfg.sourceID)
+            readings[cfg.sourceID] = current
+            let previous = lastTimecodeReadingByNode[nodeKey]
+            lastTimecodeReadingByNode[nodeKey] = current
+            guard TimecodeTriggerEvaluator.shouldFire(cfg, previous: previous, current: current) else { continue }
+            if cfg.cooldownSeconds > 0, let last = lastTimecodeFireAtByNode[nodeKey],
+               now.timeIntervalSince(last) < cfg.cooldownSeconds { continue }
+            lastTimecodeFireAtByNode[nodeKey] = now
+            let label = current.frame.flatMap { frame in current.rate.map { TimecodeMath.format(frame: frame, rate: $0) } } ?? ""
+            out.append(TriggerEvent(
+                kind: "timecode.\(cfg.event.rawValue)",
+                sourceNodeId: UUID(uuidString: nodeKey) ?? cfg.id,
+                fields: ["timecode": .string(label)]
+            ))
+        }
+        return out
+    }
+
+    /// Forgets readings of triggers that are gone, so a re-added trigger starts fresh.
+    static func forgetTimecodeTriggers(except keys: Set<String>) {
+        lastTimecodeReadingByNode = lastTimecodeReadingByNode.filter { keys.contains($0.key) }
+        lastTimecodeFireAtByNode = lastTimecodeFireAtByNode.filter { keys.contains($0.key) }
+    }
+}

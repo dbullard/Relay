@@ -686,7 +686,12 @@ final class SharedValueSourceCoordinator {
                 let live = SharedValueCatalog.liveObservations(
                     now: Date(), clockFormats: ClockFormatPreferences.load(),
                     proPresenterStatuses: statuses, transcriptionPayloads: transcriptionPayloads,
-                    klangSources: klangSources, pcoLiveSources: self.pcoLiveSources()
+                    klangSources: klangSources, pcoLiveSources: self.pcoLiveSources(),
+                    // Only once something else started the timecode service: reading it here
+                    // must not open MIDI on its own.
+                    midiTimecode: TimecodeService.hasStarted
+                        ? TimecodeService.shared.router.reading(forSourceID: nil, nowNs: TimecodeHostClock.nowNs())
+                        : nil
                 )
                 let stable = self.stableCatalogObservations(
                     devices: ExternalDevicesStore.shared.devices,
