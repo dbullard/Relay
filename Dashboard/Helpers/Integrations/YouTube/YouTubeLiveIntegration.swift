@@ -349,6 +349,12 @@ final class YouTubeOAuthService: NSObject {
     private let tokenURL = URL(string: "https://oauth2.googleapis.com/token")!
     private let scope = "https://www.googleapis.com/auth/youtube.readonly"
     private var currentSession: ASWebAuthenticationSession?
+    /// One refresh at a time: every caller that needs a new token while one is being fetched
+    /// waits for that one instead of sending its own.
+    private lazy var refreshGate = YouTubeTokenRefreshGate { [weak self] refreshToken in
+        guard let self else { throw YouTubeAPIError.noSavedTokens }
+        return try await self.refreshTokens(refreshToken: refreshToken)
+    }
 
     #if os(macOS)
     private weak var macAnchor: ASPresentationAnchor?
@@ -437,27 +443,12 @@ final class YouTubeOAuthService: NSObject {
     }
 
     func ensureValidAccessToken() async throws -> String {
-        if let tokens = tokenStore.loadTokens(),
-           let expiresAt = tokens.expiresAt,
-           expiresAt > Date().addingTimeInterval(30) {
-            return tokens.accessToken
-        }
+        try await refreshGate.validAccessToken(store: tokenStore)
+    }
 
-        if let tokens = tokenStore.loadTokens(),
-           tokens.expiresAt == nil,
-           !tokens.accessToken.isEmpty {
-            return tokens.accessToken
-        }
-
-        if let tokens = tokenStore.loadTokens(),
-           let refreshToken = tokens.refreshToken,
-           !refreshToken.isEmpty {
-            let refreshed = try await refreshTokens(refreshToken: refreshToken)
-            tokenStore.saveTokens(refreshed)
-            return refreshed.accessToken
-        }
-
-        throw YouTubeAPIError.noSavedTokens
+    /// After a 401 for `rejectedToken`: a new token, refreshing only if no other caller already has.
+    func accessToken(replacing rejectedToken: String) async throws -> String {
+        try await refreshGate.accessToken(replacing: rejectedToken, store: tokenStore)
     }
 
     private func presentAuthSession(authURL: URL, callbackScheme: String) async throws -> URL {
@@ -781,6 +772,61 @@ extension YouTubeOAuthService: ASWebAuthenticationPresentationContextProviding {
     }
 }
 
+/// Keeps YouTube token refreshes single-flight and early. Before, every caller that found the token
+/// expired (and every request that got a 401) sent its own refresh with whatever refresh token it had
+/// loaded; the monitor's parallel fetches could race each other and overwrite newer tokens.
+final class YouTubeTokenRefreshGate {
+    /// Refresh this long before the saved expiry, so a poll never starts with a token about to lapse.
+    static let refreshMargin: TimeInterval = 5 * 60
+
+    private let refresh: (String) async throws -> YouTubeOAuthTokens
+    private var inFlight: Task<YouTubeOAuthTokens, Error>?
+    private let now: () -> Date
+
+    init(now: @escaping () -> Date = Date.init, refresh: @escaping (String) async throws -> YouTubeOAuthTokens) {
+        self.refresh = refresh
+        self.now = now
+    }
+
+    func validAccessToken(store: YouTubeTokenStore) async throws -> String {
+        guard let tokens = store.loadTokens() else { throw YouTubeAPIError.noSavedTokens }
+        if let expiresAt = tokens.expiresAt {
+            if expiresAt > now().addingTimeInterval(Self.refreshMargin) { return tokens.accessToken }
+        } else if !tokens.accessToken.isEmpty {
+            return tokens.accessToken
+        }
+        do {
+            return try await refreshed(store: store).accessToken
+        } catch {
+            // Still inside the margin: the old token works for a few more minutes.
+            if let expiresAt = tokens.expiresAt, expiresAt > now().addingTimeInterval(30), !tokens.accessToken.isEmpty {
+                return tokens.accessToken
+            }
+            throw error
+        }
+    }
+
+    func accessToken(replacing rejected: String, store: YouTubeTokenStore) async throws -> String {
+        if let current = store.loadTokens()?.accessToken, !current.isEmpty, current != rejected {
+            return current
+        }
+        return try await refreshed(store: store).accessToken
+    }
+
+    private func refreshed(store: YouTubeTokenStore) async throws -> YouTubeOAuthTokens {
+        if let inFlight { return try await inFlight.value }
+        guard let refreshToken = store.loadTokens()?.refreshToken, !refreshToken.isEmpty else {
+            throw YouTubeAPIError.noSavedTokens
+        }
+        let task = Task { try await refresh(refreshToken) }
+        inFlight = task
+        defer { inFlight = nil }
+        let tokens = try await task.value
+        store.saveTokens(tokens)
+        return tokens
+    }
+}
+
 final class YouTubeAPIClient {
     private let oauthService: YouTubeOAuthService
     private let tokenStore: YouTubeTokenStore
@@ -946,8 +992,7 @@ final class YouTubeAPIClient {
         if http.statusCode == 401, !retryingAfterRefresh,
            let refreshToken = tokenStore.loadTokens()?.refreshToken,
            !refreshToken.isEmpty {
-            let refreshed = try await oauthService.refreshTokens(refreshToken: refreshToken)
-            tokenStore.saveTokens(refreshed)
+            _ = try await oauthService.accessToken(replacing: token)
             return try await send(path: path, query: query, retryingAfterRefresh: true)
         }
 
