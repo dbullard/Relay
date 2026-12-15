@@ -69,9 +69,42 @@ final class GraphAutomationRuntime: ObservableObject {
     /// The "Actions" Live Mode setting. Replaceable so tests don't read the app's defaults.
     var outsideActionPolicy: () -> OutsideActionPolicy = { OutsideActionPolicy.current() }
 
+    /// Leaving Live mode also stops automations still waiting in a Delay or between repeats:
+    /// whether a flow may send is decided when it starts, so one left waiting would send after
+    /// the service. Not when "When Not Live" is set to Send Anyway.
     func setLiveMode(_ isLive: Bool) {
+        let stopsWaitingFlows = !isLive && outsideActionPolicy() == .holdOutsideLiveMode
+        var flowsToStop: [Task<Void, Never>] = []
         tabSnapshotLock.lock()
+        // Taken out together with the state change, so a flow an Exit Live Mode trigger starts
+        // right after it is never among them.
+        if stopsWaitingFlows, isLiveModeOn {
+            flowsToStop = Array(runningFlows.values)
+            runningFlows.removeAll()
+        }
         isLiveModeOn = isLive
+        tabSnapshotLock.unlock()
+        flowsToStop.forEach { $0.cancel() }
+    }
+
+    /// Flows that haven't finished, so leaving Live mode can stop the ones still waiting.
+    /// Read under `tabSnapshotLock`.
+    private var runningFlows: [UUID: Task<Void, Never>] = [:]
+
+    private func trackFlow(_ flow: Task<Void, Never>) {
+        let id = UUID()
+        tabSnapshotLock.lock()
+        runningFlows[id] = flow
+        tabSnapshotLock.unlock()
+        Task { [weak self] in
+            await flow.value
+            self?.forgetFlow(id)
+        }
+    }
+
+    private func forgetFlow(_ id: UUID) {
+        tabSnapshotLock.lock()
+        runningFlows[id] = nil
         tabSnapshotLock.unlock()
     }
 
@@ -404,7 +437,7 @@ final class GraphAutomationRuntime: ObservableObject {
 
     func debugRunConditionNode(nodeId: UUID) {
         guard let tab = tabsToProcess().first, let graph = effectiveGraph(for: tab) else { return }
-        Task { @MainActor in
+        let flow = Task { @MainActor in
             var liveGraph = effectiveGraph(for: tab) ?? graph
             let context = makeExecutionContext(tab: tab, graph: liveGraph)
             let payload = GraphTriggerPayload(sourceNodeId: nodeId, eventKind: "condition.debug")
@@ -422,6 +455,7 @@ final class GraphAutomationRuntime: ObservableObject {
             )
             persistUpdatedGraph(liveGraph, for: tab.id)
         }
+        trackFlow(flow)
     }
 
     // De-dupe synthesized trigger fires (e.g., when multiple OSC packets arrive quickly or both view+runtime fire).
@@ -2294,7 +2328,7 @@ final class GraphAutomationRuntime: ObservableObject {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
 
-            Task { @MainActor in
+            let flow = Task { @MainActor in
                 let startedAt = CFAbsoluteTimeGetCurrent()
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
@@ -2322,6 +2356,7 @@ final class GraphAutomationRuntime: ObservableObject {
                     slowThreshold: 0.020
                 )
             }
+            trackFlow(flow)
         }
     }
 
@@ -2354,7 +2389,7 @@ final class GraphAutomationRuntime: ObservableObject {
         for tab in tabs where Self.runsHere(tab, isDeliberate: isDeliberate) {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
-            Task { @MainActor in
+            let flow = Task { @MainActor in
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
@@ -2374,6 +2409,7 @@ final class GraphAutomationRuntime: ObservableObject {
                     persistUpdatedGraph(liveGraph, for: latestTab.id)
                 }
             }
+            trackFlow(flow)
         }
     }
 
@@ -2447,6 +2483,8 @@ final class GraphAutomationRuntime: ObservableObject {
         context: GraphActionExecutor.ExecutionContext,
         visited: Set<String>
     ) async {
+        // Stopped while waiting (Live mode ended): nothing after the wait runs.
+        guard !Task.isCancelled else { return }
         let visitKey = "\(sourceNodeId.uuidString)|\(sourcePortId ?? "*")"
         guard !visited.contains(visitKey) else { return }
         let nextVisited = visited.union([visitKey])
@@ -2511,6 +2549,8 @@ final class GraphAutomationRuntime: ObservableObject {
         }
 
         for connection in downstream {
+            // A Delay on an earlier branch was stopped, so the branches it held up stop too.
+            guard !Task.isCancelled else { return }
             guard let key = connection.targetGroupKey else { continue }
 
             if key.hasPrefix("action.") {
