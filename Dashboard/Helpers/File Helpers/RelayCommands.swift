@@ -27,6 +27,7 @@ struct RelayCommands: Commands {
     @ObservedObject private var saveState = DashboardSaveState.shared
     @ObservedObject private var recentDocuments = DashboardRecentDocumentsStore.shared
     @ObservedObject private var homeScreenState = DashboardHomeScreenState.shared
+    @ObservedObject private var automationRunner = AutomationRunnerCoordinator.shared
     @AppStorage("dashboard_snap_to_grid_enabled")
     private var snapToGridEnabled: Bool = false
 
@@ -430,6 +431,12 @@ struct RelayCommands: Commands {
 
             Toggle("Live Mode", isOn: $liveModeEnabled)
                 .keyboardShortcut("l", modifiers: [.command])
+
+            Toggle("Hold Automations", isOn: Binding(
+                get: { automationRunner.isHeld },
+                set: { automationRunner.setHeld($0) }
+            ))
+                .keyboardShortcut("h", modifiers: [.command, .control])
 
             // ⌥⌘T is the Mac's Show/Hide Toolbar shortcut. (⌥⌘M is Minimize All.)
             Toggle("Auto-Hide Toolbar", isOn: $toolbarAutoHideEnabled)

@@ -715,11 +715,19 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             case enterLiveMode
             case exitLiveMode
             case toggleLiveMode
+            case holdAutomations
+            case resumeAutomations
+            case toggleHoldAutomations
             case saveDashboard
             case saveDashboardAs
             case startSplLogging
             case stopSplLogging
             case toggleSplLogging
+
+            /// Hold Automations and its opposites, which work while automations are held.
+            var holdsOrResumes: Bool {
+                self == .holdAutomations || self == .resumeAutomations || self == .toggleHoldAutomations
+            }
 
             var displayName: String {
                 switch self {
@@ -736,6 +744,9 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
                 case .enterLiveMode: return "Enter Live Mode"
                 case .exitLiveMode: return "Exit Live Mode"
                 case .toggleLiveMode: return "Toggle Live Mode"
+                case .holdAutomations: return "Hold automations"
+                case .resumeAutomations: return "Resume automations"
+                case .toggleHoldAutomations: return "Toggle Hold Automations"
                 case .saveDashboard: return "Save dashboard"
                 case .saveDashboardAs: return "Save dashboard as"
                 case .startSplLogging:  return "Start SPL logging"

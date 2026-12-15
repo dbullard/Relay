@@ -74,28 +74,60 @@ final class GraphAutomationRuntime: ObservableObject {
     /// the service. Not when "When Not Live" is set to Send Anyway.
     func setLiveMode(_ isLive: Bool) {
         let stopsWaitingFlows = !isLive && outsideActionPolicy() == .holdOutsideLiveMode
-        var flowsToStop: [Task<Void, Never>] = []
         tabSnapshotLock.lock()
         // Taken out together with the state change, so a flow an Exit Live Mode trigger starts
         // right after it is never among them.
-        if stopsWaitingFlows, isLiveModeOn {
-            flowsToStop = Array(runningFlows.values)
-            runningFlows.removeAll()
-        }
+        let flowsToStop = stopsWaitingFlows && isLiveModeOn ? takeRunningFlows() : []
         isLiveModeOn = isLive
         tabSnapshotLock.unlock()
         flowsToStop.forEach { $0.cancel() }
     }
 
-    /// Flows that haven't finished, so leaving Live mode can stop the ones still waiting.
-    /// Read under `tabSnapshotLock`.
-    private var runningFlows: [UUID: Task<Void, Never>] = [:]
+    /// Hold Automations is on: nothing an automation does by itself leaves this computer until
+    /// someone resumes. Never saved, so Relay always starts with it off. Read under
+    /// `tabSnapshotLock`.
+    private var automationsHeld = false
 
-    private func trackFlow(_ flow: Task<Void, Never>) {
+    /// Turning it on also stops automations waiting in a Delay or between repeats. Turning it
+    /// off doesn't bring them back.
+    func setAutomationsHeld(_ isHeld: Bool) {
+        tabSnapshotLock.lock()
+        let flowsToStop = isHeld && !automationsHeld ? takeRunningFlows() : []
+        automationsHeld = isHeld
+        tabSnapshotLock.unlock()
+        flowsToStop.forEach { $0.cancel() }
+    }
+
+    /// Flows that haven't finished, so leaving Live mode or Hold Automations can stop the ones
+    /// still waiting. Read under `tabSnapshotLock`.
+    private var runningFlows: [UUID: Task<Void, Never>] = [:]
+    /// How often the running flows were stopped. A flow remembers the number it started with,
+    /// so one that was just starting stops too. Read under `tabSnapshotLock`.
+    private var flowStops = 0
+
+    /// Call with `tabSnapshotLock` held.
+    private func takeRunningFlows() -> [Task<Void, Never>] {
+        flowStops += 1
+        defer { runningFlows.removeAll() }
+        return Array(runningFlows.values)
+    }
+
+    private func currentFlowStops() -> Int {
+        tabSnapshotLock.lock()
+        defer { tabSnapshotLock.unlock() }
+        return flowStops
+    }
+
+    private func trackFlow(_ flow: Task<Void, Never>, startedAtStop stops: Int) {
         let id = UUID()
         tabSnapshotLock.lock()
-        runningFlows[id] = flow
+        let wasStopped = flowStops != stops
+        if !wasStopped { runningFlows[id] = flow }
         tabSnapshotLock.unlock()
+        guard !wasStopped else {
+            flow.cancel()
+            return
+        }
         Task { [weak self] in
             await flow.value
             self?.forgetFlow(id)
@@ -133,18 +165,45 @@ final class GraphAutomationRuntime: ObservableObject {
     /// Why a trigger fire with this `userInfo` may not send outside this computer, shown on
     /// the nodes it holds; nil when it may. Fire and Button presses always send.
     func outsideSendHold(userInfo: [AnyHashable: Any]) -> GraphActionRunStatus? {
+        flowStart(userInfo: userInfo).hold
+    }
+
+    /// What a trigger fire may do, decided once when it starts.
+    private struct FlowStart {
+        /// Why it may not send outside this computer; nil when it may.
+        var hold: GraphActionRunStatus?
+        /// Held only by Hold Automations: an App Control node may still resume, so a Stream
+        /// Deck that held the automations can let them go again.
+        var runsHoldCommands = false
+        var stops: Int
+
+        func apply(to context: inout GraphActionExecutor.ExecutionContext) {
+            context.sendsOutside = hold == nil
+            if let hold { context.holdStatus = hold }
+            context.runsHoldCommands = runsHoldCommands
+        }
+    }
+
+    private func flowStart(userInfo: [AnyHashable: Any]) -> FlowStart {
         let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
-        guard !isDeliberate else { return nil }
         tabSnapshotLock.lock()
         let isLive = isLiveModeOn
         let runnerHold = runnerHold
+        let automationsHeld = automationsHeld
+        var start = FlowStart(hold: nil, stops: flowStops)
         tabSnapshotLock.unlock()
-        if let runnerHold {
-            return .held(runnerHold)
+        if !isDeliberate {
+            if let runnerHold {
+                start.hold = .held(runnerHold)
+            } else if !outsideActionPolicy().sendsOutside(isLiveMode: isLive, isDeliberate: false) {
+                start.hold = .heldOutsideLiveMode
+            }
         }
-        return outsideActionPolicy().sendsOutside(isLiveMode: isLive, isDeliberate: false)
-            ? nil
-            : .heldOutsideLiveMode
+        if automationsHeld, !OutsideActionPolicy.isPress(userInfo: userInfo) {
+            start.runsHoldCommands = start.hold == nil
+            start.hold = .automationsHeld
+        }
+        return start
     }
 
     /// Whether a flow on `tab` runs on this computer. A tab joined from another computer that
@@ -437,6 +496,7 @@ final class GraphAutomationRuntime: ObservableObject {
 
     func debugRunConditionNode(nodeId: UUID) {
         guard let tab = tabsToProcess().first, let graph = effectiveGraph(for: tab) else { return }
+        let stops = currentFlowStops()
         let flow = Task { @MainActor in
             var liveGraph = effectiveGraph(for: tab) ?? graph
             let context = makeExecutionContext(tab: tab, graph: liveGraph)
@@ -455,7 +515,7 @@ final class GraphAutomationRuntime: ObservableObject {
             )
             persistUpdatedGraph(liveGraph, for: tab.id)
         }
-        trackFlow(flow)
+        trackFlow(flow, startedAtStop: stops)
     }
 
     // De-dupe synthesized trigger fires (e.g., when multiple OSC packets arrive quickly or both view+runtime fire).
@@ -2322,20 +2382,20 @@ final class GraphAutomationRuntime: ObservableObject {
         recordRuntimeCounter("runtime.downstreamActions.started")
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else { return }
-        let hold = outsideSendHold(userInfo: userInfo)
+        let start = flowStart(userInfo: userInfo)
         let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
         for tab in tabs where Self.runsHere(tab, isDeliberate: isDeliberate) {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
 
             let flow = Task { @MainActor in
+                guard self.currentFlowStops() == start.stops else { return }
                 let startedAt = CFAbsoluteTimeGetCurrent()
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
-                context.sendsOutside = hold == nil
-                if let hold { context.holdStatus = hold }
+                start.apply(to: &context)
                 await executeGraphFlow(
                     from: triggerNodeId,
                     payload: payload,
@@ -2356,7 +2416,7 @@ final class GraphAutomationRuntime: ObservableObject {
                     slowThreshold: 0.020
                 )
             }
-            trackFlow(flow)
+            trackFlow(flow, startedAtStop: start.stops)
         }
     }
 
@@ -2384,18 +2444,18 @@ final class GraphAutomationRuntime: ObservableObject {
         recordRuntimeCounter("runtime.downstreamActions.started")
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else { return }
-        let hold = outsideSendHold(userInfo: userInfo)
+        let start = flowStart(userInfo: userInfo)
         let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
         for tab in tabs where Self.runsHere(tab, isDeliberate: isDeliberate) {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
             let flow = Task { @MainActor in
+                guard self.currentFlowStops() == start.stops else { return }
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
-                context.sendsOutside = hold == nil
-                if let hold { context.holdStatus = hold }
+                start.apply(to: &context)
                 await executeGraphFlow(
                     from: triggerNodeId,
                     sourcePortId: sourcePortId,
@@ -2409,7 +2469,7 @@ final class GraphAutomationRuntime: ObservableObject {
                     persistUpdatedGraph(liveGraph, for: latestTab.id)
                 }
             }
-            trackFlow(flow)
+            trackFlow(flow, startedAtStop: start.stops)
         }
     }
 
@@ -2472,7 +2532,8 @@ final class GraphAutomationRuntime: ObservableObject {
         )
     }
 
-    /// Internal (not private) so tests can run a flow directly.
+    /// Runs a flow to its end, waits included. Internal (not private) so tests can run a flow
+    /// directly.
     @MainActor
     func executeGraphFlow(
         from sourceNodeId: UUID,
@@ -2483,32 +2544,130 @@ final class GraphAutomationRuntime: ObservableObject {
         context: GraphActionExecutor.ExecutionContext,
         visited: Set<String>
     ) async {
-        // Stopped while waiting (Live mode ended): nothing after the wait runs.
-        guard !Task.isCancelled else { return }
+        let run = FlowRun(payload: payload, board: FlowBoard(graph), tab: tab, context: context)
+        await finish(runBranches(from: sourceNodeId, sourcePortId: sourcePortId, visited: visited, in: run), in: run)
+        graph = run.board.graph
+    }
+
+    /// The graph a flow is running, shared by branches that wait at the same time so each sees
+    /// what the others changed.
+    @MainActor
+    private final class FlowBoard {
+        var graph: DashboardGraph
+        init(_ graph: DashboardGraph) { self.graph = graph }
+    }
+
+    private struct FlowRun {
+        let payload: GraphTriggerPayload
+        let board: FlowBoard
+        let tab: DashboardTab
+        let context: GraphActionExecutor.ExecutionContext
+    }
+
+    /// Where a Repeater is: `next` counts each output of each repeat.
+    private struct FlowRepeat {
+        let nodeId: UUID
+        let outputPortIds: [String]
+        let stepCount: Int
+        let delayNanoseconds: UInt64
+        let visited: Set<String>
+        var next = 0
+    }
+
+    /// A branch that can't go on yet.
+    private enum FlowWait {
+        /// Goes on from a Delay node after its time.
+        case delay(nodeId: UUID, nanoseconds: UInt64, visited: Set<String>)
+        /// Goes on with a Repeater once `after`, the waits inside the step it just ran, are done.
+        case repeater(after: [FlowWait], FlowRepeat)
+    }
+
+    /// Waits for branches side by side, so one Delay doesn't hold up another.
+    @MainActor
+    private func finish(_ waits: [FlowWait], in run: FlowRun) async {
+        guard waits.count > 1 else {
+            if let wait = waits.first { await finish(wait, in: run) }
+            return
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for wait in waits {
+                group.addTask { @MainActor in await self.finish(wait, in: run) }
+            }
+        }
+    }
+
+    @MainActor
+    private func finish(_ wait: FlowWait, in run: FlowRun) async {
+        switch wait {
+        case .delay(let nodeId, let nanoseconds, let visited):
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            await finish(runBranches(from: nodeId, visited: visited, in: run), in: run)
+        case .repeater(let after, let position):
+            var pending = after
+            var next: FlowRepeat? = position
+            while let position = next {
+                await finish(pending, in: run)
+                if position.delayNanoseconds > 0 {
+                    try? await Task.sleep(nanoseconds: position.delayNanoseconds)
+                }
+                guard !Task.isCancelled else { return }
+                (pending, next) = runRepeats(position, in: run)
+            }
+            await finish(pending, in: run)
+        }
+    }
+
+    /// Runs a Repeater's steps until one has to wait: for the time between repeats, or for a
+    /// Delay inside the step. Returns those waits and where to go on, nil after the last step.
+    @MainActor
+    private func runRepeats(_ position: FlowRepeat, in run: FlowRun) -> ([FlowWait], FlowRepeat?) {
+        var position = position
+        while position.next < position.stepCount {
+            let portId = position.outputPortIds[position.next % position.outputPortIds.count]
+            let waits = runBranches(from: position.nodeId, sourcePortId: portId, visited: position.visited, in: run)
+            position.next += 1
+            guard position.next < position.stepCount else { return (waits, nil) }
+            if !waits.isEmpty || position.delayNanoseconds > 0 { return (waits, position) }
+        }
+        return ([], nil)
+    }
+
+    /// Runs everything after a node that doesn't have to wait, in link order, and returns the
+    /// branches that do.
+    @MainActor
+    private func runBranches(
+        from sourceNodeId: UUID,
+        sourcePortId: String? = nil,
+        visited: Set<String>,
+        in run: FlowRun
+    ) -> [FlowWait] {
+        // Stopped while waiting (Live mode ended, or Hold Automations): nothing after it runs.
+        guard !Task.isCancelled else { return [] }
         let visitKey = "\(sourceNodeId.uuidString)|\(sourcePortId ?? "*")"
-        guard !visited.contains(visitKey) else { return }
+        guard !visited.contains(visitKey) else { return [] }
         let nextVisited = visited.union([visitKey])
+        let board = run.board, payload = run.payload, tab = run.tab, context = run.context
 
         // Check each directly linked console node for a binding to this trigger.
-        let linkedNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+        let linkedNodeIds = directLinkedConsoleNodeIds(graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
         // Live mode is off: consoles wait. The rest of the flow (variables, utilities, actions
         // that stay on this computer) still runs below.
         if !context.sendsOutside {
-            let consoleNodeIds = Set(graph.moduleGroupNodeInstances
+            let consoleNodeIds = Set(board.graph.moduleGroupNodeInstances
                 .filter { $0.groupKey == "destination.console" }
                 .map(\.id))
             for nodeId in linkedNodeIds
-            where consoleNodeIds.contains(nodeId) || externalDeviceIdForConsoleNode(graph: graph, nodeId: nodeId) != nil {
+            where consoleNodeIds.contains(nodeId) || externalDeviceIdForConsoleNode(graph: board.graph, nodeId: nodeId) != nil {
                 GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: nodeId)
             }
         }
         for consoleNodeId in linkedNodeIds where context.sendsOutside {
-            let config = graph.consoleTriggerSendConfigByNodeId[consoleNodeId.uuidString]
+            let config = board.graph.consoleTriggerSendConfigByNodeId[consoleNodeId.uuidString]
                 ?? DashboardGraph.ConsoleTriggerSendConfig()
             let sendAssignments = config.assignmentsTriggerNodeId == sourceNodeId
             let sendSnapshots = config.snapshotsTriggerNodeId == sourceNodeId
             guard sendAssignments || sendSnapshots else { continue }
-            guard let deviceId = externalDeviceIdForConsoleNode(graph: graph, nodeId: consoleNodeId) else { continue }
+            guard let deviceId = externalDeviceIdForConsoleNode(graph: board.graph, nodeId: consoleNodeId) else { continue }
             NotificationCenter.default.post(
                 name: .prodlinkGraphSendAllToConsoles,
                 object: [deviceId],
@@ -2524,22 +2683,23 @@ final class GraphAutomationRuntime: ObservableObject {
         // Only consoles on the output that fired: an If/Else's false branch, a Toggle's off
         // output or another Repeater output must not run this branch's consoles.
         if context.sendsOutside {
-            runQuConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
-            runDigiCoConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
-            runStandardConsoleActionsIfConfigured(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+            runQuConsoleActionsIfConfigured(graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+            runDigiCoConsoleActionsIfConfigured(graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+            runStandardConsoleActionsIfConfigured(graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
         }
 
         let downstream = GraphAutomationTraversal.downstreamConnections(
-            graph: graph,
+            graph: board.graph,
             sourceNodeId: sourceNodeId,
             sourcePortId: sourcePortId,
-            resolveNodeIdFromPortId: { self.resolveNodeId(fromPortId: $0, graph: graph) }
+            resolveNodeIdFromPortId: { self.resolveNodeId(fromPortId: $0, graph: board.graph) }
         )
-        guard !downstream.isEmpty else { return }
+        guard !downstream.isEmpty else { return [] }
+        var waits: [FlowWait] = []
 
         for connection in downstream where connection.targetGroupKey == "utility.variable" {
             GraphRuntime.updateVariableNodeValue(
-                graph: &graph,
+                graph: &board.graph,
                 nodeId: connection.targetNodeId,
                 payloadText: payload.text,
                 payloadNumber: payload.number,
@@ -2549,19 +2709,22 @@ final class GraphAutomationRuntime: ObservableObject {
         }
 
         for connection in downstream {
-            // A Delay on an earlier branch was stopped, so the branches it held up stop too.
-            guard !Task.isCancelled else { return }
+            // An earlier branch held the automations (App Control): the rest stops too.
+            guard !Task.isCancelled else { return [] }
             guard let key = connection.targetGroupKey else { continue }
 
             if key.hasPrefix("action.") {
-                if !context.sendsOutside, OutsideActionPolicy.leavesThisComputer(actionKey: key) {
+                let isHoldCommand = key == "action.appControl"
+                    && board.graph.appControlActionConfigByNodeId[connection.targetNodeId.uuidString]?.actionKind.holdsOrResumes == true
+                if !context.sendsOutside, OutsideActionPolicy.leavesThisComputer(actionKey: key),
+                   !(isHoldCommand && context.runsHoldCommands) {
                     GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: connection.targetNodeId)
                     continue
                 }
                 executeActionNode(
                     nodeId: connection.targetNodeId,
                     key: key,
-                    graph: graph,
+                    graph: board.graph,
                     context: context
                 )
                 continue
@@ -2575,192 +2738,135 @@ final class GraphAutomationRuntime: ObservableObject {
                 executeVistaDestinationNode(
                     nodeId: connection.targetNodeId,
                     payload: payload,
-                    graph: graph,
+                    graph: board.graph,
                     context: context
                 )
                 continue
             }
 
             if key == "utility.delay" {
-                let delayMs = max(0, graph.delayActionConfigByNodeId[connection.targetNodeId.uuidString]?.delayMs ?? 0)
+                let delayMs = max(0, board.graph.delayActionConfigByNodeId[connection.targetNodeId.uuidString]?.delayMs ?? 0)
                 if delayMs > 0 {
-                    let delayNanoseconds = UInt64(delayMs) * 1_000_000
-                    try? await Task.sleep(nanoseconds: delayNanoseconds)
+                    waits.append(.delay(nodeId: connection.targetNodeId,
+                                        nanoseconds: UInt64(delayMs) * 1_000_000, visited: nextVisited))
+                } else {
+                    waits += runBranches(from: connection.targetNodeId, visited: nextVisited, in: run)
                 }
-                await executeGraphFlow(
-                    from: connection.targetNodeId,
-                    payload: payload,
-                    graph: &graph,
-                    tab: tab,
-                    context: context,
-                    visited: nextVisited
-                )
                 continue
             }
 
             if key == "utility.repeater" {
-                let cfg = graph.repeaterActionConfigByNodeId[connection.targetNodeId.uuidString] ?? DashboardGraph.RepeaterActionConfig()
-                let repeatCount = max(1, cfg.repeatCount)
-                let delayNanoseconds = UInt64(max(0, cfg.delayMs)) * 1_000_000
+                let cfg = board.graph.repeaterActionConfigByNodeId[connection.targetNodeId.uuidString] ?? DashboardGraph.RepeaterActionConfig()
                 let repeaterDownstream = GraphAutomationTraversal.downstreamConnections(
-                    graph: graph,
+                    graph: board.graph,
                     sourceNodeId: connection.targetNodeId,
-                    resolveNodeIdFromPortId: { self.resolveNodeId(fromPortId: $0, graph: graph) }
+                    resolveNodeIdFromPortId: { self.resolveNodeId(fromPortId: $0, graph: board.graph) }
                 )
                 var orderedOutputPortIds: [String] = []
-                var seenOutputPortIds = Set<String>()
-                for downstreamConnection in repeaterDownstream {
-                    if seenOutputPortIds.insert(downstreamConnection.sourcePortId).inserted {
-                        orderedOutputPortIds.append(downstreamConnection.sourcePortId)
-                    }
+                for portId in repeaterDownstream.map(\.sourcePortId) where !orderedOutputPortIds.contains(portId) {
+                    orderedOutputPortIds.append(portId)
                 }
-
-                var isFirstOutputExecution = true
-                for _ in 0..<repeatCount {
-                    for outputPortId in orderedOutputPortIds {
-                        if !isFirstOutputExecution, delayNanoseconds > 0 {
-                            try? await Task.sleep(nanoseconds: delayNanoseconds)
-                        }
-                        isFirstOutputExecution = false
-                        await executeGraphFlow(
-                            from: connection.targetNodeId,
-                            sourcePortId: outputPortId,
-                            payload: payload,
-                            graph: &graph,
-                            tab: tab,
-                            context: context,
-                            visited: nextVisited
-                        )
-                    }
+                let (stepWaits, next) = runRepeats(FlowRepeat(
+                    nodeId: connection.targetNodeId,
+                    outputPortIds: orderedOutputPortIds,
+                    stepCount: max(1, cfg.repeatCount) * orderedOutputPortIds.count,
+                    delayNanoseconds: UInt64(max(0, cfg.delayMs)) * 1_000_000,
+                    visited: nextVisited
+                ), in: run)
+                if let next {
+                    waits.append(.repeater(after: stepWaits, next))
+                } else {
+                    waits += stepWaits
                 }
                 continue
             }
 
             if key == "utility.condition" {
                 guard isGraphConditionalsFeatureEnabled else { continue }
-                let result = evaluateCondition(nodeId: connection.targetNodeId, payload: payload, graph: &graph, tab: tab)
+                let result = evaluateCondition(nodeId: connection.targetNodeId, payload: payload, graph: &board.graph, tab: tab)
                 let branch: GraphAutomationTraversal.UtilityBranch = result ? .`true` : .`false`
-                await executeGraphFlow(
+                waits += runBranches(
                     from: connection.targetNodeId,
                     sourcePortId: GraphAutomationTraversal.conditionOutputPortId(nodeId: connection.targetNodeId, branch: branch),
-                    payload: payload,
-                    graph: &graph,
-                    tab: tab,
-                    context: context,
-                    visited: nextVisited
+                    visited: nextVisited,
+                    in: run
                 )
                 continue
             }
 
             if key == "utility.merge" {
-                await executeGraphFlow(
-                    from: connection.targetNodeId,
-                    payload: payload,
-                    graph: &graph,
-                    tab: tab,
-                    context: context,
-                    visited: nextVisited
-                )
+                waits += runBranches(from: connection.targetNodeId, visited: nextVisited, in: run)
                 continue
             }
 
             if key == "utility.toggle" {
-                var cfg = graph.toggleNodeConfigByNodeId[connection.targetNodeId.uuidString]
+                var cfg = board.graph.toggleNodeConfigByNodeId[connection.targetNodeId.uuidString]
                     ?? DashboardGraph.ToggleNodeConfig(id: connection.targetNodeId)
                 cfg.currentState.toggle()
-                graph.toggleNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
+                board.graph.toggleNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
 
                 let activePortId = GraphAutomationTraversal.toggleOutputPortId(
                     nodeId: connection.targetNodeId,
                     isOn: cfg.currentState
                 )
-                await executeGraphFlow(
-                    from: connection.targetNodeId,
-                    sourcePortId: activePortId,
-                    payload: payload,
-                    graph: &graph,
-                    tab: tab,
-                    context: context,
-                    visited: nextVisited
-                )
+                waits += runBranches(from: connection.targetNodeId, sourcePortId: activePortId, visited: nextVisited, in: run)
                 continue
             }
 
             if key == "utility.counter" {
-                var cfg = graph.counterNodeConfigByNodeId[connection.targetNodeId.uuidString]
+                var cfg = board.graph.counterNodeConfigByNodeId[connection.targetNodeId.uuidString]
                     ?? DashboardGraph.CounterNodeConfig(id: connection.targetNodeId)
                 cfg.currentCount += 1
-                graph.counterNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
+                board.graph.counterNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
 
                 guard cfg.currentCount >= max(1, cfg.threshold) else { continue }
 
                 if cfg.resetAfterFire {
                     cfg.currentCount = 0
-                    graph.counterNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
+                    board.graph.counterNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
                 }
 
-                await executeGraphFlow(
-                    from: connection.targetNodeId,
-                    payload: payload,
-                    graph: &graph,
-                    tab: tab,
-                    context: context,
-                    visited: nextVisited
-                )
+                waits += runBranches(from: connection.targetNodeId, visited: nextVisited, in: run)
                 continue
             }
 
             if key == "utility.sequence" {
-                var cfg = graph.sequenceNodeConfigByNodeId[connection.targetNodeId.uuidString]
+                var cfg = board.graph.sequenceNodeConfigByNodeId[connection.targetNodeId.uuidString]
                     ?? DashboardGraph.SequenceNodeConfig(id: connection.targetNodeId)
                 let step = cfg.currentStep
                 cfg.currentStep = (step + 1) % max(1, cfg.stepCount)
-                graph.sequenceNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
+                board.graph.sequenceNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
 
                 let stepPortId = GraphAutomationTraversal.sequenceOutputPortId(
                     nodeId: connection.targetNodeId, step: step
                 )
-                await executeGraphFlow(
-                    from: connection.targetNodeId,
-                    sourcePortId: stepPortId,
-                    payload: payload,
-                    graph: &graph,
-                    tab: tab,
-                    context: context,
-                    visited: nextVisited
-                )
+                waits += runBranches(from: connection.targetNodeId, sourcePortId: stepPortId, visited: nextVisited, in: run)
                 continue
             }
 
             if key == "utility.latch" {
-                var cfg = graph.latchNodeConfigByNodeId[connection.targetNodeId.uuidString]
+                var cfg = board.graph.latchNodeConfigByNodeId[connection.targetNodeId.uuidString]
                     ?? DashboardGraph.LatchNodeConfig(id: connection.targetNodeId)
 
                 let sourceId = connection.sourceNodeId
                 if cfg.enableTriggerNodeId == sourceId {
                     cfg.isEnabled = true
-                    graph.latchNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
+                    board.graph.latchNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
                     continue
                 }
                 if cfg.disableTriggerNodeId == sourceId {
                     cfg.isEnabled = false
-                    graph.latchNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
+                    board.graph.latchNodeConfigByNodeId[connection.targetNodeId.uuidString] = cfg
                     continue
                 }
 
                 guard cfg.isEnabled else { continue }
 
-                await executeGraphFlow(
-                    from: connection.targetNodeId,
-                    payload: payload,
-                    graph: &graph,
-                    tab: tab,
-                    context: context,
-                    visited: nextVisited
-                )
+                waits += runBranches(from: connection.targetNodeId, visited: nextVisited, in: run)
                 continue
             }
         }
+        return waits
     }
 
     @MainActor

@@ -16,6 +16,8 @@ Live Mode is the operating mode designed for real use during a show, service, or
 - Live modules can begin updating
 - Supported interactive modules remain usable
 
+If an automation misbehaves while you're live, press [Hold Automations](automation.md#hold-automations) instead of leaving Live Mode.
+
 Examples of modules that are commonly useful in Live Mode: Time, SPL Meter, Live Transcription, Button, and supported interactive webpage modules.
 
 ## Open the live menu

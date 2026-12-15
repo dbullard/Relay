@@ -866,6 +866,9 @@ enum InternalButtonCommand: String, CaseIterable, Identifiable, Codable {
     case enterLiveMode
     case exitLiveMode
     case toggleLiveMode
+    case holdAutomations
+    case resumeAutomations
+    case toggleHoldAutomations
     case saveDashboard
     case saveDashboardAs
     case startSplLogging
@@ -889,6 +892,9 @@ enum InternalButtonCommand: String, CaseIterable, Identifiable, Codable {
         case .enterLiveMode: return "Enter Live Mode"
         case .exitLiveMode: return "Exit Live Mode"
         case .toggleLiveMode: return "Toggle Live Mode"
+        case .holdAutomations: return "Hold automations"
+        case .resumeAutomations: return "Resume automations"
+        case .toggleHoldAutomations: return "Toggle Hold Automations"
         case .saveDashboard: return "Save dashboard"
         case .saveDashboardAs: return "Save dashboard as"
         case .startSplLogging:  return "Start SPL logging"
@@ -925,6 +931,12 @@ enum InternalButtonCommand: String, CaseIterable, Identifiable, Codable {
             return .exitLiveMode
         case .toggleLiveMode:
             return .toggleLiveMode
+        case .holdAutomations:
+            return .holdAutomations
+        case .resumeAutomations:
+            return .resumeAutomations
+        case .toggleHoldAutomations:
+            return .toggleHoldAutomations
         case .saveDashboard:
             return .saveDashboard
         case .saveDashboardAs:

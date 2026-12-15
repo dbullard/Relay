@@ -1787,6 +1787,17 @@ struct DashboardTopToolbarView: View {
                 .keyboardShortcut("l", modifiers: [.command])
 
                 commandsMenuRow(
+                    "Hold Automations",
+                    isChecked: AutomationRunnerCoordinator.shared.isHeld,
+                    enabledColor: menuEnabledColor,
+                    disabledColor: menuDisabledColor
+                ) {
+                    AutomationRunnerCoordinator.shared.toggleHeld()
+                    resumeAfterMenuSelection()
+                }
+                .keyboardShortcut("h", modifiers: [.command, .control])
+
+                commandsMenuRow(
                     "Snap to Grid",
                     isChecked: snapToGridEnabled,
                     enabledColor: menuEnabledColor,
@@ -2646,6 +2657,7 @@ struct DashboardTopToolbarView: View {
                     HeldActionsBadge(isLive: isLiveMode, height: iconH + 12, font: barFont) {
                         showingSettings = true
                     }
+                    HoldAutomationsButton(size: iconH + 12, font: barFont)
                     LiveModePill(isLive: isLiveMode, height: iconH + 12, font: barFont) {
                         withAnimation(.easeInOut(duration: 0.25)) {
                             isLiveMode.toggle()
@@ -3391,6 +3403,9 @@ struct DashboardTopToolbarView: View {
                 ConnectionHealthPill(height: iconH, font: barFont)
                 HeldActionsBadge(isLive: isLiveMode, height: iconH, font: barFont) {
                     showingSettings = true
+                }
+                if density.showsHoldButton {
+                    HoldAutomationsButton(size: iconH, font: barFont)
                 }
                 LiveModePill(isLive: isLiveMode, height: iconH, font: barFont) {
                     withAnimation(.easeInOut(duration: 0.25)) {

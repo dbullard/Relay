@@ -46,6 +46,7 @@ Define a value once and reuse it across text inputs and automations. See [Shared
 | `Cmd-1` | Switch to Canvas View |
 | `Cmd-2` | Switch to Automation View |
 | `Cmd-L` | Toggle Live Mode |
+| `Cmd-Ctrl-H` | Hold or resume automations |
 | `Cmd-D` | Duplicate — the selected tiles in Canvas View, or the selected nodes in Automation View |
 | `Cmd-G` | Group selected tiles |
 | `Cmd-Shift-H` | Hide/show selected tiles |

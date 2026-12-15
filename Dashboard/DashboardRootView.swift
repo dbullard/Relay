@@ -2925,6 +2925,8 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             )
         }
 
+        AutomationHoldBanner(buttonHeight: isLiveMode ? LiveModeChromeLayout.controlSize : 28)
+
         if isLiveMode {
             liveModeTopChrome()
         }
@@ -4953,6 +4955,12 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         items.append(.init(id: "view.liveMode", title: isLiveMode ? "Exit Live Mode" : "Enter Live Mode", section: .commands,
                            systemImage: "play.rectangle", shortcut: "⌘L", keywords: ["present", "show"]) {
             isLiveMode.toggle()
+        })
+        let isHeld = AutomationRunnerCoordinator.shared.isHeld
+        items.append(.init(id: "automation.hold", title: isHeld ? "Resume Automations" : "Hold Automations", section: .commands,
+                           systemImage: isHeld ? "play.fill" : "pause.fill", shortcut: "⌃⌘H",
+                           keywords: ["stop", "pause", "panic", "cancel"]) {
+            AutomationRunnerCoordinator.shared.toggleHeld()
         })
         items.append(.init(id: "view.systemStatus", title: showSystemUsage ? "Hide System Status" : "Show System Status",
                            section: .commands, systemImage: "gauge.with.dots.needle.33percent", keywords: ["cpu", "memory"]) {
@@ -11349,6 +11357,12 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             isLiveMode = false
         case .toggleLiveMode:
             isLiveMode.toggle()
+        case .holdAutomations:
+            AutomationRunnerCoordinator.shared.setHeld(true)
+        case .resumeAutomations:
+            AutomationRunnerCoordinator.shared.setHeld(false)
+        case .toggleHoldAutomations:
+            AutomationRunnerCoordinator.shared.toggleHeld()
         case .saveDashboard:
             NotificationCenter.default.post(name: .saveDashboardQuickRequested, object: nil)
         case .saveDashboardAs:
@@ -11678,6 +11692,10 @@ private struct DashboardLiveModeChromeView: View {
 
     var body: some View {
         HStack(spacing: LiveModeChromeLayout.controlSpacing) {
+            // Far from the Live pill, so reaching for one never presses the other.
+            HoldAutomationsButton(size: buttonSize, font: barFont) { interactionWrapped($0)() }
+                .padding(.trailing, LiveModeChromeLayout.controlSpacing)
+
             Button(action: interactionWrapped(onSelectPreviousTab)) {
                 Image(systemName: "chevron.left")
                     .imageScale(iconScale)
@@ -11722,7 +11740,7 @@ private struct DashboardLiveModeChromeView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .liveModePillSurface()
-        .frame(maxWidth: 520)
+        .frame(maxWidth: 580)
     }
 
     /// The current tab's name; opens a list of tabs. A Button + popover rather than a Menu,

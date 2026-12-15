@@ -91,6 +91,8 @@ enum GraphActionRunStatus: Equatable {
 
     /// What a held send says on its node.
     static let heldOutsideLiveMode = GraphActionRunStatus.held("Live Mode is off")
+    /// Someone pressed Hold Automations.
+    static let automationsHeld = GraphActionRunStatus.held("Automations are held")
 
     /// 2xx is success; anything else (or no response at all) is a failure.
     static func forHTTPStatus(_ statusCode: Int) -> GraphActionRunStatus {
@@ -208,6 +210,8 @@ enum GraphActionExecutor {
         var sendsOutside: Bool = true
         /// Shown on the nodes a held flow skips.
         var holdStatus: GraphActionRunStatus = .heldOutsideLiveMode
+        /// Whether a held flow may still hold or resume the automations (App Control).
+        var runsHoldCommands = false
 
         public init(
             consoleExternalDeviceIds: [UUID],

@@ -33,6 +33,8 @@ struct AutomationPeerAnnouncement: Equatable {
     /// The shape of its automations (`AutomationDashboardIdentity.fingerprint`); nil from an
     /// older Relay.
     var fingerprint: String? = nil
+    /// Hold Automations is on there, where they run.
+    var isHeld = false
 }
 
 // MARK: - Which dashboard is open
@@ -224,6 +226,8 @@ enum AutomationRunnerTXT {
     static let claimKey = "ac"
     /// The shape of the dashboard's automations, to show when copies differ.
     static let fingerprintKey = "af"
+    /// "1" while the automations are held (Hold Automations) on the computer that runs them.
+    static let heldKey = "ah"
 
     static func encode(_ claim: AutomationRunnerClaim) -> String {
         "\(claim.epoch):\(claim.since)"
@@ -274,6 +278,31 @@ struct ForwardedTriggerFire: Codable, Equatable {
     var fromDeviceName: String
 }
 
+struct AutomationHoldProblem: Equatable {
+    let runnerName: String
+    /// What was asked: hold, or resume.
+    let wantedHeld: Bool
+    let reason: String
+
+    var title: String {
+        wantedHeld ? "\(runnerName) Isn\u{2019}t Held" : "\(runnerName) Is Still Held"
+    }
+
+    var explanation: String {
+        wantedHeld
+            ? "\(reason) It runs this dashboard\u{2019}s automations, so they can still send. You can run them on this computer instead, held."
+            : "\(reason) It runs this dashboard\u{2019}s automations, so they still don\u{2019}t send."
+    }
+}
+
+/// Hold Automations pressed (or resumed) on a computer that doesn't run the dashboard's
+/// automations, passed to the one that does (`POST /automation/hold/v1`).
+struct AutomationHoldRequest: Codable, Equatable {
+    /// The dashboard's automation graph id, so a computer with another dashboard open refuses it.
+    let dashboardID: String
+    let isHeld: Bool
+}
+
 // MARK: - Keeping this computer in step
 
 /// Feeds what the network says into `AutomationRunnerState`, tells the runtime to hold sends
@@ -303,6 +332,27 @@ final class AutomationRunnerCoordinator: ObservableObject {
     /// computers; set by the window that talks to the network.
     var makeSeparate: (() -> Void)?
 
+    /// Hold Automations is on: automations send nothing until someone resumes. The computer that
+    /// runs the dashboard's automations decides; the others show what it says. Never saved.
+    @Published private(set) var isHeld = false
+    /// Why holding or resuming didn't reach the computer that runs the automations; nil when it
+    /// did, or after the next press.
+    @Published private(set) var holdProblem: AutomationHoldProblem?
+    /// Asks the computer that runs the dashboard to hold or resume.
+    var sendHoldToRunner: ((_ runnerDeviceID: String, _ request: AutomationHoldRequest) -> Void)?
+
+    /// How long this computer keeps showing what was pressed here while the network still says
+    /// otherwise. After that it believes the computer that runs the automations.
+    static let holdNewsSeconds: TimeInterval = 10
+    /// A hold or resume the running computer hasn't announced yet.
+    private var awaitedHold: (runnerDeviceID: String, isHeld: Bool, until: Date)?
+    private var lastHoldToggle: Date?
+    /// When the hold that's on began, as seen here.
+    private var heldSince: Date?
+    /// A hold this recent goes along when the automations move to another computer. An older one
+    /// (a laptop left held yesterday) doesn't stop the computer it joins.
+    static let holdMovesWithinSeconds: TimeInterval = 4 * 3600
+
     /// Says on the network which dashboard is open here and this computer's claim to it.
     var announce: ((_ dashboardID: String?, _ claim: AutomationRunnerClaim?) -> Void)?
     /// Sends a trigger word heard here to the computer that runs the dashboard.
@@ -323,7 +373,7 @@ final class AutomationRunnerCoordinator: ObservableObject {
 
     private var state: AutomationRunnerState?
     private var peers: [AutomationPeerAnnouncement] = []
-    private var announced: (dashboardID: String?, claim: AutomationRunnerClaim?, fingerprint: String?)?
+    private var announced: (dashboardID: String?, claim: AutomationRunnerClaim?, fingerprint: String?, isHeld: Bool)?
     private var discovering = false
     /// When the open dashboard was opened (or got its first automation).
     private var openedAt: Date?
@@ -364,7 +414,13 @@ final class AutomationRunnerCoordinator: ObservableObject {
         guard lanService == nil else { return }
         lanService = service
         announce = { [weak service, weak self] dashboardID, claim in
-            service?.setAutomationAnnouncement(dashboardID: dashboardID, claim: claim, fingerprint: self?.fingerprint)
+            service?.setAutomationAnnouncement(dashboardID: dashboardID, claim: claim, fingerprint: self?.fingerprint,
+                                              isHeld: self?.isHeld ?? false)
+        }
+        sendHoldToRunner = { [weak service, weak self] runnerID, request in
+            service?.sendAutomationHold(request, toDeviceID: runnerID) { problem in
+                self?.holdRequestFinished(runnerDeviceID: runnerID, problem: problem)
+            }
         }
         sendToRunner = { [weak service, weak self] runnerID, trigger in
             service?.sendForwardedWordTrigger(trigger, toDeviceID: runnerID) { problem in
@@ -382,9 +438,13 @@ final class AutomationRunnerCoordinator: ObservableObject {
         service.onForwardedTriggerFire = { [weak self] fire in
             self?.receiveForwardedFire(fire) ?? false
         }
+        service.onAutomationHoldRequest = { [weak self] request in
+            self?.receiveHold(request) ?? false
+        }
         if let state {
-            announced = (state.dashboardID, state.claim, fingerprint)
-            service.setAutomationAnnouncement(dashboardID: state.dashboardID, claim: state.claim, fingerprint: fingerprint)
+            announced = (state.dashboardID, state.claim, fingerprint, isHeld)
+            service.setAutomationAnnouncement(dashboardID: state.dashboardID, claim: state.claim, fingerprint: fingerprint,
+                                              isHeld: isHeld)
         }
     }
 
@@ -398,10 +458,12 @@ final class AutomationRunnerCoordinator: ObservableObject {
         guard lanService === service else { return }
         service.onForwardedWordTrigger = nil
         service.onForwardedTriggerFire = nil
+        service.onAutomationHoldRequest = nil
         lanService = nil
         announce = nil
         sendToRunner = nil
         sendFireToRunner = nil
+        sendHoldToRunner = nil
         makeSeparate = nil
     }
 
@@ -479,6 +541,90 @@ final class AutomationRunnerCoordinator: ObservableObject {
         return runtime.receiveForwardedWordTrigger(trigger)
     }
 
+    // MARK: Hold Automations
+
+    /// Holds or resumes the automations, here or on the computer that runs them.
+    func setHeld(_ held: Bool) {
+        holdProblem = nil
+        hold(held)
+        if case .heldBy = decision { askRunnerToHold(held) }
+        announceIfChanged()
+    }
+
+    /// The same press can arrive twice: every open dashboard window hears a Button tile's
+    /// command. The second one doesn't undo the first.
+    func toggleHeld() {
+        let now = clock()
+        if let lastHoldToggle, abs(now.timeIntervalSince(lastHoldToggle)) < 0.3 { return }
+        lastHoldToggle = now
+        setHeld(!isHeld)
+    }
+
+    /// For when the computer that runs the automations can't be told to hold: they run, held,
+    /// here instead, and that computer stops sending once it sees this one's claim.
+    func takeOverAndHold(now: Date = Date()) {
+        holdProblem = nil
+        hold(true)
+        runHere(now: now)
+    }
+
+    func dismissHoldProblem() {
+        holdProblem = nil
+    }
+
+    /// A linked computer asks to hold or resume. Refused (false) unless this computer runs that
+    /// dashboard's automations.
+    func receiveHold(_ request: AutomationHoldRequest) -> Bool {
+        guard case .runs = decision,
+              let dashboardID = state?.dashboardID,
+              request.dashboardID == dashboardID else { return false }
+        setHeld(request.isHeld)
+        return true
+    }
+
+    /// The running computer took the request (nil), or what went wrong.
+    func holdRequestFinished(runnerDeviceID: String, problem: String?) {
+        guard let awaited = awaitedHold, awaited.runnerDeviceID == runnerDeviceID, let problem else { return }
+        awaitedHold = nil
+        if case .heldBy(let name) = decision, state?.runnerDeviceID == runnerDeviceID {
+            holdProblem = AutomationHoldProblem(runnerName: name, wantedHeld: awaited.isHeld, reason: problem)
+        }
+        followRunnersHold()
+    }
+
+    private func hold(_ held: Bool) {
+        if isHeld != held {
+            isHeld = held
+            heldSince = held ? clock() : nil
+        }
+        runtime.setAutomationsHeld(held)
+    }
+
+    private func askRunnerToHold(_ held: Bool) {
+        guard let runner = state?.runnerDeviceID, let dashboardID = state?.dashboardID else { return }
+        let until = clock().addingTimeInterval(Self.holdNewsSeconds)
+        awaitedHold = (runner, held, until)
+        sendHoldToRunner?(runner, AutomationHoldRequest(dashboardID: dashboardID, isHeld: held))
+        // Believe the running computer after that, even if nothing on the network changes.
+        schedule(Self.holdNewsSeconds) { [weak self] in self?.followRunnersHold() }
+    }
+
+    /// Shows what the computer that runs the automations says, except just after a press here.
+    private func followRunnersHold() {
+        guard case .heldBy = decision,
+              let runner = peers.first(where: { $0.deviceID == state?.runnerDeviceID }) else {
+            awaitedHold = nil
+            return
+        }
+        if let awaited = awaitedHold, awaited.runnerDeviceID == runner.deviceID,
+           awaited.isHeld != runner.isHeld, clock() < awaited.until {
+            return
+        }
+        awaitedHold = nil
+        if holdProblem?.wantedHeld == runner.isHeld { holdProblem = nil }
+        hold(runner.isHeld)
+    }
+
     /// `dashboardID` is nil when the open dashboard has no automations. `discovering` says this
     /// computer is looking for others on the network; `browsedAt` is when the network last
     /// answered (nil before it has).
@@ -538,15 +684,31 @@ final class AutomationRunnerCoordinator: ObservableObject {
     }
 
     private func apply(_ decision: AutomationRunnerDecision) {
+        let previous = self.decision
         if decision != self.decision {
             self.decision = decision
         }
         runtime.setRunnerHold(decision.holdReason)
+        if case .heldBy = decision {
+            // Held here, and it turns out another computer runs the automations (now): hold
+            // them there too.
+            if previous.heldBy == nil, let heldSince,
+               clock().timeIntervalSince(heldSince) < Self.holdMovesWithinSeconds {
+                askRunnerToHold(true)
+            }
+        } else if holdProblem != nil {
+            holdProblem = nil
+        }
+        followRunnersHold()
         refreshHandOffProblem()
         refreshDifferentVersions()
-        let next = (dashboardID: state?.dashboardID, claim: state?.claim, fingerprint: fingerprint)
+        announceIfChanged()
+    }
+
+    private func announceIfChanged() {
+        let next = (dashboardID: state?.dashboardID, claim: state?.claim, fingerprint: fingerprint, isHeld: isHeld)
         if announced?.dashboardID != next.dashboardID || announced?.claim != next.claim
-            || announced?.fingerprint != next.fingerprint {
+            || announced?.fingerprint != next.fingerprint || announced?.isHeld != next.isHeld {
             announced = next
             announce?(next.dashboardID, next.claim)
         }

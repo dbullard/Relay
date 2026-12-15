@@ -235,6 +235,7 @@ enum LearnRelayCatalog {
                 ],
                 shortcuts: [
                     LearnShortcut(keys: "⌘L", action: "Live Mode"),
+                    LearnShortcut(keys: "⌃⌘H", action: "Hold or resume automations"),
                     LearnShortcut(keys: "⌃⌘F", action: "Leave full screen")
                 ],
                 showMe: .spotlight(
