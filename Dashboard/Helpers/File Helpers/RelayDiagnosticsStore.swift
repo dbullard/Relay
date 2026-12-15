@@ -437,6 +437,9 @@ final class RelayDiagnosticsStore: ObservableObject {
         let resolumeProfiles = ResolumeProfilesStore.shared.profiles
         let resolumeEnabledCount = resolumeProfiles.filter { $0.isEnabled }.count
 
+        let companionProfiles = CompanionProfilesStore.shared.profiles
+        let companionEnabledCount = companionProfiles.filter(\.isEnabled).count
+
         let externalDevicesCount = ExternalDevicesStore.shared.devices.count
         let snapshot = snapshot
         let moduleCounts = snapshot.moduleKindCounts
@@ -469,6 +472,7 @@ final class RelayDiagnosticsStore: ObservableObject {
         PCO: \(pcoSummary)
         ProPresenter Profiles: \(proPresenterSummary)
         Resolume Profiles: \(resolumeProfiles.count) (Enabled: \(resolumeEnabledCount))
+        Companion Connections: \(companionProfiles.count) (Enabled: \(companionEnabledCount))
         OSC: \(oscEnabled ? "On" : "Off") (Port \(oscPort))
         OSC Last Activity: RX \(oscRX) / TX \(oscTX) (Remote \(oscLastRemote))
         LAN Sharing: \(lanSharingEnabled ? "On" : "Off")

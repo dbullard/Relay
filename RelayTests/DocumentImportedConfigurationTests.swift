@@ -78,6 +78,22 @@ final class DocumentImportedConfigurationTests: XCTestCase {
         XCTAssertEqual(differentSettings?.settings, fromFile)
     }
 
+    func test_anOlderFileWithoutCompanion_isNotAChange() {
+        var mine = local
+        mine.companionProfilesData = Data("booth".utf8)
+        XCTAssertFalse(local.differs(from: mine), "A file saved before Companion must not prompt")
+    }
+
+    func test_aFileWithADifferentCompanion_isAChange() {
+        var mine = local
+        mine.companionProfilesData = Data("booth".utf8)
+        var file = local
+        file.companionProfilesData = Data("stage".utf8)
+        XCTAssertTrue(file.differs(from: mine))
+        XCTAssertFalse(mine.differs(from: mine))
+        XCTAssertTrue(fromFile.differs(from: local), "Other settings still count")
+    }
+
     private static func settings(oscEnabled: Bool, host: String, port: Int) -> DashboardSettingsSnapshot {
         DashboardSettingsSnapshot(
             oscEnabled: oscEnabled,

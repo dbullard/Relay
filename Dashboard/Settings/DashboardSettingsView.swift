@@ -26,6 +26,8 @@ enum DashboardSettingsInitialSelection {
     case proPresenter
     /// The Resolume page (connection profiles).
     case resolume
+    /// The Companion page (connections).
+    case companion
     /// The Linked Computers page.
     case lan
     /// The Music page (music apps on this Mac; Spotify account sign-in and computer).
@@ -38,6 +40,7 @@ enum DashboardSettingsInitialSelection {
     static let lanPageValue = "lan"
     static let proPresenterPageValue = "proPresenter"
     static let resolumePageValue = "resolume"
+    static let companionPageValue = "companion"
     static let musicPageValue = "music"
 
     /// The page a `.openSettingsRequested` page value names, if it names one.
@@ -48,6 +51,7 @@ enum DashboardSettingsInitialSelection {
         case Self.lanPageValue: self = .lan
         case Self.proPresenterPageValue: self = .proPresenter
         case Self.resolumePageValue: self = .resolume
+        case Self.companionPageValue: self = .companion
         // "spotify" is the page's name before it became Music.
         case Self.musicPageValue, "spotify": self = .music
         default: return nil
@@ -73,6 +77,7 @@ struct DashboardSettingsView: View {
         case planningCenter = "Planning Center"
         case proPresenter = "ProPresenter"
         case resolume = "Resolume"
+        case companion = "Companion"
         case music = "Music"
         case liveStream = "Live Stream"
         case smartLights = "Smart Lights"
@@ -89,7 +94,7 @@ struct DashboardSettingsView: View {
         var section: SettingsSection {
             switch self {
             case .general, .audio: return .general
-            case .planningCenter, .proPresenter, .resolume, .music, .liveStream, .smartLights, .devices, .controlInputs:
+            case .planningCenter, .proPresenter, .resolume, .companion, .music, .liveStream, .smartLights, .devices, .controlInputs:
                 return .connections
             case .lan, .webBrowser: return .network
             case .access, .preview, .help: return .advanced
@@ -103,6 +108,7 @@ struct DashboardSettingsView: View {
             case .planningCenter: return "calendar"
             case .proPresenter: return "play.rectangle.on.rectangle"
             case .resolume: return "square.grid.3x3.square"
+            case .companion: return "square.grid.3x2"
             case .music: return "music.note"
             case .liveStream: return "antenna.radiowaves.left.and.right"
             case .smartLights: return "lightbulb.2"
@@ -129,6 +135,7 @@ struct DashboardSettingsView: View {
                 return ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"]
             case .proPresenter: return ["slides", "presentation", "host", "port", "profiles"]
             case .resolume: return ["resolume", "arena", "avenue", "clips", "layers", "vj"]
+            case .companion: return ["companion", "bitfocus", "stream deck", "button", "atem", "variables"]
             case .music: return ["spotify", "apple music", "itunes", "music player", "hallway", "walk-in", "connect", "premium", "client id", "sign in", "automation"]
             case .liveStream: return ["youtube", "stream", "google", "client id", "credentials"]
             case .smartLights: return ["hue", "govee", "lights", "scenes"]
@@ -213,6 +220,9 @@ struct DashboardSettingsView: View {
         case .resolume:
             _selection = State(initialValue: .resolume)
             _initialAudioTab = State(initialValue: .measurement)
+        case .companion:
+            _selection = State(initialValue: .companion)
+            _initialAudioTab = State(initialValue: .measurement)
         case .music:
             _selection = State(initialValue: .music)
             _initialAudioTab = State(initialValue: .measurement)
@@ -241,6 +251,8 @@ struct DashboardSettingsView: View {
             DashboardProPresenterSettingsView()
         case .resolume:
             DashboardResolumeSettingsView()
+        case .companion:
+            DashboardCompanionSettingsView()
         case .music:
             DashboardMusicSettingsView()
         case .liveStream:

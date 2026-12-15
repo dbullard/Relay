@@ -338,6 +338,9 @@ public let proPresenterSettingsJSON: Data?
 /// JSON blob containing Resolume profiles store persisted data.
 public let resolumeSettingsJSON: Data?
 
+/// JSON blob containing the Companion connections. Nil from a Relay without any.
+public let companionSettingsJSON: Data?
+
 /// Optional: Planning Center service/cache snapshot for quicker first render.
 /// (No auth tokens; the importing device must login to PCO.)
 public let planningCenterServiceJSON: Data?
@@ -347,6 +350,7 @@ enum CodingKeys: String, CodingKey {
     case externalDevicesJSON
     case proPresenterSettingsJSON
     case resolumeSettingsJSON
+    case companionSettingsJSON
     case planningCenterServiceJSON
 }
 
@@ -355,12 +359,14 @@ public init(
     externalDevicesJSON: Data?,
     proPresenterSettingsJSON: Data?,
     resolumeSettingsJSON: Data?,
+    companionSettingsJSON: Data? = nil,
     planningCenterServiceJSON: Data?
 ) {
     self.payload = payload
     self.externalDevicesJSON = externalDevicesJSON
     self.proPresenterSettingsJSON = proPresenterSettingsJSON
     self.resolumeSettingsJSON = resolumeSettingsJSON
+    self.companionSettingsJSON = companionSettingsJSON
     self.planningCenterServiceJSON = planningCenterServiceJSON
 }
 
@@ -370,6 +376,7 @@ public init(from decoder: Decoder) throws {
         self.externalDevicesJSON = try c.decodeIfPresent(Data.self, forKey: .externalDevicesJSON)
         self.proPresenterSettingsJSON = try c.decodeIfPresent(Data.self, forKey: .proPresenterSettingsJSON)
         self.resolumeSettingsJSON = try c.decodeIfPresent(Data.self, forKey: .resolumeSettingsJSON)
+        self.companionSettingsJSON = try c.decodeIfPresent(Data.self, forKey: .companionSettingsJSON)
         self.planningCenterServiceJSON = try c.decodeIfPresent(Data.self, forKey: .planningCenterServiceJSON)
         return
     }
@@ -381,11 +388,13 @@ public init(from decoder: Decoder) throws {
         self.externalDevicesJSON = try c.decodeIfPresent(Data.self, forKey: .externalDevicesJSON)
         self.proPresenterSettingsJSON = try c.decodeIfPresent(Data.self, forKey: .proPresenterSettingsJSON)
         self.resolumeSettingsJSON = try c.decodeIfPresent(Data.self, forKey: .resolumeSettingsJSON)
+        self.companionSettingsJSON = try c.decodeIfPresent(Data.self, forKey: .companionSettingsJSON)
         self.planningCenterServiceJSON = try c.decodeIfPresent(Data.self, forKey: .planningCenterServiceJSON)
     } else {
         self.externalDevicesJSON = nil
         self.proPresenterSettingsJSON = nil
         self.resolumeSettingsJSON = nil
+        self.companionSettingsJSON = nil
         self.planningCenterServiceJSON = nil
     }
 }
@@ -396,6 +405,7 @@ public func encode(to encoder: Encoder) throws {
     try c.encodeIfPresent(externalDevicesJSON, forKey: .externalDevicesJSON)
     try c.encodeIfPresent(proPresenterSettingsJSON, forKey: .proPresenterSettingsJSON)
     try c.encodeIfPresent(resolumeSettingsJSON, forKey: .resolumeSettingsJSON)
+    try c.encodeIfPresent(companionSettingsJSON, forKey: .companionSettingsJSON)
     try c.encodeIfPresent(planningCenterServiceJSON, forKey: .planningCenterServiceJSON)
 }
 }
@@ -1033,6 +1043,9 @@ private func stopPollingTasks() {
                 defaults.set(data, forKey: "Relay.ResolumeProfilesStore.v1")
             }
 
+            // Companion
+            CompanionProfilesStore.shared.applyImported(bundle.companionSettingsJSON)
+
             // Planning Center (optional for now)
             _ = bundle.planningCenterServiceJSON
             // Settings changed; refresh cached values.
@@ -1053,6 +1066,12 @@ private func stopPollingTasks() {
             if currentResolumeSettings != nil || bundle.resolumeSettingsJSON != nil {
                 return true
             }
+        }
+
+        // Nil means the other computer has no Companion, which isn't a change here.
+        if let companion = bundle.companionSettingsJSON,
+           companion != CompanionProfilesStore.exportedData(in: defaults) {
+            return true
         }
 
         return false
@@ -3091,6 +3110,7 @@ func route(request: String) -> Data {
             externalDevicesJSON: externalDevicesJSON,
             proPresenterSettingsJSON: proPresenterSettingsJSON,
             resolumeSettingsJSON: resolumeSettingsJSON,
+            companionSettingsJSON: CompanionProfilesStore.exportedData(in: defaults),
             planningCenterServiceJSON: planningCenterServiceJSON
         )
         if let data = try? JSONEncoder().encode(bundle) {
