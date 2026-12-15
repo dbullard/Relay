@@ -60,6 +60,14 @@ nonisolated enum CompanionCommand: Hashable, Sendable {
     case rotateLeft(CompanionLocation)
     case rotateRight(CompanionLocation)
     case setCustomVariable(name: String, value: String)
+
+    /// The button it's for, or nil when it sets a variable.
+    var location: CompanionLocation? {
+        switch self {
+        case .press(let spot), .down(let spot), .up(let spot), .rotateLeft(let spot), .rotateRight(let spot): return spot
+        case .setCustomVariable: return nil
+        }
+    }
 }
 
 nonisolated enum CompanionError: Error, Equatable, LocalizedError {

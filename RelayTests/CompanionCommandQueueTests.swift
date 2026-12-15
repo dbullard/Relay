@@ -131,4 +131,53 @@ final class CompanionCommandQueueTests: XCTestCase {
         XCTAssertEqual(other.companionError, .expired)
         XCTAssertEqual(stub.paths.last, "/api/location/1/0/3/up")
     }
+
+    /// Companion holds a pressed button down for 20 ms. It answers "ok" to another press of
+    /// that button meanwhile, but ignores it.
+    func testTwoQuickPressesOfOneButtonBothCount() async {
+        let companion = PressHoldingCompanion()
+        let stub = CompanionTestStub { request in
+            companion.receive(request.url?.path ?? "")
+            return (200, "ok")
+        }
+        let queue = CompanionCommandQueue(client: stub.client)
+        let here = CompanionEndpoint(host: "192.0.2.10")
+        let spot = CompanionLocation(page: 1, row: 0, column: 3)
+        let sends = [CompanionCommand.press(spot), .press(spot), .down(spot)].map { queue.send($0, to: here) }
+        for send in sends { _ = await send.value }
+        XCTAssertEqual(companion.counted, 3)
+    }
+
+    func testPressesOfDifferentButtonsDoNotWait() async {
+        let companion = PressHoldingCompanion()
+        let stub = CompanionTestStub { request in
+            companion.receive(request.url?.path ?? "")
+            return (200, "ok")
+        }
+        var pauses = 0
+        let queue = CompanionCommandQueue(client: stub.client, pause: { _ in pauses += 1 })
+        let here = CompanionEndpoint(host: "192.0.2.10")
+        for column in 0..<3 {
+            _ = await queue.send(.press(CompanionLocation(page: 1, row: 0, column: column)), to: here).value
+        }
+        XCTAssertEqual(companion.counted, 3)
+        XCTAssertEqual(pauses, 0)
+    }
+}
+
+/// Ignores anything sent to a button within 20 ms of pressing it, as Companion 5.1.3 does.
+private final class PressHoldingCompanion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var heldUntil: [String: ContinuousClock.Instant] = [:]
+    private(set) var counted = 0
+
+    func receive(_ path: String) {
+        lock.withLock {
+            let button = (path as NSString).deletingLastPathComponent
+            let now = ContinuousClock.now
+            if let until = heldUntil[button], now < until { return }
+            counted += 1
+            if path.hasSuffix("/press") { heldUntil[button] = now + .milliseconds(20) }
+        }
+    }
 }

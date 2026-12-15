@@ -16,6 +16,9 @@ import Foundation
 final class CompanionCommandQueue {
     static let shared = CompanionCommandQueue()
     static let maxWait: TimeInterval = 2
+    /// Companion holds a pressed button down for 20 ms. It answers "ok" to anything else
+    /// for that button meanwhile, but ignores it, so the next command waits this long.
+    static let pressLength: Duration = .milliseconds(60)
 
     typealias Outcome = Result<Void, CompanionError>
 
@@ -26,13 +29,21 @@ final class CompanionCommandQueue {
 
     private let client: CompanionClient
     private let now: () -> Date
+    private let pause: (Duration) async -> Void
     private var last: [CompanionEndpoint: Task<Outcome, Never>] = [:]
     /// Buttons Relay holds down, or may (the answer never came).
     private var held: Set<HeldButton> = []
+    /// The button each Companion was last asked to press, and when it answered.
+    private var lastPress: [CompanionEndpoint: (location: CompanionLocation, at: ContinuousClock.Instant)] = [:]
 
-    init(client: CompanionClient = CompanionClient(), now: @escaping () -> Date = Date.init) {
+    init(
+        client: CompanionClient = CompanionClient(),
+        now: @escaping () -> Date = Date.init,
+        pause: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) {
         self.client = client
         self.now = now
+        self.pause = pause
     }
 
     @discardableResult
@@ -44,12 +55,20 @@ final class CompanionCommandQueue {
             guard now().timeIntervalSince(askedAt) < Self.maxWait || releasesHeldButton(command, at: endpoint) else {
                 return .failure(.expired)
             }
+            await waitForPressToEnd(before: command, at: endpoint)
             let outcome = await client.send(command, to: endpoint)
+            if case .press(let location) = command { lastPress[endpoint] = (location, .now) }
             noteHeldButton(command, outcome, at: endpoint)
             return outcome
         }
         last[endpoint] = task
         return task
+    }
+
+    private func waitForPressToEnd(before command: CompanionCommand, at endpoint: CompanionEndpoint) async {
+        guard let press = lastPress[endpoint], command.location == press.location else { return }
+        let left = Self.pressLength - press.at.duration(to: .now)
+        if left > .zero { await pause(left) }
     }
 
     /// A late release is still sent: without it the button would stay held in Companion.
