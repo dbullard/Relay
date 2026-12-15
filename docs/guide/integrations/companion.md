@@ -7,7 +7,7 @@ Press Bitfocus Companion buttons, and set its custom variables, from Relay's aut
 
 ## Setup
 
-1. In Companion, open **Settings → Protocols** and turn on the **HTTP** remote control.
+1. In Companion, open **Settings → Protocols** and turn on **HTTP API**. Leave **Deprecated HTTP API** and **REST API** as they are; Relay does not use them.
 2. In Relay, open `Relay > Settings` → **Companion** and choose **Add Companion**.
 3. Enter the address of the computer that runs Companion. Use `127.0.0.1` when it runs on the same Mac. The port is `8000` unless someone changed it.
 4. Relay tests the connection by asking Companion for its devices, which presses nothing. Choose **Test** to check again.
@@ -15,7 +15,7 @@ Press Bitfocus Companion buttons, and set its custom variables, from Relay's aut
 Companion 4.3 and later list their devices. With an older one, Relay says that something answered but didn't list its devices. Buttons and variables still work.
 
 > [!IMPORTANT]
-> Companion's admin password doesn't protect its HTTP remote control. While it's on, anyone on your network can press buttons.
+> Companion's admin password doesn't protect its HTTP API. While it's on, anyone on your network can press buttons.
 
 ## Find a button's position
 

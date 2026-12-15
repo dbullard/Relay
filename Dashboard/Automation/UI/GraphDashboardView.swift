@@ -5095,7 +5095,8 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
             } else if key == "action.companion" {
                 CompanionActionSettingsView(
                     config: companionActionConfigBinding(forNodeId: nodeId),
-                    variableValues: { GraphRuntime.universalVariableValuesByName(tab: tab) }
+                    variableValues: { GraphRuntime.universalVariableValuesByName(tab: tab) },
+                    showsProblem: false
                 )
             } else if key == "action.shureSend" {
                 let cfg = shureSendActionConfigBinding(forNodeId: nodeId)

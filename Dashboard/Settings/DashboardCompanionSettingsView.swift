@@ -50,7 +50,7 @@ struct DashboardCompanionSettingsView: View {
                         }
 
                         if store.profiles.isEmpty {
-                            Text("In Companion, open Settings › Protocols and turn on the HTTP remote control. Then add the address of the computer that runs Companion here.")
+                            Text("In Companion, open Settings › Protocols and turn on HTTP API. Then add the address of the computer that runs Companion here.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

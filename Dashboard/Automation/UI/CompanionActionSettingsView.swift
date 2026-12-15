@@ -6,6 +6,8 @@ struct CompanionActionSettingsView: View {
     @Binding var config: CompanionActionConfig
     /// Relay's values for autocomplete, read only while typing.
     var variableValues: () -> [String: String] = { [:] }
+    /// Off in an automation node, which already shows the problem at the top.
+    var showsProblem = true
 
     @ObservedObject private var store = CompanionProfilesStore.shared
 
@@ -51,7 +53,7 @@ struct CompanionActionSettingsView: View {
                 }
             }
 
-            if let problem = store.problem(for: config.profileId) ?? config.problem {
+            if showsProblem, let problem = store.problem(for: config.profileId) ?? config.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.yellow)

@@ -91,7 +91,7 @@ nonisolated enum CompanionError: Error, Equatable, LocalizedError {
         case .variableNotFound(let name):
             return "Companion has no variable called “\(name)”."
         case .remoteControlOff:
-            return "Companion's HTTP remote control is turned off. Turn it on in Companion under Settings › Protocols."
+            return "Companion's HTTP API is turned off. Turn it on in Companion under Settings › Protocols."
         case .noAnswer:
             return "Companion didn't answer within 2 seconds. Check in Companion whether it went through."
         case .unreachable(let reason):
