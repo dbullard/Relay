@@ -282,6 +282,9 @@ struct ResizeHandle: View {
     }
 
     private func finishResizeDrag() {
+        // However the resize ends, its snap lines go with it. The caller's
+        // `onResizeEnded` only resets the session after a group resize.
+        interactionSession.activeSmartGuides.removeAll()
         guard isEnabled else {
             resetDragState()
             return
@@ -290,8 +293,6 @@ struct ResizeHandle: View {
         resetDragState()
         if didBeginResize {
             onResizeEnded()
-        } else {
-            interactionSession.activeSmartGuides.removeAll()
         }
     }
 

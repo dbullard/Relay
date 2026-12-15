@@ -956,6 +956,12 @@ struct DashboardTileContainer: View {
                 actions.draggingTilesChanged(false)
             }
             .onChange(of: isMoveGestureTracking) { _, tracking in
+                // A move that snaps straight back to where it started shows snap lines
+                // without ever beginning a drag, so a cancel there has to clear them
+                // too. A resize in progress owns the lines and clears its own.
+                if !tracking, !isTileResizeActive, !interactionSession.activeSmartGuides.isEmpty {
+                    interactionSession.activeSmartGuides.removeAll()
+                }
                 guard Self.moveDragWasCancelled(gestureTracking: tracking, didBeginDrag: didBeginDrag) else { return }
                 clearActiveSnapEdgesIfNeeded()
                 cancelMoveDrag()
