@@ -2500,6 +2500,51 @@ private struct DAWTransportTriggerSettings: View {
     }
 }
 
+private extension DashboardGraph.WirelessTriggerConfig {
+    /// Stands for "Any Channel" in the picker. Real channels start at 1.
+    static let anyChannelChoice = 0
+
+    var channelChoice: Int? {
+        get { watchesAnyChannel ? Self.anyChannelChoice : channelIndex }
+        set {
+            watchesAnyChannel = newValue == Self.anyChannelChoice
+            channelIndex = watchesAnyChannel ? nil : newValue
+        }
+    }
+}
+
+/// Says when the trigger fires, and what it does to the receiver.
+private struct WirelessTriggerExplanation: View {
+    let config: DashboardGraph.WirelessTriggerConfig
+    let isShure: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(whenItFires)
+            Text("Once this is linked to another node, Relay keeps the receiver connected during Live Mode.")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var whenItFires: String {
+        switch config.triggerKind {
+        case .disconnected:
+            return "Fires when a receiver that was connected stops answering. Relay waits to be sure, usually 5 to \(isShure ? "25" : "35") seconds. Leaving Live Mode doesn\u{2019}t count."
+        case .reconnected:
+            return "Fires when the receiver answers again after Disconnected."
+        default:
+            if config.watchesAnyChannel {
+                return "Fires once for each channel when the problem starts, and says which channel. Mics and packs that are off are ignored."
+            }
+            return config.triggerKind.firesOnEdge
+                ? "Fires once when the problem starts."
+                : "Fires again after each cooldown while it lasts."
+        }
+    }
+}
+
 private struct ShureWirelessTriggerSettings: View {
     @Binding var config: DashboardGraph.WirelessTriggerConfig
 
@@ -2523,7 +2568,7 @@ private struct ShureWirelessTriggerSettings: View {
                 .foregroundStyle(.secondary)
 
             devicePicker
-            channelPicker
+            if !config.triggerKind.watchesReceiver { channelPicker }
 
             Divider().opacity(0.25)
 
@@ -2533,6 +2578,18 @@ private struct ShureWirelessTriggerSettings: View {
 
             triggerControls(isShure: true)
         }
+    }
+
+    /// Each kind has its own scale, so switching kinds starts from that kind's usual threshold.
+    private func kindBinding(isShure: Bool) -> Binding<DashboardGraph.WirelessTriggerConfig.TriggerKind> {
+        Binding(
+            get: { config.triggerKind },
+            set: { kind in
+                guard kind != config.triggerKind else { return }
+                config.triggerKind = kind
+                config.threshold = kind.defaultThreshold(isShure: isShure)
+            }
+        )
     }
 
     private var devicePicker: some View {
@@ -2549,6 +2606,7 @@ private struct ShureWirelessTriggerSettings: View {
                     config.deviceID = newValue
                     // Reset channel when device changes.
                     config.channelIndex = nil
+                    config.watchesAnyChannel = false
                 }
             )) {
                 Text("Select…").tag(UUID?.none)
@@ -2568,11 +2626,9 @@ private struct ShureWirelessTriggerSettings: View {
                 .font(.caption)
                 .opacity(0.8)
 
-            GraphPicker("Channel", selection: Binding<Int?>(
-                get: { config.channelIndex },
-                set: { config.channelIndex = $0 }
-            )) {
+            GraphPicker("Channel", selection: $config.channelChoice) {
                 Text("Select…").tag(Int?.none)
+                Text("Any Channel").tag(Int?.some(DashboardGraph.WirelessTriggerConfig.anyChannelChoice))
                 ForEach(availableChannels, id: \.self) { ch in
                     let label = service.standardReportChannelName(for: ch) ?? "CH \(ch)"
                     Text(label).tag(Int?.some(ch))
@@ -2609,7 +2665,7 @@ private struct ShureWirelessTriggerSettings: View {
                 .font(.caption)
                 .opacity(0.8)
 
-            GraphPicker("Trigger", selection: $config.triggerKind) {
+            GraphPicker("Trigger", selection: kindBinding(isShure: true)) {
                 ForEach(DashboardGraph.WirelessTriggerConfig.TriggerKind.allCases, id: \.self) { k in
                     Text(displayName(for: k)).tag(k)
                 }
@@ -2621,11 +2677,9 @@ private struct ShureWirelessTriggerSettings: View {
 
         if needsThreshold(config.triggerKind) {
             thresholdRow(isShure: isShure)
-        } else {
-            Text(config.triggerKind == .audioClip ? "Fires when a clip is detected." : "Fires when device disconnects.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
+
+        WirelessTriggerExplanation(config: config, isShure: true)
 
         HStack(spacing: 10) {
             Text("Cooldown")
@@ -2661,7 +2715,7 @@ private struct ShureWirelessTriggerSettings: View {
             case .rfBelow:
                 // Shure uses 0-5 bars.
                 GraphStepper(value: $config.threshold, in: 0...5, step: 1) {
-                    Text("\(Int(config.threshold))/5")
+                    Text("\(Int(config.effectiveThreshold(isShure: true)))/5")
                         .font(.caption)
                         .opacity(0.85)
                 }
@@ -2675,7 +2729,7 @@ private struct ShureWirelessTriggerSettings: View {
                     .font(.caption)
                     .opacity(0.8)
 
-            case .disconnected, .interference, .encryptionWarning:
+            case .disconnected, .interference, .encryptionWarning, .reconnected:
                 EmptyView()
             }
 
@@ -2689,6 +2743,7 @@ private struct ShureWirelessTriggerSettings: View {
         case .rfBelow: return "RF below"
         case .audioClip: return "Audio clip"
         case .disconnected: return "Disconnected"
+        case .reconnected: return "Reconnected"
         case .interference: return "Interference (Preview)"
         case .encryptionWarning: return "Encryption mismatch (Preview)"
         }
@@ -2698,7 +2753,7 @@ private struct ShureWirelessTriggerSettings: View {
         switch kind {
         case .batteryBelow, .rfBelow:
             return true
-        case .audioClip, .disconnected, .interference, .encryptionWarning:
+        case .audioClip, .disconnected, .interference, .encryptionWarning, .reconnected:
             return false
         }
     }
@@ -2749,7 +2804,7 @@ private struct SennheiserWirelessTriggerSettings: View {
                 .foregroundStyle(.secondary)
 
             devicePicker
-            channelPicker
+            if !config.triggerKind.watchesReceiver { channelPicker }
 
             Divider().opacity(0.25)
 
@@ -2759,6 +2814,18 @@ private struct SennheiserWirelessTriggerSettings: View {
 
             triggerControls
         }
+    }
+
+    /// Each kind has its own scale, so switching kinds starts from that kind's usual threshold.
+    private func kindBinding(isShure: Bool) -> Binding<DashboardGraph.WirelessTriggerConfig.TriggerKind> {
+        Binding(
+            get: { config.triggerKind },
+            set: { kind in
+                guard kind != config.triggerKind else { return }
+                config.triggerKind = kind
+                config.threshold = kind.defaultThreshold(isShure: isShure)
+            }
+        )
     }
 
     private var devicePicker: some View {
@@ -2774,6 +2841,7 @@ private struct SennheiserWirelessTriggerSettings: View {
                 set: { newValue in
                     config.deviceID = newValue
                     config.channelIndex = nil
+                    config.watchesAnyChannel = false
                 }
             )) {
                 Text("Select…").tag(UUID?.none)
@@ -2793,11 +2861,9 @@ private struct SennheiserWirelessTriggerSettings: View {
                 .font(.caption)
                 .opacity(0.8)
 
-            GraphPicker("Channel", selection: Binding<Int?>(
-                get: { config.channelIndex },
-                set: { config.channelIndex = $0 }
-            )) {
+            GraphPicker("Channel", selection: $config.channelChoice) {
                 Text("Select…").tag(Int?.none)
+                Text("Any Channel").tag(Int?.some(DashboardGraph.WirelessTriggerConfig.anyChannelChoice))
                 ForEach(availableChannels, id: \.self) { ch in
                     let did = config.deviceID
                     let name = did.flatMap { service.channelsByDevice[$0]?.first(where: { $0.channelIndex == ch })?.channelName }
@@ -2826,7 +2892,7 @@ private struct SennheiserWirelessTriggerSettings: View {
                     .font(.caption)
                     .opacity(0.8)
 
-                GraphPicker("Trigger", selection: $config.triggerKind) {
+                GraphPicker("Trigger", selection: kindBinding(isShure: false)) {
                     ForEach(DashboardGraph.WirelessTriggerConfig.TriggerKind.sennheiserKinds, id: \.self) { k in
                         Text(displayName(for: k)).tag(k)
                     }
@@ -2838,11 +2904,9 @@ private struct SennheiserWirelessTriggerSettings: View {
 
             if needsThreshold(config.triggerKind) {
                 thresholdRow
-            } else {
-                Text(config.triggerKind == .audioClip ? "Fires when a clip is detected." : "Fires when device disconnects.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
+
+            WirelessTriggerExplanation(config: config, isShure: false)
 
             HStack(spacing: 10) {
                 Text("Cooldown")
@@ -2879,19 +2943,19 @@ private struct SennheiserWirelessTriggerSettings: View {
             case .rfBelow:
                 // Sennheiser RF is normalized 0..1.
                 GraphStepper(value: $config.threshold, in: 0...1, step: 0.05) {
-                    Text(String(format: "%.2f", config.threshold))
+                    Text(String(format: "%.2f", config.effectiveThreshold(isShure: false)))
                         .font(.caption)
                         .opacity(0.85)
                 }
 
             case .audioClip:
                 GraphStepper(value: $config.threshold, in: 0...1, step: 0.05) {
-                    Text(String(format: "%.2f", config.threshold))
+                    Text(String(format: "%.2f", config.effectiveThreshold(isShure: false)))
                         .font(.caption)
                         .opacity(0.85)
                 }
 
-            case .disconnected, .interference, .encryptionWarning:
+            case .disconnected, .interference, .encryptionWarning, .reconnected:
                 EmptyView()
             }
 
@@ -2905,6 +2969,7 @@ private struct SennheiserWirelessTriggerSettings: View {
         case .rfBelow: return "RF below"
         case .audioClip: return "Audio clip"
         case .disconnected: return "Disconnected"
+        case .reconnected: return "Reconnected"
         case .interference: return "Interference (Preview)"
         case .encryptionWarning: return "Encryption mismatch (Preview)"
         }
@@ -2914,7 +2979,7 @@ private struct SennheiserWirelessTriggerSettings: View {
         switch kind {
         case .batteryBelow, .rfBelow, .audioClip:
             return true
-        case .disconnected, .interference, .encryptionWarning:
+        case .disconnected, .interference, .encryptionWarning, .reconnected:
             return false
         }
     }

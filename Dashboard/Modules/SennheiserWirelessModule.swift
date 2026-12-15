@@ -10,6 +10,7 @@ import Foundation
 import SwiftUI
 import Combine
 import Network
+import os
 // MARK: - Dashboard Module Plugin
 
 struct SennheiserWirelessModulePlugin: DashboardModulePlugin {
@@ -226,7 +227,7 @@ struct SennheiserChannelSnapshot: Identifiable, Codable, Equatable {
 
 @MainActor
 final class SennheiserWirelessService: ObservableObject {
-    private var liveModeEnabled: Bool = false
+    private(set) var liveModeEnabled: Bool = false
 
     func setLiveModeEnabled(_ enabled: Bool) {
         // Avoid redundant churn when the value doesn't change.
@@ -345,6 +346,11 @@ final class SennheiserWirelessService: ObservableObject {
                 await self?.pollLoop(for: d.id)
             }
         }
+    }
+
+    /// When a UDP receiver last sent anything. Its socket says "connected" either way.
+    func lastHeardAt(deviceID: UUID) -> Date? {
+        (ewdxClients[deviceID]?.heard ?? digital6000Clients[deviceID]?.heard ?? mcpClients[deviceID]?.heard)?.date
     }
 
     /// Public helper: return latest snapshot for a specific device+channel.
@@ -510,6 +516,13 @@ final class SennheiserWirelessService: ObservableObject {
 
 // MARK: - EW-DX (SSC v1 UDP) Client
 
+/// When a receiver last sent anything. Written on the network queue and read on the main thread.
+nonisolated final class SennheiserLastHeard: Sendable {
+    private let value = OSAllocatedUnfairLock<Date?>(initialState: nil)
+    var date: Date? { value.withLock { $0 } }
+    func mark() { value.withLock { $0 = Date() } }
+}
+
 /// Internal (not private) so the message parser can be unit tested.
 final class SennheiserEWDXClient {
     private struct ChannelState {
@@ -534,6 +547,7 @@ final class SennheiserEWDXClient {
 
     private(set) var isConnected: Bool = false
     private(set) var lastError: String? = nil
+    let heard = SennheiserLastHeard()
 
     init(deviceID: UUID) {
         self.deviceID = deviceID
@@ -599,6 +613,14 @@ final class SennheiserEWDXClient {
         connection = nil
         isRunning = false
         isConnected = false
+    }
+
+    /// Closes a socket that failed (the Mac lost its network, say), so the next poll opens a
+    /// new one. Left open, it never received again. Internal so tests can fail one.
+    func closeAfterError(_ error: NWError, on failed: NWConnection? = nil) {
+        guard let connection, failed == nil || failed === connection else { return }
+        stop()
+        lastError = error.localizedDescription
     }
 
     func currentSnapshots(deviceID: UUID, deviceName: String) -> [SennheiserChannelSnapshot] {
@@ -693,10 +715,10 @@ final class SennheiserEWDXClient {
         connection.receiveMessage { [weak self] data, _, _, error in
             guard let self else { return }
             if let error {
-                self.lastError = error.localizedDescription
-                self.isConnected = false
+                Task { @MainActor [weak self] in self?.closeAfterError(error, on: connection) }
                 return
             }
+            if data != nil { self.heard.mark() }
             if let data, let json = SennheiserJSON.parseObject(data) {
                 self.handleMessage(json)
             }
@@ -782,6 +804,7 @@ final class SennheiserDigital6000Client {
 
     private(set) var isConnected: Bool = false
     private(set) var lastError: String? = nil
+    let heard = SennheiserLastHeard()
 
     init(deviceID: UUID) {
         self.deviceID = deviceID
@@ -847,6 +870,14 @@ final class SennheiserDigital6000Client {
         connection = nil
         isRunning = false
         isConnected = false
+    }
+
+    /// Closes a socket that failed (the Mac lost its network, say), so the next poll opens a
+    /// new one. Left open, it never received again. Internal so tests can fail one.
+    func closeAfterError(_ error: NWError, on failed: NWConnection? = nil) {
+        guard let connection, failed == nil || failed === connection else { return }
+        stop()
+        lastError = error.localizedDescription
     }
 
     func currentSnapshots(deviceID: UUID, deviceName: String) -> [SennheiserChannelSnapshot] {
@@ -980,10 +1011,10 @@ final class SennheiserDigital6000Client {
         connection.receiveMessage { [weak self] data, _, _, error in
             guard let self else { return }
             if let error {
-                self.lastError = error.localizedDescription
-                self.isConnected = false
+                Task { @MainActor [weak self] in self?.closeAfterError(error, on: connection) }
                 return
             }
+            if data != nil { self.heard.mark() }
             if let data, let json = SennheiserJSON.parseObject(data) {
                 self.handleMessage(json)
             }
@@ -1107,6 +1138,7 @@ final class SennheiserMCPClient {
 
     private(set) var isConnected: Bool = false
     private(set) var lastError: String? = nil
+    let heard = SennheiserLastHeard()
 
     init(deviceID: UUID) {
         self.deviceID = deviceID
@@ -1178,6 +1210,14 @@ final class SennheiserMCPClient {
         isConnected = false
     }
 
+    /// Closes a socket that failed (the Mac lost its network, say), so the next poll opens a
+    /// new one. Left open, it never received again. Internal so tests can fail one.
+    func closeAfterError(_ error: NWError, on failed: NWConnection? = nil) {
+        guard let connection, failed == nil || failed === connection else { return }
+        stop()
+        lastError = error.localizedDescription
+    }
+
     func currentSnapshots(deviceID: UUID, deviceName: String) -> [SennheiserChannelSnapshot] {
         let now = Date()
         return (1...channelCount).map { ch in
@@ -1246,10 +1286,10 @@ final class SennheiserMCPClient {
         connection.receiveMessage { [weak self] data, _, _, error in
             guard let self else { return }
             if let error {
-                self.lastError = error.localizedDescription
-                self.isConnected = false
+                Task { @MainActor [weak self] in self?.closeAfterError(error, on: connection) }
                 return
             }
+            if data != nil { self.heard.mark() }
             if let data, let text = String(data: data, encoding: .utf8) {
                 self.handleMessage(text)
             }

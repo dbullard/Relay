@@ -145,8 +145,7 @@ final class ShureConnectionLeakTests: XCTestCase {
     }
 
     /// A receiver left connected by a tile that was switched away, deleted or is on another
-    /// tab is let go when Live Mode ends. Not sooner: Shure triggers read it without
-    /// registering, and would see it as disconnected.
+    /// tab is let go when Live Mode ends. Not sooner, so coming back to the tab is quick.
     func testLeavingLiveModeClosesConnectionsNothingUses() async throws {
         let config = try start { _ in .streamReports }
         let unused = liveService(config)

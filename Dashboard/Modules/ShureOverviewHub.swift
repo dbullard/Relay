@@ -488,6 +488,14 @@ final class ShureOverviewHub: ObservableObject {
         refreshServices()
     }
 
+    /// Connects a receiver or lets it go. The connection is shared: a trigger, shared value or
+    /// single-receiver tile that's still using it keeps it open.
+    private func setLive(_ live: Bool, on service: ShureWirelessService) {
+        if live { service.setLiveModeEnabled(true) }
+        service.setOverviewConsumerVisible(consumerID, visible: live)
+        if !live, !service.hasConsumers { service.setLiveModeEnabled(false) }
+    }
+
     private func setHubLive(_ live: Bool) {
         liveModeActivatedAt = live ? Date() : nil
         connectedThisSession.removeAll()
@@ -498,10 +506,7 @@ final class ShureOverviewHub: ObservableObject {
         previousDroppedCounts.removeAll()
         sustainedStrain = ShureOverviewSustainedCondition()
         previousStrainCheckAt = nil
-        for service in services.values {
-            service.setLiveModeEnabled(live)
-            service.setOverviewConsumerVisible(consumerID, visible: live)
-        }
+        for service in services.values { setLive(live, on: service) }
         requestRecompute()
         updateBlinkTimer()
         updateSennheiserFeed()
@@ -571,8 +576,7 @@ final class ShureOverviewHub: ObservableObject {
             let service = ShureWirelessService.shared(for: device.id)
             services[device.id] = service
             service.setDevice(id: device.id)
-            service.setLiveModeEnabled(isLive)
-            service.setOverviewConsumerVisible(consumerID, visible: isLive)
+            setLive(isLive, on: service)
             deviceSnapshots[device.id] = service.telemetrySnapshot
             serviceTokens[device.id] = service.$telemetrySnapshot.sink { [weak self] snapshot in
                 self?.deviceSnapshots[device.id] = snapshot
@@ -922,7 +926,7 @@ final class ShureOverviewHub: ObservableObject {
         return trimmed
     }
 
-    private static func userAssignedChannelName(for device: ExternalDeviceConfig, channelIndex: Int) -> String? {
+    static func userAssignedChannelName(for device: ExternalDeviceConfig, channelIndex: Int) -> String? {
         if channelIndex == 1, let name = normalizedName(device.psmChannel1Name) {
             return name
         }

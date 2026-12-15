@@ -36,7 +36,16 @@ Fires when a Measurement input crosses a set decibel level.
 
 Fires from Shure or Sennheiser wireless channel state — there's a separate trigger for each brand.
 
-- **Setup:** Pick a device and channel, then choose what to watch for: **Battery Below** a percentage, **RF Below** a signal level, **Audio Clip** detected, or **Disconnected**. Battery and RF need a threshold value; Audio Clip and Disconnected fire as soon as the condition occurs. Cooldown defaults to 60 seconds.
+- **Setup:** Pick a device and a channel, or **Any Channel**, then choose what to watch for:
+  - **Battery below** a percentage, or **RF below** a signal level.
+  - **Audio clip:** the channel is clipping. Shure uses the receiver's own clip light. Sennheiser uses the level you set.
+  - **Interference** or **Encryption mismatch** (Shure only, Preview).
+  - **Disconnected:** a receiver that was connected stops answering. Relay waits to be sure, usually 5 to 35 seconds. A receiver Relay hasn't reached since Live Mode started doesn't count, and neither does leaving Live Mode.
+  - **Reconnected:** the receiver is back after **Disconnected**.
+- **Any Channel:** One node watches the whole receiver. It fires once for each channel when a problem starts, and again only after the problem has been gone for 30 seconds. Mics and packs that are off are ignored. Low RF has to last 12 seconds, so switching a mic off doesn't fire it.
+- **One channel:** **Battery below**, **RF below** and **Audio clip** fire again after each cooldown while the problem lasts. Cooldown defaults to 60 seconds.
+- **Payload:** What happened, such as `Pastor mic, 15%`. Link the trigger to a Variable to show or send it. Battery and RF also carry the number. If several channels go bad at once, the text names them all and the number is the first one's.
+- **Connection:** In Live Mode, a trigger that's linked to another node keeps its receiver connected. You don't need a wireless tile on the dashboard. It shares the connection the tiles use.
 - **Features:** Good for warning operators about a dying battery or a channel dropping out mid-service without watching the wireless tile constantly.
 
 ## Manual Trigger

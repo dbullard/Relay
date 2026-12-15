@@ -2103,20 +2103,67 @@ final class GraphAutomationRuntime: ObservableObject {
 
     // MARK: - Trigger -> Action execution
 
-    private func handleTriggerPoll(_ now: Date) {
-        guard isEnabled else { return }
+    private let wirelessTriggers = WirelessTriggerMonitor()
+    /// Whether the last check had wireless triggers, so one more runs to let receivers go.
+    private var hadWirelessWatches = false
+
+    /// The graph's wireless triggers that are set up and linked to something.
+    private func wirelessWatches(in graph: DashboardGraph) -> [WirelessTriggerWatch] {
+        func watches(_ configs: [String: DashboardGraph.WirelessTriggerConfig], isShure: Bool) -> [WirelessTriggerWatch] {
+            configs.compactMap { key, config in
+                guard let id = UUID(uuidString: key), config.deviceID != nil,
+                      config.watchesAnyChannel || config.channelIndex != nil || config.triggerKind.watchesReceiver,
+                      hasExecutableDownstreamNodes(graph: graph, triggerNodeId: id)
+                        || !directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: id).isEmpty
+                else { return nil }
+                return WirelessTriggerWatch(nodeID: id, isShure: isShure, config: config)
+            }
+        }
+        return watches(graph.shureTriggerConfigByNodeId, isShure: true)
+            + watches(graph.sennheiserTriggerConfigByNodeId, isShure: false)
+    }
+
+    private func checkWirelessTriggers(_ watches: [WirelessTriggerWatch], now: Date) {
+        guard !watches.isEmpty || hadWirelessWatches else { return }
+        hadWirelessWatches = !watches.isEmpty
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for fire in self.wirelessTriggers.check(watches, now: now) {
+                    var info: [AnyHashable: Any] = [
+                        TriggerNodeUserInfoKeys.triggerNodeId: fire.nodeID,
+                        TriggerNodeUserInfoKeys.payloadText: fire.text,
+                        "source": "runtime.wireless",
+                        "timestamp": now
+                    ]
+                    if let number = fire.number { info[TriggerNodeUserInfoKeys.payloadNumber] = number }
+                    NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
+                }
+            }
+        }
+    }
+
+    /// The once-a-second check. Internal so tests can drive it.
+    func handleTriggerPoll(_ now: Date) {
+        guard isEnabled else {
+            checkWirelessTriggers([], now: now)
+            return
+        }
 
         let startedAt = CFAbsoluteTimeGetCurrent()
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else {
             updateTimecodeTimer(tabs: [])
+            checkWirelessTriggers([], now: now)
             return
         }
 
         var emittedEvents = 0
+        var wireless: [WirelessTriggerWatch] = []
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
             startMusicMonitoringIfNeeded(graph: graph)
+            wireless += wirelessWatches(in: graph)
             let pollResult = GraphTriggerPoller.poll(graph: graph, now: now)
             let events = pollResult.events
             for metric in pollResult.familyMetrics where metric.configCount > 0 {
@@ -2141,12 +2188,13 @@ final class GraphAutomationRuntime: ObservableObject {
                     object: nil,
                     userInfo: [
                         TriggerNodeUserInfoKeys.triggerNodeId: triggerId,
-                        "source": "runtime.wireless",
+                        "source": "runtime.time",
                         "timestamp": now
                     ]
                 )
             }
         }
+        checkWirelessTriggers(wireless, now: now)
         let duration = CFAbsoluteTimeGetCurrent() - startedAt
         let details = "tabs=\(tabs.count) events=\(emittedEvents)"
         recordRuntimePerf(
