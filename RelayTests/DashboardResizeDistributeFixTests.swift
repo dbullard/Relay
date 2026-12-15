@@ -327,6 +327,37 @@ final class DashboardResizeDistributeFollowUpTests: XCTestCase {
     }
     #endif
 
+    #if os(macOS)
+    /// A resize of one tile left its pink snap lines on the canvas after release:
+    /// only a group resize reset the session that holds them.
+    func testResizeClearsSnapLinesWhenItEnds() {
+        let session = DashboardTileInteractionSession()
+        var didEnd = false
+        let controller = ResizeHandle(
+            size: CGSize(width: 200, height: 100),
+            defaultSize: CGSize(width: 260, height: 200),
+            onResizeEnded: { didEnd = true },
+            orientation: .horizontal,
+            tileOffset: CGSize(width: 100, height: 100),
+            guides: [],
+            canvasSize: CGSize(width: 2000, height: 2000),
+            showGuidesEnabled: true,
+            otherTileRects: [],
+            interactionSession: session,
+            dragState: ResizeHandleDragState(),
+            hitTestTileSize: CGSize(width: 200, height: 100)
+        ).controller
+        controller.onDragBegan()
+        controller.onDragChanged(CGPoint(x: 40, y: 0))
+        // Snapping needs Shift held, which a test can't do, so stand in for its result.
+        session.activeSmartGuides = [SmartGuideLine(orientation: .vertical, position: 340)]
+        controller.onDragEnded()
+
+        XCTAssertTrue(didEnd)
+        XCTAssertTrue(session.activeSmartGuides.isEmpty)
+    }
+    #endif
+
     // MARK: - Hidden tiles stay out of Distribute
 
     func testHiddenSelectedTilesAreNotDistributed() {
