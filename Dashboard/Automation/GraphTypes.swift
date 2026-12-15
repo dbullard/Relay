@@ -2171,32 +2171,50 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             /// Shure only (Preview): the receiver reports an encryption mismatch with the
             /// transmitter (`ENCRYPTION_WARNING` / `ENCRYPTION_STATUS`).
             case encryptionWarning
+            /// The receiver answers again after `disconnected`.
+            case reconnected
 
             /// Kinds every Relay understands. Newer kinds are saved as one of these (see
             /// `WirelessTriggerConfig.encode`), so an older Relay still reads the graph.
             var isLegacy: Bool {
                 switch self {
                 case .batteryBelow, .rfBelow, .audioClip, .disconnected: return true
-                case .interference, .encryptionWarning: return false
+                case .interference, .encryptionWarning, .reconnected: return false
                 }
             }
+
+            /// About the receiver itself, so the channel doesn't matter.
+            var watchesReceiver: Bool { self == .disconnected || self == .reconnected }
 
             /// Fires once when the condition starts, not on every poll while it holds.
             var firesOnEdge: Bool {
                 switch self {
-                case .disconnected, .interference, .encryptionWarning: return true
+                case .disconnected, .interference, .encryptionWarning, .reconnected: return true
                 case .batteryBelow, .rfBelow, .audioClip: return false
                 }
             }
 
+            /// Where a new trigger of this kind starts. RF is 0–5 bars on Shure, 0–1 on Sennheiser.
+            func defaultThreshold(isShure: Bool) -> Double {
+                switch self {
+                case .batteryBelow: return 25
+                case .rfBelow: return isShure ? 2 : 0.3
+                case .audioClip: return 0.95
+                case .disconnected, .interference, .encryptionWarning, .reconnected: return 0
+                }
+            }
+
             /// Kinds Sennheiser receivers can be watched for.
-            static let sennheiserKinds: [TriggerKind] = [.batteryBelow, .rfBelow, .audioClip, .disconnected]
+            static let sennheiserKinds: [TriggerKind] = [.batteryBelow, .rfBelow, .audioClip, .disconnected, .reconnected]
         }
 
         /// Selected wireless device to watch.
         var deviceID: UUID?
         /// Selected channel index on the device.
         var channelIndex: Int?
+        /// Watch every channel on the device. `channelIndex` is nil then, so an older Relay
+        /// sees a trigger that isn't set up and leaves it alone.
+        var watchesAnyChannel: Bool
 
         var triggerKind: TriggerKind
         /// Optional threshold value, meaning depends on triggerKind.
@@ -2208,6 +2226,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             id: UUID = UUID(),
             deviceID: UUID? = nil,
             channelIndex: Int? = nil,
+            watchesAnyChannel: Bool = false,
             triggerKind: TriggerKind = .batteryBelow,
             threshold: Double = 25,
             cooldownSeconds: Double = 60
@@ -2215,13 +2234,28 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             self.id = id
             self.deviceID = deviceID
             self.channelIndex = channelIndex
+            self.watchesAnyChannel = watchesAnyChannel
             self.triggerKind = triggerKind
             self.threshold = threshold
             self.cooldownSeconds = cooldownSeconds
         }
 
+        /// The threshold to compare with. One left over from another kind can be off the scale
+        /// (25 from a battery trigger, on RF that ends at 5), which made it fire always or never.
+        func effectiveThreshold(isShure: Bool) -> Double {
+            switch triggerKind {
+            case .rfBelow:
+                let top = isShure ? 5.0 : 1.0
+                return (0...top).contains(threshold) ? threshold : triggerKind.defaultThreshold(isShure: isShure)
+            case .audioClip:
+                return (0...1).contains(threshold) ? threshold : triggerKind.defaultThreshold(isShure: isShure)
+            default:
+                return threshold
+            }
+        }
+
         private enum CodingKeys: String, CodingKey {
-            case id, deviceID, channelIndex, triggerKind, threshold, cooldownSeconds, warningKind
+            case id, deviceID, channelIndex, triggerKind, threshold, cooldownSeconds, warningKind, anyChannel
         }
 
         init(from decoder: Decoder) throws {
@@ -2229,6 +2263,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
             deviceID = try c.decodeIfPresent(UUID.self, forKey: .deviceID)
             channelIndex = try c.decodeIfPresent(Int.self, forKey: .channelIndex)
+            watchesAnyChannel = try c.decodeIfPresent(Bool.self, forKey: .anyChannel) ?? false
             triggerKind = try c.decode(TriggerKind.self, forKey: .triggerKind)
             threshold = try c.decode(Double.self, forKey: .threshold)
             cooldownSeconds = try c.decode(Double.self, forKey: .cooldownSeconds)
@@ -2246,6 +2281,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             try c.encode(id, forKey: .id)
             try c.encodeIfPresent(deviceID, forKey: .deviceID)
             try c.encodeIfPresent(channelIndex, forKey: .channelIndex)
+            if watchesAnyChannel { try c.encode(true, forKey: .anyChannel) }
             if triggerKind.isLegacy {
                 try c.encode(triggerKind, forKey: .triggerKind)
                 try c.encode(threshold, forKey: .threshold)
