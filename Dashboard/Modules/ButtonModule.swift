@@ -790,6 +790,9 @@ enum ButtonModuleAction: Equatable, Codable {
     case klang(KLANGActionConfig)
     /// A command for the music app on this Mac (play, pause, volume, fade).
     case music(MusicActionConfig)
+    /// Press a Companion button or set a Companion variable. Relay 2.3.1 and earlier keep a
+    /// tile with this command as a placeholder.
+    case companion(CompanionActionConfig)
 
     enum CodingKeys: String, CodingKey {
         case type
@@ -798,6 +801,7 @@ enum ButtonModuleAction: Equatable, Codable {
         case midi
         case klang
         case music
+        case companion
     }
 
     enum Kind: String, Codable {
@@ -806,6 +810,7 @@ enum ButtonModuleAction: Equatable, Codable {
         case midi
         case klang
         case music
+        case companion
     }
 
     init(from decoder: Decoder) throws {
@@ -827,6 +832,9 @@ enum ButtonModuleAction: Equatable, Codable {
         case .music:
             let action = try container.decode(MusicActionConfig.self, forKey: .music)
             self = .music(action)
+        case .companion:
+            let action = try container.decode(CompanionActionConfig.self, forKey: .companion)
+            self = .companion(action)
         }
     }
 
@@ -848,7 +856,30 @@ enum ButtonModuleAction: Equatable, Codable {
         case .music(let action):
             try container.encode(Kind.music, forKey: .type)
             try container.encode(action, forKey: .music)
+        case .companion(let action):
+            try container.encode(Kind.companion, forKey: .type)
+            try container.encode(action, forKey: .companion)
         }
+    }
+}
+
+/// What came of starting one command on a Button tile.
+enum ButtonActionOutcome {
+    /// Already known. The failure is the message to show, or nil when it was sent.
+    case finished(failure: String?)
+    /// The answer is still on its way.
+    case waiting(Task<String?, Never>)
+
+    /// The messages of the commands that failed, in the order they were started.
+    static func failures(in outcomes: [ButtonActionOutcome]) async -> [String] {
+        var failures: [String] = []
+        for outcome in outcomes {
+            switch outcome {
+            case .finished(let failure): if let failure { failures.append(failure) }
+            case .waiting(let answer): if let failure = await answer.value { failures.append(failure) }
+            }
+        }
+        return failures
     }
 }
 
@@ -1626,14 +1657,16 @@ struct ButtonItemView: View {
         runtimeFailedRecently = false
         if !hasInternalAction { isRunning = config.feedback.showsRunningIndicator }
         Task {
-            var failures: [String] = []
+            var outcomes: [ButtonActionOutcome] = []
             for (index, entry) in config.actions.enumerated() {
-                let failure = await MainActor.run { execute(entry: entry) }
-                if let failure { failures.append(failure) }
+                outcomes.append(execute(entry: entry))
                 if delayNs > 0 && index < (config.actions.count - 1) {
                     try? await Task.sleep(nanoseconds: delayNs)
                 }
             }
+            // Automations wired to the button don't wait for Companion's answer.
+            emitPressEvent(kind: "button.press")
+            let failures = await ButtonActionOutcome.failures(in: outcomes)
             await MainActor.run {
                 if !failures.isEmpty {
                     // Show the failure even when an internal command also ran.
@@ -1644,15 +1677,26 @@ struct ButtonItemView: View {
                     isRunning = false
                     markResult(success: true)
                 }
-                emitPressEvent(kind: "button.press")
             }
         }
     }
 
+    /// Starts one command. A command that has to wait for an answer doesn't hold up the next.
+    private func execute(entry: ButtonActionEntry) -> ButtonActionOutcome {
+        guard case .companion(let action) = entry.action else { return .finished(failure: send(entry)) }
+        let run = CompanionActionRunner.run(action, fill: { GraphRuntime.interpolateSharedValues(in: $0) })
+        return .waiting(Task {
+            if case .failed(let message) = await run.value { return message }
+            return nil
+        })
+    }
+
     /// Runs one action. Returns a message when it couldn't be sent; nil otherwise.
     /// Internal commands report their own result through the action-node notifications.
-    private func execute(entry: ButtonActionEntry) -> String? {
+    private func send(_ entry: ButtonActionEntry) -> String? {
         switch entry.action {
+        case .companion:
+            return nil // `execute(entry:)` sends these.
         case .internalCommand(let command):
             onInternalCommand(command, entry.appControlRefreshDeviceOptions, config.id)
             return nil
@@ -2048,6 +2092,11 @@ struct ButtonModuleSettingsView: View {
                     addButtonCommand(.music(MusicActionConfig()), entry: entry)
                 }
                 #endif
+                if !CompanionProfilesStore.shared.profiles.isEmpty {
+                    Button("Companion") {
+                        addButtonCommand(.companion(CompanionActionConfig()), entry: entry)
+                    }
+                }
                 if !Self.klangDevices.isEmpty {
                     Button("KLANG") {
                         let devices = Self.klangDevices
@@ -2178,6 +2227,7 @@ struct ButtonModuleSettingsView: View {
                     let devices = Self.klangDevices
                     updated.action = .klang(KLANGActionConfig(deviceId: devices.count == 1 ? devices.first?.id : nil, kind: .cue))
                 case .music: updated.action = .music(MusicActionConfig())
+                case .companion: updated.action = .companion(CompanionActionConfig())
                 }
                 actionEntry.wrappedValue = updated
             }
@@ -2217,6 +2267,13 @@ struct ButtonModuleSettingsView: View {
                 config: Binding(
                     get: { if case .music(let a) = actionEntry.wrappedValue.action { return a }; return MusicActionConfig() },
                     set: { var u = actionEntry.wrappedValue; u.action = .music($0); actionEntry.wrappedValue = u }
+                )
+            )
+        case .companion:
+            CompanionActionSettingsView(
+                config: Binding(
+                    get: { if case .companion(let a) = actionEntry.wrappedValue.action { return a }; return CompanionActionConfig() },
+                    set: { var u = actionEntry.wrappedValue; u.action = .companion($0); actionEntry.wrappedValue = u }
                 )
             )
         }
@@ -2693,6 +2750,8 @@ struct ButtonModuleSettingsView: View {
             }
         case .music(let action):
             return action.summary
+        case .companion(let action):
+            return "Companion \u{00B7} \(action.summary)"
         }
     }
 
@@ -2871,6 +2930,7 @@ enum ButtonModuleActionKind: String, CaseIterable, Identifiable {
     case midi
     case klang
     case music
+    case companion
 
     var id: String { rawValue }
 
@@ -2881,6 +2941,7 @@ enum ButtonModuleActionKind: String, CaseIterable, Identifiable {
         case .midi: return "MIDI"
         case .klang: return "KLANG"
         case .music: return "Music Player"
+        case .companion: return "Companion"
         }
     }
 }
@@ -2918,6 +2979,8 @@ extension ButtonModuleAction {
             return .klang
         case .music:
             return .music
+        case .companion:
+            return .companion
         }
     }
 }

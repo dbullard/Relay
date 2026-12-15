@@ -24,7 +24,7 @@ Relay checks this repository's releases for updates (`Relay > Check for Updatesâ
 
 - Custom dashboard layouts with live controls and status tiles.
 - Visual automation graphs, shared values, and universal automation.
-- Integrations for ProPresenter, Resolume, audio consoles, wireless systems, MIDI/DAW transport, and NDI video.
+- Integrations for ProPresenter, Resolume, Companion, audio consoles, wireless systems, MIDI/DAW transport, and NDI video.
 - Audio analysis, transcription, roster tools, and local-network dashboard sharing.
 - Optional Preview features for newer integrations and automation capabilities.
 
