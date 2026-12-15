@@ -21,7 +21,7 @@ In xcconfig files, write URL slashes as `https:/$()/example.com`, because `//` s
 | [Hue and Govee smart lights](#smart-lights) | A Hue bridge, or a Govee API key | Entered in the app |
 | [NDI](#ndi) | The NDI runtime | See [DEVELOPMENT.md](DEVELOPMENT.md#ndi-runtime) |
 
-Hardware integrations (ProPresenter, Resolume, audio consoles, wireless systems, MIDI) need no keys. You enter the device address in the app.
+Hardware integrations (ProPresenter, Resolume, Companion, audio consoles, wireless systems, MIDI) need no keys. You enter the device address in the app.
 
 ## Planning Center (PCO)
 

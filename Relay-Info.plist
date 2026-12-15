@@ -140,5 +140,10 @@
 	<string>$(YOUTUBE_OAUTH_CLIENT_SECRET_MACOS)</string>
 	<key>YOUTUBE_OAUTH_REDIRECT_URI_MACOS</key>
 	<string>$(YOUTUBE_OAUTH_REDIRECT_URI_MACOS)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

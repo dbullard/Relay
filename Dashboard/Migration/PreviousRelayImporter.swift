@@ -23,7 +23,7 @@ enum PreviousRelayImporter {
         "relay_transcription_inputs_config_v1", "relay_transcription_inputs_migrated_v2",
         "relay_preview_features_enabled", "autosave_announcement_shown_v1", "gridBackgroundOpacity",
         "relay.didShowTriggerSendMigrationNotice", "lan_browser_listen_port",
-        "Relay.ResolumeProfilesStore.v1", "Relay.SmartLightProfilesStore.v1"
+        "Relay.ResolumeProfilesStore.v1", "Relay.CompanionProfilesStore.v1", "Relay.SmartLightProfilesStore.v1"
     ]
 
     private static let prefixes: [String] = [

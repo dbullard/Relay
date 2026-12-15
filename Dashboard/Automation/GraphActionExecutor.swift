@@ -420,6 +420,15 @@ enum GraphActionExecutor {
                 reportRunStatus(.failed(refusal.localizedDescription), nodeId: nodeId)
             }
 
+        case "action.companion":
+            let cfg = graph.companionActionConfigByNodeId[nodeId.uuidString] ?? CompanionActionConfig()
+            reportRunStatus(.running, nodeId: nodeId)
+            // Joins Companion's queue now, so nodes fired in turn arrive in turn.
+            let run = CompanionActionRunner.run(cfg, fill: { context?.renderVariableText($0) ?? $0 })
+            Task { @MainActor in
+                reportRunStatus(await run.value, nodeId: nodeId)
+            }
+
         case "action.musicPlayer":
             let cfg = graph.musicActionConfigByNodeId[nodeId.uuidString] ?? MusicActionConfig()
             switch cfg.command {
