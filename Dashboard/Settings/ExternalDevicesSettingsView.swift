@@ -4917,6 +4917,9 @@ final class ShureConnectionService: ObservableObject {
     @Published var lastRawPacket: String?
     @Published var lastTestCommand: String?
     static let shared = ShureConnectionService()
+
+    deinit { connection?.cancel() }
+
     private static var cachedStatusByEndpoint: [String: CachedStatus] = [:]
 
     private var connection: NWConnection?
