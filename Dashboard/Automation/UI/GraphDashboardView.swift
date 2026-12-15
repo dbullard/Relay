@@ -6206,7 +6206,7 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
 
             if key == "action.companion" {
                 if tab.graph?.companionActionConfigByNodeId[nodeId.uuidString] == nil {
-                    tab.graph?.companionActionConfigByNodeId[nodeId.uuidString] = CompanionActionConfig()
+                    tab.graph?.companionActionConfigByNodeId[nodeId.uuidString] = CompanionProfilesStore.shared.newAction()
                 }
             }
 

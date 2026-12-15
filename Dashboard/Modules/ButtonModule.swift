@@ -790,8 +790,8 @@ enum ButtonModuleAction: Equatable, Codable {
     case klang(KLANGActionConfig)
     /// A command for the music app on this Mac (play, pause, volume, fade).
     case music(MusicActionConfig)
-    /// Press a Companion button or set a Companion variable. Relay 2.3.1 and earlier keep a
-    /// tile with this command as a placeholder.
+    /// Press a Companion button or set a Companion variable. Relay 2.2.0 to 2.3.1 can't read
+    /// this command and keep its tile as a placeholder.
     case companion(CompanionActionConfig)
 
     enum CodingKeys: String, CodingKey {
@@ -2094,7 +2094,7 @@ struct ButtonModuleSettingsView: View {
                 #endif
                 if !CompanionProfilesStore.shared.profiles.isEmpty {
                     Button("Companion") {
-                        addButtonCommand(.companion(CompanionActionConfig()), entry: entry)
+                        addButtonCommand(.companion(CompanionProfilesStore.shared.newAction()), entry: entry)
                     }
                 }
                 if !Self.klangDevices.isEmpty {
@@ -2227,7 +2227,7 @@ struct ButtonModuleSettingsView: View {
                     let devices = Self.klangDevices
                     updated.action = .klang(KLANGActionConfig(deviceId: devices.count == 1 ? devices.first?.id : nil, kind: .cue))
                 case .music: updated.action = .music(MusicActionConfig())
-                case .companion: updated.action = .companion(CompanionActionConfig())
+                case .companion: updated.action = .companion(CompanionProfilesStore.shared.newAction())
                 }
                 actionEntry.wrappedValue = updated
             }

@@ -196,6 +196,14 @@ struct CompanionActionConfig: Codable, Equatable {
     }
 }
 
+extension CompanionProfilesStore {
+    /// Settings for an action being added. It notes the only connection there is, so adding
+    /// another Companion later doesn't stop it.
+    func newAction() -> CompanionActionConfig {
+        CompanionActionConfig(profileId: profiles.count == 1 ? profiles[0].id : nil)
+    }
+}
+
 @MainActor
 enum CompanionActionRunner {
     /// Sends the action. It joins the queue before this returns, so actions arrive in the

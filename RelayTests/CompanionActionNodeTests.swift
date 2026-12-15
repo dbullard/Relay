@@ -56,6 +56,23 @@ final class CompanionActionNodeTests: XCTestCase {
         XCTAssertEqual(kind?.subtitle, "Press a Companion button or set a Companion variable")
     }
 
+    // MARK: More than one Companion
+
+    /// An action made while there was one Companion keeps using it when another is added.
+    func testAddingASecondCompanionLeavesEarlierActionsWorking() async {
+        var action = store.newAction()
+        action.button = "1/0/3"
+        store.profiles.append(CompanionProfile(name: "Stage", endpoint: CompanionEndpoint(host: "192.0.2.11")))
+        let stub = CompanionTestStub(status: 200, body: "ok")
+        let status = await run(action, stub)
+        XCTAssertEqual(status, .succeeded("Pressed 1/0/3 on Booth"))
+    }
+
+    func testANewActionDoesNotGuessBetweenTwo() {
+        store.profiles.append(CompanionProfile(name: "Stage", endpoint: CompanionEndpoint(host: "192.0.2.11")))
+        XCTAssertNil(store.newAction().profileId)
+    }
+
     // MARK: What it sends
 
     func testEachKindBecomesItsCommand() throws {

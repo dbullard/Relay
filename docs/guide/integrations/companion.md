@@ -38,13 +38,18 @@ The node shows whether Companion accepted it, or why not. "Pressed" means Compan
 
 In the Button's settings, choose **Add command → Companion**. The actions are the same. With several commands, the Button shows its result when Companion has answered.
 
-Relay 2.3.1 and earlier can't show a tile that has a Companion command. They show a placeholder and keep the tile unchanged when they save.
-
 ## When Companion doesn't answer
 
 Relay sends commands to each Companion one at a time, in order. It doesn't try again: if Companion takes longer than 2 seconds, Relay reports that there was no answer, and the press may or may not have gone through.
 
 A command that waited 2 seconds behind an earlier one is dropped, so old presses don't all fire when Companion comes back. The one exception is the Release of a button that Relay is holding, which is still sent.
+
+## Dashboards shared with an older Relay
+
+Relay 2.3.1 and earlier don't know about Companion. Update every computer that edits the dashboard before you add Companion to it:
+
+- **Button tiles:** Relay 2.2.0 to 2.3.1 show a placeholder and keep the tile unchanged when they save. Versions before 2.2.0 can replace the tile.
+- **Automations:** If an older Relay saves the dashboard, its Companion actions lose their settings. They then send nothing until you set them up again.
 
 ## The other direction
 
