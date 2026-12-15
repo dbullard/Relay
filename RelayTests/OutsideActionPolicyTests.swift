@@ -63,6 +63,10 @@ final class OutsideActionPolicyTests: XCTestCase {
         XCTAssertFalse(OutsideActionPolicy.leavesThisComputer(actionKey: "action.notify"))
     }
 
+    func testCompanionIsHeldOutsideLiveMode() {
+        XCTAssertTrue(OutsideActionPolicy.leavesThisComputer(actionKey: "action.companion"))
+    }
+
     func testAnUnknownActionIsHeldToBeSafe() {
         XCTAssertTrue(OutsideActionPolicy.leavesThisComputer(actionKey: "action.somethingNew"))
     }

@@ -40,6 +40,13 @@ Fire a Resolume clip or column.
 - **Setup:** Choose a Resolume profile, then pick **Clip** or **Column** and choose it from the list read from Resolume.
 - **Features:** Each time the node runs it fires its one clip or column. If the clip has moved, the node finds it by name. See [Resolume](../../integrations/resolume.md).
 
+## Companion `Preview`
+
+Press a Bitfocus Companion button, or set a Companion custom variable.
+
+- **Setup:** Add Companion under **Settings → Companion**, then choose the action and enter the button's position as page/row/column, for example `1/0/3`.
+- **Features:** Press, hold, release or turn a button, or set a variable to a value from Relay. The node shows whether Companion accepted it. See [Companion](../../integrations/companion.md).
+
 ## Protocol Sends
 
 Communicate with standard show control protocols.

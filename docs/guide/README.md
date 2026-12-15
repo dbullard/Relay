@@ -32,6 +32,7 @@ These pages live in the repository so they can be improved with pull requests. F
 - [Planning Center](integrations/planning-center.md) (needs your own OAuth app, see the [integrations guide](../INTEGRATIONS.md))
 - [ProPresenter](integrations/propresenter.md)
 - [Resolume](integrations/resolume.md) (Preview feature)
+- [Companion](integrations/companion.md) (Preview feature)
 - [Audio consoles](integrations/audio-consoles.md)
 - [Wireless devices](integrations/wireless-devices.md)
 - [KLANG in-ear processors](integrations/klang.md)

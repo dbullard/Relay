@@ -5696,6 +5696,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             proPresenterProfilesData: proPresenterProfilesData,
             proPresenterActiveProfileID: proPresenterActiveProfileID,
             resolumeProfilesData: resolumeProfilesData,
+            companionProfilesData: CompanionProfilesStore.exportedData(in: defaults),
             ndiPreferredInterfaceID: ndiPreferences.preferredInterfaceID,
             ndiAllowAutoFallback: ndiPreferences.allowAutoFallback,
             x32DeviceSettingsByKey: x32DeviceSettingsByKey.isEmpty ? nil : x32DeviceSettingsByKey
@@ -5703,8 +5704,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     }
 
     private func settingsSnapshotHasChanges(_ incoming: DashboardSettingsSnapshot) -> Bool {
-        let current = captureSettingsSnapshot()
-        return current != incoming
+        return incoming.differs(from: captureSettingsSnapshot())
     }
 
     private func clearPendingImportedConfiguration() {
@@ -5788,6 +5788,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         MIDIGlobalReceiveManager.shared.setGlobalListening(enabled: snapshot.midiEnabled, preferredSourceID: selectedID)
 
         ResolumeProfilesStore.shared.loadFromDisk()
+        CompanionProfilesStore.shared.applyImported(snapshot.companionProfilesData)
     }
 
     private func importedExternalDevicesOrSettingsHasChanges(
@@ -8708,6 +8709,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 graph.midiSendActionConfigByNodeId = graph.midiSendActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.klangActionConfigByNodeId = graph.klangActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.musicActionConfigByNodeId = graph.musicActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
+                graph.companionActionConfigByNodeId = graph.companionActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.musicTriggerConfigByNodeId = graph.musicTriggerConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.repeaterActionConfigByNodeId = graph.repeaterActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
 

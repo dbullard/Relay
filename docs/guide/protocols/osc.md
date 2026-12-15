@@ -25,7 +25,7 @@ The **MIDI, OSC & Timecode** page also shows the current IP address, message cou
 
 ## Fire Relay from Bitfocus Companion, a Stream Deck, or QLab
 
-Anything that sends OSC can fire a Relay automation. Relay has no dedicated Companion or Stream Deck integration; OSC Receive does the job.
+Anything that sends OSC can fire a Relay automation, including a Companion button or a Stream Deck run by Companion.
 
 1. Turn on the OSC listener as above, and note this Mac's IP address and the listen port (default `8000`).
 2. In Automation View, add an **OSC Receive** trigger with an address of your own, for example `/relay/walkin`, and wire it to the actions you want.
@@ -34,7 +34,7 @@ Anything that sends OSC can fire a Relay automation. Relay has no dedicated Comp
    - **QLab:** add a **Network** cue whose destination is this Mac and port, with the address as the message.
 4. Press the button or fire the cue, and check the message count on the **MIDI, OSC & Timecode** page goes up.
 
-To send the other way, from Relay to Companion or QLab, use an **OSC Send** action with their IP, port, and the address they listen for.
+To send the other way, use the [Companion](../integrations/companion.md) action for Companion. For QLab, use an **OSC Send** action with its IP, port, and the address it listens for.
 
 ## Troubleshooting
 

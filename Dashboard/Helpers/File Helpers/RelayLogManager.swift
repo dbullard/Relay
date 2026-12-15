@@ -265,6 +265,7 @@ final class RelayLogManager {
             "❌",
             "[ProPresenter]",
             "[Resolume]",
+            "[Companion]",
             "[PCO]",
             "[Shure]",
             "[ShureTrace]",
