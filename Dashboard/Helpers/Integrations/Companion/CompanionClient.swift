@@ -124,6 +124,11 @@ nonisolated enum CompanionError: Error, Equatable, LocalizedError {
             return "Companion answered with an error (\(status))."
         }
     }
+
+    /// For when Relay only asked for something, so nothing can have "gone through".
+    var readingDescription: String {
+        self == .noAnswer ? "Companion didn't answer within 2 seconds." : localizedDescription
+    }
 }
 
 /// A device Companion controls (Companion calls it a connection).

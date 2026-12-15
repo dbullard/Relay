@@ -23,6 +23,19 @@ nonisolated struct CompanionProfile: Codable, Identifiable, Equatable, Sendable 
 }
 
 extension CompanionProfile {
+    /// Adds a variable typed or pasted as Companion shows it. Returns what's wrong, or nil.
+    mutating func addWatchedValue(_ input: String) -> String? {
+        guard let variable = CompanionVariable(userInput: input) else {
+            return "Enter the variable as Companion shows it, for example $(atem:pgm1_input)."
+        }
+        guard !watchedValues.contains(variable) else { return "Relay already reads \(variable.token)." }
+        guard watchedValues.count < CompanionMonitor.maxWatchedValues else {
+            return "Relay reads up to \(CompanionMonitor.maxWatchedValues) values from each Companion."
+        }
+        watchedValues.append(variable)
+        return nil
+    }
+
     nonisolated init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)

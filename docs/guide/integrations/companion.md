@@ -1,13 +1,13 @@
-# Companion: press buttons and set variables
+# Companion: press buttons and read values
 
-Press Bitfocus Companion buttons, and set its custom variables, from Relay's automations and Button tiles. Companion can then run anything you've set up on that button, such as a switcher, a camera or a recorder.
+Press Bitfocus Companion buttons, and set its custom variables, from Relay's automations and Button tiles. Show its values on your dashboard, or use them in automations. Companion can then run anything you've set up on that button, such as a switcher, a camera or a recorder.
 
 > [!WARNING]
 > Companion support carries a Preview badge. Try it on a spare Companion page before you rely on it in a live show.
 
 ## Setup
 
-1. In Companion, open **Settings → Protocols** and turn on **HTTP API**. Leave **Deprecated HTTP API** and **REST API** as they are; Relay does not use them.
+1. In Companion, open **Settings → Protocols** and turn on **HTTP API**. Leave **Deprecated HTTP API** and **REST API** as they are; Relay doesn't use them.
 2. In Relay, open `Relay > Settings` → **Companion** and choose **Add Companion**.
 3. Enter the address of the computer that runs Companion. Use `127.0.0.1` when it runs on the same Mac. The port is `8000` unless someone changed it.
 4. Relay tests the connection by asking Companion for its devices, which presses nothing. Choose **Test** to check again.
@@ -37,6 +37,39 @@ The node shows whether Companion accepted it, or why not. "Pressed" means Compan
 ## From a Button tile
 
 In the Button's settings, choose **Add command → Companion**. The actions are the same. With several commands, the Button shows its result when Companion has answered.
+
+## Use Companion's values in Relay
+
+Relay can read values from the devices Companion controls, and from your custom variables. Each one becomes a Relay variable.
+
+1. In Companion, open **Variables**, find the value you want and copy it. It looks like `$(atem:pgm1_input)`, or `$(custom:stage_msg)` for a custom variable.
+2. In Relay, open `Relay > Settings` → **Companion** and choose **Edit…** on the connection.
+3. Under **Values to read**, paste it and choose **Add Value**. Relay shows its current value, or says it wasn't found.
+4. Choose **Save**.
+
+Within a few seconds the value is in the [Variables window](../dashboards/variables.md) under **Integrations**, named after what Companion calls it. For example, `$(atem:pgm1_input)` becomes `#{companion_atem_pgm1_input}`. You can use it anywhere that takes a variable, such as a Text tile or an automation.
+
+Some useful values from Companion's ATEM connection:
+
+| Companion | What it is |
+|---|---|
+| `$(atem:pgm1_input)` | The input on program |
+| `$(atem:stream_active)` | Whether it's streaming |
+| `$(atem:record_remaining_hms)` | Recording time left |
+
+`atem` is the name that connection has in your Companion, so yours may differ. The values offered depend on the device and the Companion module's version.
+
+Relay also adds a variable ending in `_connected`, which is `true` while Companion answers and `false` when it doesn't.
+
+> [!WARNING]
+> Values can be a few seconds old. Don't use them for tally or to fire cues.
+
+Good to know:
+
+- Relay reads up to 40 values from each Companion, about once a second. While Companion isn't answering, it tries again every 5 seconds.
+- If Companion stops answering, each variable keeps its last value and is marked disconnected.
+- If you rename the variable or its connection in Companion, remove the old one in Relay and add the new one.
+- If two Companions have a value with the same name, Relay adds `_2` to the second. The connection's settings show which name belongs to which.
 
 ## When Companion doesn't answer
 

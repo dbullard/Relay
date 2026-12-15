@@ -36,6 +36,28 @@ final class CompanionValuesTests: XCTestCase {
         for variable in [program, message] { XCTAssertEqual(CompanionVariable(userInput: variable.token), variable) }
     }
 
+    func testAddingAValue() {
+        var booth = profile(reading: [])
+        XCTAssertNil(booth.addWatchedValue("$(atem:pgm1_input)"))
+        XCTAssertEqual(booth.watchedValues, [program])
+        XCTAssertEqual(booth.addWatchedValue("atem:pgm1_input"), "Relay already reads $(atem:pgm1_input).")
+        XCTAssertEqual(booth.addWatchedValue("pgm1_input"),
+                       "Enter the variable as Companion shows it, for example $(atem:pgm1_input).")
+        XCTAssertEqual(booth.watchedValues, [program])
+    }
+
+    func testStopsAtFortyValues() {
+        var booth = profile(reading: (1...39).map { .custom(name: "v\($0)") })
+        XCTAssertNil(booth.addWatchedValue("$(custom:v40)"))
+        XCTAssertEqual(booth.addWatchedValue("$(custom:v41)"), "Relay reads up to 40 values from each Companion.")
+        XCTAssertEqual(booth.watchedValues.count, 40)
+    }
+
+    func testAReadingThatTimesOutDoesNotMentionAPress() {
+        XCTAssertEqual(CompanionError.noAnswer.readingDescription, "Companion didn't answer within 2 seconds.")
+        XCTAssertEqual(CompanionError.remoteControlOff.readingDescription, CompanionError.remoteControlOff.localizedDescription)
+    }
+
     // MARK: Parsing
 
     func testParsing() {

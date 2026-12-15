@@ -143,7 +143,7 @@ final class CompanionMonitor: ObservableObject {
         // The connection changed while waiting: this answer is about the old one.
         guard !Task.isCancelled, reading != readings[profile.id] else { return }
         if case .failed(let error) = reading.link, readings[profile.id]?.link != reading.link {
-            print("[Companion] Couldn't read \(profile.displayName): \(error.localizedDescription)")
+            print("[Companion] Couldn't read \(profile.displayName): \(error.readingDescription)")
         }
         readings[profile.id] = reading
     }
