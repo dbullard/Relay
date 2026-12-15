@@ -185,6 +185,7 @@
 				Automation/UI/GraphOverviewStore.swift,
 				Automation/UI/GraphReflectionAdapter.swift,
 				Automation/UI/KLANGActionSettingsView.swift,
+				Automation/UI/CompanionActionSettingsView.swift,
 				Automation/UI/MusicActionSettingsView.swift,
 				Automation/UI/ModuleGroupNodeView.swift,
 				Automation/UI/TriggerGraphLinkInspector.swift,

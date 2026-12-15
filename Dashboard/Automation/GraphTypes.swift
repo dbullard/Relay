@@ -141,7 +141,8 @@ enum GraphNodeCategory: String, CaseIterable {
              "action.shureSend",
              "action.sennheiserSend",
              "action.klang",
-             "action.musicPlayer":
+             "action.musicPlayer",
+             "action.companion":
             self = .destinations
         case "moduleGroup.time",
              "moduleGroup.shure",
@@ -2663,6 +2664,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     var resolumeTriggerActionConfigByNodeId: [String: ResolumeTriggerActionConfig] = [:]
     var klangActionConfigByNodeId: [String: KLANGActionConfig] = [:]
     var musicActionConfigByNodeId: [String: MusicActionConfig] = [:]
+    var companionActionConfigByNodeId: [String: CompanionActionConfig] = [:]
     var musicTriggerConfigByNodeId: [String: MusicPlayerTriggerConfig] = [:]
 
     /// Per-node Repeater configuration, keyed by node UUID string.
@@ -2841,6 +2843,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case resolumeTriggerActionConfigByNodeId
         case klangActionConfigByNodeId
         case musicActionConfigByNodeId
+        case companionActionConfigByNodeId
         case musicTriggerConfigByNodeId
         case repeaterActionConfigByNodeId
         case delayActionConfigByNodeId
@@ -2906,6 +2909,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.resolumeTriggerActionConfigByNodeId = try c.decodeIfPresent([String: ResolumeTriggerActionConfig].self, forKey: .resolumeTriggerActionConfigByNodeId) ?? [:]
         self.klangActionConfigByNodeId = try c.decodeIfPresent([String: KLANGActionConfig].self, forKey: .klangActionConfigByNodeId) ?? [:]
         self.musicActionConfigByNodeId = (try? c.decodeIfPresent([String: MusicActionConfig].self, forKey: .musicActionConfigByNodeId)) ?? [:]
+        self.companionActionConfigByNodeId = (try? c.decodeIfPresent([String: CompanionActionConfig].self, forKey: .companionActionConfigByNodeId)) ?? [:]
         self.musicTriggerConfigByNodeId = (try? c.decodeIfPresent([String: MusicPlayerTriggerConfig].self, forKey: .musicTriggerConfigByNodeId)) ?? [:]
         self.repeaterActionConfigByNodeId = try c.decodeIfPresent([String: RepeaterActionConfig].self, forKey: .repeaterActionConfigByNodeId) ?? [:]
         self.delayActionConfigByNodeId = try c.decodeIfPresent([String: DelayActionConfig].self, forKey: .delayActionConfigByNodeId) ?? [:]
@@ -2971,6 +2975,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(resolumeTriggerActionConfigByNodeId, forKey: .resolumeTriggerActionConfigByNodeId)
         try c.encode(klangActionConfigByNodeId, forKey: .klangActionConfigByNodeId)
         try c.encode(musicActionConfigByNodeId, forKey: .musicActionConfigByNodeId)
+        try c.encode(companionActionConfigByNodeId, forKey: .companionActionConfigByNodeId)
         try c.encode(musicTriggerConfigByNodeId, forKey: .musicTriggerConfigByNodeId)
         try c.encode(repeaterActionConfigByNodeId, forKey: .repeaterActionConfigByNodeId)
         try c.encode(delayActionConfigByNodeId, forKey: .delayActionConfigByNodeId)
@@ -3032,6 +3037,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         resolumeTriggerActionConfigByNodeId: [String: ResolumeTriggerActionConfig] = [:],
         klangActionConfigByNodeId: [String: KLANGActionConfig] = [:],
         musicActionConfigByNodeId: [String: MusicActionConfig] = [:],
+        companionActionConfigByNodeId: [String: CompanionActionConfig] = [:],
         musicTriggerConfigByNodeId: [String: MusicPlayerTriggerConfig] = [:],
         repeaterActionConfigByNodeId: [String: RepeaterActionConfig] = [:],
         delayActionConfigByNodeId: [String: DelayActionConfig] = [:],
@@ -3089,6 +3095,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.resolumeTriggerActionConfigByNodeId = resolumeTriggerActionConfigByNodeId
         self.klangActionConfigByNodeId = klangActionConfigByNodeId
         self.musicActionConfigByNodeId = musicActionConfigByNodeId
+        self.companionActionConfigByNodeId = companionActionConfigByNodeId
         self.musicTriggerConfigByNodeId = musicTriggerConfigByNodeId
         self.repeaterActionConfigByNodeId = repeaterActionConfigByNodeId
         self.delayActionConfigByNodeId = delayActionConfigByNodeId

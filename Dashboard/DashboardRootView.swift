@@ -8701,6 +8701,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 graph.midiSendActionConfigByNodeId = graph.midiSendActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.klangActionConfigByNodeId = graph.klangActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.musicActionConfigByNodeId = graph.musicActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
+                graph.companionActionConfigByNodeId = graph.companionActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.musicTriggerConfigByNodeId = graph.musicTriggerConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
                 graph.repeaterActionConfigByNodeId = graph.repeaterActionConfigByNodeId.filter { !removedIdStrings.contains($0.key) }
 

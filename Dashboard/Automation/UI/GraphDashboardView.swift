@@ -638,6 +638,11 @@ private func unavailableAddNodeHelp(for group: AddableGroup) -> AddNodeHelpConte
             title: "No KLANG Processors",
             message: "Add a KLANG processor in Settings › External Devices before adding this action."
         )
+    case "action.companion":
+        return addNodeHelp(
+            title: "No Companion Connections",
+            message: "Add Companion in Settings › Companion before adding this action."
+        )
     default:
         return addNodeHelp(
             title: "Node Unavailable",
@@ -693,6 +698,8 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.klangActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "action.musicPlayer":
         tab.graph?.musicActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case "action.companion":
+        tab.graph?.companionActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "utility.delay":
         tab.graph?.delayActionConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "utility.condition":
@@ -2492,6 +2499,15 @@ private var addableGroups: [AddableGroup] {
             category: "Destinations",
             subtitle: "Play a playlist, pause, skip, set the volume or fade Spotify or Apple Music",
             isEnabled: true
+        ),
+        AddableGroup(
+            id: "action.companion",
+            title: "Companion",
+            systemImage: "square.grid.3x2",
+            category: "Destinations",
+            subtitle: "Press a Companion button or set a Companion variable",
+            isEnabled: !CompanionProfilesStore.shared.profiles.isEmpty,
+            isPreview: true
         ),
         AddableGroup(
             id: "action.sendAllConsoles",
@@ -4511,6 +4527,26 @@ private func musicActionConfigBinding(forNodeId nodeId: UUID) -> Binding<MusicAc
     )
 }
 
+private func companionActionConfigBinding(forNodeId nodeId: UUID) -> Binding<CompanionActionConfig> {
+    Binding(
+        get: {
+            tab.graph?.companionActionConfigByNodeId[nodeId.uuidString] ?? CompanionActionConfig()
+        },
+        set: { newValue in
+            commitGraphEdit {
+                ensureGraphForActionConfig()
+                tab.graph?.companionActionConfigByNodeId[nodeId.uuidString] = newValue
+            }
+        }
+    )
+}
+
+/// Why a Companion node can't run as set up, or nil.
+private func companionActionWarning(forNodeId nodeId: UUID) -> String? {
+    let cfg = tab.graph?.companionActionConfigByNodeId[nodeId.uuidString] ?? CompanionActionConfig()
+    return CompanionProfilesStore.shared.problem(for: cfg.profileId) ?? cfg.problem
+}
+
 /// Why a Music Player node can't run as set up, or nil.
 private func musicActionWarning(forNodeId nodeId: UUID) -> String? {
     let cfg = tab.graph?.musicActionConfigByNodeId[nodeId.uuidString] ?? MusicActionConfig()
@@ -4877,7 +4913,8 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
         : nil
     let klangWarning: String? = key == "action.klang" ? klangActionWarning(forNodeId: nodeId) : nil
     let musicWarning: String? = key == "action.musicPlayer" ? musicActionWarning(forNodeId: nodeId) : nil
-    let destinationWarning: String? = shureWarning ?? sennheiserWarning ?? resolumeWarning ?? klangWarning ?? musicWarning
+    let companionWarning: String? = key == "action.companion" ? companionActionWarning(forNodeId: nodeId) : nil
+    let destinationWarning: String? = shureWarning ?? sennheiserWarning ?? resolumeWarning ?? klangWarning ?? musicWarning ?? companionWarning
 
     let warningText = appControlError
         ?? proPresenterError
@@ -5055,6 +5092,11 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
                 KLANGActionSettingsView(config: klangActionConfigBinding(forNodeId: nodeId), devices: availableKLANGDevices)
             } else if key == "action.musicPlayer" {
                 MusicActionSettingsView(config: musicActionConfigBinding(forNodeId: nodeId))
+            } else if key == "action.companion" {
+                CompanionActionSettingsView(
+                    config: companionActionConfigBinding(forNodeId: nodeId),
+                    variableValues: { GraphRuntime.universalVariableValuesByName(tab: tab) }
+                )
             } else if key == "action.shureSend" {
                 let cfg = shureSendActionConfigBinding(forNodeId: nodeId)
                 let devices = availableShureDestinationDevices
@@ -6159,6 +6201,12 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
             if key == "action.musicPlayer" {
                 if tab.graph?.musicActionConfigByNodeId[nodeId.uuidString] == nil {
                     tab.graph?.musicActionConfigByNodeId[nodeId.uuidString] = MusicActionConfig()
+                }
+            }
+
+            if key == "action.companion" {
+                if tab.graph?.companionActionConfigByNodeId[nodeId.uuidString] == nil {
+                    tab.graph?.companionActionConfigByNodeId[nodeId.uuidString] = CompanionActionConfig()
                 }
             }
 
@@ -11945,7 +11993,8 @@ private func confirmIfLive(title: String, message: String, confirmLabel: String 
 private static let liveGuardedActionKeys: Set<String> = [
     "action.oscSend", "action.httpRequest", "action.midiSend", "action.shureSend",
     "action.sennheiserSend", "action.sendAllConsoles", "action.proPresenterTrigger",
-    "action.resolumeTrigger", "action.smartLightControl", "action.klang", "action.musicPlayer"
+    "action.resolumeTrigger", "action.smartLightControl", "action.klang", "action.musicPlayer",
+    "action.companion"
 ]
 
 /// What a Run of this action node would write to, for the Live Mode confirmation.
@@ -11981,6 +12030,11 @@ private func liveRunTargetDescription(nodeId: UUID, key: String) -> String {
     case "action.musicPlayer":
         let cfg = graph?.musicActionConfigByNodeId[id] ?? MusicActionConfig()
         return "\(cfg.app.title) (\(cfg.kind.title))"
+    case "action.companion":
+        let cfg = graph?.companionActionConfigByNodeId[id] ?? CompanionActionConfig()
+        if let profile = CompanionProfilesStore.shared.profile(for: cfg.profileId) {
+            return "Companion \u{201C}\(profile.displayName)\u{201D} (\(cfg.summary))"
+        }
     case "action.midiSend":
         return "the node\u{2019}s MIDI destination"
     case "action.sendAllConsoles":
@@ -12382,6 +12436,8 @@ extension GraphDashboardView {
                 if let warning = klangActionWarning(forNodeId: id) { errors[id] = warning }
             case "action.musicPlayer":
                 if let warning = musicActionWarning(forNodeId: id) { errors[id] = warning }
+            case "action.companion":
+                if let warning = companionActionWarning(forNodeId: id) { errors[id] = warning }
             default:
                 break
             }
