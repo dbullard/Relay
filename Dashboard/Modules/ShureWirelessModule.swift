@@ -3550,11 +3550,27 @@ final class ShureWirelessService: ObservableObject {
     private var lastFastTelemetryAt: Date?
     private var lastDiagnosticsTraceAt: Date?
     private var sleepObservers: [AnyCancellable] = []
+    private var liveModeObserver: AnyCancellable?
 
     init(deviceID: UUID? = nil) {
         self.deviceID = deviceID
         refreshDevice()
         closeConnectionsDuringSleep()
+        closeUnusedConnectionWhenLiveModeEnds()
+    }
+
+    /// A tile that was switched to another receiver, deleted or is on another tab leaves its
+    /// old receiver connected. That stays up while live, since Shure triggers read it without
+    /// registering as a consumer, but nothing needs it once Live Mode ends.
+    private func closeUnusedConnectionWhenLiveModeEnds() {
+        liveModeObserver = NotificationCenter.default.publisher(for: .relayLiveModeDidChange)
+            .sink { [weak self] note in
+                guard note.userInfo?["isLiveMode"] as? Bool == false else { return }
+                MainActor.assumeIsolated {
+                    guard let self, !self.hasConsumers else { return }
+                    self.setLiveModeEnabled(false)
+                }
+            }
     }
 
     /// Network.framework keeps a started connection open after its owner is gone. Left like

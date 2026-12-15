@@ -143,4 +143,28 @@ final class ShureConnectionLeakTests: XCTestCase {
         serviceB.setLiveModeEnabled(false)
         try await waitUntil("nothing left open") { self.fake.openCount == 0 && fakeB.openCount == 0 }
     }
+
+    /// A receiver left connected by a tile that was switched away, deleted or is on another
+    /// tab is let go when Live Mode ends. Not sooner: Shure triggers read it without
+    /// registering, and would see it as disconnected.
+    func testLeavingLiveModeClosesConnectionsNothingUses() async throws {
+        let config = try start { _ in .streamReports }
+        let unused = liveService(config)
+        let used = liveService(config)
+        let consumer = UUID(), leftTile = UUID()
+        for service in [unused, used] { service.setLiveModeEnabled(true) }
+        unused.setChannelConsumer(leftTile, channelIndex: 1)
+        used.setOverviewConsumerVisible(consumer, visible: true)
+        try await waitUntil("both connected") { unused.isConnected && used.isConnected }
+
+        unused.removeConsumer(leftTile)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(fake.openCount, 2, "still connected while live")
+
+        NotificationCenter.default.post(name: .relayLiveModeDidChange, object: nil, userInfo: ["isLiveMode": false])
+        try await waitUntil("the unused one closes") { self.fake.openCount == 1 }
+        XCTAssertTrue(used.isConnected, "battery names may still be using this one")
+        used.setLiveModeEnabled(false)
+        try await waitUntil("nothing left open") { self.fake.openCount == 0 }
+    }
 }
