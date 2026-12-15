@@ -9,18 +9,18 @@ import SwiftUI
 /// The bar sits beside the tile overview when that is open, so a 13-inch iPad in
 /// portrait has ~810 pt and an 11-inch ~610 pt. Widths come from the bar's parts:
 /// leading cluster 455 pt (5 icons, the 176 pt Canvas/Automation switch, Undo, Redo),
-/// trailing 141 pt, gaps and margins 84 pt, and a centre pill that needs ~240 pt in
+/// trailing 187 pt (Hold and Live), gaps and margins 84 pt, and a centre pill that needs ~240 pt in
 /// Automation (~150 pt once the tab name truncates).
 enum DashboardIPadToolbarDensity: Equatable {
     /// Everything at full size.
     case regular
     /// The view switch shows icons instead of words (saves ~90 pt).
     case compact
-    /// Also drops the Command Palette button, which the More menu still lists (~50 pt).
+    /// Also drops the Command Palette and Hold buttons, which the More menu still lists (~96 pt).
     case tight
 
-    static let regularMinWidth: CGFloat = 920
-    static let compactMinWidth: CGFloat = 740
+    static let regularMinWidth: CGFloat = 966
+    static let compactMinWidth: CGFloat = 786
 
     /// `availableWidth` is the width the bar is laid out in; 0 means not measured yet.
     static func forAvailableWidth(_ availableWidth: CGFloat) -> DashboardIPadToolbarDensity {
@@ -32,6 +32,7 @@ enum DashboardIPadToolbarDensity: Equatable {
 
     var showsViewSwitchIcons: Bool { self != .regular }
     var showsCommandPaletteButton: Bool { self != .tight }
+    var showsHoldButton: Bool { self != .tight }
 }
 
 struct DashboardViewModeSwitch: View {
@@ -173,6 +174,127 @@ struct LiveModePill: View {
         .accessibilityLabel(isLive ? "Exit Live Mode" : "Enter Live Mode")
         .accessibilityValue(isLive ? "On air" : "")
         .accessibilityAddTraits(isLive ? .isSelected : [])
+    }
+}
+
+/// Hold Automations, beside the Live button: a plain pause button that turns solid orange while
+/// automations are held. Live Mode, tiles and monitoring carry on either way.
+struct HoldAutomationsButton: View {
+    var size: CGFloat = 28
+    var font: Font = .subheadline
+    var interaction: (@escaping () -> Void) -> Void = { $0() }
+
+    @ObservedObject private var runner = AutomationRunnerCoordinator.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            interaction { runner.toggleHeld() }
+        } label: {
+            Image(systemName: "pause.fill")
+                .imageScale(.small)
+                .font(font.weight(.semibold))
+                .foregroundStyle(runner.isHeld ? Color.black : Color.primary)
+                .frame(width: size, height: size)
+                .background(Circle().fill(runner.isHeld ? Color.orange : Color.primary.opacity(0.07)))
+                .overlay(
+                    Circle().strokeBorder(runner.isHeld ? Color.clear : Color.primary.opacity(0.14), lineWidth: 0.5)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(LiveModePillButtonStyle(reduceMotion: reduceMotion))
+        .help(runner.isHeld ? "Resume Automations (⌃⌘H)"
+                            : "Hold Automations: stop them sending, and stop any that are waiting (⌃⌘H)")
+        .accessibilityLabel("Hold Automations")
+        .accessibilityValue(runner.isHeld ? "On" : "Off")
+        .accessibilityAddTraits(runner.isHeld ? .isSelected : [])
+    }
+}
+
+/// Always on screen while automations are held, so nobody forgets: the toolbar and the Live Mode
+/// bar can both be hidden. Also says when a hold didn't reach the computer that runs them.
+struct AutomationHoldBanner: View {
+    /// Finger-sized in Live Mode, which runs on touch monitors.
+    var buttonHeight: CGFloat = 28
+
+    @ObservedObject private var runner = AutomationRunnerCoordinator.shared
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let problem = runner.holdProblem {
+                problemCard(problem)
+            }
+            if runner.isHeld {
+                heldCapsule
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.bottom, 14)
+    }
+
+    private var heldCapsule: some View {
+        HStack(spacing: 10) {
+            Label("Automations Held", systemImage: "pause.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.black)
+                .fixedSize()
+            Button {
+                runner.setHeld(false)
+            } label: {
+                Text("Resume")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: buttonHeight)
+                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.8)))
+                    .contentShape(Capsule(style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Resume Automations")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 5)
+        .padding(.vertical, 5)
+        .background(Capsule(style: .continuous).fill(Color.orange))
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
+        .help("Automations don\u{2019}t send. Fire buttons and Button tiles still do.")
+        .accessibilityElement(children: .contain)
+    }
+
+    private func problemCard(_ problem: AutomationHoldProblem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(problem.title, systemImage: "exclamationmark.triangle.fill")
+                .font(.headline)
+                .foregroundStyle(.red)
+            Text(problem.explanation)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Spacer()
+                cardButton("Dismiss") { runner.dismissHoldProblem() }
+                    .buttonStyle(.bordered)
+                if problem.wantedHeld {
+                    cardButton("Hold Here Instead") { runner.takeOverAndHold() }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    cardButton("Try Again") { runner.setHeld(false) }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 360)
+        .background(.ultraThickMaterial, in: .rect(cornerRadius: 12, style: .continuous))
+        .compositingGroup()
+        .shadow(radius: 8)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func cardButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).frame(minHeight: buttonHeight - 8)
+        }
     }
 }
 

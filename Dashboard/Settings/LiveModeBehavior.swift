@@ -80,6 +80,13 @@ enum OutsideActionPolicy: String, CaseIterable {
         return deliberateSources.contains(source)
     }
 
+    /// Whether a trigger was pressed itself, with its Fire button or a Button tile. Those still
+    /// send during Hold Automations; pressing Live doesn't ask for a particular automation.
+    static func isPress(userInfo: [AnyHashable: Any]) -> Bool {
+        (userInfo["eventKind"] as? String) == "manual.trigger"
+            || (userInfo[TriggerNodeUserInfoKeys.source] as? String) == "canvas.button"
+    }
+
     /// Actions that only change this computer: graph variables and on-screen notices.
     private static let localActionKeys: Set<String> = ["action.setVariable", "action.notify"]
 

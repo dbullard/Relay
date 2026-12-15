@@ -1309,6 +1309,8 @@ public struct Peer: Identifiable, Hashable {
     var automationClaim: AutomationRunnerClaim? = nil
     /// The shape of that dashboard's automations there (`AutomationDashboardIdentity.fingerprint`).
     var automationFingerprint: String? = nil
+    /// Hold Automations is on there.
+    var automationsHeld: Bool = false
     /// Its Bonjour service name, so it's forgotten when Bonjour says the service left.
     public var serviceName: String? = nil
 
@@ -1429,10 +1431,12 @@ private func recordLiveSubscriber(deviceId: String, groupID: String) {
 private var automationDashboardID: String? = nil
 private var automationClaim: AutomationRunnerClaim? = nil
 private var automationFingerprint: String? = nil
+private var automationsHeld = false
 /// What this computer says on the network about the dashboard it runs (`setAutomationAnnouncement`).
 var advertisedAutomationDashboardID: String? { automationDashboardID }
 var advertisedAutomationClaim: AutomationRunnerClaim? { automationClaim }
 var advertisedAutomationFingerprint: String? { automationFingerprint }
+var advertisedAutomationsHeld: Bool { automationsHeld }
 private var localPresenceTileID: String? = nil
 private var localPresenceGroupID: String? = nil
 private var localPresenceSelectedTileIDs: [String] = []
@@ -1806,7 +1810,8 @@ func automationAnnouncements(from peers: [Peer]? = nil) -> [AutomationPeerAnnoun
             dashboardID: id,
             claim: peer.automationClaim,
             takesHandOffs: takesHandOffs,
-            fingerprint: peer.automationFingerprint
+            fingerprint: peer.automationFingerprint,
+            isHeld: peer.automationsHeld
         )
     }
 }
@@ -1880,6 +1885,17 @@ var onForwardedWordTrigger: ((ForwardedWordTrigger) -> Bool)?
 /// (`AutomationRunnerCoordinator.receiveForwardedFire`).
 var onForwardedTriggerFire: ((ForwardedTriggerFire) -> Bool)?
 
+/// Holds or resumes the automations for a linked computer; returns false when this computer
+/// doesn't run them (`AutomationRunnerCoordinator.receiveHold`).
+var onAutomationHoldRequest: ((AutomationHoldRequest) -> Bool)?
+
+/// Asks the linked computer that runs the automations to hold or resume them.
+func sendAutomationHold(_ request: AutomationHoldRequest, toDeviceID runnerID: String,
+                        finished: (@MainActor (String?) -> Void)? = nil) {
+    sendToAutomationRunner(request, path: "/automation/hold/v1", toDeviceID: runnerID,
+                           label: request.isHeld ? "Hold Automations" : "Resume automations", finished: finished)
+}
+
 /// Passes a trigger word heard here to the linked computer that runs the automations.
 /// `finished` gets nil once it took it, or what went wrong.
 func sendForwardedWordTrigger(_ trigger: ForwardedWordTrigger, toDeviceID runnerID: String,
@@ -1937,12 +1953,14 @@ nonisolated static func handOffProblem(status: Int?, runnerName: String, onNetwo
 
 /// The dashboard open here and this computer's claim to run its automations, advertised so
 /// another Relay with the same dashboard open can hold its sends (`AutomationRunnerCoordinator`).
-func setAutomationAnnouncement(dashboardID: String?, claim: AutomationRunnerClaim?, fingerprint: String? = nil) {
+func setAutomationAnnouncement(dashboardID: String?, claim: AutomationRunnerClaim?, fingerprint: String? = nil,
+                               isHeld: Bool = false) {
     guard dashboardID != automationDashboardID || claim != automationClaim
-        || fingerprint != automationFingerprint else { return }
+        || fingerprint != automationFingerprint || isHeld != automationsHeld else { return }
     automationDashboardID = dashboardID
     automationClaim = claim
     automationFingerprint = fingerprint
+    automationsHeld = isHeld
     // Before `start()` there is nothing to update: starting advertises the current values.
     guard isStarted else { return }
     updateServerState()
@@ -2771,6 +2789,7 @@ private func makeTXTRecord() -> NWTXTRecord {
         record[AutomationRunnerTXT.dashboardKey] = automationDashboardID
         if let automationClaim {
             record[AutomationRunnerTXT.claimKey] = AutomationRunnerTXT.encode(automationClaim)
+            if automationsHeld { record[AutomationRunnerTXT.heldKey] = "1" }
         }
         if let automationFingerprint {
             record[AutomationRunnerTXT.fingerprintKey] = automationFingerprint
@@ -3142,6 +3161,20 @@ func route(request: String) -> Data {
         fire.fromDeviceName = PairingInputSanitizer.deviceName(
             pairedDevices[requesterID]?.deviceName ?? peers.first { $0.deviceId == requesterID }?.deviceName ?? "Another computer")
         guard onForwardedTriggerFire?(fire) == true else {
+            return httpStatusOnly(409, "Conflict")
+        }
+        return http202(json: Data("{\"ok\":true}".utf8))
+    }
+
+    // Hold Automations (or resume) pressed on a linked computer while this one runs them.
+    if method == "POST", path == "/automation/hold/v1" {
+        guard fullRelaySharingEnabled else { return http404() }
+        guard isAuthorized(), headers["x-relay-device-id"] != nil else { return http401() }
+        guard bodyData.count <= 1_024,
+              let request = try? JSONDecoder().decode(AutomationHoldRequest.self, from: bodyData) else {
+            return http400(message: "invalid_automation_hold_payload")
+        }
+        guard onAutomationHoldRequest?(request) == true else {
             return httpStatusOnly(409, "Conflict")
         }
         return http202(json: Data("{\"ok\":true}".utf8))
@@ -4025,6 +4058,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
         var txtAutomationDashboardID: String? = nil
         var txtAutomationClaim: AutomationRunnerClaim? = nil
         var txtAutomationFingerprint: String? = nil
+        var txtAutomationsHeld = false
 
         switch r.metadata {
         case .bonjour(let bonjour):
@@ -4044,6 +4078,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
             txtAutomationDashboardID = bonjour[AutomationRunnerTXT.dashboardKey].flatMap { $0.isEmpty ? nil : $0 }
             txtAutomationClaim = AutomationRunnerTXT.decodeClaim(bonjour[AutomationRunnerTXT.claimKey])
             txtAutomationFingerprint = bonjour[AutomationRunnerTXT.fingerprintKey].flatMap { $0.isEmpty ? nil : $0 }
+            txtAutomationsHeld = bonjour[AutomationRunnerTXT.heldKey] == "1"
         default:
             break
         }
@@ -4092,6 +4127,7 @@ private func updatePeers(from results: Set<NWBrowser.Result>) {
                             automationDashboardID: txtAutomationDashboardID,
                             automationClaim: txtAutomationClaim,
                             automationFingerprint: txtAutomationFingerprint,
+                            automationsHeld: txtAutomationsHeld,
                             serviceName: serviceName
                         )
                         self.mergePeer(peer)

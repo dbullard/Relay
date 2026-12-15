@@ -44,6 +44,21 @@ To send all the time, set **Settings → General → Live Mode → When Not Live
 
 dB Reader and ProPresenter tiles only read their sources in Live mode, on every tab, so triggers that depend on them wait for Live mode too.
 
+## Hold Automations
+
+If an automation is doing the wrong thing during a service, press **Hold Automations**, the pause button beside **Live**, or `Cmd-Ctrl-H`. In Live Mode it's also in the live menu.
+
+- Automations stop sending to your gear, and any that are waiting in a **Delay** or **Repeater** stop for good, even ones you fired yourself.
+- Live Mode, tiles and wireless monitoring carry on. Variables, counters and on-screen notices still update.
+- **Fire** buttons and Button tiles still send, so you can run things by hand.
+- Enter and Exit Live Mode automations are held too.
+
+An orange **Automations Held** bar stays on screen until you press **Resume**. Nodes that would have sent show **Not Sent — Automations are held**. Nothing that was held is sent afterwards. Hold is never saved: Relay always starts with it off.
+
+You can also put it on a Button tile or an **App Control** node: **Hold automations**, **Resume automations** or **Toggle Hold Automations**. These App Control commands work while automations are held, so a Stream Deck that sends OSC or MIDI to Relay can both hold and resume.
+
+**With linked computers**, holding on any of them holds the computer that sends this dashboard's automations. If that computer can't be reached or runs an older Relay, a message says it isn't held and offers **Hold Here Instead**, which moves the automations to this computer and holds them.
+
 ## The same dashboard on two computers
 
 When the same dashboard is open on two computers on one network, only one of them sends.

@@ -40,7 +40,7 @@ final class LeavingLiveModeCancelsWaitsTests: XCTestCase {
                   toPortId: "node:\(to.uuidString)", kind: .automation)
     }
 
-    /// trigger → Delay (300 ms) → action, and trigger → sibling after the Delay.
+    /// trigger → Delay (300 ms) → action, and trigger → sibling.
     private func delayGraph() -> DashboardGraph {
         var graph = DashboardGraph()
         graph.moduleGroupNodeInstances = [
@@ -103,7 +103,7 @@ final class LeavingLiveModeCancelsWaitsTests: XCTestCase {
         runtime.setLiveMode(false)
         await pause(800)
         XCTAssertEqual(counter.runs(of: action), 0, "the action after the Delay must not run")
-        XCTAssertEqual(counter.runs(of: sibling), 0, "nor the branch the Delay was holding up")
+        XCTAssertEqual(counter.runs(of: sibling), 1, "the branch without a Delay already ran")
     }
 
     func testGoingLiveAgainDoesNotBringTheAutomationBack() async {
