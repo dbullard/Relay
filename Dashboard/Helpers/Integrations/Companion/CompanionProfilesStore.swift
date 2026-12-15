@@ -13,10 +13,24 @@ nonisolated struct CompanionProfile: Codable, Identifiable, Equatable, Sendable 
     var name: String
     var endpoint: CompanionEndpoint
     var isEnabled = true
+    /// The values Relay reads from it and offers as variables.
+    var watchedValues: [CompanionVariable] = []
 
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Companion" : trimmed
+    }
+}
+
+extension CompanionProfile {
+    nonisolated init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        endpoint = try container.decode(CompanionEndpoint.self, forKey: .endpoint)
+        isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        // Missing from connections saved before Relay could read values.
+        watchedValues = (try? container.decodeIfPresent([CompanionVariable].self, forKey: .watchedValues)) ?? []
     }
 }
 

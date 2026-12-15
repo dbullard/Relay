@@ -51,6 +51,26 @@ nonisolated enum CompanionVariable: Codable, Hashable, Sendable {
         case .connection(_, let name), .custom(let name): return name
         }
     }
+
+    /// As Companion shows it and copies it: `$(atem:pgm1_input)`, or `$(custom:name)` for a
+    /// custom variable.
+    var token: String {
+        switch self {
+        case .connection(let label, let name): return "$(\(label):\(name))"
+        case .custom(let name): return "$(custom:\(name))"
+        }
+    }
+
+    /// Reads `token`'s form, with or without the `$(…)`. Nil when it isn't one variable.
+    init?(userInput: String) {
+        var text = userInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("$("), text.hasSuffix(")") { text = String(text.dropFirst(2).dropLast()) }
+        guard !text.contains("$("), let colon = text.firstIndex(of: ":") else { return nil }
+        let label = text[..<colon].trimmingCharacters(in: .whitespaces)
+        let name = text[text.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        guard !label.isEmpty, !name.isEmpty else { return nil }
+        self = label == "custom" ? .custom(name: name) : .connection(label: label, name: name)
+    }
 }
 
 nonisolated enum CompanionCommand: Hashable, Sendable {

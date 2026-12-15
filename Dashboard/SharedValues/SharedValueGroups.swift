@@ -32,6 +32,7 @@ enum SharedValueSearchTerms {
             case "transcription": return ["transcription", "captions", "subtitles"]
             case "console": return ["console", "mixer", "digico"]
             case "computer": return ["computer", "synced"]
+            case "companion": return ["companion", "bitfocus", "stream deck"]
             case "integration": return ["integration", "device"]
             default: return []
             }

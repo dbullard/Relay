@@ -127,7 +127,8 @@ enum SharedValueCatalog {
         klangSources: [KLANGSharedValueSource] = [],
         music: [(app: MusicPlayerApp, snapshot: MusicPlayerSnapshot)] = [],
         pcoLiveSources: [PCOLiveSharedValueSource] = [],
-        midiTimecode: LinkTimecodeFollowerClock.Reading? = nil
+        midiTimecode: LinkTimecodeFollowerClock.Reading? = nil,
+        companion: [(profile: CompanionProfile, reading: CompanionReading)] = []
     ) -> [SharedValueCatalogObservation] {
         var result: [SharedValueCatalogObservation] = []
         let dateFormatter = posixFormatter("yyyy-MM-dd", timeZone: timeZone)
@@ -185,7 +186,44 @@ enum SharedValueCatalog {
         if let midiTimecode {
             result.append(contentsOf: midiTimecodeObservations(midiTimecode))
         }
+        for source in companion {
+            result.append(contentsOf: companionObservations(profile: source.profile, reading: source.reading))
+        }
         return result
+    }
+
+    /// The values chosen from a Companion, and whether it's answering. Keys use what Companion
+    /// calls each value, so taking one away and choosing it again brings back the same variable.
+    static func companionObservations(profile: CompanionProfile, reading: CompanionReading) -> [SharedValueCatalogObservation] {
+        let isConnected = reading.link == .connected
+        let key = "companion:\(profile.id):"
+        let connection = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Always live, so an automation can act on Companion going away.
+        var result: [SharedValueCatalogObservation] = [.init(
+            key: key + "connected",
+            name: connection.isEmpty || connection.lowercased() == "companion" ? "companion_connected" : "companion_\(connection)_connected",
+            payload: .boolean(isConnected)
+        )]
+        for variable in profile.watchedValues {
+            guard let payload = reading.values[variable] else { continue }
+            let name: String
+            switch variable {
+            case .connection(let label, let variableName): name = "companion_\(label)_\(variableName)"
+            case .custom(let variableName): name = "companion_\(variableName)"
+            }
+            result.append(.init(
+                key: companionKey(for: variable, profileID: profile.id), name: name,
+                payload: payload, status: isConnected ? .live : .disconnected
+            ))
+        }
+        return result
+    }
+
+    static func companionKey(for variable: CompanionVariable, profileID: UUID) -> String {
+        switch variable {
+        case .connection(let label, let name): return "companion:\(profileID):variable:\(label):\(name)"
+        case .custom(let name): return "companion:\(profileID):custom:\(name)"
+        }
     }
 
     /// A music player (Spotify on this Mac, or on the account's device): whether Relay can read it, what's playing and the volume.
