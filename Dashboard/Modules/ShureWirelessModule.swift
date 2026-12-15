@@ -3410,7 +3410,7 @@ final class ShureWirelessService: ObservableObject {
     private var udpConnection: NWConnection?
     private var transportProbeConnection: NWConnection?
     private var isAutoTransportProbing = false
-    private var reconnectAttempt: Int = 0
+    private(set) var reconnectAttempt: Int = 0
     private var reconnectTask: Task<Void, Never>?
     /// Watches a connection that has entered `.waiting` (Network.framework's
     /// non-terminal "can't connect right now, might work later" state) and
@@ -3549,10 +3549,44 @@ final class ShureWirelessService: ObservableObject {
     private var lastSlowRefreshAt: Date?
     private var lastFastTelemetryAt: Date?
     private var lastDiagnosticsTraceAt: Date?
+    private var sleepObservers: [AnyCancellable] = []
 
     init(deviceID: UUID? = nil) {
         self.deviceID = deviceID
         refreshDevice()
+        closeConnectionsDuringSleep()
+    }
+
+    /// Network.framework keeps a started connection open after its owner is gone. Left like
+    /// that nobody reads it, and the receiver keeps streaming reports into it until its
+    /// buffers fill, which can hang a simple controller such as a P10T.
+    deinit {
+        connection?.cancel()
+        udpConnection?.cancel()
+        transportProbeConnection?.cancel()
+    }
+
+    /// A sleeping Mac answers nothing, so a receiver left connected streams to nobody until
+    /// it gives up. Hang up first, and reconnect on wake.
+    private func closeConnectionsDuringSleep() {
+#if os(macOS)
+        let center = NSWorkspace.shared.notificationCenter
+        sleepObservers = [
+            center.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.liveModeEnabled else { return }
+                    self.resetReconnectState()
+                    self.disconnect()
+                }
+            },
+            center.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.liveModeEnabled, self.connection == nil, self.udpConnection == nil else { return }
+                    self.connect()
+                }
+            }
+        ]
+#endif
     }
 
     /// Re-resolve the device from the ExternalDevicesStore (e.g. on init, or
@@ -3577,7 +3611,12 @@ final class ShureWirelessService: ObservableObject {
         deviceID = id
         refreshDevice()
         let newSharedKey = Self.sharedServiceKey(for: id)
-        Self.sharedServices[newSharedKey] = self
+        // Never replace another tile's service: it would stay connected with nothing
+        // tracking it. (A tile switched to another receiver gets that receiver's service;
+        // see the `.id` where ShureWirelessModuleView is made.)
+        if Self.sharedServices[newSharedKey] == nil {
+            Self.sharedServices[newSharedKey] = self
+        }
         if previousSharedKey != newSharedKey, Self.sharedServices[previousSharedKey] === self {
             Self.sharedServices.removeValue(forKey: previousSharedKey)
         }
@@ -3951,7 +3990,10 @@ final class ShureWirelessService: ObservableObject {
                         print("[Shure] Connection ready to \(device.name) \(device.host):\(device.port) model=\(device.shureModelIdentifier ?? "unknown") transport=\(self.transportModeLogLabel(for: device))")
                     }
                     self.isConnected = true
-                    self.resetReconnectState()
+                    // The backoff restarts on the first data, not here: a P10T can accept
+                    // the connection and never answer, and counting that as a success
+                    // reopened a connection to it every ~17 s for good.
+                    self.isReconnecting = false
                     self.waitingTimeoutTask?.cancel()
                     self.waitingTimeoutTask = nil
                     self.lastError = nil
@@ -4148,8 +4190,9 @@ final class ShureWirelessService: ObservableObject {
     }
 
     /// Clears any in-flight reconnect backoff state. Called whenever a
-    /// genuinely fresh (non-retry) connection attempt starts: on successful
-    /// `.ready`, on explicit Live-Mode-on/off, and on device rebind.
+    /// genuinely fresh (non-retry) connection attempt starts: on explicit
+    /// Live-Mode-on/off, on device rebind, and on UDP `.ready`. (TCP restarts the
+    /// backoff when the device first answers.)
     private func resetReconnectState() {
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -7450,6 +7493,7 @@ final class ShureWirelessService: ObservableObject {
                             print("[ShureWirelessService] \(self.deviceLogTag) Received empty packet")
                         }
                     } else if let text = String(data: data, encoding: .utf8) {
+                        self.reconnectAttempt = 0
                         self.recordLiveSyncIfNeeded()
                         if isVerboseLogging {
                             let modelCode = deviceSnapshot?.shureModelIdentifier?.uppercased()
@@ -9996,7 +10040,9 @@ enum ShureWirelessModulePlugin: DashboardModulePlugin {
                 demoBatteryPercent: config.demoBatteryPercent,
                 demoFrequencyMHz: config.demoFrequencyMHz
             )
-            .id(isLiveMode)
+            // A new receiver means a new view, which picks up that receiver's shared service
+            // instead of re-pointing this one under any other tile that uses it.
+            .id([AnyHashable(isLiveMode), AnyHashable(config.selectedChannel?.deviceID)])
         )
     }
 }

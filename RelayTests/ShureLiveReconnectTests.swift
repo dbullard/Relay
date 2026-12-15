@@ -68,6 +68,48 @@ final class ShureLiveReconnectTests: XCTestCase {
         try await waitUntil("the service connected again") { service.isConnected }
     }
 
+    /// A P10T can accept the connection and then never send a byte (seen on two units on a
+    /// real rig). Each of those used to count as a successful connection and restart the
+    /// backoff, so Relay opened a new connection every few seconds for as long as it ran.
+    func testBacksOffWhileTheDeviceAcceptsButNeverAnswers() async throws {
+        let fake = FakeShureTCPDevice { _ in .silent }
+        device = fake
+        try fake.start()
+
+        // Retries at 0.2, 0.4, 0.8, 1.6 s when backing off; every 0.2 s when not.
+        let service = makeService(port: fake.port, timing: ShureConnectionTiming(
+            silenceThresholdSeconds: 0.1,
+            silenceCheckIntervalSeconds: 0.05,
+            waitingEscalationSeconds: 0.3,
+            reconnectDelayScale: 0.2
+        ))
+        service.setLiveModeEnabled(true)
+
+        try await Task.sleep(nanoseconds: 4_000_000_000)
+        XCTAssertGreaterThanOrEqual(fake.acceptedCount, 3, "it keeps retrying")
+        XCTAssertLessThanOrEqual(fake.acceptedCount, 6, "retries slow down")
+    }
+
+    /// Once a device answers, the next drop is retried promptly again.
+    func testBackoffRestartsOnceTheDeviceAnswers() async throws {
+        let fake = FakeShureTCPDevice { index in index <= 3 ? .silent : .streamReports }
+        device = fake
+        try fake.start()
+
+        let service = makeService(port: fake.port, timing: ShureConnectionTiming(
+            silenceThresholdSeconds: 0.3,
+            silenceCheckIntervalSeconds: 0.05,
+            waitingEscalationSeconds: 0.3,
+            reconnectDelayScale: 0.1
+        ))
+        service.setLiveModeEnabled(true)
+
+        try await waitUntil("the fourth connection answers", timeout: 10) { service.lastHeardAt != nil }
+        XCTAssertEqual(service.reconnectAttempt, 0)
+        XCTAssertTrue(service.isConnected)
+        XCTAssertFalse(service.isReconnecting)
+    }
+
     // MARK: - Refused, then up
 
     /// While the device refuses connections Relay keeps retrying, and connects once it is up.
@@ -169,12 +211,20 @@ final class FakeShureTCPDevice: @unchecked Sendable {
     private var listener: NWListener?
     private var connections: [NWConnection] = []
     private var accepted = 0
+    private var closedByRelay = 0
     private var stopped = false
 
     var acceptedCount: Int {
         lock.lock()
         defer { lock.unlock() }
         return accepted
+    }
+
+    /// Connections Relay opened and hasn't closed.
+    var openCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return accepted - closedByRelay
     }
 
     /// The port it listens on (known once started when created with `.any`).
@@ -290,6 +340,12 @@ final class FakeShureTCPDevice: @unchecked Sendable {
         }
     }
 
+    private func noteClosed() {
+        lock.lock()
+        closedByRelay += 1
+        lock.unlock()
+    }
+
     private static let report = "< REPORT 1 AUDIO_IN_LVL_L 020 >\r\n"
 
     private func stream(on connection: NWConnection) {
@@ -310,7 +366,10 @@ final class FakeShureTCPDevice: @unchecked Sendable {
     /// Reads and discards whatever Relay sends, so its sends never back up.
     private func drain(_ connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] _, _, isComplete, error in
-            guard error == nil, !isComplete else { return }
+            guard error == nil, !isComplete else {
+                self?.noteClosed()
+                return
+            }
             self?.drain(connection)
         }
     }

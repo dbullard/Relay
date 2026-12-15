@@ -922,6 +922,10 @@ extension ExternalDeviceConfig {
         if model == "AD4" || model == "ULXD4" || model == "QLXD4" || model == "SLXD4" {
             return 1
         }
+        // PSM 900 transmitter (P9T). It has no network port, so it's often known only by name.
+        if model.contains("PSM900") || upperName.contains("PSM 900") || upperName.contains("PSM900") {
+            return 1
+        }
 
         // Safe fallback: assume 2.
         return 2

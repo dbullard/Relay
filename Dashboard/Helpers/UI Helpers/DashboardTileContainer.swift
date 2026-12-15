@@ -1864,6 +1864,8 @@ struct DashboardTileContainer: View {
                     demoBatteryPercent: cfg.demoBatteryPercent,
                     demoFrequencyMHz: cfg.demoFrequencyMHz
                 )
+                // See ShureWirelessModulePlugin: each receiver gets its own view and service.
+                .id(cfg.selectedChannel?.deviceID)
                 .frame(
                     maxWidth: .infinity,
                     maxHeight: constrainedMaxHeight ?? .infinity,
