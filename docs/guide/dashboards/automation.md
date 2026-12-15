@@ -38,7 +38,9 @@ These still send outside Live mode, because you press them on purpose:
 - Button tiles
 - Enter and Exit Live Mode triggers
 
-To send all the time, set **Settings → General → Live Mode → When Not Live** to **Send Anyway**. While you edit, a **Sending While Editing** badge next to Live reminds you.
+Leaving Live Mode also stops any automation that's waiting in a **Delay** or between a **Repeater**'s repeats, even one you fired yourself. What comes after the wait doesn't run, and going live again doesn't bring it back. Automations started by an **Exit Live Mode** trigger still finish.
+
+To send all the time, set **Settings → General → Live Mode → When Not Live** to **Send Anyway**. Leaving Live Mode then stops nothing. While you edit, a **Sending While Editing** badge next to Live reminds you.
 
 dB Reader and ProPresenter tiles only read their sources in Live mode, on every tab, so triggers that depend on them wait for Live mode too.
 

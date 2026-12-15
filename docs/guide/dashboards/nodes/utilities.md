@@ -10,6 +10,7 @@ Utility nodes sit between triggers and actions. They help you build complex logi
 
 - **Setup:** Define the delay in milliseconds (defaults to 500ms).
 - **Features:** Pauses the signal before passing it to the next node. Crucial for sequencing actions that require hardware to process previous commands.
+- **Leaving Live Mode:** Stops an automation that's waiting here. See [Automation](../automation.md).
 
 ### Repeater
 
