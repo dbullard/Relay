@@ -283,6 +283,41 @@ final class ValueTriggerReadingTests: XCTestCase {
     }
 }
 
+/// Values read from Companion, through the same steps the running app uses.
+@MainActor
+final class ValueTriggerCompanionTests: XCTestCase {
+    private let store = SharedValueStore(registry: SharedValueRegistry(storage: InMemorySharedValueStorage()))
+    private let program = CompanionVariable.connection(label: "atem", name: "pgm")
+    private var evaluator = ValueTriggerEvaluator()
+    private var now = Date(timeIntervalSinceReferenceDate: 1_000_000)
+
+    /// One check after Companion said `text`, or after it stopped answering.
+    private func check(_ config: DashboardGraph.ValueTriggerConfig, says text: String?) async -> [String] {
+        let profile = CompanionProfile(id: config.id, name: "", endpoint: CompanionEndpoint(host: "192.0.2.10"), watchedValues: [program])
+        let reading = CompanionReading(link: text == nil ? .failed(.noAnswer) : .connected,
+                                       values: [program: CompanionValueParser.payload(from: text ?? "1")])
+        await store.syncCatalog(SharedValueCatalog.companionObservations(profile: profile, reading: reading))
+        now += 1
+        let resolver = SharedValueResolver(store: store)
+        return evaluator.evaluate([.init(nodeID: config.id, config: config)], now: now) { resolver.reading(token: $0) }
+            .map(\.payload.displayValue)
+    }
+
+    func testItFiresForACompanionValueButNotWhenCompanionDrops() async {
+        let config = DashboardGraph.ValueTriggerConfig(token: "#{companion_atem_pgm}", rule: .equals, comparison: "1", cooldownSeconds: 0)
+        var fired: [[String]] = []
+        for text in ["2", nil, "2", "1", "1"] { fired.append(await check(config, says: text)) }
+        XCTAssertEqual(fired, [[], [], [], ["1"], []])
+    }
+
+    func testItFiresWhenCompanionStopsAnswering() async {
+        let config = DashboardGraph.ValueTriggerConfig(token: "#{companion_connected}", rule: .equals, comparison: "false", cooldownSeconds: 0)
+        var fired: [[String]] = []
+        for text in ["2", nil, nil] { fired.append(await check(config, says: text)) }
+        XCTAssertEqual(fired, [[], ["false"], []])
+    }
+}
+
 /// The online/offline value for each device Relay watches.
 @MainActor
 final class OnlineValueTests: XCTestCase {
