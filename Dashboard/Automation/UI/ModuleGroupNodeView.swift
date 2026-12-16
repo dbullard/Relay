@@ -1630,6 +1630,7 @@ struct ModuleGroupNodeView: View {
         case "moduleGroup.musicPlayer":      return "Music Player"
         case "moduleGroup.appState":         return "App State"
         case DashboardGraph.timecodeTriggerGroupKey: return "Timecode"
+        case DashboardGraph.valueTriggerGroupKey: return "Value"
         case DashboardGraph.dawTransportTriggerGroupKey: return "DAW Transport"
         default:
             if key == DashboardGraph.buttonTriggerGroupKey { return "Canvas Button" }
@@ -1652,6 +1653,7 @@ struct ModuleGroupNodeView: View {
         if key.contains("oscReceive") { return "dot.radiowaves.left.and.right" }
         if key.contains("midiReceive") { return "pianokeys" }
         if key == DashboardGraph.timecodeTriggerGroupKey { return "timer" }
+        if key == DashboardGraph.valueTriggerGroupKey { return "number.square" }
         if key.contains("time") { return "clock.fill" }
         if key.contains("wordTrigger") { return "text.bubble.fill" }
         if key.contains("transcription") { return "text.bubble.fill" }

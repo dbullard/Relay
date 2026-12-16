@@ -137,6 +137,7 @@ struct TriggerGraphNodeView: View {
     private var triggerIcon: String {
         let key = group.key
         if key == DashboardGraph.timecodeTriggerGroupKey { return "timer" }
+        if key == DashboardGraph.valueTriggerGroupKey { return "number.square" }
         if key.contains("time") { return "clock.fill" }
         if key.contains("shure") { return "music.microphone" }
         if key.contains("sennheiser") { return "music.microphone" }
@@ -158,6 +159,7 @@ struct TriggerGraphNodeView: View {
 
     private var triggerSubtitle: String {
         let key = group.key
+        if key == DashboardGraph.valueTriggerGroupKey { return "Fires when one of Relay\u{2019}s live values changes, matches something, or crosses a number." }
         if key == DashboardGraph.timecodeTriggerGroupKey { return "Fires when MIDI timecode reaches a set time, starts, or stops." }
         if key.contains("time") { return "Emit events on a schedule or at specific times." }
         if key.contains("shure") { return "Emit events from Shure wireless state (battery/RF/audio) to drive actions." }
@@ -264,6 +266,10 @@ struct TriggerGraphNodeView: View {
             }
         }
 
+        if group.key == DashboardGraph.valueTriggerGroupKey, graph?.valueTriggerConfigByNodeId[nodeKey] == nil {
+            graph?.valueTriggerConfigByNodeId[nodeKey] = DashboardGraph.ValueTriggerConfig()
+        }
+
         if group.key == DashboardGraph.timecodeTriggerGroupKey {
             if graph?.timecodeTriggerConfigByNodeId[nodeKey] == nil {
                 graph?.timecodeTriggerConfigByNodeId[nodeKey] = DashboardGraph.TimecodeTriggerConfig()
@@ -358,6 +364,17 @@ struct TriggerGraphNodeView: View {
             set: { newValue in
                 applyGraphEdit {
                     graph?.sennheiserTriggerConfigByNodeId[nodeKey] = newValue
+                }
+            }
+        )
+    }
+
+    private var valueCfg: Binding<DashboardGraph.ValueTriggerConfig> {
+        Binding(
+            get: { graph?.valueTriggerConfigByNodeId[nodeKey] ?? DashboardGraph.ValueTriggerConfig() },
+            set: { newValue in
+                applyGraphEdit {
+                    graph?.valueTriggerConfigByNodeId[nodeKey] = newValue
                 }
             }
         )
@@ -742,6 +759,8 @@ struct TriggerGraphNodeView: View {
                     ShureWirelessTriggerSettings(config: shureCfg)
                 } else if group.key.contains("sennheiser") {
                     SennheiserWirelessTriggerSettings(config: sennCfg)
+                } else if group.key == DashboardGraph.valueTriggerGroupKey {
+                    ValueTriggerSettings(config: valueCfg, variableValues: { GraphRuntime.universalVariableValuesByName(tab: nil) })
                 } else if group.key == DashboardGraph.timecodeTriggerGroupKey {
                     TimecodeTriggerSettings(config: timecodeCfg)
                 } else if group.key.contains("time") {

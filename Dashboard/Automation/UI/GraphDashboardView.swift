@@ -731,6 +731,8 @@ private func deleteGraphNode(nodeId: UUID, key: String) {
         tab.graph?.musicTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case "moduleGroup.appState":
         tab.graph?.appStateTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
+    case DashboardGraph.valueTriggerGroupKey:
+        tab.graph?.valueTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case DashboardGraph.timecodeTriggerGroupKey:
         tab.graph?.timecodeTriggerConfigByNodeId.removeValue(forKey: nodeId.uuidString)
     case DashboardGraph.dawTransportTriggerGroupKey:
@@ -2612,6 +2614,15 @@ private var addableGroups: [AddableGroup] {
             category: "Triggers",
             subtitle: "Time-based triggers",
             isEnabled: true
+        ),
+        AddableGroup(
+            id: DashboardGraph.valueTriggerGroupKey,
+            title: "Value",
+            systemImage: "number.square",
+            category: "Triggers",
+            subtitle: "Fire when a live value changes, matches something, or crosses a number",
+            isEnabled: true,
+            isPreview: true
         ),
         AddableGroup(
             id: DashboardGraph.timecodeTriggerGroupKey,
@@ -9585,6 +9596,8 @@ private func triggerNodeConfigDetail(nodeId: UUID, groupKey: String) -> String {
         case .controlChange: return "CC"
         case .sysex:         return "SysEx"
         }
+    case DashboardGraph.valueTriggerGroupKey:
+        return tab.graph?.valueTriggerConfigByNodeId[key]?.valueName ?? ""
     case DashboardGraph.timecodeTriggerGroupKey:
         guard let cfg = tab.graph?.timecodeTriggerConfigByNodeId[key] else { return "" }
         switch cfg.event {
@@ -9654,6 +9667,7 @@ private func triggerGroupKeyDisplayName(_ key: String) -> String {
     case "moduleGroup.pcoItemChanged":   return "Planning Center"
     case "moduleGroup.musicPlayer":      return "Music Player"
     case DashboardGraph.timecodeTriggerGroupKey: return "Timecode"
+    case DashboardGraph.valueTriggerGroupKey: return "Value"
     case "source.currentTime":           return "Current Time"
     case DashboardGraph.dawTransportTriggerGroupKey: return "DAW Transport"
     default:

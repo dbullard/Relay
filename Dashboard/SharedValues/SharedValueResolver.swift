@@ -90,6 +90,58 @@ struct SharedValueResolver {
         return .payload(text)
     }
 
+    /// The value with how up to date it is, for triggers. Nil when there's no such value.
+    func reading(token: String) -> ValueTriggerReading? {
+        guard let payload = resolvePayload(token: token) else { return nil }
+        let raw = token.trimmingCharacters(in: CharacterSet(charactersIn: "#{} "))
+            .replacingOccurrences(of: "^shared:", with: "", options: .regularExpression)
+        // A linked computer's people are removed when it goes, so one that's here is current.
+        if raw.hasPrefix("person:") { return ValueTriggerReading(payload: payload) }
+        let name = normalizeSharedValueName(raw.split(separator: ".").first.map(String.init) ?? "")
+        return ValueTriggerReading(payload: payload, freshness: freshness(named: name))
+    }
+
+    private func freshness(named name: String, inside parents: Set<String> = []) -> ValueTriggerReading.Freshness {
+        guard let value = store.value(named: name) else {
+            let linked = LinkedDeviceVariableStore.shared.entries.first { $0.tokenName == name }.map { ($0.status, $0.value.kind) }
+                ?? SyncedTabVariableStore.shared.entries.first { $0.tokenName == name }.map { ($0.status, $0.value.kind) }
+            guard let (status, kind) = linked else {
+                return LinkedComputerPersonVariableStore.shared.value(named: name) == nil ? .outOfDate : .current
+            }
+            switch status {
+            case .live: return .current
+            case .stale: return kind == .osc || kind == .automation ? .quiet : .outOfDate
+            case .disconnected, .neverReceived: return .outOfDate
+            }
+        }
+        switch value.binding {
+        case .manual:
+            return .current
+        case .osc, .triggerPayload:
+            return value.status == .live ? .current : value.status == .stale ? .quiet : .outOfDate
+        case .system:
+            return value.status == .live ? .current : .outOfDate
+        case let .shure(deviceID, _, field):
+            guard value.status == .live else { return .outOfDate }
+            // Relay hangs up outside Live Mode, which isn't the receiver dropping.
+            if field == .connected, value.payload == .boolean(false) {
+                return ShureWirelessService.existing(for: deviceID)?.liveModeEnabled == true ? .current : .outOfDate
+            }
+            return .current
+        case let .sennheiser(_, _, field):
+            guard value.status == .live else { return .outOfDate }
+            if field == .connected, value.payload == .boolean(false) {
+                return SennheiserWirelessService.shared.liveModeEnabled ? .current : .outOfDate
+            }
+            return .current
+        case let .computed(expression, _):
+            guard value.status == .live, !parents.contains(name) else { return .outOfDate }
+            return SharedValueExpression.names(in: expression)
+                .map { freshness(named: $0, inside: parents.union([name])) }
+                .min() ?? .current
+        }
+    }
+
     func completionCandidates(query: String) -> [SharedValueCompletionCandidate] {
         let normalizedQuery = normalizeSharedValueName(query)
         return store.snapshot.values

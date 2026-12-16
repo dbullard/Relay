@@ -115,6 +115,11 @@ final class CompanionHealthTests: XCTestCase {
         XCTAssertEqual(Center.companionEntries(profile: off, reading: CompanionReading(link: .failed(.noAnswer))), [])
     }
 
+    /// Its own `_connected` variable already says this, and only when the operator chose values.
+    func testCompanionAddsNoOnlineVariables() {
+        XCTAssertEqual(SharedValueCatalog.onlineObservations(entries(device("good", "ok"))), [])
+    }
+
     // MARK: Reading them
 
     func testReadsDevices() async {

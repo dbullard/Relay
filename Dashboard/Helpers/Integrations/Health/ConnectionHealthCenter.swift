@@ -94,7 +94,8 @@ final class ConnectionHealthCenter: ObservableObject {
         }
     }
 
-    /// Starts listening for failures and refreshing every 2 seconds. Called when Relay opens: the
+    /// Starts listening for failures and refreshing every 2 seconds. Called with the
+    /// variables when Relay opens: the
     /// pill can't do it from `onAppear`, which never runs while the pill is hidden. Safe to call
     /// again.
     func start() {
@@ -124,17 +125,22 @@ final class ConnectionHealthCenter: ObservableObject {
 
         for device in devices where device.isEnabled && device.kind == .shureWireless {
             // Only receivers a tile or trigger is reading; never make a service here.
-            guard let service = ShureWirelessService.existing(for: device.id),
-                  let entry = Self.shureEntry(id: device.id, name: device.name, isBeingRead: service.isBeingRead, isConnected: service.isConnected, lastError: service.lastError)
-            else { continue }
-            raw.append(entry)
+            // Outside Live Mode Relay hangs up, which isn't the receiver being offline.
+            guard let service = ShureWirelessService.existing(for: device.id), service.isBeingRead else { continue }
+            raw.append(Self.shureEntry(
+                id: device.id, name: device.name, isConnected: service.isConnected, lastError: service.lastError,
+                answers: Answers(lastHeardAt: service.lastHeardAt, now: now)
+            ))
         }
 
         if devices.contains(where: { $0.kind == .sennheiserWireless }) {
             let senn = SennheiserWirelessService.shared
             for device in devices where device.isEnabled && device.kind == .sennheiserWireless {
                 guard let state = senn.connectionStateByDevice[device.id],
-                      let entry = Self.sennheiserEntry(id: device.id, name: device.name, state: state, lastError: senn.lastErrorByDevice[device.id])
+                      let entry = Self.sennheiserEntry(id: device.id, name: device.name, state: state, lastError: senn.lastErrorByDevice[device.id],
+                          // A Spectera only counts as connected once it has answered.
+                          answers: device.sennheiserNetworkModel?.protocolKind == .sscv2Spectera
+                              ? nil : Answers(lastHeardAt: senn.lastHeardAt(deviceID: device.id), now: now))
                 else { continue }
                 raw.append(entry)
             }
@@ -146,9 +152,7 @@ final class ConnectionHealthCenter: ObservableObject {
             raw.append(Self.klangEntry(id: device.id, name: device.name, phase: snapshot.phase, lastHeardAt: snapshot.lastHeardAt, now: now))
         }
 
-        if let resolume = Self.resolumeEntry(state: ResolumeConnection.shared.state) {
-            raw.append(resolume)
-        }
+        raw += Self.resolumeEntries(monitors: ResolumePlaybackMonitor.running, profiles: ResolumeProfilesStore.shared.profiles)
 
         for profile in CompanionProfilesStore.shared.profiles {
             raw += Self.companionEntries(profile: profile, reading: CompanionMonitor.shared.readings[profile.id])
@@ -160,11 +164,24 @@ final class ConnectionHealthCenter: ObservableObject {
 
     // MARK: Mapping (pure, tested)
 
-    /// Nil while Relay isn't reading it (Edit Mode closes the connection).
-    nonisolated static func shureEntry(id: UUID, name: String, isBeingRead: Bool, isConnected: Bool, lastError: String?) -> ConnectionHealthEntry? {
-        guard isBeingRead else { return nil }
+    /// When a wireless receiver last answered. A socket can be open with nothing at the other
+    /// end (always, with UDP), so being connected isn't enough to call it online.
+    nonisolated struct Answers {
+        var lastHeardAt: Date?
+        var now: Date
+
+        /// Longer than the slowest model goes between Relay's requests (19 seconds).
+        static let staleAfter: TimeInterval = 30
+
+        var state: ConnectionHealthState {
+            guard let lastHeardAt else { return .connecting }
+            return now.timeIntervalSince(lastHeardAt) > Self.staleAfter ? .stale : .online
+        }
+    }
+
+    nonisolated static func shureEntry(id: UUID, name: String, isConnected: Bool, lastError: String?, answers: Answers? = nil) -> ConnectionHealthEntry {
         let error = lastError?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let state: ConnectionHealthState = isConnected ? .online : ((error?.isEmpty ?? true) ? .connecting : .offline)
+        let state: ConnectionHealthState = isConnected ? (answers?.state ?? .online) : ((error?.isEmpty ?? true) ? .connecting : .offline)
         return ConnectionHealthEntry(
             id: "shure.\(id.uuidString)", name: name, kind: "Shure Wireless", systemImage: "mic",
             state: state, detail: isConnected ? nil : error
@@ -172,12 +189,12 @@ final class ConnectionHealthCenter: ObservableObject {
     }
 
     /// Nil while Relay isn't reading it (Live Mode off sets every receiver to disconnected).
-    nonisolated static func sennheiserEntry(id: UUID, name: String, state: SennheiserConnectionState, lastError: String?) -> ConnectionHealthEntry? {
+    nonisolated static func sennheiserEntry(id: UUID, name: String, state: SennheiserConnectionState, lastError: String?, answers: Answers? = nil) -> ConnectionHealthEntry? {
         let mapped: ConnectionHealthState
         switch state {
         case .disconnected: return nil
         case .connecting: mapped = .connecting
-        case .connected: mapped = .online
+        case .connected: mapped = answers?.state ?? .online
         case .error: mapped = .offline
         }
         return ConnectionHealthEntry(
@@ -215,20 +232,32 @@ final class ConnectionHealthCenter: ObservableObject {
         )
     }
 
-    /// Nil while Resolume isn't in use.
-    nonisolated static func resolumeEntry(state: ResolumeConnectionState) -> ConnectionHealthEntry? {
-        let mapped: ConnectionHealthState
-        var detail: String?
-        switch state {
-        case .idle: return nil
-        case .connecting: mapped = .connecting
-        case .connected: mapped = .online
-        case .error(let message): mapped = .offline; detail = message
+    /// One entry for each Resolume that a tile on screen is following.
+    static func resolumeEntries(monitors: [ResolumePlaybackMonitor], profiles: [ResolumeProfilesStore.Profile]) -> [ConnectionHealthEntry] {
+        // Two tiles can follow the same one: go by whichever heard from it last.
+        let byEndpoint = Dictionary(grouping: monitors.filter { $0.endpoint != nil }) { $0.endpoint }
+        return byEndpoint.compactMap { endpoint, monitors -> ConnectionHealthEntry? in
+            guard let endpoint,
+                  let monitor = monitors.max(by: { ($0.lastSuccessAt ?? .distantPast) < ($1.lastSuccessAt ?? .distantPast) })
+            else { return nil }
+            let state: ConnectionHealthState
+            var detail: String?
+            switch monitor.staleness {
+            case .live:
+                state = monitor.lastSuccessAt == nil ? .connecting : .online
+            case .stale(let seconds):
+                state = .stale
+                detail = "Last heard \(seconds) s ago"
+            case .failed(let message):
+                state = .offline
+                detail = message
+            }
+            let profile = profiles.first { $0.endpoint == endpoint && $0.isEnabled } ?? profiles.first { $0.endpoint == endpoint }
+            return ConnectionHealthEntry(
+                id: "resolume.\(profile?.id.uuidString ?? endpoint.display)", name: profile?.name ?? "Resolume",
+                kind: "Resolume", systemImage: "film.stack", state: state, detail: detail
+            )
         }
-        return ConnectionHealthEntry(
-            id: "resolume", name: "Resolume", kind: "Resolume", systemImage: "film.stack",
-            state: mapped, detail: detail
-        )
     }
 
     /// Companion itself, then each device it controls. While Companion isn't answering nothing is

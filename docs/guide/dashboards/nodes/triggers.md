@@ -81,6 +81,21 @@ Fires on a Planning Center event for the tab's plan.
   An optional item filter limits the trigger to one item (like "Sermon"). Cooldown defaults to 2 seconds.
 - **Features:** Fire a lighting cue or a notification when the sermon goes live in Planning Center, or warn the stage when an item runs long. Relay checks LIVE every few seconds, so a LIVE event can arrive up to about 5 seconds after the change. It isn't for cues that need frame accuracy.
 
+## Value `Preview`
+
+Fires when one of Relay's [live values](../variables.md) changes, matches something, or crosses a number. It carries a Preview badge because it is new, but it doesn't need the Preview switch.
+
+- **Setup:** Pick the value with the `#` button, or type its name. The node shows what it is now. Then choose when to fire:
+  - **Changes:** any new value.
+  - **Is** or **Is not:** text, a number, or true/false. Capital letters don't matter.
+  - **Goes above** or **Goes below:** a number. It fires once when the value crosses, and again only after it has gone back.
+- **Stays that way for:** how many seconds it has to last first, so a brief blip doesn't fire. For **Changes** this is **Settles for**: the value has to stop changing for that long.
+- **Cooldown:** defaults to 5 seconds, so an automation that changes the value it watches can't set itself off in a loop. If the value changes during the cooldown and stays that way, the trigger fires when the cooldown ends.
+- **Payload:** the value itself, as text and, when it is one, as a number or true/false.
+- **When it doesn't fire:** for what the value already was when Live Mode started, or for a value Relay isn't getting right now.
+- **Examples:** Planning Center LIVE's `remaining_seconds` goes below `120`: message the stage. A processor's `online` value is `false` for 5 seconds: alert the booth.
+- **Limits:** Relay checks about once a second, and some values refresh every 2 seconds. Don't use it for cues that need exact timing. With linked computers, the value has to be available on the computer that runs the automations.
+
 ## Timecode `Preview`
 
 Fires when incoming MIDI timecode (MTC) reaches a set time, starts, or stops. It carries a Preview badge because it is new, but it doesn't need the Preview switch.

@@ -116,6 +116,32 @@ enum SharedValueCatalog {
         return result
     }
 
+    /// Whether each device Relay is watching answers. A device that's still connecting has no
+    /// reading, so its last one goes out of date instead of claiming it's offline.
+    /// Companion has its own value for this, ending in `_connected`.
+    static func onlineObservations(_ entries: [ConnectionHealthEntry]) -> [SharedValueCatalogObservation] {
+        entries.compactMap { entry in
+            // "shure.<device id>"
+            let parts = entry.id.split(separator: ".", maxSplits: 1).map(String.init)
+            guard entry.state != .connecting, parts.count == 2, parts[0] != "companion", UUID(uuidString: parts[1]) != nil else { return nil }
+            return SharedValueCatalogObservation(
+                key: "integration:\(parts[1]):\(parts[0])\(onlineKeySuffix)",
+                name: "integration_\(entry.name)_online",
+                payload: .boolean(entry.state == .online)
+            )
+        }
+    }
+
+    private static let onlineKeySuffix = "_online"
+
+    /// The device and its kind ("shure") when `binding` is one of the values above.
+    static func onlineDevice(of binding: SharedValueBinding) -> (id: UUID, kind: String)? {
+        guard case let .system(key) = binding, key.hasPrefix("integration:"), key.hasSuffix(onlineKeySuffix) else { return nil }
+        let parts = key.split(separator: ":")
+        guard parts.count == 3, let id = UUID(uuidString: String(parts[1])) else { return nil }
+        return (id, String(parts[2].dropLast(onlineKeySuffix.count)))
+    }
+
     /// Values that change from pass to pass: clocks, ProPresenter, transcription, KLANG
     /// and the music player.
     static func liveObservations(
@@ -528,6 +554,16 @@ enum SharedValueCatalog {
 }
 
 enum SharedValueExpression {
+    /// The values `expression` is made from.
+    static func names(in expression: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: #"#\{([^}]+)\}"#) else { return [] }
+        return regex.matches(in: expression, range: NSRange(expression.startIndex..., in: expression)).compactMap {
+            Range($0.range(at: 1), in: expression).map {
+                normalizeSharedValueName(expression[$0].replacingOccurrences(of: "shared:", with: ""))
+            }
+        }
+    }
+
     static func evaluate(_ expression: String, type: SharedValueType, resolve: (String) -> SharedValuePayload?) -> SharedValuePayload? {
         let pattern = #"#\{([^}]+)\}"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }

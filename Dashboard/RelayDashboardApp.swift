@@ -222,9 +222,6 @@ struct RelayDashboardApp: App {
                 // Reads chosen values and device status from Settings > Companion.
                 if !FileSharedValueStorage.isTestHost() { CompanionMonitor.shared.start() }
 
-                // Watches all of these for the toolbar's "offline" pill (only looks, never connects).
-                if !FileSharedValueStorage.isTestHost() { ConnectionHealthCenter.shared.start() }
-
                 advanceLaunchGateIfNeeded()
             }
 

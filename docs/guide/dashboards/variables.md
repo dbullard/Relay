@@ -19,6 +19,17 @@ Each row also shows its status, such as **Never received** until Relay has heard
 
 Because suggestions use the names you saved for your devices, a battery or RF value is easy to recognize. See [Wireless devices](../integrations/wireless-devices.md) for how to add and name your devices.
 
+## Online or offline
+
+Relay adds a value such as `integration_iem_rack_online` for each device it is watching: Shure and Sennheiser receivers, KLANG processors, and Resolume. It is `true` while the device answers and `false` when it stops.
+
+- The value appears once Relay has watched the device, so go into Live Mode with it connected first.
+- While Relay isn't watching a device, its value is marked out of date instead of `false`. That includes receivers outside Live Mode, and Resolume while no Resolume tile is on screen.
+- Using a receiver's online value in a tile or automation keeps Relay connected to that receiver in Live Mode.
+- `integration_<device>_enabled` is different: it only says the device is switched on in Settings.
+
+To act on one, use the [Value trigger](nodes/triggers.md#value-preview).
+
 ## Add a custom variable
 
 1. Open the Variables window.
