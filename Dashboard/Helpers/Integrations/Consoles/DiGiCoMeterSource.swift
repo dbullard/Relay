@@ -449,6 +449,7 @@ final class DiGiCoMeterSource: ConsoleMeterSource {
 
     private func renew() {
         guard isRunning else { return }
+        if connection == nil { openConnection() }
         updateTransport()
         if isRelayed == true {
             DiGiCoIPadShareController.shared.setRelayMeterAddresses(subscriptions.map(\.address), for: deviceID)
@@ -500,6 +501,24 @@ final class DiGiCoMeterSource: ConsoleMeterSource {
         self.connection = connection
         connectionReady = false
         connection.start(queue: queue)
+        discardReplies(on: connection)
+    }
+
+    /// Keeps a read waiting, though the console answers on the reply port. Without one,
+    /// consoles that refuse the packets can keep Network.framework's shared queue spinning,
+    /// which can hold up every other connection in the app (see `OSCManager`).
+    private nonisolated func discardReplies(on connection: NWConnection) {
+        connection.receiveMessage { [weak self] _, _, _, error in
+            if let error {
+                Task { @MainActor [weak self] in
+                    guard let self, self.connection === connection else { return }
+                    self.closeConnection() // The next renewal opens a new one.
+                    self.failure = "Couldn't reach \(self.host): \(error.localizedDescription)"
+                }
+            } else if connection.state == .ready {
+                self?.discardReplies(on: connection)
+            }
+        }
     }
 
     private func closeConnection() {
