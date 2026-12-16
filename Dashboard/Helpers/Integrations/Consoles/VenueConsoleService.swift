@@ -172,6 +172,16 @@ final class VenueConsoleService: ObservableObject {
         }
         oscConnection = conn
         conn.start(queue: .global(qos: .userInitiated))
+        conn.discardReplies(isStream: transportMode == .tcp) { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                // Forget it before closing, so the next send opens a new connection.
+                if let self, self.oscConnection === conn {
+                    self.oscConnection = nil
+                    self.connectionStatus = .disconnected
+                }
+                conn.cancel()
+            }
+        }
     }
 
     // MARK: - Trigger values
