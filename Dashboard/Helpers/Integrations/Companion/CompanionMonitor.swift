@@ -2,8 +2,9 @@
 //  CompanionMonitor.swift
 //  Relay
 //
-//  Reads the values chosen in Settings › Companion about once a second. Companion can't send
-//  changes over HTTP, so Relay has to ask.
+//  Reads the values chosen in Settings › Companion about once a second, and how the devices
+//  Companion controls are doing every 5 seconds. Companion can't send changes over HTTP, so
+//  Relay has to ask.
 //
 
 import Combine
@@ -21,6 +22,10 @@ struct CompanionReading: Equatable {
     var values: [CompanionVariable: SharedValuePayload] = [:]
     /// Chosen values Companion says it doesn't have.
     var missing: Set<CompanionVariable> = []
+    /// The devices it controls, as it last listed them. Nil until it has.
+    var devices: [CompanionDevice]?
+    /// False when it answers but is too old to list its devices.
+    var listsDevices = true
 }
 
 enum CompanionValueParser {
@@ -45,9 +50,10 @@ final class CompanionMonitor: ObservableObject {
     /// From the end of one pass to the start of the next, so passes never overlap.
     private static let interval: Duration = .seconds(1)
     private static let retryInterval: Duration = .seconds(5)
+    private static let devicesInterval: Duration = .seconds(5)
     private static let requestsAtOnce = 4
 
-    /// By connection. Nothing here means it hasn't been read yet, or isn't read at all.
+    /// By connection. Nothing here means it hasn't been read yet, or is turned off.
     @Published private(set) var readings: [UUID: CompanionReading] = [:]
 
     /// The parts of a connection that decide what is read.
@@ -56,7 +62,7 @@ final class CompanionMonitor: ObservableObject {
         var values: [CompanionVariable]
 
         init?(_ profile: CompanionProfile) {
-            guard profile.isEnabled, !profile.watchedValues.isEmpty else { return nil }
+            guard profile.isEnabled else { return nil }
             endpoint = profile.endpoint
             values = profile.watchedValues
         }
@@ -94,12 +100,22 @@ final class CompanionMonitor: ObservableObject {
         }
         for (id, next) in wanted where loops[id] == nil {
             let profile = next.profile
+            let readsValues = !profile.watchedValues.isEmpty
             loops[id] = (next.target, Task { [weak self] in
+                var devicesDue = ContinuousClock.now
                 while !Task.isCancelled {
-                    await self?.readOnce(profile)
+                    if readsValues { await self?.readOnce(profile) }
+                    if !readsValues || (self?.isAnswering(id) == true && .now >= devicesDue) {
+                        await self?.readDevices(profile)
+                        devicesDue = .now + Self.devicesInterval
+                    }
                     guard let self, !Task.isCancelled else { return }
-                    let failed = if case .failed = readings[id]?.link { true } else { false }
-                    try? await Task.sleep(for: failed ? Self.retryInterval : Self.interval)
+                    if !isAnswering(id) {
+                        devicesDue = .now
+                        try? await Task.sleep(for: Self.retryInterval)
+                    } else {
+                        try? await Task.sleep(for: readsValues ? Self.interval : Self.devicesInterval)
+                    }
                 }
             })
         }
@@ -140,6 +156,32 @@ final class CompanionMonitor: ObservableObject {
                 }
             }
         }
+        publish(reading, for: profile)
+    }
+
+    /// Asks which devices it controls and how they're doing. With values chosen, those decide
+    /// whether Companion is answering; without, this does.
+    func readDevices(_ profile: CompanionProfile) async {
+        let answer = await client.devices(at: profile.endpoint)
+        var reading = readings[profile.id] ?? CompanionReading(link: .connected)
+        let decidesLink = profile.watchedValues.isEmpty
+        if decidesLink { reading.link = .connected }
+        switch answer {
+        case .success(let devices):
+            reading.devices = devices
+            reading.listsDevices = true
+        case .failure(.notSupported):
+            reading.devices = nil
+            reading.listsDevices = false
+        case .failure(let error):
+            if decidesLink { reading.link = .failed(error) }
+        }
+        publish(reading, for: profile)
+    }
+
+    private func isAnswering(_ id: UUID) -> Bool { readings[id]?.link == .connected }
+
+    private func publish(_ reading: CompanionReading, for profile: CompanionProfile) {
         // The connection changed while waiting: this answer is about the old one.
         guard !Task.isCancelled, reading != readings[profile.id] else { return }
         if case .failed(let error) = reading.link, readings[profile.id]?.link != reading.link {

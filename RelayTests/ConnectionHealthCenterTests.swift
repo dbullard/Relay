@@ -17,12 +17,30 @@ final class ConnectionHealthCenterTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_000_000)
 
     func testShure() {
-        XCTAssertEqual(Center.shureEntry(id: id, name: "RX1", isConnected: true, lastError: "old").state, .online)
-        XCTAssertNil(Center.shureEntry(id: id, name: "RX1", isConnected: true, lastError: "old").detail)
-        XCTAssertEqual(Center.shureEntry(id: id, name: "RX1", isConnected: false, lastError: nil).state, .connecting)
-        let down = Center.shureEntry(id: id, name: "RX1", isConnected: false, lastError: "Connection refused")
-        XCTAssertEqual(down.state, .offline)
-        XCTAssertEqual(down.detail, "Connection refused")
+        XCTAssertEqual(Center.shureEntry(id: id, name: "RX1", isBeingRead: true, isConnected: true, lastError: "old")?.state, .online)
+        XCTAssertNil(Center.shureEntry(id: id, name: "RX1", isBeingRead: true, isConnected: true, lastError: "old")?.detail)
+        XCTAssertEqual(Center.shureEntry(id: id, name: "RX1", isBeingRead: true, isConnected: false, lastError: nil)?.state, .connecting)
+        let down = Center.shureEntry(id: id, name: "RX1", isBeingRead: true, isConnected: false, lastError: "Connection refused")
+        XCTAssertEqual(down?.state, .offline)
+        XCTAssertEqual(down?.detail, "Connection refused")
+    }
+
+    /// Edit Mode disconnects receivers on purpose, so that isn't a fault.
+    func testShureIsSkippedWhileNotBeingRead() {
+        XCTAssertNil(Center.shureEntry(id: id, name: "RX1", isBeingRead: false, isConnected: false, lastError: nil))
+        XCTAssertNil(Center.shureEntry(id: id, name: "RX1", isBeingRead: false, isConnected: false, lastError: "Connection refused"))
+    }
+
+    /// Relay never connects to a PSM 900, which has no network control.
+    func testPSM900IsNeverRead() {
+        func device(_ name: String, model: String?) -> ExternalDeviceConfig {
+            var device = ExternalDeviceConfig(name: name, kind: .shureWireless, host: "192.0.2.20", port: 2202)
+            device.shureModelIdentifier = model
+            return device
+        }
+        XCTAssertTrue(ShureWirelessService.isOfflinePlaceholder(device("IEM", model: "PSM900")))
+        XCTAssertTrue(ShureWirelessService.isOfflinePlaceholder(device("PSM 900 rack", model: nil)))
+        XCTAssertFalse(ShureWirelessService.isOfflinePlaceholder(device("Vocals", model: "ULXD4Q")))
     }
 
     func testSennheiserIsSkippedWhileNotBeingRead() {
@@ -46,8 +64,8 @@ final class ConnectionHealthCenterTests: XCTestCase {
         XCTAssertEqual(Center.resolumeEntry(state: .error("HTTP 500"))?.state, .offline)
     }
 
-    func testStuckConnectingCountsAsOfflineAndSinceIsKept() {
-        let connecting = Center.shureEntry(id: id, name: "RX1", isConnected: false, lastError: nil)
+    func testStuckConnectingCountsAsOfflineAndSinceIsKept() throws {
+        let connecting = try XCTUnwrap(Center.shureEntry(id: id, name: "RX1", isBeingRead: true, isConnected: false, lastError: nil))
         var list = Center.settle([connecting], previous: [], now: t0)
         XCTAssertEqual(list.first?.state, .connecting)
         XCTAssertEqual(list.first?.since, t0)
@@ -60,7 +78,7 @@ final class ConnectionHealthCenterTests: XCTestCase {
         XCTAssertEqual(list.first?.state, .offline)
         XCTAssertEqual(list.first?.detail, Center.stillConnectingDetail)
 
-        let online = Center.shureEntry(id: id, name: "RX1", isConnected: true, lastError: nil)
+        let online = try XCTUnwrap(Center.shureEntry(id: id, name: "RX1", isBeingRead: true, isConnected: true, lastError: nil))
         list = Center.settle([online], previous: list, now: t0.addingTimeInterval(40))
         XCTAssertEqual(list.first?.state, .online)
         XCTAssertEqual(list.first?.since, t0.addingTimeInterval(40))

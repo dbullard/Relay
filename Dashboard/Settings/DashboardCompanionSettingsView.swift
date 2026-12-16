@@ -2,8 +2,8 @@
 //  DashboardCompanionSettingsView.swift
 //  Relay
 //
-//  Settings › Companion: the Companion computers Relay can press buttons on and read values
-//  from.
+//  Settings › Companion: the Companion computers Relay can press buttons on, read values from
+//  and watch the devices of.
 //
 
 import SwiftUI
@@ -33,7 +33,7 @@ struct DashboardCompanionSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Text("Press Bitfocus Companion buttons and set its custom variables from automations and Button tiles. Use its values as Relay variables.")
+                Text("Press Bitfocus Companion buttons and set its custom variables from automations and Button tiles. Use its values as Relay variables, and see when a device it controls stops working.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -165,16 +165,21 @@ struct DashboardCompanionSettingsView: View {
 
     // MARK: Status
 
-    /// What the last test said, unless reading its values has said something newer.
+    /// What the last test said, unless the regular reading has said something newer.
     private func status(_ profile: CompanionProfile) -> Check? {
         let check = checks[profile.id]
         guard check != .checking, let reading = monitor.readings[profile.id] else { return check }
         switch reading.link {
         case .failed(let error): return .failed(error.readingDescription)
         case .connected:
+            if let devices = reading.devices { return .passed(Self.connectedText(devices)) }
             if case .passed = check { return check }
             return .passed("Connected")
         }
+    }
+
+    private static func connectedText(_ devices: [CompanionDevice]) -> String {
+        "Connected · \(devices.count) \(devices.count == 1 ? "device" : "devices")"
     }
 
     private func valuesText(_ profile: CompanionProfile) -> String? {
@@ -217,7 +222,7 @@ struct DashboardCompanionSettingsView: View {
               current.endpoint == profile.endpoint, current.isEnabled else { return }
         switch result {
         case .success(let devices):
-            checks[profile.id] = .passed("Connected · \(devices.count) \(devices.count == 1 ? "device" : "devices")")
+            checks[profile.id] = .passed(Self.connectedText(devices))
         case .failure(.notSupported):
             checks[profile.id] = .passed("Something answered, but it didn't list its devices. That needs Companion 4.3 or later.")
         case .failure(let error):
@@ -292,6 +297,12 @@ private struct CompanionProfileEditorSheet: View {
 
             Divider()
             valuesToRead
+
+            // Only for the Companion that is being read now: a new address may have other devices.
+            if working.isEnabled, endpoint == initial.endpoint, let reading = monitor.readings[working.id] {
+                Divider()
+                devices(reading)
+            }
 
             HStack {
                 Spacer()
@@ -425,6 +436,76 @@ private struct CompanionProfileEditorSheet: View {
     private func relayName(_ variable: CompanionVariable) -> String? {
         let key = SharedValueCatalog.companionKey(for: variable, profileID: working.id)
         return SharedValueStore.shared.snapshot.values.first { $0.binding == .system(key: key) }?.token
+    }
+
+    // MARK: Devices
+
+    private func devices(_ reading: CompanionReading) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Devices")
+                .font(.headline)
+            if let devices = reading.devices, !devices.isEmpty {
+                Text("When one stops working, Relay shows it in the toolbar. Turn off the ones you don't want to hear about.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if devices.count > 4 {
+                    ScrollView { deviceRows(devices, isCurrent: reading.link == .connected) }
+                        .frame(height: 160)
+                } else {
+                    deviceRows(devices, isCurrent: reading.link == .connected)
+                }
+            } else {
+                Text(noDevicesText(reading))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func noDevicesText(_ reading: CompanionReading) -> String {
+        if case .failed(let error) = reading.link { return error.readingDescription }
+        return reading.listsDevices ? "Companion doesn't control any devices yet." : CompanionError.notSupported.localizedDescription
+    }
+
+    private func deviceRows(_ devices: [CompanionDevice], isCurrent: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(devices.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }, id: \.id) { device in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: device.label)
+                            .lineLimit(1)
+                        Text(verbatim: isCurrent ? Self.statusText(device) : "Not known: Companion isn't answering")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    Toggle(isOn: reportsProblems(device)) { Text(verbatim: "Show problems with \(device.label)") }
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .help("Show problems with this device")
+                }
+                .padding(.trailing, devices.count > 4 ? 12 : 0)
+            }
+        }
+    }
+
+    private static func statusText(_ device: CompanionDevice) -> String {
+        guard device.enabled else { return "Turned off in Companion" }
+        guard let health = ConnectionHealthCenter.companionDeviceHealth(device) else { return "No status" }
+        return [health.state.label, health.detail].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func reportsProblems(_ device: CompanionDevice) -> Binding<Bool> {
+        Binding(
+            get: { !working.ignoredDeviceIDs.contains(device.id) },
+            set: { isOn in
+                working.ignoredDeviceIDs.removeAll { $0 == device.id }
+                if !isOn { working.ignoredDeviceIDs.append(device.id) }
+            }
+        )
     }
 
     private static let portFormatter: NumberFormatter = {

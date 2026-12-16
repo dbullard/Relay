@@ -167,13 +167,12 @@ final class CompanionValuesTests: XCTestCase {
         XCTAssertEqual(stub.requests.count, asked)
     }
 
-    func testAsksNothingWithoutChosenValues() async {
-        let stub = CompanionTestStub(status: 200, body: "3")
+    func testWithoutChosenValuesOnlyTheDevicesAreAskedFor() async {
+        let stub = CompanionTestStub(status: 200, body: "[]")
         let monitor = monitor(stub, profile(reading: []))
         monitor.start()
-        try? await Task.sleep(for: .milliseconds(100))
-        XCTAssertTrue(stub.requests.isEmpty)
-        XCTAssertTrue(monitor.readings.isEmpty)
+        await wait { !monitor.readings.isEmpty }
+        XCTAssertEqual(stub.paths, ["/api/connections"])
         monitor.stop()
     }
 
@@ -199,7 +198,8 @@ final class CompanionValuesTests: XCTestCase {
         monitor.start()
         await wait { monitor.readings[booth.id]?.values.count == 2 }
         store.profiles[0].watchedValues = [message]
-        XCTAssertEqual(monitor.readings[booth.id], CompanionReading(link: .connected, values: [message: .number(3)], missing: []))
+        XCTAssertEqual(monitor.readings[booth.id]?.link, .connected)
+        XCTAssertEqual(monitor.readings[booth.id]?.values, [message: .number(3)])
         monitor.stop()
     }
 
@@ -240,6 +240,12 @@ final class CompanionValuesTests: XCTestCase {
         let found = SharedValueCatalog.companionObservations(
             profile: profile("", reading: [program]), reading: CompanionReading(link: .connected))
         XCTAssertEqual(found.map(\.name), ["companion_connected"])
+    }
+
+    /// Relay reads every connection's devices, but one used only for pressing buttons adds no variables.
+    func testAConnectionWithoutChosenValuesAddsNoVariables() {
+        XCTAssertEqual(SharedValueCatalog.companionObservations(
+            profile: profile(reading: []), reading: CompanionReading(link: .connected, devices: [])), [])
     }
 
     func testDisconnectedValuesKeepTheirLastValue() {

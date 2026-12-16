@@ -2352,6 +2352,18 @@ final class ShureWirelessService: ObservableObject {
         return endpointIdentity(for: config)
     }
 
+    /// A PSM 900 has no network control, so Relay lists it but never connects to it.
+    nonisolated static func isOfflinePlaceholder(_ device: ExternalDeviceConfig) -> Bool {
+        let name = device.name.uppercased()
+        return device.shureModelIdentifier?.uppercased() == "PSM900" || name.contains("PSM 900") || name.contains("PSM900")
+    }
+
+    /// True while Relay is trying to keep a connection to this receiver. Edit Mode closes it.
+    var isBeingRead: Bool {
+        guard let device else { return false }
+        return liveModeEnabled && !Self.isOfflinePlaceholder(device)
+    }
+
     private static func endpointIdentity(for device: ExternalDeviceConfig) -> String {
         let host = device.host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if isUdpOnlyShureDevice(device) {
@@ -2644,13 +2656,12 @@ final class ShureWirelessService: ObservableObject {
         // Respect the PSM900 offline placeholder behavior.
         let modelCode = device.shureModelIdentifier?.uppercased()
         let upperName = device.name.uppercased()
-        let isPSM900 = (modelCode == "PSM900") || upperName.contains("PSM 900") || upperName.contains("PSM900")
         let isP10T = (modelCode?.contains("P10T") ?? false) || upperName.contains("P10T")
         let isIemDevice = (modelCode?.contains("ADTD") ?? false)
             || (modelCode?.contains("ADTQ") ?? false)
             || upperName.contains("ADTD")
             || upperName.contains("ADTQ")
-        if isPSM900 { return }
+        if isOfflinePlaceholder(device) { return }
 
 #if DEBUG
         let start = Date()
@@ -3845,13 +3856,7 @@ final class ShureWirelessService: ObservableObject {
         // network connection for them, since they don't expose a network API
         // in this workflow. The module UI simply shows the configured device
         // and channel name without live data.
-        let modelCode = device.shureModelIdentifier?.uppercased()
-        let upperName = device.name.uppercased()
-        let isPSM900 = (modelCode == "PSM900")
-            || upperName.contains("PSM 900")
-            || upperName.contains("PSM900")
-
-        if isPSM900 {
+        if Self.isOfflinePlaceholder(device) {
             if Self.isVerboseLogging {
                 print("[ShureWirelessService] PSM900 placeholder configured; skipping network connection for \(device.name)")
             }

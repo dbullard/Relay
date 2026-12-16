@@ -192,9 +192,10 @@ enum SharedValueCatalog {
         return result
     }
 
-    /// The values chosen from a Companion, and whether it's answering. Keys use what Companion
+    /// The values chosen from a Companion, and whether it's answering; nothing if none are chosen. Keys use what Companion
     /// calls each value, so taking one away and choosing it again brings back the same variable.
     static func companionObservations(profile: CompanionProfile, reading: CompanionReading) -> [SharedValueCatalogObservation] {
+        guard !profile.watchedValues.isEmpty else { return [] }
         let isConnected = reading.link == .connected
         let key = "companion:\(profile.id):"
         let connection = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)

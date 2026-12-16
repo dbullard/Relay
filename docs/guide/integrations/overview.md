@@ -11,7 +11,7 @@ Software connections (Planning Center, ProPresenter, Live Stream, Smart Lights) 
 - [Planning Center](planning-center.md) — Display service plans, team assignments, and Services Live on your dashboard.
 - [ProPresenter](propresenter.md) — Show live slide status and trigger ProPresenter actions from Automation View.
 - [Resolume `Preview`](resolume.md) — See what each layer is playing with time left, and fire clips or columns from Automation View.
-- [Companion `Preview`](companion.md) — Press Bitfocus Companion buttons from a button or an automation, and show its values on your dashboard.
+- [Companion `Preview`](companion.md) — Press Bitfocus Companion buttons from a button or an automation, show its values on your dashboard, and see when a device it controls stops working.
 - [YouTube Live `Preview`](youtube-live.md) — Monitor viewer count, broadcast status, and stream health for a live broadcast.
 - [Music `Preview`](music.md) — Play, skip, set the volume and fade Spotify or Apple Music from a tile, a button or an automation.
 - [NDI Video `Preview`](ndi.md) — Monitor NDI® video sources over the network with quality tiers and NIC-aware routing.
