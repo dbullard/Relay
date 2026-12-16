@@ -25,6 +25,18 @@ final class ConnectionHealthCenterTests: XCTestCase {
         XCTAssertEqual(down.detail, "Connection refused")
     }
 
+    /// Relay never connects to a PSM 900, which has no network control.
+    func testPSM900IsNeverRead() {
+        func device(_ name: String, model: String?) -> ExternalDeviceConfig {
+            var device = ExternalDeviceConfig(name: name, kind: .shureWireless, host: "192.0.2.20", port: 2202)
+            device.shureModelIdentifier = model
+            return device
+        }
+        XCTAssertTrue(ShureWirelessService.isOfflinePlaceholder(device("IEM", model: "PSM900")))
+        XCTAssertTrue(ShureWirelessService.isOfflinePlaceholder(device("PSM 900 rack", model: nil)))
+        XCTAssertFalse(ShureWirelessService.isOfflinePlaceholder(device("Vocals", model: "ULXD4Q")))
+    }
+
     func testSennheiserIsSkippedWhileNotBeingRead() {
         XCTAssertNil(Center.sennheiserEntry(id: id, name: "EW", state: .disconnected, lastError: nil))
         XCTAssertEqual(Center.sennheiserEntry(id: id, name: "EW", state: .connected, lastError: nil)?.state, .online)

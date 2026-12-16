@@ -3,9 +3,10 @@
 //  Relay
 //
 //  One list of how each live connection is doing (Shure and Sennheiser receivers, KLANG
-//  processors, Resolume), and the last automation sends that failed, so a drop shows even
-//  when the tile or the Automation view that would show it isn't on screen. Read from the
-//  services Relay already runs: this never connects to anything itself.
+//  processors, Resolume, Companion and the devices it controls), and the last automation sends
+//  that failed, so a drop shows even when the tile or the Automation view that would show it
+//  isn't on screen. Read from the services Relay already runs: this never connects to anything
+//  itself.
 //
 
 import Combine
@@ -93,7 +94,10 @@ final class ConnectionHealthCenter: ObservableObject {
         }
     }
 
-    /// Starts listening for failures and refreshing every 2 seconds. Safe to call again.
+    /// Starts listening for failures and refreshing every 2 seconds. Called with the
+    /// variables when Relay opens: the
+    /// pill can't do it from `onAppear`, which never runs while the pill is hidden. Safe to call
+    /// again.
     func start() {
         guard timer == nil else { return }
         listenForFailures()
@@ -122,7 +126,7 @@ final class ConnectionHealthCenter: ObservableObject {
         for device in devices where device.isEnabled && device.kind == .shureWireless {
             // Only receivers a tile or trigger is reading; never make a service here.
             // Outside Live Mode Relay hangs up, which isn't the receiver being offline.
-            guard let service = ShureWirelessService.existing(for: device.id), service.liveModeEnabled else { continue }
+            guard let service = ShureWirelessService.existing(for: device.id), service.isBeingRead else { continue }
             raw.append(Self.shureEntry(
                 id: device.id, name: device.name, isConnected: service.isConnected, lastError: service.lastError,
                 answers: Answers(lastHeardAt: service.lastHeardAt, now: now)
@@ -149,6 +153,10 @@ final class ConnectionHealthCenter: ObservableObject {
         }
 
         raw += Self.resolumeEntries(monitors: ResolumePlaybackMonitor.running, profiles: ResolumeProfilesStore.shared.profiles)
+
+        for profile in CompanionProfilesStore.shared.profiles {
+            raw += Self.companionEntries(profile: profile, reading: CompanionMonitor.shared.readings[profile.id])
+        }
 
         let next = Self.settle(raw, previous: entries, now: now)
         if next != entries { entries = next }
@@ -249,6 +257,49 @@ final class ConnectionHealthCenter: ObservableObject {
                 id: "resolume.\(profile?.id.uuidString ?? endpoint.display)", name: profile?.name ?? "Resolume",
                 kind: "Resolume", systemImage: "film.stack", state: state, detail: detail
             )
+        }
+    }
+
+    /// Companion itself, then each device it controls. While Companion isn't answering nothing is
+    /// known about its devices, so that is one problem rather than one for each.
+    nonisolated static func companionEntries(profile: CompanionProfile, reading: CompanionReading?) -> [ConnectionHealthEntry] {
+        guard profile.isEnabled, let reading else { return [] }
+        let id = "companion.\(profile.id.uuidString)"
+        var companion = ConnectionHealthEntry(
+            id: id, name: profile.displayName, kind: "Companion", systemImage: "square.grid.3x2", state: .online
+        )
+        if case .failed(let error) = reading.link {
+            companion.state = .offline
+            companion.detail = error.readingDescription
+            return [companion]
+        }
+        return [companion] + (reading.devices ?? []).compactMap { device in
+            guard !profile.ignoredDeviceIDs.contains(device.id), let health = companionDeviceHealth(device) else { return nil }
+            return ConnectionHealthEntry(
+                id: "\(id).\(device.id)", name: device.label, kind: "Companion device", systemImage: "square.grid.3x2",
+                state: health.state, detail: health.detail
+            )
+        }
+    }
+
+    /// Nil when the device is switched off in Companion or has no status. Goes by the status
+    /// itself, because Companion's categories don't say whether a device works: "Connecting" is
+    /// an error there, and "Authentication Failure" only a warning.
+    nonisolated static func companionDeviceHealth(_ device: CompanionDevice) -> (state: ConnectionHealthState, detail: String?)? {
+        guard device.enabled, let category = device.status?.category else { return nil }
+        let level = device.status?.level ?? ""
+        let message = device.status?.message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if category == "good" { return (.online, nil) }
+        // Some modules say "Disconnected" here, with "Connecting" as the message.
+        if message.lowercased() == "connecting" { return (.connecting, nil) }
+        switch level.lowercased() {
+        case "connecting", "initializing":
+            return (.connecting, message.isEmpty ? nil : message)
+        case "warning":
+            return (.online, message.isEmpty ? "Warning" : message)
+        default:
+            let reason = message.isEmpty ? level : message
+            return (.offline, reason.isEmpty ? nil : reason)
         }
     }
 
@@ -390,7 +441,6 @@ struct ConnectionHealthPill: View {
                 }
             }
         }
-        .onAppear { center.start() }
     }
 }
 
@@ -514,6 +564,5 @@ struct ConnectionHealthSidebarSection: View {
                 }
             }
         }
-        .onAppear { center.start() }
     }
 }

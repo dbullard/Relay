@@ -118,11 +118,12 @@ enum SharedValueCatalog {
 
     /// Whether each device Relay is watching answers. A device that's still connecting has no
     /// reading, so its last one goes out of date instead of claiming it's offline.
+    /// Companion has its own value for this, ending in `_connected`.
     static func onlineObservations(_ entries: [ConnectionHealthEntry]) -> [SharedValueCatalogObservation] {
         entries.compactMap { entry in
             // "shure.<device id>"
             let parts = entry.id.split(separator: ".", maxSplits: 1).map(String.init)
-            guard entry.state != .connecting, parts.count == 2, UUID(uuidString: parts[1]) != nil else { return nil }
+            guard entry.state != .connecting, parts.count == 2, parts[0] != "companion", UUID(uuidString: parts[1]) != nil else { return nil }
             return SharedValueCatalogObservation(
                 key: "integration:\(parts[1]):\(parts[0])\(onlineKeySuffix)",
                 name: "integration_\(entry.name)_online",
@@ -217,9 +218,10 @@ enum SharedValueCatalog {
         return result
     }
 
-    /// The values chosen from a Companion, and whether it's answering. Keys use what Companion
+    /// The values chosen from a Companion, and whether it's answering; nothing if none are chosen. Keys use what Companion
     /// calls each value, so taking one away and choosing it again brings back the same variable.
     static func companionObservations(profile: CompanionProfile, reading: CompanionReading) -> [SharedValueCatalogObservation] {
+        guard !profile.watchedValues.isEmpty else { return [] }
         let isConnected = reading.link == .connected
         let key = "companion:\(profile.id):"
         let connection = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)

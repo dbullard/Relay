@@ -15,6 +15,9 @@ nonisolated struct CompanionProfile: Codable, Identifiable, Equatable, Sendable 
     var isEnabled = true
     /// The values Relay reads from it and offers as variables.
     var watchedValues: [CompanionVariable] = []
+    /// Devices it controls whose problems Relay doesn't show. A list rather than a set, so the
+    /// same choices are always saved the same way.
+    var ignoredDeviceIDs: [String] = []
 
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -42,8 +45,9 @@ extension CompanionProfile {
         name = try container.decode(String.self, forKey: .name)
         endpoint = try container.decode(CompanionEndpoint.self, forKey: .endpoint)
         isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
-        // Missing from connections saved before Relay could read values.
+        // Missing from connections saved before Relay read values and devices.
         watchedValues = (try? container.decodeIfPresent([CompanionVariable].self, forKey: .watchedValues)) ?? []
+        ignoredDeviceIDs = (try? container.decodeIfPresent([String].self, forKey: .ignoredDeviceIDs)) ?? []
     }
 }
 

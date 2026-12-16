@@ -1,6 +1,6 @@
-# Companion: press buttons and read values
+# Companion: press buttons, read values and watch devices
 
-Press Bitfocus Companion buttons, and set its custom variables, from Relay's automations and Button tiles. Show its values on your dashboard, or use them in automations. Companion can then run anything you've set up on that button, such as a switcher, a camera or a recorder.
+Press Bitfocus Companion buttons, and set its custom variables, from Relay's automations and Button tiles. Show its values on your dashboard, or use them in automations. See when a device it controls stops working. Companion can then run anything you've set up on that button, such as a switcher, a camera or a recorder.
 
 > [!WARNING]
 > Companion support carries a Preview badge. Try it on a spare Companion page before you rely on it in a live show.
@@ -70,6 +70,26 @@ Good to know:
 - If Companion stops answering, each variable keeps its last value and is marked disconnected.
 - If you rename the variable or its connection in Companion, remove the old one in Relay and add the new one.
 - If two Companions have a value with the same name, Relay adds `_2` to the second. The connection's settings show which name belongs to which.
+
+## See when a device stops working
+
+With Companion 4.3 or later, Relay checks every 5 seconds how the devices Companion controls are doing. If one stops working, the pill in the dashboard's toolbar shows it, for example **1 offline**. Click the pill for the list, with Companion's own reason. The same list is in the Tile Overview, under **Live**.
+
+| Companion says | Relay shows |
+|---|---|
+| OK | Nothing |
+| Connecting or Initializing | Nothing at first, then offline after 30 seconds |
+| Warning | Nothing, because the device is still connected. Its message is in the connection's settings. |
+| Anything else, such as Disconnected, Connection Failure, Bad Configuration or Authentication Failure | Offline, straight away |
+
+If Companion itself stops answering, Relay shows that as one problem, not one for each device. This works with every version of Companion.
+
+To choose which devices you hear about, open `Relay > Settings` → **Companion**, choose **Edit…** on the connection and look under **Devices**. You may want to turn off:
+
+- devices that are often switched off on purpose
+- devices Relay is also connected to itself, such as Shure receivers, which would otherwise be listed twice
+
+Devices turned off in Companion are never shown as a problem. If you only run Companion some of the time, turn off its connection in Relay while it's closed.
 
 ## When Companion doesn't answer
 
