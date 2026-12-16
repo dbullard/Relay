@@ -126,13 +126,15 @@ final class AutomationHistoryChecksTests: XCTestCase {
         let runtime = GraphAutomationRuntime.makeForTesting()
         runtime.history = history
         runtime.setActiveTabsSnapshot([tab], selectedTabId: tab.id)
+        // Real time: the runtime also hears Relay's own once-a-second tick.
         for _ in 0..<3 {
-            now += 1
-            runtime.handleTriggerPoll(now)
+            runtime.handleTriggerPoll(Date())
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         history.flush()
-        XCTAssertEqual(lines().compactMap(\.check), [AutomationCheckSpan(state: .notSetUp, from: midnight + 1, to: midnight + 3)])
+        let found = file.records(from: .distantPast, to: .distantFuture)
+        XCTAssertEqual(Set(found.map(\.nodeID)), [node])
+        XCTAssertEqual(Set(found.compactMap(\.check?.state)), [.notSetUp])
     }
 
     // MARK: Lines

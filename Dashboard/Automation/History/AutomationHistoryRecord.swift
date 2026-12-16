@@ -51,6 +51,7 @@ nonisolated enum AutomationActionOutcome: String, Codable, Sendable {
     case sent
     case failed
     case heldLiveModeOff
+    /// Another computer runs the automations, or Relay was still finding out whether one does.
     case heldOtherComputer
     /// Someone pressed Hold Automations.
     case heldAutomations
@@ -61,7 +62,8 @@ nonisolated struct AutomationHistoryRecord: Codable, Equatable, Sendable {
         /// Without an `appQuit` before it, Relay crashed or was force-quit.
         case appStarted, appQuit
         case liveModeOn, liveModeOff
-        /// Another computer runs the automations, from `holdStarted` to `holdEnded`.
+        /// Another computer runs the automations (or Relay is still finding out whether one
+        /// does), from `holdStarted` to `holdEnded`.
         case holdStarted, holdEnded
         /// Hold Automations was pressed, then let go.
         case automationsHeld, automationsResumed

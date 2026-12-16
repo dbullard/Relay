@@ -80,6 +80,7 @@ final class GraphAutomationRuntime: ObservableObject {
         let flowsToStop = stopsWaitingFlows && isLiveModeOn ? takeRunningFlows() : []
         isLiveModeOn = isLive
         tabSnapshotLock.unlock()
+        history?.liveModeChanged(isOn: isLive)
         flowsToStop.forEach { $0.cancel() }
     }
 
@@ -95,6 +96,7 @@ final class GraphAutomationRuntime: ObservableObject {
         let flowsToStop = isHeld && !automationsHeld ? takeRunningFlows() : []
         automationsHeld = isHeld
         tabSnapshotLock.unlock()
+        history?.automationsHeldChanged(isHeld: isHeld)
         flowsToStop.forEach { $0.cancel() }
     }
 
@@ -155,6 +157,7 @@ final class GraphAutomationRuntime: ObservableObject {
         tabSnapshotLock.lock()
         runnerHold = reason
         tabSnapshotLock.unlock()
+        history?.holdChanged(isHeld: reason != nil)
     }
 
     /// Whether a trigger fire with this `userInfo` may send outside this computer.
@@ -2237,7 +2240,10 @@ final class GraphAutomationRuntime: ObservableObject {
             for event in events {
                 let triggerId = event.sourceNodeId
                 let directConsoleIds = directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: triggerId)
-                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: triggerId) || !directConsoleIds.isEmpty else { continue }
+                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: triggerId) || !directConsoleIds.isEmpty else {
+                    history?.firedNothingLinked(nodeID: triggerId)
+                    continue
+                }
 
                 NotificationCenter.default.post(
                     name: TriggerNodeNotifications.fired,
@@ -2488,18 +2494,23 @@ final class GraphAutomationRuntime: ObservableObject {
         guard !tabs.isEmpty else { return }
         let start = flowStart(userInfo: userInfo)
         let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
+        let runID = history?.fired(nodeID: triggerNodeId)
         for tab in tabs where Self.runsHere(tab, isDeliberate: isDeliberate) {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
 
             let flow = Task { @MainActor in
-                guard self.currentFlowStops() == start.stops else { return }
+                guard self.currentFlowStops() == start.stops else {
+                    self.history?.stoppedWaiting(runID: runID)
+                    return
+                }
                 let startedAt = CFAbsoluteTimeGetCurrent()
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
                 start.apply(to: &context)
+                context.runID = runID
                 await executeGraphFlow(
                     from: triggerNodeId,
                     payload: payload,
@@ -2537,29 +2548,51 @@ final class GraphAutomationRuntime: ObservableObject {
         )
     }
 
-    private func handleSmartLightCompletion(_ note: Notification, outcome: String) {
+    /// Internal so tests can drive it.
+    func handleSmartLightCompletion(_ note: Notification, outcome: String) {
         guard let nodeId = note.userInfo?[SmartLightActionUserInfoKeys.nodeId] as? UUID else { return }
         let userInfo = note.userInfo ?? [:]
         let portId = GraphAutomationTraversal.smartLightOutputPortId(nodeId: nodeId, kind: outcome)
-        runDownstreamActions(from: nodeId, sourcePortId: portId, userInfo: userInfo)
+        runDownstreamActions(from: nodeId, sourcePortId: portId, userInfo: userInfo, isContinuation: true)
     }
 
-    private func runDownstreamActions(from triggerNodeId: UUID, sourcePortId: String, userInfo: [AnyHashable: Any]) {
+    /// Marks a node as held, and remembers why.
+    private func hold(_ nodeId: UUID, key: String, context: GraphActionExecutor.ExecutionContext) {
+        GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: nodeId)
+        let outcome: AutomationActionOutcome
+        switch context.holdStatus {
+        case .heldOutsideLiveMode: outcome = .heldLiveModeOff
+        case .automationsHeld: outcome = .heldAutomations
+        default: outcome = .heldOtherComputer
+        }
+        history?.action(runID: context.runID, nodeID: nodeId, nodeKey: key, outcome: outcome)
+    }
+
+    /// `isContinuation`: a smart light's result going on with the automation that switched it,
+    /// not a new fire.
+    private func runDownstreamActions(
+        from triggerNodeId: UUID, sourcePortId: String, userInfo: [AnyHashable: Any], isContinuation: Bool = false
+    ) {
         recordRuntimeCounter("runtime.downstreamActions.started")
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else { return }
         let start = flowStart(userInfo: userInfo)
         let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
+        let runID = isContinuation ? history?.runID(of: triggerNodeId) : history?.fired(nodeID: triggerNodeId)
         for tab in tabs where Self.runsHere(tab, isDeliberate: isDeliberate) {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
             let flow = Task { @MainActor in
-                guard self.currentFlowStops() == start.stops else { return }
+                guard self.currentFlowStops() == start.stops else {
+                    self.history?.stoppedWaiting(runID: runID)
+                    return
+                }
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
                 start.apply(to: &context)
+                context.runID = runID
                 await executeGraphFlow(
                     from: triggerNodeId,
                     sourcePortId: sourcePortId,
@@ -2714,7 +2747,10 @@ final class GraphAutomationRuntime: ObservableObject {
                 if position.delayNanoseconds > 0 {
                     try? await Task.sleep(nanoseconds: position.delayNanoseconds)
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    history?.stoppedWaiting(runID: run.context.runID)
+                    return
+                }
                 (pending, next) = runRepeats(position, in: run)
             }
             await finish(pending, in: run)
@@ -2746,7 +2782,10 @@ final class GraphAutomationRuntime: ObservableObject {
         in run: FlowRun
     ) -> [FlowWait] {
         // Stopped while waiting (Live mode ended, or Hold Automations): nothing after it runs.
-        guard !Task.isCancelled else { return [] }
+        guard !Task.isCancelled else {
+            history?.stoppedWaiting(runID: run.context.runID)
+            return []
+        }
         let visitKey = "\(sourceNodeId.uuidString)|\(sourcePortId ?? "*")"
         guard !visited.contains(visitKey) else { return [] }
         let nextVisited = visited.union([visitKey])
@@ -2762,7 +2801,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 .map(\.id))
             for nodeId in linkedNodeIds
             where consoleNodeIds.contains(nodeId) || externalDeviceIdForConsoleNode(graph: board.graph, nodeId: nodeId) != nil {
-                GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: nodeId)
+                hold(nodeId, key: "destination.console", context: context)
             }
         }
         for consoleNodeId in linkedNodeIds where context.sendsOutside {
@@ -2770,8 +2809,11 @@ final class GraphAutomationRuntime: ObservableObject {
                 ?? DashboardGraph.ConsoleTriggerSendConfig()
             let sendAssignments = config.assignmentsTriggerNodeId == sourceNodeId
             let sendSnapshots = config.snapshotsTriggerNodeId == sourceNodeId
+            // The console actions below report their own start and result.
+            history?.willRun(nodeID: consoleNodeId, nodeKey: "destination.console", runID: context.runID)
             guard sendAssignments || sendSnapshots else { continue }
             guard let deviceId = externalDeviceIdForConsoleNode(graph: board.graph, nodeId: consoleNodeId) else { continue }
+            history?.action(runID: context.runID, nodeID: consoleNodeId, nodeKey: "destination.console", outcome: .started)
             NotificationCenter.default.post(
                 name: .prodlinkGraphSendAllToConsoles,
                 object: [deviceId],
@@ -2814,7 +2856,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
         for connection in downstream {
             // An earlier branch held the automations (App Control): the rest stops too.
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else {
+                history?.stoppedWaiting(runID: context.runID)
+                return []
+            }
             guard let key = connection.targetGroupKey else { continue }
 
             if key.hasPrefix("action.") {
@@ -2822,9 +2867,10 @@ final class GraphAutomationRuntime: ObservableObject {
                     && board.graph.appControlActionConfigByNodeId[connection.targetNodeId.uuidString]?.actionKind.holdsOrResumes == true
                 if !context.sendsOutside, OutsideActionPolicy.leavesThisComputer(actionKey: key),
                    !(isHoldCommand && context.runsHoldCommands) {
-                    GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: connection.targetNodeId)
+                    hold(connection.targetNodeId, key: key, context: context)
                     continue
                 }
+                history?.action(runID: context.runID, nodeID: connection.targetNodeId, nodeKey: key, outcome: .started)
                 executeActionNode(
                     nodeId: connection.targetNodeId,
                     key: key,
@@ -2836,9 +2882,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
             if key == "destination.vista" {
                 guard context.sendsOutside else {
-                    GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: connection.targetNodeId)
+                    hold(connection.targetNodeId, key: key, context: context)
                     continue
                 }
+                history?.action(runID: context.runID, nodeID: connection.targetNodeId, nodeKey: key, outcome: .started)
                 executeVistaDestinationNode(
                     nodeId: connection.targetNodeId,
                     payload: payload,

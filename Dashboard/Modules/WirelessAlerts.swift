@@ -229,6 +229,8 @@ final class WirelessAlertCenter {
     private var activeBySource: [UUID: [WirelessAlert]] = [:]
     private var soundBySource: [UUID: Bool] = [:]
     private let deliver: Deliver
+    /// Replaceable so tests can read their own.
+    var history: AutomationHistory? = AutomationHistory.shared
 
     init(tracker: WirelessAlertTracker = WirelessAlertTracker(), deliver: Deliver? = nil) {
         self.tracker = tracker
@@ -242,6 +244,7 @@ final class WirelessAlertCenter {
     func report(sourceID: UUID, alerts: [WirelessAlert], playSound: Bool, now: Date = Date()) {
         activeBySource[sourceID] = alerts
         soundBySource[sourceID] = playSound
+        history?.overviewAlertsWatching(true)
         evaluate(now: now)
     }
 
@@ -249,6 +252,7 @@ final class WirelessAlertCenter {
     func removeSource(_ sourceID: UUID, now: Date = Date()) {
         guard activeBySource.removeValue(forKey: sourceID) != nil else { return }
         soundBySource.removeValue(forKey: sourceID)
+        history?.overviewAlertsWatching(!activeBySource.isEmpty)
         evaluate(now: now)
     }
 
@@ -257,6 +261,7 @@ final class WirelessAlertCenter {
         let fresh = tracker.update(active: all, now: now)
         guard !fresh.isEmpty else { return }
         deliver(fresh, soundBySource.values.contains(true))
+        for alert in fresh { history?.overviewAlert(kind: alert.kind.rawValue, subjectID: alert.subjectID) }
     }
 }
 
