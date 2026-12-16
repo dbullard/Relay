@@ -2104,8 +2104,10 @@ final class GraphAutomationRuntime: ObservableObject {
     // MARK: - Trigger -> Action execution
 
     private let wirelessTriggers = WirelessTriggerMonitor()
-    /// Whether the last check had wireless triggers, so one more runs to let receivers go.
-    private var hadWirelessWatches = false
+    private let valueTriggers = ValueTriggerMonitor()
+    /// Whether the last check had any of these triggers, so one more runs to let receivers go
+    /// and forget what the values were.
+    private var hadLiveWatches = false
 
     /// The graph's wireless triggers that are set up and linked to something.
     private func wirelessWatches(in graph: DashboardGraph) -> [WirelessTriggerWatch] {
@@ -2123,30 +2125,52 @@ final class GraphAutomationRuntime: ObservableObject {
             + watches(graph.sennheiserTriggerConfigByNodeId, isShure: false)
     }
 
-    private func checkWirelessTriggers(_ watches: [WirelessTriggerWatch], now: Date) {
-        guard !watches.isEmpty || hadWirelessWatches else { return }
-        hadWirelessWatches = !watches.isEmpty
+    /// The graph's Value triggers that are set up and linked to something.
+    private func valueWatches(in graph: DashboardGraph) -> [ValueTriggerWatch] {
+        graph.valueTriggerConfigByNodeId.compactMap { key, config in
+            guard let id = UUID(uuidString: key), config.isComplete,
+                  hasExecutableDownstreamNodes(graph: graph, triggerNodeId: id)
+                    || !directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: id).isEmpty
+            else { return nil }
+            return ValueTriggerWatch(nodeID: id, config: config)
+        }
+    }
+
+    /// The triggers that read live state on the main thread: wireless receivers and values.
+    private func checkLiveTriggers(wireless: [WirelessTriggerWatch] = [], values: [ValueTriggerWatch] = [], now: Date) {
+        let hasWatches = !wireless.isEmpty || !values.isEmpty
+        guard hasWatches || hadLiveWatches else { return }
+        hadLiveWatches = hasWatches
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                for fire in self.wirelessTriggers.check(watches, now: now) {
-                    var info: [AnyHashable: Any] = [
-                        TriggerNodeUserInfoKeys.triggerNodeId: fire.nodeID,
-                        TriggerNodeUserInfoKeys.payloadText: fire.text,
-                        "source": "runtime.wireless",
-                        "timestamp": now
-                    ]
-                    if let number = fire.number { info[TriggerNodeUserInfoKeys.payloadNumber] = number }
-                    NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
+                for fire in self.wirelessTriggers.check(wireless, now: now) {
+                    Self.postLiveFire(fire.nodeID, text: fire.text, number: fire.number, source: "runtime.wireless", now: now)
+                }
+                for fire in self.valueTriggers.check(values, now: now) {
+                    Self.postLiveFire(fire.nodeID, text: fire.payload.displayValue, number: fire.number,
+                                      boolean: fire.boolean, source: "runtime.value", now: now)
                 }
             }
         }
     }
 
+    private static func postLiveFire(_ nodeID: UUID, text: String, number: Double?, boolean: Bool? = nil, source: String, now: Date) {
+        var info: [AnyHashable: Any] = [
+            TriggerNodeUserInfoKeys.triggerNodeId: nodeID,
+            TriggerNodeUserInfoKeys.payloadText: text,
+            "source": source,
+            "timestamp": now
+        ]
+        if let number { info[TriggerNodeUserInfoKeys.payloadNumber] = number }
+        if let boolean { info[TriggerNodeUserInfoKeys.payloadBoolean] = boolean }
+        NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
+    }
+
     /// The once-a-second check. Internal so tests can drive it.
     func handleTriggerPoll(_ now: Date) {
         guard isEnabled else {
-            checkWirelessTriggers([], now: now)
+            checkLiveTriggers(now: now)
             return
         }
 
@@ -2154,16 +2178,18 @@ final class GraphAutomationRuntime: ObservableObject {
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else {
             updateTimecodeTimer(tabs: [])
-            checkWirelessTriggers([], now: now)
+            checkLiveTriggers(now: now)
             return
         }
 
         var emittedEvents = 0
         var wireless: [WirelessTriggerWatch] = []
+        var values: [ValueTriggerWatch] = []
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
             startMusicMonitoringIfNeeded(graph: graph)
             wireless += wirelessWatches(in: graph)
+            values += valueWatches(in: graph)
             let pollResult = GraphTriggerPoller.poll(graph: graph, now: now)
             let events = pollResult.events
             for metric in pollResult.familyMetrics where metric.configCount > 0 {
@@ -2194,7 +2220,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 )
             }
         }
-        checkWirelessTriggers(wireless, now: now)
+        checkLiveTriggers(wireless: wireless, values: values, now: now)
         let duration = CFAbsoluteTimeGetCurrent() - startedAt
         let details = "tabs=\(tabs.count) events=\(emittedEvents)"
         recordRuntimePerf(

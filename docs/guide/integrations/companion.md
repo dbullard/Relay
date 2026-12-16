@@ -59,7 +59,7 @@ Some useful values from Companion's ATEM connection:
 
 `atem` is the name that connection has in your Companion, so yours may differ. The values offered depend on the device and the Companion module's version.
 
-Relay also adds a variable ending in `_connected`, which is `true` while Companion answers and `false` when it doesn't.
+Relay also adds a variable ending in `_connected`, which is `true` while Companion answers and `false` when it doesn't. To act on that, or on any value here, use the [Value trigger](../dashboards/nodes/triggers.md#value-preview).
 
 > [!WARNING]
 > Values can be a few seconds old. Don't use them for tally or to fire cues.

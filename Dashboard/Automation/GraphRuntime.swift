@@ -214,7 +214,8 @@ struct GraphRuntime {
         return values
     }
 
-    static func universalVariableValuesByName(tab: DashboardTab) -> [String: String] {
+    /// `tab` adds the values that came with a synced tab; nil leaves those out.
+    static func universalVariableValuesByName(tab: DashboardTab?) -> [String: String] {
         var values = SharedValueStore.shared.snapshot.values.reduce(into: [String: String]()) { partialResult, value in
             guard !value.displayValue.isEmpty else { return }
             partialResult[value.name] = value.displayValue
@@ -224,7 +225,7 @@ struct GraphRuntime {
             guard let payload = entry.value.payload else { continue }
             values[entry.tokenName] = payload.displayValue
         }
-        if let groupID = tab.syncGroupID, !tab.syncIsOwner {
+        if let tab, let groupID = tab.syncGroupID, !tab.syncIsOwner {
             for (name, value) in SyncedTabVariableStore.shared.values(for: groupID) {
                 values[name] = value
             }

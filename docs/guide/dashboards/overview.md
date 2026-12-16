@@ -71,7 +71,7 @@ Canvas panning and zooming stay smooth even on dashboards with lots of tiles, an
 
 ## Connection health
 
-When something stops answering, a pill appears in the dashboard's toolbar, for example **2 offline · 1 failed**. It covers Shure and Sennheiser receivers, KLANG processors, Resolume, and automation sends that failed, so you see a drop even when the tile that would show it isn't on screen. Click the pill for the list, with the reason for each. Failed sends stay listed until you choose **Clear**, so one that failed overnight is still there in the morning. The pill is hidden while everything is online.
+When something stops answering, a pill appears in the dashboard's toolbar, for example **2 offline · 1 failed**. It covers Shure and Sennheiser receivers, KLANG processors, Resolume (while a Resolume tile is on screen), and automation sends that failed, so you see a drop even when the tile that would show it isn't on screen. Click the pill for the list, with the reason for each. Failed sends stay listed until you choose **Clear**, so one that failed overnight is still there in the morning. The pill is hidden while everything is online. Receivers are only listed in Live Mode, because Relay disconnects from them outside it.
 
 Linked computers, ProPresenter, Planning Center LIVE, timecode and consoles aren't covered yet.
 

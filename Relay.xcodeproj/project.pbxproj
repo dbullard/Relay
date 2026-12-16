@@ -193,6 +193,8 @@
 				Automation/UI/TriggerNodePreferencesAdapter.swift,
 				Automation/UI/VistaGraphNodeView.swift,
 				Automation/VistaIntegration.swift,
+				Automation/UI/ValueTriggerSettings.swift,
+				Automation/ValueTriggerMonitor.swift,
 				Automation/WirelessTriggerMonitor.swift,
 				DashboardCanvasUndoBridge.swift,
 				DashboardCoreModels.swift,
