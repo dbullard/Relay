@@ -71,9 +71,19 @@ nonisolated final class AutomationHistoryFile: @unchecked Sendable {
         write()
     }
 
-    func clear() {
+    /// Deletes every day. False when some of it is still there.
+    @discardableResult
+    func clear() -> Bool {
         openDay = nil
         for day in days() { try? FileManager.default.removeItem(at: day.url) }
+        return days().isEmpty
+    }
+
+    func savedBytes() -> Int {
+        days().reduce(0) { total, day in
+            let attributes = try? FileManager.default.attributesOfItem(atPath: day.url.path)
+            return total + ((attributes?[.size] as? Int) ?? 0)
+        }
     }
 
     private func line(_ record: AutomationHistoryRecord) -> Data? {

@@ -265,6 +265,64 @@ final class AutomationHistoryRunTests: FlowTestCase {
         XCTAssertFalse(savedText().contains("771"))
     }
 
+    // MARK: Clear History
+
+    func testClearingAlsoDropsWhatIsntSavedYet() async {
+        let check = GraphTriggerCheck(nodeId: trigger, groupKey: "moduleGroup.shure", state: .notMet, reading: 50)
+        for _ in 0..<3 {
+            clock.now += 1
+            history.noteChecks([check], at: clock.now)
+            history.fired(nodeID: trigger)
+        }
+        let sizeBefore = await history.savedBytes()
+        XCTAssertGreaterThan(sizeBefore, 0)
+        let isCleared = await history.clear()
+        XCTAssertTrue(isCleared)
+        XCTAssertEqual(records(), [], "an open stretch or count isn't written back")
+        let sizeAfter = await history.savedBytes()
+        XCTAssertEqual(sizeAfter, 0)
+    }
+
+    func testRecordingCarriesOnAfterClearing() async {
+        let check = GraphTriggerCheck(nodeId: trigger, groupKey: "moduleGroup.shure", state: .notMet, reading: 50)
+        history.setDashboard("board")
+        history.noteChecks([check], at: clock.now)
+        history.fired(nodeID: trigger)
+        _ = await history.clear()
+        clock.now += 5
+        history.noteChecks([check], at: clock.now)
+        history.fired(nodeID: trigger)
+        XCTAssertEqual(records(.check).map(\.check?.from), [clock.now], "nothing from before the clear")
+        XCTAssertEqual(records(.fired).map(\.repeats), [nil])
+        XCTAssertEqual(records(.fired).map(\.dashboardID), ["board"])
+    }
+
+    func testAResultAfterClearingDoesntPointToADeletedFire() async {
+        let run = history.fired(nodeID: trigger)
+        history.action(runID: run, nodeID: first, nodeKey: "action.oscSend", outcome: .started)
+        _ = await history.clear()
+        result(ActionNodeNotifications.proPresenterTriggerSucceeded, [ActionNodeUserInfoKeys.nodeId: first])
+        XCTAssertEqual(records(.action).map(\.outcome), [.sent])
+        XCTAssertNil(records(.action).first?.runID)
+    }
+
+    /// Relay says these again and again, so the new history soon knows them too.
+    func testClearingForgetsTheStateItHadWritten() async {
+        let runtime = recordedRuntime(sendBoard())
+        runtime.setLiveMode(true)
+        _ = await history.clear()
+        runtime.setLiveMode(true)
+        XCTAssertEqual(records().map(\.kind), [.liveModeOn])
+    }
+
+    func testAFileThatCantBeDeletedIsReported() async throws {
+        history.waitForWrites()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        let isCleared = await history.clear()
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        XCTAssertFalse(isCleared)
+    }
+
     // MARK: Wireless Overview alerts
 
     private func alertCenter() -> WirelessAlertCenter {

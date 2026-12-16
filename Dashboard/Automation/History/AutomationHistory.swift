@@ -436,6 +436,35 @@ nonisolated final class AutomationHistory: @unchecked Sendable {
         waitForWrites()
     }
 
+    // MARK: Clear History
+
+    /// Deletes everything recorded so far, including what isn't saved yet. Recording carries
+    /// on. False when some of it couldn't be deleted.
+    func clear() async -> Bool {
+        await withCheckedContinuation { done in forgetAll { done.resume(returning: $0) } }
+    }
+
+    private func forgetAll(then finished: @escaping @Sendable (Bool) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        openSpans.removeAll()
+        changes.removeAll()
+        repeats.removeAll()
+        // A result that comes in later mustn't point to a fire that is gone.
+        lastRuns.removeAll()
+        stoppedRuns.removeAll()
+        // Written again the next time Relay says it.
+        isLive = nil
+        // Queued with `lock` held: after every line from before, ahead of every line after.
+        queue.async { [file] in finished(file.clear()) }
+    }
+
+    func savedBytes() async -> Int {
+        await withCheckedContinuation { done in
+            queue.async { [file] in done.resume(returning: file.savedBytes()) }
+        }
+    }
+
     func waitForWrites() {
         queue.sync {}
     }

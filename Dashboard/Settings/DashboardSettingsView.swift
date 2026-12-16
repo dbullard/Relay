@@ -149,7 +149,8 @@ struct DashboardSettingsView: View {
             case .access: return ["access", "privacy", "permissions"]
             case .preview: return ["beta", "preview", "verbose", "logging", "wireless diagnostics"]
             case .help:
-                return ["logs", "export", "bug", "report", "support", "diagnostic", "reset", "debug"]
+                return ["logs", "export", "bug", "report", "support", "diagnostic", "reset", "debug",
+                        "automation history", "clear history"]
             }
         }
 
@@ -696,6 +697,13 @@ struct DashboardHelpSettingsView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+#if os(macOS)
+            if let history = AutomationHistory.shared {
+                AutomationHistorySettingsSection(history: history)
+                    .padding(.top, 8)
+            }
+#endif
 
 #if DEBUG
             debugSection
