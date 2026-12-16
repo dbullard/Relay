@@ -36,4 +36,30 @@ final class OSCManagerSendResultTests: XCTestCase {
         )
         XCTAssertTrue(sent)
     }
+
+    /// Two devices that refuse Relay's OSC (their app is closed, say) used to keep the Mac's
+    /// shared network queue spinning, which held up messages on Relay's other connections.
+    func testDevicesThatRefuseOSCDontKeepTheNetworkQueueBusy() async throws {
+        for port: UInt16 in [11, 12] { // Nothing listens here, and no other test uses them.
+            XCTAssertTrue(OSCManager.shared.send(
+                to: OSCEndpoint(host: "127.0.0.1", port: port),
+                message: OSCMessage(address: "/cue/go", args: [])
+            ))
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        // Spinning uses a whole core all the time, so one calm moment is enough to pass.
+        var calmest = Double.infinity
+        for _ in 0..<10 where calmest > 0.5 {
+            let cpu = Self.cpuSeconds(), started = Date()
+            try await Task.sleep(nanoseconds: 200_000_000)
+            calmest = min(calmest, (Self.cpuSeconds() - cpu) / Date().timeIntervalSince(started))
+        }
+        XCTAssertLessThan(calmest, 0.5, "cores in use, at the calmest moment")
+    }
+
+    /// Processor time this process has used, on every thread.
+    private static func cpuSeconds() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1_000_000_000
+    }
 }
