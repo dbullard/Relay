@@ -2103,6 +2103,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
     // MARK: - Trigger -> Action execution
 
+    /// What the automations do is remembered here. Nil where no history is kept. Replaceable so
+    /// tests can read their own.
+    var history: AutomationHistory? = AutomationHistory.shared
+
     private let wirelessTriggers = WirelessTriggerMonitor()
     private let valueTriggers = ValueTriggerMonitor()
     /// Whether the last check had any of these triggers, so one more runs to let receivers go
@@ -2125,6 +2129,25 @@ final class GraphAutomationRuntime: ObservableObject {
             + watches(graph.sennheiserTriggerConfigByNodeId, isShure: false)
     }
 
+    /// Linked wireless triggers with no receiver or channel chosen. They're never checked, but
+    /// the history should say why they didn't fire.
+    private func unfinishedWirelessTriggers(in graph: DashboardGraph) -> [GraphTriggerCheck] {
+        guard history != nil else { return [] }
+        func checks(_ configs: [String: DashboardGraph.WirelessTriggerConfig], groupKey: String) -> [GraphTriggerCheck] {
+            configs.compactMap { key, config in
+                guard let id = UUID(uuidString: key),
+                      config.deviceID == nil
+                        || !(config.watchesAnyChannel || config.channelIndex != nil || config.triggerKind.watchesReceiver),
+                      hasExecutableDownstreamNodes(graph: graph, triggerNodeId: id)
+                        || !directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: id).isEmpty
+                else { return nil }
+                return GraphTriggerCheck(nodeId: id, groupKey: groupKey, state: .notSetUp)
+            }
+        }
+        return checks(graph.shureTriggerConfigByNodeId, groupKey: "moduleGroup.shure")
+            + checks(graph.sennheiserTriggerConfigByNodeId, groupKey: "moduleGroup.sennheiser")
+    }
+
     /// The graph's Value triggers that are set up and linked to something.
     private func valueWatches(in graph: DashboardGraph) -> [ValueTriggerWatch] {
         graph.valueTriggerConfigByNodeId.compactMap { key, config in
@@ -2137,8 +2160,12 @@ final class GraphAutomationRuntime: ObservableObject {
     }
 
     /// The triggers that read live state on the main thread: wireless receivers and values.
-    private func checkLiveTriggers(wireless: [WirelessTriggerWatch] = [], values: [ValueTriggerWatch] = [], now: Date) {
-        let hasWatches = !wireless.isEmpty || !values.isEmpty
+    /// `unfinished` triggers aren't checked, only written to the history.
+    private func checkLiveTriggers(
+        wireless: [WirelessTriggerWatch] = [], values: [ValueTriggerWatch] = [],
+        unfinished: [GraphTriggerCheck] = [], now: Date
+    ) {
+        let hasWatches = !wireless.isEmpty || !values.isEmpty || !unfinished.isEmpty
         guard hasWatches || hadLiveWatches else { return }
         hadLiveWatches = hasWatches
         DispatchQueue.main.async { [weak self] in
@@ -2147,6 +2174,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 for fire in self.wirelessTriggers.check(wireless, now: now) {
                     Self.postLiveFire(fire.nodeID, text: fire.text, number: fire.number, source: "runtime.wireless", now: now)
                 }
+                self.history?.noteChecks(self.wirelessTriggers.checks + unfinished, at: now)
                 for fire in self.valueTriggers.check(values, now: now) {
                     Self.postLiveFire(fire.nodeID, text: fire.payload.displayValue, number: fire.number,
                                       boolean: fire.boolean, source: "runtime.value", now: now)
@@ -2185,11 +2213,13 @@ final class GraphAutomationRuntime: ObservableObject {
         var emittedEvents = 0
         var wireless: [WirelessTriggerWatch] = []
         var values: [ValueTriggerWatch] = []
+        var unfinished: [GraphTriggerCheck] = []
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
             startMusicMonitoringIfNeeded(graph: graph)
             wireless += wirelessWatches(in: graph)
             values += valueWatches(in: graph)
+            unfinished += unfinishedWirelessTriggers(in: graph)
             let pollResult = GraphTriggerPoller.poll(graph: graph, now: now)
             let events = pollResult.events
             for metric in pollResult.familyMetrics where metric.configCount > 0 {
@@ -2220,7 +2250,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 )
             }
         }
-        checkLiveTriggers(wireless: wireless, values: values, now: now)
+        checkLiveTriggers(wireless: wireless, values: values, unfinished: unfinished, now: now)
         let duration = CFAbsoluteTimeGetCurrent() - startedAt
         let details = "tabs=\(tabs.count) events=\(emittedEvents)"
         recordRuntimePerf(

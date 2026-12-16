@@ -170,6 +170,7 @@
 				Automation/GraphPorts.swift,
 				Automation/GraphRuntime.swift,
 				Automation/GraphTypes.swift,
+				Automation/History/AutomationHistory.swift,
 				Automation/History/AutomationHistoryFile.swift,
 				Automation/History/AutomationHistoryRecord.swift,
 				Automation/History/AutomationHistoryScrubber.swift,

@@ -31,7 +31,7 @@ final class AutomationHistoryFileTests: XCTestCase {
         let span = AutomationCheckSpan(state: .notMet, from: noon, to: noon + 60, lowest: 41, highest: 80, limit: 25)
         let records = [
             fire(at: noon),
-            AutomationHistoryRecord(at: noon + 60, kind: .check, nodeID: UUID(), nodeKey: "trigger.shure", check: span),
+            AutomationHistoryRecord(at: noon + 60, kind: .check, nodeID: UUID(), nodeKey: "moduleGroup.shure", check: span),
             AutomationHistoryRecord(at: noon + 61, kind: .action, dashboardID: "board", nodeID: UUID(),
                                     nodeKey: "action.oscSend", runID: UUID(), outcome: .failed,
                                     detail: "Connection refused", repeats: 3, until: noon + 90)

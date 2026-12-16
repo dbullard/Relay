@@ -38,13 +38,13 @@ actor FileSharedValueStorage: SharedValueStorage {
 
     /// Whether this process is the copy of Relay that Xcode launches to host unit tests.
     /// Xcode sets these in that copy's environment, including each parallel clone's.
-    static func isTestHost(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+    nonisolated static func isTestHost(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
         ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"]
             .contains { environment[$0] != nil }
     }
 
     /// Whether this process was launched to record Learn Relay clips.
-    static func isTutorialCaptureRun(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    nonisolated static func isTutorialCaptureRun(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
         arguments.contains("-RelayTutorialCapture")
     }
 

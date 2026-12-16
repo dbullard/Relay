@@ -27,7 +27,7 @@ nonisolated enum AutomationCheckState: String, Codable, Sendable {
 /// What one trigger concluded in one check.
 nonisolated struct GraphTriggerCheck: Equatable, Sendable {
     var nodeId: UUID
-    /// "trigger.shure" or "trigger.sennheiser".
+    /// "moduleGroup.shure" or "moduleGroup.sennheiser".
     var groupKey: String
     var state: AutomationCheckState
     var reading: Double?
