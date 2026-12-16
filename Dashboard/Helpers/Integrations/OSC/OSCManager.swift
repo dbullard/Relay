@@ -688,18 +688,27 @@ public final class OSCManager: ObservableObject {
         }
 
         conn.start(queue: sendQueue)
-        discardReplies(on: conn)
         connectionCache[endpoint] = conn
+        discardReplies(on: conn, to: endpoint)
         return conn
     }
 
     /// Keeps a read waiting on a connection Relay only sends on. Without one, two devices that
     /// refuse the OSC (their app is closed, say) keep Network.framework's shared queue spinning,
     /// which can hold up every other connection in the app.
-    private func discardReplies(on conn: NWConnection) {
+    private func discardReplies(on conn: NWConnection, to endpoint: OSCEndpoint) {
         conn.receiveMessage { [weak self] _, _, _, error in
-            guard error == nil else { return conn.cancel() } // The next send opens a new one.
-            if conn.state == .ready { self?.discardReplies(on: conn) }
+            guard let self else { return }
+            guard error == nil else {
+                // Forget it before closing, so a message already waiting on `sendQueue` opens a
+                // new connection instead of being lost on this one.
+                if self.connectionCache[endpoint] === conn {
+                    self.connectionCache.removeValue(forKey: endpoint)
+                }
+                conn.cancel()
+                return
+            }
+            if conn.state == .ready { self.discardReplies(on: conn, to: endpoint) }
         }
     }
 
