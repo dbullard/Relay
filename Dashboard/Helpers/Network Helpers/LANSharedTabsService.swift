@@ -4708,21 +4708,29 @@ private func peerDeviceId(for url: URL) -> String? {
 /// Sends every request at once and returns each answer under its key. A computer that's
 /// asleep or unplugged costs its own timeout alongside the others, instead of holding up every
 /// computer polled after it.
-nonisolated static func fetchConcurrently<Key: Hashable & Sendable>(
-    _ requests: [(key: Key, request: URLRequest)],
+///
+/// Keep the key a plain `String` and build `result` before returning it. With a generic key and
+/// `return (key, .success(try await …))`, Swift 6.4's optimizer left the key unset whenever a
+/// computer answered: Release builds lost the answer or crashed (2.3.0 and 2.3.1), while Debug
+/// builds, and tests calling the generic version, worked.
+nonisolated static func fetchConcurrently(
+    _ requests: [(key: String, request: URLRequest)],
     session: URLSession = .shared
-) async -> [Key: Result<(Data, URLResponse), Error>] {
-    await withTaskGroup(of: (Key, Result<(Data, URLResponse), Error>).self) { group in
+) async -> [String: Result<(Data, URLResponse), Error>] {
+    await withTaskGroup(of: (String, Result<(Data, URLResponse), Error>).self) { group in
         for (key, request) in requests {
             group.addTask {
+                let result: Result<(Data, URLResponse), Error>
                 do {
-                    return (key, .success(try await session.data(for: request)))
+                    let answer = try await session.data(for: request)
+                    result = .success(answer)
                 } catch {
-                    return (key, .failure(error))
+                    result = .failure(error)
                 }
+                return (key, result)
             }
         }
-        var results: [Key: Result<(Data, URLResponse), Error>] = [:]
+        var results: [String: Result<(Data, URLResponse), Error>] = [:]
         for await (key, result) in group {
             results[key] = result
         }
