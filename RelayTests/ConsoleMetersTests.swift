@@ -462,6 +462,24 @@ final class ConsoleMetersModuleModelTests: XCTestCase {
 }
 
 final class DiGiCoMeterTests: XCTestCase {
+    /// Two consoles that refuse the meter requests could keep the Mac's shared network queue
+    /// spinning, which held up Relay's other connections. It didn't happen every time, so
+    /// this tries a few times.
+    @MainActor
+    func testConsolesThatRefuseMetersDontKeepTheNetworkQueueBusy() async throws {
+        for round: UInt16 in 0..<8 {
+            let sources = (0..<2).map { // Nothing listens on these ports.
+                DiGiCoMeterSource(deviceID: UUID(), host: "127.0.0.1", port: 13 + round * 2 + $0, replyPort: 48_123)
+            }
+            sources.forEach { $0.start() }
+            defer { sources.forEach { $0.stop() } }
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let load = try await ProcessLoad.calmest()
+            XCTAssertLessThan(load, 0.5, "cores in use, at the calmest moment")
+            if load >= 0.5 { return }
+        }
+    }
+
     private func values(_ pairs: [(Int32, UInt32)]) -> Data {
         DiGiCoMeterOSC.encodeValues(pairs.map { .init(slot: $0.0, valueTag: UInt8(ascii: "i"), valueBits: $0.1) })
     }

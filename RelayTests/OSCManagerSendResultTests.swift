@@ -48,17 +48,24 @@ final class OSCManagerSendResultTests: XCTestCase {
         }
         try await Task.sleep(nanoseconds: 300_000_000)
 
-        // Spinning uses a whole core all the time, so one calm moment is enough to pass.
+        let load = try await ProcessLoad.calmest()
+        XCTAssertLessThan(load, 0.5, "cores in use, at the calmest moment")
+    }
+}
+
+enum ProcessLoad {
+    /// Cores this process is using, at the calmest of a few moments. A spinning queue uses a
+    /// whole core all the time, so one calm moment shows nothing is spinning.
+    static func calmest() async throws -> Double {
         var calmest = Double.infinity
         for _ in 0..<10 where calmest > 0.5 {
-            let cpu = Self.cpuSeconds(), started = Date()
+            let cpu = cpuSeconds(), started = Date()
             try await Task.sleep(nanoseconds: 200_000_000)
-            calmest = min(calmest, (Self.cpuSeconds() - cpu) / Date().timeIntervalSince(started))
+            calmest = min(calmest, (cpuSeconds() - cpu) / Date().timeIntervalSince(started))
         }
-        XCTAssertLessThan(calmest, 0.5, "cores in use, at the calmest moment")
+        return calmest
     }
 
-    /// Processor time this process has used, on every thread.
     private static func cpuSeconds() -> Double {
         Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1_000_000_000
     }
