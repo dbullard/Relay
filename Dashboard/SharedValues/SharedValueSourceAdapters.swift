@@ -695,7 +695,10 @@ final class SharedValueSourceCoordinator {
                     // must not open MIDI on its own.
                     midiTimecode: TimecodeService.hasStarted
                         ? TimecodeService.shared.router.reading(forSourceID: nil, nowNs: TimecodeHostClock.nowNs())
-                        : nil
+                        : nil,
+                    companion: CompanionProfilesStore.shared.profiles.compactMap { profile in
+                        CompanionMonitor.shared.readings[profile.id].map { (profile, $0) }
+                    }
                 )
                 let stable = self.stableCatalogObservations(
                     devices: ExternalDevicesStore.shared.devices,

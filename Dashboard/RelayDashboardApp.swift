@@ -219,6 +219,9 @@ struct RelayDashboardApp: App {
                 // Reads KLANG processors set up in Settings > Devices (read only).
                 KLANGProcessorHub.shared.start()
 
+                // Reads the values chosen in Settings > Companion.
+                if !FileSharedValueStorage.isTestHost() { CompanionMonitor.shared.start() }
+
                 advanceLaunchGateIfNeeded()
             }
 

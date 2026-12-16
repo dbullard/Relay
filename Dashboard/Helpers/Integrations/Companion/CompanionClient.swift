@@ -51,6 +51,26 @@ nonisolated enum CompanionVariable: Codable, Hashable, Sendable {
         case .connection(_, let name), .custom(let name): return name
         }
     }
+
+    /// As Companion shows it and copies it: `$(atem:pgm1_input)`, or `$(custom:name)` for a
+    /// custom variable.
+    var token: String {
+        switch self {
+        case .connection(let label, let name): return "$(\(label):\(name))"
+        case .custom(let name): return "$(custom:\(name))"
+        }
+    }
+
+    /// Reads `token`'s form, with or without the `$(…)`. Nil when it isn't one variable.
+    init?(userInput: String) {
+        var text = userInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("$("), text.hasSuffix(")") { text = String(text.dropFirst(2).dropLast()) }
+        guard !text.contains("$("), let colon = text.firstIndex(of: ":") else { return nil }
+        let label = text[..<colon].trimmingCharacters(in: .whitespaces)
+        let name = text[text.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        guard !label.isEmpty, !name.isEmpty else { return nil }
+        self = label == "custom" ? .custom(name: name) : .connection(label: label, name: name)
+    }
 }
 
 nonisolated enum CompanionCommand: Hashable, Sendable {
@@ -104,6 +124,11 @@ nonisolated enum CompanionError: Error, Equatable, LocalizedError {
             return "Companion answered with an error (\(status))."
         }
     }
+
+    /// For when Relay only asked for something, so nothing can have "gone through".
+    var readingDescription: String {
+        self == .noAnswer ? "Companion didn't answer within 2 seconds." : localizedDescription
+    }
 }
 
 /// A device Companion controls (Companion calls it a connection).
@@ -139,6 +164,9 @@ nonisolated struct CompanionClient: Sendable {
         configuration.timeoutIntervalForRequest = timeout
         // The request timeout restarts whenever data arrives; this is the limit overall.
         configuration.timeoutIntervalForResource = timeout * 2
+        // Reading values uses up to 4 at a time, which is all an iPad allows by default: leave
+        // room so a press never waits behind them.
+        configuration.httpMaximumConnectionsPerHost = 8
         return URLSession(configuration: configuration)
     }()
 

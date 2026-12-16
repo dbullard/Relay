@@ -227,6 +227,7 @@
 				Helpers/Integrations/Connections/ResolumeConnection.swift,
 				Helpers/Integrations/Companion/CompanionActions.swift,
 				Helpers/Integrations/Companion/CompanionClient.swift,
+				Helpers/Integrations/Companion/CompanionMonitor.swift,
 				Helpers/Integrations/Companion/CompanionProfilesStore.swift,
 				Helpers/Integrations/Connections/ResolumeComposition.swift,
 				Helpers/Integrations/Connections/SennheiserWirelessDestinationService.swift,
