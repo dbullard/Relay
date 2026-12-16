@@ -3514,7 +3514,7 @@ final class ShureWirelessService: ObservableObject {
     /// drained yet.
     private var lastStalePresenceRefreshAt: [Int: Date] = [:]
     private var lastChannelSnapshotQueryAt: [Int: Date] = [:]
-    private var liveModeEnabled: Bool = false
+    private(set) var liveModeEnabled: Bool = false
     private var micAudioStereoLevels: [Int: (left: Double, right: Double)] = [:]
     private var axientAudioBitmapAllowsLevel: [Int: Bool] = [:]
     /// Last known clip/overage state per channel, from AUDIO_LED_BITMAP bit
@@ -3523,6 +3523,7 @@ final class ShureWirelessService: ObservableObject {
     /// AUDIO_LEVEL_RMS/PEAK updates arrive on their own cadence without a
     /// fresh bitmap alongside every one.
     private var channelMicAudioOverload: [Int: Bool] = [:]
+    private var channelLastClippedAt: [Int: Date] = [:]
     private let diagnosticsMinInterval: TimeInterval = 60
     /// How long a connection is allowed to sit in `.waiting` before it's
     /// treated as failed and cancelled. Long enough that normal LAN
@@ -3560,8 +3561,8 @@ final class ShureWirelessService: ObservableObject {
     }
 
     /// A tile that was switched to another receiver, deleted or is on another tab leaves its
-    /// old receiver connected. That stays up while live, since Shure triggers read it without
-    /// registering as a consumer, but nothing needs it once Live Mode ends.
+    /// old receiver connected. That stays up while live, so coming back to the tab is quick,
+    /// but nothing needs it once Live Mode ends.
     private func closeUnusedConnectionWhenLiveModeEnds() {
         liveModeObserver = NotificationCenter.default.publisher(for: .relayLiveModeDidChange)
             .sink { [weak self] note in
@@ -7767,6 +7768,14 @@ final class ShureWirelessService: ObservableObject {
         currentStandardReportSnapshot(channelIndex: channelIndex).micAudioOverload
     }
 
+    /// Whether the channel clipped since the last once-a-second trigger check: a clip is often
+    /// shorter than that. A receiver with no clip light counts at the top of its meter.
+    func clippedRecently(channel: Int, now: Date) -> Bool {
+        if let last = channelLastClippedAt[channel], now.timeIntervalSince(last) < 1.5 { return true }
+        guard channelMicAudioOverload[channel] == nil else { return false }
+        return (liveAudioLevel(for: channel) ?? 0) >= 19.9
+    }
+
     func liveAudioLevel(for channelIndex: Int) -> Double? {
         if let level = standardReportMicAudioLevel(for: channelIndex) {
             return level
@@ -8222,6 +8231,7 @@ final class ShureWirelessService: ObservableObject {
         if let micUpdate = reduction.micAudioUpdate {
             if let isOverload = micUpdate.isOverload {
                 channelMicAudioOverload[chIndex] = isOverload
+                if isOverload { channelLastClippedAt[chIndex] = Date() }
             }
             let isAxientMeterKey =
                 micUpdate.keyUpper == "AUDIO_LEVEL_RMS"
@@ -8470,6 +8480,7 @@ final class ShureWirelessService: ObservableObject {
         // level scaling -- see MicAudioUpdate.isOverload for why that
         // distinction matters.
         channelMicAudioOverload[chIndex] = (bitmapMask & 0x80) != 0
+        if bitmapMask & 0x80 != 0 { channelLastClippedAt[chIndex] = Date() }
 
         var acceptedMicLevel: Double? = nil
         var shouldClearStoredMicLevel = false
