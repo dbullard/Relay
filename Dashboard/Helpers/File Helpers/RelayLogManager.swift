@@ -301,8 +301,10 @@ final class RelayLogManager {
         let handler: @convention(c) (Int32) -> Void = { signal in
             let message = "❌ [Crash] Signal \(signal)\n"
             RelayLogManager.writeCrashMessage(message)
+            // Put the system's handling back and return: the same instruction then fails again and
+            // the crash report names it. Calling raise() here instead could end Relay on the main
+            // thread first, with a report that showed only an idle main thread.
             Darwin.signal(signal, SIG_DFL)
-            raise(signal)
         }
 
         Darwin.signal(SIGABRT, handler)
