@@ -40,9 +40,9 @@ In the Button's settings, choose **Add command → Companion**. The actions are 
 
 ## Use Companion's values in Relay
 
-Relay can read values from the devices Companion controls, and from your custom variables. Each one becomes a Relay variable.
+Relay can read values from the devices Companion controls, and from your custom and expression variables. Each one becomes a Relay variable.
 
-1. In Companion, open **Variables**, find the value you want and copy it. It looks like `$(atem:pgm1_input)`, or `$(custom:stage_msg)` for a custom variable.
+1. In Companion, open **Variables**, find the value you want and copy it. It looks like `$(atem:pgm1_input)`, `$(custom:stage_msg)` for a custom variable or `$(expression:on_air)` for an expression variable.
 2. In Relay, open `Relay > Settings` → **Companion** and choose **Edit…** on the connection.
 3. Under **Values to read**, paste it and choose **Add Value**. Relay shows its current value, or says it wasn't found.
 4. Choose **Save**.

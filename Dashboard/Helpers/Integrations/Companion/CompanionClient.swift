@@ -164,6 +164,9 @@ nonisolated struct CompanionClient: Sendable {
         configuration.timeoutIntervalForRequest = timeout
         // The request timeout restarts whenever data arrives; this is the limit overall.
         configuration.timeoutIntervalForResource = timeout * 2
+        // Reading values uses up to 4 at a time, which is all an iPad allows by default: leave
+        // room so a press never waits behind them.
+        configuration.httpMaximumConnectionsPerHost = 8
         return URLSession(configuration: configuration)
     }()
 
