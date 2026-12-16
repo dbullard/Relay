@@ -2,13 +2,15 @@
 //  DashboardCompanionSettingsView.swift
 //  Relay
 //
-//  Settings › Companion: the Companion computers Relay can press buttons on.
+//  Settings › Companion: the Companion computers Relay can press buttons on and read values
+//  from.
 //
 
 import SwiftUI
 
 struct DashboardCompanionSettingsView: View {
     @ObservedObject private var store = CompanionProfilesStore.shared
+    @ObservedObject private var monitor = CompanionMonitor.shared
 
     @State private var editing: CompanionProfile?
     @State private var deleting: CompanionProfile?
@@ -31,7 +33,7 @@ struct DashboardCompanionSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Text("Press Bitfocus Companion buttons and set its custom variables from automations and Button tiles.")
+                Text("Press Bitfocus Companion buttons and set its custom variables from automations and Button tiles. Use its values as Relay variables.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -123,6 +125,11 @@ struct DashboardCompanionSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(isFailed(profile) ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .fixedSize(horizontal: false, vertical: true)
+                if let values = valuesText(profile) {
+                    Text(values)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer()
@@ -158,14 +165,33 @@ struct DashboardCompanionSettingsView: View {
 
     // MARK: Status
 
+    /// What the last test said, unless reading its values has said something newer.
+    private func status(_ profile: CompanionProfile) -> Check? {
+        let check = checks[profile.id]
+        guard check != .checking, let reading = monitor.readings[profile.id] else { return check }
+        switch reading.link {
+        case .failed(let error): return .failed(error.readingDescription)
+        case .connected:
+            if case .passed = check { return check }
+            return .passed("Connected")
+        }
+    }
+
+    private func valuesText(_ profile: CompanionProfile) -> String? {
+        guard profile.isEnabled, !profile.watchedValues.isEmpty else { return nil }
+        let count = profile.watchedValues.count
+        let missing = monitor.readings[profile.id]?.missing.count ?? 0
+        return "Reading \(count) \(count == 1 ? "value" : "values")" + (missing > 0 ? " · \(missing) not found in Companion" : "")
+    }
+
     private func isFailed(_ profile: CompanionProfile) -> Bool {
-        guard profile.isEnabled, case .failed = checks[profile.id] else { return false }
+        guard profile.isEnabled, case .failed = status(profile) else { return false }
         return true
     }
 
     private func statusColor(_ profile: CompanionProfile) -> Color {
         guard profile.isEnabled else { return .gray.opacity(0.35) }
-        switch checks[profile.id] {
+        switch status(profile) {
         case .checking: return .yellow
         case .passed: return .green
         case .failed: return .red
@@ -175,7 +201,7 @@ struct DashboardCompanionSettingsView: View {
 
     private func statusText(_ profile: CompanionProfile) -> String {
         guard profile.isEnabled else { return "Off" }
-        switch checks[profile.id] {
+        switch status(profile) {
         case .checking: return "Testing…"
         case .passed(let text), .failed(let text): return text
         case nil: return "Not tested yet"
@@ -195,8 +221,8 @@ struct DashboardCompanionSettingsView: View {
         case .failure(.notSupported):
             checks[profile.id] = .passed("Something answered, but it didn't list its devices. That needs Companion 4.3 or later.")
         case .failure(let error):
-            checks[profile.id] = .failed(error.localizedDescription)
-            print("[Companion] Test failed: \(error.localizedDescription)")
+            checks[profile.id] = .failed(error.readingDescription)
+            print("[Companion] Test failed: \(error.readingDescription)")
         }
     }
 }
@@ -204,14 +230,22 @@ struct DashboardCompanionSettingsView: View {
 // MARK: - Add and edit
 
 private struct CompanionProfileEditorSheet: View {
+    @ObservedObject private var monitor = CompanionMonitor.shared
+
     let isNew: Bool
+    let initial: CompanionProfile
     let onCancel: () -> Void
     let onSave: (CompanionProfile) -> Void
 
     @State private var working: CompanionProfile
+    @State private var newValue = ""
+    @State private var newValueProblem: String?
+    /// What Companion said about a value just added, before saving starts the regular reading.
+    @State private var firstAnswers: [CompanionVariable: String] = [:]
 
     init(isNew: Bool, initial: CompanionProfile, onCancel: @escaping () -> Void, onSave: @escaping (CompanionProfile) -> Void) {
         self.isNew = isNew
+        self.initial = initial
         self.onCancel = onCancel
         self.onSave = onSave
         _working = State(initialValue: initial)
@@ -256,12 +290,17 @@ private struct CompanionProfileEditorSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            Divider()
+            valuesToRead
+
             HStack {
                 Spacer()
                 Button("Cancel", action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Button(isNew ? "Add" : "Save") {
                     guard let endpoint else { return }
+                    // Return also lands here: don't drop a value that was typed but not added.
+                    guard newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || addValue() else { return }
                     working.endpoint = endpoint
                     onSave(working)
                 }
@@ -271,7 +310,121 @@ private struct CompanionProfileEditorSheet: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 420)
+        .frame(minWidth: 460)
+    }
+
+    // MARK: Values to read
+
+    private var valuesToRead: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Values to read")
+                .font(.headline)
+            Text("Relay offers each one as a variable. In Companion, copy it from the Variables page.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if working.watchedValues.count > 4 {
+                ScrollView { valueRows }
+                    .frame(height: 200)
+            } else {
+                valueRows
+            }
+
+            HStack {
+                TextField("Companion variable", text: $newValue, prompt: Text(verbatim: "$(atem:pgm1_input)"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+#if os(iOS)
+                    .textInputAutocapitalization(.never)
+#endif
+                Button("Add Value") { _ = addValue() }
+                    .disabled(newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if let newValueProblem {
+                Label(newValueProblem, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onChange(of: newValue) { newValueProblem = nil }
+    }
+
+    private var valueRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(working.watchedValues, id: \.self) { variable in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: variable.token)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text(verbatim: currentText(variable))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    if let name = relayName(variable) {
+                        Text(verbatim: name)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                            .help("Use this in Relay")
+                    }
+                    Button {
+                        working.watchedValues.removeAll { $0 == variable }
+                        firstAnswers[variable] = nil
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Stop reading this value")
+                    .accessibilityLabel(Text(verbatim: "Stop reading \(variable.token)"))
+                }
+            }
+        }
+    }
+
+    /// Adds what was typed and asks Companion for it once, so a wrong name shows right away.
+    private func addValue() -> Bool {
+        newValueProblem = working.addWatchedValue(newValue)
+        guard newValueProblem == nil, let variable = working.watchedValues.last else { return false }
+        newValue = ""
+        if let endpoint, working.isEnabled {
+            firstAnswers[variable] = "Reading…"
+            Task {
+                switch await CompanionClient().value(of: variable, at: endpoint) {
+                case .success(let text): firstAnswers[variable] = Self.shown(text)
+                case .failure(.variableNotFound): firstAnswers[variable] = Self.notFound
+                case .failure(let error): firstAnswers[variable] = error.readingDescription
+                }
+            }
+        }
+        return true
+    }
+
+    private static let notFound = "Not found in Companion"
+
+    private static func shown(_ text: String) -> String { text.isEmpty ? "Empty" : text }
+
+    private func currentText(_ variable: CompanionVariable) -> String {
+        if endpoint == initial.endpoint, let reading = monitor.readings[working.id] {
+            if reading.missing.contains(variable) { return Self.notFound }
+            if let value = reading.values[variable] {
+                return Self.shown(value.displayValue) + (reading.link == .connected ? "" : " · not connected")
+            }
+        }
+        return firstAnswers[variable] ?? "Not read yet"
+    }
+
+    /// The variable's name in Relay, once it has one.
+    private func relayName(_ variable: CompanionVariable) -> String? {
+        let key = SharedValueCatalog.companionKey(for: variable, profileID: working.id)
+        return SharedValueStore.shared.snapshot.values.first { $0.binding == .system(key: key) }?.token
     }
 
     private static let portFormatter: NumberFormatter = {
