@@ -160,6 +160,7 @@ enum GraphNodeCategory: String, CaseIterable {
              "moduleGroup.pcoItemChanged",
              "moduleGroup.musicPlayer",
              DashboardGraph.timecodeTriggerGroupKey,
+             DashboardGraph.valueTriggerGroupKey,
              DashboardGraph.dawTransportTriggerGroupKey:
             self = .triggers
         default:
@@ -1723,6 +1724,94 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         }
     }
 
+    /// The Value trigger: fires when a live value changes, or starts to match a rule.
+    struct ValueTriggerConfig: Identifiable, Codable, Equatable {
+        enum Rule: String, Codable, CaseIterable {
+            case changes
+            case equals
+            case notEquals
+            case above
+            case below
+
+            var displayName: String {
+                switch self {
+                case .changes:   return "Changes"
+                case .equals:    return "Is"
+                case .notEquals: return "Is not"
+                case .above:     return "Goes above"
+                case .below:     return "Goes below"
+                }
+            }
+        }
+
+        static let defaultCooldownSeconds: Double = 5
+
+        var id: UUID = UUID()
+        /// "#{name}", the way text fields write a value, so it counts as used (its receiver
+        /// stays connected) and travels with a synced tab. Empty until one is picked.
+        var token: String = ""
+        var rule: Rule = .changes
+        /// What the value is compared with. Unused by `.changes`.
+        var comparison: String = ""
+        /// How long the value must stay that way first.
+        var holdSeconds: Double = 0
+        /// On from the start, so an automation that sets the value it watches can't run away.
+        var cooldownSeconds: Double = defaultCooldownSeconds
+
+        init(id: UUID = UUID(), token: String = "", rule: Rule = .changes, comparison: String = "",
+             holdSeconds: Double = 0, cooldownSeconds: Double = defaultCooldownSeconds) {
+            self.id = id
+            self.token = token
+            self.rule = rule
+            self.comparison = comparison
+            self.holdSeconds = holdSeconds
+            self.cooldownSeconds = cooldownSeconds
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, token, rule, comparison, holdSeconds, cooldownSeconds }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+            token = (try? c.decode(String.self, forKey: .token)) ?? ""
+            comparison = (try? c.decode(String.self, forKey: .comparison)) ?? ""
+            holdSeconds = (try? c.decode(Double.self, forKey: .holdSeconds)) ?? 0
+            cooldownSeconds = (try? c.decode(Double.self, forKey: .cooldownSeconds)) ?? Self.defaultCooldownSeconds
+            if let known = try? c.decode(Rule.self, forKey: .rule) {
+                rule = known
+            } else {
+                // A rule a newer Relay added: never fire, rather than fire on the wrong thing.
+                rule = .changes
+                token = ""
+            }
+        }
+
+        /// The field holds one value: picking another replaces the one that was there.
+        static func keepingOneToken(in text: String, replacing old: String) -> String {
+            guard let regex = try? NSRegularExpression(pattern: #"#\{[^}]+\}"#) else { return text }
+            let tokens = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+                .compactMap { Range($0.range, in: text).map { String(text[$0]) } }
+            return tokens.first { $0 != old } ?? tokens.first ?? text
+        }
+
+        /// The value's name without "#{}" and "shared:", or nil until one is picked.
+        var valueName: String? {
+            let name = token.trimmingCharacters(in: CharacterSet(charactersIn: "#{} "))
+                .replacingOccurrences(of: "^shared:", with: "", options: .regularExpression)
+            return name.isEmpty ? nil : name
+        }
+
+        /// Whether there's enough here to watch.
+        var isComplete: Bool {
+            guard valueName != nil else { return false }
+            switch rule {
+            case .changes: return true
+            case .equals, .notEquals: return !comparison.trimmingCharacters(in: .whitespaces).isEmpty
+            case .above, .below: return Double(comparison.trimmingCharacters(in: .whitespaces)) != nil
+            }
+        }
+    }
+
     struct HTTPRequestActionConfig: Identifiable, Codable, Equatable {
         enum Method: String, Codable, CaseIterable {
             case get = "GET"
@@ -2811,6 +2900,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     var proPresenterTriggerConfigByNodeId: [String: ProPresenterTriggerConfig] = [:]
     var appStateTriggerConfigByNodeId: [String: AppStateTriggerConfig] = [:]
     var timecodeTriggerConfigByNodeId: [String: TimecodeTriggerConfig] = [:]
+    var valueTriggerConfigByNodeId: [String: ValueTriggerConfig] = [:]
     var httpRequestActionConfigByNodeId: [String: HTTPRequestActionConfig] = [:]
     var setVariableActionConfigByNodeId: [String: SetVariableActionConfig] = [:]
     var smartLightActionConfigByNodeId: [String: SmartLightActionConfig] = [:]
@@ -2872,6 +2962,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         case proPresenterTriggerConfigByNodeId
         case appStateTriggerConfigByNodeId
         case timecodeTriggerConfigByNodeId
+        case valueTriggerConfigByNodeId
         case httpRequestActionConfigByNodeId
         case setVariableActionConfigByNodeId
         case smartLightActionConfigByNodeId
@@ -2938,6 +3029,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.proPresenterTriggerConfigByNodeId = try c.decodeIfPresent([String: ProPresenterTriggerConfig].self, forKey: .proPresenterTriggerConfigByNodeId) ?? [:]
         self.appStateTriggerConfigByNodeId = try c.decodeIfPresent([String: AppStateTriggerConfig].self, forKey: .appStateTriggerConfigByNodeId) ?? [:]
         self.timecodeTriggerConfigByNodeId = (try? c.decodeIfPresent([String: TimecodeTriggerConfig].self, forKey: .timecodeTriggerConfigByNodeId)) ?? [:]
+        self.valueTriggerConfigByNodeId = (try? c.decodeIfPresent([String: ValueTriggerConfig].self, forKey: .valueTriggerConfigByNodeId)) ?? [:]
         self.httpRequestActionConfigByNodeId = try c.decodeIfPresent([String: HTTPRequestActionConfig].self, forKey: .httpRequestActionConfigByNodeId) ?? [:]
         self.setVariableActionConfigByNodeId = try c.decodeIfPresent([String: SetVariableActionConfig].self, forKey: .setVariableActionConfigByNodeId) ?? [:]
         self.smartLightActionConfigByNodeId = try c.decodeIfPresent([String: SmartLightActionConfig].self, forKey: .smartLightActionConfigByNodeId) ?? [:]
@@ -3004,6 +3096,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         try c.encode(proPresenterTriggerConfigByNodeId, forKey: .proPresenterTriggerConfigByNodeId)
         try c.encode(appStateTriggerConfigByNodeId, forKey: .appStateTriggerConfigByNodeId)
         try c.encode(timecodeTriggerConfigByNodeId, forKey: .timecodeTriggerConfigByNodeId)
+        try c.encode(valueTriggerConfigByNodeId, forKey: .valueTriggerConfigByNodeId)
         try c.encode(httpRequestActionConfigByNodeId, forKey: .httpRequestActionConfigByNodeId)
         try c.encode(setVariableActionConfigByNodeId, forKey: .setVariableActionConfigByNodeId)
         try c.encode(smartLightActionConfigByNodeId, forKey: .smartLightActionConfigByNodeId)
@@ -3223,6 +3316,8 @@ extension DashboardGraph {
     /// Group key of the Timecode trigger node (`timecodeTriggerConfigByNodeId`). It contains
     /// "time", so checks for the Time trigger must rule it out first.
     static let timecodeTriggerGroupKey = "moduleGroup.timecodeTrigger"
+    /// Group key of the Value trigger node (`valueTriggerConfigByNodeId`).
+    static let valueTriggerGroupKey = "moduleGroup.valueTrigger"
     /// Group key of the DAW Transport trigger node (`dawTransportTriggerConfigByNodeId`).
     static let dawTransportTriggerGroupKey = "moduleGroup.dawTransportTrigger"
 }

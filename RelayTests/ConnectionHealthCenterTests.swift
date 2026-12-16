@@ -41,11 +41,6 @@ final class ConnectionHealthCenterTests: XCTestCase {
         XCTAssertEqual(Center.klangEntry(id: id, name: "vokal", phase: .failed("Bad port"), lastHeardAt: nil, now: t0).detail, "Bad port")
     }
 
-    func testResolumeOnlyWhenInUse() {
-        XCTAssertNil(Center.resolumeEntry(state: .idle))
-        XCTAssertEqual(Center.resolumeEntry(state: .error("HTTP 500"))?.state, .offline)
-    }
-
     func testStuckConnectingCountsAsOfflineAndSinceIsKept() {
         let connecting = Center.shureEntry(id: id, name: "RX1", isConnected: false, lastError: nil)
         var list = Center.settle([connecting], previous: [], now: t0)

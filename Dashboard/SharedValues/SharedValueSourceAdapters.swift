@@ -305,15 +305,21 @@ enum SharedValueWirelessUsage {
     /// Shure receivers with at least one used value.
     static func shureDeviceIDs(values: [SharedValue], referencedNames: Set<String>) -> Set<UUID> {
         Set(values.compactMap { value -> UUID? in
-            guard case let .shure(deviceID, _, _) = value.binding,
-                  isUsed(value, referencedNames: referencedNames) else { return nil }
-            return deviceID
+            let device: UUID?
+            if case let .shure(deviceID, _, _) = value.binding {
+                device = deviceID
+            } else {
+                device = SharedValueCatalog.onlineDevice(of: value.binding).flatMap { $0.kind == "shure" ? $0.id : nil }
+            }
+            guard let device, isUsed(value, referencedNames: referencedNames) else { return nil }
+            return device
         })
     }
 
     static func needsSennheiser(values: [SharedValue], referencedNames: Set<String>) -> Bool {
         values.contains { value in
-            guard case .sennheiser = value.binding else { return false }
+            if case .sennheiser = value.binding { return isUsed(value, referencedNames: referencedNames) }
+            guard SharedValueCatalog.onlineDevice(of: value.binding)?.kind == "sennheiser" else { return false }
             return isUsed(value, referencedNames: referencedNames)
         }
     }
@@ -634,6 +640,8 @@ final class SharedValueSourceCoordinator {
     func start() {
         guard refreshTask == nil else { return }
         let store = SharedValueStore.shared
+        // Only reads connections Relay already has, for the online values.
+        ConnectionHealthCenter.shared.start()
         Task { await store.syncSuggestedWirelessValues(devices: ExternalDevicesStore.shared.devices) }
         deviceCancellable = ExternalDevicesStore.shared.$devices
             .receive(on: RunLoop.main)
@@ -702,7 +710,8 @@ final class SharedValueSourceCoordinator {
                     klangChannels: klangSources.map(KLANGChannelValuesInput.init)
                 )
                 let dawLive = SharedValueCatalog.dawTransportObservations(DAWTransportStatusBoard.shared.statuses)
-                await store.syncCatalog(live + dawLive, stable: stable.observations, stableGeneration: stable.generation)
+                let online = SharedValueCatalog.onlineObservations(ConnectionHealthCenter.shared.entries)
+                await store.syncCatalog(live + dawLive + online, stable: stable.observations, stableGeneration: stable.generation)
                 await store.recomputeComputedValues()
                 await self.pruneIfDue()
                 if adapter.hasWirelessValues {

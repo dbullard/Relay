@@ -609,13 +609,17 @@ final class ResolumePlaybackMonitor: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var isSocketLive = false
 
+    private static let runningMonitors = NSHashTable<ResolumePlaybackMonitor>.weakObjects()
+    /// The monitors of every Resolume tile on screen.
+    static var running: [ResolumePlaybackMonitor] { runningMonitors.allObjects }
+
     private(set) var subscribedParamIDs: Set<Int64> = []
 
     private let fetchComposition: (ResolumeEndpoint) async throws -> [String: Any]
     private let makeSocket: () -> ResolumeSocketing
     private let now: () -> Date
 
-    private var endpoint: ResolumeEndpoint?
+    private(set) var endpoint: ResolumeEndpoint?
     private var pollInterval: Double = 1.5
     private var startedAt: Date?
     private var pollTask: Task<Void, Never>?
@@ -676,6 +680,7 @@ final class ResolumePlaybackMonitor: ObservableObject {
         socket?.close()
         socket = nil
         endpoint = nil
+        Self.runningMonitors.remove(self)
         startedAt = nil
         subscribedParamIDs = []
         socketSamples = [:]
@@ -697,6 +702,7 @@ final class ResolumePlaybackMonitor: ObservableObject {
     func prepare(endpoint: ResolumeEndpoint) {
         stop()
         self.endpoint = endpoint
+        Self.runningMonitors.add(self)
         startedAt = now()
         composition = nil
         lastSuccessAt = nil
