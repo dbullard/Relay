@@ -621,7 +621,7 @@ actor SharedValueRegistry {
     }
 }
 
-private extension WirelessSharedValueField {
+extension WirelessSharedValueField {
     var variableName: String {
         switch self {
         case .batteryPercent: "battery"
