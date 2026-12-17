@@ -364,7 +364,7 @@ private nonisolated struct Question {
         case .notHeardFrom: return "not heard from for a while"
         case .offline: return "offline"
         case .notBeingRead: return "not known: nothing in Relay is reading it now, or Relay doesn't watch this kind"
-        case .switchedOff: return "switched off in Settings > Devices"
+        case .switchedOff: return "switched off in Settings > External Devices"
         }
     }
 

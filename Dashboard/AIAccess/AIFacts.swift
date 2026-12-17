@@ -160,7 +160,7 @@ nonisolated struct AIFacts: Sendable {
         }
 
         var id: String
-        /// Nil for a connection that isn't in Settings > Devices, such as ProPresenter.
+        /// Nil for a connection that isn't in Settings > External Devices, such as ProPresenter.
         var deviceID: UUID?
         var name: String
         /// Such as "shureWireless".

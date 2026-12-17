@@ -2,7 +2,7 @@
 //  AutomationHistorySettingsSection.swift
 //  Relay
 //
-//  Settings › Help & Diagnostics: what the automation history is, how much is saved, and
+//  Settings › AI Access: what the automation history is, how much is saved, and
 //  Clear History. Mac only, like the history itself.
 //
 
@@ -20,7 +20,7 @@ struct AutomationHistorySettingsSection: View {
     var body: some View {
         GroupBox("Automation History") {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Relay notes when your automations ran, whether each action was sent, and why not if it wasn't. The history stays on this Mac for \(AutomationHistoryFile.keepDays) days. Device names, addresses and message text are left out.")
+                Text("Relay notes when your automations ran, whether each action was sent, and why not if it wasn't. It does this even when AI Access is off. The history stays on this Mac for \(AutomationHistoryFile.keepDays) days. Device names, addresses and message text are left out.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

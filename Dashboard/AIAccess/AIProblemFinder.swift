@@ -70,7 +70,7 @@ nonisolated enum AIProblemFinder {
                     }
                     if let id = module.deviceID, let device = switchedOff[id] {
                         add("device_disabled", .broken, "\(module.title) uses \(device), which is switched off.",
-                            "Turn it on in Settings > Devices.")
+                            "Turn it on in Settings > External Devices.")
                     }
                     guard let alerts = module.alerts else { continue }
                     if !alerts.isOn {
@@ -129,7 +129,7 @@ nonisolated enum AIProblemFinder {
                 if !devices.contains(id) {
                     add("device_removed", .broken, "\(node.name) uses a device that is no longer in Relay.", "Choose another device in its settings.")
                 } else if let device = switchedOff[id] {
-                    add("device_disabled", .broken, "\(node.name) uses \(device), which is switched off.", "Turn it on in Settings > Devices.")
+                    add("device_disabled", .broken, "\(node.name) uses \(device), which is switched off.", "Turn it on in Settings > External Devices.")
                 }
             }
             if node.needsInput, !fed.contains(node.id) {
