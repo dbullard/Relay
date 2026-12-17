@@ -141,7 +141,13 @@ nonisolated enum AITriggerExplainer {
             return answer("Live Mode was off, and this trigger only watches its receiver in Live Mode.")
         }
 
-        let blind = seen.filter { $0.state == .noReading && $0.seconds >= shortestNoReading }
+        // It only gets readings in Live Mode, so having none outside it says nothing.
+        let blind = seen.filter { reading in
+            guard reading.state == .noReading, reading.seconds >= shortestNoReading else { return false }
+            guard isWireless, let from = reading.finding.from, let to = reading.finding.to, from < to else { return true }
+            let live = [DateInterval(start: from, end: to)].subtracting(period.notLive)
+            return live.reduce(0) { $0 + $1.duration } >= shortestNoReading
+        }
         let closest = seen.first { $0.state == .notMet }
         if let first = blind.first {
             let more = blind.count > 1 ? ", and \(blind.count - 1) more time\(blind.count > 2 ? "s" : "")" : ""
@@ -295,7 +301,7 @@ nonisolated enum AITriggerExplainer {
         } else if !period.knowsWhetherShowing {
             answer.conclusion = "Relay has no record of the Wireless Overview watching in that time."
         } else {
-            answer.conclusion = "It was watching and raised no alert. Relay doesn't save the Overview's readings, so how close it came isn't known."
+            answer.conclusion = (period.notLive.isEmpty ? "It was" : "While Live Mode was on, it was") + " watching and raised no alert. Relay doesn't save the Overview's readings, so how close it came isn't known."
         }
         return answer
     }
@@ -303,6 +309,21 @@ nonisolated enum AITriggerExplainer {
 
 private nonisolated extension String {
     func trimmingSuffix(_ suffix: String) -> String { hasSuffix(suffix) ? String(dropLast(suffix.count)) : self }
+}
+
+private nonisolated extension [DateInterval] {
+    /// What's left of these once `others` are taken out.
+    func subtracting(_ others: [DateInterval]) -> [DateInterval] {
+        others.reduce(self) { left, other in
+            left.flatMap { span -> [DateInterval] in
+                guard other.start < span.end, other.end > span.start else { return [span] }
+                var rest: [DateInterval] = []
+                if span.start < other.start { rest.append(.init(start: span.start, end: other.start)) }
+                if other.end < span.end { rest.append(.init(start: other.end, end: span.end)) }
+                return rest
+            }
+        }
+    }
 }
 
 // MARK: - What was going on
@@ -317,7 +338,8 @@ private nonisolated struct Period {
     let notLive: [DateInterval]
     /// When another computer ran the automations.
     let elsewhere: [DateInterval]
-    /// When no Wireless Overview with alerts was on screen.
+    /// When no Wireless Overview with alerts was on screen. They only watch in Live Mode, so this
+    /// leaves out when it was off.
     let notShowing: [DateInterval]
     let knowsWhetherShowing: Bool
     /// Set when the whole time is before the history begins.
@@ -325,6 +347,8 @@ private nonisolated struct Period {
     let gaps: [AITriggerExplanation.Finding]
     /// Nothing recorded in that time is from the open dashboard.
     let wasAnotherDashboard: Bool
+    /// The start of the asked-for time, or of the history if that's later.
+    private let recordedFrom: Date
     private let format: Date.FormatStyle
 
     init(history: [AutomationHistoryRecord], dashboardID: String?, from: Date, to: Date, began: Date?, timeZone: TimeZone) {
@@ -388,7 +412,9 @@ private nonisolated struct Period {
         }
         notLive = off(.liveModeOn, .liveModeOff).spans
         let showing = off(.overviewAlertsStarted, .overviewAlertsStopped)
-        (notShowing, knowsWhetherShowing) = (showing.spans, showing.isKnown)
+        // Watching starts and stops a moment after Live Mode does. That isn't the tab being hidden.
+        notShowing = showing.spans.subtracting(notLive).filter { $0.duration >= 10 }
+        knowsWhetherShowing = showing.isKnown
 
         var elsewhere: [(Date, Date)] = [], heldSince: Date?
         for record in history {
@@ -405,6 +431,7 @@ private nonisolated struct Period {
         self.elsewhere = clipped(elsewhere)
 
         let start = began ?? history.first?.at
+        recordedFrom = min(max(start ?? from, from), end)
         recordingBeganAfter = start == nil || start! > end ? start.map { "on " + $0.formatted(
             Date.FormatStyle(locale: Locale(identifier: "en_US"), timeZone: timeZone).month(.abbreviated).day().year().hour().minute()
         ).replacingOccurrences(of: "\u{202F}", with: " ") } ?? "when Relay next runs" : nil
@@ -432,8 +459,9 @@ private nonisolated struct Period {
 
     func during(_ interval: DateInterval) -> String { "from \(clock(interval.start)) to \(clock(interval.end))" }
 
+    /// Whether they fill all the recorded part of the asked-for time.
     func isCovered(by spans: [DateInterval]) -> Bool {
-        let total = to.timeIntervalSince(from)
+        let total = to.timeIntervalSince(recordedFrom)
         // A second or two either side of a switch isn't worth calling a difference.
         return total > 0 && spans.reduce(0) { $0 + $1.duration } >= total - 2
     }

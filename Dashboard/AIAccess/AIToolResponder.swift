@@ -482,7 +482,7 @@ private nonisolated struct Question {
         case .stoppedWaiting: return "stopped while waiting in a Delay or Repeater"
         case .dayFull: return "the day's history is full, so nothing more was saved that day"
         case .overviewAlertsStarted: return "Wireless Overview alerts watching"
-        case .overviewAlertsStopped: return "Wireless Overview alerts not on screen"
+        case .overviewAlertsStopped: return "Wireless Overview alerts stopped watching"
         case .overviewAlert: return "Wireless Overview alert"
         case .check:
             switch record.check?.state {

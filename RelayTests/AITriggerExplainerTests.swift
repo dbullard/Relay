@@ -8,7 +8,7 @@ final class AITriggerExplainerTests: XCTestCase {
     /// A made-up Sunday, 8:00 to 13:00.
     private let midnight = Date(timeIntervalSince1970: 1_773_532_800)
 
-    private func at(_ hour: Int, _ minute: Int = 0) -> Date { midnight.addingTimeInterval(Double(hour * 3600 + minute * 60)) }
+    private func at(_ hour: Int, _ minute: Int = 0, _ second: Int = 0) -> Date { midnight.addingTimeInterval(Double(hour * 3600 + minute * 60 + second)) }
 
     private func facts(_ key: String = "moduleGroup.shure") -> AIFacts {
         var facts = AIFacts()
@@ -167,10 +167,24 @@ final class AITriggerExplainerTests: XCTestCase {
         XCTAssertTrue(answer.findings.contains { $0.code == "no_reading" })
     }
 
+    func testLiveModeOffSinceTheHistoryBeganIsTheReason() {
+        var facts = facts()
+        facts.app.historyBegan = at(9)
+        let answer = explain([.init(at: at(9), kind: .appStarted), .init(at: at(9), kind: .liveModeOff), check(.noReading, at(9), at(13))], facts: facts)
+        XCTAssertTrue(answer.conclusion.hasPrefix("Live Mode was off"), answer.conclusion)
+    }
+
+    func testNoReadingAfterLiveModeWentOffIsNotTheReason() {
+        let answer = explain(started + [check(.notMet, at(8), at(11), 31), .init(at: at(11), kind: .liveModeOff), check(.noReading, at(11), at(13))])
+        XCTAssertTrue(answer.conclusion.hasPrefix("It never reached its limit"), answer.conclusion)
+        XCTAssertTrue(answer.findings.contains { $0.code == "live_mode_off" })
+    }
+
     // MARK: Wireless Overview alerts
 
-    private func overview(_ history: [AutomationHistoryRecord], isOn: Bool = true) -> AITriggerExplanation {
+    private func overview(_ history: [AutomationHistoryRecord], isOn: Bool = true, began: Date? = nil) -> AITriggerExplanation {
         var facts = facts()
+        if let began { facts.app.historyBegan = began }
         let alerts = AIFacts.OverviewAlerts(isOn: isOn, kinds: ["battery"], lowBatteryPercent: 30, criticalBatteryPercent: 15)
         facts.tabs = [.init(id: UUID(), name: "RF", position: 1, isSynced: false, tiles: [
             .init(id: tile, name: "All mics", isHidden: false, modules: [.init(kind: "wirelessOverview", title: "Shure Overview", alerts: alerts)])
@@ -195,5 +209,26 @@ final class AITriggerExplainerTests: XCTestCase {
 
     func testAnOverviewThatWatchedAndSawNothing() {
         XCTAssertTrue(overview(started + [.init(at: at(7, 5), kind: .overviewAlertsStarted)]).conclusion.hasPrefix("It was watching and raised no alert."))
+    }
+
+    /// The alerts only watch in Live Mode, so Live Mode off must not read as "wasn't on screen".
+    func testOverviewAlertsOutsideLiveModeBlameLiveModeNotTheScreen() {
+        let answer = overview([.init(at: at(9), kind: .appStarted), .init(at: at(9), kind: .liveModeOff)], began: at(9))
+        XCTAssertEqual(answer.conclusion, "Live Mode was off, so it wasn't watching.")
+        XCTAssertFalse(answer.findings.contains { $0.code == "not_showing" })
+    }
+
+    func testAnOverviewThatWatchedOnlyInLiveMode() {
+        let answer = overview(started + [.init(at: at(7, 5, 3), kind: .overviewAlertsStarted), .init(at: at(11), kind: .overviewAlertsStopped),
+                                         .init(at: at(11), kind: .liveModeOff)])
+        XCTAssertTrue(answer.conclusion.hasPrefix("While Live Mode was on, it was watching and raised no alert."), answer.conclusion)
+        XCTAssertFalse(answer.findings.contains { $0.code == "not_showing" })
+        XCTAssertEqual(answer.findings.first { $0.code == "live_mode_off" }?.text, "Live Mode was off from 11:00 AM to 1:00 PM.")
+    }
+
+    func testATabThatWasNotShowingInLiveModeIsStillTheReason() {
+        let answer = overview(started + [.init(at: at(7, 5), kind: .overviewAlertsStarted), .init(at: at(9, 2), kind: .overviewAlertsStopped),
+                                         .init(at: at(11), kind: .liveModeOff)])
+        XCTAssertEqual(answer.conclusion, "The Wireless Overview wasn't on screen from 9:02 AM to 11:00 AM, so it couldn't alert then.")
     }
 }
