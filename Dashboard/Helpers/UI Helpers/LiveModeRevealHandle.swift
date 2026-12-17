@@ -35,6 +35,13 @@ enum LiveModeRevealHandlePolicy {
     static func isTap(translation: CGSize) -> Bool {
         hypot(translation.width, translation.height) < tapSlop
     }
+
+    /// Red and never dimmed while a connection is offline: the live menu is usually hidden,
+    /// so the handle is the only thing on screen that can say so.
+    static func opacity(isShown: Bool, isDimmed: Bool, hasOfflineConnection: Bool) -> Double {
+        guard isShown else { return 0 }
+        return isDimmed && !hasOfflineConnection ? dimmedOpacity : fullOpacity
+    }
 }
 
 struct LiveModeRevealHandle: View {
@@ -45,6 +52,7 @@ struct LiveModeRevealHandle: View {
     let onHoverChanged: (Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var health = ConnectionHealthCenter.shared
     @State private var isDimmed = false
     @State private var dimWorkItem: DispatchWorkItem?
     /// True while a touch/click on the handle is down (auto-resets if the gesture is cancelled).
@@ -79,8 +87,9 @@ struct LiveModeRevealHandle: View {
     }
 
     var body: some View {
+        let offlineCount = health.problems.count
         Capsule()
-            .fill(Color.primary.opacity(0.6))
+            .fill(offlineCount > 0 ? Color.red : Color.primary.opacity(0.6))
             .overlay(Capsule().strokeBorder(Self.outlineColor.opacity(0.6), lineWidth: 1))
             .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
             .frame(width: LiveModeRevealHandlePolicy.pillSize.width, height: LiveModeRevealHandlePolicy.pillSize.height)
@@ -91,7 +100,7 @@ struct LiveModeRevealHandle: View {
                 alignment: .top
             )
             .contentShape(Rectangle())
-            .opacity(isShown ? (isDimmed ? LiveModeRevealHandlePolicy.dimmedOpacity : LiveModeRevealHandlePolicy.fullOpacity) : 0)
+            .opacity(LiveModeRevealHandlePolicy.opacity(isShown: isShown, isDimmed: isDimmed, hasOfflineConnection: offlineCount > 0))
             .allowsHitTesting(isShown)
             // One zero-distance drag handles both: under `tapSlop` it's a tap (tolerates
             // finger wobble), past it the movement is forwarded to the reveal drag.
@@ -130,6 +139,7 @@ struct LiveModeRevealHandle: View {
             }
             .accessibilityElement()
             .accessibilityLabel("Show live menu")
+            .accessibilityValue(offlineCount > 0 ? "\(offlineCount) offline" : "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onTap() }
             .accessibilityHidden(!isShown)

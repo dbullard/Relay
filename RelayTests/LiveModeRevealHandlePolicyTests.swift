@@ -38,4 +38,19 @@ final class LiveModeRevealHandlePolicyTests: XCTestCase {
         XCTAssertEqual(LiveModeRevealHandlePolicy.tapSlop, 6)
         XCTAssertGreaterThan(LiveModeRevealHandlePolicy.dimmedOpacity, 0, "the handle must never be fully invisible")
     }
+
+    func testHandleDimsWhenIdleAndAllIsWell() {
+        XCTAssertEqual(LiveModeRevealHandlePolicy.opacity(isShown: true, isDimmed: true, hasOfflineConnection: false), 0.3)
+        XCTAssertEqual(LiveModeRevealHandlePolicy.opacity(isShown: true, isDimmed: false, hasOfflineConnection: false), 0.9)
+    }
+
+    func testHandleStaysBrightWhileSomethingIsOffline() {
+        // The live menu is usually hidden, so the handle is what says a receiver dropped off.
+        XCTAssertEqual(LiveModeRevealHandlePolicy.opacity(isShown: true, isDimmed: true, hasOfflineConnection: true), 0.9)
+    }
+
+    func testHiddenHandleStaysHiddenEvenWhenOffline() {
+        // The menu is open, and it shows the pill itself.
+        XCTAssertEqual(LiveModeRevealHandlePolicy.opacity(isShown: false, isDimmed: false, hasOfflineConnection: true), 0)
+    }
 }

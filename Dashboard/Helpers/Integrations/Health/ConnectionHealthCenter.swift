@@ -402,6 +402,8 @@ final class ConnectionHealthCenter: ObservableObject {
 struct ConnectionHealthPill: View {
     var height: CGFloat = 28
     var font: Font = .subheadline
+    /// Told when the list opens and closes, so the Live Mode menu can stay up meanwhile.
+    var onListPresentedChange: (Bool) -> Void = { _ in }
 
     @ObservedObject private var center = ConnectionHealthCenter.shared
     @State private var showingList = false
@@ -438,6 +440,14 @@ struct ConnectionHealthPill: View {
                     }
                     .frame(width: 320)
                     .frame(maxHeight: 420)
+                }
+                .onChange(of: showingList) { _, isPresented in onListPresentedChange(isPresented) }
+                // Everything came back while the list was open: the pill goes, so let go of
+                // the Live Mode menu too.
+                .onDisappear {
+                    guard showingList else { return }
+                    showingList = false
+                    onListPresentedChange(false)
                 }
             }
         }

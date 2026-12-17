@@ -440,6 +440,19 @@ enum ShureSampleFrameTelemetryParser {
     }
 }
 
+/// Clipping for receivers that only report an average (RMS) level: ULX-D, QLX-D and SLX-D
+/// as Relay reads it. Speech peaks run well over 6 dB above its average, so an average
+/// within 6 dB of full scale means the peaks are at full scale. Normal levels stay far
+/// below. On Relay's 0–20 meter scale (6 dB a step) that is 19.
+nonisolated enum ShureMicClipRule {
+    static let averageLevelThreshold = 19.0
+
+    static func isClipping(averageLevel: Double?) -> Bool {
+        guard let averageLevel, averageLevel.isFinite else { return false }
+        return averageLevel >= averageLevelThreshold
+    }
+}
+
 struct ShureSLXDSampleFrameTelemetry: Equatable {
     /// Audio levels in Relay's 0–20 meter units.
     let audioPeakLevel: Double
@@ -494,7 +507,7 @@ enum ShureSLXDProtocol {
     }
 
     /// AUDIO_LEVEL_PEAK/RMS report dBFS + 120 (0–120). Relay's meters run 0–20.
-    static func meterLevel(fromReported reported: Double) -> Double {
+    nonisolated static func meterLevel(fromReported reported: Double) -> Double {
         min(max(reported, 0.0), 120.0) / 120.0 * 20.0
     }
 
@@ -527,6 +540,15 @@ enum ShureSLXDProtocol {
 /// 2.8.6 and 2.9.0). PSM keeps the `legacy` sets, unchanged, until it's checked. The
 /// reducer still parses every key.
 enum ShureULXDProtocol {
+    /// AUDIO_LVL and SAMPLE's audio field are the average (RMS) level in dBFS + 50, so 050
+    /// is full scale (Shure's ULX-D reference; QLX-D sends the same fields). Relay's meters
+    /// run 0–20 with 20 at full scale and each step 6 dB, as SLX-D and Axient are mapped.
+    /// 000 is -50 dBFS or quieter and stays 0, so a silent channel shows nothing.
+    nonisolated static func meterLevel(fromReported reported: Double) -> Double {
+        guard reported > 0 else { return 0 }
+        return ShureSLXDProtocol.meterLevel(fromReported: min(reported, 50) + 70)
+    }
+
     static func isULXD(networkModel: ShureNetworkModel?, modelIdentifier: String?) -> Bool {
         switch networkModel {
         case .ulxd4, .ulxd4d, .ulxd4q:
@@ -1769,6 +1791,8 @@ private enum ShureReportReducer {
                   (keyUpper == "AUDIO_LEVEL_PEAK" || keyUpper == "AUDIO_LEVEL_RMS"),
                   let raw = level {
             level = ShureSLXDProtocol.meterLevel(fromReported: raw)
+        } else if keyUpper == "AUDIO_LVL", !context.isAxientDevice, let raw = level {
+            level = ShureULXDProtocol.meterLevel(fromReported: raw)
         }
 
         guard let level else { return nil }
@@ -7774,11 +7798,13 @@ final class ShureWirelessService: ObservableObject {
     }
 
     /// Whether the channel clipped since the last once-a-second trigger check: a clip is often
-    /// shorter than that. A receiver with no clip light counts at the top of its meter.
+    /// shorter than that. A receiver with no clip light is judged by its average level
+    /// (`ShureMicClipRule`). PSM transmitters' input levels aren't on the mic scale, so they
+    /// never count.
     func clippedRecently(channel: Int, now: Date) -> Bool {
         if let last = channelLastClippedAt[channel], now.timeIntervalSince(last) < 1.5 { return true }
         guard channelMicAudioOverload[channel] == nil else { return false }
-        return (liveAudioLevel(for: channel) ?? 0) >= 19.9
+        return ShureMicClipRule.isClipping(averageLevel: standardReportMicAudioLevel(for: channel))
     }
 
     func liveAudioLevel(for channelIndex: Int) -> Double? {
@@ -8369,7 +8395,7 @@ final class ShureWirelessService: ObservableObject {
                 return
             }
             rfBarCount = rfBars(fromDbm: parsedTelemetry.rfLevel - 128.0)
-            audioLevel = parsedTelemetry.audioLevel
+            audioLevel = parsedTelemetry.audioLevel.map(ShureULXDProtocol.meterLevel(fromReported:))
         }
         channelRfLastUpdated[chIndex] = now
 

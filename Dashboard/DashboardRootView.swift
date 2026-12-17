@@ -11668,6 +11668,13 @@ private struct DashboardLiveModeChromeView: View {
 
     var body: some View {
         HStack(spacing: LiveModeChromeLayout.controlSpacing) {
+            // "1 offline" in Live Mode too, where it matters most; only there while something is
+            // offline or a send failed. Wireless receivers are only checked in Live Mode, so
+            // this is the one place they can show.
+            ConnectionHealthPill(height: buttonSize, font: barFont) { isPresented in
+                if isPresented { onInteractionBegan() } else { onInteractionEnded() }
+            }
+
             // Far from the Live pill, so reaching for one never presses the other.
             HoldAutomationsButton(size: buttonSize, font: barFont) { interactionWrapped($0)() }
                 .padding(.trailing, LiveModeChromeLayout.controlSpacing)

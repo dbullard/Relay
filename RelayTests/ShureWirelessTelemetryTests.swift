@@ -49,6 +49,43 @@ final class ShureWirelessTelemetryTests: XCTestCase {
         XCTAssertEqual(ShureSLXDProtocol.meterLevel(fromReported: -5), 0)
     }
 
+    // MARK: ULX-D / QLX-D audio level (Shure's ULX-D command-strings reference)
+
+    func testULXDAudioLevelIsDbfsPlus50OnTheSharedMeterScale() {
+        // 050 is 0 dBFS: the top of the meter, the same as SLX-D's 120.
+        XCTAssertEqual(ShureULXDProtocol.meterLevel(fromReported: 50), 20)
+        XCTAssertEqual(ShureULXDProtocol.meterLevel(fromReported: 50), ShureSLXDProtocol.meterLevel(fromReported: 120))
+        // -20 dBFS lands where SLX-D's -20 dBFS does.
+        XCTAssertEqual(ShureULXDProtocol.meterLevel(fromReported: 30), ShureSLXDProtocol.meterLevel(fromReported: 100), accuracy: 0.0001)
+        // Silence (or no transmitter) stays at nothing.
+        XCTAssertEqual(ShureULXDProtocol.meterLevel(fromReported: 0), 0)
+        XCTAssertEqual(ShureULXDProtocol.meterLevel(fromReported: -3), 0)
+        // The field is three digits wide; anything over full scale is full scale.
+        XCTAssertEqual(ShureULXDProtocol.meterLevel(fromReported: 255), 20)
+    }
+
+    func testNormalULXDSpeechIsNotAClip() {
+        // Found on campus 2026-12-17: Relay took 19.9 on the raw 0–50 field as a clip, which is
+        // -30 dBFS, so ordinary speech set off Audio clip.
+        for dbfs in [-40.0, -30, -20, -12, -7] {
+            let level = ShureULXDProtocol.meterLevel(fromReported: dbfs + 50)
+            XCTAssertFalse(ShureMicClipRule.isClipping(averageLevel: level), "\(dbfs) dBFS")
+        }
+    }
+
+    func testULXDAverageNearFullScaleIsAClip() {
+        for dbfs in [-6.0, -3, 0] {
+            let level = ShureULXDProtocol.meterLevel(fromReported: dbfs + 50)
+            XCTAssertTrue(ShureMicClipRule.isClipping(averageLevel: level), "\(dbfs) dBFS")
+        }
+    }
+
+    func testClipRuleIgnoresMissingOrBadLevels() {
+        XCTAssertFalse(ShureMicClipRule.isClipping(averageLevel: nil))
+        XCTAssertFalse(ShureMicClipRule.isClipping(averageLevel: .nan))
+        XCTAssertFalse(ShureMicClipRule.isClipping(averageLevel: 0))
+    }
+
     func testSLXDTransmitterPresenceComesFromTxModel() {
         XCTAssertTrue(ShureSLXDProtocol.transmitterPresent(txModel: "SLXD2"))
         XCTAssertTrue(ShureSLXDProtocol.transmitterPresent(txModel: "SLXD1"))
