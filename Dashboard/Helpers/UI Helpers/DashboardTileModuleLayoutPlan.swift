@@ -223,8 +223,11 @@ enum TileSpacingPreset: String, CaseIterable, Identifiable {
 
 extension DashboardTileModel {
     /// The height of the name's header row, or 0 when the name isn't shown on the tile.
+    /// A collapsing tile's bar takes the row's place, whether or not the name is shown.
     var titleHeaderHeight: CGFloat {
-        showsTitle ? (titleStyle ?? .standard).headerHeight : 0
+        let nameHeight = (titleStyle ?? .standard).headerHeight
+        if collapse != nil { return max(TileFoldLayout.minimumBarHeight, nameHeight) }
+        return showsTitle ? nameHeight : 0
     }
 
     /// The space the modules get: the tile's size less the header row. Canvas layout,

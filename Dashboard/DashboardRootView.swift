@@ -8571,37 +8571,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         ) -> DashboardTileModel {
             let newModules = tile.modules?.map(duplicatedModule)
 
-            return DashboardTileModel(
-                id: id,
-                name: tile.name,
-                kind: tile.kind,
-                modules: newModules,
-                moduleLayout: tile.moduleLayout,
-                offset: offset ?? tile.offset,
-                size: tile.size,
-                backgroundStyle: tile.backgroundStyle,
-                backgroundOpacity: tile.backgroundOpacity,
-                cornerRadius: tile.cornerRadius,
-                backgroundCustomColor: tile.backgroundCustomColor,
-                backgroundGradient: tile.backgroundGradient,
-                shureChannelSelection: tile.shureSelectedChannel,
-                shureShowDeviceName: tile.shureShowDeviceName,
-                shureShowChannelName: tile.shureShowChannelName,
-                shureShowIPPort: tile.shureShowIPPort,
-                shureShowFrequency: tile.shureShowFrequency,
-                shureShowBattery: tile.shureShowBattery,
-                shureShowRFStrength: tile.shureShowRFStrength,
-                textFontSize: tile.textFontSize,
-                textFontWeight: tile.textFontWeight,
-                textColor: tile.textColor,
-                textCapitalization: tile.textCapitalization,
-                textJustification: tile.textJustification,
-                textVerticalAlignment: tile.textVerticalAlignment,
-                showsTitle: tile.showsTitle,
-                contentPadding: tile.contentPadding,
-                moduleSpacing: tile.moduleSpacing,
-                isHidden: tile.isHidden
-            )
+            return tile.duplicated(id: id, modules: newModules, offset: offset ?? tile.offset)
         }
 
         private func duplicateSelectedTiles(ids: Set<UUID>? = nil) {

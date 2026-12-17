@@ -1,0 +1,53 @@
+import SwiftUI
+
+/// Which way a collapsing tile opens from its bar.
+enum TileCollapse: String, Codable, Equatable, CaseIterable {
+    /// The bar is the tile's top edge.
+    case down
+    /// The bar is the tile's bottom edge.
+    case up
+}
+
+/// Where a collapsing tile's bar goes. The tile's saved size is its open size, bar included.
+enum TileFoldLayout {
+    /// Tall enough to press on an iPad.
+    static let minimumBarHeight: CGFloat = 44
+
+    /// The part of the tile on screen, in the tile's own space.
+    static func shownRect(tile: DashboardTileModel, size: CGSize, isFolded: Bool) -> CGRect {
+        guard isFolded, tile.collapse != nil else { return CGRect(origin: .zero, size: size) }
+        return nameRowRect(tile: tile, size: size)
+    }
+
+    /// The bar, or the name row on a tile that doesn't collapse, in the tile's own space.
+    static func nameRowRect(tile: DashboardTileModel, size: CGSize) -> CGRect {
+        let height = min(tile.titleHeaderHeight, size.height)
+        let y = tile.collapse == .up ? size.height - height : 0
+        return CGRect(x: 0, y: y, width: size.width, height: height)
+    }
+
+    /// The part of the canvas no other tile may cover when overlap is off. Other tiles can
+    /// sit in the space a folded tile leaves, so a collapsing tile only claims its bar.
+    static func overlapRect(tile: DashboardTileModel, size: CGSize, offset: CGSize) -> CGRect {
+        shownRect(tile: tile, size: size, isFolded: true)
+            .offsetBy(dx: offset.width, dy: offset.height)
+    }
+
+    /// The tile's name, or its first module's when it has none.
+    static func barName(tile: DashboardTileModel, index: Int?) -> String {
+        var name = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty, let first = tile.modules?.min(by: { $0.order < $1.order }) {
+            name = DashboardTileModuleMetadata.label(for: first)
+        }
+        return TileTitleHeader.text(
+            name: name,
+            index: index,
+            capitalization: (tile.titleStyle ?? .standard).capitalization
+        )
+    }
+
+    /// Whether opening the tile would show almost nothing beyond the bar.
+    static func needsMoreHeight(tile: DashboardTileModel, size: CGSize) -> Bool {
+        tile.collapse != nil && size.height - tile.titleHeaderHeight < 44
+    }
+}

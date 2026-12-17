@@ -2706,7 +2706,7 @@ extension DashboardTileKind {
 // MARK: - Dashboard Tile Model
 
 struct DashboardTileModel: Identifiable, Codable, Equatable {
-    let id: UUID
+    private(set) var id: UUID
     var name: String = ""
     var kind: DashboardTileKind
 
@@ -2737,6 +2737,8 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
     var glow: TileGlow? = nil
     /// How the name looks in the header row; nil is the default look.
     var titleStyle: TileTitleStyle? = nil
+    /// Folds the tile to a bar with its name, and which way it opens. nil never folds.
+    var collapse: TileCollapse? = nil
 
     // Per-tile Shure Wireless channel selection
     var shureChannelSelection: ExternalDevicesStore.ShureSelectedChannel? = nil
@@ -2835,6 +2837,16 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         self.isHidden = isHidden
     }
 
+    /// The same tile under a new id. Copies the whole value, so a setting added later is
+    /// never left off a duplicate.
+    func duplicated(id: UUID, modules: [DashboardModuleModel]?, offset: CGSize) -> DashboardTileModel {
+        var copy = self
+        copy.id = id
+        copy.modules = modules
+        copy.offset = offset
+        return copy
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id
         case name
@@ -2859,6 +2871,7 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         case border
         case glow
         case titleStyle
+        case collapse
         case contentPadding
         case moduleSpacing
         case isHidden
@@ -2934,6 +2947,7 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         self.border = (try? container.decodeIfPresent(TileBorder.self, forKey: .border)) ?? nil
         self.glow = (try? container.decodeIfPresent(TileGlow.self, forKey: .glow)) ?? nil
         self.titleStyle = (try? container.decodeIfPresent(TileTitleStyle.self, forKey: .titleStyle)) ?? nil
+        self.collapse = (try? container.decodeIfPresent(TileCollapse.self, forKey: .collapse)) ?? nil
         // Out-of-range values from an old file or another computer are pulled into range.
         self.contentPadding = try container.decodeIfPresent(CGFloat.self, forKey: .contentPadding).map {
             DashboardModuleSizing.clamp($0, to: DashboardModuleSizing.edgePaddingRange)
@@ -2980,6 +2994,7 @@ struct DashboardTileModel: Identifiable, Codable, Equatable {
         try container.encodeIfPresent(border, forKey: .border)
         try container.encodeIfPresent(glow, forKey: .glow)
         try container.encodeIfPresent(titleStyle, forKey: .titleStyle)
+        try container.encodeIfPresent(collapse, forKey: .collapse)
         try container.encodeIfPresent(contentPadding, forKey: .contentPadding)
         try container.encodeIfPresent(moduleSpacing, forKey: .moduleSpacing)
         try container.encode(isHidden, forKey: .isHidden)

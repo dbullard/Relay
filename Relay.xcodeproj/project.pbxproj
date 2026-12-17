@@ -597,6 +597,7 @@
 				Settings/ServiceCredentialsSection.swift,
 				Settings/LiveModeBehavior.swift,
 				"Helpers/UI Helpers/TileEditorCopy.swift",
+				"Helpers/UI Helpers/TileFoldLayout.swift",
 				"Helpers/UI Helpers/RectArrangement.swift",
 			);
 			target = 6FEBD39C2EFAE80A0086D78A /* Relay Mobile */;
