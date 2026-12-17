@@ -109,6 +109,48 @@ final class ButtonModuleAvailabilityTests: XCTestCase {
         XCTAssertEqual(ButtonItemView.spokenSymbolName("mic"), "mic")
     }
 
+    func testTheMostUrgentLookWins() {
+        func look(error: Bool = false, failed: Bool = false, succeeded: Bool = false, running: Bool = false, active: Bool = false) -> ButtonTileLook {
+            .resolve(hasError: error, failed: failed, succeeded: succeeded, running: running, active: active)
+        }
+        XCTAssertEqual(look(), .idle)
+        XCTAssertEqual(look(active: true), .active)
+        XCTAssertEqual(look(running: true, active: true), .running)
+        XCTAssertEqual(look(succeeded: true, running: true, active: true), .succeeded)
+        XCTAssertEqual(look(error: true, succeeded: true), .failed)
+        XCTAssertEqual(look(failed: true, active: true), .failed)
+    }
+
+    func testTheConfirmationNamesTheButton() {
+        XCTAssertEqual(ButtonItemView.confirmationTitle(custom: "", buttonName: "All off"), "Run “All off”?")
+        XCTAssertEqual(ButtonItemView.confirmationTitle(custom: " Kill the lights? ", buttonName: "All off"), "Kill the lights?")
+        XCTAssertEqual(ButtonItemView.confirmationTitle(custom: " ", buttonName: ""), "Run this button?")
+    }
+
+    func testAWordNeverGetsMoreThanOneLine() {
+        XCTAssertEqual(ButtonItemView.titleLineLimit("Worship"), 1)
+        XCTAssertEqual(ButtonItemView.titleLineLimit("House lights\ndown"), 3)
+        XCTAssertEqual(ButtonItemView.titleLineLimit(""), 1)
+    }
+
+    func testWorksInReadsOldButtonsAllowedWhileEditingAsAlways() {
+        var button = ButtonConfig()
+        XCTAssertEqual(button.worksIn, .liveOnly)
+        button.behavior.allowsTriggerWhileEditing = true
+        XCTAssertEqual(button.worksIn, .always)
+        button.worksIn = .liveOnly
+        XCTAssertEqual(button.worksIn, .liveOnly)
+        XCTAssertEqual(
+            button.availability.unavailableReason(
+                isLiveMode: false, allowsTriggerWhileEditing: button.behavior.allowsTriggerWhileEditing,
+                isStateActive: false, isRunning: false, isCoolingDown: false
+            ),
+            "Live Mode only"
+        )
+        button.worksIn = .editOnly
+        XCTAssertEqual(button.worksIn, .editOnly)
+    }
+
     func testFirstLineOfMultiLineError() {
         XCTAssertEqual(ButtonItemView.firstLine(of: "  OSC wasn't sent\nMIDI wasn't sent "), "OSC wasn't sent")
         XCTAssertEqual(ButtonItemView.firstLine(of: "Single"), "Single")

@@ -251,7 +251,7 @@ enum ButtonModuleStateRequirement: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .any: return "Any state"
+        case .any: return "Any time"
         case .active: return "Only when active"
         case .inactive: return "Only when inactive"
         }
@@ -263,6 +263,8 @@ struct ButtonModuleFeedback: Codable, Equatable {
     var showsRunningIndicator: Bool
     var showsResultBadge: Bool
     var resultBadgeDurationSeconds: Double
+    /// No longer used: every event ran the linked automations again. Kept so older saved
+    /// dashboards still load, and older versions of Relay can open new ones.
     var emitsDetailedEvents: Bool
 
     init(
@@ -405,6 +407,22 @@ struct ButtonConfig: Identifiable, Equatable, Codable {
         try container.encode(feedback, forKey: .feedback)
         try container.encode(statePresentation, forKey: .statePresentation)
         try container.encode(color, forKey: .color)
+    }
+}
+
+extension ButtonConfig {
+    /// Where the button works, as one choice. Older buttons could be "Live Mode only" and
+    /// also "Allow while editing", which together mean always.
+    var worksIn: ButtonModuleLiveModeRequirement {
+        get {
+            availability.liveModeRequirement == .liveOnly && behavior.allowsTriggerWhileEditing
+                ? .always
+                : availability.liveModeRequirement
+        }
+        set {
+            availability.liveModeRequirement = newValue
+            behavior.allowsTriggerWhileEditing = false
+        }
     }
 }
 
@@ -634,8 +652,8 @@ enum ButtonModuleIconPlacement: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .leading: return "Leading"
-        case .top: return "Top"
+        case .leading: return "Beside the label"
+        case .top: return "Above the label"
         }
     }
 }
@@ -1115,6 +1133,182 @@ enum ButtonModuleBackgroundStyle {
     }
 }
 
+/// What a button is showing right now. One look at a time, the most urgent first.
+enum ButtonTileLook: Equatable {
+    case idle, active, running, succeeded, failed
+
+    static func resolve(hasError: Bool, failed: Bool, succeeded: Bool, running: Bool, active: Bool) -> ButtonTileLook {
+        if hasError || failed { return .failed }
+        if succeeded { return .succeeded }
+        if running { return .running }
+        return active ? .active : .idle
+    }
+}
+
+/// Draws a button and its press: the whole button sinks a little and lightens the moment
+/// it's pressed, and lets go if the pointer slides off. The lighter fill stays with Reduce
+/// Motion or "Animate press" off, so a press always shows.
+private struct ButtonTileStyle: ButtonStyle {
+    let look: ButtonTileLook
+    let color: ButtonConfigColor
+    let cornerRadius: Double
+    let isDimmed: Bool
+    let animatesPress: Bool
+    let usesGlass: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        ButtonTileBody(configuration: configuration, style: self)
+    }
+
+    private struct ButtonTileBody: View {
+        let configuration: ButtonStyleConfiguration
+        let style: ButtonTileStyle
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorSchemeContrast) private var contrast
+        @State private var isHovering = false
+
+        private var shape: RoundedRectangle {
+            RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
+        }
+
+        private var highlight: Double {
+            if configuration.isPressed { return 0.16 }
+            return isHovering && isEnabled ? 0.05 : 0
+        }
+
+        var body: some View {
+            configuration.label
+                .background {
+                    ZStack {
+                        surface
+                        shape.fill(style.color.titleColor.swiftUIColor.opacity(highlight))
+                        shape.strokeBorder(border, lineWidth: borderWidth)
+                    }
+                }
+                .contentShape(shape)
+                .opacity(style.isDimmed ? 0.55 : 1)
+                .scaleEffect(configuration.isPressed && style.animatesPress && !reduceMotion ? 0.96 : 1)
+                .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+                .animation(.easeOut(duration: 0.12), value: isHovering)
+                .onHover { isHovering = $0 }
+        }
+
+        @ViewBuilder
+        private var surface: some View {
+            // Not `.interactive()`: the press above is the one press effect, and it can be turned off.
+            if style.usesGlass, #available(macOS 26.0, iOS 26.0, *) {
+                Color.clear.glassEffect(.regular.tint(fill), in: shape)
+            } else {
+                shape.fill(fill)
+            }
+        }
+
+        private var fill: Color {
+            switch style.look {
+            case .failed: return .red.opacity(0.22)
+            case .succeeded: return .green.opacity(0.20)
+            case .running: return .orange.opacity(0.18)
+            case .active:
+                var color = style.color.backgroundColor
+                color.alpha = min(1, color.alpha + 0.18)
+                return color.swiftUIColor
+            case .idle: return style.color.backgroundColor.swiftUIColor
+            }
+        }
+
+        private var border: Color {
+            switch style.look {
+            case .failed: return .red.opacity(0.85)
+            case .succeeded: return .green.opacity(0.78)
+            case .running: return .orange.opacity(0.72)
+            case .active: return style.color.titleColor.swiftUIColor.opacity(0.75)
+            case .idle:
+                return contrast == .increased
+                    ? style.color.titleColor.swiftUIColor.opacity(0.75)
+                    : style.color.borderColor.swiftUIColor
+            }
+        }
+
+        private var borderWidth: CGFloat {
+            style.look == .active || style.look == .failed || contrast == .increased ? 1.5 : 1
+        }
+    }
+}
+
+/// The small label in a button's corner. `isCompact` drops the words, for buttons too small
+/// to show them beside the label.
+private struct ButtonStatusBadge: View {
+    let style: ButtonModuleStatusBadgeStyle
+    let isActive: Bool
+    let isCompact: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPulsedDown = false
+
+    /// Dark green: white on system green is ~2:1 contrast; this is ~5:1.
+    private static let activeGreen = Color(red: 0.08, green: 0.45, blue: 0.22)
+    private static let backing = Color.black.opacity(0.6)
+
+    var body: some View {
+        content
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(isCompact ? 4 : 0)
+            .padding(.horizontal, isCompact ? 0 : 8)
+            .padding(.vertical, isCompact ? 0 : 3)
+            .background(background, in: Capsule(style: .continuous))
+    }
+
+    private var background: Color {
+        if case .capsule = style, isActive { return Self.activeGreen }
+        return Self.backing
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch style {
+        case .capsule(let activeLabel, let inactiveLabel):
+            if isCompact {
+                dot(isActive ? .white : .white.opacity(0.45))
+            } else {
+                Text(isActive ? activeLabel : inactiveLabel).opacity(isActive ? 1 : 0.8)
+            }
+        case .pulse(let activeLabel, let inactiveLabel):
+            HStack(spacing: 5) {
+                dot(isActive ? .red : .white.opacity(0.45))
+                    .opacity(isActive && isPulsedDown ? 0.3 : 1)
+                    // Reduce Motion: a steady dot; the "REC" word still carries the state.
+                    .animation(
+                        isActive && !reduceMotion ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true) : nil,
+                        value: isPulsedDown
+                    )
+                if !isCompact { Text(isActive ? activeLabel : inactiveLabel).opacity(isActive ? 1 : 0.8) }
+            }
+            .onAppear { isPulsedDown = isActive && !reduceMotion }
+            .onChange(of: isActive && !reduceMotion) { _, pulses in isPulsedDown = pulses }
+        case .success(let label):
+            symbol("checkmark.circle.fill", .green, label)
+        case .failure(let label):
+            symbol("xmark.octagon.fill", .red, label)
+        case .unavailable(let label):
+            symbol("nosign", .white, label)
+        }
+    }
+
+    private func dot(_ color: Color) -> some View {
+        Circle().fill(color).frame(width: 8, height: 8)
+    }
+
+    private func symbol(_ name: String, _ color: Color, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: name).foregroundStyle(color)
+            if !isCompact { Text(label) }
+        }
+    }
+}
+
 struct ButtonItemView: View {
     @Environment(\.tileTextFormatting) private var tileTextFormatting
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1131,10 +1325,8 @@ struct ButtonItemView: View {
 
     @State private var splLoggingManager = SPLLoggingManager.shared
     @State private var selectedTabIndex: Int = 0
-    @State private var isPressed = false
     @State private var showsConfirmation = false
     @State private var showsErrorDetail = false
-    @State private var loggingPulseOpacity: Double = 1.0
 
     /// On, running and failed. Kept outside the view so it survives a tab change.
     private var runtime: ButtonRuntimeState {
@@ -1142,107 +1334,63 @@ struct ButtonItemView: View {
     }
 
     var body: some View {
-        let resolvedFontSize: CGFloat = CGFloat(tileTextFormatting?.fontSize ?? 16)
-        let resolvedSubtitleFontSize: CGFloat = CGFloat(max(10, (tileTextFormatting?.fontSize ?? 16) * 0.75))
-        let titleWeight = (tileTextFormatting?.fontWeight ?? .semibold).swiftUIFontWeight
-        let subtitleWeight = Font.Weight.regular
-        let titleColor = config.color.titleColor.swiftUIColor
-        let subtitleColor = config.color.subtitleColor.swiftUIColor
-        let alignment = tileTextFormatting?.justification ?? .center
-        let stackAlignment = horizontalAlignment(from: alignment)
-        let frameAlignment = alignmentForFrame(from: alignment)
-        let hasRuntimeError = runtime.errorMessage != nil
-        let isStateActive = resolvedStateIsActive
-        let isInteractionEnabled = resolvedInteractionEnabled
-        let titleText = resolvedTitle
-        let subtitleText = resolvedSubtitle
-        let iconContent = resolvedIconContent
-        let badgeStyle = statusBadgeStyle
-
-        let content = Button(action: handlePrimaryAction) {
-            ZStack(alignment: .topTrailing) {
-                buttonLabel(
-                    titleText: titleText,
-                    subtitleText: subtitleText,
-                    iconContent: iconContent,
-                    titleColor: titleColor,
-                    subtitleColor: subtitleColor,
-                    textAlignment: alignment,
-                    stackAlignment: stackAlignment,
-                    frameAlignment: frameAlignment,
-                    titleWeight: titleWeight,
-                    subtitleWeight: subtitleWeight,
-                    resolvedFontSize: resolvedFontSize,
-                    resolvedSubtitleFontSize: resolvedSubtitleFontSize
-                )
-                .padding(.vertical, sharedStyle.verticalPadding)
-                .padding(.horizontal, sharedStyle.horizontalPadding)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
-                .scaleEffect(config.feedback.animatePress && isPressed && !reduceMotion ? 0.97 : 1.0)
-
-                if hasRuntimeError {
-                    // The warning button lives in an overlay outside this Button so it
-                    // stays tappable even when the tile is disabled.
-                    EmptyView()
-                } else if config.feedback.showsRunningIndicator && runtime.isRunning {
-                    ProgressView()
-                        .controlSize(.small)
-                        .padding(8)
-                } else if let badgeStyle {
-                    statusBadge(style: badgeStyle, isActive: isStateActive)
-                        .padding(8)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(buttonBackground(hasRuntimeError: hasRuntimeError, isStateActive: isStateActive))
-            .contentShape(.rect(cornerRadius: sharedStyle.cornerRadius, style: .continuous))
-        }
-
+        let look = resolvedLook
         let unavailableReason = resolvedUnavailableReason
 
-        content
-            .buttonStyle(.plain)
-            .disabled(!isInteractionEnabled)
-            // Taps on a disabled tile still fall through to the canvas (tile selection).
-            .allowsHitTesting(isInteractionEnabled)
-            .opacity(isInteractionEnabled ? 1.0 : 0.5)
-            .accessibilityLabel(accessibilityLabelText(title: titleText, subtitle: subtitleText, icon: iconContent))
-            .accessibilityValue(accessibilityValueText(isStateActive: isStateActive, unavailableReason: unavailableReason))
-            .overlay(alignment: .bottom) {
-                if let runtimeErrorMessage = runtime.errorMessage {
-                    statusFootnote(
-                        Self.firstLine(of: runtimeErrorMessage),
-                        systemImage: "exclamationmark.triangle.fill",
-                        tint: Color.red.opacity(0.9)
-                    )
-                } else if let unavailableReason, !isLANSnapshotRendering {
-                    statusFootnote(unavailableReason, systemImage: "nosign", tint: Color.black.opacity(0.55))
-                }
+        Button(action: handlePrimaryAction) {
+            label
+                .padding(.vertical, sharedStyle.verticalPadding)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
+        }
+        .buttonStyle(ButtonTileStyle(
+            look: look,
+            color: config.color,
+            cornerRadius: sharedStyle.cornerRadius,
+            // A running or just-finished button can't be pressed for a moment, but that's
+            // when it has something to say: only a waiting button dims.
+            isDimmed: unavailableReason != nil && (look == .idle || look == .active),
+            animatesPress: config.feedback.animatePress,
+            usesGlass: ButtonModuleBackgroundStyle.usesGlass(
+                reduceTransparency: reduceTransparency,
+                reduceGlassSetting: reduceGlassSetting,
+                isLANSnapshotRendering: isLANSnapshotRendering
+            )
+        ))
+        .disabled(unavailableReason != nil)
+        // Taps on a disabled tile still fall through to the canvas (tile selection).
+        .allowsHitTesting(unavailableReason == nil)
+        .accessibilityLabel(accessibilityLabelText(title: resolvedTitle, subtitle: resolvedSubtitle, icon: resolvedIconContent))
+        .accessibilityValue(accessibilityValueText(isStateActive: resolvedStateIsActive, unavailableReason: unavailableReason))
+        .overlay(alignment: .bottom) { footnote(look: look, unavailableReason: unavailableReason) }
+        .overlay(alignment: .topTrailing) { cornerStatus(look: look, unavailableReason: unavailableReason) }
+        .animation(.easeOut(duration: 0.18), value: look)
+        .onChange(of: runtime.errorMessage) { _, message in
+            // Cleared elsewhere (e.g. the next run starting): drop the popover request
+            // too, so the next failure doesn't pop it open by itself.
+            if message == nil { showsErrorDetail = false }
+        }
+        .task(id: runtime.cooldownUntil) {
+            // Nothing else redraws the button when its cooldown runs out.
+            let runtime = self.runtime
+            guard let cooldownUntil = runtime.cooldownUntil else { return }
+            try? await Task.sleep(for: .seconds(max(0, cooldownUntil.timeIntervalSinceNow)))
+            if !Task.isCancelled, runtime.cooldownUntil == cooldownUntil { runtime.cooldownUntil = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .relayTabDidChange)) { note in
+            if let index = note.userInfo?["tabIndex"] as? Int {
+                selectedTabIndex = index
             }
-            .overlay(alignment: .topTrailing) {
-                if hasRuntimeError {
-                    errorBadgeButton
-                }
-            }
-            .onChange(of: runtime.errorMessage) { _, message in
-                // Cleared elsewhere (e.g. the next run starting): drop the popover request
-                // too, so the next failure doesn't pop it open by itself.
-                if message == nil { showsErrorDetail = false }
-            }
-            .animation(.easeInOut(duration: 0.18), value: isStateActive)
-            .animation(.easeInOut(duration: 0.12), value: isPressed)
-            .simultaneousGesture(pressGesture)
-            .onReceive(NotificationCenter.default.publisher(for: .relayTabDidChange)) { note in
-                if let index = note.userInfo?["tabIndex"] as? Int {
-                    selectedTabIndex = index
-                }
-            }
-            .confirmationDialog(confirmationTitle, isPresented: $showsConfirmation, titleVisibility: .visible) {
-                Button("Run") { executeConfiguredAction() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                if !confirmationMessage.isEmpty { Text(confirmationMessage) }
-            }
+        }
+        .confirmationDialog(
+            Self.confirmationTitle(custom: config.behavior.confirmationTitle, buttonName: resolvedTitle),
+            isPresented: $showsConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Run") { executeConfiguredAction() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if !confirmationMessage.isEmpty { Text(confirmationMessage) }
+        }
     }
 
     // MARK: - State resolution
@@ -1261,13 +1409,27 @@ struct ButtonItemView: View {
         }
     }
 
+    private var resolvedLook: ButtonTileLook {
+        .resolve(
+            hasError: runtime.errorMessage != nil,
+            failed: runtime.failedRecently,
+            succeeded: runtime.succeededRecently,
+            running: runtime.isRunning && config.feedback.showsRunningIndicator,
+            active: resolvedStateIsActive
+        )
+    }
+
     private var isCoolingDown: Bool {
         if let cooldownUntil = runtime.cooldownUntil { return cooldownUntil > Date() }
         return false
     }
 
     private var resolvedUnavailableReason: String? {
-        config.availability.unavailableReason(
+        var availability = config.availability
+        // A press during a cooldown is always refused, so always say so. (Older buttons could
+        // turn this off, and then ignored presses without a word.)
+        availability.disablesDuringCooldown = true
+        return availability.unavailableReason(
             isLiveMode: isLiveMode,
             allowsTriggerWhileEditing: config.behavior.allowsTriggerWhileEditing,
             isStateActive: resolvedStateIsActive,
@@ -1276,11 +1438,7 @@ struct ButtonItemView: View {
         )
     }
 
-    private var resolvedInteractionEnabled: Bool {
-        resolvedUnavailableReason == nil
-    }
-
-    // MARK: - Error and availability presentation
+    // MARK: - Status on the tile
 
     #if os(iOS)
     private static let minimumHitTarget: CGFloat = 44
@@ -1302,15 +1460,125 @@ struct ButtonItemView: View {
             .joined(separator: " ")
     }
 
+    /// The question asked before a button runs. It names the button unless the owner wrote their own.
+    static func confirmationTitle(custom: String, buttonName: String) -> String {
+        let custom = custom.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !custom.isEmpty { return custom }
+        let name = buttonName.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return name.isEmpty ? "Run this button?" : "Run “\(name)”?"
+    }
+
+    /// As many lines as there are words, so a long word shrinks to fit instead of
+    /// breaking in the middle ("Worshi-p").
+    static func titleLineLimit(_ title: String) -> Int {
+        max(1, title.split(whereSeparator: \.isWhitespace).count)
+    }
+
+    @ViewBuilder
+    private func cornerStatus(look: ButtonTileLook, unavailableReason: String?) -> some View {
+        if runtime.errorMessage != nil {
+            errorBadgeButton
+        } else {
+            Group {
+                if look == .running {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(8)
+                } else if let badge = statusBadgeStyle {
+                    cornerBadge(badge)
+                } else if let unavailableReason, !isLANSnapshotRendering {
+                    reasonWithoutRoomForFootnote(unavailableReason)
+                }
+            }
+            // Part of the button: a press goes through, and VoiceOver reads the button's value.
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(.opacity)
+        }
+    }
+
+    /// The badge with its words where they clear the label, above or beside it; otherwise
+    /// just its symbol. Laid out rather than measured, so browser pictures get it right too.
+    private func cornerBadge(_ style: ButtonModuleStatusBadgeStyle) -> some View {
+        let full = ButtonStatusBadge(style: style, isActive: resolvedStateIsActive, isCompact: false)
+            .padding(.top, 5)
+            .padding(.horizontal, 6)
+        return ViewThatFits(in: .vertical) {
+            VStack(alignment: .trailing, spacing: 0) {
+                full
+                labelSpace.frame(maxWidth: .infinity)
+                full.hidden()
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 0) {
+                    full.hidden()
+                    labelSpace
+                    full
+                }
+                ButtonStatusBadge(style: style, isActive: resolvedStateIsActive, isCompact: true).padding(5)
+            }
+        }
+    }
+
+    /// A one-line note under the label, only where there's room for it.
+    @ViewBuilder
+    private func footnote(look: ButtonTileLook, unavailableReason: String?) -> some View {
+        Group {
+            if let runtimeErrorMessage = runtime.errorMessage {
+                ViewThatFits(in: .vertical) {
+                    aboveFootnote(statusFootnote(
+                        Self.firstLine(of: runtimeErrorMessage),
+                        systemImage: "exclamationmark.triangle.fill",
+                        tint: Color(red: 0.75, green: 0.1, blue: 0.1)
+                    ))
+                    // The corner button still opens the full message.
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            } else if let unavailableReason, look == .idle || look == .active, !isLANSnapshotRendering {
+                ViewThatFits(in: .vertical) {
+                    aboveFootnote(reasonFootnote(unavailableReason))
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func reasonFootnote(_ reason: String) -> some View {
+        statusFootnote(reason, systemImage: "nosign", tint: Color.black.opacity(0.6))
+    }
+
+    private func aboveFootnote(_ note: some View) -> some View {
+        VStack(spacing: 0) {
+            note.hidden()
+            labelSpace
+            note
+        }
+    }
+
+    /// The corner symbol for a button too short for its footnote. Empty when the footnote fits.
+    private func reasonWithoutRoomForFootnote(_ reason: String) -> some View {
+        ViewThatFits(in: .vertical) {
+            aboveFootnote(reasonFootnote(reason)).hidden()
+            ButtonStatusBadge(style: .unavailable(label: reason), isActive: false, isCompact: true).padding(5)
+        }
+    }
+
+    /// The label's own size with nothing drawn, to keep badges and notes clear of it.
+    private var labelSpace: some View {
+        label.hidden()
+    }
+
     private var errorBadgeButton: some View {
         Button {
             showsErrorDetail = true
         } label: {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Color.red.opacity(0.95))
-                .padding(6)
-                .background(Color.black.opacity(0.22), in: Circle())
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.red)
+                .padding(5)
+                .background(Color.black.opacity(0.6), in: Circle())
                 .frame(minWidth: Self.minimumHitTarget, minHeight: Self.minimumHitTarget)
                 .contentShape(.rect)
         }
@@ -1353,12 +1621,10 @@ struct ButtonItemView: View {
             .truncationMode(.tail)
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.vertical, 2)
             .background(tint, in: Capsule(style: .continuous))
             .padding(.horizontal, 6)
             .padding(.bottom, 5)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 
     private func accessibilityLabelText(title: String, subtitle: String, icon: ButtonModuleResolvedIconContent?) -> String {
@@ -1377,7 +1643,7 @@ struct ButtonItemView: View {
             switch badge {
             case .capsule(let activeLabel, let inactiveLabel), .pulse(let activeLabel, let inactiveLabel):
                 parts.append(isStateActive ? activeLabel : inactiveLabel)
-            case .success(let label), .failure(let label):
+            case .success(let label), .failure(let label), .unavailable(let label):
                 parts.append(label)
             }
         } else if config.statePresentation.source != .none {
@@ -1385,9 +1651,33 @@ struct ButtonItemView: View {
         }
         if runtime.isRunning { parts.append("Running") }
         if let runtimeErrorMessage = runtime.errorMessage { parts.append("Error: \(Self.firstLine(of: runtimeErrorMessage))") }
-        if let unavailableReason { parts.append(unavailableReason) }
+        if let unavailableReason, unavailableReason != "Running" { parts.append(unavailableReason) }
         return parts.joined(separator: ", ")
     }
+
+    private var statusBadgeStyle: ButtonModuleStatusBadgeStyle? {
+        guard config.statePresentation.showsBadge else { return nil }
+        if config.feedback.showsResultBadge && runtime.succeededRecently { return .success(label: "Done") }
+        if config.feedback.showsResultBadge && runtime.failedRecently { return .failure(label: "Failed") }
+        switch config.statePresentation.source {
+        case .none: return nil
+        case .liveMode: return .capsule(activeLabel: "LIVE", inactiveLabel: "OFF")
+        case .splLogging: return .pulse(activeLabel: "REC", inactiveLabel: "IDLE")
+        case .toggle: return .capsule(activeLabel: "ON", inactiveLabel: "OFF")
+        case .running: return .capsule(activeLabel: "BUSY", inactiveLabel: "IDLE")
+        // A result shows once there is one: a button that has never run hasn't failed.
+        case .error: return resolvedStateIsActive ? .failure(label: "Error") : nil
+        case .success: return resolvedStateIsActive ? .success(label: "Done") : nil
+        case .failure: return resolvedStateIsActive ? .failure(label: "Failed") : nil
+        case .selectedTab: return .capsule(activeLabel: "TAB \(config.statePresentation.selectedTabIndex)", inactiveLabel: "OFF")
+        }
+    }
+
+    private var confirmationMessage: String {
+        config.behavior.confirmationMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: - Label
 
     private var resolvedTitle: String {
         Self.title(for: config, isActive: resolvedStateIsActive)
@@ -1409,248 +1699,95 @@ struct ButtonItemView: View {
     }
 
     private var resolvedIconContent: ButtonModuleResolvedIconContent? {
-        let stateIconToken = resolvedStateIsActive ? config.statePresentation.activeIconToken : config.statePresentation.inactiveIconToken
-        if let override = resolvedIconContentFromToken(stateIconToken) { return override }
-        return config.icon.resolvedContent
+        let token = resolvedStateIsActive ? config.statePresentation.activeIconToken : config.statePresentation.inactiveIconToken
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? config.icon.resolvedContent : .symbol(trimmed)
     }
 
-    private var statusBadgeStyle: ButtonModuleStatusBadgeStyle? {
-        guard config.statePresentation.showsBadge else { return nil }
-        if config.feedback.showsResultBadge && runtime.succeededRecently { return .success(label: "Done") }
-        if config.feedback.showsResultBadge && runtime.failedRecently { return .failure(label: "Failed") }
-        switch config.statePresentation.source {
-        case .none: return nil
-        case .liveMode: return .capsule(activeLabel: "LIVE", inactiveLabel: "OFF")
-        case .splLogging: return .pulse(activeLabel: "REC", inactiveLabel: "IDLE")
-        case .toggle: return .capsule(activeLabel: "ON", inactiveLabel: "OFF")
-        case .running: return .capsule(activeLabel: "BUSY", inactiveLabel: "IDLE")
-        case .error: return .failure(label: "Error")
-        case .success: return .success(label: "Done")
-        case .failure: return .failure(label: "Failed")
-        case .selectedTab: return .capsule(activeLabel: "TAB \(config.statePresentation.selectedTabIndex)", inactiveLabel: "OTHER")
+    private var justification: TextJustificationStyle { tileTextFormatting?.justification ?? .center }
+
+    private var stackAlignment: HorizontalAlignment {
+        switch justification { case .leading: return .leading; case .center: return .center; case .trailing: return .trailing }
+    }
+
+    private var frameAlignment: Alignment {
+        switch justification { case .leading: return .leading; case .center: return .center; case .trailing: return .trailing }
+    }
+
+    private var textAlignment: TextAlignment {
+        switch justification { case .leading: return .leading; case .center: return .center; case .trailing: return .trailing }
+    }
+
+    /// The icon, title and subtitle at their natural size, inset from the button's sides.
+    private var label: some View {
+        let layout = config.icon.placement == .top
+            ? AnyLayout(VStackLayout(alignment: stackAlignment, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
+        return layout {
+            if let resolvedIconContent { iconView(resolvedIconContent) }
+            if !resolvedTitle.isEmpty || !resolvedSubtitle.isEmpty { textContent }
         }
-    }
-
-    private var confirmationTitle: String {
-        let trimmed = config.behavior.confirmationTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Run Button Action?" : trimmed
-    }
-
-    private var confirmationMessage: String {
-        config.behavior.confirmationMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    // MARK: - Layout helpers
-
-    private func horizontalAlignment(from alignment: TextJustificationStyle) -> HorizontalAlignment {
-        switch alignment { case .leading: return .leading; case .center: return .center; case .trailing: return .trailing }
-    }
-
-    private func alignmentForFrame(from alignment: TextJustificationStyle) -> Alignment {
-        switch alignment { case .leading: return .leading; case .center: return .center; case .trailing: return .trailing }
+        .padding(.horizontal, sharedStyle.horizontalPadding)
     }
 
     @ViewBuilder
-    private func buttonLabel(
-        titleText: String, subtitleText: String, iconContent: ButtonModuleResolvedIconContent?,
-        titleColor: Color, subtitleColor: Color, textAlignment: TextJustificationStyle,
-        stackAlignment: HorizontalAlignment, frameAlignment: Alignment,
-        titleWeight: Font.Weight, subtitleWeight: Font.Weight,
-        resolvedFontSize: CGFloat, resolvedSubtitleFontSize: CGFloat
-    ) -> some View {
-        let iconColor = config.color.iconColor?.swiftUIColor ?? titleColor
-        let hasText = !titleText.isEmpty || !subtitleText.isEmpty
-        Group {
-            if config.icon.placement == .top {
-                VStack(alignment: stackAlignment, spacing: 8) {
-                    if let iconContent { iconView(iconContent, color: iconColor) }
-                    if hasText {
-                        textContent(titleText: titleText, subtitleText: subtitleText, titleColor: titleColor, subtitleColor: subtitleColor, textAlignment: textAlignment, stackAlignment: stackAlignment, titleWeight: titleWeight, subtitleWeight: subtitleWeight, resolvedFontSize: resolvedFontSize, resolvedSubtitleFontSize: resolvedSubtitleFontSize)
-                    }
-                }
-            } else {
-                HStack(alignment: .center, spacing: 10) {
-                    if let iconContent { iconView(iconContent, color: iconColor) }
-                    if hasText {
-                        textContent(titleText: titleText, subtitleText: subtitleText, titleColor: titleColor, subtitleColor: subtitleColor, textAlignment: textAlignment, stackAlignment: stackAlignment, titleWeight: titleWeight, subtitleWeight: subtitleWeight, resolvedFontSize: resolvedFontSize, resolvedSubtitleFontSize: resolvedSubtitleFontSize)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
-    }
-
-    @ViewBuilder
-    private func iconView(_ content: ButtonModuleResolvedIconContent, color: Color) -> some View {
+    private func iconView(_ content: ButtonModuleResolvedIconContent) -> some View {
         switch content {
         case .symbol(let systemName):
             Image(systemName: systemName)
-                .font(.system(size: config.icon.size, weight: .semibold))
-                .foregroundStyle(color)
+                // The title's weight, so the two read as one label; filled while active.
+                .font(.system(size: config.icon.size, weight: titleWeight))
+                .symbolVariant(resolvedStateIsActive ? .fill : .none)
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                .foregroundStyle((config.color.iconColor ?? config.color.titleColor).swiftUIColor)
         }
     }
 
-    @ViewBuilder
-    private func textContent(
-        titleText: String, subtitleText: String, titleColor: Color, subtitleColor: Color,
-        textAlignment: TextJustificationStyle, stackAlignment: HorizontalAlignment,
-        titleWeight: Font.Weight, subtitleWeight: Font.Weight,
-        resolvedFontSize: CGFloat, resolvedSubtitleFontSize: CGFloat
-    ) -> some View {
-        VStack(alignment: stackAlignment, spacing: 6) {
-            if !titleText.isEmpty {
-                Text(titleText)
-                    .font(.system(size: resolvedFontSize, weight: titleWeight))
-                    .foregroundStyle(titleColor)
-                    .multilineTextAlignment(multilineTextAlignment(from: textAlignment))
+    private var titleWeight: Font.Weight {
+        (tileTextFormatting?.fontWeight ?? .semibold).swiftUIFontWeight
+    }
+
+    private var textContent: some View {
+        let titleSize = tileTextFormatting?.fontSize ?? 16
+        return VStack(alignment: stackAlignment, spacing: 4) {
+            if !resolvedTitle.isEmpty {
+                Text(resolvedTitle)
+                    .font(.system(size: CGFloat(titleSize), weight: titleWeight))
+                    .foregroundStyle(config.color.titleColor.swiftUIColor)
+                    .lineLimit(Self.titleLineLimit(resolvedTitle))
+                    .minimumScaleFactor(0.6)
             }
-            if !subtitleText.isEmpty {
-                Text(subtitleText)
-                    .font(.system(size: resolvedSubtitleFontSize, weight: subtitleWeight))
-                    .foregroundStyle(subtitleColor)
-                    .multilineTextAlignment(multilineTextAlignment(from: textAlignment))
+            if !resolvedSubtitle.isEmpty {
+                Text(resolvedSubtitle)
+                    .font(.system(size: CGFloat(max(10, titleSize * 0.75))))
+                    .foregroundStyle(config.color.subtitleColor.swiftUIColor)
+                    .minimumScaleFactor(0.8)
             }
         }
-    }
-
-    private func multilineTextAlignment(from alignment: TextJustificationStyle) -> TextAlignment {
-        switch alignment { case .leading: return .leading; case .center: return .center; case .trailing: return .trailing }
-    }
-
-    private func resolvedIconContentFromToken(_ token: String) -> ButtonModuleResolvedIconContent? {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        return .symbol(trimmed)
-    }
-
-    @ViewBuilder
-    private func buttonBackground(hasRuntimeError: Bool, isStateActive: Bool) -> some View {
-        let fillColor: Color = {
-            if hasRuntimeError || runtime.failedRecently { return Color.red.opacity(0.22) }
-            if runtime.succeededRecently { return Color.green.opacity(0.20) }
-            if !resolvedInteractionEnabled { return config.color.backgroundColor.swiftUIColor.opacity(0.45) }
-            if runtime.isRunning { return Color.orange.opacity(0.18) }
-            if isStateActive { return config.color.backgroundColor.swiftUIColor.opacity(0.9) }
-            return config.color.backgroundColor.swiftUIColor
-        }()
-        let borderColor: Color = {
-            if hasRuntimeError || runtime.failedRecently { return Color.red.opacity(0.85) }
-            if runtime.succeededRecently { return Color.green.opacity(0.78) }
-            if !resolvedInteractionEnabled { return config.color.borderColor.swiftUIColor.opacity(0.4) }
-            if runtime.isRunning { return Color.orange.opacity(0.72) }
-            if isStateActive { return config.color.borderColor.swiftUIColor.opacity(0.95) }
-            return config.color.borderColor.swiftUIColor
-        }()
-        let usesGlass = ButtonModuleBackgroundStyle.usesGlass(
-            reduceTransparency: reduceTransparency,
-            reduceGlassSetting: reduceGlassSetting,
-            isLANSnapshotRendering: isLANSnapshotRendering
-        )
-        if usesGlass, #available(macOS 26.0, iOS 19.0, tvOS 19.0, watchOS 12.0, *) {
-            Color.clear
-                .glassEffect(
-                    Glass.regular.tint(fillColor).interactive(),
-                    in: .rect(cornerRadius: sharedStyle.cornerRadius, style: .continuous)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: sharedStyle.cornerRadius, style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: hasRuntimeError ? max(1, 1.5) : 1)
-                }
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: sharedStyle.cornerRadius, style: .continuous).fill(fillColor)
-                RoundedRectangle(cornerRadius: sharedStyle.cornerRadius, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: hasRuntimeError ? max(1, 1.5) : 1)
-            }
-        }
-    }
-
-    // MARK: - Badges
-
-    @ViewBuilder
-    private func statusBadge(style: ButtonModuleStatusBadgeStyle, isActive: Bool) -> some View {
-        switch style {
-        case .capsule(let activeLabel, let inactiveLabel):
-            Text(isActive ? activeLabel : inactiveLabel)
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(isActive ? Color.white : Color.primary.opacity(0.8))
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                // Dark green: white on system green is ~2:1 contrast; this is ~5:1.
-                .background(Capsule(style: .continuous).fill(isActive ? Color(red: 0.08, green: 0.45, blue: 0.22) : Color.black.opacity(0.14)))
-        case .pulse(let activeLabel, let inactiveLabel):
-            HStack(spacing: 6) {
-                Circle().fill(isActive ? Color.red : Color.secondary.opacity(0.45))
-                    .frame(width: 8, height: 8).opacity(isActive ? loggingPulseOpacity : 1.0)
-                Text(isActive ? activeLabel : inactiveLabel).font(.system(size: 10, weight: .bold)).foregroundStyle(.primary)
-            }
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Color.black.opacity(0.14), in: Capsule(style: .continuous))
-            .onAppear {
-                guard isActive, !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { loggingPulseOpacity = 0.3 }
-            }
-            .onChange(of: isActive) { _, newValue in
-                if newValue && !reduceMotion {
-                    loggingPulseOpacity = 1.0
-                    withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { loggingPulseOpacity = 0.3 }
-                } else { loggingPulseOpacity = 1.0 }
-            }
-            .onChange(of: reduceMotion) { _, reduce in
-                // Reduce Motion: a steady dot; the "REC" word still carries the state.
-                if reduce {
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { loggingPulseOpacity = 1.0 }
-                } else if isActive {
-                    withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { loggingPulseOpacity = 0.3 }
-                }
-            }
-        case .success(let label):
-            Label(label, systemImage: "checkmark.circle.fill")
-                .font(.system(size: 10, weight: .bold)).foregroundStyle(Color.green)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Color.black.opacity(0.14), in: Capsule(style: .continuous))
-        case .failure(let label):
-            Label(label, systemImage: "xmark.octagon.fill")
-                .font(.system(size: 10, weight: .bold)).foregroundStyle(Color.red)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Color.black.opacity(0.14), in: Capsule(style: .continuous))
-        }
+        .multilineTextAlignment(textAlignment)
     }
 
     // MARK: - Actions
 
-    private var pressGesture: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { _ in
-                guard config.feedback.animatePress else { return }
-                if !isPressed { isPressed = true; emitDetailedEvent(kind: "button.down") }
-            }
-            .onEnded { _ in
-                if isPressed { isPressed = false; emitDetailedEvent(kind: "button.up") }
-            }
-    }
-
     private func handlePrimaryAction() {
-        guard resolvedInteractionEnabled else { return }
-        guard !isCoolingDown else { return }
+        guard resolvedUnavailableReason == nil else { return }
         if config.behavior.requiresConfirmation { showsConfirmation = true } else { executeConfiguredAction() }
     }
 
     private func executeConfiguredAction() {
         // Taken now, so a late result lands on this dashboard's state and not the next one's.
         let runtime = self.runtime
-        if config.behavior.interactionMode == .toggle {
-            runtime.isToggleOn.toggle()
-            emitDetailedEvent(kind: runtime.isToggleOn ? "button.toggledOn" : "button.toggledOff")
-        }
+        if config.behavior.interactionMode == .toggle { runtime.isToggleOn.toggle() }
+        // Once per press, here: after the finger lifts and any confirmation. Every event a
+        // button posts runs the automations linked to it, so it must not post more than one.
+        emitPressEvent()
         let delayNs = UInt64(max(0, config.behavior.commandDelayMilliseconds)) * 1_000_000
         let hasInternalAction = config.actions.contains { if case .internalCommand = $0.action { return true }; return false }
         if config.behavior.cooldownSeconds > 0 { runtime.cooldownUntil = Date().addingTimeInterval(config.behavior.cooldownSeconds) }
         runtime.begin(
             // Relay's own commands report when they start and finish.
             showsRunning: hasInternalAction ? runtime.isRunning : config.feedback.showsRunningIndicator,
-            badgeSeconds: config.feedback.showsResultBadge ? config.feedback.resultBadgeDurationSeconds : nil
+            badgeSeconds: resultSeconds
         )
         Task {
             var outcomes: [ButtonActionOutcome] = []
@@ -1660,8 +1797,6 @@ struct ButtonItemView: View {
                     try? await Task.sleep(nanoseconds: delayNs)
                 }
             }
-            // Automations wired to the button don't wait for Companion's answer.
-            emitPressEvent(kind: "button.press")
             let failures = await ButtonActionOutcome.failures(in: outcomes)
             await MainActor.run {
                 if !failures.isEmpty {
@@ -1722,17 +1857,20 @@ struct ButtonItemView: View {
         }
     }
 
-    private func emitDetailedEvent(kind: String) {
-        guard config.feedback.emitsDetailedEvents else { return }
-        emitPressEvent(kind: kind)
+    /// How long a result shows. With the badge off, a button that follows its last result
+    /// keeps it until the next press; any other one just flashes its color.
+    private var resultSeconds: Double? {
+        let followsResult = config.statePresentation.source == .success || config.statePresentation.source == .failure
+        guard config.feedback.showsResultBadge || !followsResult else { return nil }
+        return config.feedback.resultBadgeDurationSeconds
     }
 
-    private func emitPressEvent(kind: String) {
+    private func emitPressEvent() {
         var userInfo: [AnyHashable: Any] = [
             TriggerNodeUserInfoKeys.triggerNodeId: moduleNodeId,
             TriggerNodeUserInfoKeys.source: "canvas.button",
             TriggerNodeUserInfoKeys.timestamp: Date(),
-            "eventKind": kind
+            "eventKind": "button.press"
         ]
         // For multi-button modules, include which button fired so the runtime
         // can route to the correct output port.
@@ -1754,20 +1892,22 @@ struct ButtonModuleView: View {
     let onInternalCommand: (InternalButtonCommand, AppControlRefreshDeviceOptions, UUID) -> Void
 
     var body: some View {
-        if let columnsPerRow = model.layout.columnsPerRow {
-            // Fixed columns — grid layout (may not fill full height for partial rows)
-            let columns = Array(repeating: GridItem(.flexible(), spacing: model.sharedStyle.buttonSpacing), count: max(1, columnsPerRow))
-            LazyVGrid(columns: columns, spacing: model.sharedStyle.buttonSpacing) {
-                ForEach(model.buttons) { config in
-                    buttonItem(config)
-                }
-            }
-        } else {
-            // Auto — single row HStack fills full tile height
-            HStack(spacing: model.sharedStyle.buttonSpacing) {
-                ForEach(model.buttons) { config in
-                    buttonItem(config)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Rows of equal buttons that fill the tile. Auto puts them all in one row.
+        let columns = max(1, model.layout.columnsPerRow ?? model.buttons.count)
+        let rows = stride(from: 0, to: model.buttons.count, by: columns).map {
+            Array(model.buttons[$0..<min($0 + columns, model.buttons.count)])
+        }
+        VStack(spacing: model.sharedStyle.buttonSpacing) {
+            ForEach(rows, id: \.first?.id) { row in
+                HStack(spacing: model.sharedStyle.buttonSpacing) {
+                    ForEach(row) { config in
+                        buttonItem(config)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    // Keep a short last row in line with the columns above it.
+                    ForEach(row.count..<max(row.count, columns), id: \.self) { _ in
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
         }
@@ -1795,6 +1935,7 @@ fileprivate enum ButtonModuleStatusBadgeStyle {
     case pulse(activeLabel: String, inactiveLabel: String)
     case success(label: String)
     case failure(label: String)
+    case unavailable(label: String)
 }
 
 // MARK: - Settings
@@ -1807,16 +1948,13 @@ struct ButtonModuleSettingsView: View {
     @State private var persistDebounceTask: Task<Void, Never>? = nil
     /// The button whose settings show under the list. Falls back to the first button.
     @State private var selectedButtonID: UUID? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expandedCommandIDs: Set<String> = []  // "configId:actionId"
     @State private var expandedActiveOverrideIDs: Set<UUID> = []
     @State private var expandedInactiveOverrideIDs: Set<UUID> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ModuleSettingsSection("Layout", footnote: "Shape and spacing shared by every button in this tile.") {
-                moduleLayoutSection
-            }
-
             ModuleSettingsSection(
                 "Buttons",
                 footnote: model.buttons.count > 1 ? "Select a button to edit it below." : nil
@@ -1826,6 +1964,16 @@ struct ButtonModuleSettingsView: View {
 
             if let index = selectedButtonIndex {
                 buttonSettingsBody(for: buttonBinding(at: index))
+            }
+
+            ModuleSettingsSection("Layout", footnote: "Shared by every button in this tile.") {
+                moduleLayoutSection
+            }
+
+            if let index = selectedButtonIndex {
+                ModuleSettingsAdvancedSection(footnote: model.buttons.count > 1 ? "For the selected button." : nil) {
+                    buttonAdvancedSection(for: buttonBinding(at: index))
+                }
             }
         }
         .onAppear {
@@ -1845,11 +1993,6 @@ struct ButtonModuleSettingsView: View {
 
     private var moduleLayoutSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            numberSliderRow("Corner radius", value: $model.sharedStyle.cornerRadius, in: 0...40)
-            numberSliderRow("Horizontal padding", value: $model.sharedStyle.horizontalPadding, in: 0...40)
-            numberSliderRow("Vertical padding", value: $model.sharedStyle.verticalPadding, in: 0...30)
-            numberSliderRow("Button spacing", value: $model.sharedStyle.buttonSpacing, in: 0...24)
-
             Toggle("Fixed columns per row", isOn: Binding(
                 get: { model.layout.columnsPerRow != nil },
                 set: { enabled in
@@ -1872,6 +2015,11 @@ struct ButtonModuleSettingsView: View {
                     }
                 }
             }
+
+            numberSliderRow("Button spacing", value: $model.sharedStyle.buttonSpacing, in: 0...24)
+            numberSliderRow("Corner radius", value: $model.sharedStyle.cornerRadius, in: 0...40)
+            numberSliderRow("Horizontal padding", value: $model.sharedStyle.horizontalPadding, in: 0...40)
+            numberSliderRow("Vertical padding", value: $model.sharedStyle.verticalPadding, in: 0...30)
         }
     }
 
@@ -1906,7 +2054,7 @@ struct ButtonModuleSettingsView: View {
         let trimmedTitle = button.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = trimmedTitle.isEmpty ? "Button \(index + 1)" : trimmedTitle
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: 0) {
             Button {
                 selectedButtonID = button.id
             } label: {
@@ -1920,6 +2068,7 @@ struct ButtonModuleSettingsView: View {
                         .truncationMode(.tail)
                     Spacer(minLength: 0)
                 }
+                .frame(minHeight: InspectorGlyphButtonLabel.minimumHitSize)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1929,8 +2078,7 @@ struct ButtonModuleSettingsView: View {
             Button {
                 moveButton(at: index, direction: -1)
             } label: {
-                Image(systemName: "chevron.up")
-                    .font(.caption.weight(.semibold))
+                InspectorGlyphButtonLabel(systemImage: "chevron.up", font: .caption.weight(.semibold))
             }
             .buttonStyle(.borderless)
             .help("Move up")
@@ -1940,8 +2088,7 @@ struct ButtonModuleSettingsView: View {
             Button {
                 moveButton(at: index, direction: 1)
             } label: {
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
+                InspectorGlyphButtonLabel(systemImage: "chevron.down", font: .caption.weight(.semibold))
             }
             .buttonStyle(.borderless)
             .help("Move down")
@@ -1951,15 +2098,14 @@ struct ButtonModuleSettingsView: View {
             Button {
                 removeButton(at: index)
             } label: {
-                Image(systemName: "minus.circle")
+                InspectorGlyphButtonLabel(systemImage: "minus.circle", font: .body)
             }
             .buttonStyle(.borderless)
             .help("Remove button")
             .accessibilityLabel("Remove \(name)")
             .disabled(model.buttons.count <= 1)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.leading, 8)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.clear)
@@ -2010,7 +2156,7 @@ struct ButtonModuleSettingsView: View {
         ModuleSettingsSection(
             "Commands",
             footnote: entry.wrappedValue.actions.isEmpty
-                ? "No commands. Pressing this button fires only the automations linked to it."
+                ? "No commands. Pressing this button runs only the automations linked to it."
                 : "Commands run in order when the button is pressed."
         ) {
             buttonCommandsSection(for: entry)
@@ -2025,21 +2171,12 @@ struct ButtonModuleSettingsView: View {
             "State display",
             footnote: entry.wrappedValue.statePresentation.source == .none
                 ? "The button keeps the same label and icon all the time."
-                : "Override the label and icon while the state is active or inactive."
+                : nil
         ) {
             buttonStateSection(for: entry)
         }
         ModuleSettingsSection("Behavior") {
             buttonBehaviorSection(for: entry)
-        }
-        ModuleSettingsSection("Availability") {
-            buttonAvailabilitySection(for: entry)
-        }
-        ModuleSettingsSection(
-            "Feedback",
-            footnote: "Detailed events include button down, button up, toggled on, toggled off and press."
-        ) {
-            buttonFeedbackSection(for: entry)
         }
     }
 
@@ -2090,7 +2227,9 @@ struct ButtonModuleSettingsView: View {
                 Label("Add command", systemImage: "plus")
             }
             #if os(macOS)
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .foregroundStyle(.link)
             #endif
             .menuIndicator(.hidden)
             .fixedSize()
@@ -2123,16 +2262,18 @@ struct ButtonModuleSettingsView: View {
             }
         )
 
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 0) {
                 Button {
-                    isExpanded.wrappedValue.toggle()
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { isExpanded.wrappedValue.toggle() }
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
-                            .font(.caption.weight(.semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
                             .frame(width: 12)
+                            .accessibilityHidden(true)
                         Text("\(index + 1)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -2141,15 +2282,17 @@ struct ButtonModuleSettingsView: View {
                             .truncationMode(.tail)
                         Spacer(minLength: 0)
                     }
+                    .frame(minHeight: InspectorGlyphButtonLabel.minimumHitSize)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Command \(index + 1): \(commandSummary(for: actionEntry.wrappedValue))")
+                .accessibilityValue(isExpanded.wrappedValue ? "Expanded" : "Collapsed")
 
                 Button {
                     removeButtonCommand(entry: entry, at: index)
                 } label: {
-                    Image(systemName: "minus.circle")
+                    InspectorGlyphButtonLabel(systemImage: "minus.circle", font: .body)
                 }
                 .buttonStyle(.borderless)
                 .help("Remove command")
@@ -2170,9 +2313,12 @@ struct ButtonModuleSettingsView: View {
 
                     buttonActionDetailSection(for: actionEntry)
                 }
+                .padding(.trailing, 10)
+                .padding(.bottom, 6)
             }
         }
-        .padding(10)
+        .padding(.leading, 10)
+        .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
@@ -2450,18 +2596,8 @@ struct ButtonModuleSettingsView: View {
 
     private func buttonBasicsSection(for entry: Binding<ButtonConfig>) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            ModuleSettingsRow("Label") {
-                TextField("Label", text: entry.title)
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 180)
-            }
-            ModuleSettingsRow("Subtitle") {
-                TextField("Subtitle", text: entry.subtitle, prompt: Text("Optional"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 180)
-            }
+            ModuleSettingsTextFieldRow("Label", text: entry.title)
+            ModuleSettingsTextFieldRow("Subtitle", text: entry.subtitle, prompt: "Optional")
 
             ModuleSettingsRow("Icon") {
                 Picker("Icon", selection: iconSourceBinding(for: entry)) {
@@ -2473,7 +2609,7 @@ struct ButtonModuleSettingsView: View {
             }
 
             if iconSourceBinding(for: entry).wrappedValue != .none {
-                SymbolPickerTrigger(symbolName: entry.wrappedValue.icon.systemName) { name in
+                SymbolPickerRow(title: "Symbol", symbolName: entry.wrappedValue.icon.systemName) { name in
                     var updatedIcon = entry.wrappedValue.icon
                     updatedIcon.systemName = name
                     updatedIcon.source = .symbol
@@ -2494,28 +2630,29 @@ struct ButtonModuleSettingsView: View {
 
     // MARK: - Color Section
 
+    @ViewBuilder
     private func buttonColorSection(for entry: Binding<ButtonConfig>) -> some View {
+        let config = entry.wrappedValue
+        let state = config.statePresentation
         VStack(alignment: .leading, spacing: 10) {
-            colorRow(title: "Background tint", color: Binding(
-                get: { entry.wrappedValue.color.backgroundColor.swiftUIColor },
-                set: { entry.wrappedValue.color.backgroundColor = CodableColor($0); onPersist() }
-            ))
-            colorRow(title: "Border", color: Binding(
-                get: { entry.wrappedValue.color.borderColor.swiftUIColor },
-                set: { entry.wrappedValue.color.borderColor = CodableColor($0); onPersist() }
-            ))
-            colorRow(title: "Label text", color: Binding(
-                get: { entry.wrappedValue.color.titleColor.swiftUIColor },
-                set: { entry.wrappedValue.color.titleColor = CodableColor($0); onPersist() }
-            ))
-            colorRow(title: "Subtitle text", color: Binding(
-                get: { entry.wrappedValue.color.subtitleColor.swiftUIColor },
-                set: { entry.wrappedValue.color.subtitleColor = CodableColor($0); onPersist() }
-            ))
-            colorRow(title: "Icon", color: Binding(
-                get: { entry.wrappedValue.color.iconColor?.swiftUIColor ?? entry.wrappedValue.color.titleColor.swiftUIColor },
-                set: { entry.wrappedValue.color.iconColor = CodableColor($0); onPersist() }
-            ))
+            colorRow("Background", color: entry.color.backgroundColor, default: ButtonConfigColor.default.backgroundColor)
+            colorRow("Border", color: entry.color.borderColor, default: ButtonConfigColor.default.borderColor)
+            colorRow("Label", color: entry.color.titleColor, default: ButtonConfigColor.default.titleColor)
+            // Only what the button can show: no subtitle or icon, no color for one.
+            if !(config.subtitle + state.activeSubtitle + state.inactiveSubtitle).isEmpty {
+                colorRow("Subtitle", color: entry.color.subtitleColor, default: ButtonConfigColor.default.subtitleColor)
+            }
+            if config.icon.source != .none || !(state.activeIconToken + state.inactiveIconToken).isEmpty {
+                colorRow(
+                    "Icon",
+                    color: Binding(
+                        get: { entry.wrappedValue.color.iconColor ?? entry.wrappedValue.color.titleColor },
+                        set: { entry.wrappedValue.color.iconColor = $0 }
+                    ),
+                    isCustom: config.color.iconColor != nil,
+                    reset: { entry.wrappedValue.color.iconColor = nil }
+                )
+            }
         }
     }
 
@@ -2539,89 +2676,63 @@ struct ButtonModuleSettingsView: View {
                 }
                 Toggle("Show state badge", isOn: entry.statePresentation.showsBadge)
 
-                Toggle("Customize active state", isOn: Binding(
-                    get: { expandedActiveOverrideIDs.contains(entry.wrappedValue.id)
-                        || !entry.wrappedValue.statePresentation.activeTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || !entry.wrappedValue.statePresentation.activeSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || !entry.wrappedValue.statePresentation.activeIconToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
-                    set: { newValue in
-                        if newValue {
-                            expandedActiveOverrideIDs.insert(entry.wrappedValue.id)
-                        } else {
-                            expandedActiveOverrideIDs.remove(entry.wrappedValue.id)
-                            entry.wrappedValue.statePresentation.activeTitle = ""
-                            entry.wrappedValue.statePresentation.activeSubtitle = ""
-                            entry.wrappedValue.statePresentation.activeIconToken = ""
-                            onPersist()
-                        }
-                    }
-                ))
-                if expandedActiveOverrideIDs.contains(entry.wrappedValue.id)
-                    || !entry.wrappedValue.statePresentation.activeTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || !entry.wrappedValue.statePresentation.activeSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || !entry.wrappedValue.statePresentation.activeIconToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    stateOverrideFields(
-                        title: entry.statePresentation.activeTitle,
-                        subtitle: entry.statePresentation.activeSubtitle,
-                        icon: entry.statePresentation.activeIconToken
-                    )
-                }
-
-                Toggle("Customize inactive state", isOn: Binding(
-                    get: { expandedInactiveOverrideIDs.contains(entry.wrappedValue.id)
-                        || !entry.wrappedValue.statePresentation.inactiveTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || !entry.wrappedValue.statePresentation.inactiveSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || !entry.wrappedValue.statePresentation.inactiveIconToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
-                    set: { newValue in
-                        if newValue {
-                            expandedInactiveOverrideIDs.insert(entry.wrappedValue.id)
-                        } else {
-                            expandedInactiveOverrideIDs.remove(entry.wrappedValue.id)
-                            entry.wrappedValue.statePresentation.inactiveTitle = ""
-                            entry.wrappedValue.statePresentation.inactiveSubtitle = ""
-                            entry.wrappedValue.statePresentation.inactiveIconToken = ""
-                            onPersist()
-                        }
-                    }
-                ))
-                if expandedInactiveOverrideIDs.contains(entry.wrappedValue.id)
-                    || !entry.wrappedValue.statePresentation.inactiveTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || !entry.wrappedValue.statePresentation.inactiveSubtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || !entry.wrappedValue.statePresentation.inactiveIconToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    stateOverrideFields(
-                        title: entry.statePresentation.inactiveTitle,
-                        subtitle: entry.statePresentation.inactiveSubtitle,
-                        icon: entry.statePresentation.inactiveIconToken
-                    )
-                }
+                stateOverride(
+                    "Customize active state",
+                    buttonID: entry.wrappedValue.id,
+                    expanded: $expandedActiveOverrideIDs,
+                    title: entry.statePresentation.activeTitle,
+                    subtitle: entry.statePresentation.activeSubtitle,
+                    icon: entry.statePresentation.activeIconToken
+                )
+                stateOverride(
+                    "Customize inactive state",
+                    buttonID: entry.wrappedValue.id,
+                    expanded: $expandedInactiveOverrideIDs,
+                    title: entry.statePresentation.inactiveTitle,
+                    subtitle: entry.statePresentation.inactiveSubtitle,
+                    icon: entry.statePresentation.inactiveIconToken
+                )
             }
         }
     }
 
     /// The label, subtitle and icon used instead of the button's own while a state holds.
     /// Empty fields keep the button's own value.
-    private func stateOverrideFields(title: Binding<String>, subtitle: Binding<String>, icon: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ModuleSettingsRow("Label") {
-                TextField("Label", text: title, prompt: Text("Same as button"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 160)
+    @ViewBuilder
+    private func stateOverride(
+        _ toggleTitle: String,
+        buttonID: UUID,
+        expanded: Binding<Set<UUID>>,
+        title: Binding<String>,
+        subtitle: Binding<String>,
+        icon: Binding<String>
+    ) -> some View {
+        let isOn = expanded.wrappedValue.contains(buttonID)
+            || [title, subtitle, icon].contains { !$0.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        Toggle(toggleTitle, isOn: Binding(
+            get: { isOn },
+            set: { newValue in
+                if newValue {
+                    expanded.wrappedValue.insert(buttonID)
+                } else {
+                    expanded.wrappedValue.remove(buttonID)
+                    title.wrappedValue = ""
+                    subtitle.wrappedValue = ""
+                    icon.wrappedValue = ""
+                    onPersist()
+                }
             }
-            ModuleSettingsRow("Subtitle") {
-                TextField("Subtitle", text: subtitle, prompt: Text("Same as button"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 160)
+        ))
+        if isOn {
+            VStack(alignment: .leading, spacing: 10) {
+                ModuleSettingsTextFieldRow("Label", text: title, prompt: "Same as button")
+                ModuleSettingsTextFieldRow("Subtitle", text: subtitle, prompt: "Same as button")
+                SymbolPickerRow(title: "Symbol", symbolName: icon.wrappedValue, emptyText: "Same as button") { name in
+                    icon.wrappedValue = name
+                }
             }
-            ModuleSettingsRow("SF Symbol") {
-                TextField("SF Symbol", text: icon, prompt: Text("Same as button"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 160)
-            }
+            .padding(.leading, 12)
         }
-        .padding(.leading, 12)
     }
 
     // MARK: - Behavior Section
@@ -2637,77 +2748,64 @@ struct ButtonModuleSettingsView: View {
                 .fixedSize()
             }
 
-            Toggle("Require confirmation", isOn: entry.behavior.requiresConfirmation)
-            if entry.wrappedValue.behavior.requiresConfirmation {
-                ModuleSettingsRow("Title") {
-                    TextField("Confirmation title", text: entry.behavior.confirmationTitle)
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 180)
-                }
-                ModuleSettingsRow("Message") {
-                    TextField("Confirmation message", text: entry.behavior.confirmationMessage)
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 180)
-                }
-            }
-
-            Toggle("Allow while editing", isOn: entry.behavior.allowsTriggerWhileEditing)
-
-            numberSliderRow("Cooldown", value: entry.behavior.cooldownSeconds, in: 0...10, step: 0.25, unit: "sec")
-
-            VStack(alignment: .leading, spacing: 6) {
-                ModuleSettingsRow("Delay between commands") {
-                    Text("\(entry.wrappedValue.behavior.commandDelayMilliseconds) ms")
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Slider(
-                    value: Binding(
-                        get: { Double(entry.wrappedValue.behavior.commandDelayMilliseconds) },
-                        set: { entry.wrappedValue.behavior.commandDelayMilliseconds = Int($0.rounded()) }
-                    ),
-                    in: 0...2000, step: 50
-                )
-            }
-        }
-    }
-
-    // MARK: - Availability Section
-
-    private func buttonAvailabilitySection(for entry: Binding<ButtonConfig>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ModuleSettingsRow("Mode") {
-                Picker("Mode", selection: entry.availability.liveModeRequirement) {
+            ModuleSettingsRow("Works in") {
+                Picker("Works in", selection: entry.worksIn) {
                     ForEach(ButtonModuleLiveModeRequirement.allCases) { r in Text(r.title).tag(r) }
                 }
                 .labelsHidden()
                 .fixedSize()
             }
-            ModuleSettingsRow("Button state") {
-                Picker("Button state", selection: entry.availability.stateRequirement) {
-                    ForEach(ButtonModuleStateRequirement.allCases) { r in Text(r.title).tag(r) }
+
+            Toggle("Ask before running", isOn: entry.behavior.requiresConfirmation)
+            if entry.wrappedValue.behavior.requiresConfirmation {
+                VStack(alignment: .leading, spacing: 10) {
+                    ModuleSettingsTextFieldRow(
+                        "Question",
+                        text: entry.behavior.confirmationTitle,
+                        prompt: ButtonItemView.confirmationTitle(
+                            custom: "",
+                            buttonName: entry.wrappedValue.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        )
+                    )
+                    ModuleSettingsTextFieldRow("Message", text: entry.behavior.confirmationMessage, prompt: "Optional")
                 }
-                .labelsHidden()
-                .fixedSize()
+                .padding(.leading, 12)
             }
-            Toggle("Disable while running", isOn: entry.availability.disablesWhileRunning)
-            Toggle("Disable during cooldown", isOn: entry.availability.disablesDuringCooldown)
+
+            numberSliderRow("Cooldown", value: entry.behavior.cooldownSeconds, in: 0...10, roundedTo: 0.25, unit: "sec")
         }
     }
 
-    // MARK: - Feedback Section
+    // MARK: - Advanced Section
 
-    private func buttonFeedbackSection(for entry: Binding<ButtonConfig>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    /// The selected button's rarely changed settings.
+    private func buttonAdvancedSection(for entry: Binding<ButtonConfig>) -> some View {
+        let config = entry.wrappedValue
+        return VStack(alignment: .leading, spacing: 10) {
+            // Each of these shows only where it does something, or is already set.
+            if config.statePresentation.source != .none || config.availability.stateRequirement != .any {
+                ModuleSettingsRow("Can be pressed") {
+                    Picker("Can be pressed", selection: entry.availability.stateRequirement) {
+                        ForEach(ButtonModuleStateRequirement.allCases) { r in Text(r.title).tag(r) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+            if config.actions.count > 1 || config.behavior.commandDelayMilliseconds > 0 {
+                ModuleSettingsNumberRow(
+                    "Delay between commands",
+                    value: entry.behavior.commandDelayMilliseconds,
+                    in: 0...2000, step: 50, unit: "ms"
+                )
+            }
+            Toggle("Ignore presses while running", isOn: entry.availability.disablesWhileRunning)
             Toggle("Animate press", isOn: entry.feedback.animatePress)
             Toggle("Show running indicator", isOn: entry.feedback.showsRunningIndicator)
             Toggle("Show result badge", isOn: entry.feedback.showsResultBadge)
-            if entry.wrappedValue.feedback.showsResultBadge {
-                numberSliderRow("Result badge duration", value: entry.feedback.resultBadgeDurationSeconds, in: 0.25...5, step: 0.25, unit: "sec")
+            if config.feedback.showsResultBadge {
+                numberSliderRow("Result badge duration", value: entry.feedback.resultBadgeDurationSeconds, in: 0.25...5, roundedTo: 0.25, unit: "sec")
             }
-            Toggle("Detailed automation events", isOn: entry.feedback.emitsDetailedEvents)
         }
     }
 
@@ -2743,7 +2841,7 @@ struct ButtonModuleSettingsView: View {
         _ title: String,
         value: Binding<Double>,
         in range: ClosedRange<Double>,
-        step: Double? = nil,
+        roundedTo step: Double? = nil,
         unit: String? = nil
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -2759,18 +2857,35 @@ struct ButtonModuleSettingsView: View {
                     }
                 }
             }
-            if let step {
-                Slider(value: value, in: range, step: step)
-            } else {
-                Slider(value: value, in: range)
-            }
+            // Rounded here rather than with the slider's own step, which draws a row of ticks.
+            Slider(value: Binding(
+                get: { value.wrappedValue },
+                set: { newValue in value.wrappedValue = step.map { (newValue / $0).rounded() * $0 } ?? newValue }
+            ), in: range)
         }
     }
 
-    private func colorRow(title: String, color: Binding<Color>) -> some View {
+    private func colorRow(_ title: String, color: Binding<CodableColor>, default defaultColor: CodableColor) -> some View {
+        colorRow(title, color: color, isCustom: color.wrappedValue != defaultColor, reset: { color.wrappedValue = defaultColor })
+    }
+
+    private func colorRow(_ title: String, color: Binding<CodableColor>, isCustom: Bool, reset: @escaping () -> Void) -> some View {
         ModuleSettingsRow(title) {
-            ColorPicker(title, selection: color, supportsOpacity: true)
+            HStack(spacing: 2) {
+                ColorPicker(
+                    title,
+                    selection: Binding(
+                        get: { color.wrappedValue.swiftUIColor },
+                        set: { color.wrappedValue = CodableColor($0); onPersist() }
+                    ),
+                    supportsOpacity: true
+                )
                 .labelsHidden()
+                ModuleSettingsResetButton("\(title.lowercased()) color", isVisible: isCustom) {
+                    reset()
+                    onPersist()
+                }
+            }
         }
     }
 
@@ -2824,47 +2939,57 @@ struct ButtonModuleSettingsView: View {
     }
 }
 
-// MARK: - Symbol Picker Trigger
+// MARK: - Symbol Picker Row
 
-private struct SymbolPickerTrigger: View {
+/// A symbol setting: the chosen symbol and a button that opens the picker. With `emptyText`,
+/// no symbol is a choice too, and ↺ goes back to it.
+private struct SymbolPickerRow: View {
+    let title: String
     var symbolName: String
+    var emptyText: String? = nil
     var onSelect: (String) -> Void
 
     @State private var showsPicker = false
     @State private var liveSymbolName: String = ""
 
+    private var displayedSymbol: String {
+        (showsPicker ? liveSymbolName : symbolName).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(width: 48, height: 48)
-                let displayed = showsPicker ? liveSymbolName : symbolName
-                let trimmed = displayed.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.isEmpty {
-                    Image(systemName: "questionmark.circle")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.secondary)
-                } else {
-                    Image(systemName: trimmed)
-                        .font(.system(size: 32))
-                        .foregroundStyle(.primary)
+        ModuleSettingsRow(title) {
+            HStack(spacing: 2) {
+                Button {
+                    liveSymbolName = symbolName
+                    showsPicker = true
+                } label: {
+                    HStack(spacing: 8) {
+                        if !displayedSymbol.isEmpty {
+                            Image(systemName: displayedSymbol)
+                                .imageScale(.large)
+                                .frame(minWidth: 20)
+                        }
+                        Text(displayedSymbol.isEmpty ? (emptyText ?? "Choose…") : "Change…")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel(title)
+                .accessibilityValue(
+                    displayedSymbol.isEmpty ? (emptyText ?? "None") : ButtonItemView.spokenSymbolName(displayedSymbol)
+                )
+                .popover(isPresented: $showsPicker) {
+                    SFSymbolPickerView(selectedSymbolName: $liveSymbolName) { name in
+                        liveSymbolName = name
+                        onSelect(name)
+                        showsPicker = false
+                    }
+                    .inspectorPresentationStaysDark()
+                }
+
+                if emptyText != nil {
+                    ModuleSettingsResetButton("symbol", isVisible: !symbolName.isEmpty) { onSelect("") }
                 }
             }
-
-            Button("Change…") {
-                liveSymbolName = symbolName
-                showsPicker = true
-            }
-            .buttonStyle(.bordered)
-        }
-        .popover(isPresented: $showsPicker) {
-            SFSymbolPickerView(selectedSymbolName: $liveSymbolName) { name in
-                liveSymbolName = name
-                onSelect(name)
-                showsPicker = false
-            }
-            .inspectorPresentationStaysDark()
         }
     }
 }
@@ -2987,7 +3112,7 @@ extension MIDIMessageKind {
         case .noteOff: return "Note Off"
         case .programChange: return "Program Change"
         case .controlChange: return "Control Change"
-        case .sysex: return "Sysex"
+        case .sysex: return "SysEx"
         }
     }
 }
