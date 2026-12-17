@@ -219,7 +219,7 @@ struct TileFoldBarFace: View {
 enum TileFoldKeyboard {
     static func release() {
         #if os(macOS)
-        DeleteKeyCatcher.takeKeyboard(in: NSApp.keyWindow)
+        DeleteKeyCatcher.takeKeyboard(in: NSApp.windows)
         #else
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif

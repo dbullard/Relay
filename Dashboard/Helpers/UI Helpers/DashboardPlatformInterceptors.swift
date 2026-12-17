@@ -264,10 +264,10 @@ struct DeleteKeyCatcher: NSViewRepresentable {
         keyCode == 53 && onEscape()
     }
 
-    /// Takes the keyboard from whatever has it in this window, so a folded web page or text
-    /// box stops getting keys and Escape reaches the canvas again.
-    static func takeKeyboard(in window: NSWindow?) {
-        guard let window else { return }
+    /// Takes the keyboard from whatever has it in the dashboard's window, so a folded web page
+    /// or text box stops getting keys and Escape reaches the canvas again. Pass every window:
+    /// the dashboard may be behind another one, and the others are left alone.
+    static func takeKeyboard(in windows: [NSWindow]) {
         func find(in view: NSView) -> KeyCatcherView? {
             if let catcher = view as? KeyCatcherView { return catcher }
             for child in view.subviews {
@@ -275,7 +275,10 @@ struct DeleteKeyCatcher: NSViewRepresentable {
             }
             return nil
         }
-        window.makeFirstResponder(window.contentView.flatMap(find))
+        for window in windows {
+            guard let catcher = window.contentView.flatMap(find) else { continue }
+            window.makeFirstResponder(catcher)
+        }
     }
 
     private final class KeyCatcherView: NSView, NSMenuItemValidation {

@@ -139,6 +139,14 @@ final class TileFoldViewTests: XCTestCase {
     /// With nothing open, AppKit turns Escape into `cancelOperation` on the canvas. NSView has
     /// no such method of its own, so passing it to `super` raised an exception.
     func test_escapeWithNothingOpen_raisesNothing() throws {
+        let window = canvasWindow()
+        DeleteKeyCatcher.takeKeyboard(in: [window])
+        let canvas = try XCTUnwrap(window.firstResponder as? NSView)
+        XCTAssertTrue(canvas.responds(to: #selector(NSResponder.cancelOperation(_:))), "the canvas has the keyboard")
+        _ = canvas.perform(#selector(NSResponder.cancelOperation(_:)), with: nil)
+    }
+
+    private func canvasWindow() -> NSWindow {
         let catcher = DeleteKeyCatcher(
             isTutorialPresented: false, onTutorialArrow: { _ in }, onTutorialEscape: {},
             onEscape: { false }, onDelete: {}, onSelectAll: {}, onArrowKey: { _, _ in },
@@ -147,9 +155,25 @@ final class TileFoldViewTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
         window.contentView = NSHostingView(rootView: catcher)
         window.contentView?.layoutSubtreeIfNeeded()
-        DeleteKeyCatcher.takeKeyboard(in: window)
-        let canvas = try XCTUnwrap(window.firstResponder as? NSView)
-        XCTAssertTrue(canvas.responds(to: #selector(NSResponder.cancelOperation(_:))), "the canvas has the keyboard")
-        _ = canvas.perform(#selector(NSResponder.cancelOperation(_:)), with: nil)
+        return window
+    }
+
+    /// A tile can fold while Settings is in front, or Relay isn't. The dashboard must still
+    /// take the keyboard from the hidden page, and a box being typed in elsewhere keeps it.
+    func test_folding_takesTheKeyboardOnTheDashboardEvenBehindAnotherWindow() {
+        let dashboard = canvasWindow()
+        let page = NSTextView(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
+        dashboard.contentView?.addSubview(page)
+        XCTAssertTrue(dashboard.makeFirstResponder(page))
+        let settings = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
+        settings.contentView?.addSubview(field)
+        XCTAssertTrue(settings.makeFirstResponder(field))
+
+        DeleteKeyCatcher.takeKeyboard(in: [settings, dashboard])
+
+        XCTAssertFalse(dashboard.firstResponder === page)
+        XCTAssertFalse(dashboard.firstResponder === dashboard, "the canvas has the keyboard, so Escape works")
+        XCTAssertTrue(settings.firstResponder === field)
     }
 }
