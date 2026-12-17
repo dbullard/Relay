@@ -89,6 +89,11 @@ enum DashboardActionKind: String, CaseIterable {
         case .companion: return "square.grid.3x2"
         }
     }
+
+    /// Shows a Preview badge on the node, matching the Add Node list.
+    var isPreview: Bool {
+        self == .companion
+    }
 }
 
 /// Convenience helpers when you only have a raw key string.
@@ -295,6 +300,7 @@ struct ActionGraphNodeView<Settings: View>: View {
     let nodeTypeAccessibilityLabel: String
     let nodeTypeBadgeColor: Color
     let nodeTintColor: Color
+    let isPreview: Bool
 
     // Selection / linking visuals
     let isSelected: Bool
@@ -325,6 +331,7 @@ struct ActionGraphNodeView<Settings: View>: View {
         nodeTypeAccessibilityLabel: String = "Action node",
         nodeTypeBadgeColor: Color = Color.green.opacity(0.22),
         nodeTintColor: Color = Color.green.opacity(0.10),
+        isPreview: Bool = false,
         warningText: String? = nil,
         warningStyle: ActionNodeWarningStyle = .warning,
         isRunning: Bool = false,
@@ -346,6 +353,7 @@ struct ActionGraphNodeView<Settings: View>: View {
         self.nodeTypeAccessibilityLabel = nodeTypeAccessibilityLabel
         self.nodeTypeBadgeColor = nodeTypeBadgeColor
         self.nodeTintColor = nodeTintColor
+        self.isPreview = isPreview
         self.warningText = warningText
         self.warningStyle = warningStyle
         self.isRunning = isRunning
@@ -430,6 +438,10 @@ struct ActionGraphNodeView<Settings: View>: View {
                         )
                         .foregroundStyle(.secondary)
                         .accessibilityLabel(nodeTypeAccessibilityLabel)
+
+                    if isPreview {
+                        PreviewBadgeView(fontSize: 9, backgroundOpacity: 0.08, borderOpacity: 0.12)
+                    }
 
                     Spacer(minLength: 0)
                 }

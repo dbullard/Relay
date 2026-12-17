@@ -2210,7 +2210,7 @@ struct ButtonModuleSettingsView: View {
                 }
                 #endif
                 if !CompanionProfilesStore.shared.profiles.isEmpty {
-                    Button("Companion") {
+                    Button("Companion (Preview)") {
                         addButtonCommand(.companion(CompanionProfilesStore.shared.newAction()), entry: entry)
                     }
                 }

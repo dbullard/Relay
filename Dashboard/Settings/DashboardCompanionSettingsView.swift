@@ -25,12 +25,10 @@ struct DashboardCompanionSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
                     Text("Companion")
                         .font(.title2.bold())
-                    Text("Preview")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    PreviewBadgeView(fontSize: 10)
                 }
 
                 Text("Press Bitfocus Companion buttons and set its custom variables from automations and Button tiles. Use its values as Relay variables, and see when a device it controls stops working.")

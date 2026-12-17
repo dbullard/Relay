@@ -29,12 +29,10 @@ struct DashboardAIAccessSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
                     Text("AI Access")
                         .font(.title2.bold())
-                    Text("Preview")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    PreviewBadgeView(fontSize: 10)
                 }
 
                 Text("Ask an AI app such as Claude why a tile is blank, what's wrong with an automation, or why an alert didn't fire on Sunday.")

@@ -5009,6 +5009,7 @@ private func actionGraphOnlyNodeView(nodeId: UUID, key: String) -> some View {
                     nodeTypeAccessibilityLabel: nodeTypeAccessibilityLabel,
                     nodeTypeBadgeColor: nodeTypeBadgeColor,
                     nodeTintColor: nodeTintColor,
+                    isPreview: DashboardActionDescriptor.kind(for: key)?.isPreview ?? false,
                     warningText: warningText,
                     warningStyle: warningStyle,
                     isRunning: isAppControlRunning,

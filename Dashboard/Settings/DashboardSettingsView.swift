@@ -550,6 +550,9 @@ private struct SettingsSidebarStatus: View {
 
     var body: some View {
         switch page {
+        case .companion, .aiAccess:
+            PreviewBadgeView(fontSize: 8, backgroundOpacity: 0.08, borderOpacity: 0.12)
+                .accessibilityLabel("Preview")
         case .planningCenter:
             IntegrationStatusDot(integration: .planningCenter)
         case .liveStream:
