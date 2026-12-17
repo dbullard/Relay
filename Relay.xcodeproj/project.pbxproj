@@ -456,6 +456,7 @@
 				"Learn/Media/learn-wiring.mp4",
 				Config/RelayBuildConfig.swift,
 				Modules/ButtonModule.swift,
+				Modules/ButtonRuntimeStore.swift,
 				Modules/ConsoleMeters/ConsoleMeterHub.swift,
 				Modules/ConsoleMeters/ConsoleMetersModule.swift,
 				Modules/ConsoleMeters/ConsoleMetersSettingsViews.swift,

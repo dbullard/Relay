@@ -10879,6 +10879,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
     private func resetLiveModeForDocumentTransition() {
         isLiveMode = false
+        ButtonRuntimeStore.shared.reset()
     }
 
     private func startPCORefreshAnimation() {
