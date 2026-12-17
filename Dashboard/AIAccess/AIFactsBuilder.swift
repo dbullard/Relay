@@ -27,7 +27,9 @@ struct LiveAIFactsSource: AIFactsSource {
         return AIFactsBuilder.build(
             tabs: open.openTabs, graph: open.openUniversalGraph, devices: ExternalDevicesStore.shared.devices,
             values: SharedValueStore.shared.snapshot.values, health: ConnectionHealthCenter.shared.entries,
-            app: Self.app(dashboardID: open.openUniversalGraph?.id.uuidString), policy: policy, parts: parts,
+            app: Self.app(dashboardID: AutomationDashboardIdentity.dashboardID(
+                of: AutomationDashboardIdentity.parts(tabs: open.openTabs, universalGraph: open.openUniversalGraph)
+            )), policy: policy, parts: parts,
             lookup: Self.lookup()
         )
     }
@@ -71,7 +73,7 @@ enum AIFactsBuilder {
         copy.facts.policy = policy
         if parts.contains(.app) {
             copy.facts.app = app
-            if !policy.showsPeople { copy.facts.app.runnerName = nil }
+            copy.facts.app.runnerName = policy.showsPeople ? app.runnerName.map(AIFacts.clean) : nil
         }
         if parts.contains(.tabs) { copy.addTabs() }
         if parts.contains(.automations) { copy.addAutomations(shared: graph) }
@@ -204,11 +206,12 @@ private struct Copy {
 
     /// A name someone typed. An address in it goes unless addresses are shown.
     private func label(_ text: String) -> String {
+        let text = AIFacts.clean(text)
         guard !policy.showsAddresses, text.utf8.lazy.filter({ $0 == UInt8(ascii: ".") }).count >= 3 else { return text }
         return text.replacingOccurrences(of: #"\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b"#, with: "[address]", options: .regularExpression)
     }
 
-    private func typed(_ text: String) -> String { policy.showsText ? text : AIFacts.hidden }
+    private func typed(_ text: String) -> String { policy.showsText ? AIFacts.clean(text) : AIFacts.hidden }
 
     private func isSynced(_ tab: DashboardTab) -> Bool {
         tab.lanMirrorShareId != nil || (tab.syncGroupID != nil && !tab.syncIsOwner)
@@ -221,7 +224,7 @@ private struct Copy {
             let sharer = tab.syncOwnerDeviceName.isEmpty ? tab.lanMirrorDeviceName : tab.syncOwnerDeviceName
             return AIFacts.Tab(
                 id: tab.id, name: label(tab.name), position: index + 1, isSynced: isSynced(tab),
-                syncedFrom: isSynced(tab) && policy.showsPeople ? sharer : nil,
+                syncedFrom: isSynced(tab) && policy.showsPeople ? sharer.map(AIFacts.clean) : nil,
                 tiles: tiles(of: tab)
             )
         }
@@ -354,7 +357,7 @@ private struct Copy {
     private func configure(_ node: inout AIFacts.Node, in graph: DashboardGraph, board: [DashboardTab]) {
         let id = node.id.uuidString
         func set(_ name: String, _ value: String?) {
-            if let value, !value.isEmpty { node.settings.append(.init(name: name, value: value)) }
+            if let value, !value.isEmpty { node.settings.append(.init(name: name, value: AIFacts.clean(value))) }
         }
         func cooldown(_ seconds: Double) { if seconds > 0 { set("cooldown", "\(Self.number(seconds)) s") } }
 
@@ -646,7 +649,7 @@ private struct Copy {
     }
 
     private func reason(_ detail: String?) -> String? {
-        detail.flatMap { AutomationHistoryScrubber.scrub($0) }
+        detail.flatMap { AutomationHistoryScrubber.scrub($0) }.map(AIFacts.clean)
     }
 
     // MARK: Variables
@@ -706,7 +709,7 @@ private struct Copy {
         switch value.payload {
         case .number(let number): (type, text) = ("number", Self.number(number))
         case .boolean(let flag): (type, text) = ("boolean", flag ? "true" : "false")
-        case .text, .payload: (type, text) = ("text", showsText ? value.displayValue : AIFacts.hidden)
+        case .text, .payload: (type, text) = ("text", showsText ? AIFacts.clean(value.displayValue) : AIFacts.hidden)
         case nil: (type, text) = (nil, nil)
         }
         return AIFacts.Variable(name: name, isNameReplaced: name != value.name, type: type, value: text,

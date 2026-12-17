@@ -115,12 +115,21 @@ final class AITriggerExplainerTests: XCTestCase {
         XCTAssertTrue(answer.findings.contains { $0.code == "trigger_no_source" })
     }
 
-    func testAnotherDashboardsLinesDoNotCount() {
+    func testAnotherDashboardWasOpen() {
         var facts = facts()
         facts.app.dashboardID = "ours"
         var other = check(.notMet, at(8), at(13), 31)
-        other.dashboardID = "theirs"
-        XCTAssertEqual(explain(started + [other], facts: facts).conclusion, "Nothing was recorded for it in that time.")
+        (other.nodeID, other.dashboardID) = (UUID(), "theirs")
+        XCTAssertTrue(explain(started + [other], facts: facts).conclusion.contains("A different dashboard"))
+    }
+
+    /// The ID changes when a tab gets its first automation. The trigger is still the same one.
+    func testHistoryFromBeforeTheDashboardsIDChangedCounts() {
+        var facts = facts()
+        facts.app.dashboardID = "d-new"
+        var earlier = check(.notMet, at(8), at(13), 31)
+        earlier.dashboardID = "old"
+        XCTAssertTrue(explain(started + [earlier], facts: facts).conclusion.contains("31%"))
     }
 
     // MARK: It fired

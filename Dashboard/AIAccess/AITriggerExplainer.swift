@@ -8,8 +8,8 @@
 
 import Foundation
 
-nonisolated struct AITriggerExplanation: Codable, Equatable, Sendable {
-    struct Finding: Codable, Equatable, Sendable {
+nonisolated struct AITriggerExplanation: Equatable, Sendable {
+    struct Finding: Equatable, Sendable {
         var code: String
         var text: String
         var from: Date?
@@ -152,6 +152,9 @@ nonisolated enum AITriggerExplainer {
         if let closest { return answer("It never reached its limit: \(closest.reading)") }
         if let first = seen.first { return answer(first.finding.text) }
 
+        if period.wasAnotherDashboard {
+            return answer("Nothing was recorded for it. A different dashboard, or an earlier version of this one, was open then.")
+        }
         if isWireless { return answer("Nothing was recorded for it in that time.") }
         let source = AIProblemFinder.missingSource(of: node, in: facts).map { " Now, \(node.name) \($0.summary)" } ?? ""
         return answer("It didn't fire. Relay records when this kind of trigger fires, but not how close it came.\(source)")
@@ -320,6 +323,8 @@ private nonisolated struct Period {
     /// Set when the whole time is before the history begins.
     let recordingBeganAfter: String?
     let gaps: [AITriggerExplanation.Finding]
+    /// Nothing recorded in that time is from the open dashboard.
+    let wasAnotherDashboard: Bool
     private let format: Date.FormatStyle
 
     init(history: [AutomationHistoryRecord], dashboardID: String?, from: Date, to: Date, began: Date?, timeZone: TimeZone) {
@@ -331,9 +336,11 @@ private nonisolated struct Period {
         format = style
         func clock(_ date: Date) -> String { date.formatted(style).replacingOccurrences(of: "\u{202F}", with: " ") }
 
-        // Another dashboard's lines don't count. Lines written before one was open do.
-        let all = history.filter { $0.dashboardID == nil || dashboardID == nil || $0.dashboardID == dashboardID }
-        records = all.filter { ($0.until ?? $0.check?.to ?? $0.at) >= from && ($0.check?.from ?? $0.at) <= end }
+        records = history.filter { ($0.until ?? $0.check?.to ?? $0.at) >= from && ($0.check?.from ?? $0.at) <= end }
+        // Steps are found by their own IDs: a dashboard's ID changes when a tab gets its first
+        // automation, and its history must not go with it.
+        let written = Set(records.compactMap(\.dashboardID))
+        wasAnotherDashboard = dashboardID.map { !written.isEmpty && !written.contains($0) } ?? false
 
         var closed: [(Date, Date)] = [], crashes: [(Date, Date)] = []
         var last: Date?, stoppedAt: Date?

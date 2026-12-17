@@ -6,7 +6,6 @@
 //  addresses and typed text already left out. Everything an AI app is told comes from here.
 //
 
-import CryptoKit
 import Foundation
 
 /// The three switches in AI Access settings. All off to start with.
@@ -21,6 +20,25 @@ nonisolated enum AIFactsPart: CaseIterable, Sendable { case app, tabs, automatio
 nonisolated struct AIFacts: Sendable {
     /// Stands in for something that was left out.
     static let hidden = "hidden"
+    static let longestText = 120
+
+    /// Text from outside, as one short line with nothing invisible in it. Names and messages are
+    /// typed by people, so they can hold anything.
+    static func clean(_ text: String) -> String {
+        var line = String.UnicodeScalarView()
+        // Long enough for the limit below, without walking through a whole sermon.
+        for scalar in text.unicodeScalars.prefix(longestText * 8) {
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator: if line.last != " " { line.append(" ") }
+            // The joiner holds emoji together. The rest can turn text around or hide it.
+            case .format where scalar != "\u{200D}": break
+            case .privateUse, .unassigned, .surrogate: break
+            default: line.append(scalar)
+            }
+        }
+        let trimmed = String(line).trimmingCharacters(in: .whitespaces)
+        return trimmed.count > longestText ? trimmed.prefix(longestText - 1) + "…" : trimmed
+    }
 
     struct App: Equatable, Sendable {
         enum Runner: String, Sendable {
@@ -39,13 +57,13 @@ nonisolated struct AIFacts: Sendable {
         var runner = Runner.thisComputer
         /// The other computer's name.
         var runnerName: String?
-        /// Which dashboard's history lines belong to what's open.
+        /// What the history calls the open dashboard. Nil when it has no automations.
         var dashboardID: String?
         /// When the saved history begins. Nil when there is none.
         var historyBegan: Date?
     }
 
-    struct Tab: Codable, Equatable, Sendable {
+    struct Tab: Equatable, Sendable {
         var id: UUID
         var name: String
         /// Numbered from 1.
@@ -56,14 +74,14 @@ nonisolated struct AIFacts: Sendable {
         var tiles: [Tile]
     }
 
-    struct Tile: Codable, Equatable, Sendable {
+    struct Tile: Equatable, Sendable {
         var id: UUID
         var name: String
         var isHidden: Bool
         var modules: [Module]
     }
 
-    struct Module: Codable, Equatable, Sendable {
+    struct Module: Equatable, Sendable {
         /// Such as "shureWireless". Never changes, unlike `title`.
         var kind: String
         var title: String
@@ -77,7 +95,7 @@ nonisolated struct AIFacts: Sendable {
     }
 
     /// A Wireless Overview tile's alerts.
-    struct OverviewAlerts: Codable, Equatable, Sendable {
+    struct OverviewAlerts: Equatable, Sendable {
         var isOn: Bool
         var kinds: [String]
         var lowBatteryPercent: Int
@@ -86,12 +104,12 @@ nonisolated struct AIFacts: Sendable {
         var deviceIDs: [UUID]?
     }
 
-    struct Setting: Codable, Equatable, Sendable {
+    struct Setting: Equatable, Sendable {
         var name: String
         var value: String
     }
 
-    struct Node: Codable, Equatable, Sendable {
+    struct Node: Equatable, Sendable {
         var id: UUID
         /// Such as "action.oscSend".
         var key: String
@@ -116,7 +134,7 @@ nonisolated struct AIFacts: Sendable {
     }
 
     /// What a wireless trigger watches.
-    struct Watch: Codable, Equatable, Sendable {
+    struct Watch: Equatable, Sendable {
         /// Such as "batteryBelow".
         var kind: String
         var limit: Double?
@@ -126,7 +144,7 @@ nonisolated struct AIFacts: Sendable {
         var cooldownSeconds: Double
     }
 
-    struct Link: Codable, Equatable, Sendable {
+    struct Link: Equatable, Sendable {
         var id: UUID
         var from: UUID
         var to: UUID
@@ -134,7 +152,7 @@ nonisolated struct AIFacts: Sendable {
     }
 
     struct Device: Equatable, Sendable {
-        enum Health: String, Codable, Sendable {
+        enum Health: String, Sendable {
             case online, connecting, notHeardFrom, offline
             /// Nothing in Relay is asking it for anything, so whether it answers isn't known.
             case notBeingRead
@@ -179,22 +197,4 @@ nonisolated struct AIFacts: Sendable {
     /// How many variables were left out entirely, by family, such as "roster".
     var hiddenVariables: [String: Int] = [:]
     var policy = AIAccessPolicy()
-
-    /// Changes when the tabs, tiles, steps or links do, and not when a reading, a connection or
-    /// a problem does. Pages of a long answer are only good for one revision.
-    var revision: String {
-        struct Shape: Encodable { var tabs: [Tab]; var nodes: [Node]; var links: [Link] }
-        var shape = Shape(tabs: tabs, nodes: nodes, links: links)
-        for tab in shape.tabs.indices {
-            for tile in shape.tabs[tab].tiles.indices {
-                for module in shape.tabs[tab].tiles[tile].modules.indices {
-                    shape.tabs[tab].tiles[tile].modules[module].problem = nil
-                }
-            }
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let digest = SHA256.hash(data: (try? encoder.encode(shape)) ?? Data())
-        return digest.prefix(6).map { String(format: "%02x", $0) }.joined()
-    }
 }

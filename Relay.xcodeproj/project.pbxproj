@@ -635,6 +635,11 @@
 			path = TranscriptionShared;
 			sourceTree = "<group>";
 		};
+		A1ACCE550000000000000001 /* RelayMCPShared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RelayMCPShared;
+			sourceTree = "<group>";
+		};
 		7F1000022FA0000000618362 /* TranscriptionHelper */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -710,6 +715,7 @@
 				6FA249FA2ECA9EE000542B2A /* Dashboard */,
 				7F1000012FA0000000618362 /* TranscriptionShared */,
 				7F1000022FA0000000618362 /* TranscriptionHelper */,
+				A1ACCE550000000000000001 /* RelayMCPShared */,
 				6F68B09F2FB24F8400D51E4A /* RelayTests */,
 				6F473AEE2E85D50200BCEA95 /* Products */,
 				6FF9E4FF2ECA2EDB002F0A47 /* Assets.xcassets */,
@@ -800,6 +806,7 @@
 			fileSystemSynchronizedGroups = (
 				6FA249FA2ECA9EE000542B2A /* Dashboard */,
 				7F1000012FA0000000618362 /* TranscriptionShared */,
+				A1ACCE550000000000000001 /* RelayMCPShared */,
 			);
 			name = Relay;
 			packageProductDependencies = (

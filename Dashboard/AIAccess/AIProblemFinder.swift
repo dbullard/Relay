@@ -7,8 +7,8 @@
 
 import Foundation
 
-nonisolated struct AIProblem: Codable, Equatable, Sendable {
-    enum Severity: String, Codable, Sendable, CaseIterable {
+nonisolated struct AIProblem: Equatable, Sendable {
+    enum Severity: String, Sendable, CaseIterable {
         case broken, warning, note
     }
 

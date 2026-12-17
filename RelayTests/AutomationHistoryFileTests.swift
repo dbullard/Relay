@@ -61,7 +61,7 @@ final class AutomationHistoryFileTests: XCTestCase {
         XCTAssertEqual(days.count, 14)
         XCTAssertEqual(days.first, "2026-03-17.jsonl")
         XCTAssertTrue(files().contains("notes.txt"), "only history files are deleted")
-        XCTAssertEqual(history.oldestDay(), Calendar.current.startOfDay(for: day(2)))
+        XCTAssertEqual(history.began().map(Calendar.current.startOfDay), Calendar.current.startOfDay(for: day(2)))
     }
 
     private func fillDay(_ history: AutomationHistoryFile) {
@@ -107,7 +107,7 @@ final class AutomationHistoryFileTests: XCTestCase {
         history.append([fire(at: day(0)), fire(at: day(1))])
         history.clear()
         XCTAssertEqual(files(), [])
-        XCTAssertNil(history.oldestDay())
+        XCTAssertNil(history.began())
         let later = fire(at: noon)
         history.append([later])
         XCTAssertEqual(history.records(from: noon, to: noon), [later], "recording carries on")

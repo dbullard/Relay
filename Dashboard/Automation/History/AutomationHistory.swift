@@ -436,6 +436,17 @@ nonisolated final class AutomationHistory: @unchecked Sendable {
         waitForWrites()
     }
 
+    // MARK: Reading
+
+    /// What happened between two moments, up to now. Reads files, so call it off the main thread.
+    func records(from: Date, to: Date) -> [AutomationHistoryRecord] {
+        flush()
+        return queue.sync { file.records(from: from, to: to) }
+    }
+
+    /// When the history begins, or nil when there is none. Reads a file too.
+    func began() -> Date? { queue.sync { file.began() } }
+
     // MARK: Clear History
 
     /// Deletes everything recorded so far, including what isn't saved yet. Recording carries

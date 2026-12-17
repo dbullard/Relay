@@ -158,7 +158,15 @@ nonisolated final class AutomationHistoryFile: @unchecked Sendable {
         let from: Date
     }
 
-    func oldestDay() -> Date? { days().first?.start }
+    /// When the first thing still saved happened.
+    func began() -> Date? {
+        for day in days() {
+            guard let line = (try? Data(contentsOf: day.url))?.split(separator: 0x0A).first,
+                  let record = try? decoder.decode(AutomationHistoryRecord.self, from: Data(line)) else { continue }
+            return record.check?.from ?? record.at
+        }
+        return nil
+    }
 
     // MARK: Days
 
