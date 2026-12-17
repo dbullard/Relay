@@ -646,6 +646,7 @@ final class AutomationRunnerCoordinator: ObservableObject {
         if firstBrowseAt == nil { firstBrowseAt = browsedAt }
         let previous = state?.dashboardID
         state?.setDashboard(dashboardID)
+        runtime.history?.setDashboard(dashboardID)
         if state?.dashboardID != previous || openedAt == nil {
             openedAt = dashboardID == nil ? nil : now
         }

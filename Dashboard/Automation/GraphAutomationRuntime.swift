@@ -80,6 +80,7 @@ final class GraphAutomationRuntime: ObservableObject {
         let flowsToStop = stopsWaitingFlows && isLiveModeOn ? takeRunningFlows() : []
         isLiveModeOn = isLive
         tabSnapshotLock.unlock()
+        history?.liveModeChanged(isOn: isLive)
         flowsToStop.forEach { $0.cancel() }
     }
 
@@ -95,6 +96,7 @@ final class GraphAutomationRuntime: ObservableObject {
         let flowsToStop = isHeld && !automationsHeld ? takeRunningFlows() : []
         automationsHeld = isHeld
         tabSnapshotLock.unlock()
+        history?.automationsHeldChanged(isHeld: isHeld)
         flowsToStop.forEach { $0.cancel() }
     }
 
@@ -155,6 +157,7 @@ final class GraphAutomationRuntime: ObservableObject {
         tabSnapshotLock.lock()
         runnerHold = reason
         tabSnapshotLock.unlock()
+        history?.holdChanged(isHeld: reason != nil)
     }
 
     /// Whether a trigger fire with this `userInfo` may send outside this computer.
@@ -2103,6 +2106,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
     // MARK: - Trigger -> Action execution
 
+    /// What the automations do is remembered here. Nil where no history is kept. Replaceable so
+    /// tests can read their own.
+    var history: AutomationHistory? = AutomationHistory.shared
+
     private let wirelessTriggers = WirelessTriggerMonitor()
     private let valueTriggers = ValueTriggerMonitor()
     /// Whether the last check had any of these triggers, so one more runs to let receivers go
@@ -2125,6 +2132,25 @@ final class GraphAutomationRuntime: ObservableObject {
             + watches(graph.sennheiserTriggerConfigByNodeId, isShure: false)
     }
 
+    /// Linked wireless triggers with no receiver or channel chosen. They're never checked, but
+    /// the history should say why they didn't fire.
+    private func unfinishedWirelessTriggers(in graph: DashboardGraph) -> [GraphTriggerCheck] {
+        guard history != nil else { return [] }
+        func checks(_ configs: [String: DashboardGraph.WirelessTriggerConfig], groupKey: String) -> [GraphTriggerCheck] {
+            configs.compactMap { key, config in
+                guard let id = UUID(uuidString: key),
+                      config.deviceID == nil
+                        || !(config.watchesAnyChannel || config.channelIndex != nil || config.triggerKind.watchesReceiver),
+                      hasExecutableDownstreamNodes(graph: graph, triggerNodeId: id)
+                        || !directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: id).isEmpty
+                else { return nil }
+                return GraphTriggerCheck(nodeId: id, groupKey: groupKey, state: .notSetUp)
+            }
+        }
+        return checks(graph.shureTriggerConfigByNodeId, groupKey: "moduleGroup.shure")
+            + checks(graph.sennheiserTriggerConfigByNodeId, groupKey: "moduleGroup.sennheiser")
+    }
+
     /// The graph's Value triggers that are set up and linked to something.
     private func valueWatches(in graph: DashboardGraph) -> [ValueTriggerWatch] {
         graph.valueTriggerConfigByNodeId.compactMap { key, config in
@@ -2137,8 +2163,12 @@ final class GraphAutomationRuntime: ObservableObject {
     }
 
     /// The triggers that read live state on the main thread: wireless receivers and values.
-    private func checkLiveTriggers(wireless: [WirelessTriggerWatch] = [], values: [ValueTriggerWatch] = [], now: Date) {
-        let hasWatches = !wireless.isEmpty || !values.isEmpty
+    /// `unfinished` triggers aren't checked, only written to the history.
+    private func checkLiveTriggers(
+        wireless: [WirelessTriggerWatch] = [], values: [ValueTriggerWatch] = [],
+        unfinished: [GraphTriggerCheck] = [], now: Date
+    ) {
+        let hasWatches = !wireless.isEmpty || !values.isEmpty || !unfinished.isEmpty
         guard hasWatches || hadLiveWatches else { return }
         hadLiveWatches = hasWatches
         DispatchQueue.main.async { [weak self] in
@@ -2147,6 +2177,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 for fire in self.wirelessTriggers.check(wireless, now: now) {
                     Self.postLiveFire(fire.nodeID, text: fire.text, number: fire.number, source: "runtime.wireless", now: now)
                 }
+                self.history?.noteChecks(self.wirelessTriggers.checks + unfinished, at: now)
                 for fire in self.valueTriggers.check(values, now: now) {
                     Self.postLiveFire(fire.nodeID, text: fire.payload.displayValue, number: fire.number,
                                       boolean: fire.boolean, source: "runtime.value", now: now)
@@ -2185,11 +2216,13 @@ final class GraphAutomationRuntime: ObservableObject {
         var emittedEvents = 0
         var wireless: [WirelessTriggerWatch] = []
         var values: [ValueTriggerWatch] = []
+        var unfinished: [GraphTriggerCheck] = []
         for tab in tabs {
             guard let graph = effectiveGraph(for: tab) else { continue }
             startMusicMonitoringIfNeeded(graph: graph)
             wireless += wirelessWatches(in: graph)
             values += valueWatches(in: graph)
+            unfinished += unfinishedWirelessTriggers(in: graph)
             let pollResult = GraphTriggerPoller.poll(graph: graph, now: now)
             let events = pollResult.events
             for metric in pollResult.familyMetrics where metric.configCount > 0 {
@@ -2207,7 +2240,10 @@ final class GraphAutomationRuntime: ObservableObject {
             for event in events {
                 let triggerId = event.sourceNodeId
                 let directConsoleIds = directLinkedConsoleExternalDeviceIds(graph: graph, triggerNodeId: triggerId)
-                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: triggerId) || !directConsoleIds.isEmpty else { continue }
+                guard hasExecutableDownstreamNodes(graph: graph, triggerNodeId: triggerId) || !directConsoleIds.isEmpty else {
+                    history?.firedNothingLinked(nodeID: triggerId)
+                    continue
+                }
 
                 NotificationCenter.default.post(
                     name: TriggerNodeNotifications.fired,
@@ -2220,7 +2256,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 )
             }
         }
-        checkLiveTriggers(wireless: wireless, values: values, now: now)
+        checkLiveTriggers(wireless: wireless, values: values, unfinished: unfinished, now: now)
         let duration = CFAbsoluteTimeGetCurrent() - startedAt
         let details = "tabs=\(tabs.count) events=\(emittedEvents)"
         recordRuntimePerf(
@@ -2458,18 +2494,23 @@ final class GraphAutomationRuntime: ObservableObject {
         guard !tabs.isEmpty else { return }
         let start = flowStart(userInfo: userInfo)
         let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
+        let runID = history?.fired(nodeID: triggerNodeId)
         for tab in tabs where Self.runsHere(tab, isDeliberate: isDeliberate) {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
 
             let flow = Task { @MainActor in
-                guard self.currentFlowStops() == start.stops else { return }
+                guard self.currentFlowStops() == start.stops else {
+                    self.history?.stoppedWaiting(runID: runID)
+                    return
+                }
                 let startedAt = CFAbsoluteTimeGetCurrent()
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
                 start.apply(to: &context)
+                context.runID = runID
                 await executeGraphFlow(
                     from: triggerNodeId,
                     payload: payload,
@@ -2507,29 +2548,51 @@ final class GraphAutomationRuntime: ObservableObject {
         )
     }
 
-    private func handleSmartLightCompletion(_ note: Notification, outcome: String) {
+    /// Internal so tests can drive it.
+    func handleSmartLightCompletion(_ note: Notification, outcome: String) {
         guard let nodeId = note.userInfo?[SmartLightActionUserInfoKeys.nodeId] as? UUID else { return }
         let userInfo = note.userInfo ?? [:]
         let portId = GraphAutomationTraversal.smartLightOutputPortId(nodeId: nodeId, kind: outcome)
-        runDownstreamActions(from: nodeId, sourcePortId: portId, userInfo: userInfo)
+        runDownstreamActions(from: nodeId, sourcePortId: portId, userInfo: userInfo, isContinuation: true)
     }
 
-    private func runDownstreamActions(from triggerNodeId: UUID, sourcePortId: String, userInfo: [AnyHashable: Any]) {
+    /// Marks a node as held, and remembers why.
+    private func hold(_ nodeId: UUID, key: String, context: GraphActionExecutor.ExecutionContext) {
+        GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: nodeId)
+        let outcome: AutomationActionOutcome
+        switch context.holdStatus {
+        case .heldOutsideLiveMode: outcome = .heldLiveModeOff
+        case .automationsHeld: outcome = .heldAutomations
+        default: outcome = .heldOtherComputer
+        }
+        history?.action(runID: context.runID, nodeID: nodeId, nodeKey: key, outcome: outcome)
+    }
+
+    /// `isContinuation`: a smart light's result going on with the automation that switched it,
+    /// not a new fire.
+    private func runDownstreamActions(
+        from triggerNodeId: UUID, sourcePortId: String, userInfo: [AnyHashable: Any], isContinuation: Bool = false
+    ) {
         recordRuntimeCounter("runtime.downstreamActions.started")
         let tabs = tabsToProcess()
         guard !tabs.isEmpty else { return }
         let start = flowStart(userInfo: userInfo)
         let isDeliberate = OutsideActionPolicy.isDeliberate(userInfo: userInfo)
+        let runID = isContinuation ? history?.runID(of: triggerNodeId) : history?.fired(nodeID: triggerNodeId)
         for tab in tabs where Self.runsHere(tab, isDeliberate: isDeliberate) {
             guard let graph = effectiveGraph(for: tab) else { continue }
             let payload = graphTriggerPayload(from: userInfo, sourceNodeId: triggerNodeId)
             let flow = Task { @MainActor in
-                guard self.currentFlowStops() == start.stops else { return }
+                guard self.currentFlowStops() == start.stops else {
+                    self.history?.stoppedWaiting(runID: runID)
+                    return
+                }
                 let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
                 start.apply(to: &context)
+                context.runID = runID
                 await executeGraphFlow(
                     from: triggerNodeId,
                     sourcePortId: sourcePortId,
@@ -2684,7 +2747,10 @@ final class GraphAutomationRuntime: ObservableObject {
                 if position.delayNanoseconds > 0 {
                     try? await Task.sleep(nanoseconds: position.delayNanoseconds)
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    history?.stoppedWaiting(runID: run.context.runID)
+                    return
+                }
                 (pending, next) = runRepeats(position, in: run)
             }
             await finish(pending, in: run)
@@ -2716,7 +2782,10 @@ final class GraphAutomationRuntime: ObservableObject {
         in run: FlowRun
     ) -> [FlowWait] {
         // Stopped while waiting (Live mode ended, or Hold Automations): nothing after it runs.
-        guard !Task.isCancelled else { return [] }
+        guard !Task.isCancelled else {
+            history?.stoppedWaiting(runID: run.context.runID)
+            return []
+        }
         let visitKey = "\(sourceNodeId.uuidString)|\(sourcePortId ?? "*")"
         guard !visited.contains(visitKey) else { return [] }
         let nextVisited = visited.union([visitKey])
@@ -2732,7 +2801,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 .map(\.id))
             for nodeId in linkedNodeIds
             where consoleNodeIds.contains(nodeId) || externalDeviceIdForConsoleNode(graph: board.graph, nodeId: nodeId) != nil {
-                GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: nodeId)
+                hold(nodeId, key: "destination.console", context: context)
             }
         }
         for consoleNodeId in linkedNodeIds where context.sendsOutside {
@@ -2740,8 +2809,11 @@ final class GraphAutomationRuntime: ObservableObject {
                 ?? DashboardGraph.ConsoleTriggerSendConfig()
             let sendAssignments = config.assignmentsTriggerNodeId == sourceNodeId
             let sendSnapshots = config.snapshotsTriggerNodeId == sourceNodeId
+            // The console actions below report their own start and result.
+            history?.willRun(nodeID: consoleNodeId, nodeKey: "destination.console", runID: context.runID)
             guard sendAssignments || sendSnapshots else { continue }
             guard let deviceId = externalDeviceIdForConsoleNode(graph: board.graph, nodeId: consoleNodeId) else { continue }
+            history?.action(runID: context.runID, nodeID: consoleNodeId, nodeKey: "destination.console", outcome: .started)
             NotificationCenter.default.post(
                 name: .prodlinkGraphSendAllToConsoles,
                 object: [deviceId],
@@ -2784,7 +2856,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
         for connection in downstream {
             // An earlier branch held the automations (App Control): the rest stops too.
-            guard !Task.isCancelled else { return [] }
+            guard !Task.isCancelled else {
+                history?.stoppedWaiting(runID: context.runID)
+                return []
+            }
             guard let key = connection.targetGroupKey else { continue }
 
             if key.hasPrefix("action.") {
@@ -2792,9 +2867,10 @@ final class GraphAutomationRuntime: ObservableObject {
                     && board.graph.appControlActionConfigByNodeId[connection.targetNodeId.uuidString]?.actionKind.holdsOrResumes == true
                 if !context.sendsOutside, OutsideActionPolicy.leavesThisComputer(actionKey: key),
                    !(isHoldCommand && context.runsHoldCommands) {
-                    GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: connection.targetNodeId)
+                    hold(connection.targetNodeId, key: key, context: context)
                     continue
                 }
+                history?.action(runID: context.runID, nodeID: connection.targetNodeId, nodeKey: key, outcome: .started)
                 executeActionNode(
                     nodeId: connection.targetNodeId,
                     key: key,
@@ -2806,9 +2882,10 @@ final class GraphAutomationRuntime: ObservableObject {
 
             if key == "destination.vista" {
                 guard context.sendsOutside else {
-                    GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: connection.targetNodeId)
+                    hold(connection.targetNodeId, key: key, context: context)
                     continue
                 }
+                history?.action(runID: context.runID, nodeID: connection.targetNodeId, nodeKey: key, outcome: .started)
                 executeVistaDestinationNode(
                     nodeId: connection.targetNodeId,
                     payload: payload,

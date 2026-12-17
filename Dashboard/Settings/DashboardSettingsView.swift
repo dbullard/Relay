@@ -86,6 +86,7 @@ struct DashboardSettingsView: View {
         case lan = "Linked Computers"
         case webBrowser = "Web Browser"
         case access = "Permissions"
+        case aiAccess = "AI Access"
         case preview = "Preview Features"
         case help = "Help & Diagnostics"
 
@@ -97,7 +98,7 @@ struct DashboardSettingsView: View {
             case .planningCenter, .proPresenter, .resolume, .companion, .music, .liveStream, .smartLights, .devices, .controlInputs:
                 return .connections
             case .lan, .webBrowser: return .network
-            case .access, .preview, .help: return .advanced
+            case .access, .aiAccess, .preview, .help: return .advanced
             }
         }
 
@@ -117,6 +118,7 @@ struct DashboardSettingsView: View {
             case .lan: return "link"
             case .webBrowser: return "globe"
             case .access: return "hand.raised"
+            case .aiAccess: return "sparkle.magnifyingglass"
             case .preview: return "testtube.2"
             case .help: return "questionmark.circle"
             }
@@ -147,6 +149,7 @@ struct DashboardSettingsView: View {
                                "peers", "computers", "port", "share", "variables", "timecode", "automations"]
             case .webBrowser: return ["browser", "web", "view-only", "url", "link", "safari", "chrome", "viewer"]
             case .access: return ["access", "privacy", "permissions"]
+            case .aiAccess: return ["claude", "mcp", "assistant", "ai", "automation history", "clear history"]
             case .preview: return ["beta", "preview", "verbose", "logging", "wireless diagnostics"]
             case .help:
                 return ["logs", "export", "bug", "report", "support", "diagnostic", "reset", "debug"]
@@ -176,7 +179,7 @@ struct DashboardSettingsView: View {
                 case .liveStream: return LiveStreamFeatureFlags.isEnabled
                 case .smartLights: return SmartLightFeatureFlags.isEnabled
 #if os(iOS)
-                case .access: return false
+                case .access, .aiAccess: return false
 #endif
                 default: return true
                 }
@@ -270,6 +273,12 @@ struct DashboardSettingsView: View {
             ControlInputsSettingsView()
         case .access:
             DashboardAccessSettingsView()
+        case .aiAccess:
+#if os(macOS)
+            DashboardAIAccessSettingsView()
+#else
+            EmptyView()
+#endif
         case .help:
             DashboardHelpSettingsView()
         case .preview:

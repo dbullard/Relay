@@ -29,6 +29,7 @@ These need **Preview**:
 Not everything with a Preview badge needs the Preview switch:
 
 - **Preview badge, available everywhere:** [Sennheiser](../dashboards/modules/wireless.md#sennheiser), [NDI Feed](../integrations/ndi.md), [Vista](../integrations/vista.md), the **If / Else** node, the Allen & Heath Qu console, the **[Music Player](../integrations/music.md)** module, and the **[Timecode](../dashboards/nodes/triggers.md#timecode-preview)** and **[DAW Transport](../dashboards/nodes/triggers.md#daw-transport-preview)** triggers. They carry a badge in the app but appear in every build.
+- **Preview badge, off until you turn it on:** [AI Access](ai-access.md), on its own Settings page. It doesn't need the Preview switch.
 
 The standalone **Shure** module and **Live Transcription** are stable.
 
