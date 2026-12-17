@@ -36,5 +36,13 @@ final class InspectorFormattingWidthTests: XCTestCase {
             XCTAssertLessThanOrEqual(width(row(TileSpacingPresetPicker(selection: .constant(preset)))), rowRoom, preset.label)
         }
     }
+
+    /// Glow pushed the panel off the screen's edge on iPad, where it was a row of segments.
+    /// This target only runs on the Mac, so it guards the shared picker rather than iPad sizes.
+    func test_glowRowFitsWithEveryStrengthSelected() {
+        for strength in [nil] + TileGlow.Strength.allCases.map(Optional.some) {
+            XCTAssertLessThanOrEqual(width(row(TileGlowPicker(selection: .constant(strength)))), rowRoom, strength?.label ?? "None")
+        }
+    }
 }
 #endif

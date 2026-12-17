@@ -2669,7 +2669,7 @@ extension DashboardTileEditView {
                     .help("Text shows the name on the tile's background. Bar puts it on a colored strip.")
 #endif
 
-                    HStack {
+                    FormattingSliderRow {
                         formattingRowLabel("Size")
                         Slider(value: fontSize, in: sizeRange, onEditingChanged: handleContinuousEditChanged)
                             .accessibilityLabel("Name size")
@@ -2828,9 +2828,12 @@ extension DashboardTileEditView {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .fixedSize()
 #if os(macOS)
+                        .fixedSize()
                         .help("Which way the gradient runs.")
+#else
+                        // Its natural 150 pt doesn't fit beside the swap button, so let it shrink.
+                        .frame(maxWidth: 150)
 #endif
 
                         Button {
@@ -2848,7 +2851,7 @@ extension DashboardTileEditView {
                     // Named for where each color sits in the chosen direction.
                     let ends = gradientDirection.startEndNames
                     HStack {
-                        formattingRowLabel("Gradient \(ends.start.lowercased())")
+                        formattingRowLabel(Self.gradientColorLabel(ends.start))
                         ColorPicker("Gradient \(ends.start.lowercased()) color", selection: $gradientStartColor, supportsOpacity: true)
                             .labelsHidden()
                     }
@@ -2857,7 +2860,7 @@ extension DashboardTileEditView {
 #endif
 
                     HStack {
-                        formattingRowLabel("Gradient \(ends.end.lowercased())")
+                        formattingRowLabel(Self.gradientColorLabel(ends.end))
                         ColorPicker("Gradient \(ends.end.lowercased()) color", selection: $gradientEndColor, supportsOpacity: true)
                             .labelsHidden()
                     }
@@ -2866,7 +2869,7 @@ extension DashboardTileEditView {
 #endif
                 }
 
-                HStack {
+                FormattingSliderRow {
                     formattingRowLabel("Opacity")
 
                     Slider(value: $backgroundOpacity, in: 0.2...1.0, onEditingChanged: handleContinuousEditChanged)
@@ -2915,7 +2918,7 @@ extension DashboardTileEditView {
                 .help("Adjust the tile background opacity.")
 #endif
 
-                HStack {
+                FormattingSliderRow {
                     formattingRowLabel("Corner radius")
                     Slider(value: $cornerRadius, in: 0...40, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
@@ -2979,7 +2982,7 @@ extension DashboardTileEditView {
                         get: { borderWidth },
                         set: { borderWidth = min(widthRange.upperBound, max(widthRange.lowerBound, $0.rounded())) }
                     )
-                    HStack {
+                    FormattingSliderRow {
                         formattingRowLabel("Border width")
                         Slider(value: roundedBorderWidth, in: widthRange, onEditingChanged: handleContinuousEditChanged)
                             .accessibilityLabel("Border width")
@@ -3006,19 +3009,7 @@ extension DashboardTileEditView {
 
                 HStack {
                     formattingRowLabel("Glow")
-                    Picker("Tile glow", selection: $glowStrength) {
-                        Text("None").tag(TileGlow.Strength?.none)
-                        ForEach(TileGlow.Strength.allCases) { strength in
-                            Text(strength.label).tag(TileGlow.Strength?.some(strength))
-                        }
-                    }
-#if os(macOS)
-                    .pickerStyle(.menu)
-#else
-                    .pickerStyle(.segmented)
-#endif
-                    .labelsHidden()
-                    .fixedSize()
+                    TileGlowPicker(selection: $glowStrength)
                     mixedNote(\DashboardTileModel.glow)
                 }
 #if os(macOS)
@@ -3317,11 +3308,17 @@ extension DashboardTileEditView {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
+                    #if os(macOS)
                     mixedNote(\DashboardTileModel.moduleLayout)
+                    #endif
                 }
 #if os(macOS)
                 .help("Choose how modules stack inside the tile.")
 #endif
+                #if os(iOS)
+                // Beside the segments it would cut "Horizontal" short.
+                mixedNote(\DashboardTileModel.moduleLayout)
+                #endif
                 if let plan = inspectorLayoutPlan {
                     horizontalWidthWarning(plan)
                 }
@@ -3346,7 +3343,7 @@ extension DashboardTileEditView {
 
     private var textFormattingControls: some View {
         VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                FormattingSliderRow {
                     formattingRowLabel("Font size")
                     Slider(value: $textFontSize, in: 12...120, onEditingChanged: handleContinuousEditChanged)
                     HStack(spacing: 2) {
@@ -3394,6 +3391,9 @@ extension DashboardTileEditView {
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
+                    #if os(iOS)
+                    .fixedSize() // Beside "Mixed" it would split its value over two lines.
+                    #endif
                     mixedNote(\DashboardTileModel.textFontWeight)
                 }
 #if os(macOS)
@@ -3419,11 +3419,17 @@ extension DashboardTileEditView {
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
+                    #if os(macOS)
                     mixedNote(\DashboardTileModel.textCapitalization)
+                    #endif
                 }
 #if os(macOS)
                 .help("Control how text is capitalized in the tile.")
 #endif
+                #if os(iOS)
+                // Beside "UPPERCASE" it would be wider than the panel.
+                mixedNote(\DashboardTileModel.textCapitalization)
+                #endif
 
                 HStack {
                     formattingRowLabel("Alignment")
@@ -3538,6 +3544,16 @@ extension DashboardTileEditView {
                 if isSame, mixedFormatting.contains(field) { save([field]) }
             }
         )
+    }
+
+    /// The label for one of the gradient's colors. Touch sizes are larger, and "Gradient
+    /// bottom right" would widen the whole label column until other rows no longer fit.
+    private static func gradientColorLabel(_ end: String) -> String {
+        #if os(iOS)
+        return end
+        #else
+        return "Gradient \(end.lowercased())"
+        #endif
     }
 
     /// A Formatting row's label, in a column as wide as the widest label so the
@@ -4448,9 +4464,62 @@ private struct FormattingLabelWidthKey: PreferenceKey {
     }
 }
 
-/// The tile's Spacing preset. On macOS it's a pop-up menu: a four-segment control is 316 pt
-/// wide and can't shrink, so next to the row label it pushed the Formatting tab past the
-/// inspector's fixed width and the panel jumped wider whenever that tab was shown.
+/// A Formatting row of a label, a slider, and its value and reset button, in that order. One
+/// line on macOS. On iPad and iPhone the touch-sized controls leave the slider about 50 pt,
+/// so it gets its own line under the rest.
+private struct FormattingSliderRow<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        #if os(iOS)
+        SliderBelowLayout { content }
+        #else
+        HStack { content }
+        #endif
+    }
+}
+
+#if os(iOS)
+/// The first subview at the left, the second (the slider) below it at full width, and the
+/// others at the right of the first line.
+private struct SliderBelowLayout: Layout {
+    private let spacing: CGFloat = 8
+
+    private func firstLine(_ subviews: Subviews) -> [LayoutSubview] {
+        subviews.indices.filter { $0 != 1 }.map { subviews[$0] }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count > 1 else { return .zero }
+        let sizes = firstLine(subviews).map { $0.sizeThatFits(.unspecified) }
+        let lineWidth = sizes.map(\.width).reduce(0, +) + spacing * CGFloat(sizes.count - 1)
+        let width = max(lineWidth, proposal.replacingUnspecifiedDimensions().width)
+        let sliderHeight = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        return CGSize(width: width, height: (sizes.map(\.height).max() ?? 0) + sliderHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count > 1 else { return }
+        let line = firstLine(subviews)
+        let lineHeight = line.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        let midY = bounds.minY + lineHeight / 2
+        line[0].place(at: CGPoint(x: bounds.minX, y: midY), anchor: .leading, proposal: .unspecified)
+        var x = bounds.maxX
+        for subview in line.dropFirst().reversed() {
+            subview.place(at: CGPoint(x: x, y: midY), anchor: .trailing, proposal: .unspecified)
+            x -= subview.sizeThatFits(.unspecified).width + spacing
+        }
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY + lineHeight),
+            proposal: ProposedViewSize(width: bounds.width, height: nil)
+        )
+    }
+}
+#endif
+
+/// The tile's Spacing preset. It's a pop-up menu: a four-segment control is about 300 pt
+/// wide, which doesn't fit next to the row label. On macOS it pushed the Formatting tab past
+/// the inspector's fixed width; on iPad it would squeeze its labels until they're cut short.
 struct TileSpacingPresetPicker: View {
     @Binding var selection: TileSpacingPreset
 
@@ -4460,12 +4529,29 @@ struct TileSpacingPresetPicker: View {
                 Text(preset.label).tag(preset)
             }
         }
-#if os(macOS)
         .pickerStyle(.menu)
-#else
-        .pickerStyle(.segmented)
-#endif
         .labelsHidden()
+        #if os(iOS)
+        .fixedSize() // Beside "Mixed" it would split its value over two lines.
+        #endif
+    }
+}
+
+/// The tile's Glow strength. A pop-up menu for the same reason as `TileSpacingPresetPicker`:
+/// as segments on iPad it pushed the panel off the screen's right edge.
+struct TileGlowPicker: View {
+    @Binding var selection: TileGlow.Strength?
+
+    var body: some View {
+        Picker("Tile glow", selection: $selection) {
+            Text("None").tag(TileGlow.Strength?.none)
+            ForEach(TileGlow.Strength.allCases) { strength in
+                Text(strength.label).tag(TileGlow.Strength?.some(strength))
+            }
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .fixedSize()
     }
 }
 
