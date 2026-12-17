@@ -61,6 +61,11 @@ struct DashboardTileContainer: View {
     let selectionCount: Int
     let isPCORefreshing: Bool
     let isEditing: Bool
+    /// A collapsing tile showing only its bar.
+    let isFolded: Bool
+    /// Only used by button actions, never read while drawing: opening one tile must not
+    /// redraw the rest. Drawing uses `isFolded`.
+    let foldState: TileFoldState
     var remoteEditors: [(name: String, color: Color)] = []
 
     /// Synthetic `Binding` backed by the plain `tile` value for reads and
@@ -855,6 +860,9 @@ struct DashboardTileContainer: View {
             width: baseSize.width,
             height: max(DashboardTileMetrics.minHeight, baseSize.height + groupResizeRenderHeightDelta)
         )
+        // What's on screen: the whole tile, or just its bar. The modules always get `size`.
+        let shownRect = TileFoldLayout.shownRect(tile: tile, size: size, isFolded: isFolded)
+        let shownSize = shownRect.size
         let formatting = TileTextFormatting(
             fontSize: tile.textFontSize,
             fontWeight: tile.textFontWeight,
@@ -865,15 +873,13 @@ struct DashboardTileContainer: View {
         )
         let coreTile = DashboardTileShell(
             tile: tile,
-            titleText: TileTitleHeader.text(
-                name: tile.name,
-                index: tab.tiles.firstIndex(where: { $0.id == tile.id }),
-                capitalization: (tile.titleStyle ?? .standard).capitalization
-            ),
+            titleText: titleText,
             size: size,
             cornerRadius: tileCornerRadius,
             activeSnapEdges: activeSnapEdges,
-            isLiveMode: isLiveMode
+            isLiveMode: isLiveMode,
+            isFolded: isFolded,
+            onToggleFold: toggleFold
         ) {
             tileView(size: size)
                 .environment(\.tileTextFormatting, formatting)
@@ -892,13 +898,13 @@ struct DashboardTileContainer: View {
             .contentShape(Rectangle())
             .overlay {
                 if isSelected || !activeSnapEdges.isEmpty {
-                    selectionOutlineLayer(size: size)
+                    selectionOutlineLayer(size: shownSize)
                         .allowsHitTesting(!isLiveMode)
                 }
             }
             .overlay {
                 if !remoteEditors.isEmpty && !isLiveMode {
-                    remotePresenceOverlay(size: size)
+                    remotePresenceOverlay(size: shownSize)
                         .allowsHitTesting(false)
                 }
             }
@@ -926,7 +932,7 @@ struct DashboardTileContainer: View {
             // group-resize case, which also has no gesture of its own here.
             .offset(
                 x: tile.offset.width + dragOffset.width,
-                y: tile.offset.height + dragOffset.height + groupResizeRenderOffsetYDelta
+                y: tile.offset.height + shownRect.minY + dragOffset.height + groupResizeRenderOffsetYDelta
             )
             // Released tiles that grid-snap or bounce back from an overlap glide to
             // their committed position instead of jumping: the tile starts where it
@@ -1289,6 +1295,24 @@ struct DashboardTileContainer: View {
         #else
         0.3
         #endif
+    }
+
+    /// What the name row or bar says.
+    private var titleText: String {
+        let index = tab.tiles.firstIndex(where: { $0.id == tile.id })
+        if tile.collapse != nil { return TileFoldLayout.barName(tile: tile, index: index) }
+        return TileTitleHeader.text(
+            name: tile.name,
+            index: index,
+            capitalization: (tile.titleStyle ?? .standard).capitalization
+        )
+    }
+
+    private func toggleFold() {
+        if foldState.isOpen(tile.id) { TileFoldKeyboard.release() }
+        withAnimation(TileFoldState.animation(reduceMotion: reduceMotion)) {
+            foldState.toggle(tile.id)
+        }
     }
 
     private func handleTileTap(at location: CGPoint) {

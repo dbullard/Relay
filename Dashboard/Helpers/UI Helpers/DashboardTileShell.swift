@@ -6,7 +6,10 @@ struct DashboardTileShell<Content: View>: View {
     let cornerRadius: CGFloat
     let activeSnapEdges: Set<DashboardTileSnapEdge>
     let isLiveMode: Bool
-    /// What the header row shows when the tile's name is on.
+    /// Only the bar of a collapsing tile shows.
+    let isFolded: Bool
+    let onToggleFold: () -> Void
+    /// What the header row shows when the tile's name is on, or the bar's name.
     let titleText: String
     let content: Content
 
@@ -17,6 +20,8 @@ struct DashboardTileShell<Content: View>: View {
         cornerRadius: CGFloat,
         activeSnapEdges: Set<DashboardTileSnapEdge>,
         isLiveMode: Bool,
+        isFolded: Bool,
+        onToggleFold: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) {
         self.tile = tile
@@ -25,34 +30,40 @@ struct DashboardTileShell<Content: View>: View {
         self.cornerRadius = cornerRadius
         self.activeSnapEdges = activeSnapEdges
         self.isLiveMode = isLiveMode
+        self.isFolded = isFolded
+        self.onToggleFold = onToggleFold
         self.content = content()
     }
 
     var body: some View {
-        // One VStack whether or not the name shows, so turning it on or off doesn't
-        // rebuild the modules.
-        VStack(spacing: 0) {
-            if tile.showsTitle {
-                DashboardTileTitleHeader(
-                    text: titleText,
-                    style: tile.titleStyle ?? .standard,
-                    contentPadding: tile.resolvedContentPadding
-                )
-            }
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-            .frame(
-                width: size.width,
-                height: size.height,
-                alignment: .topLeading
-            )
+        // One view tree whether the tile is open, folded or shows its name: the modules are
+        // always laid out at full size and stay mounted, so folding never restarts a meter,
+        // a video or a web page.
+        let moduleArea = tile.moduleAreaSize(for: size)
+        let shown = TileFoldLayout.shownRect(tile: tile, size: size, isFolded: isFolded)
+        let opensUp = tile.collapse == .up
+        content
+            .frame(width: moduleArea.width, height: moduleArea.height, alignment: .topLeading)
+            .padding(opensUp ? .bottom : .top, tile.titleHeaderHeight)
+            .opacity(isFolded ? 0 : 1)
+            .disabled(isFolded)
+            .allowsHitTesting(!isFolded)
+            .accessibilityHidden(isFolded)
+            .frame(width: shown.width, height: shown.height, alignment: opensUp ? .bottom : .top)
+            .overlay(alignment: opensUp ? .bottom : .top) { header }
             .background(
                 DashboardTileBackgroundFill(
                     tile: tile,
                     cornerRadius: cornerRadius
                 )
             )
+            .background {
+                // An open tile can cover others. Black is the canvas color, so a see-through
+                // tile looks the same as before but stays readable on top of them.
+                if tile.collapse != nil {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(.black)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay {
                 if let border = tile.border {
@@ -73,6 +84,25 @@ struct DashboardTileShell<Content: View>: View {
                     isLiveMode: isLiveMode
                 )
             }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        if tile.collapse != nil {
+            TileFoldBar(
+                tile: tile,
+                name: titleText,
+                isFolded: isFolded,
+                isLiveMode: isLiveMode,
+                onToggle: onToggleFold
+            )
+        } else if tile.showsTitle {
+            DashboardTileTitleHeader(
+                text: titleText,
+                style: tile.titleStyle ?? .standard,
+                contentPadding: tile.resolvedContentPadding
+            )
+        }
     }
 }
 

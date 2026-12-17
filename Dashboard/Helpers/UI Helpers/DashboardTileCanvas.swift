@@ -64,6 +64,8 @@ struct DashboardTileCanvas: View {
     let disableDragging: Bool
 
     let actions: DashboardCanvasActionCoordinator
+    /// Which collapsing tiles are open in this window.
+    let foldState: TileFoldState
     var tileRemoteEditors: [UUID: [(name: String, color: Color)]] = [:]
 
     private struct TileRow: Identifiable {
@@ -91,6 +93,17 @@ struct DashboardTileCanvas: View {
         var stripped = tab
         stripped.tiles = []
         return stripped
+    }
+
+    /// Open tiles sit above the ones they cover, the last opened on top. The selection only
+    /// counts in Edit mode: a tile left selected must not cover an open one in Live Mode.
+    static func hostZIndex(isLiveMode: Bool, isEditing: Bool, isSelected: Bool, openIndex: Int?, openCount: Int) -> Double {
+        if !isLiveMode {
+            if isEditing { return 3 }
+            if isSelected { return 2 }
+        }
+        guard let openIndex else { return 1 }
+        return 1 + Double(openIndex + 1) / Double(openCount + 1)
     }
 
     private func recordCanvasTileMount(_ tile: DashboardTileModel) {
@@ -134,8 +147,11 @@ struct DashboardTileCanvas: View {
                         tiles: tab.tiles, defaultTileSize: defaultTileSize, visibleRect: visibleCanvasRect)
                     : nil
 
+                let openTileIDs = foldState.openTileIDs
+
                 SwiftUI.ForEach(tileRows, id: \.id) { (row: TileRow) in
                     let tileID = row.id
+                    let openIndex = row.snapshot.collapse == nil ? nil : openTileIDs.firstIndex(of: tileID)
                     let isEditingVisual = (editingTileID == tileID)
                     let isSelectedTile = selectedTileIDs.contains(tileID)
                     let remoteEditors = tileRemoteEditors[tileID] ?? []
@@ -191,6 +207,8 @@ struct DashboardTileCanvas: View {
                                 selectionCount: isSelectedTile ? selectedTileIDs.count : 0,
                                 isPCORefreshing: isPCORefreshing,
                                 isEditing: isEditingVisual,
+                                isFolded: row.snapshot.collapse != nil && openIndex == nil,
+                                foldState: foldState,
                                 remoteEditors: remoteEditors
                             )
                         }
@@ -198,7 +216,13 @@ struct DashboardTileCanvas: View {
                         // views inside this host, so raise the host itself to keep a
                         // selected (and therefore dragged -- drag-begin selects the
                         // tile) or edited tile above later siblings.
-                        .zIndex(isEditingVisual ? 3 : (selectedTileIDs.contains(tileID) ? 2 : 1))
+                        .zIndex(Self.hostZIndex(
+                            isLiveMode: isLiveMode,
+                            isEditing: isEditingVisual,
+                            isSelected: isSelectedTile,
+                            openIndex: openIndex,
+                            openCount: openTileIDs.count
+                        ))
                         .onAppear {
                             recordCanvasTileMount(row.snapshot)
                         }

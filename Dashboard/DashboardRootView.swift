@@ -140,6 +140,8 @@ struct DashboardRootView: View {
     /// that read is isolated in `DashboardSelectionActionToolbarHost` below,
     /// so a drag frame does not invalidate this ~10k-line body.
     @State private var interactionSession = DashboardTileInteractionSession()
+    /// Which collapsing tiles are open. Above the canvas, which is rebuilt on every tab change.
+    @State private var tileFoldState = TileFoldState()
     /// Stable, reference-identity home for `DashboardTileCanvas`/`DashboardTileContainer`'s
     /// action closures. Plain `@State` (not `@StateObject`) because
     /// `DashboardCanvasActionCoordinator` isn't `ObservableObject` -- it only needs a
@@ -836,6 +838,9 @@ var body: some View {
         onTutorialEscape: {
             tutorialController.stop()
         },
+        onEscape: {
+            foldLastOpenTile()
+        },
         onDelete: {
             deleteSelectionFromKeyboard()
         },
@@ -1476,6 +1481,7 @@ var body: some View {
                     object: nil,
                     userInfo: ["isLiveMode": newValue]
                 )
+                foldAllTiles()
                 if newValue {
                     armDbReadersForLiveMode()
                 }
@@ -2607,6 +2613,7 @@ var body: some View {
                         defaultTileSize: defaultTileSize,
                         disableDragging: (isLiveMode || isMirrorTabSelected || isViewportGestureActive || isWebpageViewportBypassActive),
                         actions: canvasActions,
+                        foldState: tileFoldState,
                         tileRemoteEditors: tileRemoteEditors
                     )
                     .environmentObject(lanService)
@@ -6747,7 +6754,9 @@ private func recomputeLANMirrorScale() {
                 isPCORefreshing: false,
                 viewportZoom: 1,
                 disableDragging: true,
-                actions: DashboardCanvasActionCoordinator()
+                actions: DashboardCanvasActionCoordinator(),
+                // Viewers see the same tiles open or folded as this computer.
+                foldState: tileFoldState
             )
         }
         .environment(\.dashboardIsLANSnapshotRendering, true)
@@ -10849,7 +10858,23 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
     private func resetLiveModeForDocumentTransition() {
         isLiveMode = false
+        foldAllTiles()
         ButtonRuntimeStore.shared.reset()
+    }
+
+    private func foldAllTiles() {
+        guard !tileFoldState.openTileIDs.isEmpty else { return }
+        TileFoldKeyboard.release()
+        tileFoldState.foldAll()
+    }
+
+    /// Escape in Live Mode. Returns false when no tile on this tab is open.
+    private func foldLastOpenTile() -> Bool {
+        guard isLiveMode, tabs.indices.contains(selectedTabIndex) else { return false }
+        let collapsing = Set(tabs[selectedTabIndex].tiles.filter { $0.collapse != nil && !$0.isHidden }.map(\.id))
+        return withAnimation(TileFoldState.animation(reduceMotion: reduceMotion)) {
+            tileFoldState.foldLast(on: collapsing)
+        }
     }
 
     private func startPCORefreshAnimation() {

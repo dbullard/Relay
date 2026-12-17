@@ -598,6 +598,7 @@
 				Settings/LiveModeBehavior.swift,
 				"Helpers/UI Helpers/TileBarStatus.swift",
 				"Helpers/UI Helpers/TileEditorCopy.swift",
+				"Helpers/UI Helpers/TileFoldBar.swift",
 				"Helpers/UI Helpers/TileFoldLayout.swift",
 				"Helpers/UI Helpers/TileFoldState.swift",
 				"Helpers/UI Helpers/RectArrangement.swift",

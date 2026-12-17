@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// Which collapsing tiles are open in this window. Never saved or synced, so each computer
 /// opens its own.
@@ -17,6 +18,11 @@ final class TileFoldState {
         } else {
             openTileIDs.append(id)
         }
+    }
+
+    /// A short glide that can be interrupted, or none under Reduce Motion.
+    static func animation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .spring(duration: 0.2, bounce: 0)
     }
 
     func foldAll() {
