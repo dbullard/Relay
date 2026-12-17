@@ -1334,6 +1334,7 @@ struct DashboardTileContainer: View {
     /// The name row as a text field, drawn over the header in its own style.
     private var inlineTitleEditor: some View {
         let style = tile.titleStyle ?? .standard
+        let look = TileRenameFieldLook(tile: tile)
         let isAtBottom = tile.collapse == .up
         return TextField(
             TileTitleHeader.text(
@@ -1346,12 +1347,13 @@ struct DashboardTileContainer: View {
             .textFieldStyle(.plain)
             .font(.system(size: style.fontSize, weight: style.fontWeight.swiftUIFontWeight))
             .foregroundStyle(style.color.swiftUIColor)
-            .multilineTextAlignment(TileTitleHeader.textAlignment(for: style.alignment))
+            .multilineTextAlignment(TileTitleHeader.textAlignment(for: look.alignment))
             .lineLimit(1)
-            .padding(.horizontal, max(10, tile.resolvedContentPadding))
-            .frame(maxWidth: .infinity, alignment: TileTitleHeader.frameAlignment(for: style.alignment))
+            .padding(.horizontal, look.inset)
+            .frame(maxWidth: .infinity, alignment: TileTitleHeader.frameAlignment(for: look.alignment))
             .frame(height: tile.titleHeaderHeight)
             .background(style.style == .bar ? style.barColor.swiftUIColor : Color.black.opacity(0.6))
+            .background(look.coversBar ? Color.black : Color.clear)
             .clipShape(UnevenRoundedRectangle(
                 topLeadingRadius: isAtBottom && !isFolded ? 0 : tileCornerRadius,
                 bottomLeadingRadius: isAtBottom || isFolded ? tileCornerRadius : 0,

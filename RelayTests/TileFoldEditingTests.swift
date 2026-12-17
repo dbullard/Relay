@@ -94,4 +94,43 @@ final class TileFoldEditingTests: XCTestCase {
         XCTAssertTrue(touch.contains(inHandle(CGPoint(x: size.width + 10, y: -10))))
         XCTAssertTrue(layout.touchArea(for: .diagonalTopRight, radius: 22, keepClear: nil).contains(inHandle(arrowCentre(.down))))
     }
+
+    // MARK: Selection box
+
+    func test_selectionBox_picksUpAFoldedTileOnlyByItsBar() {
+        let size = CGSize(width: 260, height: 200)
+        func touched(_ collapse: TileCollapse?, open: Bool = false, boxY: CGFloat) -> Bool {
+            var tile = DashboardTileModel(name: "Lights", kind: .empty, offset: CGSize(width: 100, height: 100), size: size)
+            tile.collapse = collapse
+            let box = CGRect(x: 120, y: boxY, width: 50, height: 20)
+            return TileFoldLayout.tileIDs(
+                touching: box, in: [tile], openTileIDs: open ? [tile.id] : [], size: { _ in size }
+            ) == [tile.id]
+        }
+        XCTAssertTrue(touched(.down, boxY: 110), "the bar")
+        XCTAssertFalse(touched(.down, boxY: 200), "the space it leaves")
+        XCTAssertTrue(touched(.up, boxY: 270), "the bar")
+        XCTAssertFalse(touched(.up, boxY: 110), "the space it leaves")
+        XCTAssertTrue(touched(.down, open: true, boxY: 200), "an open tile counts everywhere")
+        XCTAssertTrue(touched(nil, boxY: 200), "a tile that doesn't collapse is never folded")
+    }
+
+    // MARK: Renaming
+
+    /// The field lies on the bar, so it must line up with the name and hide it.
+    func test_renameField_linesUpWithTheBarAndCoversIt() {
+        var tile = DashboardTileModel(name: "Lights", kind: .empty, offset: .zero)
+        var style = TileTitleStyle.standard
+        style.alignment = .center
+        tile.titleStyle = style
+        let plain = TileRenameFieldLook(tile: tile)
+        XCTAssertEqual(plain.alignment, .center)
+        XCTAssertFalse(plain.coversBar)
+
+        tile.collapse = .down
+        let onBar = TileRenameFieldLook(tile: tile)
+        XCTAssertEqual(onBar.inset, TileFoldBarFace.leadingInset)
+        XCTAssertEqual(onBar.alignment, .leading)
+        XCTAssertTrue(onBar.coversBar)
+    }
 }

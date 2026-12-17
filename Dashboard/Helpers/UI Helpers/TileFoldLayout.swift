@@ -60,6 +60,26 @@ enum TileFoldLayout {
         return rects.filter { $0.minY < bar.maxY && bar.minY < $0.maxY }
     }
 
+    /// Whether only the tile's bar is on screen.
+    static func isFolded(_ tile: DashboardTileModel, openTileIDs: [UUID]) -> Bool {
+        tile.collapse != nil && !openTileIDs.contains(tile.id)
+    }
+
+    /// The tiles a selection box touches. A folded tile counts only where its bar is, so a box
+    /// around the tiles in the space it leaves doesn't pick it up too.
+    static func tileIDs(
+        touching box: CGRect,
+        in tiles: [DashboardTileModel],
+        openTileIDs: [UUID],
+        size: (DashboardTileModel) -> CGSize
+    ) -> Set<UUID> {
+        Set(tiles.filter { tile in
+            shownRect(tile: tile, size: size(tile), isFolded: isFolded(tile, openTileIDs: openTileIDs))
+                .offsetBy(dx: tile.offset.width, dy: tile.offset.height)
+                .intersects(box)
+        }.map(\.id))
+    }
+
     /// Whether a tap lands on the tile's name or bar. `tapY` and `tileTopY` share one space.
     static func isInNameRow(tapY: CGFloat, tile: DashboardTileModel, size: CGSize, tileTopY: CGFloat) -> Bool {
         let row = nameRowRect(tile: tile, size: size)

@@ -2329,7 +2329,9 @@ var body: some View {
         let allowedOrientations: Set<ResizeHandleOrientation>? =
             selectedTileIDs.count > 1 ? [.vertical, .verticalTop] : nil
 
-        for tile in selectedTab.tiles where selectedTileIDs.contains(tile.id) {
+        // A folded tile shows no resize handles.
+        for tile in selectedTab.tiles where selectedTileIDs.contains(tile.id)
+            && !TileFoldLayout.isFolded(tile, openTileIDs: tileFoldState.openTileIDs) {
             let size = effectiveSize(for: tile)
             let localPoint = CGPoint(
                 x: canvasPoint.x - tile.offset.width,
@@ -8338,32 +8340,21 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         private func updateSelection(with rect: CGRect) {
             guard tabs.indices.contains(selectedTabIndex) else { return }
             
-            var newSelection = Set<UUID>()
-            
-            for tile in tabs[selectedTabIndex].tiles {
-                let size = effectiveSize(for: tile)
-                let tileRect = CGRect(
-                    x: tile.offset.width,
-                    y: tile.offset.height,
-                    width: size.width,
-                    height: size.height
-                )
-                
-                if rect.intersects(tileRect) {
-                    newSelection.insert(tile.id)
-                }
-            }
-            
-            selectedTileIDs = newSelection
+            selectedTileIDs = TileFoldLayout.tileIDs(
+                touching: rect,
+                in: tabs[selectedTabIndex].tiles,
+                openTileIDs: tileFoldState.openTileIDs,
+                size: effectiveSize(for:)
+            )
             selectionSource = .canvas
             groupSelectionColor = nil
 
             if isInspectorVisible {
-                if newSelection.isEmpty {
+                if selectedTileIDs.isEmpty {
                     // No tiles selected: close inspector
                     editingTileID = nil
                     isInspectorVisible = false
-                } else if let first = newSelection.first {
+                } else if let first = selectedTileIDs.first {
                     // One or more tiles selected: retarget inspector to the first selected tile
                     editingTileID = first
                 }
