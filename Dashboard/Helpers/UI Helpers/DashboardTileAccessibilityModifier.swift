@@ -11,6 +11,9 @@ struct DashboardTileAccessibilityModifier: ViewModifier {
     let onExitLiveMode: () -> Void
     var onMove: ((DashboardTileAccessibilityAdjustment.Move) -> Void)?
     var onResize: ((DashboardTileAccessibilityAdjustment.Resize) -> Void)?
+    /// Nil on a tile that doesn't collapse. In Live Mode the bar itself is the button.
+    var foldActionName: String?
+    var onToggleFold: () -> Void = {}
 
     private var title: String {
         let tileName = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -96,6 +99,11 @@ struct DashboardTileAccessibilityModifier: ViewModifier {
                 .accessibilityAction(named: Text("Select"), onSelect)
                 .accessibilityAction(named: Text("Edit"), onEdit)
                 .accessibilityAction(named: Text("Delete"), onDelete)
+                .accessibilityActions {
+                    if let foldActionName {
+                        Button(foldActionName, action: onToggleFold)
+                    }
+                }
                 .modifier(MoveResizeActions(onMove: onMove, onResize: onResize))
         }
     }

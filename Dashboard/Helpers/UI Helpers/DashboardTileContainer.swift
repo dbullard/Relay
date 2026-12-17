@@ -61,6 +61,11 @@ struct DashboardTileContainer: View {
     let selectionCount: Int
     let isPCORefreshing: Bool
     let isEditing: Bool
+    /// A collapsing tile showing only its bar.
+    let isFolded: Bool
+    /// Only used by button actions, never read while drawing: opening one tile must not
+    /// redraw the rest. Drawing uses `isFolded`.
+    let foldState: TileFoldState
     var remoteEditors: [(name: String, color: Color)] = []
 
     /// Synthetic `Binding` backed by the plain `tile` value for reads and
@@ -271,7 +276,10 @@ struct DashboardTileContainer: View {
                 // Handles are already gated by isLiveMode and by `showsIndicator`.
                 // This layer is intentionally sized larger than the tile so the
                 // 44pt resize-handle hit halos remain reachable past the edges.
-                resizeHandlesLayer(size: size, interactionSession: interactionSession)
+                // A folded tile is opened before it's resized.
+                if !isFolded {
+                    resizeHandlesLayer(size: size, interactionSession: interactionSession)
+                }
             }
         }
     }
@@ -316,6 +324,15 @@ struct DashboardTileContainer: View {
         }
     }
 
+    /// What a tile covers for the overlap checks: all of it, or just the bar of a collapsing one.
+    private func overlapRect(of other: DashboardTileModel, movedBy delta: CGSize = .zero) -> CGRect {
+        TileFoldLayout.overlapRect(
+            tile: other,
+            size: DashboardTileSnappingHelper.effectiveSize(for: other, defaultTileSize: defaultTileSize),
+            offset: CGSize(width: other.offset.width + delta.width, height: other.offset.height + delta.height)
+        )
+    }
+
     private var isOverlappingAnotherTile: Bool {
         guard !allowTileOverlap, isSelected, !isLiveMode else { return false }
         // Other members of a multi-selection move with this tile, so their current
@@ -324,25 +341,10 @@ struct DashboardTileContainer: View {
             ? liveSelectedTileIDs
             : []
 
-        let currentRect = CGRect(
-            x: tile.offset.width + dragOffset.width,
-            y: tile.offset.height + dragOffset.height,
-            width: effectiveSize.width,
-            height: effectiveSize.height
-        )
+        let currentRect = overlapRect(of: tile, movedBy: dragOffset)
 
         for other in liveTab.tiles where other.id != tile.id && !other.isHidden && !movesWithThisTile.contains(other.id) {
-            let otherSize = DashboardTileSnappingHelper.effectiveSize(
-                for: other,
-                defaultTileSize: defaultTileSize
-            )
-            let otherRect = CGRect(
-                x: other.offset.width,
-                y: other.offset.height,
-                width: otherSize.width,
-                height: otherSize.height
-            )
-            if currentRect.intersects(otherRect) {
+            if currentRect.intersects(overlapRect(of: other)) {
                 return true
             }
         }
@@ -373,7 +375,12 @@ struct DashboardTileContainer: View {
         lastGroupResizeSize = effectiveSize
         lastGroupResizeOffsetY = tile.offset.height
         if shouldGroupResizeTogether() {
-            interactionSession.groupResizeFollowerIDs = liveSelectedTileIDs.subtracting([tile.id])
+            interactionSession.beginGroupResize(followers: TileFoldLayout.groupResizeFollowers(
+                of: tile.id,
+                selected: liveSelectedTileIDs,
+                in: liveTab.tiles,
+                openTileIDs: foldState.openTileIDs
+            ))
         }
     }
 
@@ -449,10 +456,10 @@ struct DashboardTileContainer: View {
 
     @ViewBuilder
     private func resizeHandlesLayer(size: CGSize, interactionSession: DashboardTileInteractionSession) -> some View {
-        let otherTileRects: [CGRect] = liveTab.tiles.filter { $0.id != tile.id }.map { other in
-            let otherSize = DashboardTileSnappingHelper.effectiveSize(for: other, defaultTileSize: defaultTileSize)
-            return CGRect(x: other.offset.width, y: other.offset.height, width: otherSize.width, height: otherSize.height)
+        let others = liveTab.tiles.filter { $0.id != tile.id }.map { other in
+            (tile: other, size: DashboardTileSnappingHelper.effectiveSize(for: other, defaultTileSize: defaultTileSize))
         }
+        let otherTileRects = others.map { CGRect(origin: CGPoint(x: $0.tile.offset.width, y: $0.tile.offset.height), size: $0.size) }
 
         DashboardTileResizeHandlesLayer(
             size: size,
@@ -470,7 +477,9 @@ struct DashboardTileContainer: View {
             gridSize: gridSize,
             viewportZoom: viewportZoom,
             otherTileRects: otherTileRects,
+            resizeObstacles: TileFoldLayout.resizeObstacles(for: tile, size: size, others: others),
             allowTileOverlap: allowTileOverlap,
+            keepClear: TileFoldLayout.arrowRect(tile: tile, size: size),
             interactionSession: interactionSession,
             onResizeBegan: {
                 isTileResizeActive = true
@@ -799,7 +808,8 @@ struct DashboardTileContainer: View {
     }
 
     private func isInResizeHandleHitArea(_ point: CGPoint, size: CGSize) -> Bool {
-        guard !isLiveMode, isSelected else { return false }
+        guard !isLiveMode, isSelected, !isFolded else { return false }
+        if let arrow = TileFoldLayout.arrowRect(tile: tile, size: size), arrow.contains(point) { return false }
 
         // Match the resize handles' hit radius (constant on screen at any zoom) so
         // the move-drag gesture defers to them anywhere the resize cursor is shown.
@@ -855,6 +865,9 @@ struct DashboardTileContainer: View {
             width: baseSize.width,
             height: max(DashboardTileMetrics.minHeight, baseSize.height + groupResizeRenderHeightDelta)
         )
+        // What's on screen: the whole tile, or just its bar. The modules always get `size`.
+        let shownRect = TileFoldLayout.shownRect(tile: tile, size: size, isFolded: isFolded)
+        let shownSize = shownRect.size
         let formatting = TileTextFormatting(
             fontSize: tile.textFontSize,
             fontWeight: tile.textFontWeight,
@@ -865,22 +878,21 @@ struct DashboardTileContainer: View {
         )
         let coreTile = DashboardTileShell(
             tile: tile,
-            titleText: TileTitleHeader.text(
-                name: tile.name,
-                index: tab.tiles.firstIndex(where: { $0.id == tile.id }),
-                capitalization: (tile.titleStyle ?? .standard).capitalization
-            ),
+            titleText: titleText,
             size: size,
             cornerRadius: tileCornerRadius,
             activeSnapEdges: activeSnapEdges,
-            isLiveMode: isLiveMode
+            isLiveMode: isLiveMode,
+            isFolded: isFolded,
+            isRenaming: isRenamingTitle && !isLiveMode,
+            onToggleFold: toggleFold
         ) {
             tileView(size: size)
                 .environment(\.tileTextFormatting, formatting)
         }
 
         let interactiveTile = coreTile
-            .overlay(alignment: .top) {
+            .overlay(alignment: tile.collapse == .up ? .bottom : .top) {
                 if isRenamingTitle && !isLiveMode {
                     inlineTitleEditor
                 }
@@ -892,13 +904,13 @@ struct DashboardTileContainer: View {
             .contentShape(Rectangle())
             .overlay {
                 if isSelected || !activeSnapEdges.isEmpty {
-                    selectionOutlineLayer(size: size)
+                    selectionOutlineLayer(size: shownSize)
                         .allowsHitTesting(!isLiveMode)
                 }
             }
             .overlay {
                 if !remoteEditors.isEmpty && !isLiveMode {
-                    remotePresenceOverlay(size: size)
+                    remotePresenceOverlay(size: shownSize)
                         .allowsHitTesting(false)
                 }
             }
@@ -926,7 +938,7 @@ struct DashboardTileContainer: View {
             // group-resize case, which also has no gesture of its own here.
             .offset(
                 x: tile.offset.width + dragOffset.width,
-                y: tile.offset.height + dragOffset.height + groupResizeRenderOffsetYDelta
+                y: tile.offset.height + shownRect.minY + dragOffset.height + groupResizeRenderOffsetYDelta
             )
             // Released tiles that grid-snap or bounce back from an overlap glide to
             // their committed position instead of jumping: the tile starts where it
@@ -1169,24 +1181,14 @@ struct DashboardTileContainer: View {
 
                     var didRejectDrop = false
                     if !allowTileOverlap {
-                        let proposedRect = CGRect(
-                            x: newX,
-                            y: newY,
-                            width: effectiveSize.width,
-                            height: effectiveSize.height
-                        )
+                        let proposedRect = overlapRect(of: tile, movedBy: CGSize(
+                            width: newX - tile.offset.width,
+                            height: newY - tile.offset.height
+                        ))
 
                         var overlapsAnotherTile = false
                         for other in liveTab.tiles where other.id != tile.id && !groupFollowerIDs.contains(other.id) {
-                            let otherSize = DashboardTileSnappingHelper.effectiveSize(for: other, defaultTileSize: defaultTileSize)
-                            let otherRect = CGRect(
-                                x: other.offset.width,
-                                y: other.offset.height,
-                                width: otherSize.width,
-                                height: otherSize.height
-                            )
-
-                            if proposedRect.intersects(otherRect) {
+                            if proposedRect.intersects(overlapRect(of: other)) {
                                 overlapsAnotherTile = true
                                 break
                             }
@@ -1277,7 +1279,9 @@ struct DashboardTileContainer: View {
                     onDelete: { actions.delete(tileID: tile.id) },
                     onExitLiveMode: { actions.exitLiveMode() },
                     onMove: accessibilityMove,
-                    onResize: accessibilityResize
+                    onResize: accessibilityResize,
+                    foldActionName: tile.collapse == nil ? nil : (isFolded ? "Open" : "Fold"),
+                    onToggleFold: toggleFold
                 )
             )
             // Removed .onChange and .sheet for showingTileEditor; editing now handled at root.
@@ -1291,6 +1295,24 @@ struct DashboardTileContainer: View {
         #endif
     }
 
+    /// What the name row or bar says.
+    private var titleText: String {
+        let index = tab.tiles.firstIndex(where: { $0.id == tile.id })
+        if tile.collapse != nil { return TileFoldLayout.barName(tile: tile, index: index) }
+        return TileTitleHeader.text(
+            name: tile.name,
+            index: index,
+            capitalization: (tile.titleStyle ?? .standard).capitalization
+        )
+    }
+
+    private func toggleFold() {
+        if foldState.isOpen(tile.id) { TileFoldKeyboard.release() }
+        withAnimation(TileFoldState.animation(reduceMotion: reduceMotion)) {
+            foldState.toggle(tile.id)
+        }
+    }
+
     private func handleTileTap(at location: CGPoint) {
         guard tapSequence.registerTap(at: Date(), doubleTapInterval: Self.doubleTapInterval) == .double else {
             handleSingleTap()
@@ -1302,8 +1324,8 @@ struct DashboardTileContainer: View {
         // The tap gesture sits outside the `.offset` that places the tile on the canvas,
         // so its location includes that offset.
         let tileTopY = tile.offset.height + dragOffset.height + groupResizeRenderOffsetYDelta
-        if !isLiveMode, tile.showsTitle,
-           TileTitleHeader.isInNameRow(tapY: location.y, tileTopY: tileTopY, headerHeight: tile.titleHeaderHeight) {
+        if !isLiveMode,
+           TileFoldLayout.isInNameRow(tapY: location.y, tile: tile, size: effectiveSize, tileTopY: tileTopY) {
             actions.primarySelect(tileID: tile.id)
             titleDraft = tile.name
             isRenamingTitle = true
@@ -1318,6 +1340,8 @@ struct DashboardTileContainer: View {
     /// The name row as a text field, drawn over the header in its own style.
     private var inlineTitleEditor: some View {
         let style = tile.titleStyle ?? .standard
+        let look = TileRenameFieldLook(tile: tile)
+        let isAtBottom = tile.collapse == .up
         return TextField(
             TileTitleHeader.text(
                 name: "",
@@ -1329,15 +1353,17 @@ struct DashboardTileContainer: View {
             .textFieldStyle(.plain)
             .font(.system(size: style.fontSize, weight: style.fontWeight.swiftUIFontWeight))
             .foregroundStyle(style.color.swiftUIColor)
-            .multilineTextAlignment(TileTitleHeader.textAlignment(for: style.alignment))
+            .multilineTextAlignment(TileTitleHeader.textAlignment(for: look.alignment))
             .lineLimit(1)
-            .padding(.horizontal, max(10, tile.resolvedContentPadding))
-            .frame(maxWidth: .infinity, alignment: TileTitleHeader.frameAlignment(for: style.alignment))
-            .frame(height: style.headerHeight)
+            .padding(.horizontal, look.inset)
+            .frame(maxWidth: .infinity, alignment: TileTitleHeader.frameAlignment(for: look.alignment))
+            .frame(height: tile.titleHeaderHeight)
             .background(style.style == .bar ? style.barColor.swiftUIColor : Color.black.opacity(0.6))
             .clipShape(UnevenRoundedRectangle(
-                topLeadingRadius: tileCornerRadius,
-                topTrailingRadius: tileCornerRadius,
+                topLeadingRadius: isAtBottom && !isFolded ? 0 : tileCornerRadius,
+                bottomLeadingRadius: isAtBottom || isFolded ? tileCornerRadius : 0,
+                bottomTrailingRadius: isAtBottom || isFolded ? tileCornerRadius : 0,
+                topTrailingRadius: isAtBottom && !isFolded ? 0 : tileCornerRadius,
                 style: .continuous
             ))
             .focused($isTitleFieldFocused)
@@ -1408,12 +1434,8 @@ struct DashboardTileContainer: View {
             : [tile.id]
 
         if !allowTileOverlap {
-            func rect(_ t: DashboardTileModel, shiftedBy delta: CGSize = .zero) -> CGRect {
-                let size = DashboardTileSnappingHelper.effectiveSize(for: t, defaultTileSize: defaultTileSize)
-                return CGRect(x: t.offset.width + delta.width, y: t.offset.height + delta.height, width: size.width, height: size.height)
-            }
-            let moved = liveTab.tiles.filter { movingIDs.contains($0.id) }.map { rect($0, shiftedBy: translation) }
-            let obstacles = liveTab.tiles.filter { !movingIDs.contains($0.id) }.map { rect($0) }
+            let moved = liveTab.tiles.filter { movingIDs.contains($0.id) }.map { overlapRect(of: $0, movedBy: translation) }
+            let obstacles = liveTab.tiles.filter { !movingIDs.contains($0.id) }.map { overlapRect(of: $0) }
             if DashboardTileAccessibilityAdjustment.overlaps(moved, obstacles: obstacles) {
                 AccessibilityNotification.Announcement("Can't move, another tile is in the way").post()
                 return
@@ -1438,6 +1460,10 @@ struct DashboardTileContainer: View {
     /// handles use.
     private func accessibilityResize(_ resize: DashboardTileAccessibilityAdjustment.Resize) {
         guard !isLiveMode, !draggingDisabled else { return }
+        guard !isFolded else {
+            AccessibilityNotification.Announcement("Open the tile to resize it").post()
+            return
+        }
         let liveTab = actions.currentTab(id: tab.id) ?? tab
         guard let current = liveTab.tiles.first(where: { $0.id == tile.id }) else { return }
 
@@ -1450,11 +1476,8 @@ struct DashboardTileContainer: View {
         }
 
         if !allowTileOverlap {
-            let proposed = CGRect(x: current.offset.width, y: current.offset.height, width: newSize.width, height: newSize.height)
-            let obstacles = liveTab.tiles.filter { $0.id != tile.id }.map { other -> CGRect in
-                let size = DashboardTileSnappingHelper.effectiveSize(for: other, defaultTileSize: defaultTileSize)
-                return CGRect(x: other.offset.width, y: other.offset.height, width: size.width, height: size.height)
-            }
+            let proposed = TileFoldLayout.overlapRect(tile: current, size: newSize, offset: current.offset)
+            let obstacles = liveTab.tiles.filter { $0.id != tile.id }.map { overlapRect(of: $0) }
             if DashboardTileAccessibilityAdjustment.overlaps([proposed], obstacles: obstacles) {
                 AccessibilityNotification.Announcement("Can't resize, another tile is in the way").post()
                 return

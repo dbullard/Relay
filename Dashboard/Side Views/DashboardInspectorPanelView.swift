@@ -134,6 +134,10 @@ struct DashboardInspectorPanelView: View {
                     tile.glow = glow
                 }
             },
+            initialCollapse: tileValue.collapse,
+            onSaveCollapse: { collapse in
+                commitTileEdit("Change Tile Collapse", toSelection: isMultiTileEdit) { $0.collapse = collapse }
+            },
             initialTitleStyle: tileValue.titleStyle,
             onSaveTileTitleStyle: { style, changed in
                 commitFormattingEdit("Edit Tile Name Style", changed: changed, toSelection: isMultiTileEdit) { tile in
@@ -853,6 +857,7 @@ struct TileFormattingMixedState: Equatable {
         }
         check(\DashboardTileModel.backgroundGradient) { $0.backgroundGradient }
         check(\DashboardTileModel.showsTitle) { $0.showsTitle }
+        check(\DashboardTileModel.collapse) { $0.collapse }
         check(\DashboardTileModel.border) { $0.border }
         check(\DashboardTileModel.glow) { $0.glow }
         // As drawn: no style is the default look.

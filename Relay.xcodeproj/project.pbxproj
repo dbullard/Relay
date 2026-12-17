@@ -480,6 +480,7 @@
 				"Learn/Media/learn-wiring.mp4",
 				Config/RelayBuildConfig.swift,
 				Modules/ButtonModule.swift,
+				Modules/ButtonRuntimeStore.swift,
 				Modules/ConsoleMeters/ConsoleMeterHub.swift,
 				Modules/ConsoleMeters/ConsoleMetersModule.swift,
 				Modules/ConsoleMeters/ConsoleMetersSettingsViews.swift,
@@ -619,7 +620,11 @@
 				Diagnostics/GitHubIssueReport.swift,
 				Settings/ServiceCredentialsSection.swift,
 				Settings/LiveModeBehavior.swift,
+				"Helpers/UI Helpers/TileBarStatus.swift",
 				"Helpers/UI Helpers/TileEditorCopy.swift",
+				"Helpers/UI Helpers/TileFoldBar.swift",
+				"Helpers/UI Helpers/TileFoldLayout.swift",
+				"Helpers/UI Helpers/TileFoldState.swift",
 				"Helpers/UI Helpers/RectArrangement.swift",
 			);
 			target = 6FEBD39C2EFAE80A0086D78A /* Relay Mobile */;

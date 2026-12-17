@@ -1131,17 +1131,15 @@ struct ButtonItemView: View {
 
     @State private var splLoggingManager = SPLLoggingManager.shared
     @State private var selectedTabIndex: Int = 0
-    @State private var isToggleOn = false
-    @State private var runtimeSucceededRecently = false
-    @State private var runtimeFailedRecently = false
-    @State private var runtimeErrorMessage: String?
-    @State private var isRunning = false
-    @State private var cooldownUntil: Date?
     @State private var isPressed = false
     @State private var showsConfirmation = false
     @State private var showsErrorDetail = false
     @State private var loggingPulseOpacity: Double = 1.0
-    @State private var resultResetTask: Task<Void, Never>?
+
+    /// On, running and failed. Kept outside the view so it survives a tab change.
+    private var runtime: ButtonRuntimeState {
+        ButtonRuntimeStore.shared.state(moduleNodeId: moduleNodeId, buttonId: config.id)
+    }
 
     var body: some View {
         let resolvedFontSize: CGFloat = CGFloat(tileTextFormatting?.fontSize ?? 16)
@@ -1153,7 +1151,7 @@ struct ButtonItemView: View {
         let alignment = tileTextFormatting?.justification ?? .center
         let stackAlignment = horizontalAlignment(from: alignment)
         let frameAlignment = alignmentForFrame(from: alignment)
-        let hasRuntimeError = runtimeErrorMessage != nil
+        let hasRuntimeError = runtime.errorMessage != nil
         let isStateActive = resolvedStateIsActive
         let isInteractionEnabled = resolvedInteractionEnabled
         let titleText = resolvedTitle
@@ -1186,7 +1184,7 @@ struct ButtonItemView: View {
                     // The warning button lives in an overlay outside this Button so it
                     // stays tappable even when the tile is disabled.
                     EmptyView()
-                } else if config.feedback.showsRunningIndicator && isRunning {
+                } else if config.feedback.showsRunningIndicator && runtime.isRunning {
                     ProgressView()
                         .controlSize(.small)
                         .padding(8)
@@ -1211,7 +1209,7 @@ struct ButtonItemView: View {
             .accessibilityLabel(accessibilityLabelText(title: titleText, subtitle: subtitleText, icon: iconContent))
             .accessibilityValue(accessibilityValueText(isStateActive: isStateActive, unavailableReason: unavailableReason))
             .overlay(alignment: .bottom) {
-                if let runtimeErrorMessage {
+                if let runtimeErrorMessage = runtime.errorMessage {
                     statusFootnote(
                         Self.firstLine(of: runtimeErrorMessage),
                         systemImage: "exclamationmark.triangle.fill",
@@ -1226,7 +1224,7 @@ struct ButtonItemView: View {
                     errorBadgeButton
                 }
             }
-            .onChange(of: runtimeErrorMessage) { _, message in
+            .onChange(of: runtime.errorMessage) { _, message in
                 // Cleared elsewhere (e.g. the next run starting): drop the popover request
                 // too, so the next failure doesn't pop it open by itself.
                 if message == nil { showsErrorDetail = false }
@@ -1234,28 +1232,6 @@ struct ButtonItemView: View {
             .animation(.easeInOut(duration: 0.18), value: isStateActive)
             .animation(.easeInOut(duration: 0.12), value: isPressed)
             .simultaneousGesture(pressGesture)
-            .onReceive(NotificationCenter.default.publisher(for: ActionNodeNotifications.appControlStarted)) { note in
-                guard let actionId = note.userInfo?[ActionNodeUserInfoKeys.nodeId] as? UUID, actionId == moduleNodeId else { return }
-                guard let buttonId = note.userInfo?["buttonConfigId"] as? UUID, buttonId == config.id else { return }
-                runtimeErrorMessage = nil
-                runtimeSucceededRecently = false
-                runtimeFailedRecently = false
-                isRunning = true
-            }
-            .onReceive(NotificationCenter.default.publisher(for: ActionNodeNotifications.appControlSucceeded)) { note in
-                guard let actionId = note.userInfo?[ActionNodeUserInfoKeys.nodeId] as? UUID, actionId == moduleNodeId else { return }
-                guard let buttonId = note.userInfo?["buttonConfigId"] as? UUID, buttonId == config.id else { return }
-                runtimeErrorMessage = nil
-                isRunning = false
-                markResult(success: true)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: ActionNodeNotifications.appControlFailed)) { note in
-                guard let actionId = note.userInfo?[ActionNodeUserInfoKeys.nodeId] as? UUID, actionId == moduleNodeId else { return }
-                guard let buttonId = note.userInfo?["buttonConfigId"] as? UUID, buttonId == config.id else { return }
-                runtimeErrorMessage = (note.userInfo?[ActionNodeUserInfoKeys.errorMessage] as? String) ?? "Action failed"
-                isRunning = false
-                markResult(success: false)
-            }
             .onReceive(NotificationCenter.default.publisher(for: .relayTabDidChange)) { note in
                 if let index = note.userInfo?["tabIndex"] as? Int {
                     selectedTabIndex = index
@@ -1276,17 +1252,17 @@ struct ButtonItemView: View {
         case .none: return false
         case .liveMode: return isLiveMode
         case .splLogging: return splLoggingManager.settings.isLogging
-        case .toggle: return isToggleOn
-        case .running: return isRunning
-        case .error: return runtimeErrorMessage != nil
-        case .success: return runtimeSucceededRecently
-        case .failure: return runtimeFailedRecently
+        case .toggle: return runtime.isToggleOn
+        case .running: return runtime.isRunning
+        case .error: return runtime.errorMessage != nil
+        case .success: return runtime.succeededRecently
+        case .failure: return runtime.failedRecently
         case .selectedTab: return (selectedTabIndex + 1) == config.statePresentation.selectedTabIndex
         }
     }
 
     private var isCoolingDown: Bool {
-        if let cooldownUntil { return cooldownUntil > Date() }
+        if let cooldownUntil = runtime.cooldownUntil { return cooldownUntil > Date() }
         return false
     }
 
@@ -1295,7 +1271,7 @@ struct ButtonItemView: View {
             isLiveMode: isLiveMode,
             allowsTriggerWhileEditing: config.behavior.allowsTriggerWhileEditing,
             isStateActive: resolvedStateIsActive,
-            isRunning: isRunning,
+            isRunning: runtime.isRunning,
             isCoolingDown: isCoolingDown
         )
     }
@@ -1340,16 +1316,16 @@ struct ButtonItemView: View {
         }
         .buttonStyle(.plain)
         .padding(2)
-        .help(runtimeErrorMessage ?? "Action failed")
+        .help(runtime.errorMessage ?? "Action failed")
         .accessibilityLabel("Action failed")
-        .accessibilityValue(runtimeErrorMessage ?? "")
+        .accessibilityValue(runtime.errorMessage ?? "")
         .accessibilityHint("Shows the error")
         .popover(isPresented: $showsErrorDetail, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 Label("Action failed", systemImage: "exclamationmark.triangle.fill")
                     .font(.headline)
                     .foregroundStyle(.red)
-                Text(runtimeErrorMessage ?? "")
+                Text(runtime.errorMessage ?? "")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -1359,7 +1335,7 @@ struct ButtonItemView: View {
                         .keyboardShortcut(.cancelAction)
                     Button("Dismiss Warning") {
                         showsErrorDetail = false
-                        runtimeErrorMessage = nil
+                        runtime.errorMessage = nil
                     }
                     .keyboardShortcut(.defaultAction)
                 }
@@ -1407,14 +1383,19 @@ struct ButtonItemView: View {
         } else if config.statePresentation.source != .none {
             parts.append(isStateActive ? "On" : "Off")
         }
-        if isRunning { parts.append("Running") }
-        if let runtimeErrorMessage { parts.append("Error: \(Self.firstLine(of: runtimeErrorMessage))") }
+        if runtime.isRunning { parts.append("Running") }
+        if let runtimeErrorMessage = runtime.errorMessage { parts.append("Error: \(Self.firstLine(of: runtimeErrorMessage))") }
         if let unavailableReason { parts.append(unavailableReason) }
         return parts.joined(separator: ", ")
     }
 
     private var resolvedTitle: String {
-        let override = resolvedStateIsActive ? config.statePresentation.activeTitle : config.statePresentation.inactiveTitle
+        Self.title(for: config, isActive: resolvedStateIsActive)
+    }
+
+    /// The title a button shows, with its wording for the state it's in.
+    static func title(for config: ButtonConfig, isActive: Bool) -> String {
+        let override = isActive ? config.statePresentation.activeTitle : config.statePresentation.inactiveTitle
         let trimmedOverride = override.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedOverride.isEmpty { return trimmedOverride }
         return config.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1435,8 +1416,8 @@ struct ButtonItemView: View {
 
     private var statusBadgeStyle: ButtonModuleStatusBadgeStyle? {
         guard config.statePresentation.showsBadge else { return nil }
-        if config.feedback.showsResultBadge && runtimeSucceededRecently { return .success(label: "Done") }
-        if config.feedback.showsResultBadge && runtimeFailedRecently { return .failure(label: "Failed") }
+        if config.feedback.showsResultBadge && runtime.succeededRecently { return .success(label: "Done") }
+        if config.feedback.showsResultBadge && runtime.failedRecently { return .failure(label: "Failed") }
         switch config.statePresentation.source {
         case .none: return nil
         case .liveMode: return .capsule(activeLabel: "LIVE", inactiveLabel: "OFF")
@@ -1545,18 +1526,18 @@ struct ButtonItemView: View {
     @ViewBuilder
     private func buttonBackground(hasRuntimeError: Bool, isStateActive: Bool) -> some View {
         let fillColor: Color = {
-            if hasRuntimeError || runtimeFailedRecently { return Color.red.opacity(0.22) }
-            if runtimeSucceededRecently { return Color.green.opacity(0.20) }
+            if hasRuntimeError || runtime.failedRecently { return Color.red.opacity(0.22) }
+            if runtime.succeededRecently { return Color.green.opacity(0.20) }
             if !resolvedInteractionEnabled { return config.color.backgroundColor.swiftUIColor.opacity(0.45) }
-            if isRunning { return Color.orange.opacity(0.18) }
+            if runtime.isRunning { return Color.orange.opacity(0.18) }
             if isStateActive { return config.color.backgroundColor.swiftUIColor.opacity(0.9) }
             return config.color.backgroundColor.swiftUIColor
         }()
         let borderColor: Color = {
-            if hasRuntimeError || runtimeFailedRecently { return Color.red.opacity(0.85) }
-            if runtimeSucceededRecently { return Color.green.opacity(0.78) }
+            if hasRuntimeError || runtime.failedRecently { return Color.red.opacity(0.85) }
+            if runtime.succeededRecently { return Color.green.opacity(0.78) }
             if !resolvedInteractionEnabled { return config.color.borderColor.swiftUIColor.opacity(0.4) }
-            if isRunning { return Color.orange.opacity(0.72) }
+            if runtime.isRunning { return Color.orange.opacity(0.72) }
             if isStateActive { return config.color.borderColor.swiftUIColor.opacity(0.95) }
             return config.color.borderColor.swiftUIColor
         }()
@@ -1657,17 +1638,20 @@ struct ButtonItemView: View {
     }
 
     private func executeConfiguredAction() {
+        // Taken now, so a late result lands on this dashboard's state and not the next one's.
+        let runtime = self.runtime
         if config.behavior.interactionMode == .toggle {
-            isToggleOn.toggle()
-            emitDetailedEvent(kind: isToggleOn ? "button.toggledOn" : "button.toggledOff")
+            runtime.isToggleOn.toggle()
+            emitDetailedEvent(kind: runtime.isToggleOn ? "button.toggledOn" : "button.toggledOff")
         }
         let delayNs = UInt64(max(0, config.behavior.commandDelayMilliseconds)) * 1_000_000
         let hasInternalAction = config.actions.contains { if case .internalCommand = $0.action { return true }; return false }
-        if config.behavior.cooldownSeconds > 0 { cooldownUntil = Date().addingTimeInterval(config.behavior.cooldownSeconds) }
-        runtimeErrorMessage = nil
-        runtimeSucceededRecently = false
-        runtimeFailedRecently = false
-        if !hasInternalAction { isRunning = config.feedback.showsRunningIndicator }
+        if config.behavior.cooldownSeconds > 0 { runtime.cooldownUntil = Date().addingTimeInterval(config.behavior.cooldownSeconds) }
+        runtime.begin(
+            // Relay's own commands report when they start and finish.
+            showsRunning: hasInternalAction ? runtime.isRunning : config.feedback.showsRunningIndicator,
+            badgeSeconds: config.feedback.showsResultBadge ? config.feedback.resultBadgeDurationSeconds : nil
+        )
         Task {
             var outcomes: [ButtonActionOutcome] = []
             for (index, entry) in config.actions.enumerated() {
@@ -1682,12 +1666,9 @@ struct ButtonItemView: View {
             await MainActor.run {
                 if !failures.isEmpty {
                     // Show the failure even when an internal command also ran.
-                    isRunning = false
-                    runtimeErrorMessage = failures.joined(separator: "\n")
-                    markResult(success: false)
+                    runtime.finish(failure: failures.joined(separator: "\n"))
                 } else if !hasInternalAction {
-                    isRunning = false
-                    markResult(success: true)
+                    runtime.finish(failure: nil)
                 }
             }
         }
@@ -1738,19 +1719,6 @@ struct ButtonItemView: View {
                 hub.send(command, source: "Button")
                 return nil
             }
-        }
-    }
-
-    private func markResult(success: Bool) {
-        resultResetTask?.cancel()
-        runtimeSucceededRecently = success
-        runtimeFailedRecently = !success
-        if success { runtimeErrorMessage = nil }
-        guard config.feedback.showsResultBadge else { return }
-        let durationNs = UInt64(max(0.2, config.feedback.resultBadgeDurationSeconds) * 1_000_000_000)
-        resultResetTask = Task {
-            try? await Task.sleep(nanoseconds: durationNs)
-            await MainActor.run { runtimeSucceededRecently = false; runtimeFailedRecently = false }
         }
     }
 
