@@ -99,9 +99,9 @@ A command that waited 2 seconds behind an earlier one is dropped, so old presses
 
 ## Dashboards shared with an older Relay
 
-Relay 2.3.1 and earlier don't know about Companion. Update every computer that edits the dashboard before you add Companion to it:
+Relay 2.3.3 and earlier don't know about Companion. Update every computer that edits the dashboard before you add Companion to it:
 
-- **Button tiles:** Relay 2.2.0 to 2.3.1 show a placeholder and keep the tile unchanged when they save. Versions before 2.2.0 can replace the tile.
+- **Button tiles:** Relay 2.2.0 to 2.3.3 show a placeholder and keep the tile unchanged when they save. Versions before 2.2.0 can replace the tile.
 - **Automations:** If an older Relay saves the dashboard, its Companion actions lose their settings. They then send nothing until you set them up again.
 
 ## The other direction
