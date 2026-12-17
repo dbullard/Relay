@@ -50,6 +50,23 @@ final class AIAccessSafetyTests: XCTestCase {
         XCTAssertGreaterThan(read, 6, "the files moved, so this checked nothing")
     }
 
+    func testTheLiveSourceReadsTheOpenDashboardAndStartsNothing() {
+        let open = SharedValueSourceCoordinator.shared
+        open.updateTabs(F.tabs(), disconnectedGroupIDs: [])
+        open.updateUniversalGraph(F.graph())
+        defer {
+            open.updateTabs([], disconnectedGroupIDs: [])
+            open.updateUniversalGraph(nil)
+        }
+
+        let facts = LiveAIFactsSource().facts(policy: AIAccessPolicy(), parts: Set(AIFactsPart.allCases))
+
+        XCTAssertEqual(facts.tabs.map(\.name), ["Wireless", "Lobby"])
+        XCTAssertTrue(facts.nodes.contains { $0.id == F.battery && $0.isTrigger })
+        XCTAssertNotNil(facts.app.dashboardID)
+        XCTAssertNil(ShureWirelessService.existing(for: F.shure))
+    }
+
     private func replies(_ policy: AIAccessPolicy) -> [String: String] {
         let facts = F.facts(policy), now = Date(), run = UUID()
         let history: [AutomationHistoryRecord] = [

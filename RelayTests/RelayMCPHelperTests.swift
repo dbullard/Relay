@@ -216,7 +216,8 @@ final class RelayMCPHelperTests: XCTestCase {
         }
         let helper = try helper()
         helper.send(Self.call(1))
-        let result = try await helper.answer(1, within: 20)
+        // The helper gives up after 15 seconds. The rest is room for a busy Mac.
+        let result = try await helper.answer(1, within: 60)
         XCTAssertEqual(try text(result), "Relay is busy. Try again in a moment.")
     }
 }
