@@ -486,6 +486,31 @@ final class ConsoleConnectorRegistry: ObservableObject {
     }
 }
 
+// MARK: - Connections Relay only sends on
+
+nonisolated extension NWConnection {
+    /// Keeps a read waiting on a connection Relay only sends on, and throws away what arrives.
+    /// Without one:
+    /// - UDP: two consoles that refuse the packets can keep Network.framework's shared queue
+    ///   spinning, which can hold up every other connection in the app (see `OSCManager`).
+    /// - TCP: Relay doesn't notice when the console closes the connection, so the next command
+    ///   is lost, and a console that talks back gets stuck once its buffer is full.
+    ///
+    /// `onEnd` runs once, when the connection can't be used any more. The caller should forget
+    /// the connection before cancelling it, so a later command opens a new one.
+    func discardReplies(isStream: Bool = false, onEnd: @escaping @Sendable () -> Void) {
+        let next: @Sendable (Data?, NWConnection.ContentContext?, Bool, NWError?) -> Void = { [weak self] _, _, isComplete, error in
+            guard error == nil, !(isStream && isComplete), let self, self.state == .ready else { return onEnd() }
+            self.discardReplies(isStream: isStream, onEnd: onEnd)
+        }
+        if isStream {
+            receive(minimumIncompleteLength: 1, maximumLength: 65_536, completion: next)
+        } else {
+            receiveMessage(completion: next)
+        }
+    }
+}
+
 // MARK: - Real Connectors (OSC/TCP)
 // These implementations are adapted from the legacy Relay (PCODiGiCoApp) services,
 // but shaped to the new ConsoleConnector + ConsoleCommand API.
@@ -595,9 +620,11 @@ final class OSCClient {
         let params = NWParameters.udp
         params.allowFastOpen = true
         let conn = NWConnection(host: nwHost, port: nwPort, using: params)
-        conn.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+        conn.stateUpdateHandler = { [weak self, weak conn] state in
+            guard let self, let conn else { return }
             self.queue.async {
+                // Ignore late news from a connection that has already been replaced.
+                guard self.connection === conn else { return }
                 switch state {
                 case .ready:
                     self.isReady = true
@@ -616,6 +643,14 @@ final class OSCClient {
         }
         connection = conn
         conn.start(queue: queue)
+        conn.discardReplies { [weak self] in
+            guard let self else { return }
+            self.queue.async {
+                guard self.connection === conn else { return }
+                self.isReady = false
+                self.didFail = true // The next send opens a new connection.
+            }
+        }
     }
 
     private func flushPendingPayloads() {
