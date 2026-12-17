@@ -33,6 +33,25 @@ enum TileFoldLayout {
             .offsetBy(dx: offset.width, dy: offset.height)
     }
 
+    /// What stops a resize when overlap is off. A collapsing tile may open over the tiles below
+    /// its bar, so only the ones beside the bar are in its way.
+    static func resizeObstacles(
+        for tile: DashboardTileModel,
+        size: CGSize,
+        others: [(tile: DashboardTileModel, size: CGSize)]
+    ) -> [CGRect] {
+        let rects = others.map { overlapRect(tile: $0.tile, size: $0.size, offset: $0.tile.offset) }
+        guard tile.collapse != nil else { return rects }
+        let bar = overlapRect(tile: tile, size: size, offset: tile.offset)
+        return rects.filter { $0.minY < bar.maxY && bar.minY < $0.maxY }
+    }
+
+    /// Whether a tap lands on the tile's name or bar. `tapY` and `tileTopY` share one space.
+    static func isInNameRow(tapY: CGFloat, tile: DashboardTileModel, size: CGSize, tileTopY: CGFloat) -> Bool {
+        let row = nameRowRect(tile: tile, size: size)
+        return TileTitleHeader.isInNameRow(tapY: tapY, tileTopY: tileTopY + row.minY, headerHeight: row.height)
+    }
+
     /// The tile's name, or its first module's when it has none.
     static func barName(tile: DashboardTileModel, index: Int?) -> String {
         var name = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -115,6 +115,8 @@ struct ResizeHandle: View {
     /// coordinates, so resize deltas must be converted back to canvas points.
     let viewportZoom: CGFloat
     let otherTileRects: [CGRect]
+    /// What an edge stops at when overlap is off. All of `otherTileRects` unless given.
+    let resizeObstacles: [CGRect]
     /// The "Allow Tile Overlap" setting. When it is off, a dragged edge stops at the
     /// next tile, the way a move that would overlap is refused.
     let allowTileOverlap: Bool
@@ -152,6 +154,7 @@ struct ResizeHandle: View {
         gridSize: CGFloat = 0,
         viewportZoom: CGFloat = 1,
         otherTileRects: [CGRect] = [],
+        resizeObstacles: [CGRect]? = nil,
         allowTileOverlap: Bool = true,
         interactionSession: DashboardTileInteractionSession,
         onResizeChanged: @escaping (_ size: CGSize, _ newOffsetY: CGFloat?, _ newOffsetX: CGFloat?) -> Void = { _, _, _ in },
@@ -173,6 +176,7 @@ struct ResizeHandle: View {
         self.gridSize = gridSize
         self.viewportZoom = viewportZoom
         self.otherTileRects = otherTileRects
+        self.resizeObstacles = resizeObstacles ?? otherTileRects
         self.allowTileOverlap = allowTileOverlap
         self.interactionSession = interactionSession
         self.onResizeChanged = onResizeChanged
@@ -253,7 +257,7 @@ struct ResizeHandle: View {
                 width: newSize.width,
                 height: newSize.height
             )
-            let kept = DashboardResizeSnappingHelper.keepClear(of: otherTileRects, startRect: startRect, proposedRect: proposed)
+            let kept = DashboardResizeSnappingHelper.keepClear(of: resizeObstacles, startRect: startRect, proposedRect: proposed)
             newSize = kept.size
             if newOffsetX != nil { newOffsetX = kept.minX }
             if newOffsetY != nil { newOffsetY = kept.minY }

@@ -8529,19 +8529,15 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
                 // Optional overlap blocking.
                 if !allowTileOverlap {
-                    let proposed = CGRect(x: newX, y: newY, width: size.width, height: size.height)
+                    let proposed = TileFoldLayout.overlapRect(tile: tile, size: size, offset: CGSize(width: newX, height: newY))
 
                     var overlaps = false
                     for other in tabs[selectedTabIndex].tiles {
                         if other.id == tileID { continue }
                         if selected.contains(other.id) { continue }
 
-                        let otherSize = effectiveTileSize(for: other)
-                        let otherRect = CGRect(
-                            x: other.offset.width,
-                            y: other.offset.height,
-                            width: otherSize.width,
-                            height: otherSize.height
+                        let otherRect = TileFoldLayout.overlapRect(
+                            tile: other, size: effectiveTileSize(for: other), offset: other.offset
                         )
                         if proposed.intersects(otherRect) {
                             overlaps = true

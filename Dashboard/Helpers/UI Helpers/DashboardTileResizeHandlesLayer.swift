@@ -15,7 +15,10 @@ struct DashboardTileResizeHandlesLayer: View {
     let snapToGrid: Bool
     let gridSize: CGFloat
     let viewportZoom: CGFloat
+    /// Every other tile, for lining up edges.
     let otherTileRects: [CGRect]
+    /// What an edge stops at when overlap is off (see `TileFoldLayout.resizeObstacles`).
+    let resizeObstacles: [CGRect]
     let allowTileOverlap: Bool
     let interactionSession: DashboardTileInteractionSession
     let onResizeBegan: () -> Void
@@ -65,6 +68,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                resizeObstacles: resizeObstacles,
                 allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
@@ -88,6 +92,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                resizeObstacles: resizeObstacles,
                 allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
@@ -111,6 +116,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                resizeObstacles: resizeObstacles,
                 allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
@@ -134,6 +140,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                resizeObstacles: resizeObstacles,
                 allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
@@ -157,6 +164,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                resizeObstacles: resizeObstacles,
                 allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
@@ -180,6 +188,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                resizeObstacles: resizeObstacles,
                 allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
@@ -203,6 +212,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                resizeObstacles: resizeObstacles,
                 allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,
@@ -226,6 +236,7 @@ struct DashboardTileResizeHandlesLayer: View {
                 gridSize: gridSize,
                 viewportZoom: viewportZoom,
                 otherTileRects: otherTileRects,
+                resizeObstacles: resizeObstacles,
                 allowTileOverlap: allowTileOverlap,
                 interactionSession: interactionSession,
                 onResizeChanged: onResizeChanged,

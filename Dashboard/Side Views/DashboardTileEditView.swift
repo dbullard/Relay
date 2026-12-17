@@ -64,6 +64,8 @@ struct DashboardTileEditView: View {
     let initialBorder: TileBorder?
     let initialGlow: TileGlow?
     let onSaveTileOutline: (TileBorder?, TileGlow?, TileFieldSet) -> Void
+    let initialCollapse: TileCollapse?
+    let onSaveCollapse: (TileCollapse?) -> Void
     let initialTitleStyle: TileTitleStyle?
     let onSaveTileTitleStyle: (TileTitleStyle?, TileFieldSet) -> Void
     /// The edited tile's display name (`TileEditorCopy.displayName`), shown in the header.
@@ -200,6 +202,8 @@ struct DashboardTileEditView: View {
     /// How the tile's name looks in its header row, as the Tile Name controls show it.
     @State private var titleStyleDraft: TileTitleStyle = .standard
     @State private var hasEditedTitleStyle: Bool = false
+    @State private var collapseDraft: TileCollapse?
+    @State private var hasEditedCollapse: Bool = false
     @State private var showsTileNameHelp: Bool = false
     /// Padding between the tile edges and its internal modules.
     @State private var tileContentPadding: Double = 0
@@ -363,6 +367,8 @@ struct DashboardTileEditView: View {
         initialBorder: TileBorder? = nil,
         initialGlow: TileGlow? = nil,
         onSaveTileOutline: @escaping (TileBorder?, TileGlow?, TileFieldSet) -> Void = { _, _, _ in },
+        initialCollapse: TileCollapse? = nil,
+        onSaveCollapse: @escaping (TileCollapse?) -> Void = { _ in },
         initialTitleStyle: TileTitleStyle? = nil,
         onSaveTileTitleStyle: @escaping (TileTitleStyle?, TileFieldSet) -> Void = { _, _ in },
         tileName: String = "",
@@ -457,6 +463,8 @@ struct DashboardTileEditView: View {
         self.initialBorder = initialBorder
         self.initialGlow = initialGlow
         self.onSaveTileOutline = onSaveTileOutline
+        self.initialCollapse = initialCollapse
+        self.onSaveCollapse = onSaveCollapse
         self.initialTitleStyle = initialTitleStyle
         self.onSaveTileTitleStyle = onSaveTileTitleStyle
         self.tileName = tileName
@@ -558,6 +566,7 @@ struct DashboardTileEditView: View {
         _glowStrength = State(initialValue: initialGlow?.strength)
         _glowColor = State(initialValue: (initialGlow?.color ?? TileGlow.standardColor).swiftUIColor)
         _titleStyleDraft = State(initialValue: initialTitleStyle ?? .standard)
+        _collapseDraft = State(initialValue: initialCollapse)
         _tileContentPadding = State(initialValue: Double(initialTileContentPaddingValue))
         _tileModuleSpacing = State(initialValue: Double(initialTileModuleSpacing))
         _isCustomSpacingSelected = State(initialValue: TileSpacingPreset.matching(
@@ -1217,6 +1226,10 @@ extension DashboardTileEditView {
             onSaveShowsTitle(showsTitle)
         }
 
+        if hasEditedCollapse {
+            onSaveCollapse(collapseDraft)
+        }
+
         if hasEditedTileOutline {
             onSaveTileOutline(resolvedGlowAndBorder.border, resolvedGlowAndBorder.glow, [])
         }
@@ -1299,7 +1312,8 @@ extension DashboardTileEditView {
             showsTitle: initialShowsTitle,
             border: initialBorder,
             glow: initialGlow,
-            titleStyle: initialTitleStyle
+            titleStyle: initialTitleStyle,
+            collapse: initialCollapse
         )
     }
 
@@ -1332,6 +1346,7 @@ extension DashboardTileEditView {
         glowStrength = initialGlow?.strength
         glowColor = (initialGlow?.color ?? TileGlow.standardColor).swiftUIColor
         titleStyleDraft = initialTitleStyle ?? .standard
+        collapseDraft = initialCollapse
         tileContentPadding = Double(initialTileContentPaddingValue)
         tileModuleSpacing = Double(initialTileModuleSpacingValue)
         isCustomSpacingSelected = TileSpacingPreset.matching(
@@ -1367,6 +1382,7 @@ extension DashboardTileEditView {
         hasEditedShowsTitle = false
         hasEditedTileOutline = false
         hasEditedTitleStyle = false
+        hasEditedCollapse = false
 
         // Re-enable change handlers on the next runloop so SwiftUI state settles.
         DispatchQueue.main.async {
@@ -1396,6 +1412,7 @@ fileprivate struct TileFormattingInputs: Equatable {
     var border: TileBorder?
     var glow: TileGlow?
     var titleStyle: TileTitleStyle?
+    var collapse: TileCollapse?
 }
 
 // MARK: - Body
@@ -2638,7 +2655,7 @@ extension DashboardTileEditView {
         let field = \DashboardTileModel.titleStyle
         return GroupBox(label: sectionHeader(
             title: "Tile Name",
-            helpText: "Show the tile's name in a row across the top of the tile, above its modules, and choose how it looks.",
+            helpText: "Show the tile's name in a row across the top of the tile, above its modules, and choose how it looks. Collapse in Live Mode folds the tile to a bar with its name until you press it.",
             isShowingHelp: $showsTileNameHelp
         )) {
             VStack(alignment: .leading, spacing: 8) {
@@ -2646,13 +2663,20 @@ extension DashboardTileEditView {
                     formattingRowLabel("Show on tile")
                     Toggle("Show tile name", isOn: $showsTitle)
                         .labelsHidden()
+                        .disabled(collapseDraft != nil)
                     mixedNote(\DashboardTileModel.showsTitle)
                 }
 #if os(macOS)
                 .help("Show the tile's name in a row across the top of the tile.")
 #endif
 
-                if showsTitle {
+                if collapseDraft != nil {
+                    inspectorCaption("The bar always shows the name.")
+                }
+
+                collapseRows
+
+                if showsTitle || collapseDraft != nil {
                     HStack {
                         formattingRowLabel("Style")
                         Picker("Name style", selection: mixedAware($titleStyleDraft.style, field, save: pushTileTitleStyleLive)) {
@@ -2711,18 +2735,21 @@ extension DashboardTileEditView {
                             .labelsHidden()
                     }
 
-                    HStack {
-                        formattingRowLabel("Alignment")
-                        Picker("Name alignment", selection: mixedAware($titleStyleDraft.alignment, field, save: pushTileTitleStyleLive)) {
-                            ForEach(TextJustificationStyle.allCases) { style in
-                                DashboardSymbolImage(style.systemImageName)
-                                    .accessibilityLabel(style.accessibilityLabel)
-                                    .tag(style)
+                    // The bar keeps its name at the left, beside its status.
+                    if collapseDraft == nil {
+                        HStack {
+                            formattingRowLabel("Alignment")
+                            Picker("Name alignment", selection: mixedAware($titleStyleDraft.alignment, field, save: pushTileTitleStyleLive)) {
+                                ForEach(TextJustificationStyle.allCases) { style in
+                                    DashboardSymbolImage(style.systemImageName)
+                                        .accessibilityLabel(style.accessibilityLabel)
+                                        .tag(style)
+                                }
                             }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .fixedSize()
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
                     }
 
                     HStack {
@@ -2738,6 +2765,8 @@ extension DashboardTileEditView {
                     }
 
                     switch titleStyleDraft.style {
+                    case .text where collapseDraft != nil:
+                        EmptyView()
                     case .text:
                         HStack {
                             formattingRowLabel("Divider")
@@ -2768,10 +2797,73 @@ extension DashboardTileEditView {
             hasEditedShowsTitle = true
             onSaveShowsTitle(showsTitle)
         }
+        .onChange(of: collapseDraft, initial: false) { _, _ in
+            guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
+            saveCollapse()
+        }
         .onChange(of: titleStyleDraft, initial: false) { _, _ in
             guard hasInitializedInspectorState, !isSeedingInspectorState else { return }
             pushTileTitleStyleLive(changed: [\DashboardTileModel.titleStyle])
         }
+    }
+
+    /// Folding the tile to a bar, which way it opens, and a note when it's too short to open.
+    @ViewBuilder
+    private var collapseRows: some View {
+        let field = \DashboardTileModel.collapse
+        let isOn = Binding<Bool>(
+            get: { collapseDraft != nil },
+            set: { collapseDraft = $0 ? (collapseDraft ?? .down) : nil }
+        )
+        let direction = Binding<TileCollapse>(
+            get: { collapseDraft ?? .down },
+            set: { collapseDraft = $0 }
+        )
+        HStack {
+            // Not `formattingRowLabel`: a label this long would push every other row's control over.
+            Text("Collapse in Live Mode")
+                .fixedSize()
+            Toggle("Collapse in Live Mode", isOn: isOn)
+                .labelsHidden()
+            mixedNote(field)
+        }
+#if os(macOS)
+        .help("Fold this tile to a bar with its name. Press the bar in Live Mode to open it.")
+#endif
+
+        if collapseDraft != nil {
+            HStack {
+                formattingRowLabel("Opens")
+                Picker("Opens", selection: mixedAware(direction, field, save: { _ in saveCollapse() })) {
+                    Text("Down").tag(TileCollapse.down)
+                    Text("Up").tag(TileCollapse.up)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+#if os(macOS)
+            .help("Down keeps the bar at the top of the tile. Up keeps it at the bottom.")
+#endif
+
+            if let tileHeightPoints,
+               TileFoldLayout.needsMoreHeight(tile: draftHeaderTile, size: CGSize(width: 0, height: tileHeightPoints)) {
+                inspectorWarning("This tile is short. Make it taller so there's room when it opens.")
+            }
+        }
+    }
+
+    private func saveCollapse() {
+        hasEditedCollapse = true
+        onSaveCollapse(collapseDraft)
+    }
+
+    /// A tile with the name settings as the inspector has them now, to measure its name row.
+    private var draftHeaderTile: DashboardTileModel {
+        var tile = DashboardTileModel(kind: .empty, offset: .zero, showsTitle: showsTitle)
+        tile.titleStyle = titleStyleDraft
+        tile.collapse = collapseDraft
+        return tile
     }
 
     var tileAppearanceSection: some View {
@@ -3645,7 +3737,7 @@ extension DashboardTileEditView {
         guard let tileHeightPoints, tileHeightPoints > 0 else { return nil }
         let width = (initialTileSize ?? defaultTileSize).width
         // The modules get the height below the name's header row.
-        let headerHeight = showsTitle ? titleStyleDraft.headerHeight : 0
+        let headerHeight = draftHeaderTile.titleHeaderHeight
         return DashboardModuleLayoutPlan(
             modules: editableModules,
             layout: moduleLayout,
