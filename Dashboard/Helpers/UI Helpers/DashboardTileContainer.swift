@@ -375,7 +375,12 @@ struct DashboardTileContainer: View {
         lastGroupResizeSize = effectiveSize
         lastGroupResizeOffsetY = tile.offset.height
         if shouldGroupResizeTogether() {
-            interactionSession.groupResizeFollowerIDs = liveSelectedTileIDs.subtracting([tile.id])
+            interactionSession.beginGroupResize(followers: TileFoldLayout.groupResizeFollowers(
+                of: tile.id,
+                selected: liveSelectedTileIDs,
+                in: liveTab.tiles,
+                openTileIDs: foldState.openTileIDs
+            ))
         }
     }
 
@@ -879,6 +884,7 @@ struct DashboardTileContainer: View {
             activeSnapEdges: activeSnapEdges,
             isLiveMode: isLiveMode,
             isFolded: isFolded,
+            isRenaming: isRenamingTitle && !isLiveMode,
             onToggleFold: toggleFold
         ) {
             tileView(size: size)
@@ -1353,7 +1359,6 @@ struct DashboardTileContainer: View {
             .frame(maxWidth: .infinity, alignment: TileTitleHeader.frameAlignment(for: look.alignment))
             .frame(height: tile.titleHeaderHeight)
             .background(style.style == .bar ? style.barColor.swiftUIColor : Color.black.opacity(0.6))
-            .background(look.coversBar ? Color.black : Color.clear)
             .clipShape(UnevenRoundedRectangle(
                 topLeadingRadius: isAtBottom && !isFolded ? 0 : tileCornerRadius,
                 bottomLeadingRadius: isAtBottom || isFolded ? tileCornerRadius : 0,

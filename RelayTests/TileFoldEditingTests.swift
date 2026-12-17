@@ -115,22 +115,69 @@ final class TileFoldEditingTests: XCTestCase {
         XCTAssertTrue(touched(nil, boxY: 200), "a tile that doesn't collapse is never folded")
     }
 
+    // MARK: Toolbar above the selection
+
+    func test_selectionToolbar_sitsByTheBarOfAFoldedTile() throws {
+        func area(_ collapse: TileCollapse?, open: Bool = false, dragged: CGSize = .zero) throws -> TileSelectionArea {
+            let tile = tile(collapse, y: 100, x: 100)
+            return try XCTUnwrap(TileSelectionArea(
+                tiles: [tile.id: SelectedTileRects(tile: tile, size: size)],
+                openTileIDs: open ? [tile.id] : [],
+                movedBy: { _ in dragged }
+            ))
+        }
+        let whole = CGRect(x: 100, y: 100, width: 260, height: 200)
+        XCTAssertEqual(try area(.up).shown, CGRect(x: 100, y: 256, width: 260, height: 44))
+        XCTAssertEqual(try area(.down).shown, CGRect(x: 100, y: 100, width: 260, height: 44))
+        XCTAssertEqual(try area(.up).full, whole, "the numbers stay the size it opens to")
+        XCTAssertEqual(try area(.up, open: true).shown, whole)
+        XCTAssertEqual(try area(nil).shown, whole)
+        XCTAssertEqual(try area(.up, dragged: CGSize(width: 10, height: 5)).shown, CGRect(x: 110, y: 261, width: 260, height: 44))
+        XCTAssertNil(TileSelectionArea(tiles: [:], openTileIDs: [], movedBy: { _ in .zero }))
+    }
+
+    // MARK: Group resize
+
+    /// A folded tile can't be resized on its own, and a change to it wouldn't show.
+    func test_groupResize_leavesFoldedTilesAlone() {
+        let dragged = tile(nil), plain = tile(nil), folded = tile(.down), open = tile(.up)
+        let tiles = [dragged, plain, folded, open]
+        XCTAssertEqual(
+            TileFoldLayout.groupResizeFollowers(
+                of: dragged.id, selected: Set(tiles.map(\.id)), in: tiles, openTileIDs: [open.id]
+            ),
+            [plain.id, open.id]
+        )
+    }
+
+    /// With only folded tiles beside it, nothing follows and nothing is applied at the end, so
+    /// the distance must not carry over to the next group resize.
+    func test_groupResize_startsFromZero() {
+        let session = DashboardTileInteractionSession()
+        session.beginGroupResize(followers: [])
+        session.groupResizeHeightDelta = 80
+        session.groupResizeOffsetYDelta = -40
+        let follower = UUID()
+        session.beginGroupResize(followers: [follower])
+        XCTAssertEqual(session.groupResizeFollowerIDs, [follower])
+        XCTAssertEqual(session.groupResizeHeightDelta, 0)
+        XCTAssertEqual(session.groupResizeOffsetYDelta, 0)
+    }
+
     // MARK: Renaming
 
-    /// The field lies on the bar, so it must line up with the name and hide it.
-    func test_renameField_linesUpWithTheBarAndCoversIt() {
+    /// The field takes the name's place on the bar, so it must line up with it.
+    func test_renameField_linesUpWithTheBar() {
         var tile = DashboardTileModel(name: "Lights", kind: .empty, offset: .zero)
         var style = TileTitleStyle.standard
         style.alignment = .center
         tile.titleStyle = style
         let plain = TileRenameFieldLook(tile: tile)
         XCTAssertEqual(plain.alignment, .center)
-        XCTAssertFalse(plain.coversBar)
 
         tile.collapse = .down
         let onBar = TileRenameFieldLook(tile: tile)
         XCTAssertEqual(onBar.inset, TileFoldBarFace.leadingInset)
         XCTAssertEqual(onBar.alignment, .leading)
-        XCTAssertTrue(onBar.coversBar)
     }
 }

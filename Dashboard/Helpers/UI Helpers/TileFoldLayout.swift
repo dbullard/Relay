@@ -80,6 +80,18 @@ enum TileFoldLayout {
         }.map(\.id))
     }
 
+    /// The selected tiles a group resize changes besides the one being dragged. A folded tile
+    /// is opened before it's resized, so a change nobody can see isn't made to it.
+    static func groupResizeFollowers(
+        of resizedID: UUID,
+        selected: Set<UUID>,
+        in tiles: [DashboardTileModel],
+        openTileIDs: [UUID]
+    ) -> Set<UUID> {
+        let folded = tiles.filter { isFolded($0, openTileIDs: openTileIDs) }.map(\.id)
+        return selected.subtracting(folded).subtracting([resizedID])
+    }
+
     /// Whether a tap lands on the tile's name or bar. `tapY` and `tileTopY` share one space.
     static func isInNameRow(tapY: CGFloat, tile: DashboardTileModel, size: CGSize, tileTopY: CGFloat) -> Bool {
         let row = nameRowRect(tile: tile, size: size)
@@ -102,5 +114,39 @@ enum TileFoldLayout {
     /// Whether opening the tile would show almost nothing beyond the bar.
     static func needsMoreHeight(tile: DashboardTileModel, size: CGSize) -> Bool {
         tile.collapse != nil && size.height - tile.titleHeaderHeight < 44
+    }
+}
+
+/// Where a selected tile is, for the toolbar above the selection.
+struct SelectedTileRects: Equatable {
+    /// The tile's saved size, which the toolbar's numbers and Fill go by.
+    let open: CGRect
+    /// Its bar, or nil on a tile that doesn't collapse.
+    let bar: CGRect?
+
+    init(tile: DashboardTileModel, size: CGSize) {
+        open = CGRect(origin: CGPoint(x: tile.offset.width, y: tile.offset.height), size: size)
+        bar = tile.collapse == nil ? nil : TileFoldLayout.overlapRect(tile: tile, size: size, offset: tile.offset)
+    }
+}
+
+/// The selection's full area, and the part of it on screen.
+struct TileSelectionArea: Equatable {
+    let full: CGRect
+    let shown: CGRect
+
+    /// Nil when nothing is selected.
+    init?(tiles: [UUID: SelectedTileRects], openTileIDs: [UUID], movedBy: (UUID) -> CGSize) {
+        guard !tiles.isEmpty else { return nil }
+        var full = CGRect.null
+        var shown = CGRect.null
+        for (id, rects) in tiles {
+            let delta = movedBy(id)
+            let onScreen = openTileIDs.contains(id) ? rects.open : rects.bar ?? rects.open
+            full = full.union(rects.open.offsetBy(dx: delta.width, dy: delta.height))
+            shown = shown.union(onScreen.offsetBy(dx: delta.width, dy: delta.height))
+        }
+        self.full = full
+        self.shown = shown
     }
 }

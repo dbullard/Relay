@@ -218,13 +218,11 @@ struct TileFoldBarFace: View {
 struct TileRenameFieldLook: Equatable {
     var inset: CGFloat
     var alignment: TextJustificationStyle
-    /// Covers the bar, whose name and status would show through behind the typing.
-    var coversBar: Bool
 
     init(tile: DashboardTileModel) {
-        coversBar = tile.collapse != nil
-        inset = coversBar ? TileFoldBarFace.leadingInset : max(10, tile.resolvedContentPadding)
-        alignment = coversBar ? .leading : (tile.titleStyle ?? .standard).alignment
+        let isOnBar = tile.collapse != nil
+        inset = isOnBar ? TileFoldBarFace.leadingInset : max(10, tile.resolvedContentPadding)
+        alignment = isOnBar ? .leading : (tile.titleStyle ?? .standard).alignment
     }
 }
 

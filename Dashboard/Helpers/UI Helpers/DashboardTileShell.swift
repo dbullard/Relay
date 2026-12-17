@@ -8,6 +8,8 @@ struct DashboardTileShell<Content: View>: View {
     let isLiveMode: Bool
     /// Only the bar of a collapsing tile shows.
     let isFolded: Bool
+    /// The rename field is over the name row or bar.
+    let isRenaming: Bool
     let onToggleFold: () -> Void
     /// What the header row shows when the tile's name is on, or the bar's name.
     let titleText: String
@@ -21,6 +23,7 @@ struct DashboardTileShell<Content: View>: View {
         activeSnapEdges: Set<DashboardTileSnapEdge>,
         isLiveMode: Bool,
         isFolded: Bool,
+        isRenaming: Bool = false,
         onToggleFold: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) {
@@ -31,6 +34,7 @@ struct DashboardTileShell<Content: View>: View {
         self.activeSnapEdges = activeSnapEdges
         self.isLiveMode = isLiveMode
         self.isFolded = isFolded
+        self.isRenaming = isRenaming
         self.onToggleFold = onToggleFold
         self.content = content()
     }
@@ -50,7 +54,10 @@ struct DashboardTileShell<Content: View>: View {
             .allowsHitTesting(!isFolded)
             .accessibilityHidden(isFolded)
             .frame(width: shown.width, height: shown.height, alignment: opensUp ? .bottom : .top)
-            .overlay(alignment: opensUp ? .bottom : .top) { header }
+            .overlay(alignment: opensUp ? .bottom : .top) {
+                // The rename field is partly see-through, so the old name would show behind it.
+                header.opacity(isRenaming ? 0 : 1)
+            }
             .background(
                 DashboardTileBackgroundFill(
                     tile: tile,

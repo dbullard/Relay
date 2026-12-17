@@ -102,6 +102,32 @@ final class TileFoldViewTests: XCTestCase {
         XCTAssertEqual(height(nil, folded: false), 200)
     }
 
+    // MARK: Renaming
+
+    /// The rename field is partly see-through, so a name under it would show behind the typing.
+    func test_renaming_hidesTheNameUnderTheField() throws {
+        func picture(_ tile: DashboardTileModel, name: String, folded: Bool, renaming: Bool) throws -> Data {
+            let view = DashboardTileShell(
+                tile: tile, titleText: name, size: size, cornerRadius: 12, activeSnapEdges: [],
+                isLiveMode: false, isFolded: folded, isRenaming: renaming, onToggleFold: {}
+            ) { Color.clear }
+            let image = try XCTUnwrap(ImageRenderer(content: view).cgImage)
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+        var named = tile(nil)
+        named.showsTitle = true
+        for (tile, folded) in [(named, false), (tile(.down), true), (tile(.up), false)] {
+            XCTAssertNotEqual(
+                try picture(tile, name: "Lights", folded: folded, renaming: false),
+                try picture(tile, name: "Stream", folded: folded, renaming: false)
+            )
+            XCTAssertEqual(
+                try picture(tile, name: "Lights", folded: folded, renaming: true),
+                try picture(tile, name: "Stream", folded: folded, renaming: true)
+            )
+        }
+    }
+
     // MARK: Bar
 
     /// The message shrinks a little before it's cut, and the long name gives way first.

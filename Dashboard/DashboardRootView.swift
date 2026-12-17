@@ -2438,25 +2438,17 @@ var body: some View {
         if !isLiveMode, tabs.indices.contains(selectedTabIndex), !selectedTileIDs.isEmpty {
             // Hidden tiles are left out: Distribute doesn't move them, and a hidden
             // tile shouldn't stretch the toolbar's selection box or its tile count.
-            let committedSelectedRects: [UUID: CGRect] = Dictionary(
+            let committedSelectedRects: [UUID: SelectedTileRects] = Dictionary(
                 uniqueKeysWithValues: tabs[selectedTabIndex].tiles
                     .filter { selectedTileIDs.contains($0.id) && !$0.isHidden }
                     .map { tile in
-                        let size = effectiveSize(for: tile)
-                        return (
-                            tile.id,
-                            CGRect(
-                                x: tile.offset.width,
-                                y: tile.offset.height,
-                                width: size.width,
-                                height: size.height
-                            )
-                        )
+                        (tile.id, SelectedTileRects(tile: tile, size: effectiveSize(for: tile)))
                     }
             )
 
             DashboardSelectionActionToolbarHost(
                 session: interactionSession,
+                foldState: tileFoldState,
                 committedSelectedRects: committedSelectedRects,
                 selectedTileIDs: selectedTileIDs,
                 canvasViewportZoom: canvasViewportZoom,
@@ -11552,12 +11544,14 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 /// frequency, not gesture frequency.
 private struct DashboardSelectionActionToolbarHost: View {
     let session: DashboardTileInteractionSession
+    /// Read here and not in the root body, so opening a tile doesn't redraw that.
+    let foldState: TileFoldState
     /// Committed (non-live) rects for every currently selected tile, in
     /// canvas coordinates -- i.e. `tile.offset`/effective size with no live
     /// drag delta applied. Plain values computed by the parent from
     /// `tabs`/`selectedTileIDs`, neither of which changes at gesture
     /// frequency.
-    let committedSelectedRects: [UUID: CGRect]
+    let committedSelectedRects: [UUID: SelectedTileRects]
     let selectedTileIDs: Set<UUID>
     let canvasViewportZoom: CGFloat
     let canvasViewportPan: CGSize
@@ -11581,33 +11575,29 @@ private struct DashboardSelectionActionToolbarHost: View {
         return .zero
     }
 
-    /// The union of all currently-selected tiles' rects, in canvas
-    /// coordinates, with live drag deltas applied. `nil` when nothing is
-    /// selected, which hides the toolbar entirely.
-    private var selectionRect: CGRect? {
-        guard !selectedTileIDs.isEmpty else { return nil }
-
-        let rects: [CGRect] = selectedTileIDs.compactMap { tileID -> CGRect? in
-            guard let base = committedSelectedRects[tileID] else { return nil }
-            let delta = liveDragDelta(for: tileID)
-            return base.offsetBy(dx: delta.width, dy: delta.height)
-        }
-
-        guard let first = rects.first else { return nil }
-        return rects.dropFirst().reduce(first) { $0.union($1) }
+    /// All currently-selected tiles together, in canvas coordinates, with live
+    /// drag deltas applied. `nil` when nothing is selected, which hides the
+    /// toolbar entirely.
+    private var selectionArea: TileSelectionArea? {
+        TileSelectionArea(
+            tiles: committedSelectedRects.filter { selectedTileIDs.contains($0.key) },
+            openTileIDs: foldState.openTileIDs,
+            movedBy: liveDragDelta
+        )
     }
 
     var body: some View {
-        if let rect = selectionRect {
+        if let area = selectionArea {
             let flipBelow = SelectionToolbarPlacement.shouldFlipBelow(
-                selectionRect: rect,
+                selectionRect: area.shown,
                 viewportZoom: canvasViewportZoom,
                 viewportPanY: canvasViewportPan.height,
                 topInset: mainToolbarInset
             )
 
             SelectionActionToolbarView(
-                selectionRect: rect,
+                selectionRect: area.full,
+                shownRect: area.shown,
                 selectedTileCount: committedSelectedRects.count,
                 viewportZoom: canvasViewportZoom,
                 shouldFlipBelow: flipBelow,
