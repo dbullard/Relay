@@ -1325,15 +1325,13 @@ struct ButtonItemView: View {
 
     @State private var splLoggingManager = SPLLoggingManager.shared
     @State private var selectedTabIndex: Int = 0
-    @State private var isToggleOn = false
-    @State private var runtimeSucceededRecently = false
-    @State private var runtimeFailedRecently = false
-    @State private var runtimeErrorMessage: String?
-    @State private var isRunning = false
-    @State private var cooldownUntil: Date?
     @State private var showsConfirmation = false
     @State private var showsErrorDetail = false
-    @State private var resultResetTask: Task<Void, Never>?
+
+    /// On, running and failed. Kept outside the view so it survives a tab change.
+    private var runtime: ButtonRuntimeState {
+        ButtonRuntimeStore.shared.state(moduleNodeId: moduleNodeId, buttonId: config.id)
+    }
 
     var body: some View {
         let look = resolvedLook
@@ -1366,32 +1364,17 @@ struct ButtonItemView: View {
         .overlay(alignment: .bottom) { footnote(look: look, unavailableReason: unavailableReason) }
         .overlay(alignment: .topTrailing) { cornerStatus(look: look, unavailableReason: unavailableReason) }
         .animation(.easeOut(duration: 0.18), value: look)
-        .onChange(of: runtimeErrorMessage) { _, message in
+        .onChange(of: runtime.errorMessage) { _, message in
             // Cleared elsewhere (e.g. the next run starting): drop the popover request
             // too, so the next failure doesn't pop it open by itself.
             if message == nil { showsErrorDetail = false }
         }
-        .task(id: cooldownUntil) {
+        .task(id: runtime.cooldownUntil) {
             // Nothing else redraws the button when its cooldown runs out.
-            guard let cooldownUntil else { return }
+            let runtime = self.runtime
+            guard let cooldownUntil = runtime.cooldownUntil else { return }
             try? await Task.sleep(for: .seconds(max(0, cooldownUntil.timeIntervalSinceNow)))
-            if !Task.isCancelled { self.cooldownUntil = nil }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ActionNodeNotifications.appControlStarted)) { note in
-            guard isForThisButton(note) else { return }
-            clearResult()
-            isRunning = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ActionNodeNotifications.appControlSucceeded)) { note in
-            guard isForThisButton(note) else { return }
-            isRunning = false
-            markResult(success: true)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: ActionNodeNotifications.appControlFailed)) { note in
-            guard isForThisButton(note) else { return }
-            runtimeErrorMessage = (note.userInfo?[ActionNodeUserInfoKeys.errorMessage] as? String) ?? "Action failed"
-            isRunning = false
-            markResult(success: false)
+            if !Task.isCancelled, runtime.cooldownUntil == cooldownUntil { runtime.cooldownUntil = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: .relayTabDidChange)) { note in
             if let index = note.userInfo?["tabIndex"] as? Int {
@@ -1410,11 +1393,6 @@ struct ButtonItemView: View {
         }
     }
 
-    private func isForThisButton(_ note: Notification) -> Bool {
-        note.userInfo?[ActionNodeUserInfoKeys.nodeId] as? UUID == moduleNodeId
-            && note.userInfo?["buttonConfigId"] as? UUID == config.id
-    }
-
     // MARK: - State resolution
 
     private var resolvedStateIsActive: Bool {
@@ -1422,27 +1400,27 @@ struct ButtonItemView: View {
         case .none: return false
         case .liveMode: return isLiveMode
         case .splLogging: return splLoggingManager.settings.isLogging
-        case .toggle: return isToggleOn
-        case .running: return isRunning
-        case .error: return runtimeErrorMessage != nil
-        case .success: return runtimeSucceededRecently
-        case .failure: return runtimeFailedRecently
+        case .toggle: return runtime.isToggleOn
+        case .running: return runtime.isRunning
+        case .error: return runtime.errorMessage != nil
+        case .success: return runtime.succeededRecently
+        case .failure: return runtime.failedRecently
         case .selectedTab: return (selectedTabIndex + 1) == config.statePresentation.selectedTabIndex
         }
     }
 
     private var resolvedLook: ButtonTileLook {
         .resolve(
-            hasError: runtimeErrorMessage != nil,
-            failed: runtimeFailedRecently,
-            succeeded: runtimeSucceededRecently,
-            running: isRunning && config.feedback.showsRunningIndicator,
+            hasError: runtime.errorMessage != nil,
+            failed: runtime.failedRecently,
+            succeeded: runtime.succeededRecently,
+            running: runtime.isRunning && config.feedback.showsRunningIndicator,
             active: resolvedStateIsActive
         )
     }
 
     private var isCoolingDown: Bool {
-        if let cooldownUntil { return cooldownUntil > Date() }
+        if let cooldownUntil = runtime.cooldownUntil { return cooldownUntil > Date() }
         return false
     }
 
@@ -1455,7 +1433,7 @@ struct ButtonItemView: View {
             isLiveMode: isLiveMode,
             allowsTriggerWhileEditing: config.behavior.allowsTriggerWhileEditing,
             isStateActive: resolvedStateIsActive,
-            isRunning: isRunning,
+            isRunning: runtime.isRunning,
             isCoolingDown: isCoolingDown
         )
     }
@@ -1498,7 +1476,7 @@ struct ButtonItemView: View {
 
     @ViewBuilder
     private func cornerStatus(look: ButtonTileLook, unavailableReason: String?) -> some View {
-        if runtimeErrorMessage != nil {
+        if runtime.errorMessage != nil {
             errorBadgeButton
         } else {
             Group {
@@ -1546,7 +1524,7 @@ struct ButtonItemView: View {
     @ViewBuilder
     private func footnote(look: ButtonTileLook, unavailableReason: String?) -> some View {
         Group {
-            if let runtimeErrorMessage {
+            if let runtimeErrorMessage = runtime.errorMessage {
                 ViewThatFits(in: .vertical) {
                     aboveFootnote(statusFootnote(
                         Self.firstLine(of: runtimeErrorMessage),
@@ -1606,16 +1584,16 @@ struct ButtonItemView: View {
         }
         .buttonStyle(.plain)
         .padding(2)
-        .help(runtimeErrorMessage ?? "Action failed")
+        .help(runtime.errorMessage ?? "Action failed")
         .accessibilityLabel("Action failed")
-        .accessibilityValue(runtimeErrorMessage ?? "")
+        .accessibilityValue(runtime.errorMessage ?? "")
         .accessibilityHint("Shows the error")
         .popover(isPresented: $showsErrorDetail, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 Label("Action failed", systemImage: "exclamationmark.triangle.fill")
                     .font(.headline)
                     .foregroundStyle(.red)
-                Text(runtimeErrorMessage ?? "")
+                Text(runtime.errorMessage ?? "")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -1625,7 +1603,7 @@ struct ButtonItemView: View {
                         .keyboardShortcut(.cancelAction)
                     Button("Dismiss Warning") {
                         showsErrorDetail = false
-                        runtimeErrorMessage = nil
+                        runtime.errorMessage = nil
                     }
                     .keyboardShortcut(.defaultAction)
                 }
@@ -1671,16 +1649,16 @@ struct ButtonItemView: View {
         } else if config.statePresentation.source != .none {
             parts.append(isStateActive ? "On" : "Off")
         }
-        if isRunning { parts.append("Running") }
-        if let runtimeErrorMessage { parts.append("Error: \(Self.firstLine(of: runtimeErrorMessage))") }
+        if runtime.isRunning { parts.append("Running") }
+        if let runtimeErrorMessage = runtime.errorMessage { parts.append("Error: \(Self.firstLine(of: runtimeErrorMessage))") }
         if let unavailableReason, unavailableReason != "Running" { parts.append(unavailableReason) }
         return parts.joined(separator: ", ")
     }
 
     private var statusBadgeStyle: ButtonModuleStatusBadgeStyle? {
         guard config.statePresentation.showsBadge else { return nil }
-        if config.feedback.showsResultBadge && runtimeSucceededRecently { return .success(label: "Done") }
-        if config.feedback.showsResultBadge && runtimeFailedRecently { return .failure(label: "Failed") }
+        if config.feedback.showsResultBadge && runtime.succeededRecently { return .success(label: "Done") }
+        if config.feedback.showsResultBadge && runtime.failedRecently { return .failure(label: "Failed") }
         switch config.statePresentation.source {
         case .none: return nil
         case .liveMode: return .capsule(activeLabel: "LIVE", inactiveLabel: "OFF")
@@ -1702,7 +1680,12 @@ struct ButtonItemView: View {
     // MARK: - Label
 
     private var resolvedTitle: String {
-        let override = resolvedStateIsActive ? config.statePresentation.activeTitle : config.statePresentation.inactiveTitle
+        Self.title(for: config, isActive: resolvedStateIsActive)
+    }
+
+    /// The title a button shows, with its wording for the state it's in.
+    static func title(for config: ButtonConfig, isActive: Bool) -> String {
+        let override = isActive ? config.statePresentation.activeTitle : config.statePresentation.inactiveTitle
         let trimmedOverride = override.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedOverride.isEmpty { return trimmedOverride }
         return config.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1792,15 +1775,20 @@ struct ButtonItemView: View {
     }
 
     private func executeConfiguredAction() {
-        if config.behavior.interactionMode == .toggle { isToggleOn.toggle() }
+        // Taken now, so a late result lands on this dashboard's state and not the next one's.
+        let runtime = self.runtime
+        if config.behavior.interactionMode == .toggle { runtime.isToggleOn.toggle() }
         // Once per press, here: after the finger lifts and any confirmation. Every event a
         // button posts runs the automations linked to it, so it must not post more than one.
         emitPressEvent()
         let delayNs = UInt64(max(0, config.behavior.commandDelayMilliseconds)) * 1_000_000
         let hasInternalAction = config.actions.contains { if case .internalCommand = $0.action { return true }; return false }
-        if config.behavior.cooldownSeconds > 0 { cooldownUntil = Date().addingTimeInterval(config.behavior.cooldownSeconds) }
-        clearResult()
-        if !hasInternalAction { isRunning = config.feedback.showsRunningIndicator }
+        if config.behavior.cooldownSeconds > 0 { runtime.cooldownUntil = Date().addingTimeInterval(config.behavior.cooldownSeconds) }
+        runtime.begin(
+            // Relay's own commands report when they start and finish.
+            showsRunning: hasInternalAction ? runtime.isRunning : config.feedback.showsRunningIndicator,
+            badgeSeconds: resultSeconds
+        )
         Task {
             var outcomes: [ButtonActionOutcome] = []
             for (index, entry) in config.actions.enumerated() {
@@ -1813,12 +1801,9 @@ struct ButtonItemView: View {
             await MainActor.run {
                 if !failures.isEmpty {
                     // Show the failure even when an internal command also ran.
-                    isRunning = false
-                    runtimeErrorMessage = failures.joined(separator: "\n")
-                    markResult(success: false)
+                    runtime.finish(failure: failures.joined(separator: "\n"))
                 } else if !hasInternalAction {
-                    isRunning = false
-                    markResult(success: true)
+                    runtime.finish(failure: nil)
                 }
             }
         }
@@ -1872,31 +1857,12 @@ struct ButtonItemView: View {
         }
     }
 
-    /// Forgets the last result, and the timer that would have cleared it: left running, it
-    /// wiped the next press's result early.
-    private func clearResult() {
-        resultResetTask?.cancel()
-        runtimeErrorMessage = nil
-        runtimeSucceededRecently = false
-        runtimeFailedRecently = false
-    }
-
-    private func markResult(success: Bool) {
-        resultResetTask?.cancel()
-        runtimeSucceededRecently = success
-        runtimeFailedRecently = !success
-        if success { runtimeErrorMessage = nil }
-        // With the badge off, a button that follows its last result keeps it until the next
-        // press; any other one just flashes its color.
+    /// How long a result shows. With the badge off, a button that follows its last result
+    /// keeps it until the next press; any other one just flashes its color.
+    private var resultSeconds: Double? {
         let followsResult = config.statePresentation.source == .success || config.statePresentation.source == .failure
-        guard config.feedback.showsResultBadge || !followsResult else { return }
-        let seconds = max(0.2, config.feedback.resultBadgeDurationSeconds)
-        resultResetTask = Task {
-            try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled else { return }
-            runtimeSucceededRecently = false
-            runtimeFailedRecently = false
-        }
+        guard config.feedback.showsResultBadge || !followsResult else { return nil }
+        return config.feedback.resultBadgeDurationSeconds
     }
 
     private func emitPressEvent() {

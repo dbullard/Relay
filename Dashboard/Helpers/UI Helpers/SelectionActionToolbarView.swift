@@ -5,7 +5,10 @@ import SwiftUI
 /// Fill (a grid inside the space the selection covers) for 2+ selected tiles.
 /// Renders nothing when there's no selection.
 struct SelectionActionToolbarView: View {
+    /// The selection at its full size, which the numbers and Fill go by.
     let selectionRect: CGRect
+    /// The part of it on screen, which the toolbar sits beside. Smaller when a tile is folded.
+    let shownRect: CGRect
     let selectedTileCount: Int
     let viewportZoom: CGFloat
     let shouldFlipBelow: Bool
@@ -123,12 +126,12 @@ struct SelectionActionToolbarView: View {
             .shadow(radius: 6)
             .scaleEffect(chromeScale)
             .position(
-                x: selectionRect.midX,
+                x: shownRect.midX,
                 // The anchor offset is in toolbar points, so it scales with the chrome;
                 // otherwise the counter-scaled toolbar would cover the selection when zoomed out.
                 y: shouldFlipBelow
-                    ? selectionRect.maxY + SelectionToolbarPlacement.defaultAnchorOffset * chromeScale
-                    : selectionRect.minY - SelectionToolbarPlacement.defaultAnchorOffset * chromeScale
+                    ? shownRect.maxY + SelectionToolbarPlacement.defaultAnchorOffset * chromeScale
+                    : shownRect.minY - SelectionToolbarPlacement.defaultAnchorOffset * chromeScale
             )
             .allowsHitTesting(true)
         }

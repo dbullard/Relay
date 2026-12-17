@@ -208,6 +208,8 @@ struct DeleteKeyCatcher: NSViewRepresentable {
     let isTutorialPresented: Bool
     let onTutorialArrow: (ArrowKey) -> Void
     let onTutorialEscape: () -> Void
+    /// Returns false when there was nothing to fold, so Escape does what it usually does.
+    let onEscape: () -> Bool
     let onDelete: () -> Void
     let onSelectAll: () -> Void
     let onArrowKey: (ArrowKey, NSEvent.ModifierFlags) -> Void
@@ -250,11 +252,33 @@ struct DeleteKeyCatcher: NSViewRepresentable {
         view.isTutorialPresented = isTutorialPresented
         view.onTutorialArrow = onTutorialArrow
         view.onTutorialEscape = onTutorialEscape
+        view.onEscape = onEscape
         view.onDelete = onDelete
         view.onSelectAll = onSelectAll
         view.onArrowKey = onArrowKey
         view.isTextInputActive = isTextInputActive
         view.editActions = editActions
+    }
+
+    static func handlesEscape(keyCode: UInt16, onEscape: () -> Bool) -> Bool {
+        keyCode == 53 && onEscape()
+    }
+
+    /// Takes the keyboard from whatever has it in the dashboard's window, so a folded web page
+    /// or text box stops getting keys and Escape reaches the canvas again. Pass every window:
+    /// the dashboard may be behind another one, and the others are left alone.
+    static func takeKeyboard(in windows: [NSWindow]) {
+        func find(in view: NSView) -> KeyCatcherView? {
+            if let catcher = view as? KeyCatcherView { return catcher }
+            for child in view.subviews {
+                if let catcher = find(in: child) { return catcher }
+            }
+            return nil
+        }
+        for window in windows {
+            guard let catcher = window.contentView.flatMap(find) else { continue }
+            window.makeFirstResponder(catcher)
+        }
     }
 
     private final class KeyCatcherView: NSView, NSMenuItemValidation {
@@ -280,6 +304,7 @@ struct DeleteKeyCatcher: NSViewRepresentable {
         var isTutorialPresented: Bool = false
         var onTutorialArrow: ((ArrowKey) -> Void)?
         var onTutorialEscape: (() -> Void)?
+        var onEscape: (() -> Bool)?
         var onDelete: (() -> Void)?
         var onSelectAll: (() -> Void)?
         var onArrowKey: ((ArrowKey, NSEvent.ModifierFlags) -> Void)?
@@ -327,9 +352,9 @@ struct DeleteKeyCatcher: NSViewRepresentable {
         override func cancelOperation(_ sender: Any?) {
             if isTutorialPresented {
                 onTutorialEscape?()
-                return
             }
-            super.cancelOperation(sender)
+            // Nothing else to cancel. NSView doesn't implement this method, so calling
+            // `super` would raise an exception.
         }
 
         override func keyDown(with event: NSEvent) {
@@ -348,6 +373,10 @@ struct DeleteKeyCatcher: NSViewRepresentable {
                 default:
                     break
                 }
+            }
+
+            if let onEscape, DeleteKeyCatcher.handlesEscape(keyCode: event.keyCode, onEscape: onEscape) {
+                return
             }
 
             if event.modifierFlags.contains(.command),

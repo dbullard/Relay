@@ -212,6 +212,8 @@ enum GraphActionExecutor {
         var holdStatus: GraphActionRunStatus = .heldOutsideLiveMode
         /// Whether a held flow may still hold or resume the automations (App Control).
         var runsHoldCommands = false
+        /// The fire this belongs to in the automation history.
+        var runID: UUID?
 
         public init(
             consoleExternalDeviceIds: [UUID],

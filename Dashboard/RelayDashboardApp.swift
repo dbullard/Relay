@@ -728,6 +728,8 @@ enum MenuItemLocator {
 
 private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AutomationHistory.shared?.appStarted()
+        AIAccessController.shared.start()
         installQuitAndCloseKeyMonitor()
         retargetCloseMenuItem()
     }
@@ -873,6 +875,9 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
         SparkleRelaunchCoordinator.shared.clear()
         // Put console channel names back without Relay's battery suffix.
         ConsoleBatteryNameService.shared.restoreAllBeforeQuit()
+        AIAccessController.shared.stop()
+        AutomationHistory.shared?.appQuit()
+        AutomationHistory.shared?.waitForWrites()
     }
 
 }

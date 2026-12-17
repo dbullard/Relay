@@ -15,6 +15,7 @@ Live Mode is the operating mode designed for real use during a show, service, or
 - The dashboard becomes easier to read at a glance
 - Live modules can begin updating
 - Supported interactive modules remain usable
+- Tiles set to [collapse](tiles.md#collapse-a-tile-in-live-mode) fold to a bar until you press them
 
 If an automation misbehaves while you're live, press [Hold Automations](automation.md#hold-automations) instead of leaving Live Mode.
 

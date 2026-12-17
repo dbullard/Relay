@@ -41,6 +41,8 @@ Check:
 - The correct source device is selected
 - Nodes are connected and configured
 
+On a Mac, you can also ask an AI app to look for the reason. See [AI Access](ai-access.md).
+
 ### A feature is missing
 
 Some newer features appear only when Preview is on. Check `Relay > Settings` → **Preview Features**, then restart Relay. See [Preview features](preview-features.md).

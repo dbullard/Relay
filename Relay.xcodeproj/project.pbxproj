@@ -21,6 +21,8 @@
 		6F8907E82F6AEA1B00618362 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 6F8907E32F6AE56400618362 /* Localizable.strings */; };
 		6F8907E92F6AEA1B00618362 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 6F8907E32F6AE56400618362 /* Localizable.strings */; };
 		6F8907EA2F6AEA1B00618362 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 6F8907E52F6AE57000618362 /* Localizable.strings */; };
+		A1ACCE55000000000000000B /* relay-mcp in CopyFiles */ = {isa = PBXBuildFile; fileRef = A1ACCE550000000000000002 /* relay-mcp */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		A1ACCE55000000000000000F /* MCP in Frameworks */ = {isa = PBXBuildFile; productRef = A1ACCE55000000000000000E /* MCP */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -51,6 +53,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 5CB0F415D516FA415273288B;
 			remoteInfo = TranscriptionHelper2;
+		};
+		A1ACCE55000000000000000A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6F473AE52E85D50200BCEA95 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1ACCE550000000000000003;
+			remoteInfo = RelayMCPHelper;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -85,6 +94,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1ACCE55000000000000000C /* CopyFiles */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Helpers";
+			dstSubfolderSpec = 16;
+			files = (
+				A1ACCE55000000000000000B /* relay-mcp in CopyFiles */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -106,6 +125,7 @@
 		7F1000032FA0000000618362 /* TranscriptionHelper.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = TranscriptionHelper.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		1D3910ADF90EB79BF45D0096 /* TranscriptionHelper3.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = TranscriptionHelper3.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		544D7836067313525B8B2DCB /* TranscriptionHelper2.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = TranscriptionHelper2.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1ACCE550000000000000002 /* relay-mcp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "relay-mcp"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -170,6 +190,10 @@
 				Automation/GraphPorts.swift,
 				Automation/GraphRuntime.swift,
 				Automation/GraphTypes.swift,
+				Automation/History/AutomationHistory.swift,
+				Automation/History/AutomationHistoryFile.swift,
+				Automation/History/AutomationHistoryRecord.swift,
+				Automation/History/AutomationHistoryScrubber.swift,
 				Automation/UI/ActionGraphNodeView.swift,
 				Automation/UI/AutomationScopePopover.swift,
 				Automation/UI/ConsoleDeviceDataAdapter.swift,
@@ -456,6 +480,7 @@
 				"Learn/Media/learn-wiring.mp4",
 				Config/RelayBuildConfig.swift,
 				Modules/ButtonModule.swift,
+				Modules/ButtonRuntimeStore.swift,
 				Modules/ConsoleMeters/ConsoleMeterHub.swift,
 				Modules/ConsoleMeters/ConsoleMetersModule.swift,
 				Modules/ConsoleMeters/ConsoleMetersSettingsViews.swift,
@@ -595,7 +620,11 @@
 				Diagnostics/GitHubIssueReport.swift,
 				Settings/ServiceCredentialsSection.swift,
 				Settings/LiveModeBehavior.swift,
+				"Helpers/UI Helpers/TileBarStatus.swift",
 				"Helpers/UI Helpers/TileEditorCopy.swift",
+				"Helpers/UI Helpers/TileFoldBar.swift",
+				"Helpers/UI Helpers/TileFoldLayout.swift",
+				"Helpers/UI Helpers/TileFoldState.swift",
 				"Helpers/UI Helpers/RectArrangement.swift",
 			);
 			target = 6FEBD39C2EFAE80A0086D78A /* Relay Mobile */;
@@ -631,6 +660,11 @@
 			path = TranscriptionShared;
 			sourceTree = "<group>";
 		};
+		A1ACCE550000000000000001 /* RelayMCPShared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RelayMCPShared;
+			sourceTree = "<group>";
+		};
 		7F1000022FA0000000618362 /* TranscriptionHelper */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -639,6 +673,11 @@
 				993FF5A8F7D80774C428D42C /* Exceptions for "TranscriptionHelper" folder in "TranscriptionHelper3" target */,
 			);
 			path = TranscriptionHelper;
+			sourceTree = "<group>";
+		};
+		A1ACCE550000000000000010 /* RelayMCPHelper */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RelayMCPHelper;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -687,6 +726,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1ACCE550000000000000005 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1ACCE55000000000000000F /* MCP in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -706,6 +753,8 @@
 				6FA249FA2ECA9EE000542B2A /* Dashboard */,
 				7F1000012FA0000000618362 /* TranscriptionShared */,
 				7F1000022FA0000000618362 /* TranscriptionHelper */,
+				A1ACCE550000000000000001 /* RelayMCPShared */,
+				A1ACCE550000000000000010 /* RelayMCPHelper */,
 				6F68B09F2FB24F8400D51E4A /* RelayTests */,
 				6F473AEE2E85D50200BCEA95 /* Products */,
 				6FF9E4FF2ECA2EDB002F0A47 /* Assets.xcassets */,
@@ -729,6 +778,7 @@
 				6F68B09E2FB24F8400D51E4A /* RelayTests.xctest */,
 				544D7836067313525B8B2DCB /* TranscriptionHelper2.xpc */,
 				1D3910ADF90EB79BF45D0096 /* TranscriptionHelper3.xpc */,
+				A1ACCE550000000000000002 /* relay-mcp */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -783,6 +833,7 @@
 				6FA249F02ECA9E9800542B2A /* Frameworks */,
 				6FA249F12ECA9E9800542B2A /* Resources */,
 				6F240E942F93EBF300BDD00E /* CopyFiles */,
+				A1ACCE55000000000000000C /* CopyFiles */,
 				6FE0DAE52FBFA86B0030E9C8 /* CopyFiles */,
 				6FC029A3301D1E0C00679B1E /* ShellScript */,
 			);
@@ -792,10 +843,12 @@
 				7F10000C2FA0000000618362 /* PBXTargetDependency */,
 				362FD2AAB7400B8257292ED0 /* PBXTargetDependency */,
 				78815FB676410264E4C93DE5 /* PBXTargetDependency */,
+				A1ACCE550000000000000009 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				6FA249FA2ECA9EE000542B2A /* Dashboard */,
 				7F1000012FA0000000618362 /* TranscriptionShared */,
+				A1ACCE550000000000000001 /* RelayMCPShared */,
 			);
 			name = Relay;
 			packageProductDependencies = (
@@ -894,6 +947,29 @@
 			productReference = 544D7836067313525B8B2DCB /* TranscriptionHelper2.xpc */;
 			productType = "com.apple.product-type.xpc-service";
 		};
+		A1ACCE550000000000000003 /* RelayMCPHelper */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1ACCE550000000000000006 /* Build configuration list for PBXNativeTarget "RelayMCPHelper" */;
+			buildPhases = (
+				A1ACCE550000000000000004 /* Sources */,
+				A1ACCE550000000000000005 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A1ACCE550000000000000001 /* RelayMCPShared */,
+				A1ACCE550000000000000010 /* RelayMCPHelper */,
+			);
+			name = RelayMCPHelper;
+			packageProductDependencies = (
+				A1ACCE55000000000000000E /* MCP */,
+			);
+			productName = "relay-mcp";
+			productReference = A1ACCE550000000000000002 /* relay-mcp */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -920,6 +996,9 @@
 					87AD949DF2B195606FB13791 = {
 						CreatedOnToolsVersion = 26.2;
 					};
+					A1ACCE550000000000000003 = {
+						CreatedOnToolsVersion = 27.0;
+					};
 					5CB0F415D516FA415273288B = {
 						CreatedOnToolsVersion = 26.2;
 					};
@@ -937,6 +1016,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				6F5DDB1D2F8736A00094C8CB /* XCRemoteSwiftPackageReference "Sparkle" */,
+				A1ACCE55000000000000000D /* XCRemoteSwiftPackageReference "swift-sdk" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 6F473AEE2E85D50200BCEA95 /* Products */;
@@ -949,6 +1029,7 @@
 				6F68B09D2FB24F8400D51E4A /* RelayTests */,
 				5CB0F415D516FA415273288B /* TranscriptionHelper2 */,
 				87AD949DF2B195606FB13791 /* TranscriptionHelper3 */,
+				A1ACCE550000000000000003 /* RelayMCPHelper */,
 			);
 		};
 /* End PBXProject section */
@@ -1072,6 +1153,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1ACCE550000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1094,6 +1182,11 @@
 			isa = PBXTargetDependency;
 			target = 5CB0F415D516FA415273288B /* TranscriptionHelper2 */;
 			targetProxy = 9CE4B976B11E6DABD60EF677 /* PBXContainerItemProxy */;
+		};
+		A1ACCE550000000000000009 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1ACCE550000000000000003 /* RelayMCPHelper */;
+			targetProxy = A1ACCE55000000000000000A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1762,6 +1855,66 @@
 			};
 			name = Release;
 		};
+		A1ACCE550000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = C01210120000000000000001 /* Community.xcconfig */;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.6;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.relay.Relay.MCPHelper;
+				PRODUCT_NAME = "relay-mcp";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A1ACCE550000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = C01210120000000000000001 /* Community.xcconfig */;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				"DEVELOPMENT_TEAM[sdk=macosx*]" = "";
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.6;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.relay.Relay.MCPHelper;
+				PRODUCT_NAME = "relay-mcp";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1828,6 +1981,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A1ACCE550000000000000006 /* Build configuration list for PBXNativeTarget "RelayMCPHelper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1ACCE550000000000000007 /* Debug */,
+				A1ACCE550000000000000008 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -1839,6 +2001,14 @@
 				version = 2.10.1;
 			};
 		};
+		A1ACCE55000000000000000D /* XCRemoteSwiftPackageReference "swift-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/modelcontextprotocol/swift-sdk";
+			requirement = {
+				kind = exactVersion;
+				version = 1.0.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1846,6 +2016,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 6F5DDB1D2F8736A00094C8CB /* XCRemoteSwiftPackageReference "Sparkle" */;
 			productName = Sparkle;
+		};
+		A1ACCE55000000000000000E /* MCP */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1ACCE55000000000000000D /* XCRemoteSwiftPackageReference "swift-sdk" */;
+			productName = MCP;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

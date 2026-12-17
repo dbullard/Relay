@@ -6,6 +6,7 @@
 - `Relay/`: bridging header and entitlements.
 - `RelayTests/`: macOS tests and synthetic integration fixtures.
 - `TranscriptionHelper/` and `TranscriptionShared/`: helper-process transcription code.
+- `RelayMCPHelper/` and `RelayMCPShared/`: the `relay-mcp` helper that AI apps start, and what it shares with the app. The app's side is in `Dashboard/AIAccess/`.
 - `ThirdParty/NDI/include/`: vendor headers with their original license notices.
 - `Config/`: safe defaults and an example for local service configuration.
 - `docs/guide/`: user documentation in plain Markdown. See [docs/guide/README.md](guide/README.md).
@@ -24,11 +25,19 @@ The core app works without these services. This repository does not include the 
 
 ## Bundle identifiers
 
-The app uses `app.relay.Relay`, the transcription helpers `app.relay.Relay.TranscriptionHelper`, `app.relay.Relay.TranscriptionHelper2` and `app.relay.Relay.TranscriptionHelper3`, and tests `app.relay.RelayTests`. Sparkle's installer services and the helpers' XPC service names derive from these, so change them together (project build settings, `Relay/RelayRelease.entitlements`, and `TranscriptionEngineHost.helperServiceNames` in `Dashboard/Modules/TranscriptionPipelinePlanning.swift`).
+The app uses `app.relay.Relay`, the transcription helpers `app.relay.Relay.TranscriptionHelper`, `app.relay.Relay.TranscriptionHelper2` and `app.relay.Relay.TranscriptionHelper3`, the AI Access helper `app.relay.Relay.MCPHelper`, and tests `app.relay.RelayTests`. Sparkle's installer services and the helpers' XPC service names derive from these, so change them together (project build settings, `Relay/RelayRelease.entitlements`, and `TranscriptionEngineHost.helperServiceNames` in `Dashboard/Modules/TranscriptionPipelinePlanning.swift`).
 
 The three helper targets build the same `TranscriptionHelper/` sources. Speech recognition allows one recognition task per process, so each simultaneously transcribing input needs its own process: the app plus three helpers gives four inputs. Forks that ship their own builds should use their own identifiers so macOS permissions, Keychain items, and settings don't collide with the upstream app.
 
 Earlier builds used a different identifier. Because settings, permissions, and Keychain items are tied to the bundle identifier, anyone moving from an earlier build starts with fresh settings and reconnects their integrations.
+
+## AI Access
+
+`relay-mcp` is a command-line tool inside the app (`Contents/Helpers`). An AI app starts it and speaks MCP to it. It passes each question to the running app over a socket only the same Mac user can open (`~/Library/Application Support/Relay/ai-access.sock`). Only the helper links the MCP Swift SDK.
+
+Three rules keep it safe, and `AIAccessSafetyTests` checks them. The app's side never opens a device connection or starts a device service, it only reads, and it copies named fields by hand instead of encoding a Relay model, so a new field stays private until someone chooses to share it. When you add a kind of tile or node, add what an AI app may see to `AIFactsBuilder`.
+
+Debug builds of the helper read `RELAY_MCP_SOCKET` and `RELAY_MCP_RELAY_ID` from the environment, for tests.
 
 ## NDI runtime
 

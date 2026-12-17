@@ -140,6 +140,8 @@ struct DashboardRootView: View {
     /// that read is isolated in `DashboardSelectionActionToolbarHost` below,
     /// so a drag frame does not invalidate this ~10k-line body.
     @State private var interactionSession = DashboardTileInteractionSession()
+    /// Which collapsing tiles are open. Above the canvas, which is rebuilt on every tab change.
+    @State private var tileFoldState = TileFoldState()
     /// Stable, reference-identity home for `DashboardTileCanvas`/`DashboardTileContainer`'s
     /// action closures. Plain `@State` (not `@StateObject`) because
     /// `DashboardCanvasActionCoordinator` isn't `ObservableObject` -- it only needs a
@@ -836,6 +838,9 @@ var body: some View {
         onTutorialEscape: {
             tutorialController.stop()
         },
+        onEscape: {
+            foldLastOpenTile()
+        },
         onDelete: {
             deleteSelectionFromKeyboard()
         },
@@ -1476,6 +1481,7 @@ var body: some View {
                     object: nil,
                     userInfo: ["isLiveMode": newValue]
                 )
+                foldAllTiles()
                 if newValue {
                     armDbReadersForLiveMode()
                 }
@@ -2323,7 +2329,9 @@ var body: some View {
         let allowedOrientations: Set<ResizeHandleOrientation>? =
             selectedTileIDs.count > 1 ? [.vertical, .verticalTop] : nil
 
-        for tile in selectedTab.tiles where selectedTileIDs.contains(tile.id) {
+        // A folded tile shows no resize handles.
+        for tile in selectedTab.tiles where selectedTileIDs.contains(tile.id)
+            && !TileFoldLayout.isFolded(tile, openTileIDs: tileFoldState.openTileIDs) {
             let size = effectiveSize(for: tile)
             let localPoint = CGPoint(
                 x: canvasPoint.x - tile.offset.width,
@@ -2430,25 +2438,17 @@ var body: some View {
         if !isLiveMode, tabs.indices.contains(selectedTabIndex), !selectedTileIDs.isEmpty {
             // Hidden tiles are left out: Distribute doesn't move them, and a hidden
             // tile shouldn't stretch the toolbar's selection box or its tile count.
-            let committedSelectedRects: [UUID: CGRect] = Dictionary(
+            let committedSelectedRects: [UUID: SelectedTileRects] = Dictionary(
                 uniqueKeysWithValues: tabs[selectedTabIndex].tiles
                     .filter { selectedTileIDs.contains($0.id) && !$0.isHidden }
                     .map { tile in
-                        let size = effectiveSize(for: tile)
-                        return (
-                            tile.id,
-                            CGRect(
-                                x: tile.offset.width,
-                                y: tile.offset.height,
-                                width: size.width,
-                                height: size.height
-                            )
-                        )
+                        (tile.id, SelectedTileRects(tile: tile, size: effectiveSize(for: tile)))
                     }
             )
 
             DashboardSelectionActionToolbarHost(
                 session: interactionSession,
+                foldState: tileFoldState,
                 committedSelectedRects: committedSelectedRects,
                 selectedTileIDs: selectedTileIDs,
                 canvasViewportZoom: canvasViewportZoom,
@@ -2607,6 +2607,7 @@ var body: some View {
                         defaultTileSize: defaultTileSize,
                         disableDragging: (isLiveMode || isMirrorTabSelected || isViewportGestureActive || isWebpageViewportBypassActive),
                         actions: canvasActions,
+                        foldState: tileFoldState,
                         tileRemoteEditors: tileRemoteEditors
                     )
                     .environmentObject(lanService)
@@ -6747,7 +6748,9 @@ private func recomputeLANMirrorScale() {
                 isPCORefreshing: false,
                 viewportZoom: 1,
                 disableDragging: true,
-                actions: DashboardCanvasActionCoordinator()
+                actions: DashboardCanvasActionCoordinator(),
+                // Viewers see the same tiles open or folded as this computer.
+                foldState: tileFoldState
             )
         }
         .environment(\.dashboardIsLANSnapshotRendering, true)
@@ -8329,32 +8332,21 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         private func updateSelection(with rect: CGRect) {
             guard tabs.indices.contains(selectedTabIndex) else { return }
             
-            var newSelection = Set<UUID>()
-            
-            for tile in tabs[selectedTabIndex].tiles {
-                let size = effectiveSize(for: tile)
-                let tileRect = CGRect(
-                    x: tile.offset.width,
-                    y: tile.offset.height,
-                    width: size.width,
-                    height: size.height
-                )
-                
-                if rect.intersects(tileRect) {
-                    newSelection.insert(tile.id)
-                }
-            }
-            
-            selectedTileIDs = newSelection
+            selectedTileIDs = TileFoldLayout.tileIDs(
+                touching: rect,
+                in: tabs[selectedTabIndex].tiles,
+                openTileIDs: tileFoldState.openTileIDs,
+                size: effectiveSize(for:)
+            )
             selectionSource = .canvas
             groupSelectionColor = nil
 
             if isInspectorVisible {
-                if newSelection.isEmpty {
+                if selectedTileIDs.isEmpty {
                     // No tiles selected: close inspector
                     editingTileID = nil
                     isInspectorVisible = false
-                } else if let first = newSelection.first {
+                } else if let first = selectedTileIDs.first {
                     // One or more tiles selected: retarget inspector to the first selected tile
                     editingTileID = first
                 }
@@ -8520,19 +8512,15 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
                 // Optional overlap blocking.
                 if !allowTileOverlap {
-                    let proposed = CGRect(x: newX, y: newY, width: size.width, height: size.height)
+                    let proposed = TileFoldLayout.overlapRect(tile: tile, size: size, offset: CGSize(width: newX, height: newY))
 
                     var overlaps = false
                     for other in tabs[selectedTabIndex].tiles {
                         if other.id == tileID { continue }
                         if selected.contains(other.id) { continue }
 
-                        let otherSize = effectiveTileSize(for: other)
-                        let otherRect = CGRect(
-                            x: other.offset.width,
-                            y: other.offset.height,
-                            width: otherSize.width,
-                            height: otherSize.height
+                        let otherRect = TileFoldLayout.overlapRect(
+                            tile: other, size: effectiveTileSize(for: other), offset: other.offset
                         )
                         if proposed.intersects(otherRect) {
                             overlaps = true
@@ -8571,37 +8559,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         ) -> DashboardTileModel {
             let newModules = tile.modules?.map(duplicatedModule)
 
-            return DashboardTileModel(
-                id: id,
-                name: tile.name,
-                kind: tile.kind,
-                modules: newModules,
-                moduleLayout: tile.moduleLayout,
-                offset: offset ?? tile.offset,
-                size: tile.size,
-                backgroundStyle: tile.backgroundStyle,
-                backgroundOpacity: tile.backgroundOpacity,
-                cornerRadius: tile.cornerRadius,
-                backgroundCustomColor: tile.backgroundCustomColor,
-                backgroundGradient: tile.backgroundGradient,
-                shureChannelSelection: tile.shureSelectedChannel,
-                shureShowDeviceName: tile.shureShowDeviceName,
-                shureShowChannelName: tile.shureShowChannelName,
-                shureShowIPPort: tile.shureShowIPPort,
-                shureShowFrequency: tile.shureShowFrequency,
-                shureShowBattery: tile.shureShowBattery,
-                shureShowRFStrength: tile.shureShowRFStrength,
-                textFontSize: tile.textFontSize,
-                textFontWeight: tile.textFontWeight,
-                textColor: tile.textColor,
-                textCapitalization: tile.textCapitalization,
-                textJustification: tile.textJustification,
-                textVerticalAlignment: tile.textVerticalAlignment,
-                showsTitle: tile.showsTitle,
-                contentPadding: tile.contentPadding,
-                moduleSpacing: tile.moduleSpacing,
-                isHidden: tile.isHidden
-            )
+            return tile.duplicated(id: id, modules: newModules, offset: offset ?? tile.offset)
         }
 
         private func duplicateSelectedTiles(ids: Set<UUID>? = nil) {
@@ -10879,6 +10837,23 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
     private func resetLiveModeForDocumentTransition() {
         isLiveMode = false
+        foldAllTiles()
+        ButtonRuntimeStore.shared.reset()
+    }
+
+    private func foldAllTiles() {
+        guard !tileFoldState.openTileIDs.isEmpty else { return }
+        TileFoldKeyboard.release()
+        tileFoldState.foldAll()
+    }
+
+    /// Escape in Live Mode. Returns false when no tile on this tab is open.
+    private func foldLastOpenTile() -> Bool {
+        guard isLiveMode, tabs.indices.contains(selectedTabIndex) else { return false }
+        let collapsing = Set(tabs[selectedTabIndex].tiles.filter { $0.collapse != nil && !$0.isHidden }.map(\.id))
+        return withAnimation(TileFoldState.animation(reduceMotion: reduceMotion)) {
+            tileFoldState.foldLast(on: collapsing)
+        }
     }
 
     private func startPCORefreshAnimation() {
@@ -11569,12 +11544,14 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 /// frequency, not gesture frequency.
 private struct DashboardSelectionActionToolbarHost: View {
     let session: DashboardTileInteractionSession
+    /// Read here and not in the root body, so opening a tile doesn't redraw that.
+    let foldState: TileFoldState
     /// Committed (non-live) rects for every currently selected tile, in
     /// canvas coordinates -- i.e. `tile.offset`/effective size with no live
     /// drag delta applied. Plain values computed by the parent from
     /// `tabs`/`selectedTileIDs`, neither of which changes at gesture
     /// frequency.
-    let committedSelectedRects: [UUID: CGRect]
+    let committedSelectedRects: [UUID: SelectedTileRects]
     let selectedTileIDs: Set<UUID>
     let canvasViewportZoom: CGFloat
     let canvasViewportPan: CGSize
@@ -11598,33 +11575,29 @@ private struct DashboardSelectionActionToolbarHost: View {
         return .zero
     }
 
-    /// The union of all currently-selected tiles' rects, in canvas
-    /// coordinates, with live drag deltas applied. `nil` when nothing is
-    /// selected, which hides the toolbar entirely.
-    private var selectionRect: CGRect? {
-        guard !selectedTileIDs.isEmpty else { return nil }
-
-        let rects: [CGRect] = selectedTileIDs.compactMap { tileID -> CGRect? in
-            guard let base = committedSelectedRects[tileID] else { return nil }
-            let delta = liveDragDelta(for: tileID)
-            return base.offsetBy(dx: delta.width, dy: delta.height)
-        }
-
-        guard let first = rects.first else { return nil }
-        return rects.dropFirst().reduce(first) { $0.union($1) }
+    /// All currently-selected tiles together, in canvas coordinates, with live
+    /// drag deltas applied. `nil` when nothing is selected, which hides the
+    /// toolbar entirely.
+    private var selectionArea: TileSelectionArea? {
+        TileSelectionArea(
+            tiles: committedSelectedRects.filter { selectedTileIDs.contains($0.key) },
+            openTileIDs: foldState.openTileIDs,
+            movedBy: liveDragDelta
+        )
     }
 
     var body: some View {
-        if let rect = selectionRect {
+        if let area = selectionArea {
             let flipBelow = SelectionToolbarPlacement.shouldFlipBelow(
-                selectionRect: rect,
+                selectionRect: area.shown,
                 viewportZoom: canvasViewportZoom,
                 viewportPanY: canvasViewportPan.height,
                 topInset: mainToolbarInset
             )
 
             SelectionActionToolbarView(
-                selectionRect: rect,
+                selectionRect: area.full,
+                shownRect: area.shown,
                 selectedTileCount: committedSelectedRects.count,
                 viewportZoom: canvasViewportZoom,
                 shouldFlipBelow: flipBelow,

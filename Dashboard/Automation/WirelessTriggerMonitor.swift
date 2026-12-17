@@ -97,6 +97,11 @@ struct WirelessTriggerEvaluator {
     private var lowRF = ShureOverviewSustainedCondition()
     private var lastCheck: Date?
 
+    /// What each watched trigger concluded in the last check, for the automation history. Only
+    /// a report: nothing decides a fire by it.
+    private(set) var checks: [GraphTriggerCheck] = []
+    private var wasMet: Set<UUID> = []
+
     mutating func evaluate(
         _ watches: [WirelessTriggerWatch], now: Date,
         receiver: (_ deviceID: UUID, _ isShure: Bool) -> WirelessTriggerReceiver?
@@ -120,10 +125,33 @@ struct WirelessTriggerEvaluator {
         episodes = episodes.filter { wanted.contains($0.key.nodeID) }
         lastFired = lastFired.filter { now.timeIntervalSince($0.value) < 24 * 3600 }
 
+        checks.removeAll(keepingCapacity: true)
+        defer { wasMet = Set(checks.lazy.filter { $0.state == .met }.map(\.nodeId)) }
         return watches.sorted { $0.nodeID.uuidString < $1.nodeID.uuidString }.compactMap { watch in
-            guard let id = watch.config.deviceID, let receiver = receivers[id], receiver.isWanted else { return nil }
+            guard let id = watch.config.deviceID, let receiver = receivers[id] else {
+                report(watch, .notSetUp)
+                return nil
+            }
+            guard receiver.isWanted else {
+                report(watch, .noReading)
+                return nil
+            }
             return fire(watch, deviceID: id, receiver: receiver, now: now)
         }
+    }
+
+    private mutating func report(_ watch: WirelessTriggerWatch, _ state: AutomationCheckState, reading: Double? = nil) {
+        let kind = watch.config.triggerKind
+        // Shure has its own clip light, so there's no level to compare.
+        let hasLimit = !kind.firesOnEdge && !(kind == .audioClip && watch.isShure)
+        checks.append(GraphTriggerCheck(
+            nodeId: watch.nodeID, groupKey: watch.isShure ? "moduleGroup.shure" : "moduleGroup.sennheiser", state: state,
+            reading: reading, limit: hasLimit ? watch.config.effectiveThreshold(isShure: watch.isShure) : nil))
+    }
+
+    /// A trigger that fired counts as met for as long as the condition lasts, cooldown or not.
+    private mutating func report(_ watch: WirelessTriggerWatch, isActive: Bool, fires: Bool, reading: Double? = nil) {
+        report(watch, !isActive ? .notMet : (fires || wasMet.contains(watch.nodeID) ? .met : .coolingDown), reading: reading)
     }
 
     private mutating func fire(
@@ -137,18 +165,28 @@ struct WirelessTriggerEvaluator {
         if config.triggerKind.watchesReceiver {
             let link = links[deviceID] ?? Link()
             let isDrop = config.triggerKind == .disconnected
-            guard starts(key(nil), active: isDrop ? link.isDropped : link.isBack, clearAfter: 0,
-                         cooldown: config.cooldownSeconds, now: now) else { return nil }
+            let active = isDrop ? link.isDropped : link.isBack
+            let fires = starts(key(nil), active: active, clearAfter: 0, cooldown: config.cooldownSeconds, now: now)
+            if link.wasConnected {
+                report(watch, isActive: active, fires: fires)
+            } else {
+                report(watch, .noReading)
+            }
+            guard fires else { return nil }
             return WirelessTriggerFire(
                 nodeID: watch.nodeID, text: "\(receiver.name) \(isDrop ? "disconnected" : "reconnected")", number: nil)
         }
 
         // Readings from before a drop are old news.
-        guard receiver.isConnected else { return nil }
+        guard receiver.isConnected else {
+            report(watch, .noReading)
+            return nil
+        }
 
         if config.watchesAnyChannel {
             // Channels that go bad together make one fire, naming them all.
             var bad: [WirelessTriggerReading] = []
+            var anyActive = false
             for channel in receiver.channels {
                 var active = channel.isTransmitterOn && Self.holds(config, isShure: watch.isShure, channel)
                 if config.triggerKind == .rfBelow {
@@ -159,6 +197,17 @@ struct WirelessTriggerEvaluator {
                           cooldown: config.cooldownSeconds, now: now) {
                     bad.append(channel)
                 }
+                if active { anyActive = true }
+            }
+            let known = receiver.channels.filter {
+                $0.isTransmitterOn && Self.hasReading(config.triggerKind, isShure: watch.isShure, $0)
+            }
+            if known.isEmpty {
+                report(watch, .noReading)
+            } else {
+                let levels = known.compactMap { Self.level(config.triggerKind, isShure: watch.isShure, $0) }
+                report(watch, isActive: anyActive, fires: !bad.isEmpty,
+                       reading: config.triggerKind == .audioClip ? levels.max() : levels.min())
             }
             guard let first = bad.first else { return nil }
             return WirelessTriggerFire(
@@ -167,7 +216,10 @@ struct WirelessTriggerEvaluator {
                 number: Self.number(config.triggerKind, first))
         }
 
-        guard let channel = receiver.channels.first(where: { $0.channelIndex == config.channelIndex }) else { return nil }
+        guard let channel = receiver.channels.first(where: { $0.channelIndex == config.channelIndex }) else {
+            report(watch, .noReading)
+            return nil
+        }
         let active = Self.holds(config, isShure: watch.isShure, channel)
         let fires: Bool
         if config.triggerKind.firesOnEdge {
@@ -176,6 +228,11 @@ struct WirelessTriggerEvaluator {
             // Battery, RF and clip on one channel fire again after each cooldown while they last.
             fires = active && cooledDown(key(channel.channelIndex), config.cooldownSeconds, now: now)
             if fires { lastFired[key(channel.channelIndex)] = now }
+        }
+        if Self.hasReading(config.triggerKind, isShure: watch.isShure, channel) {
+            report(watch, isActive: active, fires: fires, reading: Self.level(config.triggerKind, isShure: watch.isShure, channel))
+        } else {
+            report(watch, .noReading)
         }
         guard fires else { return nil }
         return WirelessTriggerFire(
@@ -221,6 +278,23 @@ struct WirelessTriggerEvaluator {
         case .encryptionWarning: return isShure && channel.hasEncryptionProblem
         case .disconnected, .reconnected: return false
         }
+    }
+
+    /// Whether there's anything to judge the channel by. Without this, no battery reading would
+    /// look the same as a healthy battery.
+    private static func hasReading(_ kind: Kind, isShure: Bool, _ channel: WirelessTriggerReading) -> Bool {
+        switch kind {
+        case .batteryBelow: return channel.batteryPercent != nil
+        case .rfBelow: return channel.rf != nil
+        case .audioClip: return isShure || channel.audio != nil
+        case .interference, .encryptionWarning: return isShure
+        case .disconnected, .reconnected: return true
+        }
+    }
+
+    /// The number the trigger compares with its limit, if it has one.
+    private static func level(_ kind: Kind, isShure: Bool, _ channel: WirelessTriggerReading) -> Double? {
+        kind == .audioClip && !isShure ? channel.audio : number(kind, channel)
     }
 
     private static func describe(_ kind: Kind, isShure: Bool, _ channel: WirelessTriggerReading) -> String {
@@ -319,6 +393,9 @@ final class WirelessTriggerMonitor {
     )
 
     nonisolated init() {}
+
+    /// What each trigger concluded in the last check.
+    var checks: [GraphTriggerCheck] { evaluator.checks }
 
     func check(_ watches: [WirelessTriggerWatch], now: Date) -> [WirelessTriggerFire] {
         connections.reconcile(

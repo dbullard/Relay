@@ -530,6 +530,10 @@ final class SharedValueSourceCoordinator {
     private var referencedNamesVersion = 0
     /// Which receivers shared values use, as of a membership generation and names version.
     private var wirelessUsageCache: (generation: Int, namesVersion: Int, shureDeviceIDs: Set<UUID>, needsSennheiser: Bool)?
+    /// Which receivers used variables need, as last worked out. Reading it starts nothing.
+    var wirelessUsage: (shureDeviceIDs: Set<UUID>, needsSennheiser: Bool)? {
+        wirelessUsageCache.map { ($0.shureDeviceIDs, $0.needsSennheiser) }
+    }
     /// Shure services by device, so the 2×/s refresh doesn't resolve each device's endpoint
     /// again for every channel. Cleared when devices change, and every few seconds in case
     /// a service was re-keyed some other way.

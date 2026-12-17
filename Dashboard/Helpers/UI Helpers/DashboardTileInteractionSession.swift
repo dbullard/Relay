@@ -57,6 +57,14 @@ final class DashboardTileInteractionSession {
     /// own `rect(in:)`.
     var activeSnapTileFrames: [UUID: CGRect] = [:]
 
+    /// Starts a group resize from zero. When nothing follows, nothing is applied at the end
+    /// either, so the last one's distance may still be here.
+    func beginGroupResize(followers: Set<UUID>) {
+        groupResizeFollowerIDs = followers
+        groupResizeHeightDelta = 0
+        groupResizeOffsetYDelta = 0
+    }
+
     func reset() {
         groupDragDelta = .zero
         groupDragFollowerIDs = []

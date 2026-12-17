@@ -34,6 +34,12 @@ final class TileFormattingMixedStateTests: XCTestCase {
         XCTAssertEqual(mixed.fields, [\DashboardTileModel.cornerRadius])
     }
 
+    func test_collapse_marksMixedWhenTilesDiffer() {
+        XCTAssertEqual(state([tile { $0.collapse = .down }, tile()]).fields, [\DashboardTileModel.collapse])
+        XCTAssertEqual(state([tile { $0.collapse = .down }, tile { $0.collapse = .up }]).fields, [\DashboardTileModel.collapse])
+        XCTAssertTrue(state([tile { $0.collapse = .up }, tile { $0.collapse = .up }]).fields.isEmpty)
+    }
+
     func test_defaultFontSize_matchesTheSameSizeSetExplicitly() {
         XCTAssertFalse(state([tile(), tile { $0.textFontSize = 24 }]).contains(\DashboardTileModel.textFontSize))
         XCTAssertTrue(state([tile(), tile { $0.textFontSize = 30 }]).contains(\DashboardTileModel.textFontSize))

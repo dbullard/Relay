@@ -20,6 +20,28 @@ Each tile has 8 resize handles — 4 edges and 4 corners — so you can resize h
 
 Tiles can be sized down to 44×44pt (previously 160×120pt), so compact button layouts and dense control grids fit much more tightly.
 
+## Collapse a tile in Live Mode
+
+Fold a tile down to a bar with its name, so things you need only a few times, such as quick commands or music, stay close without filling the dashboard.
+
+1. Select the tile.
+2. In the inspector, under **Tile Name**, turn on **Collapse in Live Mode**.
+3. Choose **Opens**: **Down** keeps the bar at the top of the tile, **Up** keeps it at the bottom.
+
+In Live Mode, press the bar to open the tile and press it again to fold it. On a Mac, **Escape** folds the last tile you opened. Tiles start folded each time you enter Live Mode, and each computer or iPad opens its own.
+
+An open tile fills the place and size you gave it and sits on top of any tiles there. You can put other tiles in the space a folded tile leaves, even with **Allow tiles to overlap** turned off in Settings.
+
+Everything inside a folded tile keeps running, including meters, video and alerts. Next to the name, the bar shows:
+
+- **Buttons**: how many are on, such as "2 on". This counts buttons that show a toggle or SPL logging.
+- **Music Player**: the song that is playing, "Paused" or "Fading out".
+- **A command that failed**: the bar turns red and names it. Open the tile to dismiss the error or run the command again.
+
+In Edit mode, collapsing tiles are folded too. Press the arrow on the bar to open one before you resize it. The rest of the bar selects and moves the tile.
+
+The bar takes a little height from the tile, so a very short tile may need to be taller. If you share a tab with another computer, update Relay on both: an older version turns collapsing off when it edits the tab.
+
 ## Option-drag snapping
 
 Hold **Option** while dragging a tile to snap it into a region of the canvas. A live preview shows where the tile will land before you release.
