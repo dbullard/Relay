@@ -731,6 +731,7 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
         AutomationHistory.shared?.appStarted()
         AIAccessController.shared.start()
         installQuitAndCloseKeyMonitor()
+        installQuitAppleEventHandler()
         retargetCloseMenuItem()
     }
 
@@ -769,6 +770,34 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
             default:
                 return event
             }
+        }
+    }
+
+    /// The Dock's Quit, logging out, restarting and scripts ask Relay to quit with an Apple
+    /// Event. While a sheet such as Home is open, AppKit refuses that quit by itself ("User
+    /// canceled") without asking `applicationShouldTerminate(_:)`, so Relay stayed open and
+    /// could hold up a logout. Relay answers it itself: with a sheet open it quits the way
+    /// Home's Quit does, which closes the sheet and asks about unsaved changes first.
+    private func installQuitAppleEventHandler() {
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleQuitAppleEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kCoreEventClass),
+            andEventID: AEEventID(kAEQuitApplication)
+        )
+    }
+
+    @objc private func handleQuitAppleEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        let sheetOpen = NSApp.windows.contains { $0.isVisible && $0.attachedSheet != nil }
+        switch AppTerminationCoordinator.routeForQuitFromOutside(sheetOpen: sheetOpen) {
+        case .relayQuit:
+            print("[Quit] Asked to quit from outside Relay with a sheet open; closing it first")
+            NotificationCenter.default.post(name: .dashboardAppTerminateRequested, object: nil)
+        case .appKitQuit:
+            // Returns only if the quit was cancelled. After .terminateLater it waits here for
+            // the answer, so whoever asked hears whether Relay quit.
+            NSApp.terminate(nil)
+            reply.setParam(NSAppleEventDescriptor(int32: Int32(userCanceledErr)), forKeyword: keyErrorNumber)
         }
     }
 
@@ -1119,7 +1148,27 @@ final class AppTerminationCoordinator {
     /// True while the "Quit Relay while sharing … with a DiGiCo iPad?" warning is open.
     private(set) var isConfirmingQuit = false
     /// Quits the app. Tests replace it.
-    var terminate: () -> Void = { NSApp.terminate(nil) }
+    var terminate: () -> Void = { AppTerminationCoordinator.closeAttachedSheetsAndQuit() }
+
+    /// AppKit ignores terminate(_:) while a sheet is attached to a window, without asking
+    /// `applicationShouldTerminate(_:)`: an alert left open (one Relay doesn't know to close
+    /// first) made Quit silently do nothing. By the time Relay's own Quit gets here, unsaved
+    /// changes have been dealt with, so whatever sheet is left is closed and Relay quits.
+    static func closeAttachedSheetsAndQuit() {
+        var closed = 0
+        while closed < 8, let window = NSApp.windows.first(where: { $0.attachedSheet != nil }),
+              let sheet = window.attachedSheet {
+            print("[Quit] Closing a sheet left open (\(type(of: sheet))) so Relay can quit")
+            window.endSheet(sheet)
+            closed += 1
+        }
+        if closed == 0 {
+            NSApp.terminate(nil)
+        } else {
+            // Let the sheets finish closing first; AppKit still sees them during this pass.
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+    }
 
     /// Shows the quit warning (`ask` returns true to go on quitting). Relay's own Quit
     /// asked for while it's open (Cmd+Q, the Quit menu) is dropped: AppKit quits on a
@@ -1129,6 +1178,20 @@ final class AppTerminationCoordinator {
         isConfirmingQuit = true
         defer { isConfirmingQuit = false }
         return ask()
+    }
+
+    /// How a quit asked for from outside Relay (the Dock, logging out, a script) is handled.
+    enum QuitFromOutsideRoute: Equatable {
+        /// Relay's own Quit, as Home's Quit button does it: closes sheets, then quits.
+        case relayQuit
+        /// AppKit's usual quit, through `applicationShouldTerminate(_:)`.
+        case appKitQuit
+    }
+
+    /// AppKit refuses a quit from outside while a sheet is open, so it goes through Relay's
+    /// own Quit then.
+    nonisolated static func routeForQuitFromOutside(sheetOpen: Bool) -> QuitFromOutsideRoute {
+        sheetOpen ? .relayQuit : .appKitQuit
     }
 
     /// How a quit is answered before the document flow: the quit warning first, then an

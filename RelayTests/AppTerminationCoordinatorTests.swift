@@ -9,6 +9,16 @@ import XCTest
 @MainActor
 final class AppTerminationCoordinatorTests: XCTestCase {
 
+    /// The Dock's Quit, logging out and scripts were refused by AppKit while Home (a sheet)
+    /// was open, so they go through Relay's own Quit, which closes the sheet first.
+    func testQuitFromOutsideWithASheetOpenUsesRelaysOwnQuit() {
+        XCTAssertEqual(AppTerminationCoordinator.routeForQuitFromOutside(sheetOpen: true), .relayQuit)
+    }
+
+    func testQuitFromOutsideWithNoSheetUsesAppKitsQuit() {
+        XCTAssertEqual(AppTerminationCoordinator.routeForQuitFromOutside(sheetOpen: false), .appKitQuit)
+    }
+
     func testQuitDecidedInsideShouldTerminateIsReturnedNotReplied() {
         let coordinator = AppTerminationCoordinator()
         coordinator.beginInteractiveTermination()
