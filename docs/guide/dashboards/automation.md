@@ -59,6 +59,8 @@ You can also put it on a Button tile or an **App Control** node: **Hold automati
 
 **With linked computers**, holding on any of them holds the computer that sends this dashboard's automations. If that computer can't be reached or runs an older Relay, a message says it isn't held and offers **Hold Here Instead**, which moves the automations to this computer and holds them.
 
+**Dashboards shared with Relay 2.3.3 or earlier** still open there, but an **App Control** node set to a Hold command only shows "No selected devices to refresh". If that Relay saves the dashboard, set the node's command again.
+
 ## The same dashboard on two computers
 
 When the same dashboard is open on two computers on one network, only one of them sends.

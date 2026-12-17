@@ -776,19 +776,43 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
             case id
             case actionKind
             case refreshDeviceOptions
+            case holdCommand
         }
+
+        /// Refreshes the names of no devices, so it does nothing but show a notice.
+        private static let standInKind = ActionKind.resyncDeviceNames
+        private static let standInOptions = AppControlRefreshDeviceOptions(targetScope: .selectedDevices)
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+            if let hold = try? container.decodeIfPresent(ActionKind.self, forKey: .holdCommand), hold.holdsOrResumes {
+                actionKind = hold
+                refreshDeviceOptions = AppControlRefreshDeviceOptions()
+                return
+            }
+            if let name = try container.decodeIfPresent(String.self, forKey: .actionKind), ActionKind(rawValue: name) == nil {
+                // A command a newer Relay added: do nothing, rather than fail to open the dashboard.
+                actionKind = Self.standInKind
+                refreshDeviceOptions = Self.standInOptions
+                return
+            }
             actionKind = try container.decodeIfPresent(ActionKind.self, forKey: .actionKind) ?? .selectNextTab
             refreshDeviceOptions = try container.decodeIfPresent(AppControlRefreshDeviceOptions.self, forKey: .refreshDeviceOptions)
                 ?? AppControlRefreshDeviceOptions()
         }
 
+        /// 2.3.3 and earlier can't open a dashboard with a command they don't know, so a Hold
+        /// command is written as the stand-in, with the real one in `holdCommand`.
         func encode(to encoder: Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(id, forKey: .id)
+            if actionKind.holdsOrResumes {
+                try container.encode(Self.standInKind, forKey: .actionKind)
+                try container.encode(Self.standInOptions, forKey: .refreshDeviceOptions)
+                try container.encode(actionKind, forKey: .holdCommand)
+                return
+            }
             try container.encode(actionKind, forKey: .actionKind)
             try container.encode(refreshDeviceOptions, forKey: .refreshDeviceOptions)
         }
