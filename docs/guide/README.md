@@ -51,6 +51,7 @@ These pages live in the repository so they can be improved with pull requests. F
 - [Permissions](app/permissions.md)
 - [Import from your previous Relay](app/import-from-previous-relay.md)
 - [Updates](app/updates.md)
+- [AI Access](app/ai-access.md) (Preview feature, Mac only)
 - [Preview features](app/preview-features.md)
 - [Getting help](app/support.md)
 - [Troubleshooting](troubleshooting.md)

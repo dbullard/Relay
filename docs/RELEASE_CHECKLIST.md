@@ -14,6 +14,9 @@ A source push is not a signed app release. There is no automatic deployment or d
 - [ ] Keep the same bundle identifier (`app.relay.Relay`) and signing identity as the previous release so users keep their settings.
 - [ ] Review dependency licenses, NDI runtime packaging, and required notices.
 - [ ] Sign and notarize using an authorized release identity.
+- [ ] Verify the AI Access helper: `codesign --verify --deep --strict Relay.app` passes, `codesign -dv Relay.app/Contents/Helpers/relay-mcp` shows the app's team and the `runtime` flag, `lipo -archs` shows both `x86_64` and `arm64`, and `spctl -a -vv Relay.app` accepts the stapled app.
+- [ ] With AI Access on, ask Claude "What's wrong with my Relay dashboard?" and confirm the request appears in **Settings → AI Access**.
+- [ ] If `AIAccessRequest.currentVersion` went up, update with an AI app open and confirm it says "Relay was updated. Quit and reopen your AI app."
 - [ ] Verify the signed download on a separate Mac.
 - [ ] Publish a release only after maintainers explicitly approve it; never commit credentials, signatures, or proprietary runtime binaries to source.
 
