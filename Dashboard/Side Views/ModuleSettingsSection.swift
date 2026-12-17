@@ -109,12 +109,13 @@ struct ModuleSettingsAdvancedSection<Content: View>: View {
     }
 }
 
-/// The ↺ glyph for reset buttons: small to look at, with a full-size hit target
-/// (28pt on macOS, 44pt on iPad).
-struct InspectorResetButtonLabel: View {
+/// A glyph button in the settings (↺, remove, move up): small to look at, with a full-size
+/// hit target (28pt on macOS, 44pt on iPad).
+struct InspectorGlyphButtonLabel: View {
+    let systemImage: String
     let font: Font
 
-    private static var minimumHitSize: CGFloat {
+    static var minimumHitSize: CGFloat {
         #if os(iOS)
         return 44
         #else
@@ -123,10 +124,19 @@ struct InspectorResetButtonLabel: View {
     }
 
     var body: some View {
-        Image(systemName: "arrow.counterclockwise")
+        Image(systemName: systemImage)
             .font(font)
             .frame(minWidth: Self.minimumHitSize, minHeight: Self.minimumHitSize)
             .contentShape(Rectangle())
+    }
+}
+
+/// The ↺ glyph for reset buttons.
+struct InspectorResetButtonLabel: View {
+    let font: Font
+
+    var body: some View {
+        InspectorGlyphButtonLabel(systemImage: "arrow.counterclockwise", font: font)
     }
 }
 

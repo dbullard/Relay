@@ -35,11 +35,11 @@ Relay provides several utility modules that help you structure your dashboard, d
 - **Setup:** Add a Button module, then add one or more buttons to it — a single Button module now holds a group of buttons sharing a common layout and style, not just one. Customize each button's label, icon, and color individually, and choose a grid layout for the group.
 - **Icon picker:** A searchable popover across roughly 340 SF Symbols, replacing the older preset grid and free-text entry — type to filter instead of scrolling or typing an exact symbol name.
 - **Features:**
-  - **Interaction mode:** Momentary (fires while held) or Toggle (flips on/off).
-  - **Confirmation:** Optionally require a confirm step before the button fires, with a custom title and message — useful for anything destructive or hard to undo live.
+  - **Press type:** Momentary (runs once per press) or Toggle (also flips the button on and off). A press counts when you let go; slide off the button first to cancel it.
+  - **Ask before running:** Asks you to confirm before the button does anything, including its linked automations. Write your own question and message, or leave them blank to have it name the button — useful for anything destructive or hard to undo live.
   - **Cooldown:** Set a minimum interval between presses to prevent accidental double-fires.
-  - **Availability:** Restrict a button to Live Mode only, Edit Mode only, or always available, and optionally disable it while its action is running or during its cooldown.
-  - **Feedback:** Animate on press, show a running indicator while the action executes, and show a result badge for a configurable duration afterward.
+  - **Works in:** Live Mode only, Edit mode only, or always.
+  - **Advanced:** The delay between commands, whether presses are ignored while the button is running, and what the button shows as it's pressed, runs and finishes.
   - Buttons can trigger in-app actions directly (like clearing transcriptions or SPL logs) or be bound to Manual Triggers in Automation View to kick off larger automated workflows.
 
 ### Picker
