@@ -19,8 +19,8 @@ nonisolated struct AIAccessSetup: Equatable {
         hasToMove = !app.hasPrefix("/Applications/") && !app.hasPrefix(home.appendingPathComponent("Applications").path + "/")
     }
 
-    /// For the Terminal.
-    var claudeCodeCommand: String { "claude mcp add --transport stdio relay -- \(Self.quoted(helperPath))" }
+    /// For the Terminal. Without `--scope user`, it would only work in the folder it was pasted in.
+    var claudeCodeCommand: String { "claude mcp add --scope user --transport stdio relay -- \(Self.quoted(helperPath))" }
 
     /// For the Claude desktop app's settings file.
     var claudeDesktopJSON: String {

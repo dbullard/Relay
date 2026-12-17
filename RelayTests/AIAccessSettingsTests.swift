@@ -36,11 +36,11 @@ final class AIAccessSettingsTests: XCTestCase {
     func testSetupTextQuotesAPathWithSpaces() {
         let home = URL(fileURLWithPath: "/Users/someone")
         let plain = AIAccessSetup(appURL: URL(fileURLWithPath: "/Applications/Relay.app"), home: home)
-        XCTAssertEqual(plain.claudeCodeCommand, "claude mcp add --transport stdio relay -- /Applications/Relay.app/Contents/Helpers/relay-mcp")
+        XCTAssertEqual(plain.claudeCodeCommand, "claude mcp add --scope user --transport stdio relay -- /Applications/Relay.app/Contents/Helpers/relay-mcp")
         XCTAssertFalse(plain.hasToMove)
         let spaced = AIAccessSetup(appURL: URL(fileURLWithPath: "/Applications/Sunday's Apps/Relay 2.app"), home: home)
         XCTAssertEqual(spaced.claudeCodeCommand,
-                       "claude mcp add --transport stdio relay -- '/Applications/Sunday'\\''s Apps/Relay 2.app/Contents/Helpers/relay-mcp'")
+                       "claude mcp add --scope user --transport stdio relay -- '/Applications/Sunday'\\''s Apps/Relay 2.app/Contents/Helpers/relay-mcp'")
         let settings = try? JSONSerialization.jsonObject(with: Data(spaced.claudeDesktopJSON.utf8)) as? [String: [String: [String: String]]]
         XCTAssertEqual(settings?["mcpServers"]?["relay"]?["command"], spaced.helperPath)
     }
