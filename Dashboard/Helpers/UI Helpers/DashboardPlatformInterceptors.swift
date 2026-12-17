@@ -349,9 +349,9 @@ struct DeleteKeyCatcher: NSViewRepresentable {
         override func cancelOperation(_ sender: Any?) {
             if isTutorialPresented {
                 onTutorialEscape?()
-                return
             }
-            super.cancelOperation(sender)
+            // Nothing else to cancel. NSView doesn't implement this method, so calling
+            // `super` would raise an exception.
         }
 
         override func keyDown(with event: NSEvent) {

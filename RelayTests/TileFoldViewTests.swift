@@ -135,4 +135,21 @@ final class TileFoldViewTests: XCTestCase {
         XCTAssertFalse(DeleteKeyCatcher.handlesEscape(keyCode: 51, onEscape: { called = true; return true }))
         XCTAssertFalse(called)
     }
+
+    /// With nothing open, AppKit turns Escape into `cancelOperation` on the canvas. NSView has
+    /// no such method of its own, so passing it to `super` raised an exception.
+    func test_escapeWithNothingOpen_raisesNothing() throws {
+        let catcher = DeleteKeyCatcher(
+            isTutorialPresented: false, onTutorialArrow: { _ in }, onTutorialEscape: {},
+            onEscape: { false }, onDelete: {}, onSelectAll: {}, onArrowKey: { _, _ in },
+            isTextInputActive: true
+        )
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = NSHostingView(rootView: catcher)
+        window.contentView?.layoutSubtreeIfNeeded()
+        DeleteKeyCatcher.takeKeyboard(in: window)
+        let canvas = try XCTUnwrap(window.firstResponder as? NSView)
+        XCTAssertTrue(canvas.responds(to: #selector(NSResponder.cancelOperation(_:))), "the canvas has the keyboard")
+        _ = canvas.perform(#selector(NSResponder.cancelOperation(_:)), with: nil)
+    }
 }
