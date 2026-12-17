@@ -20,6 +20,8 @@ struct DashboardTileResizeHandlesLayer: View {
     /// What an edge stops at when overlap is off (see `TileFoldLayout.resizeObstacles`).
     let resizeObstacles: [CGRect]
     let allowTileOverlap: Bool
+    /// The fold arrow's place, where no handle takes a click or touch.
+    let keepClear: CGRect?
     let interactionSession: DashboardTileInteractionSession
     let onResizeBegan: () -> Void
     let onResizeEnded: () -> Void
@@ -75,7 +77,8 @@ struct DashboardTileResizeHandlesLayer: View {
                 showsIndicator: showsIndicator,
                 isEnabled: canResize,
                 dragState: dragState,
-                hitTestTileSize: size
+                hitTestTileSize: size,
+                keepClear: keepClear
             )
 
             let topRightHandle = ResizeHandle(
@@ -99,7 +102,8 @@ struct DashboardTileResizeHandlesLayer: View {
                 showsIndicator: showsIndicator,
                 isEnabled: canResize,
                 dragState: dragState,
-                hitTestTileSize: size
+                hitTestTileSize: size,
+                keepClear: keepClear
             )
 
             let topLeftHandle = ResizeHandle(
@@ -123,7 +127,8 @@ struct DashboardTileResizeHandlesLayer: View {
                 showsIndicator: showsIndicator,
                 isEnabled: canResize,
                 dragState: dragState,
-                hitTestTileSize: size
+                hitTestTileSize: size,
+                keepClear: keepClear
             )
 
             let leftEdgeHandle = ResizeHandle(
@@ -147,7 +152,8 @@ struct DashboardTileResizeHandlesLayer: View {
                 showsIndicator: showsIndicator,
                 isEnabled: canResize,
                 dragState: dragState,
-                hitTestTileSize: size
+                hitTestTileSize: size,
+                keepClear: keepClear
             )
 
             let bottomLeftHandle = ResizeHandle(
@@ -171,7 +177,8 @@ struct DashboardTileResizeHandlesLayer: View {
                 showsIndicator: showsIndicator,
                 isEnabled: canResize,
                 dragState: dragState,
-                hitTestTileSize: size
+                hitTestTileSize: size,
+                keepClear: keepClear
             )
 
             let rightEdgeHandle = ResizeHandle(
@@ -195,7 +202,8 @@ struct DashboardTileResizeHandlesLayer: View {
                 showsIndicator: showsIndicator,
                 isEnabled: canResize,
                 dragState: dragState,
-                hitTestTileSize: size
+                hitTestTileSize: size,
+                keepClear: keepClear
             )
 
             let bottomEdgeHandle = ResizeHandle(
@@ -219,7 +227,8 @@ struct DashboardTileResizeHandlesLayer: View {
                 showsIndicator: showsIndicator,
                 isEnabled: canResize,
                 dragState: dragState,
-                hitTestTileSize: size
+                hitTestTileSize: size,
+                keepClear: keepClear
             )
 
             let topEdgeHandle = ResizeHandle(
@@ -243,7 +252,8 @@ struct DashboardTileResizeHandlesLayer: View {
                 showsIndicator: showsIndicator,
                 isEnabled: canResize,
                 dragState: dragState,
-                hitTestTileSize: size
+                hitTestTileSize: size,
+                keepClear: keepClear
             )
 
             ZStack {
@@ -273,6 +283,7 @@ struct DashboardTileResizeHandlesLayer: View {
                     halo: halo,
                     isEnabled: canResize,
                     allowedOrientations: isGroupResizeMode ? [.vertical, .verticalTop] : nil,
+                    keepClear: keepClear,
                     controllers: [
                         .diagonal: bottomRightHandle.controller,
                         .diagonalTopRight: topRightHandle.controller,

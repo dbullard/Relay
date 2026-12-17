@@ -140,6 +140,8 @@ struct ResizeHandle: View {
     /// auto-sized tiles that render taller; the move-drag guard and the handles
     /// layer use the rendered size.
     let hitTestTileSize: CGSize?
+    /// A part of the tile this handle leaves to another control (see `TileFoldLayout.arrowRect`).
+    let keepClear: CGRect?
     init(
         size: CGSize?,
         defaultSize: CGSize,
@@ -161,7 +163,8 @@ struct ResizeHandle: View {
         showsIndicator: Bool = false,
         isEnabled: Bool = true,
         dragState: ResizeHandleDragState,
-        hitTestTileSize: CGSize? = nil
+        hitTestTileSize: CGSize? = nil,
+        keepClear: CGRect? = nil
     ) {
         self.size = size
         self.defaultSize = defaultSize
@@ -184,6 +187,7 @@ struct ResizeHandle: View {
         self.isEnabled = isEnabled
         self.dragState = dragState
         self.hitTestTileSize = hitTestTileSize
+        self.keepClear = keepClear
     }
     private func resetDragState() {
         dragState.reset()
@@ -373,7 +377,10 @@ struct ResizeHandle: View {
             indicator
         }
         .frame(width: handleHitSize, height: handleHitSize)
-        .contentShape(Rectangle())
+        .contentShape(
+            DashboardTileResizeHandleLayout(size: hitTestTileSize ?? size ?? defaultSize)
+                .touchArea(for: orientation, radius: hitRadius, keepClear: keepClear)
+        )
         .allowsHitTesting(isEnabled)
         .highPriorityGesture(gesture)
         #endif
@@ -568,6 +575,7 @@ struct DashboardResizeInteractionSurface: NSViewRepresentable {
     /// When non-nil, only these orientations are eligible for hit-testing
     /// (used in group-resize mode, which only allows vertical handles).
     let allowedOrientations: Set<ResizeHandleOrientation>?
+    let keepClear: CGRect?
     let controllers: [ResizeHandleOrientation: ResizeHandleController]
 
     func makeNSView(context: Context) -> ResizeInteractionNSView {
@@ -585,6 +593,7 @@ struct DashboardResizeInteractionSurface: NSViewRepresentable {
         view.halo = halo
         view.isEnabled = isEnabled
         view.allowedOrientations = allowedOrientations
+        view.keepClear = keepClear
         view.controllers = controllers
     }
 
@@ -593,6 +602,7 @@ struct DashboardResizeInteractionSurface: NSViewRepresentable {
         var halo: CGFloat = 0
         var isEnabled: Bool = true
         var allowedOrientations: Set<ResizeHandleOrientation>?
+        var keepClear: CGRect?
         var controllers: [ResizeHandleOrientation: ResizeHandleController] = [:]
         var isDragging: Bool = false
 
@@ -627,7 +637,8 @@ struct DashboardResizeInteractionSurface: NSViewRepresentable {
             guard let hit = layout.closestHandle(
                 to: layoutPoint,
                 within: hitRadius,
-                allowedOrientations: allowedOrientations
+                allowedOrientations: allowedOrientations,
+                keepClear: keepClear
             ) else {
                 return nil
             }

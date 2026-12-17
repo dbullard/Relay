@@ -26,6 +26,20 @@ enum TileFoldLayout {
         return CGRect(x: 0, y: y, width: size.width, height: height)
     }
 
+    /// The bar's arrow, which resize handles must leave clear. It stops short of the tile's
+    /// edges, so the corner beside it can still be dragged. Nil on a tile that doesn't collapse.
+    static func arrowRect(tile: DashboardTileModel, size: CGSize) -> CGRect? {
+        guard tile.collapse != nil else { return nil }
+        let row = nameRowRect(tile: tile, size: size)
+        let edge: CGFloat = 12
+        return CGRect(
+            x: row.maxX - 44,
+            y: tile.collapse == .up ? row.minY : row.minY + edge,
+            width: 44 - edge,
+            height: max(0, row.height - edge)
+        )
+    }
+
     /// The part of the canvas no other tile may cover when overlap is off. Other tiles can
     /// sit in the space a folded tile leaves, so a collapsing tile only claims its bar.
     static func overlapRect(tile: DashboardTileModel, size: CGSize, offset: CGSize) -> CGRect {

@@ -474,6 +474,7 @@ struct DashboardTileContainer: View {
             otherTileRects: otherTileRects,
             resizeObstacles: TileFoldLayout.resizeObstacles(for: tile, size: size, others: others),
             allowTileOverlap: allowTileOverlap,
+            keepClear: TileFoldLayout.arrowRect(tile: tile, size: size),
             interactionSession: interactionSession,
             onResizeBegan: {
                 isTileResizeActive = true
@@ -803,6 +804,7 @@ struct DashboardTileContainer: View {
 
     private func isInResizeHandleHitArea(_ point: CGPoint, size: CGSize) -> Bool {
         guard !isLiveMode, isSelected, !isFolded else { return false }
+        if let arrow = TileFoldLayout.arrowRect(tile: tile, size: size), arrow.contains(point) { return false }
 
         // Match the resize handles' hit radius (constant on screen at any zoom) so
         // the move-drag gesture defers to them anywhere the resize cursor is shown.

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Relay
 
@@ -52,5 +53,45 @@ final class TileFoldEditingTests: XCTestCase {
         let down = tile(.down, y: 100)
         XCTAssertTrue(TileFoldLayout.isInNameRow(tapY: 110, tile: down, size: size, tileTopY: 100))
         XCTAssertFalse(TileFoldLayout.isInNameRow(tapY: 110, tile: tile(nil, y: 100), size: size, tileTopY: 100))
+    }
+
+    // MARK: - Resize handles and the arrow
+
+    private func arrowCentre(_ collapse: TileCollapse) -> CGPoint {
+        CGPoint(x: size.width - 22, y: collapse == .down ? 22 : size.height - 22)
+    }
+
+    func test_resizeHandles_leaveTheArrowClear() throws {
+        let layout = DashboardTileResizeHandleLayout(size: size)
+        for collapse in TileCollapse.allCases {
+            let arrow = try XCTUnwrap(TileFoldLayout.arrowRect(tile: tile(collapse), size: size))
+            XCTAssertNotNil(layout.closestHandle(to: arrowCentre(collapse), within: 30))
+            XCTAssertNil(layout.closestHandle(to: arrowCentre(collapse), within: 30, keepClear: arrow))
+        }
+        XCTAssertNil(TileFoldLayout.arrowRect(tile: tile(nil), size: size))
+    }
+
+    func test_cornerBesideTheArrow_stillResizes() {
+        let layout = DashboardTileResizeHandleLayout(size: size)
+        let down = TileFoldLayout.arrowRect(tile: tile(.down), size: size)
+        let up = TileFoldLayout.arrowRect(tile: tile(.up), size: size)
+        XCTAssertEqual(layout.closestHandle(to: layout.topRight, within: 22, keepClear: down)?.orientation, .diagonalTopRight)
+        XCTAssertEqual(layout.closestHandle(to: layout.bottomRight, within: 22, keepClear: up)?.orientation, .diagonal)
+    }
+
+    /// iPad handles take touches anywhere in a square around their knob.
+    func test_iPadHandleTouchArea_leavesTheArrowClear() {
+        let layout = DashboardTileResizeHandleLayout(size: size)
+        let touch = layout.touchArea(
+            for: .diagonalTopRight, radius: 22, keepClear: TileFoldLayout.arrowRect(tile: tile(.down), size: size)
+        )
+        // In the handle's own space, whose centre is the knob.
+        func inHandle(_ point: CGPoint) -> CGPoint {
+            CGPoint(x: point.x - layout.topRight.x + 22, y: point.y - layout.topRight.y + 22)
+        }
+        XCTAssertFalse(touch.contains(inHandle(arrowCentre(.down))))
+        XCTAssertTrue(touch.contains(inHandle(layout.topRight)))
+        XCTAssertTrue(touch.contains(inHandle(CGPoint(x: size.width + 10, y: -10))))
+        XCTAssertTrue(layout.touchArea(for: .diagonalTopRight, radius: 22, keepClear: nil).contains(inHandle(arrowCentre(.down))))
     }
 }

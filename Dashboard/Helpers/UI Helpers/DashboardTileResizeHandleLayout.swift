@@ -46,12 +46,15 @@ struct DashboardTileResizeHandleLayout {
     /// Returns the handle whose center is closest to `point`, provided that
     /// distance is within `hitRadius`. When `allowedOrientations` is
     /// non-nil, only handles with an orientation in that set are considered.
+    /// No handle takes a point inside `keepClear`.
     /// Returns `nil` if no eligible handle is within range.
     func closestHandle(
         to point: CGPoint,
         within hitRadius: CGFloat = DashboardTileResizeHandleLayout.hitHalo,
-        allowedOrientations: Set<ResizeHandleOrientation>? = nil
+        allowedOrientations: Set<ResizeHandleOrientation>? = nil,
+        keepClear: CGRect? = nil
     ) -> Handle? {
+        if let keepClear, keepClear.contains(point) { return nil }
         var best: Handle?
         var bestDistance = hitRadius
 
@@ -67,5 +70,15 @@ struct DashboardTileResizeHandleLayout {
         }
 
         return best
+    }
+
+    /// Where a handle takes touches on iPad: a square around its center, less `keepClear`,
+    /// in the space of a `radius * 2` view centered on the handle.
+    func touchArea(for orientation: ResizeHandleOrientation, radius: CGFloat, keepClear: CGRect?) -> Path {
+        let square = Path(CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2))
+        guard let keepClear,
+              let center = allHandles.first(where: { $0.orientation == orientation })?.center
+        else { return square }
+        return square.subtracting(Path(keepClear.offsetBy(dx: radius - center.x, dy: radius - center.y)))
     }
 }
