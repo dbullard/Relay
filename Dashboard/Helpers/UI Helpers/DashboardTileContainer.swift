@@ -168,10 +168,6 @@ struct DashboardTileContainer: View {
     /// Recognises a double-click from two single taps, so one exclusive tap gesture
     /// handles both (see the tap gesture in `tileContainerView`).
     @State private var tapSequence = DashboardTileTapSequence()
-    /// Renaming the tile in place, after a double-click on its name row.
-    @State private var isRenamingTitle = false
-    @State private var titleDraft = ""
-    @FocusState private var isTitleFieldFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func moduleKindDiagnosticsKey(_ kind: DashboardModuleKind) -> String {
@@ -884,7 +880,6 @@ struct DashboardTileContainer: View {
             activeSnapEdges: activeSnapEdges,
             isLiveMode: isLiveMode,
             isFolded: isFolded,
-            isRenaming: isRenamingTitle && !isLiveMode,
             onToggleFold: toggleFold
         ) {
             tileView(size: size)
@@ -892,11 +887,6 @@ struct DashboardTileContainer: View {
         }
 
         let interactiveTile = coreTile
-            .overlay(alignment: tile.collapse == .up ? .bottom : .top) {
-                if isRenamingTitle && !isLiveMode {
-                    inlineTitleEditor
-                }
-            }
             // The tile body's hit shape. It must come before the overlays: applied
             // after them it clipped hit-testing to the tile's rectangle, so the half
             // of each resize handle's hit area that reaches past the edge never got
@@ -1234,8 +1224,7 @@ struct DashboardTileContainer: View {
         let tileWithGestures = interactiveTile
             // Let explicit child controls, like rundown column resize handles,
             // own their drag gestures without also moving the entire tile.
-            // Not while renaming in place, so dragging across the name selects text.
-            .gesture(dragGesture, including: (isLiveMode || isMoveGestureSuspended || isRenamingTitle) ? .subviews : .gesture)
+            .gesture(dragGesture, including: (isLiveMode || isMoveGestureSuspended) ? .subviews : .gesture)
             // One exclusive single-tap gesture handles both click and double-click.
             // Exclusive (`.gesture`), so a Button or text field inside the tile wins
             // its own clicks and they don't select or open the tile. Single-count,
@@ -1243,7 +1232,7 @@ struct DashboardTileContainer: View {
             // every click wait ~300ms for it to fail. `tapSequence` spots the
             // second click of a double-click instead.
             .gesture(
-                SpatialTapGesture().onEnded { value in handleTileTap(at: value.location) },
+                TapGesture().onEnded { handleTileTap() },
                 including: editingGestureMask
             )
             .contextMenu {
@@ -1313,84 +1302,18 @@ struct DashboardTileContainer: View {
         }
     }
 
-    private func handleTileTap(at location: CGPoint) {
+    /// A double-click opens the editor wherever on the tile it lands, the name row included.
+    private func handleTileTap() {
         guard tapSequence.registerTap(at: Date(), doubleTapInterval: Self.doubleTapInterval) == .double else {
             handleSingleTap()
             return
         }
         pendingSelectionCollapse?.cancel()
         pendingSelectionCollapse = nil
-        // A double-click on the name row renames the tile there, rather than opening it.
-        // The tap gesture sits outside the `.offset` that places the tile on the canvas,
-        // so its location includes that offset.
-        let tileTopY = tile.offset.height + dragOffset.height + groupResizeRenderOffsetYDelta
-        if !isLiveMode,
-           TileFoldLayout.isInNameRow(tapY: location.y, tile: tile, size: effectiveSize, tileTopY: tileTopY) {
-            actions.primarySelect(tileID: tile.id)
-            titleDraft = tile.name
-            isRenamingTitle = true
-            return
-        }
         if !isInMultiSelection {
             actions.primarySelect(tileID: tile.id)
         }
         actions.editRequested(tileID: tile.id, selectFirstModule: true)
-    }
-
-    /// The name row as a text field, drawn over the header in its own style.
-    private var inlineTitleEditor: some View {
-        let style = tile.titleStyle ?? .standard
-        let look = TileRenameFieldLook(tile: tile)
-        let isAtBottom = tile.collapse == .up
-        return TextField(
-            TileTitleHeader.text(
-                name: "",
-                index: tab.tiles.firstIndex(where: { $0.id == tile.id }),
-                capitalization: .normal
-            ),
-            text: $titleDraft
-        )
-            .textFieldStyle(.plain)
-            .font(.system(size: style.fontSize, weight: style.fontWeight.swiftUIFontWeight))
-            .foregroundStyle(style.color.swiftUIColor)
-            .multilineTextAlignment(TileTitleHeader.textAlignment(for: look.alignment))
-            .lineLimit(1)
-            .padding(.horizontal, look.inset)
-            .frame(maxWidth: .infinity, alignment: TileTitleHeader.frameAlignment(for: look.alignment))
-            .frame(height: tile.titleHeaderHeight)
-            .background(style.style == .bar ? style.barColor.swiftUIColor : Color.black.opacity(0.6))
-            .clipShape(UnevenRoundedRectangle(
-                topLeadingRadius: isAtBottom && !isFolded ? 0 : tileCornerRadius,
-                bottomLeadingRadius: isAtBottom || isFolded ? tileCornerRadius : 0,
-                bottomTrailingRadius: isAtBottom || isFolded ? tileCornerRadius : 0,
-                topTrailingRadius: isAtBottom && !isFolded ? 0 : tileCornerRadius,
-                style: .continuous
-            ))
-            .focused($isTitleFieldFocused)
-            .onSubmit { finishTitleRename(commit: true) }
-            #if os(macOS)
-            .onExitCommand { finishTitleRename(commit: false) }
-            #endif
-            .onChange(of: isTitleFieldFocused) { _, focused in
-                if !focused { finishTitleRename(commit: true) }
-            }
-            // Deferred: asked for in onAppear itself, before the field is in the window,
-            // macOS drops the request and the keys stay with whatever had focus.
-            .onAppear { DispatchQueue.main.async { isTitleFieldFocused = true } }
-            // Live Mode (or anything else) taking the field away keeps the typed name,
-            // as clicking away does; otherwise the rename stayed pending until edit mode.
-            .onDisappear { finishTitleRename(commit: true) }
-            .accessibilityLabel("Tile name")
-    }
-
-    /// Ends in-place renaming; Return or clicking away keeps the name, Esc drops it.
-    private func finishTitleRename(commit: Bool) {
-        guard isRenamingTitle else { return }
-        isRenamingTitle = false
-        isTitleFieldFocused = false
-        if commit {
-            actions.renameTile(tileID: tile.id, name: titleDraft)
-        }
     }
 
     private func handleSingleTap() {

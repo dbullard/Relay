@@ -214,18 +214,6 @@ struct TileFoldBarFace: View {
     }
 }
 
-/// How the rename field sits on a tile's name row or bar, so the name stays put as it's edited.
-struct TileRenameFieldLook: Equatable {
-    var inset: CGFloat
-    var alignment: TextJustificationStyle
-
-    init(tile: DashboardTileModel) {
-        let isOnBar = tile.collapse != nil
-        inset = isOnBar ? TileFoldBarFace.leadingInset : max(10, tile.resolvedContentPadding)
-        alignment = isOnBar ? .leading : (tile.titleStyle ?? .standard).alignment
-    }
-}
-
 /// Folding hides whatever has the keyboard, so typing must stop going there.
 @MainActor
 enum TileFoldKeyboard {

@@ -92,12 +92,6 @@ enum TileFoldLayout {
         return selected.subtracting(folded).subtracting([resizedID])
     }
 
-    /// Whether a tap lands on the tile's name or bar. `tapY` and `tileTopY` share one space.
-    static func isInNameRow(tapY: CGFloat, tile: DashboardTileModel, size: CGSize, tileTopY: CGFloat) -> Bool {
-        let row = nameRowRect(tile: tile, size: size)
-        return TileTitleHeader.isInNameRow(tapY: tapY, tileTopY: tileTopY + row.minY, headerHeight: row.height)
-    }
-
     /// The tile's name, or its first module's when it has none.
     static func barName(tile: DashboardTileModel, index: Int?) -> String {
         var name = tile.name.trimmingCharacters(in: .whitespacesAndNewlines)

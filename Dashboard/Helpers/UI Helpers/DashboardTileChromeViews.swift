@@ -38,15 +38,7 @@ enum TileTitleHeader {
         }
     }
 
-    /// Whether a tap lands in the name row. `tapY` and `tileTopY` share one space:
-    /// the tile's tap gesture sits outside the offset that places it on the canvas.
-    static func isInNameRow(tapY: CGFloat, tileTopY: CGFloat, headerHeight: CGFloat) -> Bool {
-        let y = tapY - tileTopY
-        return y >= 0 && y < headerHeight
-    }
-
-    /// Where the name sits in its row. The header and the in-place editor share it, so
-    /// the text stays put when a double-click turns the name into a field.
+    /// Where the name sits in its row.
     static func frameAlignment(for alignment: TextJustificationStyle) -> Alignment {
         switch alignment {
         case .leading: return .leading

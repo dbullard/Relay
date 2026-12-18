@@ -46,15 +46,6 @@ final class TileFoldEditingTests: XCTestCase {
         XCTAssertEqual(obstacles, [CGRect(x: 0, y: 0, width: 260, height: 44)])
     }
 
-    func test_renameRow_followsTheBar() {
-        let up = tile(.up, y: 100)
-        XCTAssertTrue(TileFoldLayout.isInNameRow(tapY: 270, tile: up, size: size, tileTopY: 100))
-        XCTAssertFalse(TileFoldLayout.isInNameRow(tapY: 110, tile: up, size: size, tileTopY: 100))
-        let down = tile(.down, y: 100)
-        XCTAssertTrue(TileFoldLayout.isInNameRow(tapY: 110, tile: down, size: size, tileTopY: 100))
-        XCTAssertFalse(TileFoldLayout.isInNameRow(tapY: 110, tile: tile(nil, y: 100), size: size, tileTopY: 100))
-    }
-
     // MARK: - Resize handles and the arrow
 
     private func arrowCentre(_ collapse: TileCollapse) -> CGPoint {
@@ -162,22 +153,5 @@ final class TileFoldEditingTests: XCTestCase {
         XCTAssertEqual(session.groupResizeFollowerIDs, [follower])
         XCTAssertEqual(session.groupResizeHeightDelta, 0)
         XCTAssertEqual(session.groupResizeOffsetYDelta, 0)
-    }
-
-    // MARK: Renaming
-
-    /// The field takes the name's place on the bar, so it must line up with it.
-    func test_renameField_linesUpWithTheBar() {
-        var tile = DashboardTileModel(name: "Lights", kind: .empty, offset: .zero)
-        var style = TileTitleStyle.standard
-        style.alignment = .center
-        tile.titleStyle = style
-        let plain = TileRenameFieldLook(tile: tile)
-        XCTAssertEqual(plain.alignment, .center)
-
-        tile.collapse = .down
-        let onBar = TileRenameFieldLook(tile: tile)
-        XCTAssertEqual(onBar.inset, TileFoldBarFace.leadingInset)
-        XCTAssertEqual(onBar.alignment, .leading)
     }
 }

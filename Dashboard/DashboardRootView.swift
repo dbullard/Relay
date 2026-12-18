@@ -8152,7 +8152,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             undoBridge.registerUndo(actionName: actionName, undoManager: systemUndoManager)
         }
 
-        /// Every rename (inspector, the tile itself, Rename Tile…, the Overview) comes here:
+        /// Every rename (inspector, Rename Tile…, the Overview) comes here:
         /// one "Rename Tile" undo step, and nothing at all when the name didn't change.
         private func renameTile(_ tileID: UUID, inTab tabID: UUID, to name: String) {
             guard let renamed = DashboardTabIdentityMutation.renamedTile(tileID, tabID: tabID, to: name, in: tabs) else { return }
@@ -10460,9 +10460,6 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
         canvasActions.onUndoSnapshot = { title in
             pushUndoSnapshot(title)
-        }
-        canvasActions.onRenameTile = { tileID, name in
-            renameTile(tileID, inTab: tabBinding.wrappedValue.id, to: name)
         }
         canvasActions.onResizeBegan = {
             pushUndoSnapshot("Resize Tile")
