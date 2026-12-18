@@ -377,7 +377,8 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
-    private func latestTabSnapshot(for tabId: UUID, fallback: DashboardTab) -> DashboardTab {
+    /// Nil once the tab is gone.
+    private func latestTabSnapshot(for tabId: UUID) -> DashboardTab? {
         if Thread.isMainThread, let provided = currentTabFromProvider(), provided.id == tabId {
             return provided
         }
@@ -387,10 +388,14 @@ final class GraphAutomationRuntime: ObservableObject {
         if let cached = readLastKnownActiveTab(), cached.id == tabId {
             return cached
         }
-        return fallback
+        return nil
     }
 
-    private func mergedGraphPreservingEditorState(_ runtimeGraph: DashboardGraph, for tabId: UUID) -> DashboardGraph {
+    /// The current graph with the results that changed between `baseline` and `runtimeGraph`.
+    /// Only those: another automation may have changed the others in the meantime.
+    private func mergedGraphPreservingEditorState(
+        _ runtimeGraph: DashboardGraph, changedFrom baseline: DashboardGraph, for tabId: UUID
+    ) -> DashboardGraph {
         let currentGraph: DashboardGraph? = {
             if let providedTab = activeTabProvider?(), providedTab.id == tabId {
                 return effectiveGraph(for: providedTab)
@@ -408,7 +413,8 @@ final class GraphAutomationRuntime: ObservableObject {
             return runtimeGraph
         }
 
-        for (nodeId, runtimeConfig) in runtimeGraph.variableNodeConfigByNodeId {
+        for (nodeId, runtimeConfig) in runtimeGraph.variableNodeConfigByNodeId
+        where baseline.variableNodeConfigByNodeId[nodeId] != runtimeConfig {
             guard let currentConfig = mergedGraph.variableNodeConfigByNodeId[nodeId] else {
                 mergedGraph.variableNodeConfigByNodeId[nodeId] = runtimeConfig
                 continue
@@ -423,7 +429,8 @@ final class GraphAutomationRuntime: ObservableObject {
             mergedGraph.variableNodeConfigByNodeId[nodeId] = mergedConfig
         }
 
-        for (nodeId, runtimeConfig) in runtimeGraph.conditionNodeConfigByNodeId {
+        for (nodeId, runtimeConfig) in runtimeGraph.conditionNodeConfigByNodeId
+        where baseline.conditionNodeConfigByNodeId[nodeId] != runtimeConfig {
             guard let currentConfig = mergedGraph.conditionNodeConfigByNodeId[nodeId] else {
                 mergedGraph.conditionNodeConfigByNodeId[nodeId] = runtimeConfig
                 continue
@@ -446,22 +453,26 @@ final class GraphAutomationRuntime: ObservableObject {
         // Editor-owned settings (threshold, step count, reset flags, latch triggers) are kept.
         // Nodes deleted in the editor while a flow ran are skipped, not resurrected.
         let liveNodeIds = Set(mergedGraph.moduleGroupNodeInstances.map(\.id.uuidString))
-        for (nodeId, runtimeConfig) in runtimeGraph.toggleNodeConfigByNodeId where liveNodeIds.contains(nodeId) {
+        for (nodeId, runtimeConfig) in runtimeGraph.toggleNodeConfigByNodeId
+        where liveNodeIds.contains(nodeId) && baseline.toggleNodeConfigByNodeId[nodeId] != runtimeConfig {
             var mergedConfig = mergedGraph.toggleNodeConfigByNodeId[nodeId] ?? runtimeConfig
             mergedConfig.currentState = runtimeConfig.currentState
             mergedGraph.toggleNodeConfigByNodeId[nodeId] = mergedConfig
         }
-        for (nodeId, runtimeConfig) in runtimeGraph.counterNodeConfigByNodeId where liveNodeIds.contains(nodeId) {
+        for (nodeId, runtimeConfig) in runtimeGraph.counterNodeConfigByNodeId
+        where liveNodeIds.contains(nodeId) && baseline.counterNodeConfigByNodeId[nodeId] != runtimeConfig {
             var mergedConfig = mergedGraph.counterNodeConfigByNodeId[nodeId] ?? runtimeConfig
             mergedConfig.currentCount = runtimeConfig.currentCount
             mergedGraph.counterNodeConfigByNodeId[nodeId] = mergedConfig
         }
-        for (nodeId, runtimeConfig) in runtimeGraph.sequenceNodeConfigByNodeId where liveNodeIds.contains(nodeId) {
+        for (nodeId, runtimeConfig) in runtimeGraph.sequenceNodeConfigByNodeId
+        where liveNodeIds.contains(nodeId) && baseline.sequenceNodeConfigByNodeId[nodeId] != runtimeConfig {
             var mergedConfig = mergedGraph.sequenceNodeConfigByNodeId[nodeId] ?? runtimeConfig
             mergedConfig.currentStep = runtimeConfig.currentStep
             mergedGraph.sequenceNodeConfigByNodeId[nodeId] = mergedConfig
         }
-        for (nodeId, runtimeConfig) in runtimeGraph.latchNodeConfigByNodeId where liveNodeIds.contains(nodeId) {
+        for (nodeId, runtimeConfig) in runtimeGraph.latchNodeConfigByNodeId
+        where liveNodeIds.contains(nodeId) && baseline.latchNodeConfigByNodeId[nodeId] != runtimeConfig {
             var mergedConfig = mergedGraph.latchNodeConfigByNodeId[nodeId] ?? runtimeConfig
             mergedConfig.isEnabled = runtimeConfig.isEnabled
             mergedGraph.latchNodeConfigByNodeId[nodeId] = mergedConfig
@@ -470,16 +481,28 @@ final class GraphAutomationRuntime: ObservableObject {
         return mergedGraph
     }
 
-    private func persistUpdatedGraph(_ graph: DashboardGraph, for tabId: UUID) {
+    /// Saves the results in `graph` that differ from `baseline`, the graph it started as.
+    private func persistUpdatedGraph(_ graph: DashboardGraph, changedFrom baseline: DashboardGraph, for tabId: UUID) {
         let applyUpdate = {
-            let mergedGraph = self.mergedGraphPreservingEditorState(graph, for: tabId)
+            let mergedGraph = self.mergedGraphPreservingEditorState(graph, changedFrom: baseline, for: tabId)
             self.activeTabGraphUpdater?(tabId, mergedGraph)
             if let tabIndex = self.activeTabs.firstIndex(where: { $0.id == tabId }) {
                 self.activeTabs[tabIndex].graph = mergedGraph
             }
+            // The dashboard hands its graph back when it next redraws. An automation that runs
+            // before then must already see this result.
+            self.tabSnapshotLock.lock()
             if self.lastKnownActiveTab?.id == tabId {
                 self.lastKnownActiveTab?.graph = mergedGraph
             }
+            if let index = self.cachedActiveTabs.firstIndex(where: { $0.id == tabId }) {
+                if self.cachedActiveTabs[index].automationMode == .universal {
+                    self.cachedUniversalGraph = mergedGraph
+                } else {
+                    self.cachedActiveTabs[index].graph = mergedGraph
+                }
+            }
+            self.tabSnapshotLock.unlock()
         }
 
         if Thread.isMainThread {
@@ -501,7 +524,8 @@ final class GraphAutomationRuntime: ObservableObject {
         guard let tab = tabsToProcess().first, let graph = effectiveGraph(for: tab) else { return }
         let stops = currentFlowStops()
         let flow = Task { @MainActor in
-            var liveGraph = effectiveGraph(for: tab) ?? graph
+            let baselineGraph = effectiveGraph(for: tab) ?? graph
+            var liveGraph = baselineGraph
             let context = makeExecutionContext(tab: tab, graph: liveGraph)
             let payload = GraphTriggerPayload(sourceNodeId: nodeId, eventKind: "condition.debug")
             let branch = evaluateCondition(nodeId: nodeId, payload: payload, graph: &liveGraph, tab: tab)
@@ -514,9 +538,9 @@ final class GraphAutomationRuntime: ObservableObject {
                 graph: &liveGraph,
                 tab: tab,
                 context: context,
-                visited: []
+                visited: [],
+                savingChangesFrom: baselineGraph
             )
-            persistUpdatedGraph(liveGraph, for: tab.id)
         }
         trackFlow(flow, startedAtStop: stops)
     }
@@ -1869,20 +1893,22 @@ final class GraphAutomationRuntime: ObservableObject {
 
         let tabs = tabsToProcess()
         for tab in tabs {
-            guard var graph = effectiveGraph(for: tab),
-                  var varCfg = graph.variableNodeConfigByNodeId[targetId.uuidString]
+            guard let baseline = effectiveGraph(for: tab),
+                  var varCfg = baseline.variableNodeConfigByNodeId[targetId.uuidString]
             else { continue }
 
+            var graph = baseline
             GraphRuntime.applySetVariableAction(cfg, to: &varCfg)
             graph.variableNodeConfigByNodeId[targetId.uuidString] = varCfg
-            persistUpdatedGraph(graph, for: tab.id)
+            persistUpdatedGraph(graph, changedFrom: baseline, for: tab.id)
         }
     }
 
     private func resetLaunchResetNodes() {
         let tabs = tabsToProcess()
         for tab in tabs {
-            guard var graph = effectiveGraph(for: tab) else { continue }
+            guard let baseline = effectiveGraph(for: tab) else { continue }
+            var graph = baseline
             var mutated = false
 
             for (key, var cfg) in graph.toggleNodeConfigByNodeId where cfg.resetOnLaunch {
@@ -1907,7 +1933,7 @@ final class GraphAutomationRuntime: ObservableObject {
             }
 
             if mutated {
-                persistUpdatedGraph(graph, for: tab.id)
+                persistUpdatedGraph(graph, changedFrom: baseline, for: tab.id)
             }
         }
     }
@@ -2272,7 +2298,8 @@ final class GraphAutomationRuntime: ObservableObject {
 
         // Update Current Time source node values every tick.
         for tab in tabs {
-            guard var graph = effectiveGraph(for: tab) else { continue }
+            guard let baseline = effectiveGraph(for: tab) else { continue }
+            var graph = baseline
             var timeMutated = false
             for (key, cfg) in graph.currentTimeSourceConfigByNodeId {
                 guard UUID(uuidString: key) != nil else { continue }
@@ -2286,7 +2313,7 @@ final class GraphAutomationRuntime: ObservableObject {
                 }
             }
             if timeMutated {
-                persistUpdatedGraph(graph, for: tab.id)
+                persistUpdatedGraph(graph, changedFrom: baseline, for: tab.id)
             }
         }
     }
@@ -2505,7 +2532,7 @@ final class GraphAutomationRuntime: ObservableObject {
                     return
                 }
                 let startedAt = CFAbsoluteTimeGetCurrent()
-                let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
+                let latestTab = latestTabSnapshot(for: tab.id) ?? tab
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
@@ -2517,11 +2544,9 @@ final class GraphAutomationRuntime: ObservableObject {
                     graph: &liveGraph,
                     tab: latestTab,
                     context: context,
-                    visited: []
+                    visited: [],
+                    savingChangesFrom: baselineGraph
                 )
-                if liveGraph != baselineGraph {
-                    persistUpdatedGraph(liveGraph, for: latestTab.id)
-                }
                 let duration = CFAbsoluteTimeGetCurrent() - startedAt
                 let details = "tab=\(latestTab.id.uuidString.prefix(6)) links=\(liveGraph.links.count) mutated=\(liveGraph != baselineGraph)"
                 self.recordRuntimePerf(
@@ -2587,7 +2612,7 @@ final class GraphAutomationRuntime: ObservableObject {
                     self.history?.stoppedWaiting(runID: runID)
                     return
                 }
-                let latestTab = latestTabSnapshot(for: tab.id, fallback: tab)
+                let latestTab = latestTabSnapshot(for: tab.id) ?? tab
                 let baselineGraph = effectiveGraph(for: latestTab) ?? graph
                 var liveGraph = baselineGraph
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
@@ -2600,11 +2625,9 @@ final class GraphAutomationRuntime: ObservableObject {
                     graph: &liveGraph,
                     tab: latestTab,
                     context: context,
-                    visited: []
+                    visited: [],
+                    savingChangesFrom: baselineGraph
                 )
-                if liveGraph != baselineGraph {
-                    persistUpdatedGraph(liveGraph, for: latestTab.id)
-                }
             }
             trackFlow(flow, startedAtStop: start.stops)
         }
@@ -2670,7 +2693,8 @@ final class GraphAutomationRuntime: ObservableObject {
     }
 
     /// Runs a flow to its end, waits included. Internal (not private) so tests can run a flow
-    /// directly.
+    /// directly. `baseline` is the graph it starts from; its results are then saved as they
+    /// happen. Nil saves nothing.
     @MainActor
     func executeGraphFlow(
         from sourceNodeId: UUID,
@@ -2679,11 +2703,17 @@ final class GraphAutomationRuntime: ObservableObject {
         graph: inout DashboardGraph,
         tab: DashboardTab,
         context: GraphActionExecutor.ExecutionContext,
-        visited: Set<String>
+        visited: Set<String>,
+        savingChangesFrom baseline: DashboardGraph? = nil
     ) async {
-        let run = FlowRun(payload: payload, board: FlowBoard(graph), tab: tab, context: context)
-        await finish(runBranches(from: sourceNodeId, sourcePortId: sourcePortId, visited: visited, in: run), in: run)
+        let run = FlowRun(payload: payload, board: FlowBoard(graph, saved: baseline), tab: tab, context: context)
+        let waits = runBranches(from: sourceNodeId, sourcePortId: sourcePortId, visited: visited, in: run)
+        saveSharedResults(of: run)
+        await finish(waits, in: run)
         graph = run.board.graph
+        if let saved = run.board.saved, saved != graph {
+            persistUpdatedGraph(graph, changedFrom: saved, for: tab.id)
+        }
     }
 
     /// The graph a flow is running, shared by branches that wait at the same time so each sees
@@ -2691,7 +2721,9 @@ final class GraphAutomationRuntime: ObservableObject {
     @MainActor
     private final class FlowBoard {
         var graph: DashboardGraph
-        init(_ graph: DashboardGraph) { self.graph = graph }
+        /// As last saved. Nil when the flow isn't saved.
+        var saved: DashboardGraph?
+        init(_ graph: DashboardGraph, saved: DashboardGraph?) { (self.graph, self.saved) = (graph, saved) }
     }
 
     private struct FlowRun {
@@ -2719,6 +2751,46 @@ final class GraphAutomationRuntime: ObservableObject {
         case repeater(after: [FlowWait], FlowRepeat)
     }
 
+    /// Goes on after a wait. Other automations may have run meanwhile, so it starts from the
+    /// Toggles, Counters, Sequences and Latches as they are now and saves what it changes
+    /// before anything else runs. Variables stay as this flow knew them: a Delay after a
+    /// message still sends that message.
+    @MainActor
+    private func goOn<Result>(_ run: FlowRun, _ step: () -> Result) -> Result {
+        if run.board.saved != nil, let tab = latestTabSnapshot(for: run.tab.id), let latest = effectiveGraph(for: tab) {
+            func takeResults(_ graph: inout DashboardGraph) {
+                graph.toggleNodeConfigByNodeId.merge(latest.toggleNodeConfigByNodeId) { $1 }
+                graph.counterNodeConfigByNodeId.merge(latest.counterNodeConfigByNodeId) { $1 }
+                graph.sequenceNodeConfigByNodeId.merge(latest.sequenceNodeConfigByNodeId) { $1 }
+                graph.latchNodeConfigByNodeId.merge(latest.latchNodeConfigByNodeId) { $1 }
+            }
+            takeResults(&run.board.graph)
+            if var saved = run.board.saved {
+                takeResults(&saved)
+                run.board.saved = saved
+            }
+        }
+        let result = step()
+        saveSharedResults(of: run)
+        return result
+    }
+
+    /// Saves now if the flow changed something other automations use. What an If/Else last
+    /// compared is only shown in the editor, so on its own it waits for the end of the flow:
+    /// each save redraws the dashboard.
+    @MainActor
+    private func saveSharedResults(of run: FlowRun) {
+        let graph = run.board.graph
+        guard let saved = run.board.saved,
+              graph.toggleNodeConfigByNodeId != saved.toggleNodeConfigByNodeId
+                || graph.counterNodeConfigByNodeId != saved.counterNodeConfigByNodeId
+                || graph.sequenceNodeConfigByNodeId != saved.sequenceNodeConfigByNodeId
+                || graph.latchNodeConfigByNodeId != saved.latchNodeConfigByNodeId
+                || graph.variableNodeConfigByNodeId != saved.variableNodeConfigByNodeId else { return }
+        persistUpdatedGraph(graph, changedFrom: saved, for: run.tab.id)
+        run.board.saved = graph
+    }
+
     /// Waits for branches side by side, so one Delay doesn't hold up another.
     @MainActor
     private func finish(_ waits: [FlowWait], in run: FlowRun) async {
@@ -2738,7 +2810,7 @@ final class GraphAutomationRuntime: ObservableObject {
         switch wait {
         case .delay(let nodeId, let nanoseconds, let visited):
             try? await Task.sleep(nanoseconds: nanoseconds)
-            await finish(runBranches(from: nodeId, visited: visited, in: run), in: run)
+            await finish(goOn(run) { runBranches(from: nodeId, visited: visited, in: run) }, in: run)
         case .repeater(let after, let position):
             var pending = after
             var next: FlowRepeat? = position
@@ -2751,7 +2823,7 @@ final class GraphAutomationRuntime: ObservableObject {
                     history?.stoppedWaiting(runID: run.context.runID)
                     return
                 }
-                (pending, next) = runRepeats(position, in: run)
+                (pending, next) = goOn(run) { runRepeats(position, in: run) }
             }
             await finish(pending, in: run)
         }

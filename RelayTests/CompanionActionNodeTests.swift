@@ -46,6 +46,21 @@ final class CompanionActionNodeTests: XCTestCase {
         XCTAssertEqual(decoded.musicActionConfigByNodeId.count, 1)
     }
 
+    /// One command this Relay doesn't know must not take the other Companion nodes with it.
+    func testACommandFromANewerRelayKeepsTheOthers() throws {
+        let known = UUID().uuidString, newer = UUID().uuidString
+        var graph = DashboardGraph()
+        graph.companionActionConfigByNodeId = [known: config(button: "1/0/1"), newer: config(button: "1/0/2")]
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(graph)) as? [String: Any])
+        var configs = try XCTUnwrap(json["companionActionConfigByNodeId"] as? [String: Any])
+        var changed = try XCTUnwrap(configs[newer] as? [String: Any])
+        changed["kind"] = "somethingNew"
+        configs[newer] = changed
+        json["companionActionConfigByNodeId"] = configs
+        let loaded = try JSONDecoder().decode(DashboardGraph.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(loaded.companionActionConfigByNodeId, [known: config(button: "1/0/1")])
+    }
+
     func testNodeIsADestination() {
         XCTAssertEqual(GraphNodeCategory(nodeKey: "action.companion"), .destinations)
     }

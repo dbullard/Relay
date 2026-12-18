@@ -2955,6 +2955,13 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
     /// so reordering tabs doesn't change which rules those nodes show.
     var wordTriggerConfigTabId: UUID? = nil
 
+    /// One entry of a saved list. Nil when this Relay can't read it, such as an action a newer
+    /// Relay added, so that entry is dropped instead of the whole list.
+    private struct Readable<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id
         case tileLayouts
@@ -3072,7 +3079,7 @@ struct DashboardGraph: Identifiable, Codable, Equatable {
         self.resolumeTriggerActionConfigByNodeId = try c.decodeIfPresent([String: ResolumeTriggerActionConfig].self, forKey: .resolumeTriggerActionConfigByNodeId) ?? [:]
         self.klangActionConfigByNodeId = try c.decodeIfPresent([String: KLANGActionConfig].self, forKey: .klangActionConfigByNodeId) ?? [:]
         self.musicActionConfigByNodeId = (try? c.decodeIfPresent([String: MusicActionConfig].self, forKey: .musicActionConfigByNodeId)) ?? [:]
-        self.companionActionConfigByNodeId = (try? c.decodeIfPresent([String: CompanionActionConfig].self, forKey: .companionActionConfigByNodeId)) ?? [:]
+        self.companionActionConfigByNodeId = ((try? c.decodeIfPresent([String: Readable<CompanionActionConfig>].self, forKey: .companionActionConfigByNodeId)) ?? [:]).compactMapValues(\.value)
         self.musicTriggerConfigByNodeId = (try? c.decodeIfPresent([String: MusicPlayerTriggerConfig].self, forKey: .musicTriggerConfigByNodeId)) ?? [:]
         self.repeaterActionConfigByNodeId = try c.decodeIfPresent([String: RepeaterActionConfig].self, forKey: .repeaterActionConfigByNodeId) ?? [:]
         self.delayActionConfigByNodeId = try c.decodeIfPresent([String: DelayActionConfig].self, forKey: .delayActionConfigByNodeId) ?? [:]
