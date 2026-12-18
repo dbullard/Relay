@@ -295,6 +295,19 @@ public final class ResolumeProfilesStore: ObservableObject {
         var selectedProfileID: UUID?
     }
 
+    // MARK: Dashboard files and linked computers
+
+    /// The connections a dashboard file or a linked computer carries. Nil without any, or if
+    /// they can't be read.
+    static func saved(in data: Data?) -> (profiles: [Profile], selectedProfileID: UUID?)? {
+        data.flatMap { try? JSONDecoder().decode(Persisted.self, from: $0) }
+            .map { ($0.profiles, $0.selectedProfileID) }
+    }
+
+    static func data(profiles: [Profile], selectedProfileID: UUID?) -> Data? {
+        try? JSONEncoder.stableKeyOrder().encode(Persisted(profiles: profiles, selectedProfileID: selectedProfileID))
+    }
+
     // MARK: Public Persistence API (used by Settings UI)
 
     public func loadFromDisk() {

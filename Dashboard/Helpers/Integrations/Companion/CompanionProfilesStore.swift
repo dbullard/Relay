@@ -130,6 +130,15 @@ final class CompanionProfilesStore: ObservableObject {
         return data
     }
 
+    /// The connections in what `exportedData` gave. Nil without any, or if it can't be read.
+    nonisolated static func profiles(in data: Data?) -> [CompanionProfile]? {
+        data.flatMap { try? JSONDecoder().decode(Persisted.self, from: $0) }?.profiles
+    }
+
+    nonisolated static func data(profiles: [CompanionProfile]) -> Data? {
+        try? JSONEncoder.stableKeyOrder().encode(Persisted(profiles: profiles))
+    }
+
     /// Takes the connections from a dashboard file or a linked computer. Nil (a file or Relay
     /// from before Companion) changes nothing, and neither does data that can't be read.
     func applyImported(_ data: Data?) {

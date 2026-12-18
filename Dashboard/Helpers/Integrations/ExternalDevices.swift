@@ -1897,50 +1897,50 @@ final class ExternalDevicesStore: ObservableObject {
         }
         shureSelectedChannel = snapshot.shureSelectedChannel
     }
-    /// Merge a snapshot into the current configuration.
-    /// - Keeps existing devices.
-    /// - Adds new devices that don't match an existing device.
-    /// - Updates matching devices' metadata while preserving the existing UUID.
-    ///
-    /// Matching strategy: same `kind` + `host` + `port` (stable across Mac/iPad).
-    func mergeSnapshot(_ snapshot: Snapshot) {
-        func key(for d: ExternalDeviceConfig) -> String {
-            let host = d.host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !host.isEmpty {
-                if d.kind == .shureWireless {
-                    if d.port != 0 {
-                        return "\(d.kind.rawValue)|\(host)|\(d.port)"
-                    }
-                    return "\(d.kind.rawValue)|\(host)"
-                }
+
+    /// What makes two saved devices the same one: `kind` + `host` + `port` (stable across
+    /// Mac/iPad), or the name and model without an address.
+    static func matchKey(for d: ExternalDeviceConfig) -> String {
+        let host = d.host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !host.isEmpty {
+            if d.kind == .shureWireless {
                 if d.port != 0 {
                     return "\(d.kind.rawValue)|\(host)|\(d.port)"
                 }
+                return "\(d.kind.rawValue)|\(host)"
             }
-
-            let name = d.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !name.isEmpty {
-                let model = (d.consoleModelIdentifier ?? d.shureModelIdentifier ?? d.sennheiserModelIdentifier ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .lowercased()
-                return "\(d.kind.rawValue)|name:\(name)|model:\(model)"
+            if d.port != 0 {
+                return "\(d.kind.rawValue)|\(host)|\(d.port)"
             }
-
-            return "\(d.kind.rawValue)|id:\(d.id.uuidString.lowercased())"
         }
 
-        // Index current devices by stable key
-        var currentByKey: [String: Int] = [:]
+        let name = d.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !name.isEmpty {
+            let model = (d.consoleModelIdentifier ?? d.shureModelIdentifier ?? d.sennheiserModelIdentifier ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            return "\(d.kind.rawValue)|name:\(name)|model:\(model)"
+        }
+
+        return "\(d.kind.rawValue)|id:\(d.id.uuidString.lowercased())"
+    }
+
+    /// `snapshot` merged into `current`.
+    /// - Keeps existing devices, their IDs and their addresses.
+    /// - Adds new devices that don't match an existing device.
+    /// - Updates the other settings of devices with the same ID. `ImportedSetup.aligned` has
+    ///   already given devices with the same `matchKey` the same ID.
+    static func merged(_ snapshot: Snapshot, into current: Snapshot) -> Snapshot {
+        var devices = current.devices
+        var shureSelectedChannel = current.shureSelectedChannel
+        var currentByID: [UUID: Int] = [:]
         for (idx, d) in devices.enumerated() {
-            currentByKey[key(for: d)] = idx
+            currentByID[d.id] = idx
         }
 
         // Merge devices
         for incoming in snapshot.devices {
-            let k = key(for: incoming)
-
-            if let existingIndex = currentByKey[k] {
-                // Update metadata but keep existing UUID
+            if let existingIndex = currentByID[incoming.id] {
                 var updated = devices[existingIndex]
                 updated.name = incoming.name
                 updated.notes = incoming.notes
@@ -2011,11 +2011,10 @@ final class ExternalDevicesStore: ObservableObject {
                 updated.consoleUseTLS = incoming.consoleUseTLS
                 updated.consoleTLSUserProfile = incoming.consoleTLSUserProfile
                 // Newer Relays send no password (it stays in each Mac's Keychain); an older Relay
-                // or file may still carry one, which moves into this Mac's Keychain.
+                // or file may still carry one, which `applySnapshot` moves into this Mac's Keychain.
                 if let legacy = incoming.consoleTLSPassword, !legacy.isEmpty {
                     updated.consoleTLSPassword = legacy
                 }
-                updated.moveConsoleTLSPasswordToKeychain()
                 if let fingerprint = incoming.consoleTLSCertificateSHA256 {
                     updated.consoleTLSCertificateSHA256 = fingerprint
                 }
@@ -2049,23 +2048,17 @@ final class ExternalDevicesStore: ObservableObject {
             } else {
                 // Add new device
                 devices.append(incoming)
-                currentByKey[k] = devices.count - 1
+                currentByID[incoming.id] = devices.count - 1
             }
         }
 
         // Shure selection merge:
         // Keep local selection if set; otherwise try to adopt incoming selection.
-        if shureSelectedChannel == nil, let incomingSel = snapshot.shureSelectedChannel {
-            if let incomingDevice = snapshot.devices.first(where: { $0.id == incomingSel.deviceID }) {
-                let k = key(for: incomingDevice)
-                if let idx = currentByKey[k] {
-                    shureSelectedChannel = ShureSelectedChannel(
-                        deviceID: devices[idx].id,
-                        channelIndex: incomingSel.channelIndex
-                    )
-                }
-            }
+        if shureSelectedChannel == nil, let incomingSel = snapshot.shureSelectedChannel,
+           currentByID[incomingSel.deviceID] != nil {
+            shureSelectedChannel = incomingSel
         }
+        return Snapshot(devices: devices, shureSelectedChannel: shureSelectedChannel)
     }
 
     /// Decode and replace external devices from raw data.
@@ -2083,20 +2076,6 @@ final class ExternalDevicesStore: ObservableObject {
         print("[ExternalDevicesStore] Failed to decode snapshot data")
     }
 
-    /// Decode and merge external devices from raw data.
-    /// Accepts both the new Snapshot object format and the legacy `[ExternalDeviceConfig]` array.
-    func mergeSnapshotData(_ data: Data) {
-        let decoder = JSONDecoder()
-        if let snap = try? decoder.decode(Snapshot.self, from: data) {
-            mergeSnapshot(snap)
-            return
-        }
-        if let legacyDevices = try? decoder.decode([ExternalDeviceConfig.Loadable].self, from: data).compactMap(\.device) {
-            mergeSnapshot(Snapshot(devices: legacyDevices, shureSelectedChannel: nil))
-            return
-        }
-        print("[ExternalDevicesStore] Failed to decode snapshot data")
-    }
     private let storageKey = "external_devices_v1"
 
     // Debounced persistence to avoid blocking UI during rapid edits (pickers/auto-assign).

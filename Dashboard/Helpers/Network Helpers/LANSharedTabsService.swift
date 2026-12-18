@@ -1017,65 +1017,27 @@ private func stopPollingTasks() {
         #endif
     }
 
-    /// Apply the settings blobs from an imported LAN bundle to THIS device.
-        /// Writes only configuration (host/port/profile selections). Does not transfer OAuth tokens.
-        public func applyImportedSettings(from bundle: LANSharedTabImportBundle) {
-
-            // ProPresenter
-            if let data = bundle.proPresenterSettingsJSON,
-               let snap = try? JSONDecoder().decode(ProPresenterLANSettingsSnapshot.self, from: data) {
-
-                defaults.set(snap.globalHost, forKey: "propresenter_host")
-                defaults.set(snap.globalPort, forKey: "propresenter_port")
-                if ProPresenterPasswordPolicy.shouldApplyImported(snap.globalPassword) { ProPresenterKeychainStore.shared.password = snap.globalPassword }
-                defaults.set(snap.pollInterval, forKey: "propresenter_pollInterval")
-
-                if let profilesJSON = snap.profilesJSON {
-                    defaults.set(profilesJSON, forKey: "propresenter_profiles")
-                }
-                if let active = snap.activeProfileID {
-                    defaults.set(active, forKey: "propresenter_activeProfileID")
-                }
-            }
-
-            // Resolume
-            if let data = bundle.resolumeSettingsJSON {
-                defaults.set(data, forKey: "Relay.ResolumeProfilesStore.v1")
-            }
-
-            // Companion
-            CompanionProfilesStore.shared.applyImported(bundle.companionSettingsJSON)
-
-            // Planning Center (optional for now)
-            _ = bundle.planningCenterServiceJSON
-            // Settings changed; refresh cached values.
-            refreshSettingsCache(force: true)
-        }
-
-    public func importedSettingsHasChanges(from bundle: LANSharedTabImportBundle) -> Bool {
+    /// `current` with the connections a linked computer sent along with a tab. It sends
+    /// ProPresenter, Resolume and Companion (never OAuth tokens), so the rest stays as it is.
+    static func importedSettings(
+        from bundle: LANSharedTabImportBundle, over current: DashboardSettingsSnapshot
+    ) -> DashboardSettingsSnapshot {
+        var settings = current
+        settings.proPresenterPassword = ""
         if let data = bundle.proPresenterSettingsJSON,
-           let imported = try? JSONDecoder().decode(ProPresenterLANSettingsSnapshot.self, from: data) {
-            let current = ProPresenterLANSettingsSnapshot.loadFromUserDefaults(defaults)
-            if current != imported {
-                return true
-            }
+           let snap = try? JSONDecoder().decode(ProPresenterLANSettingsSnapshot.self, from: data) {
+            settings.proPresenterHost = snap.globalHost
+            settings.proPresenterPort = snap.globalPort
+            settings.proPresenterPassword = snap.globalPassword
+            settings.proPresenterPollInterval = snap.pollInterval
+            settings.proPresenterProfilesData = snap.profilesJSON
+            settings.proPresenterActiveProfileID = snap.activeProfileID
         }
-
-        let currentResolumeSettings = defaults.data(forKey: "Relay.ResolumeProfilesStore.v1")
-        if currentResolumeSettings != bundle.resolumeSettingsJSON {
-            if currentResolumeSettings != nil || bundle.resolumeSettingsJSON != nil {
-                return true
-            }
-        }
-
-        // Nil means the other computer has no Companion, which isn't a change here.
-        if let companion = bundle.companionSettingsJSON,
-           companion != CompanionProfilesStore.exportedData(in: defaults) {
-            return true
-        }
-
-        return false
+        if let data = bundle.resolumeSettingsJSON { settings.resolumeProfilesData = data }
+        if let data = bundle.companionSettingsJSON { settings.companionProfilesData = data }
+        return settings
     }
+
     // MARK: - Settings (UserDefaults)
 
     private enum SettingsKeys {

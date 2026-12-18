@@ -566,17 +566,8 @@ struct DashboardRootView: View {
     @State private var showingLANImportDialog: Bool = false
     @State private var pendingLANImportManifest: LANSharedTabManifest? = nil
 
-    // MARK: - File Import External Devices (Replace / Merge)
-    private enum ExternalDevicesImportMode {
-        case replace
-        case merge
-        case skip
-    }
-
-    @State private var showingExternalDevicesImportDialog: Bool = false
-    @State private var pendingImportedExternalDevicesSnapshot: ExternalDevicesStore.Snapshot? = nil
-    @State private var pendingImportedSettingsSnapshot: DashboardSettingsSnapshot? = nil
-    @State private var pendingImportedLANSettingsBundle: LANSharedTabImportBundle? = nil
+    /// What an opened file or an imported tab could change here, waiting for the person's choice.
+    @State private var importReview: ImportReview? = nil
 
     // MARK: - Graph Snapshots
     @State private var graphTilesSnapshot: [DashboardTileModel] = []
@@ -5563,76 +5554,6 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     }
 #endif
 
-    private func externalDevicesSnapshotHasChanges(_ incoming: ExternalDevicesStore.Snapshot) -> Bool {
-        let current = ExternalDevicesStore.shared.currentSnapshot()
-
-        func key(for d: ExternalDeviceConfig) -> String {
-            let host = d.host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !host.isEmpty && d.port != 0 {
-                return "\(d.kind.rawValue)|\(host)|\(d.port)"
-            }
-
-            let name = d.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !name.isEmpty {
-                let model = (d.consoleModelIdentifier ?? d.shureModelIdentifier ?? d.sennheiserModelIdentifier ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .lowercased()
-                return "\(d.kind.rawValue)|name:\(name)|model:\(model)"
-            }
-
-            return "\(d.kind.rawValue)|id:\(d.id.uuidString.lowercased())"
-        }
-
-        let zeroID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
-        func normalizedDevice(_ d: ExternalDeviceConfig) -> ExternalDeviceConfig {
-            var copy = d
-            copy.id = zeroID
-            copy.host = copy.host.lowercased()
-            return copy
-        }
-
-        func mapByKey(_ devices: [ExternalDeviceConfig]) -> [String: ExternalDeviceConfig] {
-            var result: [String: ExternalDeviceConfig] = [:]
-            for device in devices {
-                result[key(for: device)] = normalizedDevice(device)
-            }
-            return result
-        }
-
-        let currentByKey = mapByKey(current.devices)
-        let incomingByKey = mapByKey(incoming.devices)
-
-        if currentByKey.count != incomingByKey.count {
-            return true
-        }
-
-        let currentKeys = Set(currentByKey.keys)
-        let incomingKeys = Set(incomingByKey.keys)
-        if currentKeys != incomingKeys {
-            return true
-        }
-
-        for key in currentKeys {
-            if currentByKey[key] != incomingByKey[key] {
-                return true
-            }
-        }
-
-        func normalizedShureSelection(_ snap: ExternalDevicesStore.Snapshot) -> (key: String, channel: Int)? {
-            guard let sel = snap.shureSelectedChannel else { return nil }
-            guard let device = snap.devices.first(where: { $0.id == sel.deviceID }) else { return nil }
-            return (key(for: device), sel.channelIndex)
-        }
-
-        let currentSel = normalizedShureSelection(current)
-        let incomingSel = normalizedShureSelection(incoming)
-        if currentSel?.key != incomingSel?.key || currentSel?.channel != incomingSel?.channel {
-            return true
-        }
-
-        return false
-    }
-
     private func captureSettingsSnapshot() -> DashboardSettingsSnapshot {
         let defaults = UserDefaults.standard
 
@@ -5704,14 +5625,22 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         )
     }
 
-    private func settingsSnapshotHasChanges(_ incoming: DashboardSettingsSnapshot) -> Bool {
-        return incoming.differs(from: captureSettingsSnapshot())
+    private func currentSetup() -> RelaySetup {
+        RelaySetup(devices: ExternalDevicesStore.shared.currentSnapshot(), settings: captureSettingsSnapshot())
     }
 
-    private func clearPendingImportedConfiguration() {
-        pendingImportedExternalDevicesSnapshot = nil
-        pendingImportedSettingsSnapshot = nil
-        pendingImportedLANSettingsBundle = nil
+    /// Makes the choice from the import review. Works from this Mac's setup as it is now, since
+    /// a device can finish reading its channels while the review is open.
+    private func apply(_ choice: ImportReview.Choice, from review: ImportReview) {
+        let result = review.result(of: choice, from: currentSetup())
+        if review.incoming.devices != nil {
+            ExternalDevicesStore.shared.applySnapshot(result.devices)
+            ExternalDevicesStore.shared.savePersistentState()
+        }
+        if review.incoming.settings != nil {
+            applySettingsSnapshot(result.settings)
+        }
+        importReview = nil
     }
 
     private func applySettingsSnapshot(_ snapshot: DashboardSettingsSnapshot) {
@@ -5790,19 +5719,6 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
 
         ResolumeProfilesStore.shared.loadFromDisk()
         CompanionProfilesStore.shared.applyImported(snapshot.companionProfilesData)
-    }
-
-    private func importedExternalDevicesOrSettingsHasChanges(
-        externalDevices: ExternalDevicesStore.Snapshot?,
-        settings: DashboardSettingsSnapshot?
-    ) -> Bool {
-        if let snapshot = externalDevices, externalDevicesSnapshotHasChanges(snapshot) {
-            return true
-        }
-        if let snapshot = settings, settingsSnapshotHasChanges(snapshot) {
-            return true
-        }
-        return false
     }
 
     private func exportLogs() {
@@ -6128,50 +6044,10 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             } message: {
                 Text(lanService.lastPairingFailureMessage ?? "")
             }
-            .confirmationDialog(
-                "Import External Devices",
-                isPresented: $showingExternalDevicesImportDialog,
-                titleVisibility: Visibility.visible
-            ) {
-                Button("Replace Local Device Config") {
-                    if let snapshot = pendingImportedExternalDevicesSnapshot {
-                        #if DEBUG
-                        logImportedExternalDevices(snapshot, context: "Open File → Replace tapped")
-                        #endif
-                        ExternalDevicesStore.shared.applySnapshot(snapshot)
-                        ExternalDevicesStore.shared.savePersistentState()
-                    }
-                    if let settings = pendingImportedSettingsSnapshot {
-                        applySettingsSnapshot(settings)
-                    }
-                    if let bundle = pendingImportedLANSettingsBundle {
-                        lanService.applyImportedSettings(from: bundle)
-                    }
-                    clearPendingImportedConfiguration()
+            .sheet(item: $importReview) { review in
+                ImportReviewSheet(review: review) { choice in
+                    if let choice { apply(choice, from: review) } else { importReview = nil }
                 }
-
-                Button("Merge Device Config") {
-                    if let snapshot = pendingImportedExternalDevicesSnapshot {
-                        #if DEBUG
-                        logImportedExternalDevices(snapshot, context: "Open File → Merge tapped")
-                        #endif
-                        ExternalDevicesStore.shared.mergeSnapshot(snapshot)
-                        ExternalDevicesStore.shared.savePersistentState()
-                    }
-                    if let settings = pendingImportedSettingsSnapshot {
-                        applySettingsSnapshot(settings)
-                    }
-                    if let bundle = pendingImportedLANSettingsBundle {
-                        lanService.applyImportedSettings(from: bundle)
-                    }
-                    clearPendingImportedConfiguration()
-                }
-
-                Button("Skip", role: .cancel) {
-                    clearPendingImportedConfiguration()
-                }
-            } message: {
-                Text("This import contains External Devices/config and connection settings. Replace will overwrite this device’s current config. Merge will add missing devices and update matching devices by IP/port. Skip keeps your current device config.")
             }
             .onReceive(NotificationCenter.default.publisher(for: .newDashboardRequested)) { _ in
                 documentController.newDocument()
@@ -7954,38 +7830,21 @@ private func fireGraphSendAllToConsoles(staggerMs: Double = 180) {
             pendingImportScaleTabIDs = nil
             didApplyImportDeviceFitScale = true
 
-            // Decode external devices snapshot if present, and only prompt if
-            // imported devices or LAN-shared settings differ from local config.
-            var importedExternalDevicesSnapshot: ExternalDevicesStore.Snapshot? = nil
-            if let extJSON = bundle.externalDevicesJSON {
-                if let snap = try? JSONDecoder().decode(ExternalDevicesStore.Snapshot.self, from: extJSON) {
-                    let hasIncomingDevices = !snap.devices.isEmpty || snap.shureSelectedChannel != nil
-                    importedExternalDevicesSnapshot = hasIncomingDevices ? snap : nil
-                }
-            }
-
-            let externalDevicesHaveChanges: Bool = {
-                guard let snapshot = importedExternalDevicesSnapshot else { return false }
-                return externalDevicesSnapshotHasChanges(snapshot)
-            }()
-            let lanSettingsHaveChanges = lanService.importedSettingsHasChanges(from: bundle)
-
-            if externalDevicesHaveChanges || lanSettingsHaveChanges {
-                pendingImportedExternalDevicesSnapshot = externalDevicesHaveChanges ? importedExternalDevicesSnapshot : nil
-                pendingImportedSettingsSnapshot = nil
-                pendingImportedLANSettingsBundle = lanSettingsHaveChanges ? bundle : nil
-                showingExternalDevicesImportDialog = true
-            } else {
-                clearPendingImportedConfiguration()
-                #if DEBUG
-                print("[ExternalDevices][Import] LAN import: devices/settings already match local config; skipping prompt")
-                #endif
-            }
+            // Ask only if the other computer's devices or connections would change something here.
+            let mine = currentSetup()
+            let (imported, importedIDs) = ImportedSetup(
+                devices: bundle.externalDevicesJSON.flatMap {
+                    try? JSONDecoder().decode(ExternalDevicesStore.Snapshot.self, from: $0)
+                },
+                settings: LANSharedTabsService.importedSettings(from: bundle, over: mine.settings)
+            ).aligned(to: mine)
+            importReview = ImportReview(
+                source: .linkedComputer(name: peer.deviceName ?? ""), current: mine, incoming: imported)
 
             // Now import tab data
             switch mode {
             case .addNewTab:
-                var newTab = remoteTab
+                var newTab = importedIDs.rewritten(remoteTab)
 
                 // Ensure it has a name
                 var baseName = newTab.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -9497,7 +9356,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     }
 
     private func showAutosaveAnnouncementIfNeeded() {
-        guard !autosaveAnnouncementShown else { return }
+        // Two sheets can't share the window, and the review needs an answer; this can wait.
+        guard !autosaveAnnouncementShown, importReview == nil else { return }
         autosaveAnnouncementShown = true
         // Delay lets any dismissing sheet (home screen) finish before we present.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
@@ -9870,7 +9730,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         showingPCOConfigForTab ||
         showingRosters || showingSharedValues || showingSettings || showingKeyboardShortcuts ||
         showExternalDevicesSettingsSheet || isShowingNewDashboardSizePrompt ||
-        showingTileGroupSheet || showingAutosaveAnnouncement ||
+        showingTileGroupSheet || showingAutosaveAnnouncement || importReview != nil ||
         DashboardHomeScreenState.shared.isPresented ||
         DashboardHomeScreenState.shared.isLaunchSheetPresented
     }
@@ -9885,6 +9745,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         isShowingNewDashboardSizePrompt = false
         showingTileGroupSheet = false
         showingAutosaveAnnouncement = false
+        // Unanswered, it changes nothing.
+        importReview = nil
         // The home/launch screen isn't local @State — it's owned by RelayDashboardApp —
         // so it's dismissed indirectly via notification rather than direct assignment.
         NotificationCenter.default.post(name: .dashboardDismissBlockingModalsRequested, object: nil)
@@ -10144,6 +10006,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             do {
                 let payload = try readDashboardPayload(from: url)
                 DispatchQueue.main.async {
+                    // A file opened from Finder doesn't come through Home, which would cover it.
+                    NotificationCenter.default.post(name: .dismissHomeRequested, object: nil)
                     adoptImportedPayload(payload, from: url)
                     showAutosaveAnnouncementIfNeeded()
                     showWelcomeHintIfNeeded()
@@ -10224,9 +10088,11 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         didApplyImportDeviceFitScale = true
         pendingImportScaleTabIDs = nil
 
-        let importedTabs = payload.tabs
+        let mine = currentSetup()
+        let (imported, importedIDs) = ImportedSetup(devices: payload.externalDevices, settings: payload.settings)
+            .aligned(to: mine)
         let migratedRosters = Self.migrateLegacyRosters(
-            tabs: importedTabs,
+            tabs: payload.tabs,
             rosters: payload.rosters
         )
         let migratedForTranscription = Self.migrateTranscriptionInputs(tabs: migratedRosters.tabs)
@@ -10252,8 +10118,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             corrected.syncLastEditedByDeviceName = ""
             return corrected
         }
-        tabs = tabsWithCorrectedOwnership
-        universalGraph = payload.universalGraph
+        // A tab synced with another computer keeps that computer's IDs, since edits go back to it.
+        tabs = tabsWithCorrectedOwnership.map { $0.syncGroupID == nil ? importedIDs.rewritten($0) : $0 }
+        universalGraph = payload.universalGraph.map(importedIDs.rewritten)
         defaultTileStyle = payload.defaultTileStyle
         pendingButtonTriggerReconcile = true
         sharedRosters = migratedRosters.rosters
@@ -10276,18 +10143,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         fitCanvasToViewport()
 
         // Never overwrite this Mac's devices or connection settings just because a
-        // file was opened: when the file's config differs, ask Replace/Merge/Skip.
-        clearPendingImportedConfiguration()
-        if let pending = PendingImportedConfiguration.forOpenedDocument(
-            externalDevices: payload.externalDevices,
-            settings: payload.settings,
-            devicesDiffer: externalDevicesSnapshotHasChanges,
-            settingsDiffer: settingsSnapshotHasChanges
-        ) {
-            pendingImportedExternalDevicesSnapshot = pending.externalDevices
-            pendingImportedSettingsSnapshot = pending.settings
-            showingExternalDevicesImportDialog = true
-        }
+        // file was opened: list what would change and ask.
+        importReview = ImportReview(
+            source: .file(name: url.deletingPathExtension().lastPathComponent), current: mine, incoming: imported)
 
         lastSavedURL = url
         persistWorkingDocumentURL(url)

@@ -76,14 +76,6 @@ struct DashboardSettingsSnapshot: Codable, Equatable {
 
     /// Keyed by stable external device key: kind|host|port (lowercased host).
     var x32DeviceSettingsByKey: [String: X32DeviceSettings]?
-
-    /// Whether using these settings would change `current`. Having nothing to say about
-    /// Companion isn't a change, so an older file doesn't prompt over it.
-    func differs(from current: DashboardSettingsSnapshot) -> Bool {
-        var incoming = self
-        if incoming.companionProfilesData == nil { incoming.companionProfilesData = current.companionProfilesData }
-        return incoming != current
-    }
 }
 
 
