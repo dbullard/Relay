@@ -2345,6 +2345,7 @@ struct LiveTranscriptionTileView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.tileTextFormatting) private var tileTextFormatting
     @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
+    @Environment(\.dashboardScreenID) private var screenID
     @AppStorage("dashboard_live_mode_enabled") private var liveModeEnabled: Bool = false
     @AppStorage("dashboard_transcription_locale_identifier") private var transcriptionLocaleIdentifier: String = ""
     @AppStorage("dashboard_app_language_locale_identifier") private var appLanguageLocaleIdentifier: String = ""
@@ -2361,7 +2362,15 @@ struct LiveTranscriptionTileView: View {
     private let chromeTextColor = Color.white.opacity(0.72)
 
     private var effectiveLiveMode: Bool {
-        isLiveMode || liveModeEnabled
+        // A screen shows the transcript but leaves listening to the main window: it is
+        // paused whenever Relay is out of Live Mode.
+        screenID == nil ? (isLiveMode || liveModeEnabled) : liveModeEnabled
+    }
+
+    /// Whether this view starts, stops and configures the shared controller. Pictures for
+    /// the browser view and screens only show it.
+    private var drivesController: Bool {
+        !isLANSnapshotRendering && screenID == nil
     }
 
     /// Live mode, or outside it while this tile keeps listening: the badge shows the
@@ -2583,7 +2592,7 @@ struct LiveTranscriptionTileView: View {
                 }
                 .allowsHitTesting(model.isEnabled)
             .onAppear {
-                guard !isLANSnapshotRendering else { return }
+                guard drivesController else { return }
                 controller.updateSettings(model)
                 controller.updateTabSnapshot(tab)
                 controller.updateTranscriptionPreferences(
@@ -2594,7 +2603,7 @@ struct LiveTranscriptionTileView: View {
                 controller.refreshAfterViewReturn()
             }
             .onChange(of: module) { _, newValue in
-                guard !isLANSnapshotRendering else { return }
+                guard drivesController else { return }
                 let updated = LiveTranscriptionTileView.resolveModel(module: newValue)
                 controller.updateSettings(updated)
                 controller.updateTabSnapshot(tab)
@@ -2602,23 +2611,23 @@ struct LiveTranscriptionTileView: View {
                 controller.setLinkState(true)
             }
             .onChange(of: tab) { _, newValue in
-                guard !isLANSnapshotRendering else { return }
+                guard drivesController else { return }
                 controller.updateTabSnapshot(newValue)
             }
             .onChange(of: transcriptionLocaleIdentifier) { _, _ in
-                guard !isLANSnapshotRendering else { return }
+                guard drivesController else { return }
                 controller.updateTranscriptionPreferences(
                     localeIdentifier: preferredTranscriptionLocaleIdentifier
                 )
             }
             .onChange(of: appLanguageLocaleIdentifier) { _, _ in
-                guard !isLANSnapshotRendering else { return }
+                guard drivesController else { return }
                 controller.updateTranscriptionPreferences(
                     localeIdentifier: preferredTranscriptionLocaleIdentifier
                 )
             }
             .onChange(of: isLiveMode) { _, newValue in
-                guard !isLANSnapshotRendering else { return }
+                guard drivesController else { return }
                 let updatedLiveMode = newValue || liveModeEnabled
                 controller.setLinkState(true)
                 controller.setLiveMode(updatedLiveMode)
@@ -2627,7 +2636,7 @@ struct LiveTranscriptionTileView: View {
                 }
             }
             .onChange(of: liveModeEnabled) { _, newValue in
-                guard !isLANSnapshotRendering else { return }
+                guard drivesController else { return }
                 let updatedLiveMode = isLiveMode || newValue
                 controller.setLinkState(true)
                 controller.setLiveMode(updatedLiveMode)
@@ -2636,7 +2645,7 @@ struct LiveTranscriptionTileView: View {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
-                guard !isLANSnapshotRendering else { return }
+                guard drivesController else { return }
                 #if os(iOS)
                 controller.setSceneActive(phase == .active)
                 #endif
