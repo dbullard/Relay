@@ -1693,7 +1693,11 @@ var body: some View {
                 evaluateTabSchedule()
             }
             .onChange(of: isTextInputActive, initial: false) { _, active in
-                if !active { scheduleSyncedTabPushDebounced() }
+                // Changes are held while typing: send them, and the Mirror list, once it ends.
+                if !active {
+                    scheduleLANShareUpdateDebounced()
+                    scheduleSyncedTabPushDebounced()
+                }
             }
     }
 
@@ -1907,7 +1911,11 @@ var body: some View {
             }
             .onChange(of: showingPCOConfigForTab, initial: false) { _, isPresented in
                 updateLANPollingState()
-                if !isPresented { scheduleSyncedTabPushDebounced() }
+                // A tab renamed in Tab Settings shows its new name under Mirror once it closes.
+                if !isPresented {
+                    scheduleLANShareUpdateDebounced()
+                    scheduleSyncedTabPushDebounced()
+                }
             }
             .onChange(of: showingSettings, initial: false) { _, _ in
                 updateLANPollingState()
