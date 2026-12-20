@@ -329,7 +329,10 @@ struct ResolumeModuleView: View {
     let layerSelection: ResolumeLayerSelection
 
     @Environment(\.tileTextFormatting) private var tileTextFormatting
-    @StateObject private var monitor = ResolumePlaybackMonitor()
+    /// Shared with every other view of the same Resolume (main window, screens), so a tile
+    /// shown twice polls once.
+    @StateObject private var lease = ResolumeMonitorLease()
+    private var monitor: ResolumePlaybackMonitor { lease.monitor }
     @ObservedObject private var profilesStore = ResolumeConnection.shared.profilesStore
 
     init(config: ResolumeModuleConfig, layerSelection: ResolumeLayerSelection? = nil) {
@@ -363,12 +366,12 @@ struct ResolumeModuleView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { startMonitor() }
-        .onDisappear { monitor.stop() }
+        .onDisappear { lease.release() }
         .onChange(of: monitorKey) { _, _ in startMonitor() }
     }
 
     private func startMonitor() {
-        monitor.start(endpoint: monitorKey.endpoint, pollInterval: monitorKey.interval)
+        lease.acquire(endpoint: monitorKey.endpoint, pollInterval: monitorKey.interval)
     }
 
     // MARK: Header

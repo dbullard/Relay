@@ -847,3 +847,85 @@ final class ResolumePlaybackMonitor: ObservableObject {
         #"{"action":"\#(action)","parameter":"/parameter/by-id/\#(paramID)"}"#
     }
 }
+
+// MARK: - Shared monitors
+
+/// One `ResolumePlaybackMonitor` per Resolume address and poll interval, shared by every tile
+/// view showing it (the main window and screens), so showing a tile twice polls once. The
+/// monitor starts with its first view and stops with its last.
+@MainActor
+final class ResolumePlaybackMonitorPool {
+    static let shared = ResolumePlaybackMonitorPool()
+
+    private struct Key: Hashable {
+        var endpoint: ResolumeEndpoint
+        var interval: Double
+    }
+
+    private let makeMonitor: @MainActor () -> ResolumePlaybackMonitor
+    private var entries: [Key: (monitor: ResolumePlaybackMonitor, holders: Int)] = [:]
+
+    init(makeMonitor: (@MainActor () -> ResolumePlaybackMonitor)? = nil) {
+        self.makeMonitor = makeMonitor ?? { ResolumePlaybackMonitor() }
+    }
+
+    func acquire(endpoint: ResolumeEndpoint, pollInterval: Double) -> ResolumePlaybackMonitor {
+        let key = Key(endpoint: endpoint, interval: pollInterval)
+        if let entry = entries[key] {
+            entries[key] = (entry.monitor, entry.holders + 1)
+            return entry.monitor
+        }
+        let monitor = makeMonitor()
+        entries[key] = (monitor, 1)
+        monitor.start(endpoint: endpoint, pollInterval: pollInterval)
+        return monitor
+    }
+
+    func release(_ monitor: ResolumePlaybackMonitor) {
+        guard let key = entries.first(where: { $0.value.monitor === monitor })?.key,
+              let entry = entries[key] else { return }
+        if entry.holders > 1 {
+            entries[key] = (monitor, entry.holders - 1)
+        } else {
+            entries[key] = nil
+            monitor.stop()
+        }
+    }
+}
+
+/// A tile view's hold on a shared monitor. Republishes the monitor's changes so the view can
+/// observe the lease as it would the monitor.
+@MainActor
+final class ResolumeMonitorLease: ObservableObject {
+    private let pool: ResolumePlaybackMonitorPool
+    private var held: ResolumePlaybackMonitor?
+    private var key: (endpoint: ResolumeEndpoint, interval: Double)?
+    private var forwarding: AnyCancellable?
+    /// Stands in before the first acquire and after release; never started.
+    private lazy var idle = ResolumePlaybackMonitor()
+
+    init(pool: ResolumePlaybackMonitorPool? = nil) {
+        self.pool = pool ?? .shared
+    }
+
+    var monitor: ResolumePlaybackMonitor { held ?? idle }
+
+    func acquire(endpoint: ResolumeEndpoint, pollInterval: Double) {
+        if let key, key.endpoint == endpoint, key.interval == pollInterval, held != nil { return }
+        release()
+        let monitor = pool.acquire(endpoint: endpoint, pollInterval: pollInterval)
+        held = monitor
+        key = (endpoint, pollInterval)
+        forwarding = monitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        objectWillChange.send()
+    }
+
+    func release() {
+        guard let monitor = held else { return }
+        forwarding = nil
+        held = nil
+        key = nil
+        pool.release(monitor)
+        objectWillChange.send()
+    }
+}
