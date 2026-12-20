@@ -1128,7 +1128,7 @@ struct DashboardTopToolbarView: View {
         if isSynced {
             let isSubscriber = !tabs[idx].syncIsOwner
             let isOrphaned = tabs[idx].syncGroupID.map { lanService.orphanedSyncGroupIDs.contains($0) } ?? false
-            let isStale = tabs[idx].syncGroupID.map { lanService.unverifiedSyncGroupIDs.contains($0) } ?? false
+            let isStale = tabs[idx].syncGroupID.map { lanService.uncomparedSyncGroupIDs.contains($0) } ?? false
             let state = SyncMirrorPresentation.syncBadgeState(
                 isOwner: tabs[idx].syncIsOwner,
                 isOrphaned: isOrphaned,
@@ -2436,7 +2436,8 @@ struct DashboardTopToolbarView: View {
                                                         }
                                                         Divider()
                                                         if tabs.indices.contains(idx), tabs[idx].syncGroupID != nil {
-                                                            let isOrphanedSubscriber = !tabs[idx].syncIsOwner && lanService.orphanedSyncGroupIDs.contains(tabs[idx].syncGroupID ?? "")
+                                                            // Lost its host, or still waits for a choice between two versions.
+                                                            let isOrphanedSubscriber = !tabs[idx].syncIsOwner && lanService.uncomparedSyncGroupIDs.contains(tabs[idx].syncGroupID ?? "")
                                                             if isOrphanedSubscriber {
                                                                 Button {
                                                                     reconnectSyncedTab(idx)

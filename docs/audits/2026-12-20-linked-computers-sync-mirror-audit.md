@@ -1,6 +1,6 @@
 # Linked Computers: Synced tabs and Mirror
 
-Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The round 1 fixes were made afterwards, on the same branch.
+Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The round 1 and round 2 fixes were made afterwards, on the same branch.
 
 ## Round 1: what changed
 
@@ -16,6 +16,25 @@ Findings marked "(fixed)" below still describe Relay 2.4.0. The line references 
 **Update every linked computer.** Some fixes work only when the other side has them too: values while settings are open need the host updated, and a 2.4.0 computer still obeys any "stopped" message.
 
 **Not tried yet:** two real computers, or an iPad.
+
+## Round 2: what changed
+
+When a joined computer finds the host again, Relay now compares the two versions before either one is replaced (E1).
+
+- **Only one side changed:** that version is kept, and the other computer gets it.
+- **Both changed:** Relay asks on the joined computer: use the host's version, keep this computer's version, or decide later. It shows when each was last edited. "Decide Later" leaves the tab as it is; "Reconnect to Host" in the tab's menu brings the question back.
+- **In Live Mode** there is only a small banner. The question waits until Live Mode ends.
+- **Undo** brings back the version you gave up, if you chose the host's.
+- **Until the versions are compared**, nothing passes between the joined computer and the host for that tab. Other linked computers still get changes.
+- **Restarting Relay or opening another dashboard** works the same way. An older saved copy of a joined tab no longer counts as a new edit that could replace the host's.
+- **Planning Center lists** that refresh on their own don't count as someone's edit here, so they don't cause a question.
+
+Good to know:
+
+- A drop shorter than about eight seconds is still treated as two people editing at once: the newest edit wins (E3).
+- While a question waits, the tab gets no changes from the host. That includes the rest of a service in Live Mode.
+- If you keep this computer's version, the host's is replaced there without a question.
+- The first reconnect after updating may ask once when it isn't needed, because 2.4.0 didn't record who edited when. A computer still on 2.4.0 keeps losing its changes the old way.
 
 ## The short version
 
@@ -48,7 +67,7 @@ File references use these short names:
 | Root | `Dashboard/DashboardRootView.swift` |
 | Toolbar | `Dashboard/Helpers/UI Helpers/DashboardTopToolbarView.swift` |
 
-The tests are in `RelayTests/SyncedTabReliabilityTests.swift`. One (E7) is marked as an expected failure until that fault is fixed.
+The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, and for E1 in `RelayTests/SyncedTabReconnectTests.swift`. One (E7) is marked as an expected failure until that fault is fixed.
 
 ---
 
@@ -121,7 +140,7 @@ The tests are in `RelayTests/SyncedTabReliabilityTests.swift`. One (E7) is marke
 
 ## 2. Lost or fighting edits
 
-### E1. Reconnecting throws away your changes
+### E1. Reconnecting throws away your changes (fixed)
 *Breaks a service · Medium · Read*
 
 **You see:** BOH loses the network for a while, someone keeps editing there, the network returns, and those changes are gone. No message, and Undo can't bring them back.
@@ -430,7 +449,7 @@ B also covers folder photos (P5) and can carry documents (P7).
 6. Only the host can end a tab (L3), and tabs go only to linked computers (X1, X2).
 7. Values stay while settings are open (L5), and the microphone stays put (T3).
 
-**Round 2: edits survive a dropped connection** (E1). This is the remaining way to lose work in silence.
+**Round 2: edits survive a dropped connection** (E1). Done. Two people editing at the same moment can still lose one edit (E3).
 
 **Round 3: photos kept on every computer** (option B: P2, P5, P6, then P7).
 
@@ -447,14 +466,15 @@ After rounds 1, 2 and 4, try it on two real computers before a release. Include 
 1. Photos: B with A's fix first?
 2. Should synced tabs also appear under Mirror? (Built in round 1, because it was on that list. Easy to take out.)
 3. In View, should scrolling a long list still work? I'd allow scrolling and block everything else.
-4. When both sides changed during a drop, should Relay ask, or should the host always win? I'd ask, and wait until Live Mode is over.
+4. When both sides changed during a drop, should Relay ask, or should the host always win? (Built in round 2 as I recommended: it asks, after Live Mode.)
 
 ## What was checked, and what wasn't
 
 - I read the sharing service, the dashboard, tab bar, settings and tile code.
 - During the audit, 73 tests ran cut off from the network and from Relay's real settings. All finished as expected.
 - After round 1 the whole test suite ran the same way: 3611 tests. Only the two that always fail outside the app failed. Each new test was also run with its fix taken out, and failed as it should.
+- After round 2 it ran again: 3628 tests, with the same two failures. The new tests were also run with the fixes taken out, and the faults showed up.
 - The Mac and iPad apps both build.
-- The banner, the new window and the mirror list were not seen on screen. No test covers the fix for M2.
+- The banners, both new windows and the mirror list were not seen on screen. No test covers the fix for M2, or the step where the dashboard carries out the choice between two versions.
 - Relay was not opened. No real dashboard, church computer or gear was touched.
 - Not done: any two-computer run, an iPad run, or timing of P6.

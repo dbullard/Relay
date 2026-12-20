@@ -232,6 +232,7 @@ final class SyncedTabReliabilityTests: XCTestCase {
         tab.syncLastEditedAt = 5
         tab.syncLastEditedByDeviceID = "FOH"
         tab.syncLastEditedByDeviceName = "FOH"
+        tab.syncEditStamps = ["FOH": 5]
         var plain = DashboardTab(name: "Stage", tiles: [])
         plain.id = tab.id
         XCTAssertEqual(tab.leavingSyncGroup(), plain)
@@ -403,7 +404,7 @@ final class SyncedTabReliabilityTests: XCTestCase {
 
 /// Catches every `URLSession.shared` request, notes where it was going and answers 200, so
 /// nothing leaves this computer.
-private nonisolated final class SentRequestRecorder: URLProtocol, @unchecked Sendable {
+nonisolated final class SentRequestRecorder: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var _sent: [String] = []
 

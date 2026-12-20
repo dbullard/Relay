@@ -803,9 +803,14 @@ public struct OutgoingPairingRequest: Equatable {
 /// Groups previously joined that the host has explicitly stopped syncing (or gone offline long enough).
 @Published public private(set) var orphanedSyncGroupIDs: Set<String> = []
 
-/// Groups that were orphaned and whose host just reappeared. DashboardRootView observes this
-/// to force-fetch the host's authoritative snapshot, bypassing LWW.
+/// Uncompared groups whose host is on the network. DashboardRootView observes this to fetch the
+/// host's version and compare it with the one here.
 @Published public private(set) var reconnectedSyncGroupIDs: Set<String> = []
+
+/// Joined groups whose host was lost, or not seen yet since the tab was opened, and whose two
+/// versions haven't been compared since. Until `finishReconnecting`, neither side's version may
+/// replace the other's, so nothing passes between this computer and that host.
+@Published public private(set) var uncomparedSyncGroupIDs: Set<String> = []
 
 /// Groups where the host explicitly sent a stop signal (vs. just going offline).
 /// DashboardRootView shows a "host stopped syncing" warning instead of a generic orphan banner.
@@ -1969,6 +1974,7 @@ public func markGroupAsJoined(_ groupID: String, hostDeviceID: String? = nil) {
     orphanedSyncGroupIDs.remove(groupID)
     consecutiveGroupMisses[groupID] = 0
     unverifiedSyncGroupIDs.remove(groupID)
+    uncomparedSyncGroupIDs.remove(groupID)
 }
 
 /// Records that this device is resuming a previously-joined group after an app restart, whose
@@ -1983,6 +1989,7 @@ public func markGroupAsRestoredJoined(_ groupID: String, hostDeviceID: String? =
     orphanedSyncGroupIDs.remove(groupID)
     consecutiveGroupMisses[groupID] = 0
     unverifiedSyncGroupIDs.insert(groupID)
+    uncomparedSyncGroupIDs.insert(groupID)
 }
 
 /// Clears only the orphan flag for a group, keeping the join state intact so the subscriber
@@ -2002,6 +2009,7 @@ public func clearGroupJoinState(_ groupID: String) {
     hostStoppedGroupIDs.remove(groupID)
     consecutiveGroupMisses.removeValue(forKey: groupID)
     unverifiedSyncGroupIDs.remove(groupID)
+    uncomparedSyncGroupIDs.remove(groupID)
     // Remove stale manifest entries so the group doesn't re-appear in discovery
     // until the host genuinely re-advertises it on the next poll.
     for key in peerSyncedManifests.keys {
@@ -2010,7 +2018,29 @@ public func clearGroupJoinState(_ groupID: String) {
     rebuildSyncedRemoteManifests()
 }
 
-/// Called by DashboardRootView after it has handled the reconnect for a group.
+/// The two versions of `groupID` were compared and one was chosen: syncing carries on.
+/// `adopted` is the host's version when it was taken, nil when this computer's was kept.
+func finishReconnecting(_ groupID: String, adopted: SyncedTabSnapshot?) {
+    uncomparedSyncGroupIDs.remove(groupID)
+    reconnectedSyncGroupIDs.remove(groupID)
+    // The version it replaces can have a higher number. Left here, that one would turn away the
+    // host's next edits.
+    if let adopted { localSyncedSnapshotsByGroupID[groupID] = adopted }
+}
+
+private func isHost(_ deviceID: String?, of groupID: String) -> Bool {
+    // Tabs joined with an old Relay may not say who the host is. Then it could be anyone.
+    guard let hostID = hostDeviceIDByJoinedGroupID[groupID] else { return true }
+    return deviceID == hostID
+}
+
+/// Whether this computer is linked with the host of `groupID`, so asking it for the tab won't
+/// start a link request there.
+func isLinkedWithHost(of groupID: String) -> Bool {
+    linkedPeers.contains { $0.endpointKey == syncedGroupOwnerEndpointKey[groupID] }
+}
+
+/// Lets go of a reconnect that didn't work. The next poll that sees the host signals it again.
 public func clearReconnectSignal(for groupID: String) {
     reconnectedSyncGroupIDs.remove(groupID)
 }
@@ -2074,7 +2104,8 @@ public func pushSyncedSnapshot(
     if let tid = presenceTileID, let gid = presenceGroupID {
         pushPath += "?presenceTileID=\(tid)&presenceGroupID=\(gid)"
     }
-    let peersSnapshot = linkedPeers
+    let waitsForHost = uncomparedSyncGroupIDs.contains(groupID)
+    let peersSnapshot = linkedPeers.filter { !waitsForHost || !isHost($0.deviceId, of: groupID) }
     var requests: [(key: String, request: URLRequest)] = []
     for p in peersSnapshot {
         if disabledPeerEndpointKeys.contains(p.endpointKey) {
@@ -2362,12 +2393,13 @@ func snapshotSources(for groupID: String) -> [Peer] {
 
 /// Fetches the full snapshot for `groupID` from a peer — used for "Join" and for fallback
 /// resync when polling discovers a newer manifest for a group we already hold.
-public func fetchSyncedTabSnapshot(groupID: String) async -> SyncedTabSnapshot? {
+/// With `fromHostOnly`, another joined computer's copy won't do.
+public func fetchSyncedTabSnapshot(groupID: String, fromHostOnly: Bool = false) async -> SyncedTabSnapshot? {
     let tabName = syncedRemoteManifests.first(where: { $0.groupID == groupID })?.tabName
         ?? hostedSyncedManifests.first(where: { $0.groupID == groupID })?.tabName
     let reason = tabName.map { "join \"\($0)\"" } ?? "join a Synced Tab"
 
-    for p in snapshotSources(for: groupID) {
+    for p in snapshotSources(for: groupID) where !fromHostOnly || p.endpointKey == syncedGroupOwnerEndpointKey[groupID] {
         if disabledPeerEndpointKeys.contains(p.endpointKey) { continue }
         guard await ensurePaired(with: p, reason: reason) else { continue }
         guard let url = makePeerURL(host: p.host, port: p.port, path: "/syncedTab/\(groupID)") else { continue }
@@ -3363,6 +3395,11 @@ func route(request: String) -> Data {
             return http200(json: Data("{\"ok\":true,\"applied\":false}".utf8))
         }
 
+        // The host is back, but the two versions haven't been compared yet. The next poll does that.
+        if uncomparedSyncGroupIDs.contains(incoming.groupID), isHost(headers["x-relay-device-id"], of: incoming.groupID) {
+            return http200(json: Data("{\"ok\":true,\"applied\":false}".utf8))
+        }
+
         if let existing = localSyncedSnapshotsByGroupID[incoming.groupID], !(incoming.version > existing.version) {
             print("🟢 POST /syncedTab/push → applied=false (incoming rev\(incoming.version.revision) not newer than existing rev\(existing.version.revision))")
             return http200(json: Data("{\"ok\":true,\"applied\":false}".utf8))
@@ -3417,6 +3454,7 @@ func route(request: String) -> Data {
         if joinedSyncGroupIDs.contains(payload.groupID),
            hostID == nil || hostID == headers["x-relay-device-id"] {
             orphanedSyncGroupIDs.insert(payload.groupID)
+            uncomparedSyncGroupIDs.insert(payload.groupID)
             hostStoppedGroupIDs.insert(payload.groupID)
         }
         return http200(json: Data("{\"ok\":true}".utf8))
@@ -4441,6 +4479,7 @@ private func pollSyncedPeersOnce() async {
         // (either as host or as a joiner), fetch the full snapshot and queue it for DashboardRootView to apply.
         for m in manifests {
             guard localSyncedGroupIDs.contains(m.groupID) || joinedSyncGroupIDs.contains(m.groupID) else { continue }
+            guard !uncomparedSyncGroupIDs.contains(m.groupID) else { continue }
             let localVersion = localSyncedSnapshotsByGroupID[m.groupID]?.version
             guard localVersion == nil || m.version > localVersion! else { continue }
 
@@ -4457,25 +4496,25 @@ private func pollSyncedPeersOnce() async {
         }
     }
 
-    // Orphan detection: if a joined group disappears from all peers for enough consecutive polls,
-    // mark orphaned. Groups just resumed from an autosaved document (unverifiedSyncGroupIDs) use a
-    // much shorter threshold (~2 polls) since their displayed content hasn't been confirmed live
-    // since the app restarted — a genuinely-gone host should surface the orphan banner quickly
-    // instead of leaving stale content on screen under a "still synced" icon.
-    let allVisibleGroupIDs = Set(peerSyncedManifests.values.flatMap { $0.map(\.groupID) })
+    updateJoinedGroups(visible: Set(peerSyncedManifests.values.flatMap { $0.map(\.groupID) }))
+}
+
+/// Notes which joined groups a poll found on the network, and signals the ones that are back.
+///
+/// Orphan detection: if a joined group disappears from all peers for enough consecutive polls,
+/// mark orphaned. Groups just resumed from an autosaved document (unverifiedSyncGroupIDs) use a
+/// much shorter threshold (~2 polls) since their displayed content hasn't been confirmed live
+/// since the app restarted — a genuinely-gone host should surface the orphan banner quickly
+/// instead of leaving stale content on screen under a "still synced" icon.
+func updateJoinedGroups(visible: Set<String>) {
     for groupID in joinedSyncGroupIDs {
-        if allVisibleGroupIDs.contains(groupID) {
-            let wasOrphaned = orphanedSyncGroupIDs.contains(groupID)
-            let wasUnverified = unverifiedSyncGroupIDs.contains(groupID)
+        if visible.contains(groupID) {
             consecutiveGroupMisses[groupID] = 0
             removeIfPresent(\.orphanedSyncGroupIDs, groupID)
             removeIfPresent(\.unverifiedSyncGroupIDs, groupID)
-            if wasOrphaned || wasUnverified {
-                // Host reappeared after being orphaned, OR this is the first live confirmation
-                // after an app restart — either way the currently-displayed content may be stale
-                // (an old autosaved snapshot, not what the host actually has now), so signal
-                // DashboardRootView to force-fetch the authoritative snapshot rather than silently
-                // leaving the outdated content on screen just because the "stale" badge cleared.
+            if uncomparedSyncGroupIDs.contains(groupID) {
+                // The host is back, or seen for the first time since the tab was opened. Either
+                // side may have changed meanwhile: DashboardRootView compares the versions.
                 insertIfMissing(\.reconnectedSyncGroupIDs, groupID)
             }
         } else {
@@ -4485,6 +4524,7 @@ private func pollSyncedPeersOnce() async {
             let missThreshold = unverifiedSyncGroupIDs.contains(groupID) ? 2 : 8
             if misses >= missThreshold {
                 insertIfMissing(\.orphanedSyncGroupIDs, groupID)
+                insertIfMissing(\.uncomparedSyncGroupIDs, groupID)
                 removeIfPresent(\.unverifiedSyncGroupIDs, groupID)
             }
         }

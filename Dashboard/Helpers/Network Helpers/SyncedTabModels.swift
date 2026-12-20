@@ -172,16 +172,29 @@ enum SyncedTabSnapshotCompatibility {
     }
 }
 
-/// Numbers the edits made to synced tabs on this computer.
+/// Numbers and dates the edits made to synced tabs on this computer.
 ///
-/// Undo puts back a whole tab with the revision it had then. Counting on from that number could
-/// give an edit a lower one than the other computers already hold, and they'd send their copy
-/// back over it. So each edit counts on from the highest revision seen here.
+/// Undo puts back a whole tab with the revision and edit times it had then. Counting on from
+/// those could give an edit a lower number than the other computers already hold, and they'd
+/// send their copy back over it. So each edit counts on from the highest seen here.
 struct SyncRevisionLedger {
     private var highest: [String: Int] = [:]
+    private var stamps: [String: [String: Int]] = [:]
 
     mutating func note(_ revision: Int, for groupID: String) {
         highest[groupID] = max(revision, highest[groupID] ?? revision)
+    }
+
+    /// Call with every version of a tab this computer shows: a later edit replaces that work.
+    mutating func hold(_ tab: DashboardTab) {
+        guard let groupID = tab.syncGroupID else { return }
+        note(tab.syncRevision, for: groupID)
+        stamps[groupID, default: [:]].merge(tab.syncEditStamps, uniquingKeysWith: max)
+    }
+
+    mutating func forget(_ groupID: String) {
+        highest[groupID] = nil
+        stamps[groupID] = nil
     }
 
     /// The revision for an edit to a tab that carries `revision`.
@@ -190,6 +203,67 @@ struct SyncRevisionLedger {
         let next = (highest[groupID] ?? revision) + 1
         highest[groupID] = next
         return next
+    }
+
+    /// Marks `tab` as edited on this computer. With `countsAsEdit` false the change was
+    /// automatic: it's sent like any other, but never stands in the way of someone's work.
+    mutating func stampEdit(
+        _ tab: inout DashboardTab, deviceID: String, deviceName: String, at now: Date, countsAsEdit: Bool = true
+    ) {
+        guard let groupID = tab.syncGroupID else { return }
+        tab.syncRevision = next(after: tab.syncRevision, for: groupID)
+        tab.syncLastEditedAt = now.timeIntervalSince1970
+        tab.syncLastEditedByDeviceID = deviceID
+        tab.syncLastEditedByDeviceName = deviceName
+        if countsAsEdit {
+            tab.syncEditStamps.merge(stamps[groupID] ?? [:], uniquingKeysWith: max)
+            tab.syncEditStamps[deviceID] = max(
+                Int(now.timeIntervalSince1970 * 1000), (tab.syncEditStamps[deviceID] ?? 0) + 1)
+        }
+        hold(tab)
+    }
+}
+
+/// What to do when a joined computer finds the host of a synced tab again.
+enum SyncReconnect {
+    enum Outcome: Equatable {
+        /// Nothing was changed here that the host doesn't have.
+        case takeHost
+        /// Nothing was changed on the host that this computer doesn't have.
+        case keepLocal
+        /// Both were changed. A person has to choose.
+        case ask
+    }
+
+    /// `host` is the host's version as it would look here, with this computer's own gear choices.
+    static func outcome(
+        local: DashboardTab, host: DashboardTab, thisDeviceID: String, hostDeviceID: String?
+    ) -> Outcome {
+        if version(of: local) == version(of: host) || local.syncEditHash() == host.syncEditHash() { return .takeHost }
+        guard !local.syncEditStamps.isEmpty, !host.syncEditStamps.isEmpty else {
+            return outcomeByLastEditor(local: local, host: host, thisDeviceID: thisDeviceID, hostDeviceID: hostDeviceID)
+        }
+        if holds(host.syncEditStamps, allOf: local.syncEditStamps) { return .takeHost }
+        if holds(local.syncEditStamps, allOf: host.syncEditStamps) { return .keepLocal }
+        return .ask
+    }
+
+    private static func version(of tab: DashboardTab) -> SyncedTabVersion {
+        SyncedTabVersion(
+            revision: tab.syncRevision, editedAt: tab.syncLastEditedAt, editedByDeviceID: tab.syncLastEditedByDeviceID)
+    }
+
+    private static func holds(_ stamps: [String: Int], allOf other: [String: Int]) -> Bool {
+        other.allSatisfy { stamps[$0.key] ?? 0 >= $0.value }
+    }
+
+    /// Relay 2.4.0 and older keep no edit times, so only the last editor of each side is known.
+    private static func outcomeByLastEditor(
+        local: DashboardTab, host: DashboardTab, thisDeviceID: String, hostDeviceID: String?
+    ) -> Outcome {
+        if let hostDeviceID, local.syncLastEditedByDeviceID == hostDeviceID { return .takeHost }
+        if host.syncLastEditedByDeviceID == thisDeviceID, local.syncRevision > host.syncRevision { return .keepLocal }
+        return .ask
     }
 }
 
@@ -233,6 +307,7 @@ extension DashboardTab {
         tab.syncLastEditedAt = 0
         tab.syncLastEditedByDeviceID = ""
         tab.syncLastEditedByDeviceName = ""
+        tab.syncEditStamps = [:]
         return tab
     }
 

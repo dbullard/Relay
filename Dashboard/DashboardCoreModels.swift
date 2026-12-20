@@ -303,6 +303,12 @@ struct DashboardTab: Identifiable, Codable, Equatable {
     var syncLastEditedByDeviceID: String = ""
     var syncLastEditedByDeviceName: String = ""
 
+    /// When each computer last edited this tab, in milliseconds by its own clock, keyed by device
+    /// ID. A version holds all the work in another when none of its times is earlier, which is
+    /// how two computers tell which of them changed the tab while they were apart. Empty on tabs
+    /// last saved or sent by Relay 2.4.0 or older.
+    var syncEditStamps: [String: Int] = [:]
+
     /// The device ID that created this sync group (set by makeSyncedTab, never changed by edits).
     /// Used to detect foreign ownership on file import. nil for joined/subscriber tabs and old files.
     var syncOwnerDeviceID: String? = nil
@@ -366,6 +372,7 @@ struct DashboardTab: Identifiable, Codable, Equatable {
         case syncLastEditedAt
         case syncLastEditedByDeviceID
         case syncLastEditedByDeviceName
+        case syncEditStamps
         case automationMode
     }
 
@@ -553,6 +560,7 @@ struct DashboardTab: Identifiable, Codable, Equatable {
         self.syncLastEditedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .syncLastEditedAt) ?? 0
         self.syncLastEditedByDeviceID = try c.decodeIfPresent(String.self, forKey: .syncLastEditedByDeviceID) ?? ""
         self.syncLastEditedByDeviceName = try c.decodeIfPresent(String.self, forKey: .syncLastEditedByDeviceName) ?? ""
+        self.syncEditStamps = try c.decodeIfPresent([String: Int].self, forKey: .syncEditStamps) ?? [:]
 
         // Universal Automation Graph (newer; defaults preserve backward compatibility)
         self.automationMode = try c.decodeIfPresent(AutomationMode.self, forKey: .automationMode) ?? .perTab
@@ -766,7 +774,31 @@ extension DashboardTab {
         copy.syncLastEditedAt = 0
         copy.syncLastEditedByDeviceID = ""
         copy.syncLastEditedByDeviceName = ""
+        copy.syncEditStamps = [:]
         return copy
+    }
+
+    /// When someone last edited this version, on any computer.
+    var syncLastEditByAPerson: Date {
+        syncEditStamps.values.max().map { Date(timeIntervalSince1970: Double($0) / 1000) }
+            ?? Date(timeIntervalSince1970: syncLastEditedAt)
+    }
+
+    /// `syncContentHash` without the Planning Center lists, which every computer refreshes on
+    /// its own. Two tabs with the same one hold the same work by people.
+    func syncEditHash() -> String {
+        var copy = self
+        copy.pcoPositionAssignments = nil
+        copy.pcoAllPositionAssignments = nil
+        copy.pcoPositionAssignmentCandidates = nil
+        copy.pcoTeamPositionsByTeamName = nil
+        copy.pcoPositionToTeamName = nil
+        copy.pcoRundownSnapshotTitles = []
+        copy.pcoSnapshotKey = nil
+        copy.pcoCachedRundownRows = []
+        copy.pcoCachedTeamAssignments = []
+        copy.pcoServiceWindows = []
+        return copy.syncContentHash()
     }
 
     /// Stable content hash (ignoring sync metadata), used to detect local edits that

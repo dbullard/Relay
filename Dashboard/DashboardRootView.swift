@@ -506,10 +506,19 @@ struct DashboardRootView: View {
     @State private var syncedTabPushTask: Task<Void, Never>? = nil
     @State private var syncedTabPushIsActive: Bool = false  // true while a push is in-flight
     @State private var lastSyncedContentHashByGroupID: [String: String] = [:]
+    /// The same without what Planning Center refreshes on its own (`syncEditHash`).
+    @State private var lastSyncedEditHashByGroupID: [String: String] = [:]
     @State private var localEditCountsByGroupID: [String: Int] = [:]
     /// Synced tabs that lost their host and still wait for someone's choice.
     @State private var hostLostNotices = SyncHostLostNotices()
     @State private var syncRevisionLedger = SyncRevisionLedger()
+    /// Synced tabs edited both here and on their host while apart, waiting for someone's choice.
+    @State private var syncConflicts: [SyncConflict] = []
+    /// The ones answered with Decide Later. Not asked again until the host is lost once more, or
+    /// Reconnect to Host is chosen.
+    @State private var postponedSyncConflicts: Set<String> = []
+    /// Synced tabs whose host's version is being fetched to compare.
+    @State private var comparingSyncGroupIDs: Set<String> = []
     @State private var pendingApprovalRequestId: String? = nil
     /// In Live Mode an incoming pairing request waits behind a non-blocking banner; this
     /// is set when the operator taps its "Review" button. Reset whenever the request
@@ -1359,6 +1368,10 @@ var body: some View {
                     disconnectedGroupIDs: newOrphaned.union(lanService.hostStoppedGroupIDs),
                     computerNamesByDeviceID: linkedComputerNamesByDeviceID
                 )
+                // Without the host there's nothing to choose between. It's asked again if needed
+                // when the host is back.
+                syncConflicts.removeAll { newOrphaned.contains($0.id) }
+                postponedSyncConflicts.subtract(newOrphaned)
                 // Newly orphaned groups, less those the hostStopped observer handles.
                 reportLostHost(
                     of: newOrphaned.subtracting(old).subtracting(lanService.hostStoppedGroupIDs),
@@ -1385,6 +1398,8 @@ var body: some View {
                 var needsPush = false
                 for (groupID, hostVersion) in hostVersions {
                     syncRevisionLedger.note(hostVersion.revision, for: groupID)
+                    // Not compared yet: which version wins is decided there.
+                    guard !lanService.uncomparedSyncGroupIDs.contains(groupID) else { continue }
                     guard let tabIndex = tabs.firstIndex(where: { $0.syncGroupID == groupID && !$0.syncIsOwner }) else { continue }
                     let tab = tabs[tabIndex]
                     let localVersion = SyncedTabVersion(
@@ -1406,17 +1421,12 @@ var body: some View {
                     }
                 }
             }
-            .onChange(of: lanService.reconnectedSyncGroupIDs, initial: false) { _, reconnected in
-                for groupID in reconnected {
+            .onChange(of: lanService.reconnectedSyncGroupIDs, initial: false) { old, reconnected in
+                for groupID in reconnected.subtracting(old) {
                     guard tabs.contains(where: { $0.syncGroupID == groupID && !$0.syncIsOwner }) else { continue }
-                    lanService.clearReconnectSignal(for: groupID)
-                    // Nothing left to decide about this tab.
+                    // The host is here: no need to wait for it any more.
                     hostLostNotices.remove(groupID)
-                    // Force-fetch host's authoritative snapshot and apply it regardless of LWW.
-                    Task { @MainActor in
-                        guard let snapshot = await lanService.fetchSyncedTabSnapshot(groupID: groupID) else { return }
-                        forceApplyHostSnapshot(snapshot)
-                    }
+                    Task { @MainActor in await compareWithHost(groupID: groupID) }
                 }
             }
             .onChange(of: lanService.remoteTabs.map(\.shareId), initial: false) { _, newIds in
@@ -1470,6 +1480,22 @@ var body: some View {
             return HostLostNotice(id: groupID, tabName: tab.name, hostName: tab.syncOwnerDeviceName)
         }
         return nil
+    }
+
+    private struct SyncConflict: Identifiable, Equatable {
+        /// The tab's sync group.
+        let id: String
+        let tabName: String
+        let hostName: String
+        let hostEditedAt: Date
+        let editedHereAt: Date
+    }
+
+    /// The question to show next: one at a time, after any lost host, and never in Live Mode.
+    private var syncConflictToAsk: SyncConflict? {
+        guard LiveModeInterruptionPolicy.syncConflictPresentation(isLiveMode: isLiveMode) == .modal,
+              hostLostNotice == nil else { return nil }
+        return syncConflicts.first { conflict in tabs.contains { $0.syncGroupID == conflict.id } }
     }
 
     private func reportLostLANConnection(deviceName: String) {
@@ -6095,9 +6121,25 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         )) { kind in
             pairingSheetContent(for: kind)
         }
+        let l2 = l.sheet(item: Binding(get: { syncConflictToAsk }, set: { _ in })) { conflict in
+            SyncConflictView(
+                tabName: conflict.tabName,
+                hostName: conflict.hostName,
+                hostEditedAt: conflict.hostEditedAt,
+                editedHereAt: conflict.editedHereAt,
+                onUseHost: { settleConflict(conflict, keepingThisComputers: false) },
+                onKeepMine: { settleConflict(conflict, keepingThisComputers: true) },
+                onLater: {
+                    syncConflicts.removeAll { $0.id == conflict.id }
+                    postponedSyncConflicts.insert(conflict.id)
+                }
+            )
+            .interactiveDismissDisabled()
+            .presentationSizing(.fitted)
+        }
         // Entering Live Mode closes this window too, so closing alone never counts as a choice:
         // only the buttons take a tab off the list.
-        let m = l.sheet(item: Binding(get: { hostLostNotice }, set: { _ in })) { notice in
+        let m = l2.sheet(item: Binding(get: { hostLostNotice }, set: { _ in })) { notice in
             let gid = notice.id
             SyncOrphanBanner(
                 tabName: notice.tabName,
@@ -6795,29 +6837,166 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
 
     // MARK: - Synced Tabs
 
+    /// Fetches the host's version of a joined tab and settles which one counts after the two
+    /// computers were apart: the side that changed wins, and if both did, a person chooses.
+    @MainActor
+    private func compareWithHost(groupID: String) async {
+        guard comparingSyncGroupIDs.insert(groupID).inserted else { return }
+        defer { comparingSyncGroupIDs.remove(groupID) }
+        guard let snapshot = await hostSnapshot(groupID: groupID) else { return }
+        // Edits still waiting to be counted belong to this side.
+        flushTabsDerivedStateUpdate()
+        guard let index = joinedTabIndex(groupID: groupID) else { return }
+        guard let hostTab = hostVersion(of: snapshot, at: index) else { return }
+
+        switch SyncReconnect.outcome(
+            local: tabs[index], host: hostTab,
+            thisDeviceID: lanService.localDeviceID, hostDeviceID: tabs[index].syncOwnerDeviceID
+        ) {
+        case .takeHost:
+            takeHostVersion(hostTab, snapshot: snapshot, at: index)
+        case .keepLocal:
+            keepLocalVersion(over: hostTab, at: index)
+        case .ask:
+            guard !postponedSyncConflicts.contains(groupID) else { return }
+            let hostName = tabs[index].syncOwnerDeviceName
+            let conflict = SyncConflict(
+                id: groupID,
+                tabName: tabs[index].name,
+                hostName: hostName.isEmpty ? "the other computer" : hostName,
+                hostEditedAt: hostTab.syncLastEditByAPerson,
+                editedHereAt: tabs[index].syncLastEditByAPerson
+            )
+            let isNew = !syncConflicts.contains { $0.id == groupID }
+            syncConflicts.removeAll { $0.id == groupID }
+            syncConflicts.append(conflict)
+            if isNew, LiveModeInterruptionPolicy.syncConflictPresentation(isLiveMode: isLiveMode) == .banner {
+                presentNotification(
+                    title: "Edited on Both Computers",
+                    message: LiveModeInterruptionPolicy.syncConflictBannerMessage(
+                        tabName: conflict.tabName, hostName: conflict.hostName),
+                    durationSeconds: LiveModeInterruptionPolicy.connectionLostBannerDuration
+                )
+            }
+        }
+    }
+
+    /// Carries out the choice. The host may have changed the tab since the question came up, so
+    /// its version is fetched again first.
+    private func settleConflict(_ conflict: SyncConflict, keepingThisComputers: Bool) {
+        syncConflicts.removeAll { $0.id == conflict.id }
+        Task { @MainActor in
+            guard let snapshot = await hostSnapshot(groupID: conflict.id) else {
+                // Asked again as soon as the host answers.
+                presentNotification(
+                    title: "Nothing Changed",
+                    message: "\(conflict.hostName) didn\u{2019}t answer. Relay asks again when it does.",
+                    durationSeconds: LiveModeInterruptionPolicy.connectionLostBannerDuration
+                )
+                return
+            }
+            flushTabsDerivedStateUpdate()
+            guard let index = joinedTabIndex(groupID: conflict.id),
+                  let hostTab = hostVersion(of: snapshot, at: index) else { return }
+            if keepingThisComputers {
+                // Counts as an edit made on top of the host's version, so it replaces that
+                // version on every computer.
+                syncRevisionLedger.hold(hostTab)
+                stampSyncEdit(at: index)
+                keepLocalVersion(over: hostTab, at: index)
+            } else {
+                pushUndoSnapshot("Use \(conflict.hostName)\u{2019}s Version")
+                takeHostVersion(hostTab, snapshot: snapshot, at: index)
+            }
+            saveState.hasUnsavedChanges = true
+            scheduleTabsSaveDebounced()
+        }
+    }
+
+    /// The host's current version, or nil when it can't be had. Then it's tried again at the next
+    /// poll, unless that would send the host another link request each time.
+    private func hostSnapshot(groupID: String) async -> SyncedTabSnapshot? {
+        if let snapshot = await lanService.fetchSyncedTabSnapshot(groupID: groupID, fromHostOnly: true) { return snapshot }
+        if lanService.isLinkedWithHost(of: groupID) { lanService.clearReconnectSignal(for: groupID) }
+        return nil
+    }
+
+    private func joinedTabIndex(groupID: String) -> Int? {
+        tabs.firstIndex { $0.syncGroupID == groupID && !$0.syncIsOwner }
+    }
+
+    /// The tab in `snapshot` as it would look here: with this computer's own gear choices, and
+    /// the host's canvas size.
+    private func hostVersion(of snapshot: SyncedTabSnapshot, at index: Int) -> DashboardTab? {
+        guard let decoded = try? JSONDecoder().decode(DashboardTab.self, from: snapshot.exportedTabJSON) else { return nil }
+        let hostTab = SyncedTabSnapshotCompatibility.applying(snapshot, to: decoded, preserving: tabs[index])
+        return preservingLocalConnectionConfig(incoming: hostTab, current: tabs[index])
+    }
+
+    private func takeHostVersion(_ hostTab: DashboardTab, snapshot: SyncedTabSnapshot, at index: Int) {
+        noteSyncedContent(of: hostTab)
+        tabs[index] = hostTab
+        syncConflicts.removeAll { $0.id == snapshot.groupID }
+        lanService.finishReconnecting(snapshot.groupID, adopted: snapshot)
+        // A push still waiting to go out carries the version just replaced. This one takes its
+        // place, with any edits to other tabs.
+        scheduleSyncedTabPushDebounced()
+    }
+
+    private func keepLocalVersion(over hostTab: DashboardTab, at index: Int) {
+        guard let groupID = tabs[index].syncGroupID else { return }
+        syncRevisionLedger.note(hostTab.syncRevision, for: groupID)
+        // Automatic refreshes on the host can have given it the higher number.
+        if tabs[index].syncRevision <= hostTab.syncRevision { stampSyncEdit(at: index, countsAsEdit: false) }
+        syncConflicts.removeAll { $0.id == groupID }
+        lanService.finishReconnecting(groupID, adopted: nil)
+        syncedTabPushTask?.cancel()
+        let tabsSnapshot = tabs
+        syncedTabPushTask = Task { await pushSyncedTabs(tabsSnapshot) }
+    }
+
+    private func stampSyncEdit(at index: Int, countsAsEdit: Bool = true) {
+        var tab = tabs[index]
+        syncRevisionLedger.stampEdit(
+            &tab, deviceID: lanService.localDeviceID, deviceName: lanService.localDeviceName, at: Date(),
+            countsAsEdit: countsAsEdit)
+        tabs[index] = tab
+    }
+
+    /// Remembers what a synced tab holds, so the next change to it is noticed as an edit.
+    private func noteSyncedContent(of tab: DashboardTab, contentHash: String? = nil, editHash: String? = nil) {
+        guard let groupID = tab.syncGroupID else { return }
+        lastSyncedContentHashByGroupID[groupID] = contentHash ?? tab.syncContentHash()
+        lastSyncedEditHashByGroupID[groupID] = editHash ?? tab.syncEditHash()
+        syncRevisionLedger.hold(tab)
+    }
+
+    private func forgetSyncedContent(_ groupID: String) {
+        lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
+        lastSyncedEditHashByGroupID.removeValue(forKey: groupID)
+        localEditCountsByGroupID.removeValue(forKey: groupID)
+        hostLostNotices.remove(groupID)
+        syncConflicts.removeAll { $0.id == groupID }
+        postponedSyncConflicts.remove(groupID)
+    }
+
+    /// Another dashboard was opened. Its joined tabs are compared with their hosts like after a
+    /// restart: an older copy of a tab isn't an edit to it. Tabs this computer hosts keep
+    /// counting, so what's opened here is what the others get.
+    private func restartJoinedTabsAfterOpening() {
+        syncedTabPushTask?.cancel()
+        for groupID in lanService.joinedSyncGroupIDs {
+            forgetSyncedContent(groupID)
+            lastHashedSyncTabByGroupID.removeValue(forKey: groupID)
+            syncRevisionLedger.forget(groupID)
+            lanService.clearGroupJoinState(groupID)
+        }
+        reconcileJoinedSyncGroupIDs()
+    }
+
     /// Applies any synced-tab snapshots received via push or poll fallback, using LWW
     /// (`incoming.version > local.version`). If this device's own last edit is about to
     /// be overwritten by a peer's newer snapshot, shows a brief "lost the race" toast.
-    /// Force-applies the host's snapshot on reconnect, bypassing LWW.
-    /// Used when the host was orphaned and just reappeared — the host is authoritative.
-    @MainActor
-    private func forceApplyHostSnapshot(_ snapshot: SyncedTabSnapshot) {
-        guard let index = tabs.firstIndex(where: { $0.syncGroupID == snapshot.groupID && !$0.syncIsOwner }) else { return }
-        guard var incomingTab = try? JSONDecoder().decode(DashboardTab.self, from: snapshot.exportedTabJSON) else { return }
-        incomingTab = SyncedTabSnapshotCompatibility.applying(
-            snapshot,
-            to: incomingTab,
-            preserving: tabs[index]
-        )
-        // canvasSize intentionally NOT preserved — subscriber adopts host's canvas dimensions.
-        incomingTab = preservingLocalConnectionConfig(incoming: incomingTab, current: tabs[index])
-        syncRevisionLedger.note(snapshot.version.revision, for: snapshot.groupID)
-        lastSyncedContentHashByGroupID[snapshot.groupID] = incomingTab.syncContentHash()
-        var updated = tabs
-        updated[index] = incomingTab
-        tabs = updated
-    }
-
     private func applyIncomingSyncedSnapshots() {
         let pending = lanService.consumePendingSyncedSnapshots()
         print("🟣 applyIncomingSyncedSnapshots: pending=\(pending.count)")
@@ -6858,7 +7037,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
             // input) never overwrites what's already configured on this device.
             incomingTab = preservingLocalConnectionConfig(incoming: incomingTab, current: updated[index])
 
-            lastSyncedContentHashByGroupID[snapshot.groupID] = incomingTab.syncContentHash()
+            noteSyncedContent(of: incomingTab)
             updated[index] = incomingTab
             didApply = true
             print("🟣 applyIncomingSyncedSnapshots: APPLIED groupID=\(snapshot.groupID) at local index \(index), tileCount=\(incomingTab.tiles.count)")
@@ -6869,6 +7048,10 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         if didApply {
             tabs = updated
             print("🟣 applyIncomingSyncedSnapshots: tabs array reassigned, didApply=true")
+            // Another joined computer's answer may have settled the question here too.
+            for conflict in syncConflicts where pending.contains(where: { $0.groupID == conflict.id }) {
+                Task { @MainActor in await compareWithHost(groupID: conflict.id) }
+            }
         }
     }
 
@@ -6968,22 +7151,24 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                 continue
             }
             let hash = updated[i].syncContentHash()
+            var editHash: String?
             defer { lastHashedSyncTabByGroupID[groupID] = updated[i] }
 
             if let previousHash = lastSyncedContentHashByGroupID[groupID] {
                 if previousHash == hash { continue }
-                updated[i].syncRevision = syncRevisionLedger.next(after: updated[i].syncRevision, for: groupID)
+                editHash = updated[i].syncEditHash()
+                syncRevisionLedger.stampEdit(
+                    &updated[i], deviceID: lanService.localDeviceID, deviceName: lanService.localDeviceName, at: Date(),
+                    countsAsEdit: editHash != lastSyncedEditHashByGroupID[groupID]
+                )
                 // Track local edits for quick-visitor detection (only for joined groups).
                 if lanService.joinedSyncGroupIDs.contains(groupID) {
                     localEditCountsByGroupID[groupID, default: 0] += 1
                 }
-                updated[i].syncLastEditedAt = Date().timeIntervalSince1970
-                updated[i].syncLastEditedByDeviceID = lanService.localDeviceID
-                updated[i].syncLastEditedByDeviceName = lanService.localDeviceName
                 changed = true
             }
 
-            lastSyncedContentHashByGroupID[groupID] = hash
+            noteSyncedContent(of: updated[i], contentHash: hash, editHash: editHash)
         }
 
         if changed {
@@ -7078,6 +7263,8 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         lanService.setPersonImageFolderPath(personImageFolder)
         for tab in currentTabs {
             guard let groupID = tab.syncGroupID else { continue }
+            // A newer version, or the host's, took this one's place.
+            guard !Task.isCancelled else { return }
 
             let tabForExport = tabWithFileProxyHashes(tab)
             guard let exported = try? encoder.encode(tabForExport) else { continue }
@@ -8842,9 +9029,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             // Clear sync join state so the host's tab reappears in discovery after removal.
             if let groupID = tabs[index].syncGroupID {
                 lanService.clearGroupJoinState(groupID)
-                lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
-                localEditCountsByGroupID.removeValue(forKey: groupID)
-                hostLostNotices.remove(groupID)
+                forgetSyncedContent(groupID)
             }
 
             pushUndoSnapshot("Delete Tab")
@@ -8888,6 +9073,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             updatedTab.syncLastEditedAt = Date().timeIntervalSince1970
             updatedTab.syncLastEditedByDeviceID = lanService.localDeviceID
             updatedTab.syncLastEditedByDeviceName = lanService.localDeviceName
+            updatedTab.syncEditStamps = [lanService.localDeviceID: Int(updatedTab.syncLastEditedAt * 1000)]
             tabs[index] = updatedTab
 
             saveState.hasUnsavedChanges = true
@@ -8910,9 +9096,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             }
 
             tabs[index] = tabs[index].leavingSyncGroup()
-            hostLostNotices.remove(groupID)
-            lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
-            localEditCountsByGroupID.removeValue(forKey: groupID)
+            forgetSyncedContent(groupID)
             lanService.clearGroupJoinState(groupID)
             lanService.clearFileRegistry()
 
@@ -8923,20 +9107,17 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
 
         /// Strips syncGroupID from the tab so it becomes a plain local tab; clears orphan state.
-        /// Re-fetches the host's latest snapshot and force-applies it, clearing the orphaned state.
+        /// Compares this tab with its host's version now, instead of at the next poll.
         private func reconnectSyncedTab(groupID: String) {
             lanService.clearOrphanState(for: groupID)
-            Task { @MainActor in
-                guard let snapshot = await lanService.fetchSyncedTabSnapshot(groupID: groupID) else { return }
-                forceApplyHostSnapshot(snapshot)
-            }
+            postponedSyncConflicts.remove(groupID)
+            Task { @MainActor in await compareWithHost(groupID: groupID) }
         }
 
         private func keepOrphanedTabAsLocal(groupID: String) {
             guard let index = tabs.firstIndex(where: { $0.syncGroupID == groupID }) else { return }
             tabs[index] = tabs[index].leavingSyncGroup()
-            lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
-            localEditCountsByGroupID.removeValue(forKey: groupID)
+            forgetSyncedContent(groupID)
             lanService.clearGroupJoinState(groupID)
             saveState.hasUnsavedChanges = true
             scheduleTabsSaveDebounced()
@@ -8947,8 +9128,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         private func autoRemoveOrphanedTab(groupID: String) {
             guard let index = tabs.firstIndex(where: { $0.syncGroupID == groupID }) else { return }
             lanService.clearGroupJoinState(groupID)
-            localEditCountsByGroupID.removeValue(forKey: groupID)
-            lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
+            forgetSyncedContent(groupID)
             tabs.remove(at: index)
             if selectedTabIndex >= tabs.count {
                 selectedTabIndex = max(0, tabs.count - 1)
@@ -9405,6 +9585,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     }
 
     private func endReplacingDocumentState() {
+        restartJoinedTabsAfterOpening()
         DispatchQueue.main.async {
             self.isReplacingDocumentState = false
         }
@@ -9945,16 +10126,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                   tab.syncIsOwner,
                   let ownerDeviceID = tab.syncOwnerDeviceID,
                   ownerDeviceID != localDeviceID else { return tab }
-            var corrected = tab
-            corrected.syncGroupID = nil
-            corrected.syncIsOwner = false
-            corrected.syncOwnerDeviceID = nil
-            corrected.syncOwnerDeviceName = ""
-            corrected.syncRevision = 0
-            corrected.syncLastEditedAt = 0
-            corrected.syncLastEditedByDeviceID = ""
-            corrected.syncLastEditedByDeviceName = ""
-            return corrected
+            return tab.leavingSyncGroup()
         }
         // A tab synced with another computer keeps that computer's IDs, since edits go back to it.
         let importedNames = ImportedNames(
@@ -11771,6 +11943,70 @@ private struct AutosaveAnnouncementView: View {
             .padding(.horizontal, 28)
             .padding(.vertical, 16)
         }
+        .frame(width: 360)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Asks which version of a synced tab to keep after it was edited on both sides of a lost connection.
+private struct SyncConflictView: View {
+    let tabName: String
+    let hostName: String
+    let hostEditedAt: Date
+    let editedHereAt: Date
+    let onUseHost: () -> Void
+    let onKeepMine: () -> Void
+    let onLater: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "arrow.triangle.branch")
+                .font(.system(size: 40))
+                .foregroundStyle(Color.orange)
+                .padding(.top, 8)
+
+            VStack(spacing: 6) {
+                Text("\u{201C}\(tabName)\u{201D} was edited on both computers")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                Text("They lost their connection for a while. Choose the version every computer should use. The other one is replaced.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                GridRow {
+                    Text("This computer\u{2019}s version")
+                    Text("edited \(editedHereAt, format: .dateTime.weekday().hour().minute())")
+                }
+                GridRow {
+                    Text("\(hostName)\u{2019}s version")
+                    Text("edited \(hostEditedAt, format: .dateTime.weekday().hour().minute())")
+                }
+            }
+            .font(.callout)
+            .monospacedDigit()
+
+            VStack(spacing: 8) {
+                Button("Use \(hostName)\u{2019}s Version") { onUseHost() }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
+                Button("Keep This Computer\u{2019}s Version") { onKeepMine() }
+                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity)
+                Button("Decide Later") { onLater() }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+            }
+
+            Text("Until you choose, this tab stays as it is here and gets no changes from \(hostName). To choose later, open the tab\u{2019}s menu and pick Reconnect to Host.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(24)
         .frame(width: 360)
         .fixedSize(horizontal: false, vertical: true)
     }

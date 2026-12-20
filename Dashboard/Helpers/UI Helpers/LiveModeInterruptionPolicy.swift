@@ -40,6 +40,16 @@ enum LiveModeInterruptionPolicy {
         return "\(tabNames.count) synced tabs aren\u{2019}t updating. They stay on screen."
     }
 
+    /// A synced tab was edited here and on its host while they were apart. The question which
+    /// version to keep waits until Live Mode ends.
+    static func syncConflictPresentation(isLiveMode: Bool) -> Presentation {
+        isLiveMode ? .banner : .modal
+    }
+
+    static func syncConflictBannerMessage(tabName: String, hostName: String) -> String {
+        "\u{201C}\(tabName)\u{201D} was edited here and on \(hostName). This version stays on screen until you choose, after Live Mode."
+    }
+
     /// Whether the pairing approval sheet may be on screen. In Live Mode a request stays
     /// queued until the operator taps Review; leaving Live Mode presents it.
     static func mayPresentPairingApproval(isLiveMode: Bool, reviewRequested: Bool) -> Bool {
