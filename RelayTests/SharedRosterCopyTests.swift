@@ -54,6 +54,13 @@ final class SharedRosterCopyTests: XCTestCase {
         XCTAssertEqual(shown(tab(nil, isHost: false, group: nil), rosters: [kids]), "Kids", "The default is still the first")
     }
 
+    func testTheMissingRosterNoteFitsViewAndEdit() {
+        XCTAssertEqual(RosterTeamAssignmentsModuleView.missingRosterHint(isViewOnly: false),
+                       "Choose another in the tile’s settings.")
+        XCTAssertEqual(RosterTeamAssignmentsModuleView.missingRosterHint(isViewOnly: true),
+                       "Switch this tab to Edit, then choose another in the tile’s settings.", "Settings can't be opened in View")
+    }
+
     func testLeavingTheTabKeepsItsPeople() {
         let band = roster("Band", ["Ann"]), kids = roster("Kids", ["Zoe"])
         for selection in [band.id, nil] {

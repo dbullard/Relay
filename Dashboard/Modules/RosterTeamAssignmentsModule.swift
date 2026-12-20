@@ -411,11 +411,19 @@ struct RosterTeamAssignmentsModuleView: View {
     @Binding var config: RosterTeamAssignmentsConfig
     let tab: DashboardTab
     let sharedRosters: [DashboardRoster]
+    @ObservedObject private var viewModes = SyncedTabViewModes.shared
 
     // Scale with Dynamic Type; the smallest label stays at 11pt or more.
     @ScaledMetric(relativeTo: .caption2) private var labelFontSize: CGFloat = 11
     @ScaledMetric(relativeTo: .body) private var nameFontSize: CGFloat = 15
     @ScaledMetric(relativeTo: .caption) private var notesFontSize: CGFloat = 12
+
+    /// Settings can't be opened while only viewing.
+    static func missingRosterHint(isViewOnly: Bool) -> String {
+        isViewOnly
+            ? "Switch this tab to Edit, then choose another in the tile\u{2019}s settings."
+            : "Choose another in the tile\u{2019}s settings."
+    }
 
     private var resolvedRoster: DashboardRoster? {
         RosterTeamAssignmentsResolver.resolveRoster(
@@ -450,7 +458,7 @@ struct RosterTeamAssignmentsModuleView: View {
                 ModuleEmptyState(
                     "This tile\u{2019}s roster isn\u{2019}t here",
                     systemImage: "person.2.slash",
-                    hint: "Choose another in the tile\u{2019}s settings."
+                    hint: Self.missingRosterHint(isViewOnly: viewModes.isViewOnly(tab))
                 )
             } else {
                 ModuleEmptyState(
