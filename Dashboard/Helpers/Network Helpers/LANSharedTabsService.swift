@@ -4916,59 +4916,36 @@ private func makePeerRequest(
 }
 
 private func rebuildRemoteTabs() {
-    // Flatten all peer manifests, but de-duplicate by (deviceId + tabName).
-    // This prevents repeated polls or changing shareIds from creating multiple “LAN tabs”
-    // for the same logical dashboard tab.
-    var bestByCanonicalKey: [String: LANSharedTabManifest] = [:]
-    var ownerByShareId: [String: String] = [:]
+    let chosen = Self.chooseRemoteTabs(peerManifests: peerManifests, disabled: disabledPeerEndpointKeys, dismissed: dismissed)
+    shareIdOwnerEndpointKey = chosen.owners
+    setIfChanged(\.remoteTabs, chosen.tabs)
+}
 
-    func canonicalKey(for m: LANSharedTabManifest) -> String {
-        "\(m.deviceId)|\(m.tabName)"
-    }
-
-    for (endpointKey, list) in peerManifests {
-        if disabledPeerEndpointKeys.contains(endpointKey) { continue }
-        for m in list {
-            // Filter dismissed: hide only if hash matches what we dismissed for this shareId.
-            if let h = dismissed[m.shareId], h == m.hash {
-                continue
-            }
-
-            let key = canonicalKey(for: m)
-
-            if let existing = bestByCanonicalKey[key] {
-                if m.updatedAt >= existing.updatedAt {
-                    bestByCanonicalKey[key] = m
-                    ownerByShareId[m.shareId] = endpointKey
-                }
-            } else {
-                bestByCanonicalKey[key] = m
-                ownerByShareId[m.shareId] = endpointKey
-            }
+/// The other computers' tabs to list, and which address to ask for each. One entry per tab: a
+/// computer heard at two addresses, or answering again, lists its tabs once (the newest wins).
+nonisolated static func chooseRemoteTabs(
+    peerManifests: [String: [LANSharedTabManifest]], disabled: Set<String>, dismissed: [String: String]
+) -> (tabs: [LANSharedTabManifest], owners: [String: String]) {
+    var bestByKey: [String: (manifest: LANSharedTabManifest, endpointKey: String)] = [:]
+    // In a fixed order, so two copies heard at the same moment always settle the same way.
+    for endpointKey in peerManifests.keys.sorted() where !disabled.contains(endpointKey) {
+        for m in peerManifests[endpointKey] ?? [] {
+            // Hidden only while it's the version that was dismissed.
+            if let h = dismissed[m.shareId], h == m.hash { continue }
+            // By the tab's own id: two tabs can share a name.
+            let key = "\(m.deviceId)|\(m.shareId)"
+            if let existing = bestByKey[key], m.updatedAt < existing.manifest.updatedAt { continue }
+            bestByKey[key] = (m, endpointKey)
         }
     }
-
-    // Publish owner map for imports (by the *current* shareId for each canonical tab)
-    // Rebuild it from the chosen manifests so stale shareIds don’t stick around.
-    var chosenOwners: [String: String] = [:]
-    for (endpointKey, list) in peerManifests {
-        if disabledPeerEndpointKeys.contains(endpointKey) { continue }
-        for m in list {
-            let key = canonicalKey(for: m)
-            guard let chosen = bestByCanonicalKey[key], chosen.shareId == m.shareId else { continue }
-            chosenOwners[m.shareId] = endpointKey
-        }
-    }
-    shareIdOwnerEndpointKey = chosenOwners
-
-    // Sort stable: by device then tabName
-    var all = Array(bestByCanonicalKey.values)
-    all.sort {
+    var owners: [String: String] = [:]
+    for entry in bestByKey.values { owners[entry.manifest.shareId] = entry.endpointKey }
+    let tabs = bestByKey.values.map(\.manifest).sorted {
         if $0.deviceName != $1.deviceName { return $0.deviceName < $1.deviceName }
-        return $0.tabName < $1.tabName
+        if $0.tabName != $1.tabName { return $0.tabName < $1.tabName }
+        return $0.shareId < $1.shareId
     }
-
-    setIfChanged(\.remoteTabs, all)
+    return (tabs, owners)
 }
 
 private func rebuildSyncedRemoteManifests() {
