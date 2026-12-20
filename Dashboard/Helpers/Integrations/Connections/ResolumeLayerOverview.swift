@@ -133,8 +133,13 @@ nonisolated struct ResolumeLayerOverviewRow: Equatable {
 nonisolated enum ResolumeLayerOverview {
     /// Every layer, top layer first as Resolume lists them.
     static func rows(for composition: ResolumeComposition, showsEmpty: Bool) -> [ResolumeLayerOverviewRow] {
-        let anySolo = composition.layers.contains(where: \.isSolo) || composition.groups.contains(where: \.isSolo)
+        // Solo works between neighbours (checked against Arena 7.29's output): among the layers
+        // of one group, and among the groups and ungrouped layers of the composition. Soloing a
+        // layer inside a group hides nothing outside it. A bypassed layer's solo still counts.
+        let groupedIDs = Set(composition.groups.flatMap(\.layerIDs))
         let soloedIDs = Set(composition.layers.filter(\.isSolo).compactMap(\.id))
+        let soloAtTopLevel = composition.groups.contains(where: \.isSolo)
+            || composition.layers.contains { layer in layer.isSolo && !(layer.id.map(groupedIDs.contains) ?? false) }
         return composition.layers
             .sorted { $0.index > $1.index }
             .compactMap { layer in
@@ -142,15 +147,19 @@ nonisolated enum ResolumeLayerOverview {
                 guard showsEmpty || clip != nil else { return nil }
                 let group = layer.id.flatMap { id in composition.groups.first { $0.layerIDs.contains(id) } }
 
-                // A soloed group shows all its layers, unless one of them is soloed too.
-                let isShownBySolo = layer.isSolo
-                    || (group.map { $0.isSolo && soloedIDs.isDisjoint(with: $0.layerIDs) } ?? false)
+                let isHiddenBySolo: Bool
+                if let group {
+                    isHiddenBySolo = (soloAtTopLevel && !group.isSolo)
+                        || (!layer.isSolo && !soloedIDs.isDisjoint(with: group.layerIDs))
+                } else {
+                    isHiddenBySolo = soloAtTopLevel && !layer.isSolo
+                }
                 let offReason: ResolumeLayerOverviewRow.OffReason?
                 if layer.isBypassed {
                     offReason = .bypassed
                 } else if group?.isBypassed == true {
                     offReason = .groupBypassed
-                } else if anySolo, !isShownBySolo {
+                } else if isHiddenBySolo {
                     offReason = .notSoloed
                 } else {
                     offReason = nil

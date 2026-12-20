@@ -104,11 +104,27 @@ final class ResolumeLayerOverviewTests: XCTestCase {
         XCTAssertEqual(rows(c).map(\.offReason), [.notSoloed, nil, .notSoloed])
     }
 
-    func test_soloedGroup_showsItsLayers_unlessOneOfThemIsSoloedToo() {
-        let group = #","layergroups":[{"layers":[{"id":2},{"id":3}],"solo":{"value":true}}]"#
-        XCTAssertEqual(rows(composition([layer(1, "A"), layer(2, "B"), layer(3, "C")], extra: group)).map(\.offReason), [nil, nil, .notSoloed])
+    /// What Arena 7.29 put on its output for each combination: layers 1 and 2 in a group, layer 3 outside it.
+    func test_solo_matchesArena() {
         let solo = #","solo":{"value":true}"#
-        XCTAssertEqual(rows(composition([layer(1, "A"), layer(2, "B", extra: solo), layer(3, "C")], extra: group)).map(\.offReason), [.notSoloed, nil, .notSoloed])
+        func shown(group: Bool, _ soloed: Set<Int>) -> [Int] {
+            let layers = (1...3).map { layer($0, "L\($0)", extra: soloed.contains($0) ? solo : "") }
+            let c = composition(layers, extra: #","layergroups":[{"layers":[{"id":1},{"id":2}]\#(group ? solo : "")}]"#)
+            return rows(c).filter { $0.offReason == nil }.map(\.layerIndex).sorted()
+        }
+        XCTAssertEqual(shown(group: false, []), [1, 2, 3])
+        XCTAssertEqual(shown(group: false, [1]), [1, 3], "soloing inside a group hides nothing outside it")
+        XCTAssertEqual(shown(group: false, [2]), [2, 3])
+        XCTAssertEqual(shown(group: false, [3]), [3])
+        XCTAssertEqual(shown(group: false, [2, 3]), [3])
+        XCTAssertEqual(shown(group: true, []), [1, 2])
+        XCTAssertEqual(shown(group: true, [1]), [1])
+        XCTAssertEqual(shown(group: true, [2]), [2])
+    }
+
+    func test_bypassingASoloedLayer_keepsTheOthersHidden() {
+        let c = composition([layer(1, "A"), layer(2, "B", extra: #","solo":{"value":true},"bypassed":{"value":true}"#)])
+        XCTAssertEqual(rows(c).map(\.offReason), [.bypassed, .notSoloed])
     }
 
     // MARK: Status

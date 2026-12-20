@@ -86,7 +86,7 @@ struct ResolumeAllLayersView: View {
         case .full:
             VStack(alignment: .leading, spacing: Self.fullSpacing) {
                 ForEach(rows, id: \.layerIndex) { row in
-                    live(row) { fullRow(row, status: $0, width: size.width) }
+                    fullRow(row, width: size.width)
                         .frame(height: fullRowHeight)
                 }
             }
@@ -176,16 +176,25 @@ struct ResolumeAllLayersView: View {
         row.status(positionMs: row.clip.flatMap(positionMs), warningSeconds: warningSeconds)
     }
 
-    private func fullRow(_ row: ResolumeLayerOverviewRow, status: ResolumeLayerStatus, width: CGFloat) -> some View {
+    /// The picture stays outside `live`, which rebuilds its content when a row starts or stops
+    /// counting down and would lose a picture that can't be loaded again.
+    private func fullRow(_ row: ResolumeLayerOverviewRow, width: CGFloat) -> some View {
         HStack(spacing: 10) {
             if let thumbnailBase, width >= Self.minimumWidthForPictures {
                 ResolumeThumbnailView(
+                    clipID: row.clip?.id,
                     url: row.clip?.thumbnailURL(base: thumbnailBase),
                     version: row.clip?.thumbnailLastUpdate
                 )
                 .frame(width: thumbnailHeight * 16 / 9, height: thumbnailHeight)
-                .opacity(status.isOff ? 0.4 : 1)
+                .opacity(row.offReason == nil ? 1 : 0.4)
             }
+            live(row) { fullRowText(row, status: $0) }
+        }
+    }
+
+    private func fullRowText(_ row: ResolumeLayerOverviewRow, status: ResolumeLayerStatus) -> some View {
+        HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 name(row, status: status, fallback: "Nothing playing")
                 HStack(spacing: 4) {
@@ -308,16 +317,19 @@ private struct ResolumeHighlight: ViewModifier {
 /// A clip's picture in its 16:9 box. Keeps the old picture until a new one has loaded, so a
 /// clip change doesn't flash grey.
 struct ResolumeThumbnailView: View {
+    let clipID: Int64?
     let url: URL?
     /// Resolume's stamp for the picture: the address stays the same when the picture changes.
     let version: String?
 
     private struct Key: Equatable {
+        var clipID: Int64?
         var url: URL?
         var version: String?
     }
 
     @State private var image: CGImage?
+    @State private var imageClipID: Int64?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -332,12 +344,14 @@ struct ResolumeThumbnailView: View {
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
         .accessibilityHidden(true)
-        .task(id: Key(url: url, version: version)) { await load() }
+        .task(id: Key(clipID: clipID, url: url, version: version)) { await load() }
     }
 
     private func load() async {
         guard let url else {
-            image = nil
+            // Resolume stops giving out a clip's picture once another deck is open, so the one
+            // already loaded stays while that clip is still on.
+            if clipID == nil || clipID != imageClipID { image = nil }
             return
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -346,6 +360,7 @@ struct ResolumeThumbnailView: View {
         // A newer clip has taken over this row.
         guard !Task.isCancelled else { return }
         image = data.flatMap(Self.decode)
+        imageClipID = image == nil ? nil : clipID
     }
 
     private static func decode(_ data: Data) -> CGImage? {
