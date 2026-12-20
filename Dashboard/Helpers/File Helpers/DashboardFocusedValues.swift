@@ -41,7 +41,19 @@ private struct DashboardSetWebpageViewportBypassKey: EnvironmentKey {
     static let defaultValue: (UUID?, Bool) -> Void = { _, _ in }
 }
 
+/// The screen (another display) a tile is drawn on; nil on the main window.
+private struct DashboardScreenIDKey: EnvironmentKey {
+    static let defaultValue: UUID? = nil
+}
+
 extension EnvironmentValues {
+    /// Set on tiles drawn by a screen window. Tiles there show their work but leave Live Mode
+    /// and shared state to the main window.
+    var dashboardScreenID: UUID? {
+        get { self[DashboardScreenIDKey.self] }
+        set { self[DashboardScreenIDKey.self] = newValue }
+    }
+
     var dashboardIsTextInputActive: Bool {
         get { self[DashboardTextInputActiveKey.self] }
         set { self[DashboardTextInputActiveKey.self] = newValue }
