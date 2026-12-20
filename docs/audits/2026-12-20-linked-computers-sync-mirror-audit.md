@@ -1,6 +1,21 @@
 # Linked Computers: Synced tabs and Mirror
 
-Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. Nothing in the app was changed.
+Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The round 1 fixes were made afterwards, on the same branch.
+
+## Round 1: what changed
+
+Findings marked "(fixed)" below still describe Relay 2.4.0. The line references are from that version.
+
+- **Photos** (P1, P3, P4): the request is signed, and Relay keeps trying until the other computer answers. An edit elsewhere no longer removes a photo. Choosing or clearing a photo on a joined computer also drops the old one, so it can't come back. P2 is still open: a photo added on a joined computer doesn't reach the host.
+- **Lost host** (L1, L2): Live Mode shows a small banner, and the tab stays as it is. The window waits until Live Mode ends. It has a new main choice, "Wait for FOH", and asks about each affected tab in turn.
+- **Editing** (E2, E4, E5): a duplicate is an ordinary tab. Undo and simultaneous edits end with the same version everywhere. When two people edit at once, one of the edits is still lost (E3).
+- **Mirror** (M1, M2): the host's synced tabs appear under Mirror and in the web browser view. A copy made from such a mirror is an ordinary tab. Closing a mirror no longer freezes other people's.
+- **Who is told** (L3, X1, X2): only the host can end a synced tab. Tabs go only to linked computers, and only the host is ever asked to link.
+- **Per computer** (L5, T3): values keep coming while settings are open. Live Transcription keeps its input. Console Meters keeps its console, unless this computer also has the one chosen elsewhere.
+
+**Update every linked computer.** Some fixes work only when the other side has them too: values while settings are open need the host updated, and a 2.4.0 computer still obeys any "stopped" message.
+
+**Not tried yet:** two real computers, or an iPad.
 
 ## The short version
 
@@ -33,13 +48,13 @@ File references use these short names:
 | Root | `Dashboard/DashboardRootView.swift` |
 | Toolbar | `Dashboard/Helpers/UI Helpers/DashboardTopToolbarView.swift` |
 
-The tests are in `RelayTests/SyncMirrorAuditTests.swift`. Where the right behaviour is clear, the test is marked as an expected failure, so the test suite stays green until the fault is fixed.
+The tests are in `RelayTests/SyncedTabReliabilityTests.swift`. One (E7) is marked as an expected failure until that fault is fixed.
 
 ---
 
 ## 1. Photos and files
 
-### P1. Photos never show on a joined computer
+### P1. Photos never show on a joined computer (fixed)
 *Breaks a service · Small · Tested*
 
 **You see:** "Loading image…" forever on an Image tile, or no photo on a Person tile.
@@ -57,7 +72,7 @@ The tests are in `RelayTests/SyncMirrorAuditTests.swift`. Where the right behavi
 
 **Fix:** See "Photos: which way to go" below.
 
-### P3. One missed try and the photo never loads
+### P3. One missed try and the photo never loads (fixed)
 *Breaks a service · Small · Read*
 
 **You see:** Even after P1 is fixed, a photo can stay on "Loading image…" if Relay opened before it found the other computer.
@@ -66,7 +81,7 @@ The tests are in `RelayTests/SyncMirrorAuditTests.swift`. Where the right behavi
 
 **Fix:** Try again when the other computer appears, and every so often after a failure. After a while say "Waiting for FOH" instead of "Loading image…".
 
-### P4. An edit on one computer can remove the photo from a third
+### P4. An edit on one computer can remove the photo from a third (fixed)
 *Breaks a service with three or more computers · Small · Tested in part*
 
 **You see:** An iPad on the same synced tab shows "Image not found" after someone on BOH moves a tile.
@@ -115,7 +130,7 @@ The tests are in `RelayTests/SyncMirrorAuditTests.swift`. Where the right behavi
 
 **Fix:** If only one side changed, keep the changed one. If both changed, ask: "Keep this computer's version or FOH's?" Always add an undo step first.
 
-### E2. Two computers can quietly end up different
+### E2. Two computers can quietly end up different (fixed)
 *Breaks a service · Small · Read*
 
 **You see:** Two people edit at the same moment. From then on each computer shows its own version, until somebody edits again.
@@ -133,7 +148,7 @@ The tests are in `RelayTests/SyncMirrorAuditTests.swift`. Where the right behavi
 
 **Fix:** First (small): say "FOH's change replaced yours", with Undo. Later (large): combine changes tile by tile. The Edit / View switch makes this much rarer.
 
-### E4. Duplicating a synced tab starts an endless loop
+### E4. Duplicating a synced tab starts an endless loop (fixed)
 *Breaks a service · Small · Modelled*
 
 **You see:** After Duplicate Tab on a synced tab, the other computer flips between the two copies, and both computers keep sending.
@@ -142,7 +157,7 @@ The tests are in `RelayTests/SyncMirrorAuditTests.swift`. Where the right behavi
 
 **Fix:** Make the copy an ordinary, unsynced tab.
 
-### E5. The second Undo in a row is undone
+### E5. The second Undo in a row is undone (fixed)
 *Breaks a service · Small · Modelled*
 
 **You see:** Press Undo twice on a synced tab. The second one comes back about a second later. Undo right after someone else's edit can do the same.
@@ -196,7 +211,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Mark these settings "This computer only", and show "Set up on this computer" when the gear is missing. Reconsider whether a wireless channel should follow when both computers have the same receiver.
 
-### T3. Live Transcription can switch to the wrong microphone
+### T3. Live Transcription can switch to the wrong microphone (fixed)
 *Breaks a service · Small · Tested*
 
 **You see:** An edit on FOH changes which input BOH transcribes.
@@ -218,7 +233,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 ## 4. When a computer sleeps, quits or leaves
 
-### L1. A blocking window can open during a service
+### L1. A blocking window can open during a service (fixed)
 *Breaks a service · Small · Read*
 
 **You see:** The host sleeps or loses the network. About eight seconds later a window covers the other computer. It can't be closed without choosing, and "Keep as Local" and "Remove" both end syncing for that tab.
@@ -227,7 +242,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** In Live Mode show a small banner and keep the tab as it is. Outside Live Mode add a "Wait for FOH" choice, and make it the main one.
 
-### L2. Only one lost tab is reported
+### L2. Only one lost tab is reported (fixed)
 *Confusing · Small · Read*
 
 **You see:** Two synced tabs lose their host, and you are told about one.
@@ -236,7 +251,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** List all affected tabs in one message.
 
-### L3. One computer leaving can end the tab for others
+### L3. One computer leaving can end the tab for others (fixed)
 *Breaks a service with three or more computers · Small · Tested*
 
 **You see:** The iPad stops syncing, and BOH says "host stopped sharing" though FOH is fine.
@@ -254,7 +269,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Send the message in both cases. Warn the host first: "BOH has this tab open."
 
-### L5. Values go blank while settings are open
+### L5. Values go blank while settings are open (fixed)
 *Breaks a service · Small · Tested*
 
 **You see:** Open a tile's settings or the automation board on BOH for a few seconds, and values that come from FOH disappear.
@@ -276,7 +291,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 ## 5. Mirror
 
-### M1. Synced tabs are never offered as mirrors
+### M1. Synced tabs are never offered as mirrors (fixed)
 *Confusing · Small · Read*
 
 **You see:** FOH has one synced tab shared with BOH, and no Mirror button.
@@ -285,7 +300,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Let the host's synced tabs appear under Mirror too. The same filter keeps them out of the web browser view; change both together.
 
-### M2. Closing a mirror freezes other people's mirrors
+### M2. Closing a mirror freezes other people's mirrors (fixed)
 *Breaks a service · Small · Read*
 
 **You see:** FOH looks at a mirror and closes it. Computers and browsers watching FOH stay on the last picture, with no warning.
@@ -321,7 +336,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 ## 6. Privacy
 
-### X1. Synced tabs are sent to computers that aren't linked
+### X1. Synced tabs are sent to computers that aren't linked (fixed)
 *Privacy problem · Small · Read*
 
 **You see:** Nothing, which is the problem. Every edit to a synced tab is sent, unencrypted, to every Relay found on the network. Unlinked ones refuse it, but it has already reached them.
@@ -330,7 +345,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Send only to linked computers.
 
-### X2. Reconnecting can ask strangers to approve a link
+### X2. Reconnecting can ask strangers to approve a link (fixed)
 *Confusing · Small · Read*
 
 **You see:** An unrelated computer gets a surprise link request, and Reconnect seems stuck.
@@ -406,7 +421,7 @@ B also covers folder photos (P5) and can carry documents (P7).
 
 ## Recommended order of work
 
-**Round 1: small fixes that stop harm.** Each is small and separate.
+**Round 1: small fixes that stop harm.** Done.
 1. Photos: sign the download and try again (P1, P3, P4).
 2. No blocking window in Live Mode (L1, L2).
 3. Duplicate makes an ordinary tab (E4).
@@ -430,13 +445,16 @@ After rounds 1, 2 and 4, try it on two real computers before a release. Include 
 ## Decisions for you
 
 1. Photos: B with A's fix first?
-2. Should synced tabs also appear under Mirror?
+2. Should synced tabs also appear under Mirror? (Built in round 1, because it was on that list. Easy to take out.)
 3. In View, should scrolling a long list still work? I'd allow scrolling and block everything else.
 4. When both sides changed during a drop, should Relay ask, or should the host always win? I'd ask, and wait until Live Mode is over.
 
 ## What was checked, and what wasn't
 
 - I read the sharing service, the dashboard, tab bar, settings and tile code.
-- 73 tests ran cut off from the network and from Relay's real settings: 8 new and 65 existing. All finished as expected. Five of the new ones are marked as expected failures; the other three record today's behaviour (P1, P4, E4).
+- During the audit, 73 tests ran cut off from the network and from Relay's real settings. All finished as expected.
+- After round 1 the whole test suite ran the same way: 3611 tests. Only the two that always fail outside the app failed. Each new test was also run with its fix taken out, and failed as it should.
+- The Mac and iPad apps both build.
+- The banner, the new window and the mirror list were not seen on screen. No test covers the fix for M2.
 - Relay was not opened. No real dashboard, church computer or gear was touched.
 - Not done: any two-computer run, an iPad run, or timing of P6.

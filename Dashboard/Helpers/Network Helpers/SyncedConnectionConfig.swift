@@ -18,8 +18,13 @@ import Foundation
 /// to match `current`'s value, tile-by-tile and module-by-module (matched by id). Everything
 /// else in `incoming` — layout, PCO data, display preferences, etc. — passes through unchanged.
 /// Call this on every incoming synced-tab snapshot before it's adopted as local truth.
+/// `hasDevice` says whether a device is set up on this computer.
 @MainActor
-func preservingLocalConnectionConfig(incoming: DashboardTab, current: DashboardTab) -> DashboardTab {
+func preservingLocalConnectionConfig(
+    incoming: DashboardTab,
+    current: DashboardTab,
+    hasDevice: @MainActor (UUID) -> Bool = { id in ExternalDevicesStore.shared.devices.contains { $0.id == id } }
+) -> DashboardTab {
     var result = incoming
 
     for i in result.tiles.indices {
@@ -85,6 +90,24 @@ func preservingLocalConnectionConfig(incoming: DashboardTab, current: DashboardT
             case (.dbReader(var incomingDbReader), .dbReader(let currentDbReader)):
                 incomingDbReader.inputID = currentDbReader.inputID
                 modules[j].kind = .dbReader(incomingDbReader)
+            case (.liveTranscription(var incomingTranscription), .liveTranscription(let currentTranscription)):
+                for s in incomingTranscription.sources.indices {
+                    guard let currentSource = currentTranscription.sources.first(where: {
+                        $0.id == incomingTranscription.sources[s].id
+                    }) else { continue }
+                    incomingTranscription.sources[s].kind = currentSource.kind
+                    incomingTranscription.sources[s].deviceUID = currentSource.deviceUID
+                    incomingTranscription.sources[s].channelIndex = currentSource.channelIndex
+                    incomingTranscription.sources[s].transInputID = currentSource.transInputID
+                }
+                modules[j].kind = .liveTranscription(incomingTranscription)
+            case (.consoleMeters(var incomingMeters), .consoleMeters(let currentMeters)):
+                // Two computers with the same console can follow each other's choice.
+                if let currentID = currentMeters.deviceID, hasDevice(currentID),
+                   incomingMeters.deviceID.map(hasDevice) != true {
+                    incomingMeters.deviceID = currentID
+                    modules[j].kind = .consoleMeters(incomingMeters)
+                }
             default:
                 break
             }

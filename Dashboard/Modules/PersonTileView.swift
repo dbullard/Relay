@@ -232,6 +232,13 @@ struct PersonTileModel: Codable, Equatable {
         try container.encodeIfPresent(pcoPersonName, forKey: .pcoPersonName)
         try container.encodeIfPresent(pcoPersonPhotoURL, forKey: .pcoPersonPhotoURL)
     }
+
+    /// Uses a photo chosen on this computer, or the automatic one (nil). The id of the photo
+    /// before it goes too: a synced tab would otherwise fetch that one from the other computer.
+    mutating func setPhoto(path: String?) {
+        backgroundImageName = path
+        relayBackgroundImageHash = nil
+    }
 }
 
 struct PersonTileView: View {
@@ -669,6 +676,26 @@ struct PersonTileView: View {
         let pcoPhotoURL: String
     }
 
+    /// What to ask the host of a synced tab for when this computer doesn't have the photo: the
+    /// chosen photo by its id, or a photo named after the person in the host's photo folder.
+    /// Only the first is certain to exist there. Nil when there's no photo to ask for.
+    private var syncedPhotoToFetch: (candidates: [SyncedFileCache.Candidate], isCertain: Bool)? {
+        if let hash = model.relayBackgroundImageHash, !hash.isEmpty {
+            return ([.init(key: hash, path: "localFile/\(hash)")], true)
+        }
+        let names: [String]
+        if let explicit = model.backgroundImageName, !explicit.isEmpty {
+            names = [URL(fileURLWithPath: explicit).lastPathComponent]
+        } else if model.photoSource.usesLocalFolder {
+            names = imageLookupBaseNames().flatMap { base in
+                ["png", "jpg", "jpeg", "heic"].map { "\(base).\($0)" }
+            }
+        } else {
+            return nil
+        }
+        return (names.map { .init(key: $0, path: "localPersonPhoto/\($0)") }, false)
+    }
+
     private var backgroundCacheKey: BackgroundCacheKey {
         BackgroundCacheKey(
             explicit: model.backgroundImageName ?? "",
@@ -1036,49 +1063,22 @@ struct PersonTileView: View {
 
                 // Proxy fallback: if local load failed and this tab is synced,
                 // fetch from the host device.
-                if let groupID = syncGroupID,
-                   let baseURL = lanService.peerBaseURL(for: groupID) {
-                    var fetchedImage: Any? = nil
-
-                    if let hash = model.relayBackgroundImageHash, !hash.isEmpty {
-                        // Hash-based fetch via /localFile/<hash> (same path as image modules).
-                        let remoteURL = baseURL.appendingPathComponent("localFile/\(hash)")
-                        if let localURL = await SyncedFileCache.shared.localURL(for: hash, remoteURL: remoteURL),
-                           let data = try? Data(contentsOf: localURL) {
-                            #if os(macOS)
-                            fetchedImage = NSImage(data: data)
-                            #else
-                            fetchedImage = UIImage(data: data)
-                            #endif
+                if let groupID = syncGroupID, let photo = syncedPhotoToFetch {
+                    let file = await SyncedFileCache.shared.file(
+                        from: photo.candidates,
+                        retriesMissing: photo.isCertain,
+                        request: { lanService.syncedFileRequest(groupID: groupID, path: $0) }
+                    )
+                    if Task.isCancelled { return }
+                    if let file, let data = try? Data(contentsOf: file) {
+                        #if os(macOS)
+                        let fetchedImage = NSImage(data: data)
+                        #else
+                        let fetchedImage = UIImage(data: data)
+                        #endif
+                        if let fetchedImage {
+                            resolvedBackgroundImage = makeSwiftUIImage(from: fetchedImage)
                         }
-                    } else if model.photoSource.usesLocalFolder || !(model.backgroundImageName ?? "").isEmpty {
-                        // Fallback: filename-based fetch via /localPersonPhoto/<filename>
-                        // (used for folder-based person photos without a hash).
-                        let exts = ["png", "jpg", "jpeg", "heic"]
-                        let candidates: [String]
-                        if let explicit = model.backgroundImageName, !explicit.isEmpty {
-                            candidates = [URL(fileURLWithPath: explicit).lastPathComponent]
-                        } else {
-                            candidates = imageLookupBaseNames().flatMap { base in
-                                exts.map { "\(base).\($0)" }
-                            }
-                        }
-                        for filename in candidates {
-                            if Task.isCancelled { break }
-                            let remoteURL = baseURL.appendingPathComponent("localPersonPhoto/\(filename)")
-                            if let localURL = await SyncedFileCache.shared.localURL(for: filename, remoteURL: remoteURL),
-                               let data = try? Data(contentsOf: localURL) {
-                                #if os(macOS)
-                                if let img = NSImage(data: data) { fetchedImage = img; break }
-                                #else
-                                if let img = UIImage(data: data) { fetchedImage = img; break }
-                                #endif
-                            }
-                        }
-                    }
-
-                    if let fetchedImage {
-                        resolvedBackgroundImage = makeSwiftUIImage(from: fetchedImage)
                     }
                 }
             }
@@ -1835,7 +1835,7 @@ struct PersonModuleSettingsView: View {
 #endif
                     if !backgroundDisplayName.isEmpty {
                         Button("Use automatic image") {
-                            model.backgroundImageName = nil
+                            model.setPhoto(path: nil)
                             persistDeferred()
                         }
                         .dashboardLinkButtonStyle()
@@ -1878,7 +1878,7 @@ struct PersonModuleSettingsView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                model.backgroundImageName = url.path
+                model.setPhoto(path: url.path)
                 model.showPhotoBackground = true
                 persistDeferred()
             }

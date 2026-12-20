@@ -507,7 +507,9 @@ struct DashboardRootView: View {
     @State private var syncedTabPushIsActive: Bool = false  // true while a push is in-flight
     @State private var lastSyncedContentHashByGroupID: [String: String] = [:]
     @State private var localEditCountsByGroupID: [String: Int] = [:]
-    @State private var orphanedBannerGroupID: String? = nil
+    /// Synced tabs that lost their host and still wait for someone's choice.
+    @State private var hostLostNotices = SyncHostLostNotices()
+    @State private var syncRevisionLedger = SyncRevisionLedger()
     @State private var pendingApprovalRequestId: String? = nil
     /// In Live Mode an incoming pairing request waits behind a non-blocking banner; this
     /// is set when the operator taps its "Review" button. Reset whenever the request
@@ -1296,8 +1298,8 @@ var body: some View {
                     lanMirrorReferenceCanvasSize = nil
                     lanMirrorScale = 1.0
                     lanRenderImage = nil
-                    lanRenderUpdateTask?.cancel()
-                    lanRenderUpdateTask = nil
+                    // The drawing loop keeps running: it makes the pictures other computers
+                    // see when they mirror this one.
                     updateLANPollingState()
                     return
                 }
@@ -1317,16 +1319,10 @@ var body: some View {
                 guard count > 0 else { return }
                 applyIncomingSyncedSnapshots()
             }
-            .onChange(of: lanService.hostStoppedGroupIDs, initial: false) { _, stopped in
-                // Host explicitly stopped syncing — always show the banner so subscriber is aware,
-                // even if they haven't made any local edits.
-                for groupID in stopped {
-                    guard orphanedBannerGroupID == nil else { continue }
-                    guard tabs.contains(where: { $0.syncGroupID == groupID }) else { continue }
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        orphanedBannerGroupID = groupID
-                    }
-                }
+            .onChange(of: lanService.hostStoppedGroupIDs, initial: false) { old, stopped in
+                // Host explicitly stopped syncing — always say so, even if this computer
+                // hasn't made any local edits.
+                reportLostHost(of: stopped.subtracting(old), title: "Host Stopped Sharing")
             }
             // Queueing relies on approvePairingRequest/denyPairingRequest removing their entry
             // from pendingPairingRequests — that mutation re-fires this onChange, and since
@@ -1363,16 +1359,11 @@ var body: some View {
                     disconnectedGroupIDs: newOrphaned.union(lanService.hostStoppedGroupIDs),
                     computerNamesByDeviceID: linkedComputerNamesByDeviceID
                 )
-                // Newly orphaned groups — always show banner so subscriber can decide to keep or remove.
-                for groupID in newOrphaned.subtracting(old) {
-                    guard orphanedBannerGroupID == nil else { continue }
-                    // Skip if already handled by hostStopped observer.
-                    guard !lanService.hostStoppedGroupIDs.contains(groupID) else { continue }
-                    guard tabs.contains(where: { $0.syncGroupID == groupID }) else { continue }
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        orphanedBannerGroupID = groupID
-                    }
-                }
+                // Newly orphaned groups, less those the hostStopped observer handles.
+                reportLostHost(
+                    of: newOrphaned.subtracting(old).subtracting(lanService.hostStoppedGroupIDs),
+                    title: "Connection Lost"
+                )
             }
             .onChange(of: lanService.hostStoppedGroupIDs, initial: false) { _, stoppedGroups in
                 LinkedComputerPersonVariableStore.shared.update(
@@ -1393,6 +1384,7 @@ var body: some View {
             .onChange(of: lanService.peerVersionsForJoinedGroups, initial: false) { _, hostVersions in
                 var needsPush = false
                 for (groupID, hostVersion) in hostVersions {
+                    syncRevisionLedger.note(hostVersion.revision, for: groupID)
                     guard let tabIndex = tabs.firstIndex(where: { $0.syncGroupID == groupID && !$0.syncIsOwner }) else { continue }
                     let tab = tabs[tabIndex]
                     let localVersion = SyncedTabVersion(
@@ -1418,12 +1410,8 @@ var body: some View {
                 for groupID in reconnected {
                     guard tabs.contains(where: { $0.syncGroupID == groupID && !$0.syncIsOwner }) else { continue }
                     lanService.clearReconnectSignal(for: groupID)
-                    // Dismiss orphan banner if it was showing for this group.
-                    if orphanedBannerGroupID == groupID {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                            orphanedBannerGroupID = nil
-                        }
-                    }
+                    // Nothing left to decide about this tab.
+                    hostLostNotices.remove(groupID)
                     // Force-fetch host's authoritative snapshot and apply it regardless of LWW.
                     Task { @MainActor in
                         guard let snapshot = await lanService.fetchSyncedTabSnapshot(groupID: groupID) else { return }
@@ -1453,6 +1441,37 @@ var body: some View {
 
     /// "Connection Lost" is an alert in Edit Mode, but a non-blocking banner in Live Mode
     /// so nothing pops over a running show.
+    /// Tells the person that synced tabs lost their host. Outside Live Mode the window with the
+    /// choices opens (see `hostLostNotice`); in Live Mode a banner shows and the window waits.
+    private func reportLostHost(of groupIDs: Set<String>, title: String) {
+        let affected = tabs.compactMap(\.syncGroupID).filter(groupIDs.contains)
+        guard !hostLostNotices.add(affected).isEmpty,
+              LiveModeInterruptionPolicy.hostLostPresentation(isLiveMode: isLiveMode) == .banner else { return }
+        let names = tabs.filter { $0.syncGroupID.map(hostLostNotices.groupIDs.contains) == true }.map(\.name)
+        presentNotification(
+            title: title,
+            message: LiveModeInterruptionPolicy.hostLostBannerMessage(tabNames: names),
+            durationSeconds: LiveModeInterruptionPolicy.connectionLostBannerDuration
+        )
+    }
+
+    private struct HostLostNotice: Identifiable {
+        /// The tab's sync group.
+        let id: String
+        let tabName: String
+        let hostName: String
+    }
+
+    /// The tab to ask about next. One at a time, and never in Live Mode.
+    private var hostLostNotice: HostLostNotice? {
+        guard LiveModeInterruptionPolicy.hostLostPresentation(isLiveMode: isLiveMode) == .modal else { return nil }
+        for groupID in hostLostNotices.groupIDs {
+            guard let tab = tabs.first(where: { $0.syncGroupID == groupID }) else { continue }
+            return HostLostNotice(id: groupID, tabName: tab.name, hostName: tab.syncOwnerDeviceName)
+        }
+        return nil
+    }
+
     private func reportLostLANConnection(deviceName: String) {
         switch LiveModeInterruptionPolicy.connectionLostPresentation(isLiveMode: isLiveMode) {
         case .modal:
@@ -6076,32 +6095,33 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         )) { kind in
             pairingSheetContent(for: kind)
         }
-        let m = l.sheet(isPresented: Binding(
-            get: { orphanedBannerGroupID != nil },
-            set: { if !$0 { orphanedBannerGroupID = nil } }
-        )) {
-            if let gid = orphanedBannerGroupID,
-               let tabIndex = tabs.firstIndex(where: { $0.syncGroupID == gid }) {
-                SyncOrphanBanner(
-                    tabName: tabs[tabIndex].name,
-                    hostStopped: lanService.hostStoppedGroupIDs.contains(gid),
-                    canReconnect: lanService.peerVersionsForJoinedGroups[gid] != nil,
-                    onReconnect: {
-                        orphanedBannerGroupID = nil
-                        reconnectSyncedTab(groupID: gid)
-                    },
-                    onKeep: {
-                        orphanedBannerGroupID = nil
-                        keepOrphanedTabAsLocal(groupID: gid)
-                    },
-                    onRemove: {
-                        orphanedBannerGroupID = nil
-                        autoRemoveOrphanedTab(groupID: gid)
-                    }
-                )
-                .interactiveDismissDisabled()
-                .presentationSizing(.fitted)
-            }
+        // Entering Live Mode closes this window too, so closing alone never counts as a choice:
+        // only the buttons take a tab off the list.
+        let m = l.sheet(item: Binding(get: { hostLostNotice }, set: { _ in })) { notice in
+            let gid = notice.id
+            SyncOrphanBanner(
+                tabName: notice.tabName,
+                hostName: notice.hostName,
+                hostStopped: lanService.hostStoppedGroupIDs.contains(gid),
+                canReconnect: lanService.peerVersionsForJoinedGroups[gid] != nil,
+                onReconnect: {
+                    hostLostNotices.remove(gid)
+                    reconnectSyncedTab(groupID: gid)
+                },
+                onWait: {
+                    hostLostNotices.remove(gid)
+                },
+                onKeep: {
+                    hostLostNotices.remove(gid)
+                    keepOrphanedTabAsLocal(groupID: gid)
+                },
+                onRemove: {
+                    hostLostNotices.remove(gid)
+                    autoRemoveOrphanedTab(groupID: gid)
+                }
+            )
+            .interactiveDismissDisabled()
+            .presentationSizing(.fitted)
         }
         let o = m.sheet(isPresented: $showingAutosaveAnnouncement) {
             AutosaveAnnouncementView(
@@ -6688,7 +6708,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         lanService.setSharedTabs([], canvasSize: canvasBoundsStore.size, referenceCanvasSizes: [:])
         return
     }
-    let tabsToShare = (currentTabs ?? tabs).filter { $0.syncGroupID == nil }
+    let tabsToShare = (currentTabs ?? tabs).compactMap(\.mirrorOffer)
 
     do {
         let encoder = JSONEncoder()
@@ -6791,6 +6811,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         )
         // canvasSize intentionally NOT preserved — subscriber adopts host's canvas dimensions.
         incomingTab = preservingLocalConnectionConfig(incoming: incomingTab, current: tabs[index])
+        syncRevisionLedger.note(snapshot.version.revision, for: snapshot.groupID)
         lastSyncedContentHashByGroupID[snapshot.groupID] = incomingTab.syncContentHash()
         var updated = tabs
         updated[index] = incomingTab
@@ -6811,18 +6832,9 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                 continue
             }
 
-            let localVersion = SyncedTabVersion(
-                revision: updated[index].syncRevision,
-                editedAt: updated[index].syncLastEditedAt,
-                editedByDeviceID: updated[index].syncLastEditedByDeviceID
-            )
-            // For subscriber tabs with a pending unsent push: require strictly higher revision
-            // to avoid the editedAt/deviceID tiebreaker overwriting our in-flight edit.
-            let hasPendingPush = !updated[index].syncIsOwner && syncedTabPushTask != nil
-            let shouldApply = hasPendingPush
-                ? snapshot.version.revision > localVersion.revision
-                : snapshot.version > localVersion
-            print("🟣 applyIncomingSyncedSnapshots: groupID=\(snapshot.groupID) incoming=rev\(snapshot.version.revision)/\(snapshot.version.editedByDeviceID) local=rev\(localVersion.revision)/\(localVersion.editedByDeviceID) isOwner=\(updated[index].syncIsOwner) hasPendingPush=\(hasPendingPush) shouldApply=\(shouldApply)")
+            syncRevisionLedger.note(snapshot.version.revision, for: snapshot.groupID)
+            let shouldApply = SyncedTabSnapshotCompatibility.replaces(updated[index], with: snapshot)
+            print("🟣 applyIncomingSyncedSnapshots: groupID=\(snapshot.groupID) incoming=rev\(snapshot.version.revision)/\(snapshot.version.editedByDeviceID) local=rev\(updated[index].syncRevision)/\(updated[index].syncLastEditedByDeviceID) isOwner=\(updated[index].syncIsOwner) shouldApply=\(shouldApply)")
             guard shouldApply else { continue }
 
             guard var incomingTab = try? JSONDecoder().decode(DashboardTab.self, from: snapshot.exportedTabJSON) else {
@@ -6960,7 +6972,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
 
             if let previousHash = lastSyncedContentHashByGroupID[groupID] {
                 if previousHash == hash { continue }
-                updated[i].syncRevision += 1
+                updated[i].syncRevision = syncRevisionLedger.next(after: updated[i].syncRevision, for: groupID)
                 // Track local edits for quick-visitor detection (only for joined groups).
                 if lanService.joinedSyncGroupIDs.contains(groupID) {
                     localEditCountsByGroupID[groupID, default: 0] += 1
@@ -7058,29 +7070,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         if tabForExport.canvasSize == nil {
             tabForExport.canvasSize = canvasBoundsStore.size
         }
-        for i in tabForExport.tiles.indices {
-            guard let modules = tabForExport.tiles[i].modules else { continue }
-            var updatedModules = modules
-            for j in updatedModules.indices {
-                switch updatedModules[j].kind {
-                case .image(var imageModel):
-                    if let path = imageModel.cachedFilePath, !path.isEmpty {
-                        imageModel.relayFileHash = lanService.registerLocalFile(at: path)
-                        updatedModules[j].kind = .image(imageModel)
-                    }
-                case .person(var personModel):
-                    if let path = personModel.backgroundImageName, !path.isEmpty,
-                       FileManager.default.fileExists(atPath: path) {
-                        personModel.relayBackgroundImageHash = lanService.registerLocalFile(at: path)
-                        updatedModules[j].kind = .person(personModel)
-                    }
-                default:
-                    break
-                }
-            }
-            tabForExport.tiles[i].modules = updatedModules
-        }
-        return tabForExport
+        return SyncedPictureStamp.stamping(tabForExport) { lanService.registerLocalFile(at: $0) }
     }
 
     private func pushSyncedTabs(_ currentTabs: [DashboardTab], presenceTileID: String? = nil, presenceGroupID: String? = nil) async {
@@ -8854,6 +8844,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 lanService.clearGroupJoinState(groupID)
                 lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
                 localEditCountsByGroupID.removeValue(forKey: groupID)
+                hostLostNotices.remove(groupID)
             }
 
             pushUndoSnapshot("Delete Tab")
@@ -8911,21 +8902,15 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
             pushUndoSnapshot("Stop Syncing")
 
-            // Push stop signal to peers before clearing local state.
-            Task {
-                await lanService.pushSyncStop(groupID: groupID)
+            // The host ends the group for everyone. A joined computer only leaves it.
+            if tabs[index].syncIsOwner {
+                Task {
+                    await lanService.pushSyncStop(groupID: groupID)
+                }
             }
 
-            var updatedTab = tabs[index]
-            updatedTab.syncGroupID = nil
-            updatedTab.syncIsOwner = false
-            updatedTab.syncOwnerDeviceID = nil
-            updatedTab.syncOwnerDeviceName = ""
-            updatedTab.syncRevision = 0
-            updatedTab.syncLastEditedAt = 0
-            updatedTab.syncLastEditedByDeviceID = ""
-            updatedTab.syncLastEditedByDeviceName = ""
-            tabs[index] = updatedTab
+            tabs[index] = tabs[index].leavingSyncGroup()
+            hostLostNotices.remove(groupID)
             lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
             localEditCountsByGroupID.removeValue(forKey: groupID)
             lanService.clearGroupJoinState(groupID)
@@ -8949,15 +8934,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
         private func keepOrphanedTabAsLocal(groupID: String) {
             guard let index = tabs.firstIndex(where: { $0.syncGroupID == groupID }) else { return }
-            var updatedTab = tabs[index]
-            updatedTab.syncGroupID = nil
-            updatedTab.syncIsOwner = false
-            updatedTab.syncOwnerDeviceID = nil
-            updatedTab.syncRevision = 0
-            updatedTab.syncLastEditedAt = 0
-            updatedTab.syncLastEditedByDeviceID = ""
-            updatedTab.syncLastEditedByDeviceName = ""
-            tabs[index] = updatedTab
+            tabs[index] = tabs[index].leavingSyncGroup()
             lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
             localEditCountsByGroupID.removeValue(forKey: groupID)
             lanService.clearGroupJoinState(groupID)
@@ -9004,7 +8981,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
                 newTab.syncOwnerDeviceName = manifest.deviceName
 
                 if let joinedGroupID = newTab.syncGroupID {
-                    lanService.markGroupAsJoined(joinedGroupID)
+                    lanService.markGroupAsJoined(joinedGroupID, hostDeviceID: manifest.deviceID)
                 }
                 tabs.append(newTab)
                 withAnimation(DashboardTabSelectionAnimation.standard) {
@@ -9052,8 +9029,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             }
             
             // Start from the original tab to preserve any extra properties,
-            // then override the name and tiles for the duplicate.
-            var newTab = sourceTab
+            // then override the name and tiles for the duplicate. The copy isn't synced: two
+            // tabs in one sync group would overwrite each other.
+            var newTab = sourceTab.leavingSyncGroup()
             newTab.id = UUID()
             newTab.name = candidate
             newTab.tiles = duplicatedTiles
@@ -9216,7 +9194,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     private func reconcileJoinedSyncGroupIDs() {
         for tab in tabs where tab.syncGroupID != nil && !tab.syncIsOwner {
             guard let gid = tab.syncGroupID, !lanService.joinedSyncGroupIDs.contains(gid) else { continue }
-            lanService.markGroupAsRestoredJoined(gid)
+            lanService.markGroupAsRestoredJoined(gid, hostDeviceID: tab.syncOwnerDeviceID)
         }
     }
 
@@ -11800,9 +11778,11 @@ private struct AutosaveAnnouncementView: View {
 
 private struct SyncOrphanBanner: View {
     let tabName: String
+    let hostName: String
     let hostStopped: Bool
     let canReconnect: Bool
     let onReconnect: () -> Void
+    let onWait: () -> Void
     let onKeep: () -> Void
     let onRemove: () -> Void
 
@@ -11819,7 +11799,9 @@ private struct SyncOrphanBanner: View {
                     .multilineTextAlignment(.center)
                 Text(hostStopped
                      ? "The host ended the sync session. Keep a local copy or remove the tab."
-                     : (canReconnect ? "Host is available — reconnect or keep a local copy." : "The host is offline."))
+                     : (canReconnect
+                        ? "Host is available — reconnect or keep a local copy."
+                        : "The host is offline. Wait, and the tab updates again when it's back."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -11828,6 +11810,10 @@ private struct SyncOrphanBanner: View {
             VStack(spacing: 8) {
                 if canReconnect {
                     Button("Reconnect") { onReconnect() }
+                        .buttonStyle(.borderedProminent)
+                        .frame(maxWidth: .infinity)
+                } else if !hostStopped {
+                    Button(hostName.isEmpty ? "Wait for Host" : "Wait for \(hostName)") { onWait() }
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
                 }

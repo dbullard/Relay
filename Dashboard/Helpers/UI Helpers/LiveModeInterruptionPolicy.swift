@@ -27,6 +27,19 @@ enum LiveModeInterruptionPolicy {
         isLiveMode ? .banner : .modal
     }
 
+    /// A synced tab's host went away or stopped sharing. In Live Mode the window with the choices
+    /// waits until Live Mode ends.
+    static func hostLostPresentation(isLiveMode: Bool) -> Presentation {
+        isLiveMode ? .banner : .modal
+    }
+
+    static func hostLostBannerMessage(tabNames: [String]) -> String {
+        if tabNames.count == 1 {
+            return "\u{201C}\(tabNames[0])\u{201D} isn\u{2019}t updating. It stays on screen."
+        }
+        return "\(tabNames.count) synced tabs aren\u{2019}t updating. They stay on screen."
+    }
+
     /// Whether the pairing approval sheet may be on screen. In Live Mode a request stays
     /// queued until the operator taps Review; leaving Live Mode presents it.
     static func mayPresentPairingApproval(isLiveMode: Bool, reviewRequested: Bool) -> Bool {
@@ -50,5 +63,26 @@ enum LiveModeInterruptionPolicy {
         let trimmed = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = trimmed.isEmpty ? "A device" : "\u{201C}\(trimmed)\u{201D}"
         return "\(name) wants to pair. Nothing is allowed until you review it."
+    }
+}
+
+/// The synced tabs that lost their host and that nobody has decided about yet, oldest first.
+struct SyncHostLostNotices: Equatable {
+    private(set) var groupIDs: [String] = []
+
+    /// Adds the ones not listed yet, and returns those.
+    @discardableResult
+    mutating func add(_ ids: [String]) -> [String] {
+        let new = ids.filter { !groupIDs.contains($0) }
+        groupIDs += new
+        return new
+    }
+
+    mutating func remove(_ id: String) {
+        groupIDs.removeAll { $0 == id }
+    }
+
+    mutating func removeAll() {
+        groupIDs = []
     }
 }

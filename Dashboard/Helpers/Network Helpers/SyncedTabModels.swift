@@ -144,6 +144,16 @@ public struct SyncedTabSnapshot: Codable, Hashable {
 /// Older Relay versions may omit sync fields from `DashboardTab` JSON; the receiving tab's
 /// group membership must survive those updates or the settings toggle appears to turn off.
 enum SyncedTabSnapshotCompatibility {
+    /// Whether `snapshot` is newer than `tab`. Every computer has to answer this the same way,
+    /// ties included, or two edits made at once leave them showing different tabs.
+    static func replaces(_ tab: DashboardTab, with snapshot: SyncedTabSnapshot) -> Bool {
+        snapshot.version > SyncedTabVersion(
+            revision: tab.syncRevision,
+            editedAt: tab.syncLastEditedAt,
+            editedByDeviceID: tab.syncLastEditedByDeviceID
+        )
+    }
+
     static func applying(_ snapshot: SyncedTabSnapshot, to incoming: DashboardTab, preserving current: DashboardTab) -> DashboardTab {
         var result = incoming
         result.id = current.id
@@ -159,6 +169,78 @@ enum SyncedTabSnapshotCompatibility {
         result.syncLastEditedByDeviceID = snapshot.version.editedByDeviceID
         result.syncLastEditedByDeviceName = snapshot.lastEditedByDeviceName
         return result
+    }
+}
+
+/// Numbers the edits made to synced tabs on this computer.
+///
+/// Undo puts back a whole tab with the revision it had then. Counting on from that number could
+/// give an edit a lower one than the other computers already hold, and they'd send their copy
+/// back over it. So each edit counts on from the highest revision seen here.
+struct SyncRevisionLedger {
+    private var highest: [String: Int] = [:]
+
+    mutating func note(_ revision: Int, for groupID: String) {
+        highest[groupID] = max(revision, highest[groupID] ?? revision)
+    }
+
+    /// The revision for an edit to a tab that carries `revision`.
+    mutating func next(after revision: Int, for groupID: String) -> Int {
+        note(revision, for: groupID)
+        let next = (highest[groupID] ?? revision) + 1
+        highest[groupID] = next
+        return next
+    }
+}
+
+/// Gives the pictures in a tab the ids other computers ask for them by.
+enum SyncedPictureStamp {
+    /// `register` returns the id of the file at a path, or nil when it isn't on this computer.
+    /// Then the picture came from another computer, and keeps the id that computer gave it.
+    static func stamping(_ tab: DashboardTab, register: (String) -> String?) -> DashboardTab {
+        var tab = tab
+        for i in tab.tiles.indices {
+            guard var modules = tab.tiles[i].modules else { continue }
+            for j in modules.indices {
+                switch modules[j].kind {
+                case .image(var image):
+                    guard let path = image.cachedFilePath, !path.isEmpty, let hash = register(path) else { continue }
+                    image.relayFileHash = hash
+                    modules[j].kind = .image(image)
+                case .person(var person):
+                    guard let path = person.backgroundImageName, !path.isEmpty, let hash = register(path) else { continue }
+                    person.relayBackgroundImageHash = hash
+                    modules[j].kind = .person(person)
+                default:
+                    continue
+                }
+            }
+            tab.tiles[i].modules = modules
+        }
+        return tab
+    }
+}
+
+extension DashboardTab {
+    /// This tab as an ordinary one, outside any sync group.
+    func leavingSyncGroup() -> DashboardTab {
+        var tab = self
+        tab.syncGroupID = nil
+        tab.syncIsOwner = false
+        tab.syncOwnerDeviceID = nil
+        tab.syncOwnerDeviceName = ""
+        tab.syncRevision = 0
+        tab.syncLastEditedAt = 0
+        tab.syncLastEditedByDeviceID = ""
+        tab.syncLastEditedByDeviceName = ""
+        return tab
+    }
+
+    /// This tab as other computers can watch it with Mirror, or nil when it was joined from
+    /// another computer, which offers it itself. Outside its sync group, because a watching
+    /// computer can copy the tab, and the copy would claim to be the host.
+    var mirrorOffer: DashboardTab? {
+        syncGroupID == nil || syncIsOwner ? leavingSyncGroup() : nil
     }
 }
 

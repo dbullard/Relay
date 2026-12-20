@@ -3136,6 +3136,14 @@ extension DashboardTab {
 // encoding stays synthesized.
 
 extension ImageModuleModel {
+    /// Shows a picture chosen on this computer, or none. The id of the picture before it goes
+    /// too: a synced tab would otherwise fetch that one again from the other computer.
+    mutating func setPicture(displayName: String?, cachedFilePath: String?) {
+        self.displayName = displayName
+        self.cachedFilePath = cachedFilePath
+        relayFileHash = nil
+    }
+
     init(from decoder: Decoder) throws {
         self.init()
         let container = try decoder.container(keyedBy: CodingKeys.self)
