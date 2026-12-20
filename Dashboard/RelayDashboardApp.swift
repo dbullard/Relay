@@ -733,6 +733,12 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
         installQuitAndCloseKeyMonitor()
         installQuitAppleEventHandler()
         retargetCloseMenuItem()
+        // Screens follow displays being plugged in, unplugged and rearranged.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { ScreensController.shared.displaysChanged() }
+        }
     }
 
     /// Without this override, AppKit's default behavior for a document-controller-backed
@@ -902,6 +908,7 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
             print("[Sparkle] Application will terminate for update relaunch")
         }
         SparkleRelaunchCoordinator.shared.clear()
+        ScreensController.shared.closeAll()
         // Put console channel names back without Relay's battery suffix.
         ConsoleBatteryNameService.shared.restoreAllBeforeQuit()
         AIAccessController.shared.stop()

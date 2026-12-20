@@ -111,6 +111,11 @@ final class DbReaderController: ObservableObject {
     private var isLiveMode: Bool = false
     private var isTileActive: Bool = false
     private var isPreviewActive: Bool = false
+    /// Screens (other displays) showing this meter. Each keeps it reading while shown, so
+    /// the main window leaving Live Mode or the tile doesn't freeze the screen. Readings
+    /// held only by a screen are drawn but never reach dB triggers or shared values.
+    private var screenHolds: Set<UUID> = []
+    var isHeldByScreen: Bool { !screenHolds.isEmpty }
 
     var lastPublishTime: TimeInterval = 0
     private var peakHold: Double = -Double.greatestFiniteMagnitude  // "—" until the first reading; 0 hid negative (uncalibrated) levels
@@ -235,6 +240,11 @@ final class DbReaderController: ObservableObject {
         updateRunState()
     }
 
+    func setScreenHold(_ held: Bool, screenID: UUID) {
+        if held { screenHolds.insert(screenID) } else { screenHolds.remove(screenID) }
+        updateRunState()
+    }
+
     func setPreviewActive(_ isActive: Bool) {
         isPreviewActive = isActive
         updateRunState()
@@ -246,6 +256,7 @@ final class DbReaderController: ObservableObject {
         isTileActive = false
         isPreviewActive = false
         isLiveMode = false
+        screenHolds.removeAll()
         stopSubscription()
         // The tile view installs this callback and it captures that view, which holds this
         // controller: a retain cycle that kept every deleted meter (and its history) in
@@ -324,11 +335,24 @@ final class DbReaderController: ObservableObject {
         AudioInputsConfigStore.shared.inputs[idx].calibrationOffsetDb = targetDb - averageSpl + currentCal
     }
 
+    nonisolated static func shouldRun(
+        isEnabled: Bool, isArmed: Bool, isLive: Bool, isTileActive: Bool, isPreviewActive: Bool, isHeldByScreen: Bool
+    ) -> Bool {
+        (isEnabled && isArmed && isLive && isTileActive)
+            || (isPreviewActive && isEnabled)
+            || (isHeldByScreen && isEnabled)
+    }
+
+    /// Whether the meter should be listening now.
+    var wantsToRun: Bool {
+        !isShutDown && Self.shouldRun(
+            isEnabled: settings.isEnabled, isArmed: settings.isArmedByUser, isLive: isLiveMode,
+            isTileActive: isTileActive, isPreviewActive: isPreviewActive, isHeldByScreen: isHeldByScreen)
+    }
+
     private func updateRunState() {
         guard !isShutDown else { stopSubscription(); return }
-        let shouldRun = (settings.isEnabled && settings.isArmedByUser && isLiveMode && isTileActive)
-            || (isPreviewActive && settings.isEnabled)
-        if shouldRun {
+        if wantsToRun {
             startSubscriptionIfNeeded()
         } else {
             stopSubscription()
@@ -470,7 +494,7 @@ final class DbReaderController: ObservableObject {
 
         // Open the Leq window on the first payload after averaging starts (every payload,
         // not just publish ticks, so no audio before the first tick is missed).
-        let averaging = settings.averagingEnabled && isLiveMode
+        let averaging = settings.averagingEnabled && (isLiveMode || isHeldByScreen)
         if averaging, leqWindow == nil {
             leqWindow = LeqWindow(payload: payload)
             windowPeak = -Double.greatestFiniteMagnitude
@@ -610,7 +634,7 @@ final class DbReaderController: ObservableObject {
             rawPeakDbFS: rawPeakDbFS
         )
 
-        if isTileActive {
+        if isTileActive || isHeldByScreen {
             historyAll.append(sample)
             trimHistory(now: timestamp)
 
@@ -625,7 +649,9 @@ final class DbReaderController: ObservableObject {
                 timestamp: timestamp,
                 isStale: false
             )
-            DbReaderOutputStore.shared.update(moduleId: moduleId, tileId: tileId, payload: payload)
+            if isTileActive {
+                DbReaderOutputStore.shared.update(moduleId: moduleId, tileId: tileId, payload: payload)
+            }
             #if DEBUG
             if let weights {
                 debugPublishCounter += 1

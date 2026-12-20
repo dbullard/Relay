@@ -1969,6 +1969,9 @@ struct DashboardTopToolbarView: View {
                                                             Label("Canvas Size…", systemImage: "aspectratio")
                                                         }
                                                         .disabled(tabs.indices.contains(idx) && viewModes.isViewOnly(tabs[idx]))
+                                                        #if os(macOS)
+                                                        ShowOnScreenMenu(tabID: tabID)
+                                                        #endif
                                                         Divider()
                                                         sharedTabMenuItems(at: idx)
                                                         Divider()

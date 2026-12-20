@@ -701,7 +701,13 @@ final class ProPresenterService: ObservableObject {
         return max(5, 4 * max(0.1, interval))
     }
     private var tasks: [UUID: Task<Void, Never>] = [:]
-    private var pollingOwnerByModuleID: [UUID: UUID] = [:]
+    /// Who wants each module polled: tile views and the off-tab keeper. Polling stops when the
+    /// last one lets go, so a tile shown twice (main window and a screen) keeps updating
+    /// when one of its views goes away.
+    private var pollingOwnersByModuleID: [UUID: Set<UUID>] = [:]
+    /// Screens (other displays) showing a module. A screen keeps polling going even when Live
+    /// Mode ends, since screens always show live tiles.
+    private var screenHoldsByModuleID: [UUID: Set<UUID>] = [:]
     private var pollBackoffBySourceKey: [String: PollBackoffState] = [:]
 
     // Keep the latest config per module so changes in the inspector apply immediately.
@@ -714,7 +720,7 @@ final class ProPresenterService: ObservableObject {
     func startPolling(moduleID: UUID, config: ProPresenterModuleConfig, ownerID: UUID) {
         tasks[moduleID]?.cancel()
         tasks[moduleID] = nil
-        pollingOwnerByModuleID[moduleID] = ownerID
+        pollingOwnersByModuleID[moduleID, default: []].insert(ownerID)
 
         // Store the latest config (used by the polling loop).
         latestConfigByModuleID[moduleID] = config
@@ -750,15 +756,20 @@ final class ProPresenterService: ObservableObject {
         tasks[moduleID] = task
     }
 
+    /// Lets go of polling for `ownerID`, or for every view and keeper when nil (Live Mode
+    /// ended, the module was deleted). Polling stops once no owner and no screen wants it.
     func stopPolling(moduleID: UUID, ownerID: UUID? = nil) {
-        if let ownerID,
-           let currentOwner = pollingOwnerByModuleID[moduleID],
-           currentOwner != ownerID {
-            return
+        if let ownerID {
+            pollingOwnersByModuleID[moduleID]?.remove(ownerID)
+        } else {
+            pollingOwnersByModuleID[moduleID] = nil
         }
+        let ownersLeft = !(pollingOwnersByModuleID[moduleID]?.isEmpty ?? true)
+        let screensLeft = !(screenHoldsByModuleID[moduleID]?.isEmpty ?? true)
+        guard !ownersLeft, !screensLeft else { return }
         tasks[moduleID]?.cancel()
         tasks[moduleID] = nil
-        pollingOwnerByModuleID[moduleID] = nil
+        pollingOwnersByModuleID[moduleID] = nil
         latestConfigByModuleID[moduleID] = nil
         if var s = stateByModuleID[moduleID] {
             s.isPolling = false
@@ -768,11 +779,31 @@ final class ProPresenterService: ObservableObject {
         }
     }
 
+    /// A screen showing `moduleID` keeps it polling while held.
+    func setScreenHold(_ held: Bool, moduleID: UUID, screenID: UUID, config: ProPresenterModuleConfig) {
+        if held {
+            screenHoldsByModuleID[moduleID, default: []].insert(screenID)
+            if !isPolling(moduleID: moduleID) {
+                startPolling(moduleID: moduleID, config: config, ownerID: screenID)
+                pollingOwnersByModuleID[moduleID]?.remove(screenID)
+            }
+        } else {
+            screenHoldsByModuleID[moduleID]?.remove(screenID)
+            if screenHoldsByModuleID[moduleID]?.isEmpty == true { screenHoldsByModuleID[moduleID] = nil }
+            stopPolling(moduleID: moduleID, ownerID: screenID)
+        }
+    }
+
+    func isPolling(moduleID: UUID) -> Bool {
+        tasks[moduleID] != nil
+    }
+
     func stopAll() {
         for (id, t) in tasks {
             t.cancel()
             tasks[id] = nil
-            pollingOwnerByModuleID[id] = nil
+            pollingOwnersByModuleID[id] = nil
+            screenHoldsByModuleID[id] = nil
         }
     }
 
@@ -2969,6 +3000,7 @@ struct ProPresenterModuleView: View {
 
     @Environment(\.tileTextFormatting) private var tileTextFormatting
     @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
+    @Environment(\.dashboardScreenID) private var screenID
 
     @AppStorage("dashboard_live_mode_enabled") private var liveModeEnabled: Bool = false
     @State private var probeState: ProPresenterProbeState = .idle
@@ -3962,6 +3994,11 @@ struct ProPresenterModuleView: View {
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .onAppear {
             guard !isLANSnapshotRendering else { return }
+            if let screenID {
+                // Screens always show live tiles, in Edit mode too.
+                service.setScreenHold(true, moduleID: moduleID, screenID: screenID, config: config)
+                return
+            }
             if effectiveLiveMode {
                 service.startPolling(moduleID: moduleID, config: config, ownerID: pollingOwnerID)
             } else {
@@ -4045,6 +4082,12 @@ struct ProPresenterModuleView: View {
         }
         .onDisappear {
             guard !isLANSnapshotRendering else { return }
+            if let screenID {
+                service.setScreenHold(false, moduleID: moduleID, screenID: screenID, config: config)
+                service.stopPolling(moduleID: moduleID, ownerID: pollingOwnerID)
+                cancelProbe()
+                return
+            }
             // In Live mode polling carries on while the tile is off screen (another tab is
             // showing): ProPresenter triggers and shared values depend on it. The dashboard
             // stops it when Live mode ends or the module is deleted.

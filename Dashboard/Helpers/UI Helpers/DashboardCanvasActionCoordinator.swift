@@ -44,6 +44,9 @@ final class DashboardCanvasActionCoordinator {
 
     var onSetTile: ((UUID, UUID, DashboardTileModel) -> Void)?
     var onSetTab: ((DashboardTab) -> Void)?
+    /// Writes any tab by its id. `onSetTab` writes only the tab the main window is showing;
+    /// a screen can show another one.
+    var onReplaceTab: ((DashboardTab) -> Void)?
     /// Read side of the tab binding: returns the root's *current* value for a
     /// tab ID. Without it, a module binding can only return the tab value
     /// captured at the container's last render. Each `tab.x = v` write through
@@ -80,6 +83,7 @@ final class DashboardCanvasActionCoordinator {
 
     func setTile(tabID: UUID, tileID: UUID, to newValue: DashboardTileModel) { onSetTile?(tabID, tileID, newValue) }
     func setTab(_ newValue: DashboardTab) { onSetTab?(newValue) }
+    func replaceTab(_ newValue: DashboardTab) { onReplaceTab?(newValue) }
     func currentTab(id: UUID) -> DashboardTab? { onGetTab?(id) }
     func currentSelectedTileIDs() -> Set<UUID>? { onGetSelectedTileIDs?() }
     func currentViewportZoom() -> CGFloat? { onGetViewportZoom?() }
@@ -95,5 +99,35 @@ final class DashboardCanvasActionCoordinator {
             get: { [weak self] in self?.currentTab(id: tabID) ?? fallback },
             set: { [weak self] newValue in self?.setTab(newValue) }
         )
+    }
+
+    // MARK: Screens
+
+    /// The coordinator for a screen (a tab shown full screen on another display). Taps change
+    /// tiles through the main dashboard, the same way Live Mode taps do, so each change saves
+    /// and runs automations once. Everything that edits (select, drag, resize, snap, delete,
+    /// inspector, leaving Live Mode) does nothing. A View-only shared tab takes no writes.
+    /// Forwards to `main`'s closures at call time, since the dashboard reassigns them each render.
+    static func screen(
+        forwardingTo main: DashboardCanvasActionCoordinator,
+        isViewOnly: @escaping (UUID) -> Bool
+    ) -> DashboardCanvasActionCoordinator {
+        let screen = DashboardCanvasActionCoordinator()
+        screen.onSetTile = { [weak main] tabID, tileID, newValue in
+            guard !isViewOnly(tabID) else { return }
+            main?.setTile(tabID: tabID, tileID: tileID, to: newValue)
+        }
+        screen.onSetTab = { [weak main] newValue in
+            guard !isViewOnly(newValue.id) else { return }
+            main?.replaceTab(newValue)
+        }
+        screen.onGetTab = { [weak main] tabID in main?.currentTab(id: tabID) }
+        screen.onPersist = { [weak main] reconcile in main?.persist(reconcileGraphNodes: reconcile) }
+        screen.onSaveTabs = { [weak main] in main?.saveTabs() }
+        screen.onScheduleTabsSaveDebounced = { [weak main] reconcile in main?.scheduleTabsSaveDebounced(reconcileGraphNodes: reconcile) }
+        screen.onPushUndoSnapshot = { [weak main] title in main?.pushUndoSnapshot(title) }
+        screen.onUndoSnapshot = { [weak main] title in main?.undoSnapshot(title) }
+        screen.onGetSelectedTileIDs = { [] }
+        return screen
     }
 }

@@ -92,7 +92,9 @@ struct YouTubeStreamMonitorModuleView: View {
     @Binding var model: YouTubeStreamMonitorModuleModel
     let isLiveMode: Bool
 
-    @StateObject private var viewModel = YouTubeStreamMonitorViewModel()
+    /// Shared with every other view of this tile (main window, screens), so it polls once.
+    @StateObject private var lease = YouTubeMonitorLease()
+    private var viewModel: YouTubeStreamMonitorViewModel { lease.viewModel }
 
     var body: some View {
         ZStack {
@@ -112,10 +114,10 @@ struct YouTubeStreamMonitorModuleView: View {
                 .padding(16)
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onAppear { viewModel.startMonitoring(model: model) }
-        .onDisappear { viewModel.stopMonitoring(clearSnapshot: false) }
+        .onAppear { lease.acquire(model: model) }
+        .onDisappear { lease.release() }
         .onChange(of: model, initial: false) { _, newValue in
-            viewModel.startMonitoring(model: newValue)
+            lease.acquire(model: newValue)
         }
     }
 
@@ -590,5 +592,82 @@ enum YouTubeStreamMonitorModulePlugin: DashboardModulePlugin {
         )
 
         return AnyView(YouTubeStreamMonitorModuleView(model: modelBinding, isLiveMode: isLiveMode))
+    }
+}
+
+// MARK: - Shared monitors
+
+/// One YouTube monitor per tile, shared by every view of it (main window, screens), so a tile
+/// shown twice polls once. It stops with its last view.
+@MainActor
+final class YouTubeMonitorPool {
+    static let shared = YouTubeMonitorPool()
+
+    private var entries: [UUID: (viewModel: YouTubeStreamMonitorViewModel, holders: Int)] = [:]
+
+    func acquire(model: YouTubeStreamMonitorModuleModel) -> YouTubeStreamMonitorViewModel {
+        let viewModel: YouTubeStreamMonitorViewModel
+        if let entry = entries[model.id] {
+            entries[model.id] = (entry.viewModel, entry.holders + 1)
+            viewModel = entry.viewModel
+        } else {
+            viewModel = YouTubeStreamMonitorViewModel()
+            entries[model.id] = (viewModel, 1)
+        }
+        viewModel.startMonitoring(model: model)
+        return viewModel
+    }
+
+    func release(modelID: UUID) {
+        guard let entry = entries[modelID] else { return }
+        if entry.holders > 1 {
+            entries[modelID] = (entry.viewModel, entry.holders - 1)
+        } else {
+            entries[modelID] = nil
+            entry.viewModel.stopMonitoring(clearSnapshot: false)
+        }
+    }
+
+    func holders(of modelID: UUID) -> Int {
+        entries[modelID]?.holders ?? 0
+    }
+}
+
+/// A tile view's hold on its shared monitor. Republishes the monitor's changes.
+@MainActor
+final class YouTubeMonitorLease: ObservableObject {
+    private let pool: YouTubeMonitorPool
+    private var held: YouTubeStreamMonitorViewModel?
+    private var modelID: UUID?
+    private var forwarding: AnyCancellable?
+    private lazy var idle = YouTubeStreamMonitorViewModel()
+
+    init(pool: YouTubeMonitorPool? = nil) {
+        self.pool = pool ?? .shared
+    }
+
+    var viewModel: YouTubeStreamMonitorViewModel { held ?? idle }
+
+    /// Holds the monitor for `model`, or passes changed settings on to the one already held.
+    func acquire(model: YouTubeStreamMonitorModuleModel) {
+        if let held, modelID == model.id {
+            held.startMonitoring(model: model)
+            return
+        }
+        release()
+        let viewModel = pool.acquire(model: model)
+        held = viewModel
+        modelID = model.id
+        forwarding = viewModel.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        objectWillChange.send()
+    }
+
+    func release() {
+        guard let modelID else { return }
+        forwarding = nil
+        held = nil
+        self.modelID = nil
+        pool.release(modelID: modelID)
+        objectWillChange.send()
     }
 }

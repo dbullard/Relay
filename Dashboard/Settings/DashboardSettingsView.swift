@@ -74,6 +74,7 @@ struct DashboardSettingsView: View {
     fileprivate enum SettingsPage: String, CaseIterable, Identifiable {
         case general = "General"
         case audio = "Audio"
+        case screens = "Screens"
         case planningCenter = "Planning Center"
         case proPresenter = "ProPresenter"
         case resolume = "Resolume"
@@ -94,7 +95,7 @@ struct DashboardSettingsView: View {
 
         var section: SettingsSection {
             switch self {
-            case .general, .audio: return .general
+            case .general, .audio, .screens: return .general
             case .planningCenter, .proPresenter, .resolume, .companion, .music, .liveStream, .smartLights, .devices, .controlInputs:
                 return .connections
             case .lan, .webBrowser: return .network
@@ -106,6 +107,7 @@ struct DashboardSettingsView: View {
             switch self {
             case .general: return "gearshape"
             case .audio: return "mic"
+            case .screens: return "display.2"
             case .planningCenter: return "calendar"
             case .proPresenter: return "play.rectangle.on.rectangle"
             case .resolume: return "square.grid.3x3.square"
@@ -133,6 +135,7 @@ struct DashboardSettingsView: View {
                         "live mode", "canvas", "window", "autosave", "saving", "headshots",
                         "person images", "folder", "import", "previous relay"]
             case .audio: return ["input", "microphone", "measurement", "spl", "meter", "transcription"]
+            case .screens: return ["display", "monitor", "screen", "sidecar", "ipad", "second", "external", "full screen"]
             case .planningCenter:
                 return ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"]
             case .proPresenter: return ["slides", "presentation", "host", "port", "profiles"]
@@ -179,7 +182,7 @@ struct DashboardSettingsView: View {
                 case .liveStream: return LiveStreamFeatureFlags.isEnabled
                 case .smartLights: return SmartLightFeatureFlags.isEnabled
 #if os(iOS)
-                case .access, .aiAccess: return false
+                case .access, .aiAccess, .screens: return false
 #endif
                 default: return true
                 }
@@ -273,6 +276,12 @@ struct DashboardSettingsView: View {
             ControlInputsSettingsView()
         case .access:
             DashboardAccessSettingsView()
+        case .screens:
+#if os(macOS)
+            DashboardScreensSettingsView()
+#else
+            EmptyView()
+#endif
         case .aiAccess:
 #if os(macOS)
             DashboardAIAccessSettingsView()
@@ -550,7 +559,7 @@ private struct SettingsSidebarStatus: View {
 
     var body: some View {
         switch page {
-        case .companion, .aiAccess:
+        case .companion, .aiAccess, .screens:
             PreviewBadgeView(fontSize: 8, backgroundOpacity: 0.08, borderOpacity: 0.12)
                 .accessibilityLabel("Preview")
         case .planningCenter:

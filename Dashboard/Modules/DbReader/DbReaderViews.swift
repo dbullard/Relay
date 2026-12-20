@@ -64,6 +64,7 @@ struct DbReaderTileView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.tileTextFormatting) private var tileTextFormatting
     @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
+    @Environment(\.dashboardScreenID) private var screenID
     @AppStorage("dashboard_live_mode_enabled") private var liveModeEnabled: Bool = false
 
     @StateObject private var controller: DbReaderController
@@ -234,6 +235,11 @@ struct DbReaderTileView: View {
         .opacity(model.isEnabled ? 1.0 : 0.45)
         .saturation(model.isEnabled ? 1.0 : 0.2)
         .onAppear {
+            if let screenID {
+                // A screen keeps the meter reading; Live Mode stays the main window's.
+                controller.setScreenHold(true, screenID: screenID)
+                return
+            }
             controller.setSettingsChangeHandler { updated in
                 updateModuleModel(updated)
             }
@@ -250,6 +256,7 @@ struct DbReaderTileView: View {
             }
         }
         .onChange(of: isLiveMode) { _, newValue in
+            guard screenID == nil else { return }
             let updatedLiveMode = newValue || liveModeEnabled
             if updatedLiveMode && !model.isArmedByUser {
                 var updated = model
@@ -261,6 +268,7 @@ struct DbReaderTileView: View {
             controller.setLiveMode(updatedLiveMode)
         }
         .onChange(of: liveModeEnabled) { _, newValue in
+            guard screenID == nil else { return }
             let updatedLiveMode = isLiveMode || newValue
             if updatedLiveMode && !model.isArmedByUser {
                 var updated = model
@@ -282,6 +290,10 @@ struct DbReaderTileView: View {
             resetDisplay(keepHistoryAll: false)
         }
         .onDisappear {
+            if let screenID {
+                controller.setScreenHold(false, screenID: screenID)
+                return
+            }
             if !effectiveLiveMode {
                 controller.setTileActive(false)
             }
