@@ -1,84 +1,123 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Lists what opening a file, or importing a tab, would change on this Mac for each choice.
-/// Closing it any other way keeps everything as it is.
-struct ImportReviewSheet: View {
+extension View {
+    /// "Copy Setup from a Dashboard File": choose a file, see everything that would change, then
+    /// make this Mac's devices and connections match it.
+    func copySetupFromFile(isPresented: Binding<Bool>) -> some View {
+        modifier(CopySetupFromFile(isChoosingFile: isPresented))
+    }
+}
+
+private struct CopySetupFromFile: ViewModifier {
+    @Binding var isChoosingFile: Bool
+    @State private var review: ImportReview?
+    @State private var problem: String?
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(
+                isPresented: $isChoosingFile,
+                allowedContentTypes: [.prodlinkDashboard, .legacyProdlinkDashboard]
+            ) { result in
+                do {
+                    let url = try result.get()
+                    let payload = try DashboardDocument.Payload.read(from: url)
+                    let mine = RelaySetup.current()
+                    review = ImportReview(
+                        fileName: url.deletingPathExtension().lastPathComponent, current: mine,
+                        incoming: ImportedSetup(devices: payload.externalDevices, settings: payload.settings)
+                            .aligned(to: mine).setup)
+                } catch {
+                    problem = error.localizedDescription
+                }
+            }
+            .sheet(item: $review) { review in
+                ImportReviewSheet(review: review) { copies in
+                    if copies {
+                        let mine = RelaySetup.current(), copy = review.result(from: mine)
+                        copy.apply()
+                        let kept = Set(copy.devices.devices.map(\.id))
+                        DeletedDevices.note(mine.devices.devices.map(\.id).filter { !kept.contains($0) })
+                    }
+                    self.review = nil
+                }
+            }
+            .alert("Couldn’t Read the File", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(problem ?? "")
+            }
+    }
+}
+
+/// Lists what copying a file's setup changes on this Mac. Closing it any other way keeps
+/// everything as it is.
+private struct ImportReviewSheet: View {
     let review: ImportReview
-    /// The choice, or nil to keep this Mac's setup.
-    let onFinish: (ImportReview.Choice?) -> Void
-
-    @State private var choice: ImportReview.Choice = .merge
+    let onFinish: (_ copies: Bool) -> Void
 
     var body: some View {
-        let changes = review.changes(for: choice)
+        let changes = review.changes
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(.title3.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                    Text("Your tiles are already open. Choose what happens to the devices and connections on \(RelayDeviceWording.thisDevice).")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(changes.hasChanges
+                     ? "Copy the setup from “\(review.fileName)”?"
+                     : "\(RelayDeviceWording.thisDevice == "this Mac" ? "This Mac" : "This iPad") already matches “\(review.fileName)”")
+                    .font(.title3.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if changes.hasChanges {
+                    Text(explanation(changes))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Picker("Devices and connections", selection: $choice) {
-                    Text("Merge").tag(ImportReview.Choice.merge)
-                    Text("Replace").tag(ImportReview.Choice.replace)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                Text(explanation(changes))
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding([.horizontal, .top], 20)
-            .padding(.bottom, 12)
+            .padding(20)
 
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    section("Devices", changes.devices)
-                    section("Connections", changes.connections)
+            if changes.hasChanges {
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        section("Devices", changes.devices)
+                        section("Connections", changes.connections)
+                    }
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
             }
-            .id(choice) // Each choice's list starts at its top.
-            Divider()
 
-            buttons(changes)
-                .padding(20)
+            HStack {
+                Spacer()
+                Button(changes.hasChanges ? "Cancel" : "Done") { onFinish(false) }
+                    .keyboardShortcut(.cancelAction)
+                if changes.hasChanges {
+                    // No Return key here: it can remove devices and can't be undone.
+                    Button(
+                        changes.removedCount > 0 ? "Copy Setup and Remove \(changes.removedCount)" : "Copy Setup",
+                        role: changes.removedCount > 0 ? .destructive : nil
+                    ) {
+                        onFinish(true)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(changes.removedCount > 0 ? .red : nil)
+                }
+            }
+            .padding(20)
         }
         #if os(macOS)
-        .frame(width: 540, height: 560)
+        .frame(width: 540)
+        .frame(height: changes.hasChanges ? 560 : nil)
         #endif
-    }
-
-    private var title: String {
-        switch review.source {
-        case .file(let name):
-            "“\(name)” has different devices or connections"
-        case .linkedComputer(let name):
-            "\(name.isEmpty ? "The other computer" : name) has different devices or connections"
-        }
     }
 
     private func explanation(_ changes: ImportReview.Changes) -> String {
         let device = RelayDeviceWording.thisDevice
-        switch choice {
-        case .merge where !changes.hasChanges:
-            return "Merge has nothing to add or update."
-        case .merge:
-            return "Adds what’s missing and updates devices you both have. Connections already set up on \(device) stay as they are, and nothing is removed."
-        case .replace where !changes.hasChanges:
-            return "Replace has nothing to change."
-        case .replace where changes.removedCount == 0:
-            return "Makes \(device) match \(review.source.noun). Nothing is removed. This can’t be undone."
-        case .replace:
-            return "Makes \(device) match \(review.source.noun), and removes what isn’t there. This can’t be undone."
-        }
+        return changes.removedCount == 0
+            ? "Makes \(device)’s devices and connections match the file. Nothing is removed. This can’t be undone."
+            : "Makes \(device)’s devices and connections match the file, and removes what isn’t in it. This can’t be undone."
     }
 
     @ViewBuilder
@@ -95,48 +134,6 @@ struct ImportReviewSheet: View {
                         .padding(.vertical, 8)
                 }
             }
-        }
-    }
-
-    private func buttons(_ changes: ImportReview.Changes) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack {
-                keepButton
-                Spacer()
-                applyButton(changes)
-            }
-            VStack(spacing: 10) {
-                applyButton(changes)
-                keepButton
-            }
-        }
-    }
-
-    private var keepButton: some View {
-        Button(RelayDeviceWording.thisDevice == "this Mac" ? "Keep This Mac As It Is" : "Keep This iPad As It Is") {
-            onFinish(nil)
-        }
-        .keyboardShortcut(.cancelAction)
-    }
-
-    @ViewBuilder
-    private func applyButton(_ changes: ImportReview.Changes) -> some View {
-        switch choice {
-        case .merge:
-            Button(changes.hasChanges ? "Merge \(changes.changedCount) \(changes.changedCount == 1 ? "Change" : "Changes")" : "Merge") {
-                onFinish(.merge)
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-            .disabled(!changes.hasChanges)
-        case .replace:
-            // No Return key here: it can remove devices and can't be undone.
-            Button(changes.removedCount > 0 ? "Replace and Remove \(changes.removedCount)" : "Replace", role: .destructive) {
-                onFinish(.replace)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .disabled(!changes.hasChanges)
         }
     }
 }
@@ -175,7 +172,6 @@ private struct ImportReviewRow: View {
         case .remove: "Remove"
         case .update: "Update"
         case .add: "Add"
-        case .keep: "Keep"
         }
     }
 
@@ -184,7 +180,6 @@ private struct ImportReviewRow: View {
         case .remove: "minus.circle"
         case .update: "arrow.triangle.2.circlepath"
         case .add: "plus.circle"
-        case .keep: "checkmark.circle"
         }
     }
 
@@ -193,7 +188,6 @@ private struct ImportReviewRow: View {
         case .remove: .red
         case .update: .blue
         case .add: .green
-        case .keep: .secondary
         }
     }
 }

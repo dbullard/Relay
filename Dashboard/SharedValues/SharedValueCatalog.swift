@@ -233,17 +233,19 @@ enum SharedValueCatalog {
         )]
         for variable in profile.watchedValues {
             guard let payload = reading.values[variable] else { continue }
-            let name: String
-            switch variable {
-            case .connection(let label, let variableName): name = "companion_\(label)_\(variableName)"
-            case .custom(let variableName): name = "companion_\(variableName)"
-            }
             result.append(.init(
-                key: companionKey(for: variable, profileID: profile.id), name: name,
+                key: companionKey(for: variable, profileID: profile.id), name: companionValueName(for: variable),
                 payload: payload, status: isConnected ? .live : .disconnected
             ))
         }
         return result
+    }
+
+    static func companionValueName(for variable: CompanionVariable) -> String {
+        switch variable {
+        case .connection(let label, let variableName): "companion_\(label)_\(variableName)"
+        case .custom(let variableName): "companion_\(variableName)"
+        }
     }
 
     static func companionKey(for variable: CompanionVariable, profileID: UUID) -> String {

@@ -567,7 +567,10 @@ struct DashboardRootView: View {
     @State private var pendingLANImportManifest: LANSharedTabManifest? = nil
 
     /// What an opened file or an imported tab could change here, waiting for the person's choice.
-    @State private var importReview: ImportReview? = nil
+    @State private var missingSetup: MissingSetup? = nil
+    /// What came with the open dashboard that it uses and this Mac doesn't have yet. Saving keeps
+    /// it in the file.
+    @State private var setupKeptInFile: [ImportedSetup] = []
 
     // MARK: - Graph Snapshots
     @State private var graphTilesSnapshot: [DashboardTileModel] = []
@@ -5554,172 +5557,59 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     }
 #endif
 
-    private func captureSettingsSnapshot() -> DashboardSettingsSnapshot {
-        let defaults = UserDefaults.standard
-
-        let oscEnabled = defaults.bool(forKey: "osc.global.enabled")
-        let oscPort = defaults.object(forKey: "osc.global.port") as? Int ?? 8000
-
-        let midiEnabled = defaults.bool(forKey: "midi.global.enabled")
-        let midiSourceId = defaults.object(forKey: "midi.global.sourceId") as? Int ?? -1
-
-        let proPresenterHost = defaults.string(forKey: "propresenter_host") ?? ""
-        let proPresenterPort = defaults.object(forKey: "propresenter_port") as? Int ?? 1025
-        let proPresenterPassword = ProPresenterPasswordPolicy.exportedPassword(ProPresenterKeychainStore.shared.password)
-        let proPresenterTransport = defaults.string(forKey: "propresenter_transport") ?? ProPresenterTransport.auto.rawValue
-        let proPresenterPollInterval = defaults.object(forKey: "propresenter_pollInterval") as? Double ?? 0.5
-        let proPresenterProfilesData = defaults.data(forKey: "propresenter_profiles")
-        let proPresenterActiveProfileID = defaults.string(forKey: "propresenter_activeProfileID")
-
-        let resolumeProfilesData = defaults.data(forKey: "Relay.ResolumeProfilesStore.v1")
-        let ndiPreferences = NDIPreferencesStore.load(defaults: defaults)
-
-        let x32DeviceSettingsByKey: [String: DashboardSettingsSnapshot.X32DeviceSettings] = {
-            let devices = ExternalDevicesStore.shared.devices
-            var result: [String: DashboardSettingsSnapshot.X32DeviceSettings] = [:]
-
-            for device in devices {
-                let key = "\(device.kind.rawValue)|\(device.host.lowercased())|\(device.port)"
-                let syncMapKey = "prodlink.x32sync.map.\(device.id.uuidString)"
-                let syncTimestampKey = "prodlink.x32sync.ts.\(device.id.uuidString)"
-                let showSendModeKey = "prodlink.x32show.sendmode.\(device.id.uuidString)"
-
-                var settings = DashboardSettingsSnapshot.X32DeviceSettings()
-                if let data = defaults.data(forKey: syncMapKey),
-                   let decoded = try? JSONDecoder().decode([Int: String].self, from: data) {
-                    settings.syncMap = decoded
-                }
-                if defaults.object(forKey: syncTimestampKey) != nil {
-                    let ts = defaults.double(forKey: syncTimestampKey)
-                    if ts > 0 { settings.syncTimestamp = ts }
-                }
-                if let raw = defaults.string(forKey: showSendModeKey) {
-                    settings.showSendMode = raw
-                }
-
-                if settings.syncMap != nil || settings.syncTimestamp != nil || settings.showSendMode != nil {
-                    result[key] = settings
-                }
-            }
-
-            return result
-        }()
-
-        return DashboardSettingsSnapshot(
-            oscEnabled: oscEnabled,
-            oscPort: oscPort,
-            midiEnabled: midiEnabled,
-            midiSourceId: midiSourceId,
-            proPresenterHost: proPresenterHost,
-            proPresenterPort: proPresenterPort,
-            proPresenterPassword: proPresenterPassword,
-            proPresenterTransport: proPresenterTransport,
-            proPresenterPollInterval: proPresenterPollInterval,
-            proPresenterProfilesData: proPresenterProfilesData,
-            proPresenterActiveProfileID: proPresenterActiveProfileID,
-            resolumeProfilesData: resolumeProfilesData,
-            companionProfilesData: CompanionProfilesStore.exportedData(in: defaults),
-            ndiPreferredInterfaceID: ndiPreferences.preferredInterfaceID,
-            ndiAllowAutoFallback: ndiPreferences.allowAutoFallback,
-            x32DeviceSettingsByKey: x32DeviceSettingsByKey.isEmpty ? nil : x32DeviceSettingsByKey
-        )
+    /// Asks only when `tabs` use something this Mac doesn't have, or has at another address.
+    private func offerMissingSetup(
+        _ source: MissingSetup.Source, incoming: ImportedSetup, mine: RelaySetup,
+        tabs: [DashboardTab], universalGraph: DashboardGraph?
+    ) {
+        let missing = MissingSetup(
+            source: source, incoming: incoming, mine: mine,
+            usedBy: DashboardSetupUse(tabs: tabs, universalGraph: universalGraph), deletedHere: DeletedDevices.ids())
+        if !missing.isEmpty { setupKeptInFile.append(incoming) }
+        if !missing.isEmpty || !missing.moves.isEmpty { missingSetup = missing }
     }
 
-    private func currentSetup() -> RelaySetup {
-        RelaySetup(devices: ExternalDevicesStore.shared.currentSnapshot(), settings: captureSettingsSnapshot())
-    }
-
-    /// Makes the choice from the import review. Works from this Mac's setup as it is now, since
-    /// a device can finish reading its channels while the review is open.
-    private func apply(_ choice: ImportReview.Choice, from review: ImportReview) {
-        let result = review.result(of: choice, from: currentSetup())
-        if review.incoming.devices != nil {
-            ExternalDevicesStore.shared.applySnapshot(result.devices)
-            ExternalDevicesStore.shared.savePersistentState()
-        }
-        if review.incoming.settings != nil {
-            applySettingsSnapshot(result.settings)
-        }
-        importReview = nil
-    }
-
-    private func applySettingsSnapshot(_ snapshot: DashboardSettingsSnapshot) {
-        let defaults = UserDefaults.standard
-
-        defaults.setIfChanged(snapshot.oscEnabled, forKey: "osc.global.enabled")
-        defaults.setIfChanged(snapshot.oscPort, forKey: "osc.global.port")
-
-        defaults.setIfChanged(snapshot.midiEnabled, forKey: "midi.global.enabled")
-        defaults.setIfChanged(snapshot.midiSourceId, forKey: "midi.global.sourceId")
-
-        defaults.setIfChanged(snapshot.proPresenterHost, forKey: "propresenter_host")
-        defaults.setIfChanged(snapshot.proPresenterPort, forKey: "propresenter_port")
-        if ProPresenterPasswordPolicy.shouldApplyImported(snapshot.proPresenterPassword) { ProPresenterKeychainStore.shared.password = snapshot.proPresenterPassword }
-        defaults.setIfChanged(snapshot.proPresenterTransport, forKey: "propresenter_transport")
-        defaults.setIfChanged(snapshot.proPresenterPollInterval, forKey: "propresenter_pollInterval")
-        if let data = snapshot.proPresenterProfilesData {
-            defaults.setIfChanged(data, forKey: "propresenter_profiles")
-        } else {
-            defaults.removeIfPresent(forKey: "propresenter_profiles")
-        }
-        if let active = snapshot.proPresenterActiveProfileID {
-            defaults.setIfChanged(active, forKey: "propresenter_activeProfileID")
-        } else {
-            defaults.removeIfPresent(forKey: "propresenter_activeProfileID")
-        }
-
-        if let data = snapshot.resolumeProfilesData {
-            defaults.setIfChanged(data, forKey: "Relay.ResolumeProfilesStore.v1")
-        } else {
-            defaults.removeIfPresent(forKey: "Relay.ResolumeProfilesStore.v1")
-        }
-
-        NDIPreferencesStore.save(
-            NDIGlobalPreferences(
-                preferredInterfaceID: snapshot.ndiPreferredInterfaceID,
-                allowAutoFallback: snapshot.ndiAllowAutoFallback ?? true
-            ),
-            defaults: defaults
-        )
-
-        if let x32Settings = snapshot.x32DeviceSettingsByKey {
-            let devices = ExternalDevicesStore.shared.devices
-            for device in devices {
-                let key = "\(device.kind.rawValue)|\(device.host.lowercased())|\(device.port)"
-                guard let settings = x32Settings[key] else { continue }
-
-                let syncMapKey = "prodlink.x32sync.map.\(device.id.uuidString)"
-                let syncTimestampKey = "prodlink.x32sync.ts.\(device.id.uuidString)"
-                let showSendModeKey = "prodlink.x32show.sendmode.\(device.id.uuidString)"
-
-                if let map = settings.syncMap, let data = try? JSONEncoder.stableKeyOrder().encode(map) {
-                    defaults.setIfChanged(data, forKey: syncMapKey)
-                } else {
-                    defaults.removeIfPresent(forKey: syncMapKey)
-                }
-
-                if let ts = settings.syncTimestamp {
-                    defaults.setIfChanged(ts, forKey: syncTimestampKey)
-                } else {
-                    defaults.removeIfPresent(forKey: syncTimestampKey)
-                }
-
-                if let mode = settings.showSendMode {
-                    defaults.setIfChanged(mode, forKey: showSendModeKey)
-                } else {
-                    defaults.removeIfPresent(forKey: showSendModeKey)
-                }
+    private func finish(_ missing: MissingSetup, switching: Set<UUID>?) {
+        missingSetup = nil
+        if let switching {
+            missing.added(to: RelaySetup.current(), switching: switching).apply()
+            // Only what's still missing stays in the file, so a device added now and deleted later
+            // doesn't come back with it.
+            let use = DashboardSetupUse(tabs: tabs, universalGraph: universalGraph)
+            let mine = RelaySetup.current()
+            setupKeptInFile.removeAll {
+                MissingSetup(source: missing.source, incoming: $0, mine: mine, usedBy: use).isEmpty
             }
         }
-
-        OSCManager.shared.setGlobalListening(enabled: snapshot.oscEnabled, port: UInt16(max(1, min(65535, snapshot.oscPort))))
-
-        let selectedID = snapshot.midiSourceId >= 0 ? Int32(snapshot.midiSourceId) : nil
-        MIDIGlobalReceiveManager.shared.setGlobalListening(enabled: snapshot.midiEnabled, preferredSourceID: selectedID)
-
-        ResolumeProfilesStore.shared.loadFromDisk()
-        CompanionProfilesStore.shared.applyImported(snapshot.companionProfilesData)
+        // The file still has the addresses that weren't taken. Saving it with this Mac's means
+        // Relay doesn't ask about them again.
+        let keptAddress = missing.moves.contains { switching?.contains($0.id) != true }
+        guard keptAddress, saveState.hasAssociatedFile else { return }
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced()
     }
+
+    /// This Mac's setup, plus what the dashboard uses that only its file has: opening it here
+    /// doesn't lose a device another Mac needs.
+    private func setupForFile() -> RelaySetup {
+        let mine = RelaySetup.current()
+        guard !setupKeptInFile.isEmpty else { return mine }
+        // Added by hand since: the tiles find it by this Mac's ID from now on.
+        for index in setupKeptInFile.indices {
+            let (aligned, ids) = setupKeptInFile[index].aligned(to: mine)
+            guard !ids.isEmpty else { continue }
+            setupKeptInFile[index] = aligned
+            tabs = tabs.map { $0.syncGroupID == nil ? ids.rewritten($0) : $0 }
+            universalGraph = universalGraph.map(ids.rewritten)
+        }
+        let use = DashboardSetupUse(tabs: tabs, universalGraph: universalGraph)
+        let deleted = DeletedDevices.ids()
+        return setupKeptInFile.reduce(mine) { setup, kept in
+            MissingSetup(source: .file(name: ""), incoming: kept, mine: setup, usedBy: use, deletedHere: deleted)
+                .added(to: setup)
+        }
+    }
+
 
     private func exportLogs() {
         guard !isPreparingLogExport else { return }
@@ -6044,9 +5934,9 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             } message: {
                 Text(lanService.lastPairingFailureMessage ?? "")
             }
-            .sheet(item: $importReview) { review in
-                ImportReviewSheet(review: review) { choice in
-                    if let choice { apply(choice, from: review) } else { importReview = nil }
+            .sheet(item: $missingSetup) { missing in
+                MissingSetupSheet(missing: missing) { switching in
+                    finish(missing, switching: switching)
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .newDashboardRequested)) { _ in
@@ -7830,21 +7720,24 @@ private func fireGraphSendAllToConsoles(staggerMs: Double = 180) {
             pendingImportScaleTabIDs = nil
             didApplyImportDeviceFitScale = true
 
-            // Ask only if the other computer's devices or connections would change something here.
-            let mine = currentSetup()
+            let mine = RelaySetup.current()
             let (imported, importedIDs) = ImportedSetup(
                 devices: bundle.externalDevicesJSON.flatMap {
                     try? JSONDecoder().decode(ExternalDevicesStore.Snapshot.self, from: $0)
                 },
                 settings: LANSharedTabsService.importedSettings(from: bundle, over: mine.settings)
             ).aligned(to: mine)
-            importReview = ImportReview(
-                source: .linkedComputer(name: peer.deviceName ?? ""), current: mine, incoming: imported)
+            let importedNames = ImportedNames(
+                theirs: imported.devices?.devices ?? [], mine: mine.devices.devices,
+                valuesHere: Set(SharedValueStore.shared.snapshot.values.map(\.name)))
 
             // Now import tab data
             switch mode {
             case .addNewTab:
-                var newTab = importedIDs.rewritten(remoteTab)
+                var newTab = importedNames.rewritten(importedIDs.rewritten(remoteTab))
+                offerMissingSetup(
+                    .linkedComputer(name: peer.deviceName ?? ""), incoming: imported, mine: mine,
+                    tabs: [newTab], universalGraph: nil)
 
                 // Ensure it has a name
                 var baseName = newTab.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -9287,13 +9180,14 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     private func currentDashboardPayload() -> DashboardDocument.Payload {
         applyPendingButtonTriggerReconcile()
         flushTabsDerivedStateUpdate()
+        let setup = setupForFile()
         return DashboardDocument.Payload(
             version: 5,
             tabs: tabs,
             rosters: sharedRosters,
             selectedTabIndex: selectedTabIndex,
-            externalDevices: ExternalDevicesStore.shared.currentSnapshot(),
-            settings: captureSettingsSnapshot(),
+            externalDevices: setup.devices,
+            settings: setup.settings,
             canvasGuides: selectedTabGuides,
             referenceCanvasSize: canvasSize,
             universalGraph: universalGraph,
@@ -9357,7 +9251,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
     private func showAutosaveAnnouncementIfNeeded() {
         // Two sheets can't share the window, and the review needs an answer; this can wait.
-        guard !autosaveAnnouncementShown, importReview == nil else { return }
+        guard !autosaveAnnouncementShown, missingSetup == nil else { return }
         autosaveAnnouncementShown = true
         // Delay lets any dismissing sheet (home screen) finish before we present.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
@@ -9730,7 +9624,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         showingPCOConfigForTab ||
         showingRosters || showingSharedValues || showingSettings || showingKeyboardShortcuts ||
         showExternalDevicesSettingsSheet || isShowingNewDashboardSizePrompt ||
-        showingTileGroupSheet || showingAutosaveAnnouncement || importReview != nil ||
+        showingTileGroupSheet || showingAutosaveAnnouncement || missingSetup != nil ||
         DashboardHomeScreenState.shared.isPresented ||
         DashboardHomeScreenState.shared.isLaunchSheetPresented
     }
@@ -9746,7 +9640,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         showingTileGroupSheet = false
         showingAutosaveAnnouncement = false
         // Unanswered, it changes nothing.
-        importReview = nil
+        missingSetup = nil
         // The home/launch screen isn't local @State — it's owned by RelayDashboardApp —
         // so it's dismissed indirectly via notification rather than direct assignment.
         NotificationCenter.default.post(name: .dashboardDismissBlockingModalsRequested, object: nil)
@@ -9845,12 +9739,13 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
 #if os(iOS)
     private func makeDashboardDocumentForExport() -> DashboardDocument {
-        DashboardDocument(
+        let setup = setupForFile()
+        return DashboardDocument(
             tabs: tabs,
             rosters: sharedRosters,
             selectedTabIndex: selectedTabIndex,
-            externalDevices: ExternalDevicesStore.shared.currentSnapshot(),
-            settings: captureSettingsSnapshot(),
+            externalDevices: setup.devices,
+            settings: setup.settings,
             canvasGuides: selectedTabGuides,
             referenceCanvasSize: canvasSize,
             universalGraph: universalGraph,
@@ -10004,7 +9899,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         isLoadingDashboardFile = true
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let payload = try readDashboardPayload(from: url)
+                let payload = try DashboardDocument.Payload.read(from: url)
                 DispatchQueue.main.async {
                     // A file opened from Finder doesn't come through Home, which would cover it.
                     NotificationCenter.default.post(name: .dismissHomeRequested, object: nil)
@@ -10033,41 +9928,6 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
     }
 
-    private func readDashboardPayload(from url: URL) throws -> DashboardDocument.Payload {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer {
-            if scoped {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
-
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-            throw DashboardDocumentIOError.selectedDirectory
-        }
-
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw DashboardDocumentIOError.fileMissing(url)
-        }
-
-        do {
-            let data = try Data(contentsOf: url)
-            let payload = try JSONDecoder().decode(DashboardDocument.Payload.self, from: data)
-            guard !payload.tabs.isEmpty else {
-                throw DashboardDocumentIOError.invalidPayload("This Relay dashboard file doesn’t contain any tabs.")
-            }
-            return payload
-        } catch let error as DashboardDocumentIOError {
-            throw error
-        } catch let error as CocoaError where error.code == .fileReadNoPermission {
-            throw DashboardDocumentIOError.permissionDenied(url)
-        } catch let error as DecodingError {
-            throw DashboardDocumentIOError.decodeFailed(url, underlying: error)
-        } catch {
-            throw DashboardDocumentIOError.readFailed(url, underlying: error)
-        }
-    }
-
     private func adoptImportedPayload(_ payload: DashboardDocument.Payload, from url: URL) {
         beginReplacingDocumentState()
         defer { endReplacingDocumentState() }
@@ -10088,7 +9948,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         didApplyImportDeviceFitScale = true
         pendingImportScaleTabIDs = nil
 
-        let mine = currentSetup()
+        let mine = RelaySetup.current()
         let (imported, importedIDs) = ImportedSetup(devices: payload.externalDevices, settings: payload.settings)
             .aligned(to: mine)
         let migratedRosters = Self.migrateLegacyRosters(
@@ -10119,8 +9979,13 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             return corrected
         }
         // A tab synced with another computer keeps that computer's IDs, since edits go back to it.
-        tabs = tabsWithCorrectedOwnership.map { $0.syncGroupID == nil ? importedIDs.rewritten($0) : $0 }
-        universalGraph = payload.universalGraph.map(importedIDs.rewritten)
+        let importedNames = ImportedNames(
+            theirs: imported.devices?.devices ?? [], mine: mine.devices.devices,
+            valuesHere: Set(SharedValueStore.shared.snapshot.values.map(\.name)))
+        tabs = tabsWithCorrectedOwnership.map {
+            $0.syncGroupID == nil ? importedNames.rewritten(importedIDs.rewritten($0)) : $0
+        }
+        universalGraph = payload.universalGraph.map { importedNames.rewritten(importedIDs.rewritten($0)) }
         defaultTileStyle = payload.defaultTileStyle
         pendingButtonTriggerReconcile = true
         sharedRosters = migratedRosters.rosters
@@ -10142,10 +10007,13 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 
         fitCanvasToViewport()
 
-        // Never overwrite this Mac's devices or connection settings just because a
-        // file was opened: list what would change and ask.
-        importReview = ImportReview(
-            source: .file(name: url.deletingPathExtension().lastPathComponent), current: mine, incoming: imported)
+        // Opening never changes this Mac's devices or connections. It only offers to add what
+        // the dashboard uses and this Mac doesn't have.
+        setupKeptInFile = []
+        missingSetup = nil
+        offerMissingSetup(
+            .file(name: url.deletingPathExtension().lastPathComponent), incoming: imported, mine: mine,
+            tabs: tabs, universalGraph: universalGraph)
 
         lastSavedURL = url
         persistWorkingDocumentURL(url)
@@ -10633,6 +10501,8 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         // The shared ("All tabs") automation belongs to the document, like its tabs. Without
         // this, a new dashboard ran the previous one's shared graph.
         universalGraph = nil
+        setupKeptInFile = []
+        missingSetup = nil
         defaultTileStyle = nil
         fitCanvasToViewport()
         lastSavedURL = nil

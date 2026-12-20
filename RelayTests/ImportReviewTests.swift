@@ -1,22 +1,21 @@
 import XCTest
 @testable import Relay
 
-/// Opening a .relay file, or importing a tab from another Relay, must not change this Mac's
-/// devices or connections by itself, and the review must list exactly what each choice does.
+/// "Copy Setup from a Dashboard File" must list exactly what it changes, and opening a file or
+/// importing a tab must leave its tiles pointing at this Mac's devices.
 @MainActor
 final class ImportReviewTests: XCTestCase {
 
-    // MARK: When it asks
+    // MARK: What the list says
 
-    func test_aFileMatchingThisMac_asksNothing() {
+    func test_aFileMatchingThisMac_changesNothing() {
         let rack = device("Shure Rack", host: "10.0.0.50")
-        let mine = setup([rack], settings())
-        XCTAssertNil(review(mine, file: [rack], settings()), "Reopening your own unchanged file must not prompt")
+        XCTAssertFalse(review(setup([rack], settings()), file: [rack], settings()).changes.hasChanges)
     }
 
-    func test_theSameDeviceUnderAnotherID_asksNothing() {
-        XCTAssertNil(review(setup([device("Rack", host: "10.0.0.50")], settings()),
-                            file: [device("Rack", host: "10.0.0.50")], settings()))
+    func test_theSameDeviceUnderAnotherID_isNotADifference() {
+        XCTAssertFalse(review(setup([device("Rack", host: "10.0.0.50")], settings()),
+                              file: [device("Rack", host: "10.0.0.50")], settings()).changes.hasChanges)
     }
 
     func test_whatRelayReadsFromADevice_isNotADifference() {
@@ -24,143 +23,78 @@ final class ImportReviewTests: XCTestCase {
         let earlier = later
         later.lastChannelSyncAt = Date()
         later.shureChannelNames = [1: "Pastor"]
-        XCTAssertNil(review(setup([later], settings()), file: [earlier], settings()))
+        XCTAssertFalse(review(setup([later], settings()), file: [earlier], settings()).changes.hasChanges)
     }
 
-    func test_aFileThatSaysNothingAboutAConnection_isNotADifference() {
+    func test_aFileThatSaysNothingAboutAConnection_keepsIt() {
         var mine = settings()
         mine.proPresenterHost = "10.0.0.20"
         mine.proPresenterProfilesData = proPresenter([("Booth", "10.0.0.21")])
         mine.resolumeProfilesData = ResolumeProfilesStore.data(
             profiles: [.init(name: "Arena", endpoint: .init(host: "10.0.0.30"))], selectedProfileID: nil)
         mine.companionProfilesData = CompanionProfilesStore.data(profiles: [companion("Booth", "10.0.0.40")])
-        XCTAssertNil(review(setup([], mine), file: nil, settings()))
+        let copy = review(setup([], mine), file: nil, settings())
+        XCTAssertFalse(copy.changes.hasChanges)
+        XCTAssertEqual(copy.result().settings, mine)
     }
 
-    func test_aFileWithNoDevices_neverRemovesThisMacsDevices() throws {
-        var file = settings()
-        file.oscEnabled = true
+    func test_aFileWithNoDevices_neverRemovesThisMacsDevices() {
         let rack = device("Rack", host: "10.0.0.50")
-        let asked = try XCTUnwrap(review(setup([rack], settings()), file: [], file))
-        XCTAssertEqual(asked.result(of: .replace).devices.devices, [rack])
-        XCTAssertFalse(asked.changes(for: .replace).devices.contains { $0.action == .remove })
+        let copy = review(setup([rack], settings()), file: [], settings())
+        XCTAssertEqual(copy.result().devices.devices, [rack])
+        XCTAssertFalse(copy.changes.hasChanges)
     }
 
-    // MARK: Devices
+    func test_anotherMacsMIDIInputAndNetwork_areNotCopied() {
+        var mine = settings(), file = settings()
+        mine.midiSourceId = 7
+        mine.ndiPreferredInterfaceID = "en0"
+        file.midiSourceId = 3
+        file.ndiPreferredInterfaceID = "en9"
+        file.ndiAllowAutoFallback = false
+        XCTAssertEqual(review(setup([], mine), file: nil, file).result().settings, mine)
+    }
 
-    func test_replaceListsWhatItRemovesFirst_andRemovesIt() throws {
+    func test_itListsWhatItRemovesFirst_andRemovesIt() {
         let kept = device("FOH", host: "10.0.0.20"), lost = device("Lobby", host: "10.0.0.60")
-        let new = device("Stage Left", host: "10.0.0.41")
-        let asked = try XCTUnwrap(review(setup([kept, lost], settings()), file: [kept, new], settings()))
-        let changes = asked.changes(for: .replace)
-        XCTAssertEqual(changes.devices.map(\.action), [.remove, .add])
-        XCTAssertEqual(changes.devices.map(\.title), ["Lobby", "Stage Left"])
-        XCTAssertEqual(changes.removedCount, 1)
-        XCTAssertEqual(asked.result(of: .replace).devices.devices.map(\.name), ["FOH", "Stage Left"])
+        let copy = review(setup([kept, lost], settings()), file: [kept, device("Stage Left", host: "10.0.0.41")], settings())
+        XCTAssertEqual(copy.changes.devices.map(\.action), [.remove, .add])
+        XCTAssertEqual(copy.changes.devices.map(\.title), ["Lobby", "Stage Left"])
+        XCTAssertEqual(copy.changes.removedCount, 1)
+        XCTAssertEqual(copy.result().devices.devices.map(\.name), ["FOH", "Stage Left"])
     }
 
-    func test_mergeAddsAndUpdates_butRemovesNothing() throws {
-        let local = device("DiGiCo", host: "10.0.0.20"), only = device("Lobby", host: "10.0.0.60")
-        let asked = try XCTUnwrap(review(
-            setup([local, only], settings()),
-            file: [device("FOH console", host: "10.0.0.20"), device("Stage Left", host: "10.0.0.41")], settings()))
-        let changes = asked.changes(for: .merge)
-        XCTAssertEqual(changes.devices.map(\.action), [.update, .add, .keep])
-        XCTAssertEqual(changes.devices[0].details, ["Name: DiGiCo → FOH console"])
-        XCTAssertEqual(changes.removedCount, 0)
-        let result = asked.result(of: .merge).devices.devices
-        XCTAssertEqual(result.map(\.name), ["FOH console", "Lobby", "Stage Left"])
-        XCTAssertEqual(result.first?.id, local.id, "Tiles on this Mac point at this ID")
-    }
-
-    func test_mergeKeepsThisMacsAddress_whenTheSameDeviceMoved() throws {
-        let moved = device("Rack", host: "10.0.0.60")
-        var old = moved
-        old.host = "10.0.0.99"
-        let asked = try XCTUnwrap(review(setup([moved], settings()), file: [old], settings()))
-        XCTAssertEqual(asked.result(of: .merge).devices.devices, [moved], "Not a second device with the same ID")
-        let row = try XCTUnwrap(asked.changes(for: .merge).devices.first)
-        XCTAssertEqual(row.action, .keep)
-        XCTAssertTrue(row.details.joined().contains("10.0.0.99"), "\(row.details)")
-        XCTAssertEqual(asked.changes(for: .replace).devices.first?.details,
-                       ["Address: 10.0.0.60:2202 → 10.0.0.99:2202"])
-    }
-
-    func test_everyDeviceSettingThatChangesIsMentioned_andPasswordsAreNotShown() throws {
+    func test_everyDeviceSettingThatChangesIsMentioned_andPasswordsAreNotShown() {
         let mine = device("dLive", host: "10.0.0.70")
         var file = mine
+        file.host = "10.0.0.71"
         file.isEnabled = false
         file.consoleTLSPassword = "hunter2"
         file.consoleChannelAssignments = ["Pastor": 4]
-        let asked = try XCTUnwrap(review(setup([mine], settings()), file: [file], settings()))
-        let text = asked.changes(for: .replace).devices.flatMap(\.details).joined(separator: "\n")
+        let text = review(setup([mine], settings()), file: [file], settings()).changes.devices
+            .flatMap(\.details).joined(separator: "\n")
+        XCTAssertTrue(text.contains("10.0.0.70:2202 → 10.0.0.71:2202"), text)
         XCTAssertTrue(text.contains("On → Off"), text)
         XCTAssertTrue(text.contains("Password"), text)
         XCTAssertTrue(text.contains("Channel assignments"), text)
         XCTAssertFalse(text.contains("hunter2"), text)
     }
 
-    // MARK: Connections
-
-    func test_mergeKeepsConnectionsAlreadySetUp_andSaysWhatTheFileHad() throws {
+    func test_connectionsThatChangeAreListed() {
         var mine = settings(), file = settings()
         mine.oscEnabled = true
         mine.proPresenterHost = "10.0.0.30"
+        mine.companionProfilesData = CompanionProfilesStore.data(profiles: [companion("Booth", "10.0.0.15")])
         file.proPresenterHost = "10.0.0.99"
         file.proPresenterPassword = "hunter2"
-        let asked = try XCTUnwrap(review(setup([], mine), file: nil, file))
-        let result = asked.result(of: .merge).settings
-        XCTAssertTrue(result.oscEnabled)
-        XCTAssertEqual(result.proPresenterHost, "10.0.0.30")
-        XCTAssertEqual(result.proPresenterPassword, "", "Empty leaves this Mac's password alone")
-        let changes = asked.changes(for: .merge)
-        XCTAssertEqual(Set(changes.connections.map(\.action)), [.keep])
-        XCTAssertTrue(changes.connections.flatMap(\.details).joined().contains("10.0.0.99"))
-        XCTAssertFalse(changes.hasChanges)
-
-        let replaced = asked.changes(for: .replace)
-        XCTAssertTrue(replaced.connections.contains { $0.details.contains("On, port 8000 → Off") })
-        XCTAssertTrue(replaced.connections.contains { $0.details.contains("Address: 10.0.0.30:1025 → 10.0.0.99:1025") })
-        XCTAssertFalse(replaced.connections.flatMap(\.details).joined().contains("hunter2"))
-    }
-
-    func test_mergeFillsInConnectionsThisMacDoesNotHave() throws {
-        var file = settings()
-        file.oscEnabled = true
-        file.oscPort = 9000
-        file.proPresenterHost = "10.0.0.99"
-        file.proPresenterProfilesData = proPresenter([("Booth", "10.0.0.21")])
-        file.companionProfilesData = CompanionProfilesStore.data(profiles: [companion("Stage", "10.0.0.15")])
-        let asked = try XCTUnwrap(review(setup([], settings()), file: nil, file))
-        let result = asked.result(of: .merge).settings
-        XCTAssertTrue(result.oscEnabled)
-        XCTAssertEqual(result.oscPort, 9000)
-        XCTAssertEqual(result.proPresenterHost, "10.0.0.99")
-        XCTAssertEqual(CompanionProfilesStore.profiles(in: result.companionProfilesData)?.map(\.name), ["Stage"])
-        XCTAssertEqual(Set(asked.changes(for: .merge).connections.map(\.title)), ["OSC", "ProPresenter", "Booth", "Stage"])
-    }
-
-    func test_mergeAddsSavedConnections_besideTheOnesHere() throws {
-        var mine = settings(), file = settings()
-        mine.companionProfilesData = CompanionProfilesStore.data(profiles: [companion("Booth", "10.0.0.15")])
-        var same = companion("Other name", "10.0.0.15")
-        same.watchedValues = [try XCTUnwrap(CompanionVariable(userInput: "$(atem:pgm1_input)"))]
-        file.companionProfilesData = CompanionProfilesStore.data(profiles: [same, companion("Stage", "10.0.0.16")])
-        let asked = try XCTUnwrap(review(setup([], mine), file: nil, file))
-        let merged = try XCTUnwrap(CompanionProfilesStore.profiles(in: asked.result(of: .merge).settings.companionProfilesData))
-        XCTAssertEqual(merged.map(\.name), ["Booth", "Stage"])
-        XCTAssertEqual(merged[0].watchedValues, same.watchedValues, "The file's tiles show these values")
-        let replaced = CompanionProfilesStore.profiles(in: asked.result(of: .replace).settings.companionProfilesData)
-        XCTAssertEqual(replaced?.map(\.name), ["Other name", "Stage"])
-    }
-
-    func test_mergeNeverChangesWhichProPresenterThisMacUses() {
-        var mine = settings(), file = settings()
-        mine.proPresenterHost = "10.0.0.30"
-        file.proPresenterProfilesData = proPresenter([("Booth", "10.0.0.21")])
-        file.proPresenterActiveProfileID = UUID().uuidString
-        let asked = review(setup([], mine), file: nil, file)
-        XCTAssertNil(asked?.result(of: .merge).settings.proPresenterActiveProfileID)
+        file.companionProfilesData = CompanionProfilesStore.data(profiles: [companion("Stage", "10.0.0.16")])
+        let changes = review(setup([], mine), file: nil, file).changes.connections
+        let text = changes.flatMap(\.details).joined(separator: "\n")
+        XCTAssertTrue(text.contains("On, port 8000 → Off"), text)
+        XCTAssertTrue(text.contains("Address: 10.0.0.30:1025 → 10.0.0.99:1025"), text)
+        XCTAssertFalse(text.contains("hunter2"), text)
+        XCTAssertEqual(changes.first.map(\.title), "Booth", "Removed connections come first")
+        XCTAssertEqual(changes.last.map(\.title), "Stage")
     }
 
     // MARK: Tiles keep finding their devices
@@ -192,20 +126,40 @@ final class ImportReviewTests: XCTestCase {
         XCTAssertEqual(opened.tiles.first?.id, tile.id)
     }
 
-    func test_aLinkedComputersTab_changesOnlyTheConnectionsItSends() throws {
-        var mine = settings()
-        mine.oscEnabled = true
-        let payload = LANSharedTabPayload(shareId: "1", tabName: "Booth", exportedTabJSON: Data(), schemaVersion: 1, hash: "")
-        let bundle = LANSharedTabImportBundle(
-            payload: payload, externalDevicesJSON: nil, proPresenterSettingsJSON: nil, resolumeSettingsJSON: nil,
-            companionSettingsJSON: CompanionProfilesStore.data(profiles: [companion("Stage", "10.0.0.15")]),
-            planningCenterServiceJSON: nil)
-        let sent = LANSharedTabsService.importedSettings(from: bundle, over: mine)
-        let asked = try XCTUnwrap(ImportReview(
-            source: .linkedComputer(name: "Booth Mac"), current: setup([], mine),
-            incoming: ImportedSetup(devices: nil, settings: sent)))
-        XCTAssertEqual(asked.changes(for: .replace).connections.map(\.title), ["Stage"])
-        XCTAssertTrue(asked.result(of: .replace).settings.oscEnabled)
+    func test_anOldConsoleStepFollowsItsConsole() {
+        let local = device("FOH", host: "10.0.0.20"), remote = device("FOH", host: "10.0.0.20")
+        let (_, ids) = ImportedSetup(devices: snapshot([remote]), settings: nil).aligned(to: setup([local], settings()))
+        XCTAssertEqual(ids.rewritten([DashboardSetupUse.oldStepID(for: remote.id)]),
+                       [DashboardSetupUse.oldStepID(for: local.id)])
+    }
+
+    func test_textFollowsThisMacsNameForADevice() {
+        let local = device("Left Rack", host: "10.0.0.41")
+        var remote = local
+        remote.name = "Stage Left"
+        func opened(_ text: String, values: Set<String>) -> String {
+            ImportedNames(theirs: [remote], mine: [local], valuesHere: values).rewritten([text])[0]
+        }
+        XCTAssertEqual(opened("On {Stage Left:1} now", values: []), "On {Left Rack:1} now")
+        XCTAssertEqual(opened("{mic:stage_left:1}", values: []), "{mic:left_rack:1}")
+        XCTAssertEqual(opened("#{stage_left_ch_1_battery}", values: ["left_rack_ch_1_battery"]), "#{left_rack_ch_1_battery}")
+        XCTAssertEqual(opened("integration_stage_left_online", values: ["integration_left_rack_online"]),
+                       "integration_left_rack_online")
+    }
+
+    func test_textThatAlreadyWorksHere_isLeftAlone() {
+        let local = device("Left Rack", host: "10.0.0.41")
+        var remote = local
+        remote.name = "Stage Left"
+        // Renaming a device doesn't rename the values made from it.
+        let here: Set<String> = ["stage_left_ch_1_battery", "left_rack_ch_1_battery"]
+        let names = ImportedNames(theirs: [remote], mine: [local], valuesHere: here)
+        XCTAssertEqual(names.rewritten(["#{stage_left_ch_1_battery}"]), ["#{stage_left_ch_1_battery}"])
+        XCTAssertEqual(names.rewritten(["#{stage_left_ch_2_battery}"]), ["#{stage_left_ch_2_battery}"], "No such value here")
+        // Another device here has that name, so the text finds one.
+        let other = device("Stage Left", host: "10.0.0.50")
+        let taken = ImportedNames(theirs: [remote], mine: [local, other], valuesHere: [])
+        XCTAssertEqual(taken.rewritten(["{Stage Left:1}"]), ["{Stage Left:1}"])
     }
 
     func test_aSharedIDWinsOverASharedAddress() {
@@ -225,9 +179,9 @@ final class ImportReviewTests: XCTestCase {
 
     private func review(
         _ mine: RelaySetup, file devices: [ExternalDeviceConfig]?, _ settings: DashboardSettingsSnapshot
-    ) -> ImportReview? {
+    ) -> ImportReview {
         let imported = ImportedSetup(devices: devices.map(snapshot), settings: settings)
-        return ImportReview(source: .file(name: "Sunday"), current: mine, incoming: imported.aligned(to: mine).setup)
+        return ImportReview(fileName: "Sunday", current: mine, incoming: imported.aligned(to: mine).setup)
     }
 
     private func setup(_ devices: [ExternalDeviceConfig], _ settings: DashboardSettingsSnapshot) -> RelaySetup {

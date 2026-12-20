@@ -29,17 +29,26 @@ Use `File > New Dashboard` to start fresh and `File > Open Dashboard...` to open
 
 Once a dashboard has a save location, it autosaves by default — the toolbar shows whether the current document is saving or already saved. The first time autosave triggers, Relay shows a one-time prompt with an inline toggle if you'd rather turn it off; after that it's silent. You can also change this behavior at any time under `Relay > Settings` → **General**.
 
-### When a dashboard has different devices or connections
+### When a dashboard uses a device you don't have
 
-A dashboard file also carries the devices and connections of the computer that saved it. If they differ from yours, Relay opens the dashboard and then shows what's different. Nothing changes until you choose:
+A dashboard file also carries the devices and connections of the computer that saved it. Opening one never removes, renames or changes yours. If your computer has everything the dashboard uses, it just opens.
 
-- **Merge** adds what's missing and updates the settings of devices you both have. Addresses and connections you've already set up stay as they are, and nothing is removed.
-- **Replace** makes this computer match the file. Devices and saved connections that aren't in the file are removed, and this can't be undone. If the file has no devices, or none of a kind of connection (such as Resolume), yours stay.
-- **Keep This Mac As It Is** changes nothing.
+If a tile, automation or text uses something you don't have, Relay lists it and asks:
 
-Switch between **Merge** and **Replace** to see the list for each. Every device and connection is marked **Remove**, **Update**, **Add** or **Keep**, with the old and new values. Passwords are never shown.
+- **Add** adds what's listed, with the file's settings. Nothing else changes.
+- **Not Now** adds nothing. The details stay in the dashboard, even after you save it, and Relay asks again the next time you open it.
 
-Importing a tab from a linked computer shows the same list.
+Relay also asks when a device the dashboard uses has another address in the file. Yours stays unless you switch.
+
+A tile that shows every receiver doesn't ask about one you deleted on this computer. A tile that uses that receiver by name still does.
+
+Importing a tab from a linked computer works the same way.
+
+### Set up a second computer from a dashboard
+
+To give a computer the same devices and connections as the one that saved a dashboard, go to `Relay > Settings` → **External Devices** and choose **Copy Setup from a Dashboard File…**.
+
+Relay first lists everything it would remove, update or add, with the old and new values. Passwords are never shown. Devices and saved connections that aren't in the file are removed, and this can't be undone. If the file has no devices, or none of a kind of connection (such as Resolume), yours stay. Your MIDI input and NDI network also stay, because they belong to your computer.
 
 ## Shared values and variables
 

@@ -57,6 +57,7 @@ struct ExternalDevicesSettingsView: View {
 
     @State private var searchText: String = ""
     @State private var isShowingHelp: Bool = false
+    @State private var isCopyingSetup = false
     /// The last delete, shown in the Undo bar until the user undoes it, deletes something
     /// else, or leaves the page.
     @State private var recentDeletion: RecentExternalDeviceDeletion?
@@ -263,6 +264,7 @@ struct ExternalDevicesSettingsView: View {
             .sheet(isPresented: $isRefreshingShureAfterScan) {
                 shureRefreshSheet
             }
+            .copySetupFromFile(isPresented: $isCopyingSetup)
             .onChange(of: showsDiscoverySheet) { _, isPresented in
                 if !isPresented {
                     discoveryService.stopScan()
@@ -1077,6 +1079,11 @@ struct ExternalDevicesSettingsView: View {
                             }
                         }
                     }
+                    if !isEditingList {
+                        copySetupButton
+                            .controlSize(.small)
+                            .padding(.top, 16)
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -1110,6 +1117,9 @@ struct ExternalDevicesSettingsView: View {
                     } header: {
                         groupHeader(group)
                     }
+                }
+                if !isEditingList {
+                    Section { copySetupButton }
                 }
             }
         }
@@ -1262,6 +1272,7 @@ struct ExternalDevicesSettingsView: View {
                     addNewDevice(proxy: nil)
                 }
                 .buttonStyle(.bordered)
+                copySetupButton
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
@@ -1275,6 +1286,14 @@ struct ExternalDevicesSettingsView: View {
             }
             .padding(.vertical, 8)
         }
+    }
+
+    /// For setting up a second Mac like this one. Under the list, since it's rarely needed.
+    private var copySetupButton: some View {
+        Button("Copy Setup from a Dashboard File…") {
+            isCopyingSetup = true
+        }
+        .help("Make the devices and connections on \(RelayDeviceWording.thisDevice) match a saved dashboard’s")
     }
 
     /// Adds a blank device and opens its settings page (shared by the toolbar "+" and the
@@ -1784,6 +1803,7 @@ struct ExternalDevicesSettingsView: View {
         let result = ExternalDeviceListEditing.remove(idSet, from: store.devices)
         guard !result.removed.isEmpty else { return }
         store.devices = result.remaining
+        DeletedDevices.note(result.removed.map(\.device.id))
         if let selected = selectedDeviceID, idSet.contains(selected) {
             selectedDeviceID = nil
         }

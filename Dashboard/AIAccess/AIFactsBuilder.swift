@@ -10,7 +10,6 @@
 //  connection: one unread connection can freeze a wireless receiver.
 //
 
-import CryptoKit
 import Foundation
 
 @MainActor
@@ -485,10 +484,10 @@ private struct Copy {
 
         // Actions
         case "destination.console":
-            node.deviceID = graph.consoleDeviceIdByNodeId[id] ?? devices.first { Self.oldStepID(for: $0.id) == node.id }?.id
+            node.deviceID = graph.consoleDeviceIdByNodeId[id] ?? devices.first { DashboardSetupUse.oldStepID(for: $0.id) == node.id }?.id
         case "destination.vista":
             let config = graph.vistaNodeConfigByNodeId[id]
-            node.deviceID = config?.selectedDeviceID ?? devices.first { Self.oldStepID(for: $0.id) == node.id }?.id
+            node.deviceID = config?.selectedDeviceID ?? devices.first { DashboardSetupUse.oldStepID(for: $0.id) == node.id }?.id
             set("command", config?.commandKind.displayName)
         case "action.httpRequest":
             guard let config = graph.httpRequestActionConfigByNodeId[id] else { return }
@@ -582,12 +581,6 @@ private struct Copy {
                 }
             }
         }
-    }
-
-    /// Steps made before devices were saved with them took their id from the device's.
-    private static func oldStepID(for device: UUID) -> UUID {
-        let bytes = Array(SHA256.hash(data: Data(device.uuidString.utf8)).prefix(16))
-        return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 
     private static func number(_ value: Double) -> String {
