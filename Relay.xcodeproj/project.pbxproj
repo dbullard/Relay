@@ -348,6 +348,8 @@
 				"Helpers/Network Helpers/PairingSecretStore.swift",
 				"Helpers/Network Helpers/ProPresenterPasswordPolicy.swift",
 				"Helpers/Network Helpers/SafeFilePath.swift",
+				"Helpers/Network Helpers/SharedTabButtonPress.swift",
+				"Helpers/Network Helpers/SharedTabGear.swift",
 				"Helpers/Network Helpers/SyncedConnectionConfig.swift",
 				"Helpers/Network Helpers/SyncedFileCache.swift",
 				"Helpers/Network Helpers/SyncedTabModels.swift",

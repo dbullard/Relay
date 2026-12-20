@@ -107,6 +107,8 @@ struct RosterTeamAssignmentsConfig: Codable, Equatable {
     var groupByTeam: Bool
     var showHeader: Bool
     var extras: RosterTeamAssignmentsExtras
+    /// The people to show on computers that share the tab; nil on tabs that aren't shared.
+    var rosterCopy: SharedRosterCopy? = nil
 
     init(
         selectedRosterID: UUID? = nil,
@@ -135,6 +137,74 @@ struct RosterTeamAssignmentsConfig: Codable, Equatable {
     }
 }
 
+/// A roster that travels with a shared tab, because rosters themselves stay on each computer.
+struct SharedRosterCopy: Codable, Equatable {
+    /// The tile's roster choice this copy was made for; nil for "Default People roster".
+    var selection: UUID?
+    var roster: DashboardRoster
+    /// The computer that keeps it up to date, by device ID.
+    var madeBy: String
+
+    /// `tabs` with the copies this computer keeps brought up to date. The host's own roster
+    /// always counts. A joined computer makes a copy only when someone there chooses a roster
+    /// (`previous` is the tabs before that), so two computers never take turns replacing it.
+    static func refreshed(
+        in tabs: [DashboardTab], previous: [DashboardTab], rosters: [DashboardRoster], thisDeviceID: String
+    ) -> [DashboardTab] {
+        tabs.map { tab in
+            guard tab.tiles.contains(where: { $0.modules?.contains(where: isRosterTile) == true }) else { return tab }
+            var tab = tab
+            let before = previous.first { $0.id == tab.id }
+            for t in tab.tiles.indices {
+                for m in (tab.tiles[t].modules ?? []).indices {
+                    guard let module = tab.tiles[t].modules?[m], isRosterTile(module) else { continue }
+                    let config = module.rosterTeamAssignmentsConfig ?? .defaults()
+                    let copy = refreshed(config, in: tab, before: before, moduleID: module.id, rosters: rosters, thisDeviceID: thisDeviceID)
+                    guard copy != config.rosterCopy else { continue }
+                    var updated = config
+                    updated.rosterCopy = copy
+                    tab.tiles[t].modules?[m].rosterTeamAssignmentsConfig = updated
+                }
+            }
+            return tab
+        }
+    }
+
+    private static func refreshed(
+        _ config: RosterTeamAssignmentsConfig, in tab: DashboardTab, before: DashboardTab?, moduleID: UUID,
+        rosters: [DashboardRoster], thisDeviceID: String
+    ) -> SharedRosterCopy? {
+        let live = RosterTeamAssignmentsResolver.rosterHere(config: config, tab: tab, sharedRosters: rosters)
+        let current = config.validRosterCopy
+        guard tab.syncGroupID != nil else {
+            // Kept only while it shows people this computer doesn't have (a tab that was joined).
+            guard let current, !rosters.contains(where: { $0.id == current.roster.id }) else { return nil }
+            return current
+        }
+        let fresh = live.map { SharedRosterCopy(selection: config.selectedRosterID, roster: $0, madeBy: thisDeviceID) }
+        if tab.syncIsOwner { return fresh ?? current }
+        if let current { return current.madeBy == thisDeviceID ? fresh ?? current : current }
+        // No copy fits the choice. Someone here may just have made it.
+        guard config.rosterCopy == nil else { return fresh ?? config.rosterCopy }
+        guard let before else { return nil }
+        let module = before.tiles.lazy.flatMap { $0.modules ?? [] }.first { $0.id == moduleID }
+        guard let module else { return config.selectedRosterID == nil ? nil : fresh }
+        return module.rosterTeamAssignmentsConfig?.selectedRosterID == config.selectedRosterID ? nil : fresh
+    }
+
+    private static func isRosterTile(_ module: DashboardModuleModel) -> Bool {
+        if case .rosterTeamAssignments = module.kind { return true }
+        return false
+    }
+}
+
+extension RosterTeamAssignmentsConfig {
+    /// The copy, when it was made for the roster the tile is set to now.
+    var validRosterCopy: SharedRosterCopy? {
+        rosterCopy.flatMap { $0.selection == selectedRosterID ? $0 : nil }
+    }
+}
+
 // MARK: - Derived Display Row
 
 struct RosterTeamAssignmentDisplayRow: Identifiable, Equatable {
@@ -147,16 +217,32 @@ struct RosterTeamAssignmentDisplayRow: Identifiable, Equatable {
 
 // MARK: - Resolution Helpers
 
-private enum RosterTeamAssignmentsResolver {
+enum RosterTeamAssignmentsResolver {
 
+    /// The roster to show. On a shared tab that's the copy that came with it, so every computer
+    /// shows the same people. A roster that isn't here is never swapped for another.
     static func resolveRoster(
         config: RosterTeamAssignmentsConfig,
         tab: DashboardTab,
         sharedRosters: [DashboardRoster]
     ) -> DashboardRoster? {
-        if let id = config.selectedRosterID,
-           let match = sharedRosters.first(where: { $0.id == id && $0.kind == .people }) {
-            return match
+        let here = rosterHere(config: config, tab: tab, sharedRosters: sharedRosters)
+        guard let copy = config.validRosterCopy?.roster else {
+            // "Default" means the host's, which isn't known yet.
+            if tab.syncGroupID != nil, !tab.syncIsOwner, config.selectedRosterID == nil { return nil }
+            return here
+        }
+        return tab.syncGroupID != nil || !sharedRosters.contains { $0.id == copy.id } ? copy : here
+    }
+
+    /// The roster the tile is set to, from this computer's own.
+    static func rosterHere(
+        config: RosterTeamAssignmentsConfig,
+        tab: DashboardTab,
+        sharedRosters: [DashboardRoster]
+    ) -> DashboardRoster? {
+        if let id = config.selectedRosterID {
+            return sharedRosters.first { $0.id == id && $0.kind == .people }
         }
         return tab.sharedRoster(for: .people, from: sharedRosters)
             ?? sharedRosters.first(where: { $0.kind == .people })
@@ -360,11 +446,21 @@ struct RosterTeamAssignmentsModuleView: View {
         // The empty states sit outside the scroll view: inside one they had no height of
         // their own, so a tile with no roster looked blank.
         if resolvedRoster == nil {
-            ModuleEmptyState(
-                "No People roster",
-                systemImage: "person.2.slash",
-                hint: "Create one in Rosters."
-            )
+            if config.selectedRosterID != nil {
+                ModuleEmptyState(
+                    "This tile\u{2019}s roster isn\u{2019}t here",
+                    systemImage: "person.2.slash",
+                    hint: "Choose another in the tile\u{2019}s settings."
+                )
+            } else {
+                ModuleEmptyState(
+                    "No People roster",
+                    systemImage: "person.2.slash",
+                    hint: tab.syncGroupID != nil && !tab.syncIsOwner
+                        ? "Create one in Rosters on the computer that shares this tab."
+                        : "Create one in Rosters."
+                )
+            }
         } else if displayRows.isEmpty {
             ModuleEmptyState(
                 "This roster has no people",
@@ -497,7 +593,7 @@ struct RosterTeamAssignmentsSettingsInspector: View {
     private var rosterPickerSection: some View {
         ModuleSettingsSection("People roster") {
             VStack(alignment: .leading, spacing: 10) {
-                if availablePeopleRosters.isEmpty {
+                if availablePeopleRosters.isEmpty, config.selectedRosterID == nil {
                     ModuleSettingsFootnote("No People rosters yet. Create one in Rosters.")
                 } else {
                     ModuleSettingsRow("Roster") {
@@ -514,6 +610,9 @@ struct RosterTeamAssignmentsSettingsInspector: View {
                             }
                         )) {
                             Text("Default People roster").tag("")
+                            if let id = config.selectedRosterID, !availablePeopleRosters.contains(where: { $0.id == id }) {
+                                Text(resolvedRoster?.name ?? "Missing roster").tag(id.uuidString)
+                            }
                             ForEach(availablePeopleRosters) { roster in
                                 Text(roster.name).tag(roster.id.uuidString)
                             }
@@ -525,6 +624,9 @@ struct RosterTeamAssignmentsSettingsInspector: View {
                     if resolvedRoster == nil {
                         ModuleSettingsFootnote("Choose a People roster to map its columns.")
                     }
+                }
+                if let roster = resolvedRoster, !sharedRosters.contains(where: { $0.id == roster.id }) {
+                    ModuleSettingsFootnote("\u{201C}\(roster.name)\u{201D} comes from another computer. Change its people in Rosters there.")
                 }
             }
         }
@@ -734,5 +836,6 @@ extension RosterTeamAssignmentsConfig {
         groupByTeam = try container.decodeIfPresent(Bool.self, forKey: .groupByTeam) ?? groupByTeam
         showHeader = try container.decodeIfPresent(Bool.self, forKey: .showHeader) ?? showHeader
         extras = try container.decodeIfPresent(RosterTeamAssignmentsExtras.self, forKey: .extras) ?? extras
+        rosterCopy = try container.decodeIfPresent(SharedRosterCopy.self, forKey: .rosterCopy)
     }
 }

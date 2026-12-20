@@ -25,7 +25,11 @@ After that the two computers know each other. To undo it, remove the computer un
 1. On the computer that has the tab, right-click the tab and choose **Share This Tab for Editing**. You can also turn it on in Tab Settings.
 2. On the other computer, open **Other Computers** in the tab bar and choose **Edit "…" Together**.
 
-What anyone changes shows on every computer. Everything stays on your local network. Photos and documents in the tab are copied to each computer. Connections to gear, such as ProPresenter, Resolume, wireless receivers, NDI, MIDI and audio inputs, stay each computer's own.
+What anyone changes shows on every computer. Everything stays on your local network. Photos, documents and the people in Roster Team Assignments tiles are copied to each computer.
+
+Connections to gear, such as ProPresenter, Resolume, wireless receivers, NDI, MIDI and audio inputs, stay each computer's own. When a tile says **Set up on this computer**, choose this computer's gear in the tile's settings.
+
+When you press a button, the computer the tab belongs to runs the automation linked to it. If that computer can't be reached, the button says so. Commands set inside the button itself run on the computer where you press it.
 
 The label on the tab tells you how it stands:
 
@@ -86,6 +90,10 @@ Check that both devices are on the same network, that Relay has Local Network pe
 ### Other Computers lists a computer, but no tabs
 
 The line under its name says why: it isn't on the network, it shares no tabs, or its shared tabs are already open here.
+
+### A button on a shared tab says it didn't run
+
+The automation runs on the computer the tab belongs to. Check that Relay is open there, with the same dashboard, and that both computers have the same version of Relay.
 
 ### The question to approve never appears
 

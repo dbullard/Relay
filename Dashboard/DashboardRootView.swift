@@ -1633,7 +1633,8 @@ var body: some View {
                 }
             }
             .onChange(of: sharedRosters, initial: false) { _, newValue in
-                let syncedTabs = Self.syncLegacyRosterFields(tabs: tabs, rosters: newValue)
+                let syncedTabs = refreshingSharedRosterCopies(
+                    Self.syncLegacyRosterFields(tabs: tabs, rosters: newValue), previous: tabs, rosters: newValue)
                 if syncedTabs != tabs {
                     tabs = syncedTabs
                 }
@@ -7183,7 +7184,8 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         }
         // Rosters before revisions, so a roster-driven change still bumps the sync revision.
         reconcileJoinedSyncGroupIDs()
-        let rosterSyncedTabs = Self.syncLegacyRosterFields(tabs: tabs, rosters: sharedRosters)
+        let rosterSyncedTabs = refreshingSharedRosterCopies(
+            Self.syncLegacyRosterFields(tabs: tabs, rosters: sharedRosters), previous: previousTabs, rosters: sharedRosters)
         if rosterSyncedTabs != tabs {
             tabs = rosterSyncedTabs
         }
@@ -7220,6 +7222,20 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
 
         scheduleLANShareUpdateDebounced()
         scheduleSyncedTabPushDebounced()
+    }
+
+    /// `tabs` with the rosters that travel with shared tabs brought up to date.
+    private func refreshingSharedRosterCopies(
+        _ tabs: [DashboardTab], previous: [DashboardTab], rosters: [DashboardRoster]
+    ) -> [DashboardTab] {
+        let updated = SharedRosterCopy.refreshed(
+            in: tabs, previous: previous, rosters: rosters, thisDeviceID: lanService.localDeviceID)
+        // A tab opened from a file isn't noted yet: note it as it was, so the copy counts as a
+        // change and reaches computers that already have this version.
+        for (old, new) in zip(tabs, updated) where old != new {
+            if let groupID = old.syncGroupID, lastSyncedContentHashByGroupID[groupID] == nil { noteSyncedContent(of: old) }
+        }
+        return updated
     }
 
     /// Detects local content changes to synced tabs and bumps their LWW version.

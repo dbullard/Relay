@@ -1,6 +1,6 @@
 # Linked Computers: Synced tabs and Mirror
 
-Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The fixes from rounds 1 to 4 were made afterwards, on the same branch.
+Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The fixes from rounds 1 to 5 were made afterwards, on the same branch.
 
 ## Round 1: what changed
 
@@ -83,6 +83,35 @@ Good to know:
 - The Automation board all tabs share stays open for changes, also when the selected tab is in View.
 - Pop-up hints still appear when the pointer rests on a tile.
 - Computers still on 2.4.0 keep the old words. They can share tabs with updated ones as before.
+
+## Round 5: what changed
+
+Buttons, team assignments and gear now work, or say why they don't, on a tab from another computer (T1, T2, T4).
+
+**Buttons**
+
+- **The computer the tab belongs to runs the automation.** Press a button on BOH, and FOH runs what's linked to it there, once. Commands set inside the button itself still run where you press.
+- **If FOH can't be reached**, the button shows it failed and says why. It stays quiet when nothing was missed.
+- **If BOH has its own automation on that button**, BOH runs that one, and FOH doesn't.
+- A press counts as a press by a person, so it also works outside Live Mode and during Hold Automations, as on FOH itself.
+
+**Team assignments**
+
+- **The people travel with the tile.** Every computer shows the roster from the computer the tab belongs to, and changes to it follow.
+- **A roster chosen on a joined computer travels too**, even when the other computers don't have it.
+- **A missing roster is never swapped for another one.** The tile says the roster isn't there. This is also true on tabs that aren't shared.
+
+**Gear**
+
+- **Each computer still chooses its own.** The tile's settings now say so.
+- **A wireless, Console Meters, KLANG, RTA, Spectrograph or dB tile** whose gear isn't on this computer shows "Set up on this computer". The Tile Overview says the same.
+- **A KLANG tile** keeps its processor, unless this computer also has the one chosen elsewhere. Console Meters already worked this way.
+
+Good to know:
+
+- All of this needs the new version on both computers. With an older one at the other end, the button says so, and a team tile set to the default roster stays empty.
+- When both computers change the same roster, the one on the tab's own computer counts.
+- ProPresenter, Resolume, NDI and DAW tiles don't show "Set up on this computer". They keep their own messages.
 
 ## The short version
 
@@ -260,7 +289,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 ## 3. What does and doesn't travel with a synced tab
 
-### T1. Buttons on a joined tab may do nothing
+### T1. Buttons on a joined tab may do nothing (fixed)
 *Breaks a service · Medium · Read*
 
 **You see:** A Button on FOH's tab runs an automation. Press the same button on BOH and nothing happens, with no message.
@@ -269,7 +298,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Pass the press to the host and run it there. If the host can't be reached, say so on the button.
 
-### T2. Gear choices don't follow, and nothing says so
+### T2. Gear choices don't follow, and nothing says so (fixed)
 *Confusing · Medium · Read*
 
 **You see:** You change a wireless tile to another channel on FOH. BOH keeps the old channel.
@@ -287,7 +316,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Add it. Check Console Meters at the same time.
 
-### T4. Team assignments can show the wrong roster
+### T4. Team assignments can show the wrong roster (fixed)
 *Breaks a service · Medium · Read*
 
 **You see:** A roster team tile on a joined computer shows nobody, or people from a different roster.
@@ -503,7 +532,7 @@ B also covers folder photos (P5) and can carry documents (P7).
 
 **Round 4: the Edit / View switch, with the new wording** (section 7, L4, L6). Done.
 
-**Round 5: buttons, rosters and gear on joined tabs** (T1, T2, T4).
+**Round 5: buttons, rosters and gear on joined tabs** (T1, T2, T4). Done.
 
 **Later:** combining edits tile by tile (E3), E6, E7, E8, M3, M4, M5.
 
@@ -515,6 +544,7 @@ After rounds 1, 2 and 4, try it on two real computers before a release. Include 
 2. Should synced tabs also appear under Mirror? (Built in round 1, because it was on that list. Easy to take out.)
 3. In View, should scrolling a long list still work? (Built in round 4 as I recommended: scrolling and zooming work, everything else is blocked. Easy to change.)
 4. When both sides changed during a drop, should Relay ask, or should the host always win? (Built in round 2 as I recommended: it asks, after Live Mode.)
+5. Should a wireless channel follow when both computers have the same receiver? (Not built. Then a change on a joined computer would also change the host's live tile. I recommend leaving it as it is.)
 
 ## What was checked, and what wasn't
 
@@ -524,7 +554,9 @@ After rounds 1, 2 and 4, try it on two real computers before a release. Include 
 - After round 2 it ran again: 3628 tests, with the same two failures. The new tests were also run with the fixes taken out, and the faults showed up.
 - After round 3: 3639 tests, with the same two failures. Each new test was also run with its fix taken out, and failed as it should.
 - After round 4: 3664 tests, with the same two failures. The new tests were seen to fail before the round 4 code was written.
+- After round 5: 3691 tests. The same two failed, and one more that looks for "771" in a file full of random IDs, which can contain it by chance. It passed three times when run again. The new tests were seen to fail before the round 5 code was written, except the last two (sending a press, and the message on the button).
 - The Mac and iPad apps both build.
+- Nothing from round 5 was seen on screen or tried between two computers.
 - The banners, both new windows, the mirror list and everything new in round 4 (menus, labels, the Other Computers button, Tab Settings) were not seen on screen. Tests cover the rules behind View, the click blocking on a Mac and the wording. They don't cover the dashboard's menus and shortcuts in View, or touch on an iPad.
 - No test covers the fix for M2, the step where the dashboard carries out the choice between two versions, or how the photo and document tiles look while they wait.
 - Relay was not opened. No real dashboard, church computer or gear was touched.

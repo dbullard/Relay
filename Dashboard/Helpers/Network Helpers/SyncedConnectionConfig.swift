@@ -108,6 +108,12 @@ func preservingLocalConnectionConfig(
                     incomingMeters.deviceID = currentID
                     modules[j].kind = .consoleMeters(incomingMeters)
                 }
+            case (.klangCue(var incomingCue), .klangCue(let currentCue)):
+                if let currentID = currentCue.deviceID, hasDevice(currentID),
+                   incomingCue.deviceID.map(hasDevice) != true {
+                    incomingCue.deviceID = currentID
+                    modules[j].kind = .klangCue(incomingCue)
+                }
             default:
                 break
             }

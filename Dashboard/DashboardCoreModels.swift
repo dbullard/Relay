@@ -784,8 +784,8 @@ extension DashboardTab {
             ?? Date(timeIntervalSince1970: syncLastEditedAt)
     }
 
-    /// `syncContentHash` without the Planning Center lists, which every computer refreshes on
-    /// its own. Two tabs with the same one hold the same work by people.
+    /// `syncContentHash` without what Relay keeps current by itself: the Planning Center lists and
+    /// the roster copies. Two tabs with the same one hold the same work by people.
     func syncEditHash() -> String {
         var copy = self
         copy.pcoPositionAssignments = nil
@@ -798,6 +798,11 @@ extension DashboardTab {
         copy.pcoCachedRundownRows = []
         copy.pcoCachedTeamAssignments = []
         copy.pcoServiceWindows = []
+        for t in copy.tiles.indices {
+            for m in (copy.tiles[t].modules ?? []).indices where copy.tiles[t].modules?[m].rosterTeamAssignmentsConfig?.rosterCopy != nil {
+                copy.tiles[t].modules?[m].rosterTeamAssignmentsConfig?.rosterCopy = nil
+            }
+        }
         return copy.syncContentHash()
     }
 

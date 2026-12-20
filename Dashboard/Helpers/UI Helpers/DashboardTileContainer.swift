@@ -2313,6 +2313,7 @@ struct DashboardTileContainer: View {
 
         }
             }
+            .modifier(SharedTabGearGate(module: module, tile: tile, tab: tab))
             .allowsHitTesting(liveModeInteractionAllowed)
         }
 

@@ -345,6 +345,58 @@ final class SyncedTabReliabilityTests: XCTestCase {
         XCTAssertEqual(service.snapshotSources(for: "GROUP").map(\.deviceId), ["NEW-HOST", Self.clientID])
     }
 
+    // MARK: - Buttons
+
+    /// T1. A press on a joined computer reaches the host, which says what became of it.
+    func testAButtonPressFromALinkedComputerReachesTheHost() throws {
+        let service = makeService()
+        let press = ForwardedButtonPress(groupID: "GROUP", moduleID: UUID(), buttonID: UUID(), fromDeviceName: "Someone else")
+        let body = try JSONEncoder().encode(press)
+        func send(signed: Bool = true) -> String {
+            status(service.route(request: request("/automation/buttonPress/v1", method: "POST", body: body, signed: signed)))
+        }
+        var received: [ForwardedButtonPress] = []
+        for (answer, code) in [(ButtonPressAnswer.ran, "202"), (.nothingLinked, "200"), (.refused, "409")] {
+            service.onForwardedButtonPress = { received.append($0); return answer }
+            XCTAssertTrue(send().contains(code))
+        }
+        XCTAssertEqual(received.count, 3)
+        XCTAssertEqual(received.first?.buttonID, press.buttonID)
+        XCTAssertEqual(received.first?.fromDeviceName, "Booth", "The name this computer knows it by")
+        XCTAssertTrue(send(signed: false).contains("401"))
+        XCTAssertEqual(received.count, 3)
+    }
+
+    func testAButtonPressGoesOnlyToTheHost() async {
+        let service = makeService()
+        SentRequestRecorder.start()
+        defer { SentRequestRecorder.stop() }
+        service.addPeerForTesting(peer("FOH", port: 40001))
+        service.addPeerForTesting(peer("LOBBY", port: 40002))
+        let press = ForwardedButtonPress(groupID: "GROUP", moduleID: UUID(), buttonID: UUID())
+        // The recorder answers 200: nothing on this button.
+        let answer = await service.sendButtonPress(press, toDeviceID: "FOH", hostName: "FOH")
+        XCTAssertEqual(answer, .nothingLinked)
+        XCTAssertEqual(SentRequestRecorder.sent, ["40001/automation/buttonPress/v1"])
+        let gone = await service.sendButtonPress(press, toDeviceID: "BOH", hostName: "BOH")
+        XCTAssertEqual(gone, .notDelivered("BOH isn\u{2019}t on the network."))
+        XCTAssertEqual(SentRequestRecorder.sent.count, 1)
+    }
+
+    func testLinkedComputersLearnWhichButtonsRunSomething() throws {
+        let service = makeService()
+        host(service, group: "GROUP")
+        let button = UUID()
+        service.automatedButtonIDs = { $0 == "GROUP" ? [button] : [] }
+        func told(signed: Bool) throws -> [String: Set<UUID>]? {
+            let response = String(decoding: service.route(request: request("/syncedTabs", signed: signed)), as: UTF8.self)
+            let body = try XCTUnwrap(response.components(separatedBy: "\r\n\r\n").last)
+            return try JSONDecoder().decode(SyncedTabsResponse.self, from: Data(body.utf8)).automatedButtonIDsByGroupID
+        }
+        XCTAssertEqual(try told(signed: true), ["GROUP": [button]])
+        XCTAssertNil(try told(signed: false))
+    }
+
     private func peer(_ deviceID: String, port: UInt16) -> LANSharedTabsService.Peer {
         LANSharedTabsService.Peer(
             endpointKey: "127.0.0.1:\(port)", deviceId: deviceID, deviceName: deviceID, deviceKind: nil,

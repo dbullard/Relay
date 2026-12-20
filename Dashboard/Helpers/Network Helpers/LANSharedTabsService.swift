@@ -501,7 +501,7 @@ private var browserViewerNotification: ActiveBrowserViewerNotification? = nil
 @Published public private(set) var unlinkedByPeer: [String: String] = [:]
 
 /// What this Relay can share, reported by `GET /peer/v1`.
-nonisolated static let peerFeatures = ["syncedTabs", "mirror", "variables", "batteryNames", "timecode", "unlink", "wordTriggerHandoff", "triggerFireHandoff"]
+nonisolated static let peerFeatures = ["syncedTabs", "mirror", "variables", "batteryNames", "timecode", "unlink", "wordTriggerHandoff", "triggerFireHandoff", "buttonPress"]
 
 /// This app's version, reported by `GET /peer/v1`.
 nonisolated static var appVersion: String {
@@ -1890,6 +1890,17 @@ var onForwardedWordTrigger: ((ForwardedWordTrigger) -> Bool)?
 /// (`AutomationRunnerCoordinator.receiveForwardedFire`).
 var onForwardedTriggerFire: ((ForwardedTriggerFire) -> Bool)?
 
+/// Runs what a Button tile on a tab shared from here starts, for a linked computer that has the
+/// tab open (`GraphAutomationRuntime.receiveForwardedButtonPress`).
+var onForwardedButtonPress: ((ForwardedButtonPress) -> ButtonPressAnswer)?
+
+/// The buttons on a shared tab, by group ID, that start an automation here.
+var automatedButtonIDs: ((String) -> Set<UUID>)?
+
+/// What the host of each joined tab last said about that, so a press that can't reach it is only
+/// called a problem when something didn't run.
+private(set) var automatedButtonIDsByJoinedGroupID: [String: Set<UUID>] = [:]
+
 /// Holds or resumes the automations for a linked computer; returns false when this computer
 /// doesn't run them (`AutomationRunnerCoordinator.receiveHold`).
 var onAutomationHoldRequest: ((AutomationHoldRequest) -> Bool)?
@@ -1914,6 +1925,28 @@ func sendForwardedTriggerFire(_ fire: ForwardedTriggerFire, toDeviceID runnerID:
                               finished: (@MainActor (String?) -> Void)? = nil) {
     sendToAutomationRunner(fire, path: "/automation/triggerFire/v1", toDeviceID: runnerID,
                            label: "\(fire.kind) trigger", finished: finished)
+}
+
+/// Passes a press on a joined tab to the computer that shares it.
+func sendButtonPress(_ press: ForwardedButtonPress, toDeviceID hostID: String, hostName: String) async -> SharedTabButtonPress.Result {
+    guard let peer = peers.filter({ $0.deviceId == hostID }).max(by: { $0.lastSeen < $1.lastSeen }),
+          let url = makePeerURL(host: peer.host, port: peer.port, path: "/automation/buttonPress/v1"),
+          let body = try? JSONEncoder().encode(press) else {
+        return SharedTabButtonPress.result(status: nil, hostName: hostName, onNetwork: false)
+    }
+    var request = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
+    // Someone is looking at the button, so say soon when it didn't work.
+    request.timeoutInterval = 5
+    let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode
+    return SharedTabButtonPress.result(status: status, hostName: hostName)
+}
+
+/// What `deviceID` says about the buttons on its shared tabs, kept for the tabs joined from it.
+private func noteAutomatedButtons(_ buttons: [String: Set<UUID>], from deviceID: String) {
+    for (groupID, ids) in buttons where joinedSyncGroupIDs.contains(groupID) {
+        if let hostID = hostDeviceIDByJoinedGroupID[groupID], hostID != deviceID { continue }
+        automatedButtonIDsByJoinedGroupID[groupID] = ids
+    }
 }
 
 private func sendToAutomationRunner<T: Encodable>(_ payload: T, path: String, toDeviceID runnerID: String, label: String,
@@ -2008,6 +2041,7 @@ public func clearGroupJoinState(_ groupID: String) {
     SyncedTabVariableStore.shared.clear(groupID: groupID)
     joinedSyncGroupIDs.remove(groupID)
     hostDeviceIDByJoinedGroupID.removeValue(forKey: groupID)
+    automatedButtonIDsByJoinedGroupID.removeValue(forKey: groupID)
     orphanedSyncGroupIDs.remove(groupID)
     reconnectedSyncGroupIDs.remove(groupID)
     hostStoppedGroupIDs.remove(groupID)
@@ -3253,6 +3287,23 @@ func route(request: String) -> Data {
         return http202(json: Data("{\"ok\":true}".utf8))
     }
 
+    // A Button tile pressed on a linked computer that has a tab of this one open.
+    if method == "POST", path == "/automation/buttonPress/v1" {
+        guard fullRelaySharingEnabled else { return http404() }
+        guard isAuthorized(), let requesterID = headers["x-relay-device-id"] else { return http401() }
+        guard bodyData.count <= 1_024,
+              var press = try? JSONDecoder().decode(ForwardedButtonPress.self, from: bodyData) else {
+            return http400(message: "invalid_button_press_payload")
+        }
+        press.fromDeviceName = PairingInputSanitizer.deviceName(
+            pairedDevices[requesterID]?.deviceName ?? peers.first { $0.deviceId == requesterID }?.deviceName ?? "Another computer")
+        switch onForwardedButtonPress?(press) ?? .refused {
+        case .ran: return http202(json: Data("{\"ran\":true}".utf8))
+        case .nothingLinked: return http200(json: Data("{\"ran\":false}".utf8))
+        case .refused: return httpStatusOnly(409, "Conflict")
+        }
+    }
+
     // Hold Automations (or resume) pressed on a linked computer while this one runs them.
     if method == "POST", path == "/automation/hold/v1" {
         guard fullRelaySharingEnabled else { return http404() }
@@ -3321,7 +3372,10 @@ func route(request: String) -> Data {
         let response = SyncedTabsResponse(
             manifests: localSyncedManifests,
             localPresence: nil,
-            liveSubscribersByGroupID: liveForResponse
+            liveSubscribersByGroupID: liveForResponse,
+            automatedButtonIDsByGroupID: isAuthorized() ? automatedButtonIDs.map { buttons in
+                Dictionary(uniqueKeysWithValues: localSyncedGroupIDs.map { ($0, buttons($0)) })
+            } : nil
         )
         let data = (try? JSONEncoder().encode(response)) ?? Data()
         return http200(json: data)
@@ -4475,6 +4529,7 @@ private func pollSyncedPeersOnce() async {
             if let wrapped = try? JSONDecoder().decode(SyncedTabsResponse.self, from: data) {
                 manifests = wrapped.manifests
                 remoteLiveSubscribers = wrapped.liveSubscribersByGroupID ?? [:]
+                noteAutomatedButtons(wrapped.automatedButtonIDsByGroupID ?? [:], from: p.deviceId)
             } else {
                 manifests = try JSONDecoder().decode([SyncedTabManifest].self, from: data)
             }

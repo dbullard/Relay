@@ -82,8 +82,15 @@ public struct SyncedTabsResponse: Codable {
     /// only when the serving device is the host for that group). Optional so older peers that
     /// don't send this field still decode fine.
     public let liveSubscribersByGroupID: [String: Set<String>]?
+    /// groupID → the Button tiles' buttons that start an automation on the serving device. Only
+    /// for linked computers; nil from older Relays.
+    public let automatedButtonIDsByGroupID: [String: Set<UUID>]?
 
-    public init(manifests: [SyncedTabManifest], localPresence: SyncedPresencePayload?, liveSubscribersByGroupID: [String: Set<String>]? = nil) {
+    public init(
+        manifests: [SyncedTabManifest], localPresence: SyncedPresencePayload?,
+        liveSubscribersByGroupID: [String: Set<String>]? = nil, automatedButtonIDsByGroupID: [String: Set<UUID>]? = nil
+    ) {
+        self.automatedButtonIDsByGroupID = automatedButtonIDsByGroupID
         self.manifests = manifests
         self.localPresence = localPresence
         self.liveSubscribersByGroupID = liveSubscribersByGroupID
