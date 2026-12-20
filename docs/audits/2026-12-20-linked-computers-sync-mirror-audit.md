@@ -587,6 +587,7 @@ Before a release, try it on two real computers. Include putting the host to slee
 - After round 5: 3691 tests. The same two failed, and one more that looked for "771" in a file full of random IDs, which can contain it by chance. That test now looks for the whole number. The new tests were seen to fail before the round 5 code was written, except the last two (sending a press, and the message on the button).
 - The Mac and iPad apps both build.
 - Round 5's team tiles and gear notes were seen on screen in the test copy, on one computer. Nothing was tried between two computers.
+- After round 6: 3747 tests, with the same two failures. The Mac and iPad apps both build.
 - Round 6: the E7, M3 and E6 tests were seen to fail before their fixes. The combining tests were checked by breaking the combining on purpose: they failed. The E8 check needed no change. M4, M5 and the notice itself are screen code, and weren't seen on screen.
 - The banners, both new windows, the mirror list and everything new in round 4 (menus, labels, the Other Computers button, Tab Settings) were not seen on screen. Tests cover the rules behind View, the click blocking on a Mac and the wording. They don't cover the dashboard's menus and shortcuts in View, or touch on an iPad.
 - No test covers the fix for M2, the step where the dashboard carries out the choice between two versions, or how the photo and document tiles look while they wait.

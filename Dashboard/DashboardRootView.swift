@@ -7198,7 +7198,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
             incomingTab = preservingLocalConnectionConfig(incoming: incomingTab, current: updated[index])
 
             let local = updated[index]
-            if !viewModes.isViewOnly(local),
+            if let editingTile, !viewModes.isViewOnly(local),
                SyncedTabMerge.waits(incomingTab, local: local, base: syncTabHistory.base(local: local, incoming: incomingTab),
                                     editingTileID: editingTile) {
                 if heldSyncedSnapshots[snapshot.groupID].map({ $0.version < snapshot.version }) ?? true {
