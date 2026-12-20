@@ -32,6 +32,31 @@ struct CanvasGuide: Identifiable, Codable, Equatable {
     }
 }
 
+/// The guides as a canvas layer: canvas-sized, in canvas points, with no pan or zoom of its
+/// own. Put it inside the same transformed content as the tiles (the canvas viewport host),
+/// so the guides and the tiles always move together.
+struct CanvasGuidesLayer: View {
+    @Binding var guides: [CanvasGuide]
+    let canvasSize: CGSize
+    let gridSize: CGFloat
+    let snapToGrid: Bool
+    /// Only for line weight, label size and drag math, never for placement.
+    let viewportZoom: CGFloat
+    let viewportPan: CGSize
+
+    var body: some View {
+        GuidesOverlay(
+            guides: $guides,
+            canvasSize: canvasSize,
+            gridSize: gridSize,
+            snapToGrid: snapToGrid,
+            viewportZoom: viewportZoom,
+            viewportPan: viewportPan
+        )
+        .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
+    }
+}
+
 /// Overlay that renders and manages all guides on the canvas.
 struct GuidesOverlay: View {
     @Binding var guides: [CanvasGuide]

@@ -2505,11 +2505,17 @@ var body: some View {
             .zIndex(-1)
         }
     }
-    /// Guides overlay layer, rendered above tiles.
+    /// Guides layer, in canvas points, drawn above the tiles inside the canvas viewport host.
+    ///
+    /// It must sit inside `DashboardCanvasViewportHost`'s content, next to the tiles, so both
+    /// get the host's one pan/zoom. It used to be a separate layer moved by
+    /// `canvasViewportPan`/`canvasViewportZoom`, which the host only updates about 8 times a
+    /// second while the canvas pans or zooms (see `DashboardCanvasCommitScheduler`) and ignores
+    /// while a gesture runs: the guides trailed the tiles by up to the last 0.12 s of movement.
     @ViewBuilder
     private func guidesLayer() -> some View {
         if showGuidesEnabled && !isLiveMode && !(isInspectorVisible && editingTileID != nil) {
-            GuidesOverlay(
+            CanvasGuidesLayer(
                 guides: selectedTabGuidesBindingSafe ?? .constant([]),
                 canvasSize: canvasSize,
                 gridSize: CGFloat(gridSizeSetting),
@@ -2517,10 +2523,6 @@ var body: some View {
                 viewportZoom: canvasViewportZoom,
                 viewportPan: canvasViewportPan
             )
-            .scaleEffect(canvasViewportZoom, anchor: .topLeading)
-            .offset(canvasViewportPan)
-            .frame(width: canvasViewportSize.width, height: canvasViewportSize.height, alignment: .topLeading)
-            .clipped()
             .allowsHitTesting(!isSelectedTabViewOnly)
             .zIndex(10_000) // ensure guides render above all tiles, even selected ones
         }
@@ -2712,6 +2714,8 @@ var body: some View {
                     )
                     .environmentObject(lanService)
                     .coordinateSpace(.named("dashboardCanvas"))
+
+                    guidesLayer()
                 } // end ZStack
                 } // end DashboardCanvasViewportHost's { visibleCanvasRect in ... } trailing closure
                 .overlay {
@@ -3608,8 +3612,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         let canvasStack = ZStack(alignment: .topLeading) {
             canvasBackgroundView()
             gridLayer()
-            tilesLayer()
-            guidesLayer()
+            tilesLayer() // the guides are drawn in here, with the tiles
             selectionActionToolbarLayer()
             selectionOverlay()
         }
