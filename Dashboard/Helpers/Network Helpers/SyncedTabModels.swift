@@ -284,6 +284,145 @@ enum SyncReconnect {
     }
 }
 
+/// Combines two versions of a synced tab that two computers changed at the same moment, tile by
+/// tile (finding E3). Without it the newer copy replaced the whole tab, and one person's work with it.
+enum SyncedTabMerge {
+    /// What the incoming version replaced: the tiles both computers changed, and whether both
+    /// changed the tab's own settings (its name, rosters, background).
+    struct Replaced: Equatable {
+        var tileIDs: [UUID]
+        var tabSettings: Bool
+        /// Nothing could be combined: the whole tab was replaced.
+        var isWholeTab = false
+
+        static let none = Replaced(tileIDs: [], tabSettings: false)
+        static let wholeTab = Replaced(tileIDs: [], tabSettings: true, isWholeTab: true)
+        var isEmpty: Bool { tileIDs.isEmpty && !tabSettings && !isWholeTab }
+    }
+
+    struct Result {
+        var tab: DashboardTab
+        var replaced: Replaced
+        /// The result holds work from this computer that the incoming version didn't: it has to
+        /// be sent back.
+        var keptLocalWork: Bool
+    }
+
+    /// Whether `incoming` would throw away an edit made on this computer. Relay 2.4.0 and older
+    /// keep no edit times, so nothing can be told and the tab is replaced as before.
+    static func hasOwnWork(_ local: DashboardTab, missingFrom incoming: DashboardTab, thisDeviceID: String) -> Bool {
+        guard !local.syncEditStamps.isEmpty, !incoming.syncEditStamps.isEmpty else { return false }
+        return local.syncEditStamps[thisDeviceID] ?? 0 > incoming.syncEditStamps[thisDeviceID] ?? 0
+    }
+
+    /// `base` is the last version both had. A tile only one side changed keeps that change; a
+    /// tile both changed takes the incoming version, the way the whole tab used to.
+    static func merge(base: DashboardTab, local: DashboardTab, incoming: DashboardTab) -> Result {
+        let baseRest = settingsHash(base), localRest = settingsHash(local), incomingRest = settingsHash(incoming)
+        let localChangedSettings = localRest != baseRest, incomingChangedSettings = incomingRest != baseRest
+        var tab = localChangedSettings && !incomingChangedSettings ? local : incoming
+        let settingsReplaced = localChangedSettings && incomingChangedSettings && localRest != incomingRest
+
+        let baseTiles = tilesByID(base), localTiles = tilesByID(local), incomingTiles = tilesByID(incoming)
+        var replacedTiles: [UUID] = []
+        func resolve(_ id: UUID) -> DashboardTileModel? {
+            let b = baseTiles[id], l = localTiles[id], i = incomingTiles[id]
+            if l == i || l == b { return i }
+            if i == b { return l }
+            replacedTiles.append(id)
+            return i
+        }
+        var tiles: [DashboardTileModel] = []
+        for tile in incoming.tiles { if let kept = resolve(tile.id) { tiles.append(kept) } }
+        for tile in local.tiles where incomingTiles[tile.id] == nil {
+            if let kept = resolve(tile.id) { tiles.append(kept) }
+        }
+        tab.tiles = tiles
+
+        tab.syncRevision = incoming.syncRevision
+        tab.syncLastEditedAt = incoming.syncLastEditedAt
+        tab.syncLastEditedByDeviceID = incoming.syncLastEditedByDeviceID
+        tab.syncLastEditedByDeviceName = incoming.syncLastEditedByDeviceName
+        tab.syncEditStamps = local.syncEditStamps.merging(incoming.syncEditStamps, uniquingKeysWith: max)
+
+        return Result(
+            tab: tab,
+            replaced: Replaced(tileIDs: replacedTiles, tabSettings: settingsReplaced),
+            keptLocalWork: tab.syncEditHash() != incoming.syncEditHash())
+    }
+
+    /// Undo: `current` with this computer's version of what was replaced put back.
+    static func restoring(_ replaced: Replaced, from mine: DashboardTab, into current: DashboardTab) -> DashboardTab {
+        var tab = replaced.tabSettings || replaced.isWholeTab ? mine : current
+        tab.syncRevision = current.syncRevision
+        tab.syncLastEditedAt = current.syncLastEditedAt
+        tab.syncLastEditedByDeviceID = current.syncLastEditedByDeviceID
+        tab.syncLastEditedByDeviceName = current.syncLastEditedByDeviceName
+        tab.syncEditStamps = current.syncEditStamps
+        guard !replaced.isWholeTab else { return tab }
+        tab.tiles = current.tiles
+        for id in replaced.tileIDs {
+            let mineIndex = mine.tiles.firstIndex { $0.id == id }
+            if let at = tab.tiles.firstIndex(where: { $0.id == id }) {
+                if let mineIndex { tab.tiles[at] = mine.tiles[mineIndex] } else { tab.tiles.remove(at: at) }
+            } else if let mineIndex {
+                tab.tiles.insert(mine.tiles[mineIndex], at: min(mineIndex, tab.tiles.count))
+            }
+        }
+        return tab
+    }
+
+    /// The tab without its tiles, as people change it.
+    private static func settingsHash(_ tab: DashboardTab) -> String {
+        var tab = tab
+        tab.tiles = []
+        return tab.syncEditHash()
+    }
+
+    private static func tilesByID(_ tab: DashboardTab) -> [UUID: DashboardTileModel] {
+        Dictionary(tab.tiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+}
+
+/// The last few versions of each synced tab shown on this computer, to find the one another
+/// computer's copy was built on.
+struct SyncedTabHistory {
+    static let limit = 8
+    private var versions: [String: [DashboardTab]] = [:]
+    /// The last version received is kept even after many edits here: the others had it.
+    private var received: [String: DashboardTab] = [:]
+
+    mutating func record(_ tab: DashboardTab, received isReceived: Bool = false) {
+        guard let groupID = tab.syncGroupID else { return }
+        if isReceived { received[groupID] = tab }
+        var list = versions[groupID] ?? []
+        if let last = list.last, last.syncEditStamps == tab.syncEditStamps {
+            list[list.count - 1] = tab
+        } else {
+            list.append(tab)
+        }
+        versions[groupID] = Array(list.suffix(Self.limit))
+    }
+
+    mutating func forget(_ groupID: String) {
+        versions[groupID] = nil
+        received[groupID] = nil
+    }
+
+    func count(for groupID: String) -> Int { versions[groupID]?.count ?? 0 }
+
+    /// The newest version holding no edit that either side lacks.
+    func base(local: DashboardTab, incoming: DashboardTab) -> DashboardTab? {
+        guard let groupID = local.syncGroupID else { return nil }
+        let candidates = (versions[groupID] ?? []).reversed() + [received[groupID]].compactMap { $0 }
+        return candidates.first { version in
+            version.syncEditStamps.allSatisfy { device, stamp in
+                local.syncEditStamps[device] ?? 0 >= stamp && incoming.syncEditStamps[device] ?? 0 >= stamp
+            }
+        }
+    }
+}
+
 /// Gives the pictures in a tab the ids other computers ask for them by.
 enum SyncedPictureStamp {
     /// `id` gives the id for the file at a path, which carries the second argument now. Nil

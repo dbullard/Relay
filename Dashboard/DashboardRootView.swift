@@ -513,6 +513,10 @@ struct DashboardRootView: View {
     /// Synced tabs that lost their host and still wait for someone's choice.
     @State private var hostLostNotices = SyncHostLostNotices()
     @State private var syncRevisionLedger = SyncRevisionLedger()
+    /// Recent versions of each synced tab, to combine two people's changes made at once.
+    @State private var syncTabHistory = SyncedTabHistory()
+    /// Another computer's change to the same tile won: say so, with Undo.
+    @State private var replacedSyncWork: ReplacedSyncWork? = nil
     /// Synced tabs edited both here and on their host while apart, waiting for someone's choice.
     @State private var syncConflicts: [SyncConflict] = []
     /// The ones answered with Decide Later. Not asked again until the host is lost once more, or
@@ -2865,6 +2869,34 @@ var body: some View {
     private var shouldForceToolbarVisible: Bool {
         isTabInteractionActive || isTextInputActive
     }
+/// Another computer's change replaced one made here (finding E3).
+    private struct ReplacedSyncWork: Identifiable {
+        let id = UUID()
+        let groupID: String
+        let byName: String
+        /// This computer's version just before.
+        let mine: DashboardTab
+        let replaced: SyncedTabMerge.Replaced
+    }
+
+    private func presentReplacedSyncWork(_ work: ReplacedSyncWork) {
+        withAnimation(.easeInOut(duration: 0.2)) { replacedSyncWork = work }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
+            if replacedSyncWork?.id == work.id {
+                withAnimation(.easeInOut(duration: 0.2)) { replacedSyncWork = nil }
+            }
+        }
+    }
+
+    /// Puts back this computer's version of what was replaced, as a new edit: the others get it.
+    private func undoReplacedSyncWork(_ work: ReplacedSyncWork) {
+        withAnimation(.easeInOut(duration: 0.2)) { replacedSyncWork = nil }
+        guard let index = tabs.firstIndex(where: { $0.syncGroupID == work.groupID }),
+              !viewModes.isViewOnly(tabs[index]) else { return }
+        tabs[index] = SyncedTabMerge.restoring(work.replaced, from: work.mine, into: tabs[index])
+    }
+
 private struct DashboardNotificationBanner: Identifiable, Equatable {
         let id = UUID()
         let title: String
@@ -3030,6 +3062,17 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 text: banner.title,
                 subtitle: subtitle.isEmpty ? nil : subtitle,
                 bottomPadding: 70
+            )
+        }
+
+        if let work = replacedSyncWork {
+            DashboardModeBannerOverlay(
+                isVisible: true,
+                text: SharedTabWording.replacedTitle(by: work.byName),
+                subtitle: SharedTabWording.replacedDetail(work.replaced, in: work.mine),
+                bottomPadding: 190,
+                actionTitle: "Undo",
+                action: { undoReplacedSyncWork(work) }
             )
         }
 
@@ -7061,8 +7104,12 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
     }
 
     /// Remembers what a synced tab holds, so the next change to it is noticed as an edit.
-    private func noteSyncedContent(of tab: DashboardTab, contentHash: String? = nil, editHash: String? = nil) {
+    /// `received`: it came from another computer as it is.
+    private func noteSyncedContent(
+        of tab: DashboardTab, contentHash: String? = nil, editHash: String? = nil, received: Bool = false
+    ) {
         guard let groupID = tab.syncGroupID else { return }
+        syncTabHistory.record(tab, received: received)
         let hashes = contentHash == nil || editHash == nil ? tab.syncChangeHashes() : nil
         lastSyncedContentHashByGroupID[groupID] = contentHash ?? hashes?.content
         lastSyncedEditHashByGroupID[groupID] = editHash ?? hashes?.edit
@@ -7070,6 +7117,8 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
     }
 
     private func forgetSyncedContent(_ groupID: String) {
+        syncTabHistory.forget(groupID)
+        if replacedSyncWork?.groupID == groupID { replacedSyncWork = nil }
         lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
         lastSyncedEditHashByGroupID.removeValue(forKey: groupID)
         localEditCountsByGroupID.removeValue(forKey: groupID)
@@ -7093,15 +7142,19 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
     }
 
     /// Applies any synced-tab snapshots received via push or poll fallback, using LWW
-    /// (`incoming.version > local.version`). If this device's own last edit is about to
-    /// be overwritten by a peer's newer snapshot, shows a brief "lost the race" toast.
+    /// (`incoming.version > local.version`). A newer copy that lacks an edit made here is
+    /// combined with it tile by tile and sent back; where both changed the same tile, the
+    /// newer copy wins and a notice offers Undo (finding E3).
     private func applyIncomingSyncedSnapshots() {
         let pending = lanService.consumePendingSyncedSnapshots()
         print("🟣 applyIncomingSyncedSnapshots: pending=\(pending.count)")
         guard !pending.isEmpty else { return }
 
+        // Edits made here since the last pass are counted first, so they're compared too.
+        flushTabsDerivedStateUpdate()
         var updated = tabs
         var didApply = false
+        var sendBack = false
 
         for snapshot in pending {
             guard let index = updated.firstIndex(where: { $0.syncGroupID == snapshot.groupID }) else {
@@ -7135,16 +7188,41 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
             // input) never overwrites what's already configured on this device.
             incomingTab = preservingLocalConnectionConfig(incoming: incomingTab, current: updated[index])
 
-            noteSyncedContent(of: incomingTab)
+            let local = updated[index]
+            var combined = false
+            if !viewModes.isViewOnly(local),
+               SyncedTabMerge.hasOwnWork(local, missingFrom: incomingTab, thisDeviceID: lanService.localDeviceID) {
+                var replaced = SyncedTabMerge.Replaced.wholeTab
+                if let base = syncTabHistory.base(local: local, incoming: incomingTab) {
+                    // What they sent is a version both have now, whatever comes of it here.
+                    syncTabHistory.record(incomingTab, received: true)
+                    let merged = SyncedTabMerge.merge(base: base, local: local, incoming: incomingTab)
+                    incomingTab = merged.tab
+                    replaced = merged.replaced
+                    if merged.keptLocalWork {
+                        // Sent back as a change by this computer, not as a new edit by a person.
+                        syncRevisionLedger.stampEdit(
+                            &incomingTab, deviceID: lanService.localDeviceID, deviceName: lanService.localDeviceName,
+                            at: Date(), countsAsEdit: false)
+                        combined = true
+                        sendBack = true
+                    }
+                }
+                if !replaced.isEmpty {
+                    presentReplacedSyncWork(ReplacedSyncWork(
+                        groupID: snapshot.groupID, byName: snapshot.lastEditedByDeviceName, mine: local, replaced: replaced))
+                }
+            }
+
+            noteSyncedContent(of: incomingTab, received: !combined)
             updated[index] = incomingTab
             didApply = true
-            print("🟣 applyIncomingSyncedSnapshots: APPLIED groupID=\(snapshot.groupID) at local index \(index), tileCount=\(incomingTab.tiles.count)")
-
-            // Race-loss is now surfaced via the colored-ring presence overlay rather than a popup.
+            print("🟣 applyIncomingSyncedSnapshots: APPLIED groupID=\(snapshot.groupID) at local index \(index), tileCount=\(incomingTab.tiles.count) combined=\(combined)")
         }
 
         if didApply {
             tabs = updated
+            if sendBack { scheduleSyncedTabPushDebounced() }
             print("🟣 applyIncomingSyncedSnapshots: tabs array reassigned, didApply=true")
             // Another joined computer's answer may have settled the question here too.
             for conflict in syncConflicts where pending.contains(where: { $0.groupID == conflict.id }) {
