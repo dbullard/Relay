@@ -264,6 +264,32 @@ final class SyncedTabMergeTests: XCTestCase {
                        atBOH.tab.syncEditHash())
     }
 
+    // MARK: While a tile's settings are open (finding E6)
+
+    func testACopyThatChangesTheTileBeingEditedWaits() {
+        let mine = edited(base(), by: "BOH", at: 200, move(clock, to: 50))
+        let theirs = edited(base(), by: "FOH", at: 210, move(clock, to: 90))
+        XCTAssertTrue(SyncedTabMerge.waits(theirs, local: mine, base: base(), editingTileID: clock))
+    }
+
+    func testACopyThatLeavesTheTileBeingEditedAloneApplies() {
+        let mine = edited(base(), by: "BOH", at: 200, move(clock, to: 50))
+        let theirs = edited(base(), by: "FOH", at: 210, rename(title, "Welcome"))
+        XCTAssertFalse(SyncedTabMerge.waits(theirs, local: mine, base: base(), editingTileID: clock))
+        XCTAssertFalse(SyncedTabMerge.waits(theirs, local: mine, base: base(), editingTileID: nil))
+    }
+
+    func testWithoutAStartingPointAnyDifferenceInTheTileWaits() {
+        let mine = edited(base(), by: "BOH", at: 200, move(clock, to: 50))
+        XCTAssertTrue(SyncedTabMerge.waits(base(), local: mine, base: nil, editingTileID: clock))
+        XCTAssertFalse(SyncedTabMerge.waits(mine, local: mine, base: nil, editingTileID: clock))
+    }
+
+    func testATileRemovedThereWaitsToo() {
+        let theirs = edited(base(), by: "FOH", at: 210) { $0.tiles.removeAll { $0.id == self.clock } }
+        XCTAssertTrue(SyncedTabMerge.waits(theirs, local: base(), base: base(), editingTileID: clock))
+    }
+
     // MARK: Wording
 
     func testTheNoticeSaysWhoseChangeAndWhere() {

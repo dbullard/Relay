@@ -516,6 +516,8 @@ struct DashboardRootView: View {
     /// Recent versions of each synced tab, to combine two people's changes made at once.
     @State private var syncTabHistory = SyncedTabHistory()
     /// Another computer's change to the same tile won: say so, with Undo.
+    /// Copies that change the tile whose settings are open wait here, newest per tab (E6).
+    @State private var heldSyncedSnapshots: [String: SyncedTabSnapshot] = [:]
     @State private var replacedSyncWork: ReplacedSyncWork? = nil
     /// Synced tabs edited both here and on their host while apart, waiting for someone's choice.
     @State private var syncConflicts: [SyncConflict] = []
@@ -1581,6 +1583,7 @@ var body: some View {
                 // When inspector closes, push presence immediately so peers see the ring
                 // even if tabs haven't changed since the last push (e.g. no module data).
                 if !newIsVisible {
+                    applyHeldSyncedSnapshots()
                     scheduleSyncedTabPushDebounced()
                 }
             }
@@ -1591,6 +1594,7 @@ var body: some View {
                 if freshTilePlacement?.tileID != newID {
                     freshTilePlacement = nil
                 }
+                applyHeldSyncedSnapshots()
                 syncWebpageViewportBypassSelectionState()
                 let groupID = tabs.indices.contains(selectedTabIndex)
                     ? tabs[selectedTabIndex].syncGroupID : nil
@@ -7118,6 +7122,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
 
     private func forgetSyncedContent(_ groupID: String) {
         syncTabHistory.forget(groupID)
+        heldSyncedSnapshots[groupID] = nil
         if replacedSyncWork?.groupID == groupID { replacedSyncWork = nil }
         lastSyncedContentHashByGroupID.removeValue(forKey: groupID)
         lastSyncedEditHashByGroupID.removeValue(forKey: groupID)
@@ -7146,9 +7151,12 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
     /// combined with it tile by tile and sent back; where both changed the same tile, the
     /// newer copy wins and a notice offers Undo (finding E3).
     private func applyIncomingSyncedSnapshots() {
-        let pending = lanService.consumePendingSyncedSnapshots()
+        let held = heldSyncedSnapshots.values.sorted { $0.version < $1.version }
+        heldSyncedSnapshots = [:]
+        let pending = held + lanService.consumePendingSyncedSnapshots()
         print("🟣 applyIncomingSyncedSnapshots: pending=\(pending.count)")
         guard !pending.isEmpty else { return }
+        let editingTile = isInspectorVisible ? editingTileID : nil
 
         // Edits made here since the last pass are counted first, so they're compared too.
         flushTabsDerivedStateUpdate()
@@ -7189,6 +7197,14 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
             incomingTab = preservingLocalConnectionConfig(incoming: incomingTab, current: updated[index])
 
             let local = updated[index]
+            if !viewModes.isViewOnly(local),
+               SyncedTabMerge.waits(incomingTab, local: local, base: syncTabHistory.base(local: local, incoming: incomingTab),
+                                    editingTileID: editingTile) {
+                if heldSyncedSnapshots[snapshot.groupID].map({ $0.version < snapshot.version }) ?? true {
+                    heldSyncedSnapshots[snapshot.groupID] = snapshot
+                }
+                continue
+            }
             var combined = false
             if !viewModes.isViewOnly(local),
                SyncedTabMerge.hasOwnWork(local, missingFrom: incomingTab, thisDeviceID: lanService.localDeviceID) {
@@ -7229,6 +7245,12 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                 Task { @MainActor in await compareWithHost(groupID: conflict.id) }
             }
         }
+    }
+
+    /// Copies that waited for a tile's settings to close are combined now.
+    private func applyHeldSyncedSnapshots() {
+        guard !heldSyncedSnapshots.isEmpty else { return }
+        applyIncomingSyncedSnapshots()
     }
 
     // MARK: - Derived state (coalesced per editing pause)

@@ -351,6 +351,14 @@ enum SyncedTabMerge {
             keptLocalWork: tab.syncEditHash() != incoming.syncEditHash())
     }
 
+    /// While a tile's settings are open here, another computer's copy that changed that tile
+    /// waits until they close, so the settings don't change under the person's hands (finding
+    /// E6). Without the last version both had, any difference in the tile counts.
+    static func waits(_ incoming: DashboardTab, local: DashboardTab, base: DashboardTab?, editingTileID: UUID?) -> Bool {
+        guard let id = editingTileID, let reference = base ?? Optional(local) else { return false }
+        return incoming.tiles.first { $0.id == id } != reference.tiles.first { $0.id == id }
+    }
+
     /// Undo: `current` with this computer's version of what was replaced put back.
     static func restoring(_ replaced: Replaced, from mine: DashboardTab, into current: DashboardTab) -> DashboardTab {
         var tab = replaced.tabSettings || replaced.isWholeTab ? mine : current
