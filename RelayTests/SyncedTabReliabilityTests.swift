@@ -162,7 +162,7 @@ final class SyncedTabReliabilityTests: XCTestCase {
         )
         XCTAssertEqual(
             LiveModeInterruptionPolicy.hostLostBannerMessage(tabNames: ["Stage", "Band"]),
-            "2 synced tabs aren\u{2019}t updating. They stay on screen."
+            "2 shared tabs aren\u{2019}t updating. They stay on screen."
         )
     }
 

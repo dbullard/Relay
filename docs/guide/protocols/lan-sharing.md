@@ -1,58 +1,71 @@
-# LAN Sharing: Mirror and Sync tabs across Relay devices
+# Share tabs with linked computers
 
-Share a dashboard tab with other Relay clients as a read-only Mirror, keep it live-editable across devices with Sync, or open a browser view-only link.
+Edit a tab together on several computers, view another computer's tab, or show a tab in any web browser.
 
-Relay can connect to other Relay clients on the same local network in three ways: browser view-only links, Mirror, and Sync.
+Relay can share tabs with other Relay computers on the same local network in three ways:
 
-| Mode | Direction | Editable | Typical use |
-| --- | --- | --- | --- |
-| Browser view-only | One-way | No | Show a tab in any browser on the network, no Relay install required |
-| Mirror | One-way | No | View another Mac's tab live inside Relay |
-| Sync | Two-way | Yes | Keep a tab live and editable across multiple Macs at once |
+| What you want | Changes go | Needs a linked computer |
+| --- | --- | --- |
+| Edit a tab together | Both ways | Yes |
+| View a tab | One way | Yes, unless **View in a web browser** is on |
+| Show a tab in a web browser | One way | No |
 
-## Browser view-only
+## Link two computers
 
-Browser view-only creates a stable local URL that mirrors the currently open tab on the source Mac.
+Two computers must be linked before they can edit or view each other's tabs. There is no code to remember:
 
-1. Open `Relay > Settings`, then select **Sync & Mirror**.
-2. Enable browser view-only.
-3. Confirm the port shown on the settings page — it defaults to `38475`.
-4. Copy the link and open it on any device on the same network — no pairing is required for this mode.
+1. On both computers, open `Relay > Settings`, select **Linked Computers** and turn on **Work with other Relay computers**.
+2. On one of them, choose **Link…** next to the other computer.
+3. On the other computer, check the name in the question that appears, then choose **Approve** or **Deny**. If nobody answers within 30 seconds, the request ends.
 
-## Mirror
+After that the two computers know each other. To undo it, remove the computer under **Linked Computers**.
 
-Mirror lets another Relay device view your tab in real time, read-only. Select a discovered peer's tab from the Sync & Mirror settings and choose Mirror to start viewing it. The source device controls the content; the viewer only watches.
+## Edit a tab together
 
-## Sync
+1. On the computer that has the tab, right-click the tab and choose **Share This Tab for Editing**. You can also turn it on in Tab Settings.
+2. On the other computer, open **Other Computers** in the tab bar and choose **Edit "…" Together**.
 
-Synced Tabs are fully editable across every device that joins them, with no cloud required — everything stays on your local network. One device hosts a tab; other devices join it from a **Sync** pill in the toolbar, and layout or content changes push to everyone automatically. Device-specific connections — ProPresenter, Resolume, Shure/Sennheiser, NDI, DAW/MIDI, and audio inputs — always stay local to each machine, even on a synced tab (a console or wireless device configured on one Mac isn't assumed to exist on another).
+What anyone changes shows on every computer. Everything stays on your local network. Photos and documents in the tab are copied to each computer. Connections to gear, such as ProPresenter, Resolume, wireless receivers, NDI, MIDI and audio inputs, stay each computer's own.
 
-If the host goes offline, joined devices get a clear prompt to reconnect, keep their own local copy of the tab, or remove it.
+The label on the tab tells you how it stands:
 
-If two devices edit the same tab at nearly the same moment, the most recent edit wins; Relay does not merge conflicting changes.
+| Label | Meaning |
+| --- | --- |
+| From FOH | The tab belongs to the computer called FOH |
+| Not connected | The computer it belongs to can't be reached. The tab stays, but doesn't update |
+| Not updating | Nothing has come in for a while |
+| View only | This computer only looks at the tab |
 
-## Pairing
+### Only look at a shared tab
 
-Mirror and Sync both require the two devices to be paired first. Relay does not use a shared pairing code — pairing is approval-based, similar to pairing a Bluetooth or AirPlay device:
+Right-click the tab and choose **View Only on This Computer**, or choose **View** in Tab Settings. The tab keeps updating. You can still scroll its lists and zoom the canvas, but you can't move or change tiles or press buttons. The choice is for this computer only and changes nothing for the others.
 
-1. On the joining device, select the tab you want to Mirror or Sync and start the connection.
-2. On the host device, an approval prompt appears showing the requesting device's name and what it's asking for (for example, "wants to join a Synced Tab").
-3. Tap **Approve** to let the connection proceed, or **Deny** to reject it. If there's no response within 30 seconds, the request times out.
-4. Once approved, the two devices trust each other going forward — no code to re-enter, and no separate approval step for future connections between them.
+Automations, Companion and MIDI can still work on a tab you only view.
 
-You can review or revoke trust for any device at any time from `Relay > Settings` → **Sync & Mirror**, which lists every device Relay has discovered on the network along with a Paired / Not Paired status. Disabling a device there revokes its access if it was paired, or pre-blocks it from ever successfully requesting a pairing if it wasn't.
+### Stop sharing, or leave
 
-> [!NOTE]
-> Browser view-only connections skip pairing entirely — they're covered by the separate "Allow view-only without pairing" toggle on the same settings page, since a browser link has no Relay identity to approve.
+- On the computer the tab belongs to, right-click it and choose **Stop Sharing This Tab…**. The other computers keep a copy that no longer updates.
+- On another computer, choose **Leave This Tab…**. You can keep a copy or remove the tab. Nothing changes on the computer it belongs to.
 
-## Sync & Mirror settings
+### When the connection is lost
 
-`Relay > Settings` → **Sync & Mirror** is the single page for all LAN sharing:
+The tab stays on screen and says **Not connected**. You can wait, keep a copy that no longer updates, or remove the tab. When the computer is back, the tab connects again by itself. To try right away, right-click the tab and choose **Reconnect to** that computer.
 
-- **Browser View-Only Link** — the stable local URL described above.
-- **Enable LAN sharing** — the master toggle for whether this Mac is discoverable by other Relay clients at all.
-- **Allow view-only without pairing** — lets browser view-only connections through without going via the approval flow.
-- **Devices** — one row per device Relay has discovered on the network, showing its pairing status, how many tabs are mirrored or synced with it, and a switch to enable or revoke it.
+If the tab was changed on both computers while they were apart, Relay asks which version to keep. If two computers change the tab at nearly the same moment while connected, the last change wins.
+
+## View a tab
+
+Open **Other Computers** in the tab bar and choose **View "…"**. You see the other computer's tab as it is there, and can't change it. Choose **Stop Viewing** when you are done.
+
+To get your own copy instead, choose **Copy to This Dashboard**.
+
+## Show a tab in a web browser
+
+1. Open `Relay > Settings` and select **Web Browser**.
+2. Turn on **View in a web browser**.
+3. Copy the link and open it on any device on the same network.
+
+A browser only shows the tab and doesn't have to be linked. The network port is under **Linked Computers → Advanced** and is `38475` unless you change it.
 
 ## Share timecode with linked computers
 
@@ -66,14 +79,18 @@ The following computer can also send that timecode out as MIDI timecode. See [Se
 
 ## Troubleshooting
 
-### Peers or browser links are not reachable
+### A computer or the web link can't be reached
 
-Confirm both devices are on the same network, Relay has Local Network permission, and Enable LAN sharing is turned on for the device you're trying to reach.
+Check that both devices are on the same network, that Relay has Local Network permission, and that **Work with other Relay computers** is on for both.
 
-### The approval prompt never appears on the host
+### Other Computers lists a computer, but no tabs
 
-Confirm the host device is on and reachable on the network. If a request was recently denied or timed out from the same device, it enters a short cooldown before it can trigger another approval prompt — wait a few seconds and try again. Also check the Devices list in Sync & Mirror settings to make sure the requesting device hasn't been disabled there.
+The line under its name says why: it isn't on the network, it shares no tabs, or its shared tabs are already open here.
 
-### A device that used to work now shows Not Paired
+### The question to approve never appears
 
-Trust doesn't carry over automatically after certain updates, or it can be revoked from the Devices list. Reconnect using Mirror or Sync as normal — approving the request once re-establishes trust.
+Check that Relay is open on the other computer. After a request was denied or ran out of time, wait a few seconds and try again.
+
+### A linked computer asks to link again
+
+Linking can end after some updates, or when the computer was removed from the list. Approve it again.

@@ -12,4 +12,4 @@ Looking for devices, consoles, or video? See [Integrations](../integrations/over
 
 - [OSC](osc.md) — Receive and send Open Sound Control messages to trigger automations or control external apps and hardware.
 - [MIDI](midi.md) — Connect physical and virtual MIDI devices to trigger automations, send program changes, and display timecode.
-- [LAN Sharing](lan-sharing.md) — Mirror a tab read-only, keep it live-synced and editable with Sync, or open a browser view-only link on your network.
+- [Linked computers](lan-sharing.md) — Edit a tab together on several computers, view another computer's tab, or show a tab in a web browser.

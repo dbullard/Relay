@@ -1,6 +1,6 @@
 # Linked Computers: Synced tabs and Mirror
 
-Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The fixes from rounds 1 to 3 were made afterwards, on the same branch.
+Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The fixes from rounds 1 to 4 were made afterwards, on the same branch.
 
 ## Round 1: what changed
 
@@ -54,6 +54,35 @@ Good to know:
 - A photo added on a computer that goes to sleep at once arrives when that computer is back.
 - The still picture of a document still travels with every edit, because 2.4.0 computers need it.
 - If you change a chosen photo's file in place while Relay is closed, the other computers keep the old one. Choose it again to send it.
+
+## Round 4: what changed
+
+Each computer can now choose Edit or View for each shared tab, and the menus use plainer words (section 7, L4, L6).
+
+**Edit or View**
+
+- **Where:** right-click the tab and choose "View Only on This Computer", or use the Edit / View choice in Tab Settings. The tab then says "View only".
+- **In View** the tab keeps updating. You can scroll its lists and move or zoom the canvas. You can't move, change or add tiles, press buttons, open a tile's settings or rename the tab. Keyboard shortcuts, menus and Undo leave it alone too.
+- **The choice is kept on that computer only**, also after a restart.
+- **A joined computer in View never sends its copy**, and takes the other computer's version after a lost connection. The exception is something you changed there before you chose View: then Relay still asks.
+- **A tab's own computer can use View too.** It then only blocks clicks there. The tab still goes to the others.
+
+**Words and menus**
+
+- "Share This Tab for Editing", "Stop Sharing This Tab" and "Leave This Tab" are the same on Mac and iPad, and so is "Reconnect to FOH". "Keep as Local" is now "Keep a Copy".
+- Tabs carry a short label: "From FOH", "Not connected", "Not updating" or "View only".
+- One "Other Computers" button replaces the two that came and went. It lists each computer and says why when there is nothing to open. It is only hidden when working with other computers is turned off.
+- Stopping, or deleting a shared tab, asks first and names the computers that have it open. So does turning off "Work with other Relay computers" while a tab is open elsewhere.
+- Deleting a shared tab, or turning sharing off, now tells the other computers (L4).
+- When a tab can't be opened or reconnected, Relay says why, and "Not connected" stays until it works (L6).
+- The user guide page uses the same words.
+
+Good to know:
+
+- Automations, Companion and MIDI can still work on a tab you only view. View stops the person at that computer, not those.
+- The Automation board all tabs share stays open for changes, also when the selected tab is in View.
+- Pop-up hints still appear when the pointer rests on a tile.
+- Computers still on 2.4.0 keep the old words. They can share tabs with updated ones as before.
 
 ## The short version
 
@@ -298,7 +327,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Accept "stopped" only from the host.
 
-### L4. Deleting a hosted tab looks like a fault
+### L4. Deleting a hosted tab looks like a fault (fixed)
 *Confusing · Small · Read*
 
 **You see:** Delete a synced tab on FOH, and BOH says "The host is offline."
@@ -316,7 +345,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Let asking for the values count as checking in.
 
-### L6. Joining can fail in silence
+### L6. Joining can fail in silence (fixed)
 *Confusing · Small · Read*
 
 **You see:** You choose a tab to join, or press Reconnect, and nothing happens.
@@ -401,7 +430,7 @@ Names of shared and synced tabs can be seen without linking (Service:3004, 3187)
 
 ---
 
-## 7. Wording and layout
+## 7. Wording and layout (fixed)
 
 Severity for all of these is *Confusing*. Together they are a *Medium* piece of work.
 
@@ -420,7 +449,7 @@ Left-over code for "This tab mirrors another device" can never appear and can be
 
 ---
 
-## Your request: an Edit / View switch
+## Your request: an Edit / View switch (built in round 4)
 
 **What it does:** Each computer chooses, for each synced tab, **Edit** or **View**. In View you can't move or change tiles, press buttons or operate controls. The tab keeps updating. The choice stays on that computer and changes nothing for anyone else.
 
@@ -472,7 +501,7 @@ B also covers folder photos (P5) and can carry documents (P7).
 
 **Round 3: photos kept on every computer** (option B: P2, P5, P6, then P7). Done.
 
-**Round 4: the Edit / View switch, with the new wording** (section 7, L4, L6). They touch the same menus, so do them together.
+**Round 4: the Edit / View switch, with the new wording** (section 7, L4, L6). Done.
 
 **Round 5: buttons, rosters and gear on joined tabs** (T1, T2, T4).
 
@@ -484,7 +513,7 @@ After rounds 1, 2 and 4, try it on two real computers before a release. Include 
 
 1. Photos: B with A's fix first? (Yes. Built in rounds 1 and 3.)
 2. Should synced tabs also appear under Mirror? (Built in round 1, because it was on that list. Easy to take out.)
-3. In View, should scrolling a long list still work? I'd allow scrolling and block everything else.
+3. In View, should scrolling a long list still work? (Built in round 4 as I recommended: scrolling and zooming work, everything else is blocked. Easy to change.)
 4. When both sides changed during a drop, should Relay ask, or should the host always win? (Built in round 2 as I recommended: it asks, after Live Mode.)
 
 ## What was checked, and what wasn't
@@ -494,7 +523,9 @@ After rounds 1, 2 and 4, try it on two real computers before a release. Include 
 - After round 1 the whole test suite ran the same way: 3611 tests. Only the two that always fail outside the app failed. Each new test was also run with its fix taken out, and failed as it should.
 - After round 2 it ran again: 3628 tests, with the same two failures. The new tests were also run with the fixes taken out, and the faults showed up.
 - After round 3: 3639 tests, with the same two failures. Each new test was also run with its fix taken out, and failed as it should.
+- After round 4: 3664 tests, with the same two failures. The new tests were seen to fail before the round 4 code was written.
 - The Mac and iPad apps both build.
-- The banners, both new windows and the mirror list were not seen on screen. No test covers the fix for M2, the step where the dashboard carries out the choice between two versions, or how the photo and document tiles look while they wait.
+- The banners, both new windows, the mirror list and everything new in round 4 (menus, labels, the Other Computers button, Tab Settings) were not seen on screen. Tests cover the rules behind View, the click blocking on a Mac and the wording. They don't cover the dashboard's menus and shortcuts in View, or touch on an iPad.
+- No test covers the fix for M2, the step where the dashboard carries out the choice between two versions, or how the photo and document tiles look while they wait.
 - Relay was not opened. No real dashboard, church computer or gear was touched.
 - Not done: any two-computer run, an iPad run, or timing of P6.

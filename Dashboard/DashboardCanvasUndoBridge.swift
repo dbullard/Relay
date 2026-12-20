@@ -31,6 +31,9 @@ final class DashboardCanvasUndoBridge: NSObject {
     private var defaultTileStyle: Binding<TileStyle?>?
     private var hasUnsavedChanges: Binding<Bool>?
 
+    /// The tabs undo and redo leave as they are: ones this computer only watches.
+    var leavesAlone: (DashboardTab) -> Bool = { _ in false }
+
     func bind(
         tabs: Binding<[DashboardTab]>,
         selectedTabIndex: Binding<Int>,
@@ -75,7 +78,10 @@ final class DashboardCanvasUndoBridge: NSObject {
     }
 
     private func apply(_ snapshot: Snapshot) {
-        tabs?.wrappedValue = snapshot.tabs
+        let now = tabs?.wrappedValue ?? []
+        tabs?.wrappedValue = snapshot.tabs.map { old in
+            now.first { $0.id == old.id && leavesAlone($0) } ?? old
+        }
         if snapshot.tabs.isEmpty {
             selectedTabIndex?.wrappedValue = 0
         } else {

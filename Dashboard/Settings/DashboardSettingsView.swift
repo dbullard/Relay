@@ -615,7 +615,7 @@ struct IntegrationStatusDot: View {
         case .proPresenter:
             return (!proPresenterHost.trimmingCharacters(in: .whitespaces).isEmpty, "Host set", "Not set up")
         case .lanSharing:
-            return (lanSharingEnabled, "LAN sharing on", "LAN sharing off")
+            return (lanSharingEnabled, "Sharing on", "Sharing off")
         case .webBrowser:
             return (webBrowserEnabled, "Web link on", "Web link off")
         }

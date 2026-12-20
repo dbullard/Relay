@@ -88,6 +88,7 @@ struct DashboardTopToolbarView: View {
     let deleteTab: (_ at: Int) -> Void
     let addTab: () -> Void
     let presentCanvasSizeForTab: (_ tabIndex: Int) -> Void
+    let setViewOnly: (_ at: Int, _ viewOnly: Bool) -> Void
     let makeSyncedTab: (_ at: Int) -> Void
     let stopSyncingTab: (_ at: Int) -> Void
     let reconnectSyncedTab: (_ at: Int) -> Void
@@ -142,8 +143,8 @@ struct DashboardTopToolbarView: View {
         }
     }
     
-    @State private var pendingDeleteLocalTabIndex: Int? = nil
-    @State private var showDeleteTabConfirm: Bool = false
+    @State private var tabQuestion: TabQuestion?
+    @ObservedObject private var viewModes = SyncedTabViewModes.shared
     
     @State private var isPillVisible: Bool = true
     @State private var isHoveringPill: Bool = false
@@ -270,8 +271,115 @@ struct DashboardTopToolbarView: View {
     private func requestDeleteTab(at index: Int) {
         guard tabs.indices.contains(index) else { return }
         guard tabs[index].lanMirrorShareId == nil else { return } // local only
-        pendingDeleteLocalTabIndex = index
-        showDeleteTabConfirm = true
+        let tab = tabs[index]
+        if tab.syncGroupID != nil, !tab.syncIsOwner {
+            ask(.leave, about: tab, SharedTabWording.leave(tabName: tab.name, hostName: tab.syncOwnerDeviceName))
+        } else if let groupID = tab.syncGroupID {
+            ask(.delete, about: tab, SharedTabWording.deleteShared(
+                tabName: tab.name, openOn: lanService.computersWithTabOpen(groupID)))
+        } else {
+            ask(.delete, about: tab, SharedTabPrompt(
+                title: "Delete this tab?", message: "‘\(tab.name)’ and its tiles will be removed. You can undo this."))
+        }
+    }
+
+    /// Delete in a tab's menu. Asks first when another computer has a part in the tab.
+    private func deleteFromMenu(at index: Int) {
+        guard tabs.indices.contains(index) else { return }
+        if tabs[index].syncGroupID != nil { requestDeleteTab(at: index) } else { deleteTab(index) }
+    }
+
+    private func ask(_ kind: TabQuestion.Kind, about tab: DashboardTab, _ prompt: SharedTabPrompt) {
+        tabQuestion = TabQuestion(kind: kind, tabID: tab.id, prompt: prompt)
+    }
+
+    /// A question about a tab, by its id: tabs can move while it's on screen.
+    private struct TabQuestion {
+        enum Kind { case delete, stopSharing, leave }
+        let kind: Kind
+        let tabID: UUID
+        let prompt: SharedTabPrompt
+    }
+
+    private func withTabQuestion<Content: View>(_ content: Content) -> some View {
+        content.confirmationDialog(
+            tabQuestion?.prompt.title ?? "",
+            isPresented: Binding(get: { tabQuestion != nil }, set: { if !$0 { tabQuestion = nil } }),
+            titleVisibility: .visible,
+            presenting: tabQuestion
+        ) { question in
+            switch question.kind {
+            case .delete:
+                Button("Delete Tab", role: .destructive) { answer(question, deleteTab) }
+            case .stopSharing:
+                Button("Stop Sharing", role: .destructive) { answer(question, stopSyncingTab) }
+            case .leave:
+                Button("Keep a Copy") { answer(question, stopSyncingTab) }
+                // The last tab can't go.
+                if tabs.count > 1 {
+                    Button("Remove Tab", role: .destructive) { answer(question, deleteTab) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { question in
+            Text(question.prompt.message)
+        }
+    }
+
+    private func answer(_ question: TabQuestion, _ action: (Int) -> Void) {
+        guard let index = tabs.firstIndex(where: { $0.id == question.tabID }) else { return }
+        action(index)
+    }
+
+    /// Share, Edit / View, reconnect and stop: the same on Mac and iPad.
+    @ViewBuilder
+    private func sharedTabMenuItems(at index: Int) -> some View {
+        if tabs.indices.contains(index), let groupID = tabs[index].syncGroupID {
+            let tab = tabs[index]
+            Toggle(isOn: Binding(get: { viewModes.isViewOnly(tab) }, set: { setViewOnly(index, $0) })) {
+                Label("View Only on This Computer", systemImage: "eye")
+            }
+            // Lost its host, or still waits for a choice between two versions.
+            if !tab.syncIsOwner, lanService.uncomparedSyncGroupIDs.contains(groupID) {
+                Button { reconnectSyncedTab(index) } label: {
+                    Label("Reconnect to \(SharedTabWording.computer(tab.syncOwnerDeviceName))", systemImage: "arrow.clockwise")
+                }
+            }
+            if tab.syncIsOwner {
+                Button {
+                    ask(.stopSharing, about: tab, SharedTabWording.stopSharing(
+                        tabName: tab.name, openOn: lanService.computersWithTabOpen(groupID)))
+                } label: {
+                    Label("Stop Sharing This Tab…", systemImage: "link.badge.minus")
+                }
+            } else {
+                Button { requestDeleteTab(at: index) } label: {
+                    Label("Leave This Tab…", systemImage: "link.badge.minus")
+                }
+            }
+        } else {
+            Button { makeSyncedTab(index) } label: {
+                Label("Share This Tab for Editing", systemImage: "arrow.triangle.2.circlepath")
+            }
+        }
+    }
+
+    private func otherComputersButton(_ toView: [LANSharedTabManifest], tabHPad: CGFloat, tabsStripHeight: CGFloat) -> some View {
+        OtherComputersButton(
+            menu: .make(
+                linked: lanService.pairedDevices.values.filter(\.isEnabled).map { ($0.deviceId, $0.deviceName) },
+                onNetwork: Set(lanService.peers.map(\.deviceId)),
+                toEdit: lanService.syncedRemoteManifests,
+                toView: toView,
+                joinedFrom: Set(tabs.filter { $0.syncGroupID != nil && !$0.syncIsOwner }.compactMap(\.syncOwnerDeviceID))),
+            viewedShareID: selectedLANShareId,
+            height: tabsStripHeight,
+            horizontalPadding: tabHPad,
+            onEditTogether: joinSyncedTab,
+            onView: selectLANManifest,
+            onCopy: requestLANImport,
+            onStopViewing: clearLANMirrorSelection
+        )
     }
 
     // MARK: - Actions shared by the toolbar buttons, tab menus and the menu bar
@@ -353,7 +461,7 @@ struct DashboardTopToolbarView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardRenameSelectedTabRequested)) { _ in
                 guard !isGraphMode, !isRenamingTab, selectedLANShareId == nil,
-                      let tab = selectedTabSafe, tab.lanMirrorShareId == nil else { return }
+                      let tab = selectedTabSafe, tab.lanMirrorShareId == nil, !viewModes.isViewOnly(tab) else { return }
                 beginRename(tabID: tab.id, currentName: tab.name)
             }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardDeleteSelectedTabRequested)) { _ in
@@ -539,22 +647,8 @@ struct DashboardTopToolbarView: View {
         }
     }
 
-    private func deviceIconName(for kind: LANDeviceKind?, fallbackDeviceName: String) -> String {
-        LANDeviceKind.iconName(for: kind, fallbackDeviceName: fallbackDeviceName)
-    }
 
     // MARK: - LAN tabs grouping (avoid toolbar spam)
-
-    private let lanInlineThresholdPerDevice: Int = 2
-
-    private struct LANDeviceKey: Hashable {
-        let name: String
-        let kind: LANDeviceKind?
-    }
-
-    private func deviceKey(for manifest: LANSharedTabManifest) -> LANDeviceKey {
-        LANDeviceKey(name: manifest.deviceName, kind: manifest.deviceKind)
-    }
 
     private func selectLANManifest(_ manifest: LANSharedTabManifest) {
         // Treat LAN selection as an interaction so parent can pause polling.
@@ -616,511 +710,6 @@ struct DashboardTopToolbarView: View {
     }
 
     @ViewBuilder
-    private func lanDeviceMenuPill(
-        deviceName: String,
-        deviceKind: LANDeviceKind?,
-        count: Int,
-        showsChevron: Bool = false,
-        isAnySelected: Bool,
-        iconScale: Image.Scale,
-        barFont: Font,
-        tabHPad: CGFloat,
-        tabVPad: CGFloat,
-        toolbarForeground: Color,
-        tabsStripHeight: CGFloat
-    ) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "wifi")
-                .imageScale(.small)
-                .foregroundStyle(toolbarForeground.opacity(isAnySelected ? 1.0 : 0.82))
-
-            HStack(spacing: 6) {
-                Text(deviceName)
-                    .font(barFont)
-                    .foregroundStyle(toolbarForeground.opacity(isAnySelected ? 1.0 : 0.88))
-                    .lineLimit(1)
-
-                Text("•")
-                    .font(barFont)
-                    .foregroundStyle(toolbarForeground.opacity(0.55))
-
-                Text("\(count)")
-                    .font(barFont.weight(.semibold))
-                    .foregroundStyle(toolbarForeground.opacity(isAnySelected ? 0.78 : 0.66))
-            }
-            .layoutPriority(1)
-
-            Image(systemName: deviceIconName(for: deviceKind, fallbackDeviceName: deviceName))
-                .imageScale(.small)
-                .foregroundStyle(toolbarForeground.opacity(0.60))
-
-            if showsChevron {
-                Image(systemName: "chevron.down")
-                    .imageScale(.small)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(toolbarForeground.opacity(isAnySelected ? 0.70 : 0.55))
-                    .padding(.leading, 2)
-            }
-        }
-        .padding(.horizontal, tabHPad)
-        .padding(.vertical, tabVPad)
-        .frame(height: tabsStripHeight)
-        .background {
-            if isAnySelected {
-                Capsule()
-                    .fill(Color.white.opacity(0.10))
-                    .overlay(
-                        Capsule().stroke(Color.black.opacity(0.10), lineWidth: 1)
-                            .allowsHitTesting(false)
-                    )
-                    .overlay(
-                        Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1)
-                            .allowsHitTesting(false)
-                    )
-            }
-        }
-        .animation(nil, value: isAnySelected)
-        .contentShape(Capsule())
-    }
-
-    @ViewBuilder
-    private func lanRemoteTabsCluster(
-        _ manifests: [LANSharedTabManifest],
-        iconScale: Image.Scale,
-        barFont: Font,
-        tabHPad: CGFloat,
-        tabVPad: CGFloat,
-        toolbarForeground: Color,
-        tabsStripHeight: CGFloat
-    ) -> some View {
-        let grouped = Dictionary(grouping: manifests, by: deviceKey(for:))
-
-        // Stable ordering by device name.
-        let deviceKeys = grouped.keys.sorted { a, b in
-            a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-        }
-
-        ForEach(deviceKeys, id: \.self) { key in
-            let deviceManifests = (grouped[key] ?? []).sorted { a, b in
-                a.tabName.localizedCaseInsensitiveCompare(b.tabName) == .orderedAscending
-            }
-
-            if deviceManifests.count <= lanInlineThresholdPerDevice {
-                // Inline pills (1–2 tabs)
-                ForEach(deviceManifests, id: \.shareId) { manifest in
-                    Button {
-                        selectLANManifest(manifest)
-                    } label: {
-                        lanRemoteTabPill(
-                            manifest: manifest,
-                            isSelected: selectedLANShareId == manifest.shareId,
-                            iconScale: iconScale,
-                            barFont: barFont,
-                            tabHPad: tabHPad,
-                            tabVPad: tabVPad,
-                            toolbarForeground: toolbarForeground,
-                            tabsStripHeight: tabsStripHeight
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .animation(nil, value: selectedLANShareId)
-                    .contextMenu {
-                        Button {
-                            requestLANImport(manifest)
-                        } label: {
-                            Label("Import Tab", systemImage: "square.and.arrow.down")
-                        }
-                    }
-                }
-            } else {
-                // Collapsed device menu (3+ tabs)
-                let isAnySelected = deviceManifests.contains(where: { $0.shareId == selectedLANShareId })
-
-                #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .pad {
-                    Menu {
-                        if isAnySelected {
-                            Button(role: .destructive) {
-                                clearLANMirrorSelection()
-                            } label: {
-                                Label("Stop Mirroring", systemImage: "xmark.circle")
-                            }
-                            Divider()
-                        }
-
-                        ForEach(deviceManifests, id: \.shareId) { manifest in
-                            let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                            Button {
-                                selectLANManifest(manifest)
-                            } label: {
-                                if selectedLANShareId == manifest.shareId {
-                                    Label(title, systemImage: "checkmark")
-                                } else {
-                                    Text(title)
-                                }
-                            }
-                        }
-
-                        Divider()
-
-                        ForEach(deviceManifests, id: \.shareId) { manifest in
-                            let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                            Button {
-                                requestLANImport(manifest)
-                            } label: {
-                                Label("Import “\(title)”", systemImage: "square.and.arrow.down")
-                            }
-                        }
-                    } label: {
-                        lanDeviceMenuPill(
-                            deviceName: key.name,
-                            deviceKind: key.kind,
-                            count: deviceManifests.count,
-                            showsChevron: true,
-                            isAnySelected: isAnySelected,
-                            iconScale: iconScale,
-                            barFont: barFont,
-                            tabHPad: tabHPad,
-                            tabVPad: tabVPad,
-                            toolbarForeground: toolbarForeground,
-                            tabsStripHeight: tabsStripHeight
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .animation(nil, value: selectedLANShareId)
-                } else {
-                    Menu {
-                        ForEach(deviceManifests, id: \.shareId) { manifest in
-                            let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                            Button {
-                                selectLANManifest(manifest)
-                            } label: {
-                                if selectedLANShareId == manifest.shareId {
-                                    Label(title, systemImage: "checkmark")
-                                } else {
-                                    Text(title)
-                                }
-                            }
-                        }
-
-                        Divider()
-
-                        ForEach(deviceManifests, id: \.shareId) { manifest in
-                            let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                            Button {
-                                requestLANImport(manifest)
-                            } label: {
-                                Label("Import “\(title)”", systemImage: "square.and.arrow.down")
-                            }
-                        }
-                    } label: {
-                        lanDeviceMenuPill(
-                            deviceName: key.name,
-                            deviceKind: key.kind,
-                            count: deviceManifests.count,
-                            showsChevron: true,
-                            isAnySelected: isAnySelected,
-                            iconScale: iconScale,
-                            barFont: barFont,
-                            tabHPad: tabHPad,
-                            tabVPad: tabVPad,
-                            toolbarForeground: toolbarForeground,
-                            tabsStripHeight: tabsStripHeight
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .animation(nil, value: selectedLANShareId)
-                }
-                #else
-                Menu {
-                    ForEach(deviceManifests, id: \.shareId) { manifest in
-                        let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                        Button {
-                            selectLANManifest(manifest)
-                        } label: {
-                            if selectedLANShareId == manifest.shareId {
-                                Label(title, systemImage: "checkmark")
-                            } else {
-                                Text(title)
-                            }
-                        }
-                    }
-
-                    Divider()
-
-                    ForEach(deviceManifests, id: \.shareId) { manifest in
-                        let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                        Button {
-                            requestLANImport(manifest)
-                        } label: {
-                            Label("Import “\(title)”", systemImage: "square.and.arrow.down")
-                        }
-                    }
-                } label: {
-                    lanDeviceMenuPill(
-                        deviceName: key.name,
-                        deviceKind: key.kind,
-                        count: deviceManifests.count,
-                        showsChevron: true,
-                        isAnySelected: isAnySelected,
-                        iconScale: iconScale,
-                        barFont: barFont,
-                        tabHPad: tabHPad,
-                        tabVPad: tabVPad,
-                        toolbarForeground: toolbarForeground,
-                        tabsStripHeight: tabsStripHeight
-                    )
-                }
-                .menuStyle(.borderlessButton)
-                .buttonStyle(.plain)
-                .animation(nil, value: selectedLANShareId)
-                #endif
-            }
-        }
-    }
-        
-
-    @ViewBuilder
-    private func syncedRemoteTabsCluster(
-        _ manifests: [SyncedTabManifest],
-        iconScale: Image.Scale,
-        barFont: Font,
-        tabHPad: CGFloat,
-        tabVPad: CGFloat,
-        toolbarForeground: Color,
-        tabsStripHeight: CGFloat
-    ) -> some View {
-        let byDevice = Dictionary(grouping: manifests, by: \.deviceName)
-        let deviceNames = byDevice.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-
-        ForEach(deviceNames, id: \.self) { deviceName in
-            let deviceManifests = (byDevice[deviceName] ?? []).sorted {
-                $0.tabName.localizedCaseInsensitiveCompare($1.tabName) == .orderedAscending
-            }
-
-            if deviceManifests.count <= lanInlineThresholdPerDevice {
-                ForEach(deviceManifests) { manifest in
-                    Button {
-                        joinSyncedTab(manifest)
-                    } label: {
-                        syncedRemoteTabPill(
-                            manifest: manifest,
-                            iconScale: iconScale,
-                            barFont: barFont,
-                            tabHPad: tabHPad,
-                            tabVPad: tabVPad,
-                            toolbarForeground: toolbarForeground,
-                            tabsStripHeight: tabsStripHeight
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .help("Join \"\(manifest.tabName)\" from \(manifest.deviceName)")
-                }
-            } else {
-                Menu {
-                    ForEach(deviceManifests) { manifest in
-                        let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                        Button {
-                            joinSyncedTab(manifest)
-                        } label: {
-                            Label("Join \"\(title)\"", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                    }
-                } label: {
-                    lanDeviceMenuPill(
-                        deviceName: deviceName,
-                        deviceKind: nil,
-                        count: deviceManifests.count,
-                        showsChevron: true,
-                        isAnySelected: false,
-                        iconScale: iconScale,
-                        barFont: barFont,
-                        tabHPad: tabHPad,
-                        tabVPad: tabVPad,
-                        toolbarForeground: toolbarForeground,
-                        tabsStripHeight: tabsStripHeight
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func syncedTabsMenuButton(
-        _ manifests: [SyncedTabManifest],
-        tabHPad: CGFloat,
-        tabVPad: CGFloat,
-        toolbarForeground: Color,
-        tabsStripHeight: CGFloat
-    ) -> some View {
-        let byDevice = Dictionary(grouping: manifests, by: \.deviceName)
-        let deviceNames = byDevice.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        let pillLabel = HStack(spacing: 5) {
-            Image(systemName: SyncMirrorPresentation.syncIconName(isSubscriber: false))
-                .imageScale(.small)
-            Text("Sync")
-                .font(.caption.weight(.semibold))
-                .fixedSize()
-        }
-            .foregroundStyle(SyncMirrorPresentation.syncColor)
-            .padding(.horizontal, tabHPad)
-            .padding(.vertical, tabVPad)
-            .frame(height: tabsStripHeight)
-            .background { Capsule().strokeBorder(SyncMirrorPresentation.syncColor.opacity(0.45), lineWidth: 1) }
-            .contentShape(Capsule())
-            .fixedSize(horizontal: true, vertical: false)
-
-        #if os(iOS)
-        Menu {
-            ForEach(deviceNames, id: \.self) { deviceName in
-                let deviceManifests = (byDevice[deviceName] ?? []).sorted {
-                    $0.tabName.localizedCaseInsensitiveCompare($1.tabName) == .orderedAscending
-                }
-                Section(deviceName) {
-                    ForEach(deviceManifests) { manifest in
-                        let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                        Button { joinSyncedTab(manifest) } label: {
-                            Label("Join \"\(title)\"", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                    }
-                }
-            }
-        } label: { pillLabel }
-        .buttonStyle(.plain)
-        #else
-        SyncedTabsMacOSPill(
-            manifests: manifests,
-            tabHPad: tabHPad,
-            tabVPad: tabVPad,
-            toolbarForeground: toolbarForeground,
-            tabsStripHeight: tabsStripHeight,
-            onJoin: joinSyncedTab
-        )
-        #endif
-    }
-
-    @ViewBuilder
-    private func lanMirrorMenuButton(
-        _ manifests: [LANSharedTabManifest],
-        tabHPad: CGFloat,
-        tabVPad: CGFloat,
-        toolbarForeground: Color,
-        tabsStripHeight: CGFloat
-    ) -> some View {
-        let grouped = Dictionary(grouping: manifests, by: deviceKey(for:))
-        let deviceKeys = grouped.keys.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let isAnySelected = manifests.contains(where: { $0.shareId == selectedLANShareId })
-        let pillLabel = HStack(spacing: 5) {
-            Image(systemName: SyncMirrorPresentation.mirrorIconName)
-                .imageScale(.small)
-            Text("Mirror")
-                .font(.caption.weight(.semibold))
-                .fixedSize()
-        }
-            .foregroundStyle(isAnySelected ? SyncMirrorPresentation.mirrorColor : SyncMirrorPresentation.mirrorColor.opacity(0.75))
-            .padding(.horizontal, tabHPad)
-            .padding(.vertical, tabVPad)
-            .frame(height: tabsStripHeight)
-            .background { Capsule().strokeBorder(SyncMirrorPresentation.mirrorColor.opacity(0.45), lineWidth: 1) }
-            .contentShape(Capsule())
-            .fixedSize(horizontal: true, vertical: false)
-
-        #if os(iOS)
-        Menu {
-            if isAnySelected {
-                Button(role: .destructive) { clearLANMirrorSelection() } label: {
-                    Label("Stop Mirroring", systemImage: "xmark.circle")
-                }
-            }
-            ForEach(deviceKeys, id: \.self) { key in
-                let deviceManifests = (grouped[key] ?? []).sorted {
-                    $0.tabName.localizedCaseInsensitiveCompare($1.tabName) == .orderedAscending
-                }
-                Section(key.name) {
-                    ForEach(deviceManifests, id: \.shareId) { manifest in
-                        let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                        Button { selectLANManifest(manifest) } label: {
-                            if selectedLANShareId == manifest.shareId {
-                                Label(title, systemImage: "checkmark")
-                            } else { Text(title) }
-                        }
-                    }
-                }
-            }
-            Section("Import") {
-                ForEach(deviceKeys, id: \.self) { key in
-                    let deviceManifests = (grouped[key] ?? []).sorted {
-                        $0.tabName.localizedCaseInsensitiveCompare($1.tabName) == .orderedAscending
-                    }
-                    ForEach(deviceManifests, id: \.shareId) { manifest in
-                        let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                        Button { requestLANImport(manifest) } label: {
-                            Label("Import \"\(title)\" from \(manifest.deviceName)", systemImage: "square.and.arrow.down")
-                        }
-                    }
-                }
-            }
-        } label: { pillLabel }
-        .buttonStyle(.plain)
-        .animation(nil, value: selectedLANShareId)
-        #else
-        LANMirrorMacOSPill(
-            manifests: manifests,
-            tabHPad: tabHPad,
-            tabVPad: tabVPad,
-            toolbarForeground: toolbarForeground,
-            tabsStripHeight: tabsStripHeight,
-            selectedLANShareId: selectedLANShareId,
-            onSelect: selectLANManifest,
-            onClearSelection: clearLANMirrorSelection,
-            onImport: requestLANImport
-        )
-        #endif
-    }
-
-    private func syncedRemoteTabPill(
-        manifest: SyncedTabManifest,
-        iconScale: Image.Scale,
-        barFont: Font,
-        tabHPad: CGFloat,
-        tabVPad: CGFloat,
-        toolbarForeground: Color,
-        tabsStripHeight: CGFloat
-    ) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .imageScale(.small)
-                .foregroundStyle(toolbarForeground.opacity(0.82))
-
-            HStack(spacing: 6) {
-                Text(manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName)
-                    .font(barFont)
-                    .foregroundStyle(toolbarForeground.opacity(0.88))
-                    .lineLimit(1)
-
-                Text("•")
-                    .font(barFont)
-                    .foregroundStyle(toolbarForeground.opacity(0.55))
-
-                Text(manifest.deviceName)
-                    .font(barFont.weight(.regular))
-                    .foregroundStyle(toolbarForeground.opacity(0.58))
-                    .lineLimit(1)
-            }
-            .layoutPriority(1)
-        }
-        .padding(.horizontal, tabHPad)
-        .padding(.vertical, tabVPad)
-        .frame(height: tabsStripHeight)
-        .background {
-            Capsule()
-                .strokeBorder(toolbarForeground.opacity(0.22), lineWidth: 1)
-        }
-        .contentShape(Capsule())
-    }
-
-    @ViewBuilder
     private func localTabSyncMirrorBadge(idx: Int, isSelected: Bool, toolbarForeground: Color) -> some View {
         let isSynced = tabs[idx].syncGroupID != nil
         let isMirror = tabs[idx].lanMirrorShareId != nil
@@ -1142,10 +731,15 @@ struct DashboardTopToolbarView: View {
                         toolbarForeground: toolbarForeground,
                         isSelected: isSelected
                     ))
-                if state == .stale {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                if let label = SharedTabWording.badge(
+                    isOwner: tabs[idx].syncIsOwner, hostName: tabs[idx].syncOwnerDeviceName,
+                    state: state, isViewOnly: viewModes.isViewOnly(tabs[idx])
+                ) {
+                    Text(label)
+                        .font(.caption2)
+                        .foregroundStyle(state == .orphaned ? AnyShapeStyle(.red) : AnyShapeStyle(toolbarForeground.opacity(0.65)))
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
         } else if isMirror {
@@ -1153,67 +747,6 @@ struct DashboardTopToolbarView: View {
                 .imageScale(.small)
                 .foregroundStyle(SyncMirrorPresentation.mirrorBadgeColor(isSelected: isSelected))
         }
-    }
-
-    @ViewBuilder
-    private func lanRemoteTabPill(
-        manifest: LANSharedTabManifest,
-        isSelected: Bool,
-        iconScale: Image.Scale,
-        barFont: Font,
-        tabHPad: CGFloat,
-        tabVPad: CGFloat,
-        toolbarForeground: Color,
-        tabsStripHeight: CGFloat
-    ) -> some View {
-        // Match the visual style of local tabs: Capsule + subtle selected glass.
-        // LAN tabs still show a small wifi/device hint, but keep the same geometry.
-        HStack(spacing: 6) {
-            Image(systemName: "wifi")
-                .imageScale(.small)
-                .foregroundStyle(toolbarForeground.opacity(isSelected ? 1.0 : 0.82))
-
-            HStack(spacing: 6) {
-                Text(manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName)
-                    .font(barFont)
-                    .foregroundStyle(toolbarForeground.opacity(isSelected ? 1.0 : 0.88))
-                    .lineLimit(1)
-
-                Text("•")
-                    .font(barFont)
-                    .foregroundStyle(toolbarForeground.opacity(0.55))
-
-                Text(manifest.deviceName)
-                    .font(barFont.weight(.regular))
-                    .font(.caption2)
-                    .foregroundStyle(toolbarForeground.opacity(isSelected ? 0.70 : 0.58))
-                    .lineLimit(1)
-            }
-            .layoutPriority(1)
-
-            Image(systemName: deviceIconName(for: manifest.deviceKind, fallbackDeviceName: manifest.deviceName))
-                .imageScale(.small)
-                .foregroundStyle(toolbarForeground.opacity(0.60))
-        }
-        .padding(.horizontal, tabHPad)
-        .padding(.vertical, tabVPad)
-        .frame(height: tabsStripHeight)
-        .background {
-            if isSelected {
-                Capsule()
-                    .fill(Color.white.opacity(0.10))
-                    .overlay(
-                        Capsule().stroke(Color.black.opacity(0.10), lineWidth: 1)
-                            .allowsHitTesting(false)
-                    )
-                    .overlay(
-                        Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1)
-                            .allowsHitTesting(false)
-                    )
-            }
-        }
-        .animation(nil, value: isSelected)
-        .contentShape(Capsule())
     }
 
     private struct LocalTabDropDelegate: DropDelegate {
@@ -1999,7 +1532,7 @@ struct DashboardTopToolbarView: View {
                 ToolbarPopoverMenuRow(
                     title: "Canvas Size…",
                     systemImage: "aspectratio",
-                    isEnabled: !mirrorSelected
+                    isEnabled: !mirrorSelected && !(selectedTabSafe.map(viewModes.isViewOnly) ?? false)
                 ) {
                     runFromMorePopover { presentCanvasSizeForTab(selectedTabIndex) }
                 }
@@ -2102,7 +1635,7 @@ struct DashboardTopToolbarView: View {
                 .fixedSize(horizontal: !truncatesTabName, vertical: true)
             }
             .buttonStyle(ToolbarIconButtonStyle())
-            .accessibilityLabel(hasOwnAutomation ? "\(tab.name), automation synced from another computer" : tab.name)
+            .accessibilityLabel(hasOwnAutomation ? "\(tab.name), automation from another computer" : tab.name)
             .accessibilityHint("Switches tab.")
             .help("Switch tab")
             .popover(isPresented: $showAutomationScopePopover, arrowEdge: .bottom) {
@@ -2423,6 +1956,7 @@ struct DashboardTopToolbarView: View {
                                                         } label: {
                                                             Label("Rename Tab…", systemImage: "pencil")
                                                         }
+                                                        .disabled(tabs.indices.contains(idx) && viewModes.isViewOnly(tabs[idx]))
                                                         Button { duplicateTab(idx) } label: { Label("Duplicate Tab", systemImage: "square.on.square") }
                                                         Button {
                                                             openTabSettings(forTabAt: idx)
@@ -2434,38 +1968,13 @@ struct DashboardTopToolbarView: View {
                                                         } label: {
                                                             Label("Canvas Size…", systemImage: "aspectratio")
                                                         }
+                                                        .disabled(tabs.indices.contains(idx) && viewModes.isViewOnly(tabs[idx]))
                                                         Divider()
-                                                        if tabs.indices.contains(idx), tabs[idx].syncGroupID != nil {
-                                                            // Lost its host, or still waits for a choice between two versions.
-                                                            let isOrphanedSubscriber = !tabs[idx].syncIsOwner && lanService.uncomparedSyncGroupIDs.contains(tabs[idx].syncGroupID ?? "")
-                                                            if isOrphanedSubscriber {
-                                                                Button {
-                                                                    reconnectSyncedTab(idx)
-                                                                } label: {
-                                                                    Label("Reconnect to Host", systemImage: "arrow.triangle.2.circlepath")
-                                                                }
-                                                            }
-                                                            Button {
-                                                                let isSubscriber = tabs.indices.contains(idx) && !tabs[idx].syncIsOwner
-                                                                if isOrphanedSubscriber || !isSubscriber {
-                                                                    stopSyncingTab(idx)
-                                                                } else {
-                                                                    requestDeleteTab(at: idx)
-                                                                }
-                                                            } label: {
-                                                                Label(isOrphanedSubscriber ? "Keep as Local" : "Disconnect from Sync", systemImage: "link.badge.minus")
-                                                            }
-                                                        } else {
-                                                            Button {
-                                                                makeSyncedTab(idx)
-                                                            } label: {
-                                                                Label("Make Synced Tab", systemImage: "arrow.triangle.2.circlepath")
-                                                            }
-                                                        }
+                                                        sharedTabMenuItems(at: idx)
                                                         Divider()
-                                                        Button(role: .destructive) { deleteTab(idx) } label: { Label("Delete Tab", systemImage: "trash") }
+                                                        Button(role: .destructive) { deleteFromMenu(at: idx) } label: { Label("Delete Tab", systemImage: "trash") }
                                                     } else {
-                                                        Text("LAN mirrored tab")
+                                                        Text("Tab from another computer")
                                                         Divider()
                                                         Button(role: .destructive) { deleteTab(idx) } label: { Label("Delete Tab", systemImage: "trash") }
                                                     }
@@ -2601,31 +2110,12 @@ struct DashboardTopToolbarView: View {
                         .clipped()
                         .layoutPriority(1)
 
-                        let hasSynced = !lanService.syncedRemoteManifests.isEmpty
-                        let hasLAN = lanSharingEnabled && !lanRemoteTabsForUI.isEmpty
-                        if hasSynced || hasLAN {
+                        if lanSharingEnabled {
                             Rectangle()
                                 .fill(toolbarForeground.opacity(0.25))
                                 .frame(width: 1, height: tabsStripHeight * 0.65)
                                 .allowsHitTesting(false)
-                            if hasSynced {
-                                syncedTabsMenuButton(
-                                    lanService.syncedRemoteManifests,
-                                    tabHPad: tabHPad,
-                                    tabVPad: tabVPad,
-                                    toolbarForeground: toolbarForeground,
-                                    tabsStripHeight: tabsStripHeight
-                                )
-                            }
-                            if hasLAN {
-                                lanMirrorMenuButton(
-                                    lanRemoteTabsForUI,
-                                    tabHPad: tabHPad,
-                                    tabVPad: tabVPad,
-                                    toolbarForeground: toolbarForeground,
-                                    tabsStripHeight: tabsStripHeight
-                                )
-                            }
+                            otherComputersButton(lanRemoteTabsForUI, tabHPad: tabHPad, tabsStripHeight: tabsStripHeight)
                         }
 
                         Button {
@@ -2885,51 +2375,11 @@ struct DashboardTopToolbarView: View {
                 clearLANMirrorSelection()
             }
         }
-        .confirmationDialog(
-            {
-                let isSubscriber = pendingDeleteLocalTabIndex.map { idx in
-                    tabs.indices.contains(idx) && tabs[idx].syncGroupID != nil && !tabs[idx].syncIsOwner
-                } ?? false
-                return isSubscriber ? "Disconnect from sync?" : "Delete this tab?"
-            }(),
-            isPresented: $showDeleteTabConfirm,
-            titleVisibility: .visible
-        ) {
-            let isSubscriber = pendingDeleteLocalTabIndex.map { idx in
-                tabs.indices.contains(idx) && tabs[idx].syncGroupID != nil && !tabs[idx].syncIsOwner
-            } ?? false
-            if isSubscriber {
-                Button("Keep as Local") {
-                    if let idx = pendingDeleteLocalTabIndex { stopSyncingTab(idx) }
-                    pendingDeleteLocalTabIndex = nil
-                }
-                Button("Remove Tab", role: .destructive) {
-                    if let idx = pendingDeleteLocalTabIndex { deleteTab(idx) }
-                    pendingDeleteLocalTabIndex = nil
-                }
-            } else {
-                Button("Delete Tab", role: .destructive) {
-                    if let idx = pendingDeleteLocalTabIndex { deleteTab(idx) }
-                    pendingDeleteLocalTabIndex = nil
-                }
-            }
-            Button("Cancel", role: .cancel) {
-                pendingDeleteLocalTabIndex = nil
-            }
-        } message: {
-            if let idx = pendingDeleteLocalTabIndex, tabs.indices.contains(idx) {
-                let isSubscriber = tabs[idx].syncGroupID != nil && !tabs[idx].syncIsOwner
-                if isSubscriber {
-                    Text("You’ll stop receiving updates from ‘\(tabs[idx].name)’. Keep a local copy or remove it.")
-                } else {
-                    Text("‘\(tabs[idx].name)’ and its tiles will be removed. You can undo this.")
-                }
-            }
-        }
         .onDisappear {
             cancelAllScheduledToolbarTasks()
         }
         .background(menuCommandReceivers)
+        .background(withTabQuestion(Color.clear))
         #else
         // iOS/iPadOS:
         ZStack {
@@ -3052,51 +2502,11 @@ struct DashboardTopToolbarView: View {
                 clearLANMirrorSelection()
             }
         }
-        .confirmationDialog(
-            {
-                let isSubscriber = pendingDeleteLocalTabIndex.map { idx in
-                    tabs.indices.contains(idx) && tabs[idx].syncGroupID != nil && !tabs[idx].syncIsOwner
-                } ?? false
-                return isSubscriber ? "Disconnect from sync?" : "Delete this tab?"
-            }(),
-            isPresented: $showDeleteTabConfirm,
-            titleVisibility: .visible
-        ) {
-            let isSubscriber = pendingDeleteLocalTabIndex.map { idx in
-                tabs.indices.contains(idx) && tabs[idx].syncGroupID != nil && !tabs[idx].syncIsOwner
-            } ?? false
-            if isSubscriber {
-                Button("Keep as Local") {
-                    if let idx = pendingDeleteLocalTabIndex { stopSyncingTab(idx) }
-                    pendingDeleteLocalTabIndex = nil
-                }
-                Button("Remove Tab", role: .destructive) {
-                    if let idx = pendingDeleteLocalTabIndex { deleteTab(idx) }
-                    pendingDeleteLocalTabIndex = nil
-                }
-            } else {
-                Button("Delete Tab", role: .destructive) {
-                    if let idx = pendingDeleteLocalTabIndex { deleteTab(idx) }
-                    pendingDeleteLocalTabIndex = nil
-                }
-            }
-            Button("Cancel", role: .cancel) {
-                pendingDeleteLocalTabIndex = nil
-            }
-        } message: {
-            if let idx = pendingDeleteLocalTabIndex, tabs.indices.contains(idx) {
-                let isSubscriber = tabs[idx].syncGroupID != nil && !tabs[idx].syncIsOwner
-                if isSubscriber {
-                    Text("You’ll stop receiving updates from ‘\(tabs[idx].name)’. Keep a local copy or remove it.")
-                } else {
-                    Text("‘\(tabs[idx].name)’ and its tiles will be removed. You can undo this.")
-                }
-            }
-        }
         .onDisappear {
             cancelAllScheduledToolbarTasks()
         }
         .background(menuCommandReceivers)
+        .background(withTabQuestion(Color.clear))
         #endif
     }
     #if os(iOS)
@@ -3310,28 +2720,13 @@ struct DashboardTopToolbarView: View {
                                                 } label: {
                                                     Label("Canvas Size…", systemImage: "aspectratio")
                                                 }
+                                                .disabled(tabs.indices.contains(idx) && viewModes.isViewOnly(tabs[idx]))
                                                 Divider()
-                                                if tabs.indices.contains(idx), tabs[idx].syncGroupID != nil {
-                                                    Button {
-                                                        if tabs[idx].syncIsOwner {
-                                                            stopSyncingTab(idx)
-                                                        } else {
-                                                            requestDeleteTab(at: idx)
-                                                        }
-                                                    } label: {
-                                                        Label("Stop Syncing", systemImage: "arrow.triangle.2.circlepath.circle.fill")
-                                                    }
-                                                } else {
-                                                    Button {
-                                                        makeSyncedTab(idx)
-                                                    } label: {
-                                                        Label("Make Synced Tab", systemImage: "arrow.triangle.2.circlepath")
-                                                    }
-                                                }
+                                                sharedTabMenuItems(at: idx)
                                                 Divider()
-                                                Button(role: .destructive) { deleteTab(idx) } label: { Label("Delete Tab", systemImage: "trash") }
+                                                Button(role: .destructive) { deleteFromMenu(at: idx) } label: { Label("Delete Tab", systemImage: "trash") }
                                             } else {
-                                                Text("LAN mirrored tab")
+                                                Text("Tab from another computer")
                                                 Divider()
                                                 Button(role: .destructive) { deleteTab(idx) } label: { Label("Delete Tab", systemImage: "trash") }
                                             }
@@ -3369,32 +2764,11 @@ struct DashboardTopToolbarView: View {
             .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
             .tutorialAnchor("root.tabs")
 
-            let hasSynced = !lanService.syncedRemoteManifests.isEmpty
-            let hasLAN = lanSharingEnabled && !lanRemoteTabsForUI.isEmpty
-            if hasSynced || hasLAN {
-                HStack(spacing: 4) {
-                    if hasSynced {
-                        syncedTabsMenuButton(
-                            lanService.syncedRemoteManifests,
-                            tabHPad: tabHPad,
-                            tabVPad: tabVPad,
-                            toolbarForeground: toolbarForeground,
-                            tabsStripHeight: tabsStripHeight
-                        )
-                    }
-                    if hasLAN {
-                        lanMirrorMenuButton(
-                            lanRemoteTabsForUI,
-                            tabHPad: tabHPad,
-                            tabVPad: tabVPad,
-                            toolbarForeground: toolbarForeground,
-                            tabsStripHeight: tabsStripHeight
-                        )
-                    }
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 8)
-                .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
+            if lanSharingEnabled {
+                otherComputersButton(lanRemoteTabsForUI, tabHPad: tabHPad, tabsStripHeight: tabsStripHeight)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 8)
+                    .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
             }
 
             Spacer(minLength: 6)
@@ -3838,190 +3212,6 @@ private struct ToolbarIconButtonStyle: ButtonStyle {
             .animation(.spring(duration: 0.3, bounce: 0), value: configuration.isPressed)
     }
 }
-
-
-
-// MARK: - macOS pill popover buttons (Button+popover instead of Menu, which is unreliable in nested pill HUD)
-
-#if os(macOS)
-private struct SyncedTabsMacOSPill: View {
-    let manifests: [SyncedTabManifest]
-    let tabHPad: CGFloat
-    let tabVPad: CGFloat
-    let toolbarForeground: Color
-    let tabsStripHeight: CGFloat
-    let onJoin: (SyncedTabManifest) -> Void
-
-    @State private var isPresented = false
-
-    var body: some View {
-        let byDevice = Dictionary(grouping: manifests, by: \.deviceName)
-        let deviceNames = byDevice.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-
-        Button { isPresented.toggle() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: SyncMirrorPresentation.syncIconName(isSubscriber: false))
-                    .imageScale(.small)
-                Text("Sync")
-                    .font(.caption.weight(.semibold))
-                    .fixedSize()
-            }
-                .foregroundStyle(SyncMirrorPresentation.syncColor)
-                .padding(.horizontal, tabHPad)
-                .padding(.vertical, tabVPad)
-                .frame(height: tabsStripHeight)
-                .background { Capsule().strokeBorder(SyncMirrorPresentation.syncColor.opacity(0.45), lineWidth: 1) }
-                .contentShape(Capsule())
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .buttonStyle(.plain)
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(deviceNames, id: \.self) { deviceName in
-                    let deviceManifests = (byDevice[deviceName] ?? []).sorted {
-                        $0.tabName.localizedCaseInsensitiveCompare($1.tabName) == .orderedAscending
-                    }
-                    Text(deviceName)
-                        .font(.caption).fontWeight(.semibold)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 10)
-                        .padding(.bottom, 2)
-                    ForEach(deviceManifests) { manifest in
-                        let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                        Button {
-                            onJoin(manifest)
-                            isPresented = false
-                        } label: {
-                            Label("Join \"\(title)\"", systemImage: "arrow.triangle.2.circlepath")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 3)
-                    }
-                }
-            }
-            .padding(.bottom, 8)
-            .frame(minWidth: 200)
-        }
-    }
-}
-
-private struct LANMirrorMacOSPill: View {
-    let manifests: [LANSharedTabManifest]
-    let tabHPad: CGFloat
-    let tabVPad: CGFloat
-    let toolbarForeground: Color
-    let tabsStripHeight: CGFloat
-    let selectedLANShareId: String?
-    let onSelect: (LANSharedTabManifest) -> Void
-    let onClearSelection: () -> Void
-    let onImport: (LANSharedTabManifest) -> Void
-
-    @State private var isPresented = false
-
-    var body: some View {
-        let byDevice = Dictionary(grouping: manifests, by: \.deviceName)
-        let deviceNames = byDevice.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        let isAnySelected = manifests.contains(where: { $0.shareId == selectedLANShareId })
-
-        Button { isPresented.toggle() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: SyncMirrorPresentation.mirrorIconName)
-                    .imageScale(.small)
-                Text("Mirror")
-                    .font(.caption.weight(.semibold))
-                    .fixedSize()
-            }
-                .foregroundStyle(isAnySelected ? SyncMirrorPresentation.mirrorColor : SyncMirrorPresentation.mirrorColor.opacity(0.75))
-                .padding(.horizontal, tabHPad)
-                .padding(.vertical, tabVPad)
-                .frame(height: tabsStripHeight)
-                .background { Capsule().strokeBorder(SyncMirrorPresentation.mirrorColor.opacity(0.45), lineWidth: 1) }
-                .contentShape(Capsule())
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .buttonStyle(.plain)
-        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 0) {
-                if isAnySelected {
-                    Button(role: .destructive) {
-                        onClearSelection()
-                        isPresented = false
-                    } label: {
-                        Label("Stop Mirroring", systemImage: "xmark.circle")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    Divider().padding(.horizontal, 12)
-                }
-                ForEach(deviceNames, id: \.self) { deviceName in
-                    let deviceManifests = (byDevice[deviceName] ?? []).sorted {
-                        $0.tabName.localizedCaseInsensitiveCompare($1.tabName) == .orderedAscending
-                    }
-                    Text(deviceName)
-                        .font(.caption).fontWeight(.semibold)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 10)
-                        .padding(.bottom, 2)
-                    ForEach(deviceManifests, id: \.shareId) { manifest in
-                        let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                        Button {
-                            onSelect(manifest)
-                            isPresented = false
-                        } label: {
-                            HStack {
-                                if selectedLANShareId == manifest.shareId {
-                                    Image(systemName: "checkmark").frame(width: 14)
-                                } else {
-                                    Color.clear.frame(width: 14)
-                                }
-                                Text(title)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 3)
-                    }
-                }
-                Divider().padding(.horizontal, 12).padding(.top, 6)
-                Text("Import")
-                    .font(.caption).fontWeight(.semibold)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .padding(.bottom, 2)
-                ForEach(deviceNames, id: \.self) { deviceName in
-                    let deviceManifests = (byDevice[deviceName] ?? []).sorted {
-                        $0.tabName.localizedCaseInsensitiveCompare($1.tabName) == .orderedAscending
-                    }
-                    ForEach(deviceManifests, id: \.shareId) { manifest in
-                        let title = manifest.tabName.isEmpty ? "Untitled Tab" : manifest.tabName
-                        Button {
-                            onImport(manifest)
-                            isPresented = false
-                        } label: {
-                            Label("Import \"\(title)\" from \(manifest.deviceName)", systemImage: "square.and.arrow.down")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 3)
-                    }
-                }
-            }
-            .padding(.bottom, 8)
-            .frame(minWidth: 240)
-        }
-        .animation(nil, value: selectedLANShareId)
-    }
-}
-#endif
 
 #if os(iOS)
 extension Notification.Name {

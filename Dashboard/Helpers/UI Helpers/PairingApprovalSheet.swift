@@ -22,15 +22,15 @@ struct PairingApprovalSheet: View {
                 Image(systemName: LANDeviceKind.iconName(for: request.payload.deviceKind, fallbackDeviceName: request.payload.deviceName))
                     .font(.system(size: 22))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\"\(request.payload.deviceName)\" wants to pair")
+                    Text("\"\(request.payload.deviceName)\" wants to link")
                         .font(.headline)
-                    Text("Requesting to \(request.payload.reason).")
+                    Text("It asks to \(request.payload.reason).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            Text("Review this device before allowing Relay sharing.")
+            Text("Linked computers can open the tabs you share. Approve only a computer you know.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
 

@@ -37,7 +37,7 @@ enum LiveModeInterruptionPolicy {
         if tabNames.count == 1 {
             return "\u{201C}\(tabNames[0])\u{201D} isn\u{2019}t updating. It stays on screen."
         }
-        return "\(tabNames.count) synced tabs aren\u{2019}t updating. They stay on screen."
+        return "\(tabNames.count) shared tabs aren\u{2019}t updating. They stay on screen."
     }
 
     /// A synced tab was edited here and on its host while they were apart. The question which
@@ -66,13 +66,13 @@ enum LiveModeInterruptionPolicy {
     }
 
     static func pairingBannerTitle(queuedCount: Int) -> String {
-        queuedCount > 1 ? "\(queuedCount) pairing requests waiting" : "Pairing request waiting"
+        queuedCount > 1 ? "\(queuedCount) computers want to link" : "A computer wants to link"
     }
 
     static func pairingBannerSubtitle(deviceName: String) -> String {
         let trimmed = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = trimmed.isEmpty ? "A device" : "\u{201C}\(trimmed)\u{201D}"
-        return "\(name) wants to pair. Nothing is allowed until you review it."
+        let name = trimmed.isEmpty ? "A computer" : "\u{201C}\(trimmed)\u{201D}"
+        return "\(name) wants to link with this computer. Nothing is allowed until you review it."
     }
 }
 

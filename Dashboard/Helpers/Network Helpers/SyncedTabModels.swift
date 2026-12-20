@@ -236,16 +236,26 @@ enum SyncReconnect {
     }
 
     /// `host` is the host's version as it would look here, with this computer's own gear choices.
+    /// A computer that only views the tab takes the host's version, unless it still has work of
+    /// its own from before that.
     static func outcome(
-        local: DashboardTab, host: DashboardTab, thisDeviceID: String, hostDeviceID: String?
+        local: DashboardTab, host: DashboardTab, thisDeviceID: String, hostDeviceID: String?, isViewOnly: Bool = false
     ) -> Outcome {
         if version(of: local) == version(of: host) || local.syncEditHash() == host.syncEditHash() { return .takeHost }
+        if isViewOnly, !hasOwnEdit(local, missingFrom: host, thisDeviceID: thisDeviceID) { return .takeHost }
         guard !local.syncEditStamps.isEmpty, !host.syncEditStamps.isEmpty else {
             return outcomeByLastEditor(local: local, host: host, thisDeviceID: thisDeviceID, hostDeviceID: hostDeviceID)
         }
         if holds(host.syncEditStamps, allOf: local.syncEditStamps) { return .takeHost }
         if holds(local.syncEditStamps, allOf: host.syncEditStamps) { return .keepLocal }
         return .ask
+    }
+
+    private static func hasOwnEdit(_ local: DashboardTab, missingFrom host: DashboardTab, thisDeviceID: String) -> Bool {
+        guard !local.syncEditStamps.isEmpty, !host.syncEditStamps.isEmpty else {
+            return local.syncLastEditedByDeviceID == thisDeviceID
+        }
+        return local.syncEditStamps[thisDeviceID] ?? 0 > host.syncEditStamps[thisDeviceID] ?? 0
     }
 
     private static func version(of tab: DashboardTab) -> SyncedTabVersion {

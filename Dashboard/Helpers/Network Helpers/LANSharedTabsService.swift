@@ -1110,6 +1110,7 @@ private func stopPollingTasks() {
 
     private func refreshSettingsCache(force: Bool = false) {
         let snap = Self.readLANSettings(from: defaults)
+        if didLoadSettingsCache, cachedSharingEnabled, !snap.sharingEnabled { tellOthersSharingStopped() }
         cachedSharingEnabled = snap.sharingEnabled
         cachedBrowserViewOnlyEnabled = snap.browserViewOnlyEnabled
         cachedBrowserListenPort = snap.browserListenPort
@@ -1392,6 +1393,13 @@ public func liveSubscriberDeviceIDs(for groupID: String) -> Set<String> {
     liveSubscribersByGroupID[groupID] ?? []
 }
 
+/// The names of the computers that have `groupID`, hosted here, open now.
+func computersWithTabOpen(_ groupID: String) -> [String] {
+    liveSubscriberDeviceIDs(for: groupID)
+        .map { SharedTabWording.computer(pairedDevices[$0]?.deviceName ?? "") }
+        .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+}
+
 /// Records that `deviceId` is currently subscribed to `groupID`, refreshing its expiry timer.
 /// Only called for callers that already passed isAuthorized() — see route()'s /syncedTabs
 /// handler — so an unpaired device can't claim subscriber status just by including a `joined`
@@ -1553,6 +1561,7 @@ init(
 
                     guard newSnap != oldSnap else { return }
 
+                    if oldSnap.sharingEnabled, !newSnap.sharingEnabled { self.tellOthersSharingStopped() }
                     self.cachedSharingEnabled = newSnap.sharingEnabled
                     self.cachedBrowserViewOnlyEnabled = newSnap.browserViewOnlyEnabled
                     self.cachedBrowserListenPort = newSnap.browserListenPort
@@ -1994,13 +2003,6 @@ public func markGroupAsRestoredJoined(_ groupID: String, hostDeviceID: String? =
     uncomparedSyncGroupIDs.insert(groupID)
 }
 
-/// Clears only the orphan flag for a group, keeping the join state intact so the subscriber
-/// can attempt to reconnect without fully leaving the sync group.
-public func clearOrphanState(for groupID: String) {
-    orphanedSyncGroupIDs.remove(groupID)
-    consecutiveGroupMisses[groupID] = 0
-}
-
 /// Clears orphan + join state for a group (call when the tab is removed or stops syncing locally).
 public func clearGroupJoinState(_ groupID: String) {
     SyncedTabVariableStore.shared.clear(groupID: groupID)
@@ -2025,9 +2027,19 @@ public func clearGroupJoinState(_ groupID: String) {
 func finishReconnecting(_ groupID: String, adopted: SyncedTabSnapshot?) {
     uncomparedSyncGroupIDs.remove(groupID)
     reconnectedSyncGroupIDs.remove(groupID)
+    removeIfPresent(\.orphanedSyncGroupIDs, groupID)
+    removeIfPresent(\.hostStoppedGroupIDs, groupID)
+    consecutiveGroupMisses[groupID] = 0
     // The version it replaces can have a higher number. Left here, that one would turn away the
     // host's next edits.
     if let adopted { localSyncedSnapshotsByGroupID[groupID] = adopted }
+}
+
+/// The host of `groupID` said it stopped sharing.
+func noteHostStopped(_ groupID: String) {
+    orphanedSyncGroupIDs.insert(groupID)
+    uncomparedSyncGroupIDs.insert(groupID)
+    hostStoppedGroupIDs.insert(groupID)
 }
 
 private func isHost(_ deviceID: String?, of groupID: String) -> Bool {
@@ -2200,15 +2212,29 @@ public func peerBaseURL(for groupID: String) -> URL? {
 public func pushSyncStop(groupID: String) async {
     refreshSettingsCache(force: true)
     guard fullRelaySharingEnabled else { return }
+    _ = await Self.fetchConcurrently(stopRequests(for: groupID))
+}
+
+/// Sharing was switched off here: the computers with a tab of this one open are told, so it
+/// doesn't just stand still there.
+private func tellOthersSharingStopped() {
+    // Built now: the other computers are forgotten once sharing is off.
+    let requests = localSyncedGroupIDs.sorted().flatMap(stopRequests)
+    guard !requests.isEmpty else { return }
+    Task { _ = await Self.fetchConcurrently(requests) }
+}
+
+private func stopRequests(for groupID: String) -> [(key: String, request: URLRequest)] {
     let payload = SyncedTabStopPayload(groupID: groupID, deviceID: deviceId, deviceName: deviceName)
-    guard let body = try? JSONEncoder().encode(payload) else { return }
+    guard let body = try? JSONEncoder().encode(payload) else { return [] }
     var requests: [(key: String, request: URLRequest)] = []
     for p in linkedPeers {
         if disabledPeerEndpointKeys.contains(p.endpointKey) { continue }
         guard let url = makePeerURL(host: p.host, port: p.port, path: "/syncedTab/stop") else { continue }
-        requests.append((p.endpointKey, makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")))
+        let request = makePeerRequest(url: url, method: "POST", body: body, contentType: "application/json")
+        requests.append(("\(p.endpointKey) \(groupID)", request))
     }
-    _ = await Self.fetchConcurrently(requests)
+    return requests
 }
 
 // Serializes concurrent pairing handshakes. activePairingRequest is a single-slot
@@ -2406,28 +2432,35 @@ func snapshotSources(for groupID: String) -> [Peer] {
 
 /// Fetches the full snapshot for `groupID` from a peer — used for "Join" and for fallback
 /// resync when polling discovers a newer manifest for a group we already hold.
-/// With `fromHostOnly`, another joined computer's copy won't do.
-public func fetchSyncedTabSnapshot(groupID: String, fromHostOnly: Bool = false) async -> SyncedTabSnapshot? {
+/// With `fromHostOnly`, another joined computer's copy won't do. When nobody has it, the answer
+/// says what's wrong with the host.
+func fetchSyncedTab(groupID: String, fromHostOnly: Bool = false) async -> Result<SyncedTabSnapshot, SyncedTabFetchProblem> {
     let tabName = syncedRemoteManifests.first(where: { $0.groupID == groupID })?.tabName
         ?? hostedSyncedManifests.first(where: { $0.groupID == groupID })?.tabName
-    let reason = tabName.map { "join \"\($0)\"" } ?? "join a Synced Tab"
+    let reason = tabName.map { "join \"\($0)\"" } ?? "open a shared tab"
 
-    for p in snapshotSources(for: groupID) where !fromHostOnly || p.endpointKey == syncedGroupOwnerEndpointKey[groupID] {
-        if disabledPeerEndpointKeys.contains(p.endpointKey) { continue }
-        guard await ensurePaired(with: p, reason: reason) else { continue }
-        guard let url = makePeerURL(host: p.host, port: p.port, path: "/syncedTab/\(groupID)") else { continue }
-        let req = makePeerRequest(url: url)
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { continue }
-            if let snapshot = try? JSONDecoder().decode(SyncedTabSnapshot.self, from: data) {
-                return snapshot
-            }
-        } catch {
-            continue
+    var hostProblem = SyncedTabFetchProblem.notOnNetwork
+    let hostKey = syncedGroupOwnerEndpointKey[groupID]
+    for p in snapshotSources(for: groupID) where !fromHostOnly || p.endpointKey == hostKey {
+        switch await fetchSyncedTab(groupID: groupID, from: p, reason: reason) {
+        case .success(let snapshot): return .success(snapshot)
+        case .failure(let problem): if p.endpointKey == hostKey { hostProblem = problem }
         }
     }
-    return nil
+    return .failure(hostProblem)
+}
+
+private func fetchSyncedTab(
+    groupID: String, from peer: Peer, reason: String
+) async -> Result<SyncedTabSnapshot, SyncedTabFetchProblem> {
+    if disabledPeerEndpointKeys.contains(peer.endpointKey) { return .failure(.turnedOffHere) }
+    guard await ensurePaired(with: peer, reason: reason) else { return .failure(.notLinked) }
+    guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/syncedTab/\(groupID)"),
+          let (data, response) = try? await URLSession.shared.data(for: makePeerRequest(url: url)),
+          let status = (response as? HTTPURLResponse)?.statusCode else { return .failure(.noAnswer) }
+    guard status == 200 else { return .failure(.from(status: status)) }
+    guard let snapshot = try? JSONDecoder().decode(SyncedTabSnapshot.self, from: data) else { return .failure(.unreadable) }
+    return .success(snapshot)
 }
 
 /// Provide rendered snapshot images for shared tabs (JPEG/PNG bytes).
@@ -2499,7 +2532,7 @@ public func fetchSharedTabPayload(shareId: String, from peer: Peer) async throws
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings › Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: SyncedTabFetchProblem.notLinked.message(hostName: peer.deviceName ?? "")]
         )
     }
 
@@ -2545,7 +2578,7 @@ public func fetchSharedTabImportBundle(shareId: String, from peer: Peer) async t
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings › Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: "\(peer.deviceName ?? "The other computer") didn\u{2019}t approve the link. Try again, and choose Approve there."]
         )
     }
     guard let url = makePeerURL(host: peer.host, port: peer.port, path: "/sharedTabBundle/\(shareId)") else {
@@ -2569,7 +2602,7 @@ public func fetchSharedTabImportBundle(shareId: String, from peer: Peer) async t
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings › Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: SyncedTabFetchProblem.notLinked.message(hostName: peer.deviceName ?? "")]
         )
     }
 
@@ -2632,7 +2665,7 @@ public func fetchSharedTabRender(shareId: String, from peer: Peer, attemptPairin
             throw NSError(
                 domain: "Relay.LAN",
                 code: 401,
-                userInfo: [NSLocalizedDescriptionKey: "Pairing request was denied or timed out. Try again, or check Settings › Linked Computers on the sharing device."]
+                userInfo: [NSLocalizedDescriptionKey: "\(peer.deviceName ?? "The other computer") didn\u{2019}t approve the link. Try again, and choose Approve there."]
             )
         }
     }
@@ -2647,7 +2680,7 @@ public func fetchSharedTabRender(shareId: String, from peer: Peer, attemptPairin
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings › Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: SyncedTabFetchProblem.notLinked.message(hostName: peer.deviceName ?? "")]
         )
     }
 
@@ -2672,7 +2705,7 @@ public func sendPeerNotification(_ notification: LANPeerNotificationRequest, to 
         throw NSError(
             domain: "Relay.LAN",
             code: 401,
-            userInfo: [NSLocalizedDescriptionKey: "Unauthorized (401). This device hasn't been approved by the sharing device. Try again to send a new pairing request, or check Settings › Linked Computers on the sharing device."]
+            userInfo: [NSLocalizedDescriptionKey: SyncedTabFetchProblem.notLinked.message(hostName: peer.deviceName ?? "")]
         )
     }
 
@@ -3470,9 +3503,7 @@ func route(request: String) -> Data {
         let hostID = hostDeviceIDByJoinedGroupID[payload.groupID]
         if joinedSyncGroupIDs.contains(payload.groupID),
            hostID == nil || hostID == headers["x-relay-device-id"] {
-            orphanedSyncGroupIDs.insert(payload.groupID)
-            uncomparedSyncGroupIDs.insert(payload.groupID)
-            hostStoppedGroupIDs.insert(payload.groupID)
+            noteHostStopped(payload.groupID)
         }
         return http200(json: Data("{\"ok\":true}".utf8))
     }
@@ -4634,7 +4665,7 @@ private func pollBatteryNamesOnce() async {
                                     reason: "runs an older Relay; update it there")
         case 401, 403:
             service.notePeerSharing(peerID: peer.deviceId, name: name, sharing: false,
-                                    reason: "has Relay sharing off, or isn\u{2019}t paired with this computer")
+                                    reason: "has Relay sharing off, or isn\u{2019}t linked with this computer")
         default:
             service.notePeerSharing(peerID: peer.deviceId, name: name, sharing: nil)
         }

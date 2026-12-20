@@ -10,10 +10,12 @@ import UniformTypeIdentifiers
 
 struct DashboardTabSettingsView: View {
     @Binding var tab: DashboardTab
+    let onSetViewOnly: (Bool) -> Void
     let onMakeSyncedTab: () -> Void
     let onStopSyncingTab: () -> Void
     let onResizeCanvas: (CGSize) -> Void
 
+    @ObservedObject private var viewModes = SyncedTabViewModes.shared
     @State private var selection: TabSettingsPage = .general
     #if os(iOS)
     private var isIPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -24,7 +26,7 @@ struct DashboardTabSettingsView: View {
             Text("Tab Settings")
                 .font(.title2.bold())
 
-            Text("Configure settings that apply to this tab, including canvas size, sync, Planning Center, and scheduling.")
+            Text("Configure settings that apply to this tab, including canvas size, sharing, Planning Center, and scheduling.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
@@ -40,11 +42,9 @@ struct DashboardTabSettingsView: View {
             Group {
                 switch selection {
                 case .general:
-                    TabGeneralSettingsView(tab: $tab, onMakeSyncedTab: onMakeSyncedTab, onStopSyncingTab: onStopSyncingTab, onResizeCanvas: onResizeCanvas)
-                case .planningCenter:
-                    PCOTabServiceConfigView(tab: $tab)
-                case .schedule:
-                    TabScheduleSettingsView(tab: $tab)
+                    TabGeneralSettingsView(tab: $tab, onSetViewOnly: onSetViewOnly, onMakeSyncedTab: onMakeSyncedTab, onStopSyncingTab: onStopSyncingTab, onResizeCanvas: onResizeCanvas)
+                case .planningCenter, .schedule:
+                    tabDataPage(selection)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -61,11 +61,9 @@ struct DashboardTabSettingsView: View {
                 Group {
                     switch selection {
                     case .general:
-                        TabGeneralSettingsView(tab: $tab, onMakeSyncedTab: onMakeSyncedTab, onStopSyncingTab: onStopSyncingTab, onResizeCanvas: onResizeCanvas)
-                    case .planningCenter:
-                        PCOTabServiceConfigView(tab: $tab)
-                    case .schedule:
-                        TabScheduleSettingsView(tab: $tab)
+                        TabGeneralSettingsView(tab: $tab, onSetViewOnly: onSetViewOnly, onMakeSyncedTab: onMakeSyncedTab, onStopSyncingTab: onStopSyncingTab, onResizeCanvas: onResizeCanvas)
+                    case .planningCenter, .schedule:
+                        tabDataPage(selection)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -83,11 +81,9 @@ struct DashboardTabSettingsView: View {
                         Group {
                             switch page {
                             case .general:
-                                TabGeneralSettingsView(tab: $tab, onMakeSyncedTab: onMakeSyncedTab, onStopSyncingTab: onStopSyncingTab, onResizeCanvas: onResizeCanvas)
-                            case .planningCenter:
-                                PCOTabServiceConfigView(tab: $tab)
-                            case .schedule:
-                                TabScheduleSettingsView(tab: $tab)
+                                TabGeneralSettingsView(tab: $tab, onSetViewOnly: onSetViewOnly, onMakeSyncedTab: onMakeSyncedTab, onStopSyncingTab: onStopSyncingTab, onResizeCanvas: onResizeCanvas)
+                            case .planningCenter, .schedule:
+                                tabDataPage(page)
                             }
                         }
                         .navigationTitle(page.rawValue)
@@ -103,6 +99,36 @@ struct DashboardTabSettingsView: View {
         #else
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         #endif
+    }
+
+    /// The pages whose settings are part of the tab, so every computer with it gets them.
+    @ViewBuilder
+    private func tabDataPage(_ page: TabSettingsPage) -> some View {
+        if viewModes.isViewOnly(tab) {
+            TabViewOnlyPage()
+        } else if page == .planningCenter {
+            PCOTabServiceConfigView(tab: $tab)
+        } else {
+            TabScheduleSettingsView(tab: $tab)
+        }
+    }
+}
+
+private struct TabViewOnlyPage: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("This computer only views this tab. To change these settings here, choose Edit under General.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
     }
 }
 
@@ -129,13 +155,16 @@ private struct TabGeneralSettingsView: View {
     @Binding var tab: DashboardTab
     @EnvironmentObject private var lanService: LANSharedTabsService
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var viewModes = SyncedTabViewModes.shared
+    let onSetViewOnly: (Bool) -> Void
     let onMakeSyncedTab: () -> Void
     let onStopSyncingTab: () -> Void
     let onResizeCanvas: (CGSize) -> Void
 
     @State private var widthText: String = ""
     @State private var heightText: String = ""
-    @State private var showsStopSyncConfirmation = false
+    /// Set while asking about stopping or leaving.
+    @State private var stopPrompt: SharedTabPrompt?
 
     private var currentCanvasSize: CGSize {
         tab.canvasSize ?? DashboardCanvasBoundsStore.shared.size
@@ -151,6 +180,7 @@ private struct TabGeneralSettingsView: View {
     /// current size. Called from Save, not as the user types — Cancel relies on this never
     /// having run so it can just dismiss without reverting anything.
     private func saveCanvasSizeIfChanged() {
+        guard !isViewOnly else { return }
         guard let width = Double(widthText), let height = Double(heightText) else { return }
         let clampedWidth = min(max(width, DashboardCanvasBoundsStore.minSize.width), DashboardCanvasBoundsStore.maxSize.width)
         let clampedHeight = min(max(height, DashboardCanvasBoundsStore.minSize.height), DashboardCanvasBoundsStore.maxSize.height)
@@ -165,6 +195,18 @@ private struct TabGeneralSettingsView: View {
     }
 
     private var isSynced: Bool { tab.syncGroupID != nil }
+    private var isViewOnly: Bool { viewModes.isViewOnly(tab) }
+    private var hostName: String { SharedTabWording.computer(tab.syncOwnerDeviceName) }
+
+    private var promptToStop: SharedTabPrompt {
+        guard tab.syncIsOwner else {
+            return SharedTabPrompt(
+                title: "Leave “\(tab.name)”?",
+                message: "It’s \(hostName)’s tab. You keep a copy that no longer updates. Nothing changes on \(hostName).")
+        }
+        return SharedTabWording.stopSharing(
+            tabName: tab.name, openOn: tab.syncGroupID.map(lanService.computersWithTabOpen) ?? [])
+    }
 
     private var pairedEnabledDevices: [PairedDevice] {
         lanService.pairedDevices.values
@@ -184,123 +226,123 @@ private struct TabGeneralSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("General")
                         .font(.title3.bold())
-                    Text("Tab-wide layout and sync. Sync can also be toggled from the tab's right-click menu.")
+                    Text("The tab's canvas size, and sharing it with your other computers. Sharing is also in the tab's right-click menu.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if tab.lanMirrorShareId != nil {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("This tab mirrors another device")
-                            .font(.headline)
-                        Text("Canvas size and sync are controlled by the host device, not from here.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.secondary.opacity(0.05))
-                    )
-                } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Canvas")
-                            .font(.headline)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Canvas")
+                        .font(.headline)
 
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Width")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("Width", text: $widthText)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 90)
-                            }
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Height")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("Height", text: $heightText)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 90)
-                            }
-                        }
-                    }
-                    .padding(14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.primary.opacity(0.05))
-                    )
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Toggle(isOn: Binding(
-                            get: { isSynced },
-                            set: { newValue in
-                                if newValue {
-                                    onMakeSyncedTab()
-                                } else if tab.syncIsOwner {
-                                    onStopSyncingTab()
-                                } else {
-                                    showsStopSyncConfirmation = true
-                                }
-                            }
-                        )) {
-                            Text("Sync This Tab")
-                                .font(.headline)
-                        }
-
-                        Text("Share this tab live with paired devices. Edits from any device appear on all of them.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if isSynced {
-                            Divider()
-
-                            Text("Devices")
-                                .font(.caption.weight(.semibold))
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Width")
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
+                            TextField("Width", text: $widthText)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 90)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Height")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextField("Height", text: $heightText)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 90)
+                        }
+                    }
+                }
+                .disabled(isViewOnly)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
 
-                            if pairedEnabledDevices.isEmpty {
-                                Text("No linked computers yet. Link computers in Settings › Linked Computers.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle(isOn: Binding(
+                        get: { isSynced },
+                        set: { newValue in
+                            if newValue {
+                                onMakeSyncedTab()
                             } else {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(pairedEnabledDevices, id: \.deviceId) { device in
-                                        HStack {
-                                            Text(device.deviceName)
-                                                .font(.subheadline)
-                                            Spacer()
-                                            if isLive(device) {
-                                                Label("Live", systemImage: "circle.fill")
-                                                    .font(.caption.weight(.semibold))
-                                                    .foregroundStyle(.green)
-                                                    .labelStyle(.titleAndIcon)
-                                            } else {
-                                                Text("Not open")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                            }
+                                stopPrompt = promptToStop
+                            }
+                        }
+                    )) {
+                        Text(isSynced && !tab.syncIsOwner ? "\(hostName)’s Tab" : "Share This Tab for Editing")
+                            .font(.headline)
+                    }
+
+                    Text(isSynced && !tab.syncIsOwner
+                         ? "You and \(hostName) see the same tab. Turn this off to leave it and keep a copy."
+                         : "Linked computers can open this tab and edit it with you. What anyone changes shows on every computer.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if isSynced {
+                        Divider()
+
+                        Picker("On this computer", selection: Binding(get: { isViewOnly }, set: onSetViewOnly)) {
+                            Text("Edit").tag(false)
+                            Text("View").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 320)
+
+                        Text(isViewOnly
+                             ? "The tab keeps updating. You can scroll its lists, but nothing you do here changes it or presses its buttons."
+                             : "Choose View to keep this tab up to date without changing it by accident. Other computers aren’t affected.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Divider()
+
+                        Text("Linked Computers")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+
+                        if pairedEnabledDevices.isEmpty {
+                            Text("No linked computers yet. Link computers in Settings › Linked Computers.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(pairedEnabledDevices, id: \.deviceId) { device in
+                                    HStack {
+                                        Text(device.deviceName)
+                                            .font(.subheadline)
+                                        Spacer()
+                                        if isLive(device) {
+                                            Label("Open now", systemImage: "circle.fill")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.green)
+                                                .labelStyle(.titleAndIcon)
+                                        } else {
+                                            Text("Not open")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
                                         }
                                     }
                                 }
                             }
-
-                            Text("Manage linked computers in Settings › Linked Computers.")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
                         }
+
+                        Text("Manage linked computers in Settings › Linked Computers.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.primary.opacity(0.05))
-                    )
                 }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -329,16 +371,17 @@ private struct TabGeneralSettingsView: View {
         .padding(.top, 12)
         }
         .confirmationDialog(
-            "Stop syncing this tab?",
-            isPresented: $showsStopSyncConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Stop Syncing", role: .destructive) {
+            stopPrompt?.title ?? "",
+            isPresented: Binding(get: { stopPrompt != nil }, set: { if !$0 { stopPrompt = nil } }),
+            titleVisibility: .visible,
+            presenting: stopPrompt
+        ) { _ in
+            Button(tab.syncIsOwner ? "Stop Sharing" : "Leave and Keep a Copy", role: .destructive) {
                 onStopSyncingTab()
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("You'll keep a local copy and stop receiving updates from other devices.")
+        } message: { prompt in
+            Text(prompt.message)
         }
     }
 }

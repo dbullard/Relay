@@ -159,6 +159,7 @@ struct DashboardRootView: View {
     @State private var pendingLearnShowMe: PendingLearnShowMe? = nil
     @State private var learnHint: LearnRelayHint? = nil
     @EnvironmentObject var saveState: DashboardSaveState
+    @ObservedObject private var viewModes = SyncedTabViewModes.shared
     @State private var tabs: [DashboardTab]
     @State private var universalGraph: DashboardGraph? = nil
     /// The look new tiles start with (Edit ▸ Set as Default Style); nil is a plain new
@@ -232,7 +233,7 @@ struct DashboardRootView: View {
     @State private var activeNotificationBanner: DashboardNotificationBanner? = nil
 
     private var shouldBlockDelete: Bool {
-        if isLiveMode { return true }
+        if isLiveMode || isSelectedTabViewOnly { return true }
         if !isTextInputActive { return false }
         #if os(macOS)
         if let responder = NSApp.keyWindow?.firstResponder {
@@ -566,7 +567,7 @@ struct DashboardRootView: View {
     @State private var lanRenderImage: CGImage? = nil
     @State private var lanImportErrorMessage: String? = nil
     @State private var showLostLANAlert: Bool = false
-    @State private var lostLANDeviceName: String = "LAN device"
+    @State private var lostLANDeviceName: String = "the other computer"
     @State private var pendingImportScaleTabIDs: Set<UUID>? = nil
     // MARK: - LAN Import (Replace / Merge)
 
@@ -851,7 +852,7 @@ var body: some View {
         },
         onSelectAll: {
             guard layoutMode == .canvas else { return }
-            guard selectedLANShareId == nil else { return }
+            guard selectedLANShareId == nil, !isSelectedTabViewOnly else { return }
             selectAllTiles()
         },
         onArrowKey: { direction, modifiers in
@@ -1069,6 +1070,7 @@ var body: some View {
                                         }
                                     }
                                 )
+                                .disabled(isSelectedTabViewOnly)
                                 .transition(.opacity)
                             }
                         }
@@ -1152,7 +1154,7 @@ var body: some View {
         let d = withPCOHandlers(c)
         let e = withLayoutModeHandlers(d)
         let f = withGraphSnapshotHandlers(e)
-        let g = withMenuCommandHandlers(f)
+        let g = withViewOnlyHandlers(withMenuCommandHandlers(f))
         return g
             .autoHideCursorInLiveMode(isLiveMode)
             .animation(.easeInOut(duration: 0.25), value: isInspectorVisible)
@@ -1168,6 +1170,7 @@ var body: some View {
                     defaultTileStyle: $defaultTileStyle,
                     hasUnsavedChanges: hasUnsavedBinding
                 )
+                undoBridge.leavesAlone = { viewModes.isViewOnly($0) }
 
                 logDashboardSummary(tabs, context: "App launch")
                 updateShureModulePresence()
@@ -1331,7 +1334,7 @@ var body: some View {
             .onChange(of: lanService.hostStoppedGroupIDs, initial: false) { old, stopped in
                 // Host explicitly stopped syncing — always say so, even if this computer
                 // hasn't made any local edits.
-                reportLostHost(of: stopped.subtracting(old), title: "Host Stopped Sharing")
+                reportLostHost(of: stopped.subtracting(old), title: "Sharing Stopped")
             }
             // Queueing relies on approvePairingRequest/denyPairingRequest removing their entry
             // from pendingPairingRequests — that mutation re-fires this onChange, and since
@@ -1407,7 +1410,7 @@ var body: some View {
                         editedAt: tab.syncLastEditedAt,
                         editedByDeviceID: tab.syncLastEditedByDeviceID
                     )
-                    if localVersion > hostVersion {
+                    if localVersion > hostVersion, viewModes.sends(tab, thisDeviceID: lanService.localDeviceID) {
                         needsPush = true
                     }
                 }
@@ -1431,7 +1434,7 @@ var body: some View {
             }
             .onChange(of: lanService.remoteTabs.map(\.shareId), initial: false) { _, newIds in
                 if let selected = selectedLANShareId, !newIds.contains(selected) {
-                    reportLostLANConnection(deviceName: selectedLANDeviceName ?? "LAN device")
+                    reportLostLANConnection(deviceName: selectedLANDeviceName ?? "the other computer")
                     selectedLANShareId = nil
                     selectedLANDeviceName = nil
                 }
@@ -1441,7 +1444,7 @@ var body: some View {
                     reportLostLANConnection(
                         deviceName: tabs[selectedTabIndex].lanMirrorDeviceName
                             ?? selectedLANDeviceName
-                            ?? "LAN device"
+                            ?? "the other computer"
                     )
                     jumpToNearestLocalTab(from: selectedTabIndex)
                 }
@@ -1671,6 +1674,8 @@ var body: some View {
                 DispatchQueue.main.async { syncAutomationRunner() }
             }
             .onChange(of: lanSharingEnabled, initial: false) { _, _ in
+                // Off: tells the computers with a tab of this one open. On: offers it again.
+                updateSyncedTabs()
                 syncAutomationRunner()
             }
             .onReceive(SharedSecondTicker.shared.publisher) { _ in
@@ -1697,6 +1702,10 @@ var body: some View {
                 if let configTabID = selectedTabSafe?.id, let configTabBinding = selectedTabBindingSafe {
                     DashboardTabSettingsView(
                         tab: configTabBinding,
+                        onSetViewOnly: { viewOnly in
+                            guard let index = DashboardTabIdentityMutation.index(of: configTabID, in: tabs) else { return }
+                            setViewOnly(viewOnly, forTabAt: index)
+                        },
                         onMakeSyncedTab: {
                             guard let index = DashboardTabIdentityMutation.index(of: configTabID, in: tabs) else {
                                 RelayDiagnosticsStore.shared.incrementCounter("ui.pcoConfig.makeSyncedTab.rejected")
@@ -2085,6 +2094,60 @@ var body: some View {
             }
     }
 
+    // MARK: - Edit / View
+
+    /// A tab nobody can change here: a mirror, or a shared tab this computer only views.
+    private func isReadOnly(_ tab: DashboardTab) -> Bool {
+        tab.lanMirrorShareId != nil || viewModes.isViewOnly(tab)
+    }
+
+    private var isSelectedTabReadOnly: Bool {
+        selectedTabSafe.map(isReadOnly) ?? false
+    }
+
+    private var isSelectedTabViewOnly: Bool {
+        selectedLANShareId == nil && (selectedTabSafe.map(viewModes.isViewOnly) ?? false)
+    }
+
+    /// Automation of a tab that's only viewed. A host's is on the board its other tabs use too,
+    /// so that stays open.
+    private var isAutomationViewOnly: Bool {
+        isSelectedTabViewOnly && !(selectedTabSafe.map(GraphBoardTabs.isOnSharedBoard) ?? false)
+    }
+
+    private func setViewOnly(_ viewOnly: Bool, forTabAt index: Int) {
+        guard tabs.indices.contains(index), let groupID = tabs[index].syncGroupID else { return }
+        if viewOnly, index == selectedTabIndex { clearSelectionForViewSwitch() }
+        // After a text field that was being edited has handed over what was typed.
+        DispatchQueue.main.async {
+            // What was changed up to now counts as edits, and is sent.
+            flushTabsDerivedStateUpdate()
+            viewModes.setViewOnly(viewOnly, groupID: groupID)
+            // Anything that drifted here while viewing gives way to the host's version.
+            if !viewOnly, joinedTabIndex(groupID: groupID) != nil {
+                Task { @MainActor in await compareWithHost(groupID: groupID) }
+            }
+        }
+    }
+
+    /// Nothing stays selected or open for editing on a tab that's only viewed, however it got
+    /// selected.
+    private func withViewOnlyHandlers<Content: View>(_ content: Content) -> some View {
+        content
+            .onChange(of: isSelectedTabViewOnly, initial: true) { _, viewOnly in
+                if viewOnly { clearSelectionForViewSwitch() }
+            }
+            .onChange(of: selectedTileIDs) { _, ids in
+                if isSelectedTabViewOnly, !ids.isEmpty { selectedTileIDs.removeAll() }
+            }
+            .onChange(of: editingTileID) { _, id in
+                if isSelectedTabViewOnly, id != nil { editingTileID = nil }
+            }
+            .onChange(of: isInspectorVisible) { _, isVisible in
+                if isSelectedTabViewOnly, isVisible { isInspectorVisible = false }
+            }
+    }
+
     private func clearSelectionForViewSwitch() {
         #if os(macOS)
         NSApp.keyWindow?.makeFirstResponder(nil)
@@ -2212,8 +2275,7 @@ var body: some View {
 
                 // Double-tap: clear selection/inspector and add a tile where you tapped.
                 .onTapGesture(count: 2) { location in
-                    let isMirrorTabSelected = tabs.indices.contains(selectedTabIndex) && (tabs[selectedTabIndex].lanMirrorShareId != nil)
-                    guard !isMirrorTabSelected else { return }
+                    guard !isSelectedTabReadOnly else { return }
                     lastCanvasDoubleTapAt = Date()
                     selectedTileIDs.removeAll()
                     editingTileID = nil
@@ -2303,8 +2365,7 @@ var body: some View {
     /// Empty-canvas context menu (edit mode only; Live Mode uses the other branch above).
     @ViewBuilder
     private func canvasBackgroundContextMenu() -> some View {
-        let isMirrorTab = selectedLANShareId != nil
-            || (tabs.indices.contains(selectedTabIndex) && tabs[selectedTabIndex].lanMirrorShareId != nil)
+        let isMirrorTab = selectedLANShareId != nil || isSelectedTabReadOnly
 
         Button {
             // Same as double-clicking the canvas, at the spot that was right-clicked.
@@ -2459,6 +2520,7 @@ var body: some View {
             .offset(canvasViewportPan)
             .frame(width: canvasViewportSize.width, height: canvasViewportSize.height, alignment: .topLeading)
             .clipped()
+            .allowsHitTesting(!isSelectedTabViewOnly)
             .zIndex(10_000) // ensure guides render above all tiles, even selected ones
         }
     }
@@ -2584,8 +2646,6 @@ var body: some View {
                         .allowsHitTesting(false)
                     }
 
-                    let isMirrorTabSelected = tabs.indices.contains(selectedTabIndex) && (tabs[selectedTabIndex].lanMirrorShareId != nil)
-
                     let syncGroupID = tabs.indices.contains(selectedTabIndex) ? tabs[selectedTabIndex].syncGroupID : nil
                     let tileRemoteEditors: [UUID: [(name: String, color: Color)]] = {
                         guard let groupID = syncGroupID else { return [:] }
@@ -2644,7 +2704,7 @@ var body: some View {
                         viewportZoom: canvasViewportZoom,
                         visibleCanvasRect: visibleCanvasRect,
                         defaultTileSize: defaultTileSize,
-                        disableDragging: (isLiveMode || isMirrorTabSelected || isViewportGestureActive || isWebpageViewportBypassActive),
+                        disableDragging: (isLiveMode || isSelectedTabReadOnly || isViewportGestureActive || isWebpageViewportBypassActive),
                         actions: canvasActions,
                         foldState: tileFoldState,
                         tileRemoteEditors: tileRemoteEditors
@@ -2653,6 +2713,25 @@ var body: some View {
                     .coordinateSpace(.named("dashboardCanvas"))
                 } // end ZStack
                 } // end DashboardCanvasViewportHost's { visibleCanvasRect in ... } trailing closure
+                .overlay {
+                    if isSelectedTabViewOnly {
+                        // It lies over the background too, which hides and shows the live menu.
+                        ViewOnlyShield(
+                            onTap: {
+                                guard isLiveMode, isLiveModeChromeVisible, !canvasDoubleTapJustHappened else { return }
+                                hideLiveModeChromeImmediately()
+                            },
+                            onDoubleTap: {
+                                #if os(iOS)
+                                guard isLiveMode, isIPad, !isLiveModeChromeVisible else { return }
+                                lastCanvasDoubleTapAt = Date()
+                                showLiveModeChrome()
+                                scheduleLiveModeChromeHide(delay: 4.0, respectsHover: false)
+                                #endif
+                            }
+                        )
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     if !isLiveMode && !tutorialController.isPresented {
                         ViewportPanZoomControls(
@@ -3508,7 +3587,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
         GraphNodeOverviewSidebar(
             tabID: tabID,
             store: graphOverviewStore,
-            isLiveMode: isLiveMode,
+            isLiveMode: isLiveMode || isAutomationViewOnly,
             onCollapseSidebar: {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                     isTileOverviewVisible = false
@@ -3549,7 +3628,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             if let tabBinding = resolvedGraphTabBinding {
                 GraphDashboardView(
                     tab: tabBinding,
-                    isLiveMode: isLiveMode,
+                    isLiveMode: isLiveMode || isAutomationViewOnly,
                     lanPeers: lanService.peers.filter { lanService.isPeerEnabled($0) },
                     lanNotificationsEnabled: true,
                     externalDevicesSnapshot: ExternalDevicesStore.shared.currentSnapshot().devices,
@@ -3573,6 +3652,9 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 // Force recreation per tab so stale @State (positions, selections)
                 // doesn't carry over, and onAppear fires fresh on every tab switch.
                 .id(tabBinding.wrappedValue.id)
+                .overlay {
+                    if isAutomationViewOnly { ViewOnlyShield() }
+                }
                 .onAppear {
                     selectedTileIDs.removeAll()
                     editingTileID = nil
@@ -3658,7 +3740,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
 
             ZStack(alignment: .bottomTrailing) {
                 FloatingAddMenuView(
-                    isLiveMode: isLiveMode,
+                    isLiveMode: isLiveMode || (layoutMode == .canvas ? isSelectedTabViewOnly : isAutomationViewOnly),
                     layoutMode: (layoutMode == .canvas ? .canvas : .graph),
                     isAddMenuOpen: $isAddMenuOpen,
                     selectedTileCount: selectedTileIDs.count,
@@ -4524,7 +4606,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             isInspectorVisible: isInspectorVisible,
             isTileOverviewVisible: isTileOverviewVisible,
             hasTilesInTab: !(tab?.tiles.isEmpty ?? true),
-            isEditableTabSelected: isLocalTabShowing && tab?.lanMirrorShareId == nil,
+            isEditableTabSelected: isLocalTabShowing && !isSelectedTabReadOnly,
             canDeleteSelectedTab: isLocalTabShowing && tabs.count > 1,
             hasDefaultTileStyle: defaultTileStyle != nil
         )
@@ -4534,7 +4616,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     private var canApplyCanvasMenuEdit: Bool {
         layoutMode == .canvas && !isLiveMode && selectedLANShareId == nil
             && tabs.indices.contains(selectedTabIndex)
-            && tabs[selectedTabIndex].lanMirrorShareId == nil
+            && !isSelectedTabReadOnly
     }
 
     private func withMenuCommandHandlers<Content: View>(_ content: Content) -> some View {
@@ -4588,7 +4670,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                 resolveTileOverlaps(ids: (note.object as? Set<UUID>) ?? selectedTileIDs)
             }
             .onReceive(NotificationCenter.default.publisher(for: .dashboardHideTilesRequested)) { note in
-                guard !isLiveMode, layoutMode == .canvas,
+                guard canApplyCanvasMenuEdit,
                       let ids = note.object as? Set<UUID>, !ids.isEmpty else { return }
                 toggleVisibility(forTileIDs: ids)
             }
@@ -4637,7 +4719,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             .onReceive(NotificationCenter.default.publisher(for: .dashboardAddItemRequested)) { _ in
                 guard !isLiveMode, selectedLANShareId == nil,
                       tabs.indices.contains(selectedTabIndex),
-                      tabs[selectedTabIndex].lanMirrorShareId == nil else { return }
+                      !isSelectedTabReadOnly else { return }
                 if layoutMode == .graph {
                     NotificationCenter.default.post(name: Notification.Name("Relay.GraphAddNodeRequested"), object: nil)
                 } else {
@@ -4689,7 +4771,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     private func forwardGraphArrangeCommand(_ command: GraphArrangeCommand) {
         guard !isLiveMode, selectedLANShareId == nil,
               tabs.indices.contains(selectedTabIndex),
-              tabs[selectedTabIndex].lanMirrorShareId == nil else { return }
+              !isSelectedTabReadOnly else { return }
         NotificationCenter.default.post(name: .dashboardGraphArrangeRequested, object: command)
     }
 
@@ -4761,8 +4843,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
     }
 
     private var commandPaletteEditableTab: Bool {
-        selectedLANShareId == nil && tabs.indices.contains(selectedTabIndex)
-            && tabs[selectedTabIndex].lanMirrorShareId == nil
+        selectedLANShareId == nil && tabs.indices.contains(selectedTabIndex) && !isSelectedTabReadOnly
     }
 
     private func commandPaletteEditItems() -> [CommandPaletteItem] {
@@ -6839,31 +6920,37 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
 
     /// Fetches the host's version of a joined tab and settles which one counts after the two
     /// computers were apart: the side that changed wins, and if both did, a person chooses.
-    @MainActor
-    private func compareWithHost(groupID: String) async {
-        guard comparingSyncGroupIDs.insert(groupID).inserted else { return }
+    /// Returns what went wrong, if anything did.
+    @MainActor @discardableResult
+    private func compareWithHost(groupID: String) async -> SyncedTabFetchProblem? {
+        guard comparingSyncGroupIDs.insert(groupID).inserted else { return nil }
         defer { comparingSyncGroupIDs.remove(groupID) }
-        guard let snapshot = await hostSnapshot(groupID: groupID) else { return }
+        let snapshot: SyncedTabSnapshot
+        switch await hostSnapshot(groupID: groupID) {
+        case .success(let fetched): snapshot = fetched
+        case .failure(let problem): return problem
+        }
         // Edits still waiting to be counted belong to this side.
         flushTabsDerivedStateUpdate()
-        guard let index = joinedTabIndex(groupID: groupID) else { return }
-        guard let hostTab = hostVersion(of: snapshot, at: index) else { return }
+        guard let index = joinedTabIndex(groupID: groupID) else { return nil }
+        guard let hostTab = hostVersion(of: snapshot, at: index) else { return .unreadable }
 
         switch SyncReconnect.outcome(
             local: tabs[index], host: hostTab,
-            thisDeviceID: lanService.localDeviceID, hostDeviceID: tabs[index].syncOwnerDeviceID
+            thisDeviceID: lanService.localDeviceID, hostDeviceID: tabs[index].syncOwnerDeviceID,
+            isViewOnly: viewModes.isViewOnly(tabs[index])
         ) {
         case .takeHost:
             takeHostVersion(hostTab, snapshot: snapshot, at: index)
         case .keepLocal:
             keepLocalVersion(over: hostTab, at: index)
         case .ask:
-            guard !postponedSyncConflicts.contains(groupID) else { return }
+            guard !postponedSyncConflicts.contains(groupID) else { return nil }
             let hostName = tabs[index].syncOwnerDeviceName
             let conflict = SyncConflict(
                 id: groupID,
                 tabName: tabs[index].name,
-                hostName: hostName.isEmpty ? "the other computer" : hostName,
+                hostName: SharedTabWording.computer(hostName),
                 hostEditedAt: hostTab.syncLastEditByAPerson,
                 editedHereAt: tabs[index].syncLastEditByAPerson
             )
@@ -6879,6 +6966,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                 )
             }
         }
+        return nil
     }
 
     /// Carries out the choice. The host may have changed the tab since the question came up, so
@@ -6886,7 +6974,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
     private func settleConflict(_ conflict: SyncConflict, keepingThisComputers: Bool) {
         syncConflicts.removeAll { $0.id == conflict.id }
         Task { @MainActor in
-            guard let snapshot = await hostSnapshot(groupID: conflict.id) else {
+            guard let snapshot = try? await hostSnapshot(groupID: conflict.id).get() else {
                 // Asked again as soon as the host answers.
                 presentNotification(
                     title: "Nothing Changed",
@@ -6913,12 +7001,12 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         }
     }
 
-    /// The host's current version, or nil when it can't be had. Then it's tried again at the next
-    /// poll, unless that would send the host another link request each time.
-    private func hostSnapshot(groupID: String) async -> SyncedTabSnapshot? {
-        if let snapshot = await lanService.fetchSyncedTabSnapshot(groupID: groupID, fromHostOnly: true) { return snapshot }
-        if lanService.isLinkedWithHost(of: groupID) { lanService.clearReconnectSignal(for: groupID) }
-        return nil
+    /// The host's current version. When it can't be had it's tried again at the next poll, unless
+    /// that would send the host another link request each time.
+    private func hostSnapshot(groupID: String) async -> Result<SyncedTabSnapshot, SyncedTabFetchProblem> {
+        let result = await lanService.fetchSyncedTab(groupID: groupID, fromHostOnly: true)
+        if case .failure = result, lanService.isLinkedWithHost(of: groupID) { lanService.clearReconnectSignal(for: groupID) }
+        return result
     }
 
     private func joinedTabIndex(groupID: String) -> Int? {
@@ -7165,15 +7253,18 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
             if let previousHash = lastSyncedContentHashByGroupID[groupID] {
                 if previousHash == hash { continue }
                 editHash = updated[i].syncEditHash()
-                syncRevisionLedger.stampEdit(
-                    &updated[i], deviceID: lanService.localDeviceID, deviceName: lanService.localDeviceName, at: Date(),
-                    countsAsEdit: editHash != lastSyncedEditHashByGroupID[groupID]
-                )
-                // Track local edits for quick-visitor detection (only for joined groups).
-                if lanService.joinedSyncGroupIDs.contains(groupID) {
-                    localEditCountsByGroupID[groupID, default: 0] += 1
+                // While only viewing, what changes by itself here stays here.
+                if viewModes.countsChanges(to: updated[i]) {
+                    syncRevisionLedger.stampEdit(
+                        &updated[i], deviceID: lanService.localDeviceID, deviceName: lanService.localDeviceName, at: Date(),
+                        countsAsEdit: editHash != lastSyncedEditHashByGroupID[groupID]
+                    )
+                    // Track local edits for quick-visitor detection (only for joined groups).
+                    if lanService.joinedSyncGroupIDs.contains(groupID) {
+                        localEditCountsByGroupID[groupID, default: 0] += 1
+                    }
+                    changed = true
                 }
-                changed = true
             }
 
             noteSyncedContent(of: updated[i], contentHash: hash, editHash: editHash)
@@ -7269,7 +7360,8 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         let encoder = JSONEncoder()
         lanService.setPersonImageFolderPath(personImageFolder)
         for tab in currentTabs {
-            guard let groupID = tab.syncGroupID else { continue }
+            guard let groupID = tab.syncGroupID,
+                  viewModes.sends(tab, thisDeviceID: lanService.localDeviceID) else { continue }
             // A newer version, or the host's, took this one's place.
             guard !Task.isCancelled else { return }
 
@@ -7402,7 +7494,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
             guard let groupID = tab.syncGroupID, !tab.syncIsOwner else { continue }
             let ownerID = tab.syncOwnerDeviceID ?? tab.syncLastEditedByDeviceID
             let ownerName = lanService.peers.first(where: { $0.deviceId == ownerID })?.deviceName
-                ?? (tab.syncLastEditedByDeviceName.isEmpty ? "Unknown host" : tab.syncLastEditedByDeviceName)
+                ?? (tab.syncLastEditedByDeviceName.isEmpty ? "the other computer" : tab.syncLastEditedByDeviceName)
             joinedManifests.append(SyncedTabManifest(
                 groupID: groupID,
                 tabName: tab.name,
@@ -7636,6 +7728,9 @@ private func topToolbar() -> some View {
         presentCanvasSizeForTab: { index in
             presentCanvasSizeForTab(at: index)
         },
+        setViewOnly: { index, viewOnly in
+            setViewOnly(viewOnly, forTabAt: index)
+        },
         makeSyncedTab: { index in
             makeSyncedTab(at: index)
         },
@@ -7729,6 +7824,9 @@ private func topToolbar() -> some View {
         },
         presentCanvasSizeForTab: { index in
             presentCanvasSizeForTab(at: index)
+        },
+        setViewOnly: { index, viewOnly in
+            setViewOnly(viewOnly, forTabAt: index)
         },
         makeSyncedTab: { index in
             makeSyncedTab(at: index)
@@ -8099,7 +8197,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         /// Rename Tile…: opens the inspector on the tile (the one selected tile when nil)
         /// and puts the cursor in its name field.
         private func beginRenameTile(_ tileID: UUID?) {
-            guard !isLiveMode, layoutMode != .graph else { return }
+            guard !isLiveMode, layoutMode != .graph, !isSelectedTabViewOnly else { return }
             guard let id = tileID ?? (selectedTileIDs.count == 1 ? selectedTileIDs.first : nil),
                   tabs.indices.contains(selectedTabIndex),
                   tabs[selectedTabIndex].tiles.contains(where: { $0.id == id }) else { return }
@@ -8552,7 +8650,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         
         /// Deletes the provided tile IDs from the active tab and updates selection accordingly.
         private func deleteTiles(with ids: Set<UUID>) {
-            guard tabs.indices.contains(selectedTabIndex) else { return }
+            guard tabs.indices.contains(selectedTabIndex), !isSelectedTabViewOnly else { return }
             guard !ids.isEmpty else { return }
 
             // Capture state before deleting tiles
@@ -8659,7 +8757,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         /// A newly created transcription input goes straight onto the current tab's Live
         /// Transcription module, while the tab is under its enabled-source limit.
         private func addTranscriptionInputToCurrentTab(_ inputID: UUID?) {
-            guard tabs.indices.contains(selectedTabIndex),
+            guard tabs.indices.contains(selectedTabIndex), !isSelectedTabViewOnly,
                   let inputID,
                   let input = TranscriptionInputsConfigStore.shared.input(for: inputID),
                   let updated = TranscriptionInputsConfigStore.tab(
@@ -8673,7 +8771,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
 
         private func unhideAllTilesOnCurrentTab() {
-            guard tabs.indices.contains(selectedTabIndex) else { return }
+            guard tabs.indices.contains(selectedTabIndex), !isSelectedTabViewOnly else { return }
 
             var tab = tabs[selectedTabIndex]
             var didChange = false
@@ -8884,7 +8982,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             module: DashboardModuleKind? = nil,
             actionName: String = "Add Tile"
         ) {
-            guard tabs.indices.contains(selectedTabIndex) else { return }
+            guard tabs.indices.contains(selectedTabIndex), !isSelectedTabViewOnly else { return }
 
             // Capture state before adding a new tile
             pushUndoSnapshot(actionName)
@@ -9031,6 +9129,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             // Don't allow deleting the last remaining tab
             guard tabs.count > 1 else { return }
 
+            let sharedHere = tabs[index].syncIsOwner ? tabs[index].syncGroupID : nil
             // Clear sync join state so the host's tab reappears in discovery after removal.
             if let groupID = tabs[index].syncGroupID {
                 lanService.clearGroupJoinState(groupID)
@@ -9049,6 +9148,10 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             }
 
             tabs.remove(at: index)
+            if let sharedHere {
+                updateSyncedTabs()
+                Task { await lanService.pushSyncStop(groupID: sharedHere) }
+            }
             
             // Fix up selected index if needed
             if selectedTabIndex >= tabs.count {
@@ -9067,7 +9170,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             guard tabs[index].syncGroupID == nil else { return }
             guard tabs[index].lanMirrorShareId == nil else { return }
 
-            pushUndoSnapshot("Make Synced Tab")
+            pushUndoSnapshot("Share Tab")
 
             var updatedTab = tabs[index]
             updatedTab.syncGroupID = UUID().uuidString
@@ -9091,7 +9194,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             guard tabs.indices.contains(index) else { return }
             guard let groupID = tabs[index].syncGroupID else { return }
 
-            pushUndoSnapshot("Stop Syncing")
+            pushUndoSnapshot(tabs[index].syncIsOwner ? "Stop Sharing Tab" : "Leave Tab")
 
             // The host ends the group for everyone. A joined computer only leaves it.
             if tabs[index].syncIsOwner {
@@ -9110,14 +9213,22 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         }
 
 
-        /// Strips syncGroupID from the tab so it becomes a plain local tab; clears orphan state.
-        /// Compares this tab with its host's version now, instead of at the next poll.
+        /// Compares this tab with its host's version now, instead of at the next poll. The tab
+        /// keeps saying it isn't connected until that has worked.
         private func reconnectSyncedTab(groupID: String) {
-            lanService.clearOrphanState(for: groupID)
             postponedSyncConflicts.remove(groupID)
-            Task { @MainActor in await compareWithHost(groupID: groupID) }
+            Task { @MainActor in
+                guard let problem = await compareWithHost(groupID: groupID),
+                      let index = joinedTabIndex(groupID: groupID) else { return }
+                presentNotification(
+                    title: "Still Not Connected",
+                    message: problem.message(hostName: tabs[index].syncOwnerDeviceName),
+                    durationSeconds: LiveModeInterruptionPolicy.connectionLostBannerDuration
+                )
+            }
         }
 
+        /// Strips syncGroupID from the tab so it becomes a plain local tab; clears orphan state.
         private func keepOrphanedTabAsLocal(groupID: String) {
             guard let index = tabs.firstIndex(where: { $0.syncGroupID == groupID }) else { return }
             tabs[index] = tabs[index].leavingSyncGroup()
@@ -9153,10 +9264,23 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             }
 
             Task { @MainActor in
-                guard let snapshot = await lanService.fetchSyncedTabSnapshot(groupID: manifest.groupID) else { return }
-                guard var newTab = try? JSONDecoder().decode(DashboardTab.self, from: snapshot.exportedTabJSON) else { return }
+                let result = await lanService.fetchSyncedTab(groupID: manifest.groupID).flatMap { snapshot in
+                    (try? JSONDecoder().decode(DashboardTab.self, from: snapshot.exportedTabJSON))
+                        .map(Result.success) ?? .failure(.unreadable)
+                }
+                var newTab: DashboardTab
+                switch result {
+                case .success(let tab): newTab = tab
+                case .failure(let problem):
+                    presentNotification(
+                        title: "Couldn\u{2019}t Open \u{201C}\(manifest.tabName)\u{201D}",
+                        message: problem.message(hostName: manifest.deviceName),
+                        durationSeconds: LiveModeInterruptionPolicy.connectionLostBannerDuration
+                    )
+                    return
+                }
 
-                pushUndoSnapshot("Join Synced Tab")
+                pushUndoSnapshot("Open Shared Tab")
 
                 newTab.id = UUID()
                 newTab.lanMirrorShareId = nil
@@ -10426,7 +10550,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         pushUndoSnapshot("Bring All Tiles Into Canvas")
 
         var didChange = false
-        for tabIndex in tabs.indices {
+        for tabIndex in tabs.indices where !viewModes.isViewOnly(tabs[tabIndex]) {
             for tileIndex in tabs[tabIndex].tiles.indices {
                 var tile = tabs[tabIndex].tiles[tileIndex]
                 let size = effectiveTileSize(for: tile)
@@ -10473,6 +10597,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
 #endif
 
     private func presentCanvasSizePrompt(_ purpose: DashboardCanvasBoundsStore.Purpose) {
+        if purpose == .resizeCurrent, isSelectedTabViewOnly { return }
         dashboardCanvasSizePromptPurpose = purpose
         canvasBoundsStore.seedPromptFromCurrentCanvas(
             width: canvasSize.width,
@@ -10483,7 +10608,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     }
 
     private func presentCanvasSizeForTab(at index: Int) {
-        guard tabs.indices.contains(index) else { return }
+        guard tabs.indices.contains(index), !viewModes.isViewOnly(tabs[index]) else { return }
         pendingCanvasSizeTabIndex = index
         let currentSize = tabs[index].canvasSize ?? canvasBoundsStore.size
         canvasBoundsStore.seedPromptFromCurrentCanvas(
@@ -10606,7 +10731,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
         let sy = newSize.height / oldSize.height
         guard abs(sx - 1.0) > 0.0001 || abs(sy - 1.0) > 0.0001 else { return }
 
-        for tabIndex in tabs.indices {
+        for tabIndex in tabs.indices where !viewModes.isViewOnly(tabs[tabIndex]) {
             for tileIndex in tabs[tabIndex].tiles.indices {
                 var tile = tabs[tabIndex].tiles[tileIndex]
                 let tileSize = effectiveTileSize(for: tile)
@@ -12005,7 +12130,7 @@ private struct SyncConflictView: View {
                     .padding(.top, 4)
             }
 
-            Text("Until you choose, this tab stays as it is here and gets no changes from \(hostName). To choose later, open the tab\u{2019}s menu and pick Reconnect to Host.")
+            Text("Until you choose, this tab stays as it is here and gets no changes from \(hostName). To choose later, open the tab\u{2019}s menu and pick Reconnect to \(hostName).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -12026,6 +12151,8 @@ private struct SyncOrphanBanner: View {
     let onKeep: () -> Void
     let onRemove: () -> Void
 
+    private var host: String { SharedTabWording.computer(hostName) }
+
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: hostStopped ? "stop.circle.fill" : "exclamationmark.triangle.fill")
@@ -12034,14 +12161,16 @@ private struct SyncOrphanBanner: View {
                 .padding(.top, 8)
 
             VStack(spacing: 6) {
-                Text(hostStopped ? "\"\(tabName)\" — host stopped sharing" : "\"\(tabName)\" lost connection")
+                Text(hostStopped
+                     ? "\(host) stopped sharing \u{201C}\(tabName)\u{201D}"
+                     : "\u{201C}\(tabName)\u{201D} lost its connection to \(host)")
                     .font(.headline)
                     .multilineTextAlignment(.center)
                 Text(hostStopped
-                     ? "The host ended the sync session. Keep a local copy or remove the tab."
+                     ? "The tab won\u{2019}t get any more changes. Keep a copy or remove it."
                      : (canReconnect
-                        ? "Host is available — reconnect or keep a local copy."
-                        : "The host is offline. Wait, and the tab updates again when it's back."))
+                        ? "It\u{2019}s back on the network. Reconnect, or keep a copy that no longer updates."
+                        : "Wait, and the tab updates again when \(host) is back."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -12053,11 +12182,11 @@ private struct SyncOrphanBanner: View {
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
                 } else if !hostStopped {
-                    Button(hostName.isEmpty ? "Wait for Host" : "Wait for \(hostName)") { onWait() }
+                    Button("Wait for \(host)") { onWait() }
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
                 }
-                Button("Keep as Local") { onKeep() }
+                Button("Keep a Copy") { onKeep() }
                     .buttonStyle(.bordered)
                     .frame(maxWidth: .infinity)
                 Button("Remove") { onRemove() }
