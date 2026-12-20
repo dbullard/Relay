@@ -67,10 +67,36 @@ struct WebpageModuleView: View {
     }
 }
 
+/// The last picture of each webpage tile shown on this computer. The pictures other computers
+/// see of a tab are drawn off screen, where a page can't load, so they show this (finding M5).
+@MainActor
+final class WebpageMirrorPictures {
+    static let shared = WebpageMirrorPictures()
+    private var pictures: [UUID: CGImage] = [:]
+
+    func picture(for moduleID: UUID) -> CGImage? { pictures[moduleID] }
+
+    func set(_ picture: CGImage?, for moduleID: UUID) {
+        pictures[moduleID] = picture
+    }
+}
+
 private struct WebpageSnapshotFallback: View {
     let model: WebpageModuleModel
 
     var body: some View {
+        if let picture = WebpageMirrorPictures.shared.picture(for: model.id) {
+            Image(decorative: picture, scale: 1, orientation: .up)
+                .resizable()
+                .scaledToFill()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .clipped()
+        } else {
+            placeholder
+        }
+    }
+
+    private var placeholder: some View {
         VStack(spacing: 10) {
             Image(systemName: "globe")
                 .font(.system(size: 28, weight: .semibold))
@@ -104,7 +130,7 @@ private struct WebpageSnapshotFallback: View {
     }
 
     private var snapshotSubtitle: String {
-        "Live webpage content is not captured in LAN/browser snapshots."
+        "The page shows here once it has opened on this computer."
     }
 }
 
@@ -671,6 +697,8 @@ private final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var lastLoadedURL: URL?
     private var currentRevision: Int = -1
     private var timer: Timer?
+    /// Keeps the picture other computers see of this page current.
+    private var pictureTimer: Timer?
     private var configuredRefreshInterval: Double?
     private var notificationsRegistered = false
     /// Last navigation error shown on the tile; cleared when the next load starts.
@@ -682,6 +710,28 @@ private final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func attach(webView: WKWebView) {
         self.webView = webView
+        guard pictureTimer == nil else { return }
+        pictureTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] timer in
+            guard let self, self.webView != nil else { timer.invalidate(); return }
+            MainActor.assumeIsolated { self.keepMirrorPicture() }
+        }
+    }
+
+    /// A page that isn't on screen gives no picture: the last one stays.
+    @MainActor
+    private func keepMirrorPicture() {
+        guard let webView, webView.window != nil, webView.bounds.width > 0, webView.bounds.height > 0,
+              !webView.isLoading else { return }
+        let moduleID = moduleID
+        webView.takeSnapshot(with: nil) { image, _ in
+            guard let image else { return }
+#if os(macOS)
+            let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+#else
+            let picture = image.cgImage
+#endif
+            if let picture { WebpageMirrorPictures.shared.set(picture, for: moduleID) }
+        }
     }
 
     func registerNotifications() {
@@ -818,6 +868,10 @@ private final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         lastErrorMessage = nil
         publishNavigationState(for: webView)
+        // A moment for the page to draw itself.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            MainActor.assumeIsolated { self?.keepMirrorPicture() }
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -853,6 +907,7 @@ private final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     deinit {
         timer?.invalidate()
+        pictureTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
 }

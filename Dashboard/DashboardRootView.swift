@@ -6699,7 +6699,8 @@ private func recomputeLANMirrorScale() {
                 isDraggingTilesOnCanvas: .constant(false),
                 selectionSource: .constant(.canvas),
                 groupSelectionColor: .constant(nil),
-                sharedRosters: [],
+                // Team tiles need the rosters to show their people (finding M5).
+                sharedRosters: sharedRosters,
                 isLiveMode: true,
                 liveModeReloadToken: UUID(),
                 allowTileOverlap: allowTileOverlap,
