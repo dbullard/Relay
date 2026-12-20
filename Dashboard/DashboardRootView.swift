@@ -7055,8 +7055,9 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
     /// Remembers what a synced tab holds, so the next change to it is noticed as an edit.
     private func noteSyncedContent(of tab: DashboardTab, contentHash: String? = nil, editHash: String? = nil) {
         guard let groupID = tab.syncGroupID else { return }
-        lastSyncedContentHashByGroupID[groupID] = contentHash ?? tab.syncContentHash()
-        lastSyncedEditHashByGroupID[groupID] = editHash ?? tab.syncEditHash()
+        let hashes = contentHash == nil || editHash == nil ? tab.syncChangeHashes() : nil
+        lastSyncedContentHashByGroupID[groupID] = contentHash ?? hashes?.content
+        lastSyncedEditHashByGroupID[groupID] = editHash ?? hashes?.edit
         syncRevisionLedger.hold(tab)
     }
 
@@ -7262,13 +7263,14 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                 updated[i] = stamped
                 changed = true
             }
-            let hash = updated[i].syncContentHash()
+            let hashes = updated[i].syncChangeHashes()
+            let hash = hashes.content
             var editHash: String?
             defer { lastHashedSyncTabByGroupID[groupID] = updated[i] }
 
             if let previousHash = lastSyncedContentHashByGroupID[groupID] {
                 if previousHash == hash { continue }
-                editHash = updated[i].syncEditHash()
+                editHash = hashes.edit
                 // While only viewing, what changes by itself here stays here.
                 if viewModes.countsChanges(to: updated[i]) {
                     syncRevisionLedger.stampEdit(
