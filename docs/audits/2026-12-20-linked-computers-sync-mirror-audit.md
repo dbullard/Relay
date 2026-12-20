@@ -1,6 +1,6 @@
 # Linked Computers: Synced tabs and Mirror
 
-Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The fixes from rounds 1 to 5 were made afterwards, on the same branch.
+Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The fixes from rounds 1 to 6 were made afterwards.
 
 ## Round 1: what changed
 
@@ -113,6 +113,36 @@ Good to know:
 - When both computers change the same roster, the one on the tab's own computer counts.
 - ProPresenter, Resolume, NDI and DAW tiles don't show "Set up on this computer". They keep their own messages.
 
+## Round 6: what changed
+
+The rest of the list: E3, E6, E7, E8, M3, M4, M5 and X3.
+
+**Two people editing at once** (E3)
+
+- **Relay keeps both changes.** When a copy arrives that's missing an edit made here, Relay combines the two tile by tile and sends the result back.
+- **Only when both changed the same tile**, or both changed the tab's own settings such as its name, does one replace the other. The computer whose change was replaced says so, "FOH's change replaced yours", with Undo. Undo puts its version back as a new change, which the others get.
+- To know where the two copies split, each computer keeps the last few versions of every synced tab.
+
+**While a tile's settings are open** (E6)
+
+- A change from another computer to that same tile waits until the settings close or another tile is chosen, and is then combined as above. Changes to other tiles still show at once.
+
+**Smaller fixes**
+
+- **E7:** a new canvas size on the host is sent straight away.
+- **M3:** two tabs with the same name both appear in Other Computers and under Mirror.
+- **M4:** a renamed tab shows its new name there once typing ends or Tab Settings closes.
+- **M5:** in a mirror, team tiles show their people, a web page shows the last picture of it on the host, and a video tile its latest frame while it plays there. A page or video that hasn't been on screen on the host yet still shows a placeholder.
+- **X3:** the guide's page on linked computers now says anyone on the network can see the names of shared tabs.
+
+**Checked, not changed**
+
+- **E8:** a Planning Center refresh doesn't count as anyone's edit, so it can't replace anyone's work and brings no notice. Tests show this. Whether two computers keep sending each other refreshes needs the two-computer test.
+
+Good to know:
+
+- Combining and the notice need the new version on both computers. With an older one at the other end, the newer copy wins, as before.
+
 ## The short version
 
 Synced tabs and Mirror both work for the simple case: two computers, both awake, one person editing at a time. These are the problems that matter most:
@@ -144,7 +174,7 @@ File references use these short names:
 | Root | `Dashboard/DashboardRootView.swift` |
 | Toolbar | `Dashboard/Helpers/UI Helpers/DashboardTopToolbarView.swift` |
 
-The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, for E1 in `RelayTests/SyncedTabReconnectTests.swift`, and for P2 and P5 to P7 in `RelayTests/SyncedFileCopiesTests.swift`. One (E7) is marked as an expected failure until that fault is fixed.
+The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, for E1 in `RelayTests/SyncedTabReconnectTests.swift`, and for P2 and P5 to P7 in `RelayTests/SyncedFileCopiesTests.swift`. The round 6 tests are in `RelayTests/SyncedTabMergeTests.swift` and `RelayTests/RemoteTabListTests.swift`.
 
 ---
 
@@ -235,7 +265,7 @@ The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, for E1 in `RelayT
 
 **Fix:** Clear that marker once the edit is sent.
 
-### E3. Two people editing different tiles: one edit is lost
+### E3. Two people editing different tiles: one edit is lost (fixed)
 *Breaks a service · Large · Read*
 
 **You see:** FOH moves the clock while BOH changes a title. One of the two changes vanishes.
@@ -262,7 +292,7 @@ The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, for E1 in `RelayT
 
 **Fix:** Number each change from the highest version seen so far, not from the one stored in the tab.
 
-### E6. Changes arrive while you are typing in a tile's settings
+### E6. Changes arrive while you are typing in a tile's settings (fixed)
 *Confusing · Medium · Read*
 
 **You see:** Settings can jump or change under your hands.
@@ -271,7 +301,7 @@ The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, for E1 in `RelayT
 
 **Fix:** Hold incoming changes for the tile being edited, then apply or ask.
 
-### E7. A new canvas size isn't sent
+### E7. A new canvas size isn't sent (fixed)
 *Confusing · Small · Tested*
 
 **You see:** You change the canvas size on the host, and nothing happens elsewhere until another edit.
@@ -280,7 +310,7 @@ The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, for E1 in `RelayT
 
 **Fix:** On the host, count it as a change.
 
-### E8. Planning Center updates may count as edits
+### E8. Planning Center updates may count as edits (checked)
 *Possible problem, not proven · Medium*
 
 Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swift:5926-5930`). If two computers fetch slightly different answers, each looks like an edit and could replace the other's work. Check this on two computers before changing anything.
@@ -405,14 +435,14 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Don't stop that job there.
 
-### M3. Two tabs with the same name: one is missing
+### M3. Two tabs with the same name: one is missing (fixed)
 *Confusing · Small · Read*
 
 **Cause:** The list keeps one tab per computer and name (Service:4751).
 
 **Fix:** Use each tab's own id.
 
-### M4. The mirror list can lag behind
+### M4. The mirror list can lag behind (fixed)
 *Polish · Small · Read*
 
 **You see:** A renamed tab keeps its old name in the Mirror list until another edit.
@@ -421,7 +451,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Send the list when settings close.
 
-### M5. Some tiles can be blank in a mirror
+### M5. Some tiles can be blank in a mirror (fixed)
 *Confusing · Medium · Read*
 
 **Cause:** The mirror is drawn separately from the screen, without rosters (Root:6503) and without waiting for web pages, video or downloaded photos.
@@ -450,7 +480,7 @@ Planning Center lists are saved inside the tab (Root:1904-1915, `PCOTileView.swi
 
 **Fix:** Ask only linked computers, and only the host when joining for the first time.
 
-### X3. Tab names are visible to anyone on the network
+### X3. Tab names are visible to anyone on the network (noted in the guide)
 *By design · Read*
 
 Names of shared and synced tabs can be seen without linking (Service:3004, 3187). That's fine on a private network. It deserves one sentence on the Linked Computers page.
@@ -534,9 +564,9 @@ B also covers folder photos (P5) and can carry documents (P7).
 
 **Round 5: buttons, rosters and gear on joined tabs** (T1, T2, T4). Done.
 
-**Later:** combining edits tile by tile (E3), E6, E7, E8, M3, M4, M5.
+**Round 6: the rest** (E3, E6, E7, M3, M4, M5, X3, and a check of E8). Done.
 
-After rounds 1, 2 and 4, try it on two real computers before a release. Include putting the host to sleep, unplugging its network and restarting it.
+Before a release, try it on two real computers. Include putting the host to sleep, unplugging its network and restarting it.
 
 ## Decisions for you
 
@@ -554,9 +584,10 @@ After rounds 1, 2 and 4, try it on two real computers before a release. Include 
 - After round 2 it ran again: 3628 tests, with the same two failures. The new tests were also run with the fixes taken out, and the faults showed up.
 - After round 3: 3639 tests, with the same two failures. Each new test was also run with its fix taken out, and failed as it should.
 - After round 4: 3664 tests, with the same two failures. The new tests were seen to fail before the round 4 code was written.
-- After round 5: 3691 tests. The same two failed, and one more that looks for "771" in a file full of random IDs, which can contain it by chance. It passed three times when run again. The new tests were seen to fail before the round 5 code was written, except the last two (sending a press, and the message on the button).
+- After round 5: 3691 tests. The same two failed, and one more that looked for "771" in a file full of random IDs, which can contain it by chance. That test now looks for the whole number. The new tests were seen to fail before the round 5 code was written, except the last two (sending a press, and the message on the button).
 - The Mac and iPad apps both build.
-- Nothing from round 5 was seen on screen or tried between two computers.
+- Round 5's team tiles and gear notes were seen on screen in the test copy, on one computer. Nothing was tried between two computers.
+- Round 6: the E7, M3 and E6 tests were seen to fail before their fixes. The combining tests were checked by breaking the combining on purpose: they failed. The E8 check needed no change. M4, M5 and the notice itself are screen code, and weren't seen on screen.
 - The banners, both new windows, the mirror list and everything new in round 4 (menus, labels, the Other Computers button, Tab Settings) were not seen on screen. Tests cover the rules behind View, the click blocking on a Mac and the wording. They don't cover the dashboard's menus and shortcuts in View, or touch on an iPad.
 - No test covers the fix for M2, the step where the dashboard carries out the choice between two versions, or how the photo and document tiles look while they wait.
 - Relay was not opened. No real dashboard, church computer or gear was touched.

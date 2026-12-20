@@ -25,7 +25,7 @@ After that the two computers know each other. To undo it, remove the computer un
 1. On the computer that has the tab, right-click the tab and choose **Share This Tab for Editing**. You can also turn it on in Tab Settings.
 2. On the other computer, open **Other Computers** in the tab bar and choose **Edit "…" Together**.
 
-What anyone changes shows on every computer. Everything stays on your local network. Photos, documents and the people in Roster Team Assignments tiles are copied to each computer.
+What anyone changes shows on every computer. Everything stays on your local network, but anyone on it can see the names of shared tabs, even without linking, so use a private network. Photos, documents and the people in Roster Team Assignments tiles are copied to each computer.
 
 Connections to gear, such as ProPresenter, Resolume, wireless receivers, NDI, MIDI and audio inputs, stay each computer's own. When a tile says **Set up on this computer**, choose this computer's gear in the tile's settings.
 
@@ -55,11 +55,17 @@ Automations, Companion and MIDI can still work on a tab you only view.
 
 The tab stays on screen and says **Not connected**. You can wait, keep a copy that no longer updates, or remove the tab. When the computer is back, the tab connects again by itself. To try right away, right-click the tab and choose **Reconnect to** that computer.
 
-If the tab was changed on both computers while they were apart, Relay asks which version to keep. If two computers change the tab at nearly the same moment while connected, the last change wins.
+If the tab was changed on both computers while they were apart, Relay asks which version to keep.
+
+### When two people change the tab at once
+
+Relay keeps both changes. Only when both people change the same tile, or both change the tab's own settings such as its name, does one change replace the other. The computer whose change was replaced says so, for example **FOH's change replaced yours**, with **Undo**.
+
+While a tile's settings are open, changes to that tile from another computer wait until you close them.
 
 ## View a tab
 
-Open **Other Computers** in the tab bar and choose **View "…"**. You see the other computer's tab as it is there, and can't change it. Choose **Stop Viewing** when you are done.
+Open **Other Computers** in the tab bar and choose **View "…"**. You see the other computer's tab as it is there, and can't change it. A web page shows as the last picture of it on that computer, and a video as its latest frame. Choose **Stop Viewing** when you are done.
 
 To get your own copy instead, choose **Copy to This Dashboard**.
 

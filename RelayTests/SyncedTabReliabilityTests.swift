@@ -231,14 +231,16 @@ final class SyncedTabReliabilityTests: XCTestCase {
         XCTAssertFalse(SyncedTabSnapshotCompatibility.replaces(tab(foh, isHost: true), with: boh))
     }
 
-    /// E7. The canvas size is left out of the fingerprint that detects edits.
+    /// E7. The canvas size was left out of the fingerprint that detects edits. On the computer
+    /// that shares the tab it counts now; the copy compared between computers still leaves it out.
     func testCanvasSizeChangeCountsAsAnEdit() {
         var tab = DashboardTab(name: "Stage", tiles: [])
+        tab.syncGroupID = "GROUP"
+        tab.syncIsOwner = true
         tab.canvasSize = CGSize(width: 1920, height: 1080)
-        let before = tab.syncContentHash()
+        let before = tab.syncChangeHashes().content
         tab.canvasSize = CGSize(width: 1280, height: 720)
-        XCTExpectFailure("E7: a new canvas size isn't sent until something else changes")
-        XCTAssertNotEqual(tab.syncContentHash(), before)
+        XCTAssertNotEqual(tab.syncChangeHashes().content, before)
     }
 
     /// T3. Other tiles that use an audio input (RTA, spectrograph, dB reader) keep the input
