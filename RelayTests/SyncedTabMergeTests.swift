@@ -290,6 +290,36 @@ final class SyncedTabMergeTests: XCTestCase {
         XCTAssertTrue(SyncedTabMerge.waits(theirs, local: base(), base: base(), editingTileID: clock))
     }
 
+    // MARK: Planning Center refreshes (finding E8)
+
+    /// A refresh isn't anyone's edit: it adds no edit time.
+    private func refreshed(_ tab: DashboardTab, titles: [String], revision: Int) -> DashboardTab {
+        var tab = tab
+        tab.pcoSnapshotKey = titles.joined(separator: "|")
+        tab.syncRevision = revision
+        return tab
+    }
+
+    func testAPlanningCenterRefreshElsewhereKeepsMyEdit() {
+        var history = SyncedTabHistory()
+        history.record(base(), received: true)
+        let mine = edited(base(), by: "BOH", at: 200, move(clock, to: 50))
+        history.record(mine)
+        let theirs = refreshed(base(), titles: ["Welcome", "Songs"], revision: 9)
+        XCTAssertTrue(SyncedTabMerge.hasOwnWork(mine, missingFrom: theirs, thisDeviceID: "BOH"))
+        let result = SyncedTabMerge.merge(base: history.base(local: mine, incoming: theirs)!, local: mine, incoming: theirs)
+        XCTAssertEqual(result.tab.tiles[0].offset.width, 50)
+        XCTAssertEqual(result.tab.pcoSnapshotKey, "Welcome|Songs")
+        XCTAssertTrue(result.replaced.isEmpty, "No notice")
+    }
+
+    func testMyPlanningCenterRefreshNeverHoldsUpTheirEdit() {
+        let mine = refreshed(base(), titles: ["Welcome"], revision: 9)
+        let theirs = edited(base(), by: "FOH", at: 210, rename(title, "Welcome"))
+        XCTAssertFalse(SyncedTabMerge.hasOwnWork(mine, missingFrom: theirs, thisDeviceID: "BOH"))
+        XCTAssertEqual(mine.syncEditHash(), base().syncEditHash(), "Not counted as a change by a person")
+    }
+
     // MARK: Wording
 
     func testTheNoticeSaysWhoseChangeAndWhere() {
