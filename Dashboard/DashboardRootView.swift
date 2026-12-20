@@ -6744,10 +6744,32 @@ private func recomputeLANMirrorScale() {
             },
             lanService: lanService,
             foldState: tileFoldState)
+        ScreensController.shared.sizeTabToFit = { tabID, size in
+            sizeTab(tabID, toFit: size)
+        }
         ScreensController.shared.update(mainIsLive: isLiveMode)
         updateScreens()
         #endif
     }
+
+    #if os(macOS)
+    /// Settings › Screens "Size Tab to Fit": the tab's canvas becomes the display's size in
+    /// points, so it fills the screen. Undo reverses it.
+    private func sizeTab(_ tabID: UUID, toFit size: CGSize) {
+        guard let index = tabs.firstIndex(where: { $0.id == tabID }),
+              !viewModes.isViewOnly(tabs[index]),
+              size.width > 0, size.height > 0,
+              tabs[index].canvasSize != size else { return }
+        pushUndoSnapshot("Size Tab to Screen")
+        tabs[index].canvasSize = size
+        saveState.hasUnsavedChanges = true
+        scheduleTabsSaveDebounced()
+        if index == selectedTabIndex {
+            clampGuidesToCanvasBounds()
+            recomputeLANMirrorScale()
+        }
+    }
+    #endif
 
     /// Gives screens the latest tabs. Each screen redraws only when its own tab changed.
     private func updateScreens() {

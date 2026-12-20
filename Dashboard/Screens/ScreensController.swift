@@ -63,6 +63,10 @@ final class ScreensController: ObservableObject {
     @Published private(set) var mainWindowDisplay: ScreenDisplayIdentity?
     /// What each saved choice shows, keyed by its saved display's UUID.
     @Published private(set) var statesBySavedUUID: [String: ScreenState] = [:]
+    /// The open dashboard's tabs a screen can show (not other computers' mirror pictures).
+    @Published private(set) var tabChoices: [ScreenTabChoice] = []
+    /// Sets a tab's canvas size (in points) so it fills a display. Set by the dashboard.
+    var sizeTabToFit: ((UUID, CGSize) -> Void)?
 
     private let displays: ScreenDisplaysProviding
     private let presenter: ScreenWindowPresenting
@@ -114,9 +118,13 @@ final class ScreensController: ObservableObject {
         refresh()
     }
 
+    var tabIDs: Set<UUID> { Set(tabs.map(\.id)) }
+
     func update(tabs newTabs: [DashboardTab]) {
         let oldIDs = Set(tabs.map(\.id))
         tabs = newTabs
+        let choices = newTabs.filter { $0.lanMirrorShareId == nil }.map { ScreenTabChoice(id: $0.id, name: $0.name) }
+        if choices != tabChoices { tabChoices = choices }
         if Set(newTabs.map(\.id)) != oldIDs {
             refresh()
             return
