@@ -10389,6 +10389,11 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             guard newValue != tabBinding.wrappedValue else { return }
             tabBinding.wrappedValue = newValue
         }
+        canvasActions.onReplaceTab = { newValue in
+            guard let index = DashboardTabIdentityMutation.index(of: newValue.id, in: tabs),
+                  tabs[index] != newValue else { return }
+            _ = DashboardTabIdentityMutation.replaceTab(newValue, withID: newValue.id, in: &tabs)
+        }
         canvasActions.onGetTab = { tabID in
             guard let index = DashboardTabIdentityMutation.index(of: tabID, in: tabs) else { return nil }
             return tabs[index]

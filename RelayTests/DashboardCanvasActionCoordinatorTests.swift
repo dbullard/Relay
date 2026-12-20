@@ -67,3 +67,90 @@ private extension DashboardTileModel {
         DashboardTileModel(id: UUID(), kind: .empty, offset: .zero, size: CGSize(width: 200, height: 150))
     }
 }
+
+/// A screen's coordinator: taps change tiles through the main dashboard, once; nothing on a
+/// screen can edit, move, select or delete.
+@MainActor
+final class ScreenCanvasActionCoordinatorTests: XCTestCase {
+    private let main = DashboardCanvasActionCoordinator()
+
+    private func screen(viewOnly: Set<UUID> = []) -> DashboardCanvasActionCoordinator {
+        DashboardCanvasActionCoordinator.screen(forwardingTo: main, isViewOnly: { viewOnly.contains($0) })
+    }
+
+    func testScreenForwardsTileChangesOnce() {
+        var setTiles = 0, persists = 0
+        main.onSetTile = { _, _, _ in setTiles += 1 }
+        main.onPersist = { _ in persists += 1 }
+        let screen = screen()
+        screen.setTile(tabID: UUID(), tileID: UUID(), to: DashboardTileModel(name: "Button", kind: .empty, modules: [], offset: .zero))
+        screen.persist(reconcileGraphNodes: false)
+        XCTAssertEqual(setTiles, 1)
+        XCTAssertEqual(persists, 1)
+    }
+
+    func testScreenReadsTabsFromTheMainDashboard() {
+        let tab = DashboardTab(name: "SPL", tiles: [])
+        main.onGetTab = { $0 == tab.id ? tab : nil }
+        XCTAssertEqual(screen().currentTab(id: tab.id), tab)
+    }
+
+    func testScreenRefusesEdits() {
+        var calls = 0
+        main.onDelete = { _ in calls += 1 }
+        main.onEditRequested = { _, _ in calls += 1 }
+        main.onGroupMoveCommit = { _, _ in calls += 1 }
+        main.onSnapCommit = { _, _ in calls += 1 }
+        main.onDragBegan = { _ in calls += 1 }
+        main.onResizeBegan = { calls += 1 }
+        main.onExitLiveMode = { calls += 1 }
+        main.onPrimarySelect = { _ in calls += 1 }
+        main.onContextSelect = { _ in calls += 1 }
+        main.onFocusTileForInspector = { _ in calls += 1 }
+        let screen = screen()
+        let id = UUID()
+        screen.delete(tileID: id)
+        screen.editRequested(tileID: id, selectFirstModule: false)
+        screen.groupMoveCommit(anchorID: id, translation: .zero)
+        screen.snapCommit(anchorID: id, region: .full)
+        screen.dragBegan(tileID: id)
+        screen.resizeBegan()
+        screen.exitLiveMode()
+        screen.primarySelect(tileID: id)
+        screen.contextSelect(tileID: id)
+        screen.focusTileForInspector(tileID: id)
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(screen.currentSelectedTileIDs(), [])
+    }
+
+    func testScreenWritesNothingWhenViewOnly() {
+        var writes = 0
+        main.onSetTile = { _, _, _ in writes += 1 }
+        main.onReplaceTab = { _ in writes += 1 }
+        let tab = DashboardTab(name: "Shared", tiles: [])
+        let screen = screen(viewOnly: [tab.id])
+        screen.setTile(tabID: tab.id, tileID: UUID(), to: DashboardTileModel(name: "Button", kind: .empty, modules: [], offset: .zero))
+        screen.setTab(tab)
+        XCTAssertEqual(writes, 0)
+    }
+
+    func testScreenTabWriteUsesReplaceTab() {
+        var replaced: [UUID] = [], setTabs = 0
+        main.onReplaceTab = { replaced.append($0.id) }
+        main.onSetTab = { _ in setTabs += 1 }
+        let tab = DashboardTab(name: "SPL", tiles: [])
+        screen().setTab(tab)
+        XCTAssertEqual(replaced, [tab.id])
+        XCTAssertEqual(setTabs, 0, "the main window's setTab only writes the tab it is showing")
+    }
+
+    func testScreenFollowsTheMainDashboardsLatestClosures() {
+        var first = 0, second = 0
+        let screen = screen()
+        main.onSetTile = { _, _, _ in first += 1 }
+        screen.setTile(tabID: UUID(), tileID: UUID(), to: DashboardTileModel(name: "A", kind: .empty, modules: [], offset: .zero))
+        main.onSetTile = { _, _, _ in second += 1 }
+        screen.setTile(tabID: UUID(), tileID: UUID(), to: DashboardTileModel(name: "B", kind: .empty, modules: [], offset: .zero))
+        XCTAssertEqual([first, second], [1, 1])
+    }
+}
