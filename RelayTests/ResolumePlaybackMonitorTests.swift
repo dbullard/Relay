@@ -58,6 +58,18 @@ final class ResolumePlaybackMonitorTests: XCTestCase {
         XCTAssertEqual(sockets.first?.sent, [#"{"action":"subscribe","parameter":"/parameter/by-id/9001"}"#])
     }
 
+    /// Only `active_clip` names a clip started from a deck that is no longer open.
+    func test_pollSubscribesToAClipFromAnotherDeck() async {
+        let monitor = makeMonitor()
+        monitor.prepare(endpoint: endpoint)
+        results = [.success(ResolumeCompositionParserTests.json("""
+        {"layers":[{"id":1,"clips":[],"active_clip":{"id":9,"connected":{"value":"Connected"},
+        "transport":{"position":{"id":9300,"value":0,"min":0,"max":10000}}}}]}
+        """))]
+        await monitor.pollOnce()
+        XCTAssertEqual(monitor.subscribedParamIDs, [9300])
+    }
+
     func test_parameterUpdateMovesPosition() async {
         let monitor = makeMonitor()
         monitor.prepare(endpoint: endpoint)

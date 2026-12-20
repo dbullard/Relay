@@ -22,7 +22,7 @@ The ProPresenter module connects directly to your ProPresenter instance over the
 
 ## Resolume `Preview`
 
-Show what each Resolume layer is playing, with a thumbnail and time left. See [Resolume](../../integrations/resolume.md) for setup and settings.
+Show every Resolume layer with its clip, state and time left, or only the layers that are playing. See [Resolume](../../integrations/resolume.md) for setup and settings.
 
 ## NDI Feed `Preview`
 

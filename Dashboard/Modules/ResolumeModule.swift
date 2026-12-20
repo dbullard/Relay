@@ -59,6 +59,25 @@ public enum ResolumeDisplayMode: String, CaseIterable, Identifiable, Codable {
         }
     }
 }
+
+/// What a Resolume tile shows. Stored apart from the old `ResolumeDisplayMode`, which older
+/// files hold in any state because nothing has read it for a long time.
+enum ResolumeTileView: String, CaseIterable, Identifiable, Codable {
+    /// The layers with something playing, or one chosen layer.
+    case nowPlaying
+    /// Every layer, with its state.
+    case allLayers
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .nowPlaying: return "Now playing"
+        case .allLayers: return "All layers"
+        }
+    }
+}
+
 struct ResolumeModuleModel: Codable, Equatable {
     var profileID: UUID?
     var displayMode: ResolumeDisplayMode
@@ -145,6 +164,30 @@ public struct ResolumeModuleConfig: Codable, Equatable, Identifiable {
         set { storedLayerSelection = newValue }
     }
 
+    /// Nil when the saved data has no view (files from before there was a choice), which means
+    /// Now playing. Read and write `view`.
+    var storedView: ResolumeTileView? = nil
+
+    var view: ResolumeTileView {
+        get { storedView ?? .nowPlaying }
+        set { storedView = newValue }
+    }
+
+    /// All layers view: also list the layers with nothing playing.
+    var showsEmptyLayers: Bool = true
+
+    /// All layers view: how many seconds before a clip ends its time is highlighted. 0 is off.
+    var endWarningSeconds: Int = 30
+    static let endWarningChoices = [0, 10, 30, 60]
+
+    /// What a newly added tile starts with. Saved tiles without settings use `init()` instead,
+    /// so they keep the view they had.
+    static func newTile() -> ResolumeModuleConfig {
+        var config = ResolumeModuleConfig()
+        config.view = .allLayers
+        return config
+    }
+
     var clampedPollIntervalSeconds: Double {
         guard pollIntervalSeconds.isFinite else { return 1.5 }
         return min(max(pollIntervalSeconds, 1), 10)
@@ -161,6 +204,8 @@ public struct ResolumeModuleConfig: Codable, Equatable, Identifiable {
         case id, profileID, endpoint, pollIntervalSeconds, displayMode, customPath
         case showTitle, showDebugJSONPreview, showThumbnails, thumbnailSize
         case storedLayerSelection = "layerSelection"
+        case storedView = "view"
+        case showsEmptyLayers, endWarningSeconds
     }
 
     public init(
@@ -209,6 +254,10 @@ extension ResolumeModuleConfig {
         showThumbnails = try c.decodeIfPresent(Bool.self, forKey: .showThumbnails) ?? showThumbnails
         thumbnailSize = try c.decodeIfPresent(Double.self, forKey: .thumbnailSize) ?? thumbnailSize
         storedLayerSelection = try c.decodeIfPresent(ResolumeLayerSelection.self, forKey: .storedLayerSelection)
+        // A view this version doesn't know (from a newer Relay) falls back to Now playing.
+        storedView = try? c.decodeIfPresent(ResolumeTileView.self, forKey: .storedView)
+        showsEmptyLayers = try c.decodeIfPresent(Bool.self, forKey: .showsEmptyLayers) ?? showsEmptyLayers
+        endWarningSeconds = try c.decodeIfPresent(Int.self, forKey: .endWarningSeconds) ?? endWarningSeconds
     }
 }
 
@@ -303,8 +352,14 @@ struct ResolumeModuleView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            header
-            content
+            switch config.view {
+            case .nowPlaying:
+                header
+                content
+            case .allLayers:
+                allLayersHeader
+                content
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { startMonitor() }
@@ -367,21 +422,108 @@ struct ResolumeModuleView: View {
         case .live, .stale:
             if let composition = monitor.composition {
                 let isStale = monitor.staleness != .live
-                playback(composition)
-                    .liveDataStatus(
-                        isConnected: !isStale,
-                        isReconnecting: isStale,
-                        lastUpdate: monitor.lastSuccessAt,
-                        staleAfter: nil,
-                        badgeFont: .system(size: baseFontSize * 0.5, weight: .regular)
-                    )
+                if config.view == .allLayers {
+                    allLayers(composition)
+                        .liveDataStatus(
+                            isConnected: !isStale,
+                            isReconnecting: isStale,
+                            lastUpdate: monitor.lastSuccessAt,
+                            staleAfter: nil,
+                            showsBadge: false
+                        )
+                } else {
+                    playback(composition)
+                        .liveDataStatus(
+                            isConnected: !isStale,
+                            isReconnecting: isStale,
+                            lastUpdate: monitor.lastSuccessAt,
+                            staleAfter: nil,
+                            badgeFont: .system(size: baseFontSize * 0.5, weight: .regular)
+                        )
+                }
             } else {
                 Text(applyCapitalization("Connecting to \(endpoint.display)…"))
-                    .font(.system(size: baseFontSize * 0.6))
+                    .font(.system(size: messageSize(0.6)))
                     .foregroundStyle(secondaryColor)
             }
         }
     }
+
+    // MARK: All layers
+
+    private var allLayersHeader: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if config.showTitle {
+                Text(applyCapitalization(title))
+                    .font(.system(size: max(11, baseFontSize * 0.75), weight: primaryFontWeight))
+                    .foregroundStyle(primaryColor)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
+            Spacer(minLength: 4)
+            // Gives up the BPM, then the deck, before squeezing the title.
+            ViewThatFits(in: .horizontal) {
+                if let deckText, let bpmText { headerDetail("\(deckText) · \(bpmText)") }
+                if let deckText { headerDetail(deckText) }
+                if let bpmText, deckText == nil { headerDetail(bpmText) }
+                Color.clear.frame(width: 0, height: 0)
+            }
+            switch monitor.staleness {
+            case .live:
+                statusDot
+            case .failed:
+                // The content says what is wrong.
+                EmptyView()
+            case .stale:
+                LiveDataStatusHeaderBadge(
+                    isConnected: false,
+                    isReconnecting: true,
+                    lastUpdate: monitor.lastSuccessAt,
+                    staleAfter: nil,
+                    font: .system(size: max(11, baseFontSize * 0.5))
+                )
+            }
+        }
+    }
+
+    private var deckText: String? {
+        monitor.composition?.deckName.map { applyCapitalization("Deck: \($0)") }
+    }
+
+    private var bpmText: String? {
+        guard let bpm = monitor.composition?.bpm, bpm > 0 else { return nil }
+        return String(format: "%.0f BPM", bpm)
+    }
+
+    private func headerDetail(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: max(11, baseFontSize * 0.5), weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(secondaryColor)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private func allLayers(_ composition: ResolumeComposition) -> some View {
+        ResolumeAllLayersView(
+            rows: ResolumeLayerOverview.rows(for: composition, showsEmpty: config.showsEmptyLayers),
+            hasLayers: !composition.layers.isEmpty,
+            outputWarning: ResolumeLayerOverview.outputWarning(for: composition),
+            warningSeconds: config.endWarningSeconds,
+            thumbnailBase: config.showThumbnails ? endpoint.baseURL : nil,
+            thumbnailHeight: CGFloat(config.thumbnailSize) * 0.75,
+            style: ResolumeAllLayersView.Style(
+                baseFontSize: baseFontSize,
+                weight: primaryFontWeight,
+                primary: primaryColor,
+                secondary: secondaryColor,
+                capitalize: applyCapitalization
+            ),
+            positionMs: { monitor.positionMs(for: $0) }
+        )
+    }
+
+    // MARK: Now playing
 
     @ViewBuilder
     private func playback(_ composition: ResolumeComposition) -> some View {
@@ -507,19 +649,34 @@ struct ResolumeModuleView: View {
     private func failedView(reason: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(applyCapitalization("Can't reach Resolume"), systemImage: "bolt.horizontal.circle")
-                .font(.system(size: baseFontSize * 0.7, weight: .semibold))
+                .font(.system(size: messageSize(0.7), weight: .semibold))
                 .foregroundStyle(primaryColor)
             Text(reason)
-                .font(.system(size: baseFontSize * 0.5))
+                .font(.system(size: messageSize(0.5)))
                 .foregroundStyle(secondaryColor)
                 .lineLimit(3)
             Text(endpoint.display)
-                .font(.system(size: baseFontSize * 0.45))
+                .font(.system(size: messageSize(0.45)))
                 .monospacedDigit()
                 .foregroundStyle(secondaryColor)
             Button("Retry") { monitor.retryNow() }
-                .controlSize(.small)
+                .controlSize(retryControlSize)
         }
+    }
+
+    /// Now playing keeps the sizes it always had; All layers keeps its text readable.
+    private func messageSize(_ scale: CGFloat) -> CGFloat {
+        let size = baseFontSize * scale
+        return config.view == .allLayers ? max(ResolumeAllLayersView.Style.minimumFontSize, size) : size
+    }
+
+    private var retryControlSize: ControlSize {
+        guard config.view == .allLayers else { return .small }
+        #if os(iOS)
+        return .large
+        #else
+        return .regular
+        #endif
     }
 
     // MARK: Text formatting
@@ -579,6 +736,31 @@ public struct ResolumeModuleSettingsView: View {
                 }
             }
 
+            ModuleSettingsSection("Layers", footnote: viewFootnote) {
+                ModuleSettingsRow("View") {
+                    Picker("View", selection: $config.view) {
+                        ForEach(ResolumeTileView.allCases) { view in
+                            Text(view.label).tag(view)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                if config.view == .allLayers {
+                    Toggle("Show empty layers", isOn: $config.showsEmptyLayers)
+                    ModuleSettingsRow("Warn before end") {
+                        Picker("Warn before end", selection: $config.endWarningSeconds) {
+                            ForEach(endWarningChoices, id: \.self) { seconds in
+                                Text(Self.endWarningLabel(seconds)).tag(seconds)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                }
+            }
+
             ModuleSettingsSection("Display") {
                 Toggle("Show title", isOn: $config.showTitle)
                 Toggle("Show thumbnails", isOn: $config.showThumbnails)
@@ -616,6 +798,28 @@ public struct ResolumeModuleSettingsView: View {
             }
         }
         .task(id: endpoint) { await loadLayers() }
+    }
+
+    // MARK: View
+
+    private var viewFootnote: String {
+        switch config.view {
+        case .nowPlaying: return "Shows only the layers with something playing, or one layer you pick."
+        case .allLayers: return "Shows every layer, including ones that are empty, faded or bypassed."
+        }
+    }
+
+    /// The usual choices, plus a saved one that isn't among them.
+    private var endWarningChoices: [Int] {
+        Set(ResolumeModuleConfig.endWarningChoices + [config.endWarningSeconds]).sorted()
+    }
+
+    static func endWarningLabel(_ seconds: Int) -> String {
+        switch seconds {
+        case ...0: return "Off"
+        case 60: return "1 minute"
+        default: return "\(seconds) seconds"
+        }
     }
 
     // MARK: Profile
@@ -670,14 +874,22 @@ public struct ResolumeModuleSettingsView: View {
         return (config.layerSelection, label)
     }
 
+    /// Only Now playing can be narrowed to one layer.
+    @ViewBuilder
     private var layerRow: some View {
+        if config.view == .nowPlaying {
+            layerPicker
+        }
+    }
+
+    private var layerPicker: some View {
         VStack(alignment: .leading, spacing: 4) {
             ModuleSettingsRow("Layer") {
                 Picker("Layer", selection: Binding<ResolumeLayerSelection>(
                     get: { pickerSelection },
                     set: { config.layerSelection = $0 }
                 )) {
-                    Text("All layers").tag(ResolumeLayerSelection.all)
+                    Text("All playing layers").tag(ResolumeLayerSelection.all)
                     ForEach(layers, id: \.index) { layer in
                         Text("\(layer.index) · \(layer.name)")
                             .tag(ResolumeLayerSelection.layer(index: layer.index, name: layer.name))

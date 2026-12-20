@@ -85,6 +85,9 @@ extension DashboardModuleModel {
             var config = DAWTransportModuleConfiguration.default()
             config.showHeader = false
             return DashboardModuleModel(kind: kind, order: order, dawTransportConfig: config)
+        case .resolume:
+            // A new tile starts on All layers; saved ones keep the view they had.
+            return DashboardModuleModel(kind: kind, order: order, resolumeConfig: .newTile())
         default:
             return DashboardModuleModel(kind: kind, order: order)
         }

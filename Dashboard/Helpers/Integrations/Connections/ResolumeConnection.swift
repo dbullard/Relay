@@ -832,7 +832,7 @@ final class ResolumePlaybackMonitor: ObservableObject {
 
     private func updateSubscriptions(for composition: ResolumeComposition) {
         guard let socket else { return }
-        let wanted = Set(composition.layers.compactMap { $0.playingClip?.positionParamID })
+        let wanted = Set(composition.layers.compactMap { $0.currentClip?.positionParamID })
         for id in subscribedParamIDs.subtracting(wanted).sorted() {
             socket.send(Self.message(action: "unsubscribe", paramID: id))
             socketSamples[id] = nil

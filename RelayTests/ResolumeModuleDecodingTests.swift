@@ -67,4 +67,35 @@ final class ResolumeModuleDecodingTests: XCTestCase {
         }
         XCTAssertNotNil(module.resolumeConfig)
     }
+
+    // MARK: View choice
+
+    func test_savedTilesWithoutAView_stayOnNowPlaying() throws {
+        XCTAssertEqual(try config("{}").view, .nowPlaying)
+        XCTAssertEqual(try config(#"{"displayMode":"clipList"}"#).view, .nowPlaying, "the old display mode isn't the view")
+        XCTAssertEqual(ResolumeModuleConfig().view, .nowPlaying, "a saved tile with no Resolume settings gets these")
+    }
+
+    func test_newTilesStartOnAllLayers() {
+        let module = DashboardModuleModel.newModule(kind: .resolume(ResolumeModuleModel()), order: 0)
+        XCTAssertEqual(module.resolumeConfig?.view, .allLayers)
+    }
+
+    func test_viewSettingsRoundTrip() throws {
+        var cfg = ResolumeModuleConfig()
+        cfg.view = .allLayers
+        cfg.showsEmptyLayers = false
+        cfg.endWarningSeconds = 60
+        let back = try JSONDecoder().decode(ResolumeModuleConfig.self, from: JSONEncoder().encode(cfg))
+        XCTAssertEqual(back, cfg)
+        XCTAssertEqual(back.view, .allLayers)
+        XCTAssertFalse(back.showsEmptyLayers)
+        XCTAssertEqual(back.endWarningSeconds, 60)
+    }
+
+    func test_aViewFromANewerRelay_fallsBackAndKeepsTheRest() throws {
+        let cfg = try config(#"{"view":"clipGrid","thumbnailSize":60}"#)
+        XCTAssertEqual(cfg.view, .nowPlaying)
+        XCTAssertEqual(cfg.thumbnailSize, 60)
+    }
 }

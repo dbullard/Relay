@@ -13,6 +13,13 @@ nonisolated struct ResolumeComposition: Equatable {
     var bpm: Double?
     var layers: [ResolumeLayer]
     var columns: [ResolumeColumn]
+    /// Arena only: Avenue has no layer groups.
+    var groups: [ResolumeLayerGroup] = []
+    /// The open deck. Resolume only lists this deck's clips.
+    var deckName: String?
+    /// The composition's master fader, 0...1.
+    var master: Double = 1
+    var isBypassed: Bool = false
 }
 
 nonisolated struct ResolumeLayer: Equatable {
@@ -23,6 +30,26 @@ nonisolated struct ResolumeLayer: Equatable {
     /// The clip Resolume is playing on this layer, if any. A clip that is only previewing
     /// doesn't count.
     var playingClip: ResolumeClipSlot?
+    var id: Int64?
+    /// The clip Resolume itself names as active on this layer. Unlike `playingClip` it can be
+    /// one started from a deck that is no longer open, which isn't in `clips`.
+    var activeClip: ResolumeClipSlot?
+    /// The layer's opacity and master faders together, 0...1.
+    var opacity: Double = 1
+    var isBypassed: Bool = false
+    var isSolo: Bool = false
+
+    /// What is on this layer, whichever deck it came from.
+    var currentClip: ResolumeClipSlot? { playingClip ?? activeClip }
+}
+
+nonisolated struct ResolumeLayerGroup: Equatable {
+    var name: String
+    var layerIDs: [Int64]
+    /// The group's opacity and master faders together, 0...1.
+    var opacity: Double = 1
+    var isBypassed: Bool = false
+    var isSolo: Bool = false
 }
 
 nonisolated struct ResolumeClipSlot: Equatable {
@@ -65,7 +92,47 @@ nonisolated extension ResolumeComposition {
             ResolumeColumn(index: offset + 1, name: displayName(paramString(columnJSON["name"]), index: offset + 1, fallback: "Column"))
         }
         let bpm = paramNumber((json["tempocontroller"] as? [String: Any])?["tempo"])
-        return ResolumeComposition(name: paramString(json["name"]), bpm: bpm, layers: layers, columns: columns)
+        let groupsJSON = json["layergroups"] as? [[String: Any]] ?? []
+        let decksJSON = json["decks"] as? [[String: Any]] ?? []
+        let openDeck = decksJSON.enumerated().first { paramBool($0.element["selected"]) }
+        return ResolumeComposition(
+            name: paramString(json["name"]),
+            bpm: bpm,
+            layers: layers,
+            columns: columns,
+            groups: groupsJSON.enumerated().map { offset, group in parseGroup(group, index: offset + 1) },
+            deckName: openDeck.map { displayName(paramString($0.element["name"]), index: $0.offset + 1, fallback: "Deck") },
+            master: faderLevel(json["master"]),
+            isBypassed: paramBool(json["bypassed"])
+        )
+    }
+
+    private static func parseGroup(_ json: [String: Any], index: Int) -> ResolumeLayerGroup {
+        ResolumeLayerGroup(
+            name: displayName(paramString(json["name"]), index: index, fallback: "Group"),
+            layerIDs: (json["layers"] as? [[String: Any]] ?? []).compactMap { int64($0["id"]) },
+            opacity: opacity(of: json),
+            isBypassed: paramBool(json["bypassed"]),
+            isSolo: paramBool(json["solo"])
+        )
+    }
+
+    /// A layer's or group's opacity fader times its master fader.
+    private static func opacity(of json: [String: Any]) -> Double {
+        faderLevel((json["video"] as? [String: Any])?["opacity"]) * faderLevel(json["master"])
+    }
+
+    /// Where a fader sits between its ends, 0...1. A missing fader counts as fully up, so the
+    /// tile never claims a layer is faded when Resolume didn't say so.
+    private static func faderLevel(_ value: Any?) -> Double {
+        guard let value = value as? [String: Any], let level = number(value["value"]) else { return 1 }
+        let low = number(value["min"]) ?? 0, high = number(value["max"]) ?? 1
+        guard level.isFinite, high > low else { return 1 }
+        return min(max((level - low) / (high - low), 0), 1)
+    }
+
+    private static func paramBool(_ value: Any?) -> Bool {
+        (value as? [String: Any])?["value"] as? Bool ?? false
     }
 
     private static func parseLayer(_ json: [String: Any], index: Int) -> ResolumeLayer {
@@ -74,7 +141,26 @@ nonisolated extension ResolumeComposition {
             parseClip(clipJSON, layerIndex: index, clipIndex: offset + 1)
         }
         let name = displayName(paramString(json["name"]), index: index, fallback: "Layer")
-        return ResolumeLayer(index: index, name: name, clips: clips, playingClip: clips.last(where: \.isPlaying))
+        return ResolumeLayer(
+            index: index,
+            name: name,
+            clips: clips,
+            playingClip: clips.last(where: \.isPlaying),
+            id: int64(json["id"]),
+            activeClip: activeClip(in: json, layerIndex: index),
+            opacity: opacity(of: json),
+            isBypassed: paramBool(json["bypassed"]),
+            isSolo: paramBool(json["solo"])
+        )
+    }
+
+    /// `active_clip`, unless Resolume says that clip isn't connected. Its slot number isn't
+    /// known, so `clipIndex` is 0.
+    private static func activeClip(in json: [String: Any], layerIndex: Int) -> ResolumeClipSlot? {
+        guard let clipJSON = json["active_clip"] as? [String: Any] else { return nil }
+        let clip = parseClip(clipJSON, layerIndex: layerIndex, clipIndex: 0)
+        guard clip.isPlaying || paramString(clipJSON["connected"]) == nil else { return nil }
+        return clip
     }
 
     private static func parseClip(_ json: [String: Any], layerIndex: Int, clipIndex: Int) -> ResolumeClipSlot {
