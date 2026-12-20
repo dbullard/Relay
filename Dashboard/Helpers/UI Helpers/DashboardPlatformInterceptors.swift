@@ -96,6 +96,17 @@ struct WindowCloseInterceptor: NSViewRepresentable {
             guard coordinator.trackedWindow !== window else { return }
             coordinator.trackedWindow = window
             window.delegate = self
+            reportScreen(of: window)
+        }
+
+        /// Screens never open on the display holding the main window.
+        func windowDidChangeScreen(_ notification: Notification) {
+            guard let window = notification.object as? NSWindow else { return }
+            reportScreen(of: window)
+        }
+
+        private func reportScreen(of window: NSWindow) {
+            ScreensController.shared.update(mainWindowDisplay: window.screen.flatMap(LiveScreenDisplays.identity(of:)))
         }
 
         func windowShouldClose(_ sender: NSWindow) -> Bool {

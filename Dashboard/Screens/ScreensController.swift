@@ -102,6 +102,11 @@ final class ScreensController: ObservableObject {
         lanService: LANSharedTabsService? = nil,
         foldState: TileFoldState? = nil
     ) {
+        // A reopened main window is a new dashboard: rebuild open screens so their taps reach it.
+        for (_, entry) in open { presenter.close(display: entry.display) }
+        let hadOpen = !open.isEmpty
+        open = [:]
+        if hadOpen { keepAwake(false) }
         screenActions = DashboardCanvasActionCoordinator.screen(forwardingTo: main, isViewOnly: isViewOnly)
         self.lanService = lanService
         self.foldState = foldState

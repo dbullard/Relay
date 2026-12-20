@@ -179,5 +179,13 @@ final class ScreensControllerTests: XCTestCase {
         controller.displaysChanged()
         XCTAssertTrue(presenter.open.isEmpty, "quitting: nothing reopens")
     }
+
+    func testReattachingRebuildsOpenScreens() {
+        let controller = setUpShowingSPL()
+        controller.attach(actions: DashboardCanvasActionCoordinator(), isViewOnly: { _ in false })
+        XCTAssertEqual(presenter.opened, ["DELL", "DELL"])
+        XCTAssertEqual(presenter.open.keys.sorted(), ["DELL"])
+        XCTAssertEqual(awake, [true, false, true])
+    }
 }
 #endif

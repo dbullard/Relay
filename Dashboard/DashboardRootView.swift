@@ -1280,10 +1280,15 @@ var body: some View {
                 lanService.start()
                 updateLANSharedTabs()
                 startLANRenderUpdateLoop()
+                attachScreens()
             }
             .onChange(of: tabs, initial: false) { _, _ in
                 saveState.hasUnsavedChanges = true
                 scheduleTabsDerivedStateUpdate()
+                updateScreens()
+            }
+            .onChange(of: sharedRosters, initial: false) { _, _ in
+                updateScreens()
             }
             .onChange(of: selectedTabIndex, initial: false) { _, _ in
                 updateLANBrowserViewSelection()
@@ -1528,6 +1533,9 @@ var body: some View {
                     armDbReadersForLiveMode()
                 }
                 updateOffTabTiles()
+                #if os(macOS)
+                ScreensController.shared.update(mainIsLive: newValue)
+                #endif
 #if os(macOS)
                 // Takes effect immediately when already full screen, otherwise once the
                 // (animated) full-screen transition for Live Mode finishes. The controller
@@ -6724,6 +6732,37 @@ private func recomputeLANMirrorScale() {
             }
         }
     }
+    /// Lets screens (tabs shown on other displays) draw from this dashboard. Its taps come
+    /// back through `canvasActions`.
+    private func attachScreens() {
+        #if os(macOS)
+        let actions = canvasActions
+        ScreensController.shared.attach(
+            actions: actions,
+            isViewOnly: { tabID in
+                actions.currentTab(id: tabID).map { SyncedTabViewModes.shared.isViewOnly($0) } ?? false
+            },
+            lanService: lanService,
+            foldState: tileFoldState)
+        ScreensController.shared.update(mainIsLive: isLiveMode)
+        updateScreens()
+        #endif
+    }
+
+    /// Gives screens the latest tabs. Each screen redraws only when its own tab changed.
+    private func updateScreens() {
+        #if os(macOS)
+        let screens = ScreensController.shared
+        screens.update(context: ScreenCanvasContext(
+            sharedRosters: sharedRosters,
+            allowTileOverlap: allowTileOverlap,
+            gridSize: gridSizeSetting,
+            defaultTileSize: defaultTileSize,
+            defaultCanvasSize: canvasBoundsStore.size))
+        screens.update(tabs: tabs)
+        #endif
+    }
+
     /// Starts, updates or stops the tiles that keep running while their tab isn't showing.
     private func updateOffTabTiles(tabs: [DashboardTab]? = nil) {
 #if os(iOS)
@@ -9153,6 +9192,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             }
 
             pushUndoSnapshot("Delete Tab")
+            #if os(macOS)
+            ScreensController.shared.markTabDeleted(tabs[index].id)
+            #endif
 
             // Adjust renaming index if needed
             if let currentRenaming = renamingTabIndex {
@@ -9260,6 +9302,9 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             guard let index = tabs.firstIndex(where: { $0.syncGroupID == groupID }) else { return }
             lanService.clearGroupJoinState(groupID)
             forgetSyncedContent(groupID)
+            #if os(macOS)
+            ScreensController.shared.markTabDeleted(tabs[index].id)
+            #endif
             tabs.remove(at: index)
             if selectedTabIndex >= tabs.count {
                 selectedTabIndex = max(0, tabs.count - 1)
