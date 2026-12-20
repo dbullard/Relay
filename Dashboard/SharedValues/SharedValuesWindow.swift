@@ -487,7 +487,7 @@ extension SharedValuesWindow {
                         }
                     }
                     if category == .syncedData {
-                        Text("These values come from synced tabs. Other variables are stored on this computer.")
+                        Text("These values come from shared tabs. Other variables are stored on this computer.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if category == .osc {
@@ -510,14 +510,14 @@ extension SharedValuesWindow {
         .overlay {
             if visibleResultCount == 0 {
                 ContentUnavailableView(
-                    selectedCategory == .syncedData ? "No Synced Tab Variables" :
+                    selectedCategory == .syncedData ? "No Shared Tab Variables" :
                         selectedCategory == .computers ? "No Linked Computer Variables" :
                         selectedCategory == .planningCenter ? "No Planning Center Variables" : "No Variables",
                     systemImage: selectedCategory == .syncedData ? "arrow.triangle.2.circlepath" :
                         selectedCategory == .computers ? "desktopcomputer" :
                         selectedCategory == .planningCenter ? "calendar" : "number.square",
                     description: Text(selectedCategory == .syncedData
-                        ? "Subscribe to a synced tab to see its variables here."
+                        ? "Open a shared tab from another computer to see its variables here."
                         : selectedCategory == .computers
                             ? "Link a computer, turn on Share variables across devices for that link, and update Relay on both computers."
                             : selectedCategory == .planningCenter
@@ -537,7 +537,7 @@ extension SharedValuesWindow {
                     .frame(width: 24).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(person.name).font(.headline).foregroundStyle(.primary)
-                    Label("Synced tab • \(person.sourceComputerName)", systemImage: "arrow.triangle.2.circlepath")
+                    Label("Shared tab • \(person.sourceComputerName)", systemImage: "arrow.triangle.2.circlepath")
                         .font(.caption).foregroundStyle(Color.accentColor)
                     Text(person.availabilityDescription)
                         .font(.caption).foregroundStyle(.secondary)
@@ -965,7 +965,7 @@ final class SharedValuesWindowIndex {
     private(set) var matching: [SharedValue] = []
     /// Matching values per category, in `matching` order.
     private(set) var byCategory: [SharedValueCategory: [SharedValue]] = [:]
-    /// Matching values for the "From Synced Tabs" category: synced data, plus roster and
+    /// Matching values for the "From Shared Tabs" category: synced data, plus roster and
     /// Planning Center values of tabs joined from another computer.
     private(set) var synced: [SharedValue] = []
 
@@ -1355,7 +1355,7 @@ enum SharedValueCategory: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .syncedData: "From Synced Tabs"
+        case .syncedData: "From Shared Tabs"
         case .clock: "Clock"
         case .computers: "From Linked Computers"
         case .integrations: "Integrations"
@@ -1750,7 +1750,7 @@ private struct SharedValueRow: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         if let syncedTabName {
-                            Label("Synced tab • \(syncedTabName)", systemImage: "arrow.triangle.2.circlepath")
+                            Label("Shared tab • \(syncedTabName)", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.caption).foregroundStyle(Color.accentColor)
                         }
                         Text("\(value.isSuggested ? "Suggested" : "Custom") • \(sourceDescription) • \(statusDescription)")

@@ -12,7 +12,7 @@ Relay 2.0 is a new app: it has its own identifier (`app.relay.Relay`), so macOS 
 | Saved dashboards (`.relay` files) | Yes, they are ordinary files | Open them from the Home screen |
 | Planning Center, YouTube, and other sign-ins | No | Reconnect |
 | Sennheiser Spectera trusted certificates | No | Trust them again when prompted |
-| Linked-computer pairings (Sync & Mirror) | No | Pair again |
+| Linked computers | No | Link them again |
 | Accounts, licenses, subscriptions | Not used any more | Nothing |
 
 ## Steps
@@ -26,7 +26,7 @@ Relay 2.0 is a new app: it has its own identifier (`app.relay.Relay`), so macOS 
    Save any open dashboard first, because Relay restarts to finish. If you chose **Don't Import**, or want to import again later, use `Relay > Settings` → **General** → **Import from Previous Relay…**. Importing again replaces matching settings in the new app.
 4. **Reconnect your services.** `Relay > Settings` → **Planning Center** → **Connect…**. Reconnect any other sign-ins the same way, and re-enter any device passwords that don't appear.
 5. **Open your dashboards.** On the Home screen, choose **Open File…** and pick your saved `.relay` files. Set your startup file again if you used one.
-6. **Check your devices.** Open `Relay > Settings` → **External Devices** and confirm your consoles, wireless units, and other gear show as connected. Pair your linked computers again under **Sync & Mirror**.
+6. **Check your devices.** Open `Relay > Settings` → **External Devices** and confirm your consoles, wireless units, and other gear show as connected. Link your computers again under **Linked Computers**.
 7. **Retire the old app** when you're happy. You can delete it. Relay 1.3.1 shows a one-time notice pointing here, and its update feed won't change again.
 
 ## Troubleshooting

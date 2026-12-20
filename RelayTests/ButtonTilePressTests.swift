@@ -29,10 +29,10 @@ final class ButtonTilePressTests: XCTestCase {
         window = nil
     }
 
-    private func show(_ config: ButtonConfig) {
+    private func show(_ config: ButtonConfig, pressOnHost: @escaping (ButtonConfig) -> Task<String?, Never>? = { _ in nil }) {
         let view = ButtonModuleView(
             model: ButtonModuleModel(id: node, buttons: [config]), moduleNodeId: node, isLiveMode: true,
-            onInternalCommand: { _, _, _ in }
+            onInternalCommand: { _, _, _ in }, pressOnHost: pressOnHost
         )
         .frame(width: size.width, height: size.height)
         .background(Color.black)
@@ -81,6 +81,23 @@ final class ButtonTilePressTests: XCTestCase {
         mouse(.leftMouseUp)
         wait(0.1)
         XCTAssertEqual(kinds, ["button.press"])
+    }
+
+    /// On a tab from another computer, that computer runs the automation. The button says when it
+    /// couldn't.
+    func testAPressThatDidntReachTheHostShowsOnTheButton() {
+        let button = ButtonConfig(title: "Go")
+        var passedOn: [UUID] = []
+        show(button) { pressed in
+            passedOn.append(pressed.id)
+            return Task { "FOH isn\u{2019}t on the network." }
+        }
+        press()
+        wait(0.2)
+        XCTAssertEqual(passedOn, [button.id])
+        let state = ButtonRuntimeStore.shared.state(moduleNodeId: node, buttonId: button.id)
+        XCTAssertEqual(state.errorMessage, "FOH isn\u{2019}t on the network.")
+        XCTAssertTrue(state.failedRecently)
     }
 
     func testSlidingOffTheButtonCancelsThePress() {

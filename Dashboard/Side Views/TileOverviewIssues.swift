@@ -31,6 +31,14 @@ struct TileOverviewLookup: Equatable {
     /// not the keychain). Nil when not known, so no Planning Center tile is flagged.
     var pcoSignedIn: Bool? = nil
 
+    /// Whether the tab is shared between computers, which each choose their own gear.
+    var tabIsShared = false
+
+    /// Words for gear a module points at that isn't on this computer.
+    func missing(_ gear: String) -> String {
+        tabIsShared ? "its \(gear) isn\u{2019}t set up on this computer" : "its \(gear) was removed"
+    }
+
     func deviceName(_ id: UUID) -> String? { deviceNames[id] }
     func proPresenterProfileName(_ id: UUID) -> String? { proPresenterProfileNames[id] }
 
@@ -79,23 +87,23 @@ enum TileOverviewIssues {
             guard let channel = module.shureConfig?.selectedChannel ?? tile.shureSelectedChannel else {
                 return "no channel chosen"
             }
-            return lookup.deviceName(channel.deviceID) == nil ? "its receiver was removed" : nil
+            return lookup.deviceName(channel.deviceID) == nil ? lookup.missing("receiver") : nil
         case .sennheiserWireless:
             guard let id = module.sennheiserConfig?.externalDeviceID else { return "no channel chosen" }
-            return lookup.deviceName(id) == nil ? "its receiver was removed" : nil
+            return lookup.deviceName(id) == nil ? lookup.missing("receiver") : nil
         case .consoleMeters(let model):
             if model.resolvedDeviceID(in: lookup.devices) != nil { return nil }
             guard let id = model.deviceID else { return "no console chosen" }
-            return lookup.deviceName(id) == nil ? "its console was removed" : "its console can’t show meters"
+            return lookup.deviceName(id) == nil ? lookup.missing("console") : "its console can’t show meters"
         case .pcoLive:
             return nil
         case .klangCue(let model):
             if model.resolvedDeviceID(in: lookup.devices) != nil { return nil }
             guard let id = model.deviceID else { return "no processor chosen" }
-            return lookup.deviceName(id) == nil ? "its processor was removed" : "its device isn’t a KLANG processor"
+            return lookup.deviceName(id) == nil ? lookup.missing("processor") : "its device isn’t a KLANG processor"
         case .proPresenter:
             guard let id = module.proPresenterConfig?.connectionProfileID else { return "no connection chosen" }
-            return lookup.proPresenterProfileName(id) == nil ? "its connection was removed" : nil
+            return lookup.proPresenterProfileName(id) == nil ? lookup.missing("connection") : nil
         case .webpage(let model):
             return model.trimmedURLString.isEmpty ? "no address" : nil
         case .image(let model):
@@ -119,8 +127,13 @@ enum TileOverviewIssues {
         case .ndi(let model):
             return model.sourceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "no source chosen" : nil
         case .rosterTeamAssignments:
-            // It reads the chosen People roster, or else the first one there is.
-            guard let rosters = lookup.rosters else { return nil }
+            // It reads the chosen People roster, or the first one there is when none was chosen.
+            // A shared tab brings its own.
+            let config = module.rosterTeamAssignmentsConfig ?? .defaults()
+            guard let rosters = lookup.rosters, config.validRosterCopy == nil else { return nil }
+            if let id = config.selectedRosterID {
+                return rosters.contains { $0.id == id && $0.kind == .people } ? nil : "its roster was removed"
+            }
             return rosters.contains { $0.kind == .people } ? nil : "no People roster"
         case .rosterPicker(let model):
             if let id = model.selectedRosterID {
@@ -149,7 +162,7 @@ enum TileOverviewIssues {
     private static func inputProblem(_ id: UUID?, lookup: TileOverviewLookup) -> String? {
         guard let id else { return "no input chosen" }
         guard let known = lookup.audioInputIDs else { return nil }
-        return known.contains(id) ? nil : "its input was removed"
+        return known.contains(id) ? nil : lookup.missing("input")
     }
 
     /// Every problem on the visible tiles, in list order (tile, then module order).
@@ -190,6 +203,7 @@ struct TileOverviewListItem: Identifiable, Equatable {
     static func items(in tab: DashboardTab, lookup: TileOverviewLookup) -> [TileOverviewListItem] {
         var lookup = lookup
         lookup.tabHasRosterColumns = !tab.rosterColumns.isEmpty
+        lookup.tabIsShared = tab.syncGroupID != nil
         return tab.tiles.enumerated().map { index, tile in
             TileOverviewListItem(
                 index: index,

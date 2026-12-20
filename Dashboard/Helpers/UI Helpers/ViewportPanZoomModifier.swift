@@ -813,7 +813,9 @@ private struct TrackpadPanZoomEventMonitor: NSViewRepresentable {
             // for hit-testing. Converting it again can break hit-testing and cause the canvas to scroll
             // underneath overlays. Window-less events (touch drivers) use the cursor position instead.
             let locInWindow = locationInWindow(for: event, window: window)
+            ViewOnlyShield.ShieldView.isLookingForAList = true
             let hit = contentView.hitTest(locInWindow)
+            ViewOnlyShield.ShieldView.isLookingForAList = false
 
             // Treat the floating top toolbar pill HUD as a scroll-blocking region so scroll wheel
             // events over the toolbar do NOT pan/zoom the canvas underneath.

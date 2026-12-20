@@ -13,9 +13,8 @@ struct ImageModuleView: View {
     let model: ImageModuleModel
     var syncGroupID: String? = nil
 
-    @EnvironmentObject private var lanService: LANSharedTabsService
+    @ObservedObject private var files = SyncedFileCache.shared
     @State private var renderedImage: Image? = nil
-    @State private var resolvedProxyURL: URL? = nil
     private let placeholderColor = Color.white.opacity(0.58)
 
     var body: some View {
@@ -38,21 +37,19 @@ struct ImageModuleView: View {
         .onChange(of: model.cachedFilePath, initial: false) { _, _ in
             loadImage()
         }
-        .onChange(of: resolvedProxyURL, initial: false) { _, newURL in
-            guard let newURL else { return }
-            loadImageFromURL(newURL)
+        .onChange(of: syncedCopy, initial: false) { _, _ in
+            loadImage()
         }
-        .task(id: model.relayFileHash) {
-            guard let hash = model.relayFileHash else { return }
-            // Only fetch via proxy if local file is missing.
-            if let path = model.cachedFilePath, FileManager.default.fileExists(atPath: path) { return }
-            guard let groupID = syncGroupID,
-                  let baseURL = lanService.peerBaseURL(for: groupID) else { return }
-            let remoteURL = baseURL.appendingPathComponent("localFile/\(hash)")
-            if let localURL = await SyncedFileCache.shared.localURL(for: hash, remoteURL: remoteURL) {
-                resolvedProxyURL = localURL
-            }
-        }
+    }
+
+    /// This computer's copy of a picture that was added on another one.
+    private var syncedCopy: URL? {
+        model.relayFileHash.flatMap(files.file(id:))
+    }
+
+    /// The other computers haven't sent the picture yet, after at least one try.
+    private var isOtherComputerSilent: Bool {
+        model.relayFileHash.map(files.waiting.contains) ?? false
     }
 
     /// An image a synced dashboard is still sending, while it's on its way.
@@ -62,13 +59,17 @@ struct ImageModuleView: View {
 
     /// Nothing chosen, a synced image still on its way, or a chosen file that's gone.
     private var emptyStateTitle: String {
-        if isWaitingForSyncedImage { return "Loading image…" }
+        if isWaitingForSyncedImage {
+            return isOtherComputerSilent ? "Waiting for the other computer…" : "Loading image…"
+        }
         if !(model.cachedFilePath ?? "").isEmpty || model.relayFileHash != nil { return "Image not found" }
         return "No image chosen"
     }
 
     private var emptyStateDetail: String? {
-        if isWaitingForSyncedImage { return nil }
+        if isWaitingForSyncedImage {
+            return isOtherComputerSilent ? "The picture appears when that computer is on and Relay is open there." : nil
+        }
         if !(model.cachedFilePath ?? "").isEmpty || model.relayFileHash != nil {
             return "It may have been moved. Choose it again in this tile's settings."
         }
@@ -109,9 +110,8 @@ struct ImageModuleView: View {
             }
             #endif
         }
-        // Fall back to proxy-resolved URL if available.
-        if let proxyURL = resolvedProxyURL {
-            loadImageFromURL(proxyURL)
+        if let syncedCopy {
+            loadImageFromURL(syncedCopy)
             return
         }
         renderedImage = nil
@@ -250,8 +250,7 @@ struct ImageModuleSettingsView: View {
                     return
                 }
 
-                model.displayName = imported.displayName
-                model.cachedFilePath = imported.cachedFilePath
+                model.setPicture(displayName: imported.displayName, cachedFilePath: imported.cachedFilePath)
                 onPersist()
             }
         }
@@ -261,8 +260,7 @@ struct ImageModuleSettingsView: View {
         if let cachedFilePath = model.cachedFilePath, !cachedFilePath.isEmpty {
             try? FileManager.default.removeItem(atPath: cachedFilePath)
         }
-        model.displayName = nil
-        model.cachedFilePath = nil
+        model.setPicture(displayName: nil, cachedFilePath: nil)
         importErrorMessage = nil
         onPersist()
     }

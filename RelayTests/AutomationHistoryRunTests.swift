@@ -262,7 +262,8 @@ final class AutomationHistoryRunTests: FlowTestCase {
         await pause(200)
         XCTAssertEqual(records(.fired).count, 1)
         XCTAssertFalse(savedText().contains("CANARY"))
-        XCTAssertFalse(savedText().contains("771"))
+        // With its decimals: the saved IDs are random, and three digits alone turn up in them.
+        XCTAssertFalse(savedText().contains("771.25"))
     }
 
     // MARK: Clear History

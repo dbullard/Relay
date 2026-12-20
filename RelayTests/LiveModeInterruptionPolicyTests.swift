@@ -32,12 +32,12 @@ final class LiveModeInterruptionPolicyTests: XCTestCase {
     }
 
     func testBannerCopy() {
-        XCTAssertEqual(LiveModeInterruptionPolicy.pairingBannerTitle(queuedCount: 1), "Pairing request waiting")
-        XCTAssertEqual(LiveModeInterruptionPolicy.pairingBannerTitle(queuedCount: 3), "3 pairing requests waiting")
+        XCTAssertEqual(LiveModeInterruptionPolicy.pairingBannerTitle(queuedCount: 1), "A computer wants to link")
+        XCTAssertEqual(LiveModeInterruptionPolicy.pairingBannerTitle(queuedCount: 3), "3 computers want to link")
         XCTAssertEqual(
             LiveModeInterruptionPolicy.pairingBannerSubtitle(deviceName: " Stage iPad "),
-            "\u{201C}Stage iPad\u{201D} wants to pair. Nothing is allowed until you review it."
+            "\u{201C}Stage iPad\u{201D} wants to link with this computer. Nothing is allowed until you review it."
         )
-        XCTAssertTrue(LiveModeInterruptionPolicy.pairingBannerSubtitle(deviceName: "  ").hasPrefix("A device"))
+        XCTAssertTrue(LiveModeInterruptionPolicy.pairingBannerSubtitle(deviceName: "  ").hasPrefix("A computer"))
     }
 }

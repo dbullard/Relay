@@ -1322,6 +1322,9 @@ struct ButtonItemView: View {
     let buttonCount: Int
     let isLiveMode: Bool
     let onInternalCommand: (InternalButtonCommand, AppControlRefreshDeviceOptions, UUID) -> Void
+    /// Has the computer that shares this tab run what the button starts there. Nil when nothing
+    /// was passed on; otherwise the answer is what went wrong, or nil.
+    var pressOnHost: (ButtonConfig) -> Task<String?, Never>? = { _ in nil }
 
     @State private var splLoggingManager = SPLLoggingManager.shared
     @State private var selectedTabIndex: Int = 0
@@ -1781,6 +1784,7 @@ struct ButtonItemView: View {
         // Once per press, here: after the finger lifts and any confirmation. Every event a
         // button posts runs the automations linked to it, so it must not post more than one.
         emitPressEvent()
+        let hostAnswer = pressOnHost(config)
         let delayNs = UInt64(max(0, config.behavior.commandDelayMilliseconds)) * 1_000_000
         let hasInternalAction = config.actions.contains { if case .internalCommand = $0.action { return true }; return false }
         if config.behavior.cooldownSeconds > 0 { runtime.cooldownUntil = Date().addingTimeInterval(config.behavior.cooldownSeconds) }
@@ -1790,7 +1794,7 @@ struct ButtonItemView: View {
             badgeSeconds: resultSeconds
         )
         Task {
-            var outcomes: [ButtonActionOutcome] = []
+            var outcomes: [ButtonActionOutcome] = hostAnswer.map { [.waiting($0)] } ?? []
             for (index, entry) in config.actions.enumerated() {
                 outcomes.append(execute(entry: entry))
                 if delayNs > 0 && index < (config.actions.count - 1) {
@@ -1890,6 +1894,7 @@ struct ButtonModuleView: View {
     let moduleNodeId: UUID
     let isLiveMode: Bool
     let onInternalCommand: (InternalButtonCommand, AppControlRefreshDeviceOptions, UUID) -> Void
+    var pressOnHost: (ButtonConfig) -> Task<String?, Never>? = { _ in nil }
 
     var body: some View {
         // Rows of equal buttons that fill the tile. Auto puts them all in one row.
@@ -1921,7 +1926,8 @@ struct ButtonModuleView: View {
             moduleNodeId: moduleNodeId,
             buttonCount: model.buttons.count,
             isLiveMode: isLiveMode,
-            onInternalCommand: onInternalCommand
+            onInternalCommand: onInternalCommand,
+            pressOnHost: pressOnHost
         )
     }
 }
@@ -3178,7 +3184,10 @@ enum ButtonModulePlugin: DashboardModulePlugin {
                 model: model,
                 moduleNodeId: module.wrappedValue.id,
                 isLiveMode: isLiveMode,
-                onInternalCommand: handleInternalCommand
+                onInternalCommand: handleInternalCommand,
+                pressOnHost: { button in
+                    AutomationRunnerCoordinator.shared.pressOnHost(tab.wrappedValue, moduleID: module.wrappedValue.id, button: button)
+                }
             )
             .id(module.wrappedValue.id)
         )

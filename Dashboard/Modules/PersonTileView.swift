@@ -49,8 +49,7 @@ struct PersonTileModel: Codable, Equatable {
     var pcoAssignmentSlot: Int? = nil
     var showPCOTeam: Bool = false
     var backgroundImageName: String? = nil
-    /// SHA-256 hash of the explicit background image file, set by the host before pushing a
-    /// synced-tab snapshot. Subscribers use this to fetch via GET /localFile/<hash>.
+    /// The id of the chosen photo on a synced tab. Every computer keeps its own copy under it.
     var relayBackgroundImageHash: String? = nil
 
     var imageOverlayOpacity: Double
@@ -232,6 +231,13 @@ struct PersonTileModel: Codable, Equatable {
         try container.encodeIfPresent(pcoPersonName, forKey: .pcoPersonName)
         try container.encodeIfPresent(pcoPersonPhotoURL, forKey: .pcoPersonPhotoURL)
     }
+
+    /// Uses a photo chosen on this computer, or the automatic one (nil). The id of the photo
+    /// before it goes too: a synced tab would otherwise fetch that one from the other computer.
+    mutating func setPhoto(path: String?) {
+        backgroundImageName = path
+        relayBackgroundImageHash = nil
+    }
 }
 
 struct PersonTileView: View {
@@ -242,6 +248,7 @@ struct PersonTileView: View {
 
     @Environment(\.tileTextFormatting) private var tileTextFormatting
     @EnvironmentObject private var lanService: LANSharedTabsService
+    @ObservedObject private var files = SyncedFileCache.shared
 
     @AppStorage("dashboard_personImageFolder") private var personImageFolder: String = ""
     @AppStorage("dashboard_personImageFolderBookmark") private var personImageFolderBookmarkData: Data?
@@ -658,7 +665,8 @@ struct PersonTileView: View {
     /// will cause the resolution task to run again.
     private struct BackgroundCacheKey: Hashable {
         let explicit: String
-        let relayHash: String  // triggers re-fetch when host stamps a proxy hash
+        let relayHash: String
+        let syncedCopy: URL?  // looks again when the copy arrives
         let folder: String
         let bookmarkSize: Int
         let name: String
@@ -669,10 +677,75 @@ struct PersonTileView: View {
         let pcoPhotoURL: String
     }
 
+    /// This computer's copy of a chosen photo that was added on another one.
+    private var syncedCopy: URL? {
+        model.relayBackgroundImageHash.flatMap(files.file(id:))
+    }
+
+    /// The names to ask the host of a synced tab for when this computer has no photo: one named
+    /// after the person in the host's photo folder. Empty when a photo was chosen and has an id.
+    private var hostPhotoNames: [String] {
+        guard (model.relayBackgroundImageHash ?? "").isEmpty else { return [] }
+        if let explicit = model.backgroundImageName, !explicit.isEmpty {
+            return [URL(fileURLWithPath: explicit).lastPathComponent]
+        }
+        guard model.photoSource.usesLocalFolder else { return [] }
+        return imageLookupBaseNames().flatMap { base in
+            ["png", "jpg", "jpeg", "heic"].map { "\(base).\($0)" }
+        }
+    }
+
+    /// Shows the host's photo of this person, and looks every minute for a newer one while the
+    /// tile is on screen. The copy kept here shows at once, also when the host is away.
+    private func showHostPhoto(names: [String], groupID: String) async {
+        var shownID: String?
+        // Another tile with the same person may have fetched the newer photo, so this goes by
+        // what this tile shows and not by what was just downloaded.
+        func showKept() {
+            guard let file = files.personPhoto(names: names, group: groupID),
+                  let id = files.id(ofFileAt: file.path), id != shownID else { return }
+            showPhoto(at: file)
+            shownID = id
+        }
+        showKept()
+        var tries = 0
+        while !Task.isCancelled {
+            let check = await files.checkPersonPhoto(names: names, group: groupID) {
+                lanService.syncedFileRequest(groupID: groupID, path: $0)
+            }
+            if Task.isCancelled { return }
+            let delay: Duration
+            switch check {
+            case .found(let askAgain):
+                showKept()
+                guard askAgain else { return }
+                tries = 0
+                delay = .seconds(60)
+            case .missing:
+                return
+            case .unavailable:
+                tries += 1
+                delay = SyncedFileCache.retryDelay(afterTries: tries)
+            }
+            do { try await Task.sleep(for: delay) } catch { return }
+        }
+    }
+
+    private func showPhoto(at file: URL) {
+        guard let data = try? Data(contentsOf: file) else { return }
+        #if os(macOS)
+        let image = NSImage(data: data)
+        #else
+        let image = UIImage(data: data)
+        #endif
+        if let image { resolvedBackgroundImage = makeSwiftUIImage(from: image) }
+    }
+
     private var backgroundCacheKey: BackgroundCacheKey {
         BackgroundCacheKey(
             explicit: model.backgroundImageName ?? "",
             relayHash: model.relayBackgroundImageHash ?? "",
+            syncedCopy: syncedCopy,
             folder: personImageFolder,
             bookmarkSize: personImageFolderBookmarkData?.count ?? 0,
             name: displayName,
@@ -1034,52 +1107,10 @@ struct PersonTileView: View {
             } else {
                 resolvedBackgroundImage = nil
 
-                // Proxy fallback: if local load failed and this tab is synced,
-                // fetch from the host device.
-                if let groupID = syncGroupID,
-                   let baseURL = lanService.peerBaseURL(for: groupID) {
-                    var fetchedImage: Any? = nil
-
-                    if let hash = model.relayBackgroundImageHash, !hash.isEmpty {
-                        // Hash-based fetch via /localFile/<hash> (same path as image modules).
-                        let remoteURL = baseURL.appendingPathComponent("localFile/\(hash)")
-                        if let localURL = await SyncedFileCache.shared.localURL(for: hash, remoteURL: remoteURL),
-                           let data = try? Data(contentsOf: localURL) {
-                            #if os(macOS)
-                            fetchedImage = NSImage(data: data)
-                            #else
-                            fetchedImage = UIImage(data: data)
-                            #endif
-                        }
-                    } else if model.photoSource.usesLocalFolder || !(model.backgroundImageName ?? "").isEmpty {
-                        // Fallback: filename-based fetch via /localPersonPhoto/<filename>
-                        // (used for folder-based person photos without a hash).
-                        let exts = ["png", "jpg", "jpeg", "heic"]
-                        let candidates: [String]
-                        if let explicit = model.backgroundImageName, !explicit.isEmpty {
-                            candidates = [URL(fileURLWithPath: explicit).lastPathComponent]
-                        } else {
-                            candidates = imageLookupBaseNames().flatMap { base in
-                                exts.map { "\(base).\($0)" }
-                            }
-                        }
-                        for filename in candidates {
-                            if Task.isCancelled { break }
-                            let remoteURL = baseURL.appendingPathComponent("localPersonPhoto/\(filename)")
-                            if let localURL = await SyncedFileCache.shared.localURL(for: filename, remoteURL: remoteURL),
-                               let data = try? Data(contentsOf: localURL) {
-                                #if os(macOS)
-                                if let img = NSImage(data: data) { fetchedImage = img; break }
-                                #else
-                                if let img = UIImage(data: data) { fetchedImage = img; break }
-                                #endif
-                            }
-                        }
-                    }
-
-                    if let fetchedImage {
-                        resolvedBackgroundImage = makeSwiftUIImage(from: fetchedImage)
-                    }
+                if let syncedCopy {
+                    showPhoto(at: syncedCopy)
+                } else if let groupID = syncGroupID, !hostPhotoNames.isEmpty {
+                    await showHostPhoto(names: hostPhotoNames, groupID: groupID)
                 }
             }
         }
@@ -1835,7 +1866,7 @@ struct PersonModuleSettingsView: View {
 #endif
                     if !backgroundDisplayName.isEmpty {
                         Button("Use automatic image") {
-                            model.backgroundImageName = nil
+                            model.setPhoto(path: nil)
                             persistDeferred()
                         }
                         .dashboardLinkButtonStyle()
@@ -1878,7 +1909,7 @@ struct PersonModuleSettingsView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                model.backgroundImageName = url.path
+                model.setPhoto(path: url.path)
                 model.showPhotoBackground = true
                 persistDeferred()
             }

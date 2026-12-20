@@ -214,7 +214,7 @@ final class LinkedComputersTests: XCTestCase {
         XCTAssertEqual(status(online: false, key: false).tone, .warning)
         XCTAssertFalse(status(online: false, key: false).offersReconnect)
         XCTAssertEqual(status().text, "Connected · sharing everything")
-        XCTAssertEqual(status(synced: 1).text, "Connected · sharing everything · 1 synced tab")
+        XCTAssertEqual(status(synced: 1).text, "Connected · sharing everything · 1 tab to edit together")
         XCTAssertEqual(status(variables: false).text, "Connected · variables off")
         XCTAssertEqual(status(battery: "turned off there").text, "Connected · battery names: turned off there")
         XCTAssertTrue(status(health: .doesNotTrustThisComputer).offersReconnect)

@@ -232,6 +232,7 @@ private struct Copy {
     private func tiles(of tab: DashboardTab) -> [AIFacts.Tile] {
         var lookup = lookup
         lookup.tabHasRosterColumns = !tab.rosterColumns.isEmpty
+        lookup.tabIsShared = tab.syncGroupID != nil
         return tab.tiles.enumerated().map { index, tile in
             AIFacts.Tile(
                 id: tile.id, name: name(of: tile, at: index), isHidden: tile.isHidden,

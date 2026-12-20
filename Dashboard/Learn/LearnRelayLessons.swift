@@ -253,7 +253,9 @@ enum LearnRelayCatalog {
                 steps: [
                     "Turn on Work with other Relay computers in Settings › Linked Computers, then link the other computer.",
                     "Web browser: turn on Settings › Web Browser to open a tab read-only in any web browser on the network.",
-                    "Mirror: watch another Mac's tab live in Relay. Sync: edit the same tab on several Macs.",
+                    "To edit a tab together, right-click it and choose Share This Tab for Editing.",
+                    "On the other computer, use Other Computers in the tab bar to edit a shared tab together, view a tab or copy it.",
+                    "To only look at a shared tab, right-click it and choose View Only on This Computer.",
                     "When you link two computers, approve the request on the other one."
                 ],
                 shortcuts: [],

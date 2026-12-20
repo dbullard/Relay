@@ -25,7 +25,7 @@ Most issues come down to one of these:
 - [Wireless devices](integrations/wireless-devices.md#troubleshooting) — Missing or stale wireless data.
 - [OSC](protocols/osc.md#troubleshooting) — Packets that don't arrive.
 - [MIDI](protocols/midi.md#troubleshooting) — MIDI devices and messages.
-- [LAN sharing](protocols/lan-sharing.md#troubleshooting) — Mirror, Sync, pairing, and browser links.
+- [Linked computers](protocols/lan-sharing.md#troubleshooting) — shared tabs, linking, and browser links.
 - [Updates](app/updates.md#troubleshooting) — Failed or stuck updates.
 - [Preview features](app/preview-features.md#troubleshooting) — Missing or inconsistent Preview features.
 

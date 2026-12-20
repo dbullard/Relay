@@ -441,6 +441,8 @@ final class AutomationRunnerCoordinator: ObservableObject {
         service.onAutomationHoldRequest = { [weak self] request in
             self?.receiveHold(request) ?? false
         }
+        service.onForwardedButtonPress = { GraphAutomationRuntime.shared.receiveForwardedButtonPress($0) }
+        service.automatedButtonIDs = { GraphAutomationRuntime.shared.automatedButtonIDs(onSharedTab: $0) }
         if let state {
             announced = (state.dashboardID, state.claim, fingerprint, isHeld)
             service.setAutomationAnnouncement(dashboardID: state.dashboardID, claim: state.claim, fingerprint: fingerprint,
@@ -459,12 +461,32 @@ final class AutomationRunnerCoordinator: ObservableObject {
         service.onForwardedWordTrigger = nil
         service.onForwardedTriggerFire = nil
         service.onAutomationHoldRequest = nil
+        service.onForwardedButtonPress = nil
+        service.automatedButtonIDs = nil
         lanService = nil
         announce = nil
         sendToRunner = nil
         sendFireToRunner = nil
         sendHoldToRunner = nil
         makeSeparate = nil
+    }
+
+    /// Has the host run what a button on `tab` starts, when the tab was joined from it. Nil when
+    /// the press is this computer's own; otherwise the answer is what to show on the button, or nil.
+    func pressOnHost(_ tab: DashboardTab, moduleID: UUID, button: ButtonConfig) -> Task<String?, Never>? {
+        let runsHere = GraphAutomationRuntime.shared.hasAutomation(fromButton: button.id, module: moduleID, on: tab)
+        guard SharedTabButtonPress.goesToHost(tab, hasAutomationHere: runsHere),
+              let groupID = tab.syncGroupID, let hostID = tab.syncOwnerDeviceID else { return nil }
+        let hostName = tab.syncOwnerDeviceName.isEmpty ? "The computer that shares this tab" : tab.syncOwnerDeviceName
+        let service = lanService
+        return Task {
+            let press = ForwardedButtonPress(groupID: groupID, moduleID: moduleID, buttonID: button.id)
+            let result = await service?.sendButtonPress(press, toDeviceID: hostID, hostName: hostName)
+                ?? .notDelivered("This dashboard isn\u{2019}t connected to other computers.")
+            return SharedTabButtonPress.message(
+                for: result, hostName: hostName, hasOwnCommands: !button.actions.isEmpty,
+                isAutomatedOnHost: service?.automatedButtonIDsByJoinedGroupID[groupID]?.contains(button.id))
+        }
     }
 
     /// A word heard here while another computer runs the dashboard: that computer sends it.

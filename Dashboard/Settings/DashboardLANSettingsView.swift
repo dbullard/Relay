@@ -37,6 +37,8 @@ struct DashboardLANSettingsView: View {
     private var legacyPairingCode: String = ""
 
     @State private var isAdvancedExpanded = false
+    /// Set while asking whether to turn sharing off, because another computer has a tab open.
+    @State private var turnOffPrompt: SharedTabPrompt?
 
     /// The port as typed. It's committed to `browserListenPort` on Return or focus loss,
     /// never per keystroke (clamping per keystroke turned "5" into 1024 mid-typing).
@@ -83,7 +85,7 @@ struct DashboardLANSettingsView: View {
 
                 GroupBox {
                     VStack(alignment: .leading, spacing: 12) {
-                        Toggle(isOn: $sharingEnabled) {
+                        Toggle(isOn: sharingSwitch) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Work with other Relay computers")
                                 Text(sharingEnabled
@@ -122,6 +124,32 @@ struct DashboardLANSettingsView: View {
         } message: {
             Text(lanService.lastPairingFailureMessage ?? "Try connecting again.")
         }
+        .alert(
+            turnOffPrompt?.title ?? "",
+            isPresented: Binding(get: { turnOffPrompt != nil }, set: { if !$0 { turnOffPrompt = nil } }),
+            presenting: turnOffPrompt
+        ) { _ in
+            Button("Turn Off", role: .destructive) { sharingEnabled = false }
+            Button("Cancel", role: .cancel) {}
+        } message: { prompt in
+            Text(prompt.message)
+        }
+    }
+
+    private var sharingSwitch: Binding<Bool> {
+        Binding(
+            get: { sharingEnabled },
+            set: { turnOn in
+                let openTabs = lanService.hostedSyncedManifests.map {
+                    (tabName: $0.tabName, openOn: lanService.computersWithTabOpen($0.groupID))
+                }
+                if !turnOn, let prompt = SharedTabWording.turnOffSharing(openTabs: openTabs) {
+                    turnOffPrompt = prompt
+                } else {
+                    sharingEnabled = turnOn
+                }
+            }
+        )
     }
 
     // MARK: Computers
@@ -200,7 +228,7 @@ struct DashboardLANSettingsView: View {
                 featureRow(
                     "Tabs",
                     icon: "rectangle.on.rectangle",
-                    detail: "Open, join or copy their tabs from the tab bar. Synced tabs can be edited together."
+                    detail: "Open their tabs with Other Computers in the tab bar: edit some together, view or copy others. To share one of yours, right-click it."
                 )
                 featureRow("Automations", icon: "bolt", detail: automationsDetail)
                 LinkTimecodeShareSettings(relaySharingEnabled: sharingEnabled)
@@ -414,8 +442,7 @@ struct LinkedComputerStatus: Equatable {
                 parts.append("sharing everything")
             }
             if let batteryNamesNotShared { parts.append("battery names: \(batteryNamesNotShared)") }
-            if syncedTabCount > 0 { parts.append("\(syncedTabCount) synced \(syncedTabCount == 1 ? "tab" : "tabs")") }
-            if mirroredTabCount > 0 { parts.append("\(mirroredTabCount) shared \(mirroredTabCount == 1 ? "tab" : "tabs")") }
+            if let tabs = SharedTabWording.tabCounts(toEdit: syncedTabCount, toView: mirroredTabCount) { parts.append(tabs) }
             return .init(text: parts.joined(separator: " · "), tone: .normal, offersReconnect: false)
         case .doesNotTrustThisComputer, nil:
             return .init(text: "Checking…", tone: .normal, offersReconnect: false)

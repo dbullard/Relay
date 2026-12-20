@@ -1455,6 +1455,67 @@ final class GraphAutomationRuntime: ObservableObject {
         return true
     }
 
+    /// Whether an automation here starts from this button on `tab`.
+    func hasAutomation(fromButton buttonID: UUID, module moduleID: UUID, on tab: DashboardTab) -> Bool {
+        guard let graph = effectiveGraph(for: tab),
+              let module = Self.buttonModule(moduleID, on: tab),
+              module.buttons.contains(where: { $0.id == buttonID }) else { return false }
+        return !GraphAutomationTraversal.downstreamConnections(
+            graph: graph,
+            sourceNodeId: moduleID,
+            sourcePortId: Self.outputPortID(ofButton: buttonID, in: module, moduleID: moduleID),
+            resolveNodeIdFromPortId: { self.resolveNodeId(fromPortId: $0, graph: graph) }
+        ).isEmpty
+    }
+
+    private static func buttonModule(_ moduleID: UUID, on tab: DashboardTab) -> ButtonModuleModel? {
+        for module in tab.tiles.flatMap({ $0.modules ?? [] }) where module.id == moduleID {
+            if case .button(let model) = module.kind { return model }
+        }
+        return nil
+    }
+
+    /// A tile with one button starts its automation from the tile itself, so nil.
+    private static func outputPortID(ofButton buttonID: UUID, in module: ButtonModuleModel, moduleID: UUID) -> String? {
+        module.buttons.count > 1 ? GraphAutomationTraversal.buttonOutputPortId(nodeId: moduleID, buttonConfigId: buttonID) : nil
+    }
+
+    /// The tab this computer shares as `groupID`, when its automations are on the shared board. A
+    /// tab with a board of its own takes it along to the other computers.
+    private func sharedTabWithAutomationHere(_ groupID: String) -> DashboardTab? {
+        readActiveTabs().first { $0.syncGroupID == groupID && $0.syncIsOwner && $0.automationMode == .universal }
+    }
+
+    /// The buttons on a tab this computer shares that start an automation here.
+    func automatedButtonIDs(onSharedTab groupID: String) -> Set<UUID> {
+        guard isEnabled, let tab = sharedTabWithAutomationHere(groupID) else { return [] }
+        var ids: Set<UUID> = []
+        for module in tab.tiles.flatMap({ $0.modules ?? [] }) {
+            guard case .button(let model) = module.kind else { continue }
+            ids.formUnion(model.buttons.map(\.id).filter { hasAutomation(fromButton: $0, module: module.id, on: tab) })
+        }
+        return ids
+    }
+
+    /// Runs what a button starts, for a linked computer that has the tab open.
+    func receiveForwardedButtonPress(_ press: ForwardedButtonPress) -> ButtonPressAnswer {
+        guard isEnabled, let tab = sharedTabWithAutomationHere(press.groupID),
+              let module = Self.buttonModule(press.moduleID, on: tab),
+              module.buttons.contains(where: { $0.id == press.buttonID }) else { return .refused }
+        guard hasAutomation(fromButton: press.buttonID, module: press.moduleID, on: tab) else { return .nothingLinked }
+        // What the tile posts when it's pressed here (`ButtonItemView.emitPressEvent`).
+        var info: [AnyHashable: Any] = [
+            TriggerNodeUserInfoKeys.triggerNodeId: press.moduleID,
+            TriggerNodeUserInfoKeys.source: "canvas.button",
+            TriggerNodeUserInfoKeys.timestamp: Date(),
+            "eventKind": "button.press",
+            "forwardedFrom": press.fromDeviceName
+        ]
+        if module.buttons.count > 1 { info["buttonConfigId"] = press.buttonID }
+        NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
+        return .ran
+    }
+
     /// Passes a fire held here to the computer that runs the automations, when only this
     /// computer received it.
     private func passOnIfHeld(_ id: UUID, userInfo ui: [AnyHashable: Any]) {

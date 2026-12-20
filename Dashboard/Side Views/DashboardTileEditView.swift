@@ -1779,6 +1779,9 @@ extension DashboardTileEditView {
         if let module = activeSelectedModule {
             let detailModule = editableModules.first(where: { $0.id == module.id }) ?? module
             VStack(alignment: .leading, spacing: 12) {
+                if tab.syncGroupID != nil, let note = SharedTabGear.settingsNote(for: detailModule.kind) {
+                    ModuleSettingsFootnote(note)
+                }
                 moduleSettingsView(for: detailModule)
                     .toggleStyle(.switch)
                 modulePaddingSection(for: detailModule)
