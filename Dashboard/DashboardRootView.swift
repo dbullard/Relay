@@ -7110,6 +7110,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         updateOffTabTiles(tabs: currentTabs)
 
         updateSyncedTabs()
+        lanService.collectFiles(of: currentTabs)
         RelayDiagnosticsStore.shared.update(tabs: currentTabs)
         updateLANBrowserViewSelection()
 
@@ -7149,6 +7150,13 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
             if lastSyncedContentHashByGroupID[groupID] != nil,
                lastHashedSyncTabByGroupID[groupID] == updated[i] {
                 continue
+            }
+            // The tab keeps the ids of its photos itself, so they survive a restart here after the
+            // original was moved or deleted.
+            let stamped = SyncedPictureStamp.stamping(updated[i]) { lanService.files.id(forFileAt: $0, replacing: $1) }
+            if stamped != updated[i] {
+                updated[i] = stamped
+                changed = true
             }
             let hash = updated[i].syncContentHash()
             var editHash: String?
@@ -7245,9 +7253,8 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
     }
 
     /// Pushes the current snapshot of every synced tab to all known LAN peers.
-    /// Returns a copy of `tab` with `relayFileHash` stamped on every image module that has
-    /// a local file, registering those files in the LAN service so they can be served via
-    /// GET /localFile/<hash>. Call before encoding any snapshot for subscribers.
+    /// Returns a copy of `tab` as it's sent: with the ids of its photos and documents, which
+    /// are kept here so other computers can ask for them.
     private func tabWithFileProxyHashes(_ tab: DashboardTab) -> DashboardTab {
         var tabForExport = tab
         // Stamp the actual canvas size so subscribers adopt the host's coordinate space.
@@ -7255,7 +7262,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         if tabForExport.canvasSize == nil {
             tabForExport.canvasSize = canvasBoundsStore.size
         }
-        return SyncedPictureStamp.stamping(tabForExport) { lanService.registerLocalFile(at: $0) }
+        return SyncedPictureStamp.stamping(tabForExport) { lanService.files.id(forFileAt: $0, replacing: $1) }
     }
 
     private func pushSyncedTabs(_ currentTabs: [DashboardTab], presenceTileID: String? = nil, presenceGroupID: String? = nil) async {
@@ -7290,8 +7297,6 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
                 presenceGroupID: tabPresenceGroupID
             )
         }
-        // Do NOT call clearFileRegistry() here — the registry must stay populated so
-        // subscribers can fetch files via GET /localFile/<hash> at any time after the push.
     }
 
     /// Publishes the synced tabs this device holds so peers can discover and poll-fallback against them.
@@ -7308,7 +7313,7 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         let tabsToSync = currentTabs ?? tabs
         let encoder = JSONEncoder()
 
-        // Keep the file registry current so GET /localFile/<hash> works even before the
+        // Keep copies of the tab's files so GET /localFile/<id> works even before the
         // first push fires. This ensures joiners that fetch via GET /syncedTab/<groupID>
         // already have relayFileHash in the snapshot without waiting for a push.
         lanService.setPersonImageFolderPath(personImageFolder)
@@ -9098,7 +9103,6 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
             tabs[index] = tabs[index].leavingSyncGroup()
             forgetSyncedContent(groupID)
             lanService.clearGroupJoinState(groupID)
-            lanService.clearFileRegistry()
 
             saveState.hasUnsavedChanges = true
             scheduleTabsSaveDebounced()

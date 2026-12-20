@@ -269,22 +269,27 @@ enum SyncReconnect {
 
 /// Gives the pictures in a tab the ids other computers ask for them by.
 enum SyncedPictureStamp {
-    /// `register` returns the id of the file at a path, or nil when it isn't on this computer.
-    /// Then the picture came from another computer, and keeps the id that computer gave it.
-    static func stamping(_ tab: DashboardTab, register: (String) -> String?) -> DashboardTab {
+    /// `id` gives the id for the file at a path, which carries the second argument now. Nil
+    /// leaves the tab's own id alone.
+    static func stamping(_ tab: DashboardTab, id: (_ path: String, _ current: String?) -> String?) -> DashboardTab {
+        func stamp(_ path: String?, _ current: inout String?) {
+            guard let path, !path.isEmpty, let id = id(path, current) else { return }
+            current = id
+        }
         var tab = tab
         for i in tab.tiles.indices {
             guard var modules = tab.tiles[i].modules else { continue }
             for j in modules.indices {
                 switch modules[j].kind {
                 case .image(var image):
-                    guard let path = image.cachedFilePath, !path.isEmpty, let hash = register(path) else { continue }
-                    image.relayFileHash = hash
+                    stamp(image.cachedFilePath, &image.relayFileHash)
                     modules[j].kind = .image(image)
                 case .person(var person):
-                    guard let path = person.backgroundImageName, !path.isEmpty, let hash = register(path) else { continue }
-                    person.relayBackgroundImageHash = hash
+                    stamp(person.backgroundImageName, &person.relayBackgroundImageHash)
                     modules[j].kind = .person(person)
+                case .document(var document):
+                    stamp(document.cachedFilePath ?? document.filePath, &document.relayFileHash)
+                    modules[j].kind = .document(document)
                 default:
                     continue
                 }
@@ -292,6 +297,21 @@ enum SyncedPictureStamp {
             tab.tiles[i].modules = modules
         }
         return tab
+    }
+
+    /// The ids of every photo and document on a tab.
+    static func ids(in tab: DashboardTab) -> Set<String> {
+        var ids: Set<String> = []
+        for module in tab.tiles.flatMap({ $0.modules ?? [] }) {
+            let id: String? = switch module.kind {
+            case .image(let image): image.relayFileHash
+            case .person(let person): person.relayBackgroundImageHash
+            case .document(let document): document.relayFileHash
+            default: nil
+            }
+            if let id, !id.isEmpty { ids.insert(id) }
+        }
+        return ids
     }
 }
 

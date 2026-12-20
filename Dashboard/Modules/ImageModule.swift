@@ -13,11 +13,8 @@ struct ImageModuleView: View {
     let model: ImageModuleModel
     var syncGroupID: String? = nil
 
-    @EnvironmentObject private var lanService: LANSharedTabsService
+    @ObservedObject private var files = SyncedFileCache.shared
     @State private var renderedImage: Image? = nil
-    @State private var resolvedProxyURL: URL? = nil
-    /// The other computer hasn't sent the picture yet, after at least one try.
-    @State private var isOtherComputerSilent = false
     private let placeholderColor = Color.white.opacity(0.58)
 
     var body: some View {
@@ -40,27 +37,19 @@ struct ImageModuleView: View {
         .onChange(of: model.cachedFilePath, initial: false) { _, _ in
             loadImage()
         }
-        .onChange(of: resolvedProxyURL, initial: false) { _, newURL in
-            guard let newURL else { return }
-            loadImageFromURL(newURL)
+        .onChange(of: syncedCopy, initial: false) { _, _ in
+            loadImage()
         }
-        .task(id: model.relayFileHash) {
-            isOtherComputerSilent = false
-            guard let hash = model.relayFileHash, let groupID = syncGroupID else {
-                resolvedProxyURL = nil
-                loadImage()
-                return
-            }
-            // Only fetch via proxy if local file is missing.
-            if let path = model.cachedFilePath, FileManager.default.fileExists(atPath: path) { return }
-            let file = await SyncedFileCache.shared.file(
-                from: [.init(key: hash, path: "localFile/\(hash)")],
-                retriesMissing: true,
-                request: { lanService.syncedFileRequest(groupID: groupID, path: $0) },
-                onWaiting: { isOtherComputerSilent = true }
-            )
-            if let file { resolvedProxyURL = file }
-        }
+    }
+
+    /// This computer's copy of a picture that was added on another one.
+    private var syncedCopy: URL? {
+        model.relayFileHash.flatMap(files.file(id:))
+    }
+
+    /// The other computers haven't sent the picture yet, after at least one try.
+    private var isOtherComputerSilent: Bool {
+        model.relayFileHash.map(files.waiting.contains) ?? false
     }
 
     /// An image a synced dashboard is still sending, while it's on its way.
@@ -121,9 +110,8 @@ struct ImageModuleView: View {
             }
             #endif
         }
-        // Fall back to proxy-resolved URL if available.
-        if let proxyURL = resolvedProxyURL {
-            loadImageFromURL(proxyURL)
+        if let syncedCopy {
+            loadImageFromURL(syncedCopy)
             return
         }
         renderedImage = nil

@@ -31,11 +31,36 @@ struct DocumentModuleModel: Identifiable, Equatable, Codable {
     var snapshotUpdatedAt: Date? = nil
     var selectedPageIndex: Int = 0
     var pdfPageCount: Int? = nil
+    /// The id of the document on a synced tab. Every computer keeps its own copy under it.
+    var relayFileHash: String? = nil
+}
+
+extension DocumentModuleModel {
+    enum SyncedCopy: Equatable {
+        /// The document is on this computer, or never came from another one.
+        case notNeeded
+        case copy(URL)
+        case notHereYet
+    }
+
+    /// What to show for a document that another computer added to a synced tab.
+    @MainActor
+    func copyToShow(in files: SyncedFileCache) -> SyncedCopy {
+        let path = cachedFilePath ?? filePath ?? ""
+        guard !path.isEmpty, !FileManager.default.fileExists(atPath: path) else { return .notNeeded }
+        guard let relayFileHash else {
+            // From a Relay that didn't send documents, unless it's one that opens by its bookmark.
+            return cachedFilePath == nil ? .notNeeded : .notHereYet
+        }
+        let ext = URL(fileURLWithPath: path).pathExtension
+        return files.file(id: relayFileHash, extension: ext).map { .copy($0) } ?? .notHereYet
+    }
 }
 
 struct DocumentModuleView: View {
     @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
     let model: DocumentModuleModel
+    @ObservedObject private var files = SyncedFileCache.shared
     @State private var scopedURL: ScopedDocumentURL? = nil
     private let placeholderColor = Color.white.opacity(0.58)
 
@@ -67,6 +92,9 @@ struct DocumentModuleView: View {
             resolveURL()
         }
         .onChange(of: model.filePath, initial: false) { _, _ in
+            resolveURL()
+        }
+        .onChange(of: model.copyToShow(in: files), initial: false) { _, _ in
             resolveURL()
         }
     }
@@ -168,7 +196,14 @@ struct DocumentModuleView: View {
     }
 
     private func resolveURL() {
-        scopedURL = ScopedDocumentURL(bookmarkData: model.fileBookmarkData, cachedPath: model.cachedFilePath, fallbackPath: model.filePath)
+        switch model.copyToShow(in: files) {
+        case .notNeeded:
+            scopedURL = ScopedDocumentURL(bookmarkData: model.fileBookmarkData, cachedPath: model.cachedFilePath, fallbackPath: model.filePath)
+        case .copy(let file):
+            scopedURL = ScopedDocumentURL(bookmarkData: nil, cachedPath: file.path, fallbackPath: nil)
+        case .notHereYet:
+            scopedURL = nil
+        }
     }
 }
 
@@ -359,6 +394,7 @@ struct DocumentModuleSettingsView: View {
                 model.fileBookmarkData = bookmark
                 model.displayName = url.lastPathComponent
                 model.cachedFilePath = resolvedPath
+                model.relayFileHash = nil
                 model.filePath = nil
                 model.selectedPageIndex = 0
                 model.pdfPageCount = pageCount
@@ -389,6 +425,7 @@ struct DocumentModuleSettingsView: View {
             Task { @MainActor in
                 model.displayName = coordinatedURL.lastPathComponent
                 model.cachedFilePath = resolvedPath
+                model.relayFileHash = nil
                 model.filePath = coordinatedURL.path
                 model.selectedPageIndex = 0
                 model.pdfPageCount = pageCount
@@ -441,6 +478,7 @@ struct DocumentModuleSettingsView: View {
         }
         model.fileBookmarkData = nil
         model.cachedFilePath = nil
+        model.relayFileHash = nil
         model.filePath = nil
         model.displayName = nil
         model.selectedPageIndex = 0
@@ -1086,5 +1124,6 @@ extension DocumentModuleModel {
         snapshotUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .snapshotUpdatedAt)
         selectedPageIndex = try container.decodeIfPresent(Int.self, forKey: .selectedPageIndex) ?? selectedPageIndex
         pdfPageCount = try container.decodeIfPresent(Int.self, forKey: .pdfPageCount)
+        relayFileHash = try container.decodeIfPresent(String.self, forKey: .relayFileHash)
     }
 }

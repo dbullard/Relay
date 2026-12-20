@@ -1433,8 +1433,8 @@ private var syncedGroupOwnerEndpointKey: [String: String] = [:]
 /// for tabs joined with a Relay that didn't record it.
 private var hostDeviceIDByJoinedGroupID: [String: String] = [:]
 
-// File proxy registry: hash → local file path.
-private var localFileRegistry: [String: String] = [:]
+/// The photos and documents of synced tabs.
+let files: SyncedFileCache
 private var localPersonImageFolderPath: String = ""
 
 // MARK: Discovery
@@ -1488,11 +1488,13 @@ public var localDeviceName: String { deviceName }
 
 /// - Parameter defaults: where pairing trust and LAN settings are read and written. The app
 ///   uses `.standard`; tests pass their own suite so they never touch the real settings.
-public init(
+init(
     config: Config? = nil,
     pairingSecretStore: PairingSecretStoring = KeychainPairingSecretStore(),
-    defaults: UserDefaults = .standard
+    defaults: UserDefaults = .standard,
+    files: SyncedFileCache? = nil
 ) {
+    self.files = files ?? .shared
     self.pairingSecretStore = pairingSecretStore
     self.defaults = defaults
     self.config = config ?? Config()
@@ -2153,28 +2155,37 @@ public func pushPresence(_ payload: SyncedPresencePayload) async {
     _ = await Self.fetchConcurrently(requests)
 }
 
-/// Pushes a stop signal from the host to linked computers, notifying them that `groupID` is no longer syncing.
-/// Call this before removing the tab locally in stopSyncingTab.
-public func registerLocalFile(at path: String) -> String? {
-    guard let data = FileManager.default.contents(atPath: path) else { return nil }
-    let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    localFileRegistry[hash] = path
-    return hash
-}
-
 public func setPersonImageFolderPath(_ path: String) {
     localPersonImageFolderPath = path
 }
 
-public func clearFileRegistry() {
-    localFileRegistry.removeAll()
+/// Collects the photos and documents on synced tabs that aren't on this computer yet.
+func collectFiles(of tabs: [DashboardTab]) {
+    let ids = tabs.filter { $0.syncGroupID != nil }.reduce(into: Set<String>()) { $0.formUnion(SyncedPictureStamp.ids(in: $1)) }
+    files.want(ids) { [weak self] in self?.syncedFileRequests(id: $0) ?? [] }
 }
 
-/// A signed request for a file of the synced tab's host, such as `localFile/<id>`. Nil while
-/// that computer isn't on the network. The signature works once: build one for every try.
+/// Signed requests for the file `id`, one for each linked computer: any of them can have it.
+func syncedFileRequests(id: String) -> [URLRequest] {
+    linkedPeers.compactMap { peer in
+        guard !disabledPeerEndpointKeys.contains(peer.endpointKey),
+              let url = makePeerURL(host: peer.host, port: peer.port, path: "/localFile/\(id)") else { return nil }
+        return makeFileRequest(url: url)
+    }
+}
+
+/// A signed request for a file only the synced tab's host has, such as `localPersonPhoto/<name>`.
+/// Nil while that computer isn't on the network.
 func syncedFileRequest(groupID: String, path: String) -> URLRequest? {
     guard let url = peerBaseURL(for: groupID)?.appendingPathComponent(path) else { return nil }
-    return makePeerRequest(url: url)
+    return makeFileRequest(url: url)
+}
+
+private func makeFileRequest(url: URL) -> URLRequest {
+    var request = makePeerRequest(url: url)
+    request.timeoutInterval = 20 // a large document takes the other computer a moment
+    request.cachePolicy = .reloadIgnoringLocalCacheData
+    return request
 }
 
 public func peerBaseURL(for groupID: String) -> URL? {
@@ -2184,6 +2195,8 @@ public func peerBaseURL(for groupID: String) -> URL? {
     return makePeerURL(host: peer.host, port: peer.port, path: "")
 }
 
+/// Pushes a stop signal from the host to linked computers, notifying them that `groupID` is no longer syncing.
+/// Call this before removing the tab locally in stopSyncingTab.
 public func pushSyncStop(groupID: String) async {
     refreshSettingsCache(force: true)
     guard fullRelaySharingEnabled else { return }
@@ -3346,8 +3359,8 @@ func route(request: String) -> Data {
         guard fullRelaySharingEnabled else { return http404() }
         if !isAuthorized() { return http401() }
         let hash = (String(path.dropFirst("/localFile/".count)).removingPercentEncoding ?? String(path.dropFirst("/localFile/".count)))
-        guard !hash.isEmpty, let filePath = localFileRegistry[hash] else { return http404() }
-        guard let data = FileManager.default.contents(atPath: filePath) else { return http404() }
+        guard let file = files.file(id: hash),
+              let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return http404() }
         var header = "HTTP/1.1 200 OK\r\n"
         header += "Content-Length: \(data.count)\r\n"
         header += "Content-Type: application/octet-stream\r\n"
@@ -3363,7 +3376,11 @@ func route(request: String) -> Data {
         let filename = rawFilename.removingPercentEncoding ?? rawFilename
         guard !localPersonImageFolderPath.isEmpty,
               let filePath = SafeFilePath.resolve(filename: filename, inFolder: localPersonImageFolderPath),
-              let data = FileManager.default.contents(atPath: filePath) else { return http404() }
+              let id = files.id(ofFileAt: filePath) else { return http404() }
+        if headers["if-none-match"] == id {
+            return Data("HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n".utf8)
+        }
+        guard let data = FileManager.default.contents(atPath: filePath) else { return http404() }
         var header = "HTTP/1.1 200 OK\r\n"
         header += "Content-Length: \(data.count)\r\n"
         header += "Content-Type: image/jpeg\r\n"

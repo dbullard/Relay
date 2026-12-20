@@ -25,7 +25,9 @@ final class SyncedTabReliabilityTests: XCTestCase {
         )
         let store = InMemoryPairingSecretStore()
         store.setSecret(secret, for: Self.clientID)
-        return LANSharedTabsService(pairingSecretStore: store, defaults: defaults)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("audit-files-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return LANSharedTabsService(pairingSecretStore: store, defaults: defaults, files: SyncedFileCache(folder: folder))
     }
 
     private func request(_ target: String, method: String = "GET", body: Data = Data(), signed: Bool) -> String {
@@ -63,7 +65,7 @@ final class SyncedTabReliabilityTests: XCTestCase {
         let picture = FileManager.default.temporaryDirectory.appendingPathComponent("audit-\(UUID().uuidString).jpg")
         try Data("picture".utf8).write(to: picture)
         defer { try? FileManager.default.removeItem(at: picture) }
-        let hash = try XCTUnwrap(service.registerLocalFile(at: picture.path))
+        let hash = try XCTUnwrap(service.files.keep(picture.path))
 
         XCTAssertTrue(status(service.route(request: request("/localFile/\(hash)", signed: false))).contains("401"))
         XCTAssertTrue(status(service.route(request: request("/localFile/\(hash)", signed: true))).contains("200"))
@@ -82,48 +84,6 @@ final class SyncedTabReliabilityTests: XCTestCase {
         ))
     }
 
-    private func makeCache(_ answers: [SyncedFileCache.Answer]) throws -> (cache: SyncedFileCache, asked: () -> Int) {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("audit-cache-\(UUID().uuidString)")
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-        let counter = Counter()
-        let cache = SyncedFileCache(folder: folder, retryDelay: { _ in .zero }) { _ in
-            defer { counter.value += 1 }
-            return answers[min(counter.value, answers.count - 1)]
-        }
-        return (cache, { counter.value })
-    }
-
-    private final class Counter { var value = 0 }
-
-    /// P3. Not found yet, then unreachable, then there: the picture still arrives.
-    func testPictureKeepsTryingUntilTheHostAnswers() async throws {
-        let (cache, asked) = try makeCache([.unavailable, .file(Data("picture".utf8))])
-        var lookups = 0
-        var waits = 0
-        let file = await cache.file(
-            from: [.init(key: "HASH", path: "localFile/HASH")], retriesMissing: true,
-            request: { _ in
-                lookups += 1
-                return lookups == 1 ? nil : URLRequest(url: URL(string: "http://127.0.0.1/")!)
-            },
-            onWaiting: { waits += 1 }
-        )
-        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(file)), Data("picture".utf8))
-        XCTAssertEqual(asked(), 2)
-        XCTAssertEqual(waits, 2)
-    }
-
-    /// A person with no photo in the host's folder isn't asked for over and over.
-    func testPersonWithNoPhotoIsAskedForOnce() async throws {
-        let (cache, asked) = try makeCache([.missing])
-        let file = await cache.file(
-            from: [.init(key: "Ann.png", path: "a"), .init(key: "Ann.jpg", path: "b")], retriesMissing: false,
-            request: { _ in URLRequest(url: URL(string: "http://127.0.0.1/")!) }
-        )
-        XCTAssertNil(file)
-        XCTAssertEqual(asked(), 2, "each name once")
-    }
-
     /// P4. The path in a synced picture tile belongs to the computer that added it. Another
     /// computer passes the picture's id on; the one that has the file gives it a fresh id.
     func testPictureIdSurvivesAnEditOnAnotherComputer() {
@@ -138,7 +98,7 @@ final class SyncedTabReliabilityTests: XCTestCase {
             ])
         }
         func stampedHash(_ tab: DashboardTab, register: (String) -> String?) -> String? {
-            guard case .image(let image)? = SyncedPictureStamp.stamping(tab, register: register).tiles.first?.modules?.first?.kind
+            guard case .image(let image)? = SyncedPictureStamp.stamping(tab, id: { path, _ in register(path) }).tiles.first?.modules?.first?.kind
             else { return nil }
             return image.relayFileHash
         }

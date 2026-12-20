@@ -1,12 +1,12 @@
 # Linked Computers: Synced tabs and Mirror
 
-Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The round 1 and round 2 fixes were made afterwards, on the same branch.
+Audit of Relay 2.4.0 (`26dc1ee`), 20 December 2026. The audit itself changed nothing in the app. The fixes from rounds 1 to 3 were made afterwards, on the same branch.
 
 ## Round 1: what changed
 
 Findings marked "(fixed)" below still describe Relay 2.4.0. The line references are from that version.
 
-- **Photos** (P1, P3, P4): the request is signed, and Relay keeps trying until the other computer answers. An edit elsewhere no longer removes a photo. Choosing or clearing a photo on a joined computer also drops the old one, so it can't come back. P2 is still open: a photo added on a joined computer doesn't reach the host.
+- **Photos** (P1, P3, P4): the request is signed, and Relay keeps trying until the other computer answers. An edit elsewhere no longer removes a photo. Choosing or clearing a photo on a joined computer also drops the old one, so it can't come back. (P2 followed in round 3.)
 - **Lost host** (L1, L2): Live Mode shows a small banner, and the tab stays as it is. The window waits until Live Mode ends. It has a new main choice, "Wait for FOH", and asks about each affected tab in turn.
 - **Editing** (E2, E4, E5): a duplicate is an ordinary tab. Undo and simultaneous edits end with the same version everywhere. When two people edit at once, one of the edits is still lost (E3).
 - **Mirror** (M1, M2): the host's synced tabs appear under Mirror and in the web browser view. A copy made from such a mirror is an ordinary tab. Closing a mirror no longer freezes other people's.
@@ -35,6 +35,25 @@ Good to know:
 - While a question waits, the tab gets no changes from the host. That includes the rest of a service in Live Mode.
 - If you keep this computer's version, the host's is replaced there without a question.
 - The first reconnect after updating may ask once when it isn't needed, because 2.4.0 didn't record who edited when. A computer still on 2.4.0 keeps losing its changes the old way.
+
+## Round 3: what changed
+
+Every computer now keeps its own copy of the photos and documents on a synced tab (P2, P5, P6, P7).
+
+- **Photos and documents chosen in a tile** are collected as soon as the tab arrives, also for tabs that aren't on screen. They keep showing when the other computer sleeps, after a restart, and when the original file is moved or deleted.
+- **Any linked computer can send them.** A photo added on a joined computer reaches the host, and an iPad can get it from any computer that has it.
+- **Documents** open for real on the other computers, and the page you pick follows. Until the file arrives, or if the other computer still has Relay 2.4.0, the tile shows the still picture.
+- **Photos from the photo folder** are checked once a minute while the tile is on screen. A newer photo under the same name replaces the old one. Two hosts with the same file name no longer mix.
+- **Pictures are read once**, not at every edit.
+- **Keep as Local and Duplicate** keep their chosen photos and documents.
+
+Good to know:
+
+- The copies are in Relay's own permanent folder, and nothing removes them yet. The folder only grows.
+- Photos from the photo folder are copied the first time a tile shows them, not before. If you remove one from the folder, other computers keep showing it.
+- A photo added on a computer that goes to sleep at once arrives when that computer is back.
+- The still picture of a document still travels with every edit, because 2.4.0 computers need it.
+- If you change a chosen photo's file in place while Relay is closed, the other computers keep the old one. Choose it again to send it.
 
 ## The short version
 
@@ -67,7 +86,7 @@ File references use these short names:
 | Root | `Dashboard/DashboardRootView.swift` |
 | Toolbar | `Dashboard/Helpers/UI Helpers/DashboardTopToolbarView.swift` |
 
-The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, and for E1 in `RelayTests/SyncedTabReconnectTests.swift`. One (E7) is marked as an expected failure until that fault is fixed.
+The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, for E1 in `RelayTests/SyncedTabReconnectTests.swift`, and for P2 and P5 to P7 in `RelayTests/SyncedFileCopiesTests.swift`. One (E7) is marked as an expected failure until that fault is fixed.
 
 ---
 
@@ -82,7 +101,7 @@ The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, and for E1 in `Re
 
 **Fix:** Build the request with `makePeerRequest` (Service:4703), like the others. Only the computer showing the photo needs the update; a 2.4.0 host already accepts signed requests.
 
-### P2. A photo added on a joined computer stays there
+### P2. A photo added on a joined computer stays there (fixed)
 *Breaks a service · Medium · Read*
 
 **You see:** Add a photo on BOH to a tab hosted by FOH, and FOH never gets it.
@@ -109,7 +128,7 @@ The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, and for E1 in `Re
 
 **Fix:** Keep the id the tab already has when the file isn't on this computer.
 
-### P5. A replaced Person photo can stay old
+### P5. A replaced Person photo can stay old (fixed)
 *Confusing · Small · Read*
 
 **You see:** You swap `Ann.jpg` for a newer photo with the same name, and the other computer keeps the old one.
@@ -118,7 +137,7 @@ The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, and for E1 in `Re
 
 **Fix:** Give folder photos a content id, as chosen photos already have.
 
-### P6. Pictures are re-read on every edit
+### P6. Pictures are re-read on every edit (fixed)
 *Polish · Small · Read*
 
 **You see:** Possibly small pauses while editing a synced tab with large pictures.
@@ -127,7 +146,7 @@ The tests are in `RelayTests/SyncedTabReliabilityTests.swift`, and for E1 in `Re
 
 **Fix:** Remember the id until the file's date or size changes.
 
-### P7. Documents arrive as a still picture
+### P7. Documents arrive as a still picture (fixed)
 *Confusing · Medium · Read*
 
 **You see:** A document tile on a joined computer shows one still page. Changing the page on the host doesn't change it.
@@ -451,7 +470,7 @@ B also covers folder photos (P5) and can carry documents (P7).
 
 **Round 2: edits survive a dropped connection** (E1). Done. Two people editing at the same moment can still lose one edit (E3).
 
-**Round 3: photos kept on every computer** (option B: P2, P5, P6, then P7).
+**Round 3: photos kept on every computer** (option B: P2, P5, P6, then P7). Done.
 
 **Round 4: the Edit / View switch, with the new wording** (section 7, L4, L6). They touch the same menus, so do them together.
 
@@ -463,7 +482,7 @@ After rounds 1, 2 and 4, try it on two real computers before a release. Include 
 
 ## Decisions for you
 
-1. Photos: B with A's fix first?
+1. Photos: B with A's fix first? (Yes. Built in rounds 1 and 3.)
 2. Should synced tabs also appear under Mirror? (Built in round 1, because it was on that list. Easy to take out.)
 3. In View, should scrolling a long list still work? I'd allow scrolling and block everything else.
 4. When both sides changed during a drop, should Relay ask, or should the host always win? (Built in round 2 as I recommended: it asks, after Live Mode.)
@@ -474,7 +493,8 @@ After rounds 1, 2 and 4, try it on two real computers before a release. Include 
 - During the audit, 73 tests ran cut off from the network and from Relay's real settings. All finished as expected.
 - After round 1 the whole test suite ran the same way: 3611 tests. Only the two that always fail outside the app failed. Each new test was also run with its fix taken out, and failed as it should.
 - After round 2 it ran again: 3628 tests, with the same two failures. The new tests were also run with the fixes taken out, and the faults showed up.
+- After round 3: 3639 tests, with the same two failures. Each new test was also run with its fix taken out, and failed as it should.
 - The Mac and iPad apps both build.
-- The banners, both new windows and the mirror list were not seen on screen. No test covers the fix for M2, or the step where the dashboard carries out the choice between two versions.
+- The banners, both new windows and the mirror list were not seen on screen. No test covers the fix for M2, the step where the dashboard carries out the choice between two versions, or how the photo and document tiles look while they wait.
 - Relay was not opened. No real dashboard, church computer or gear was touched.
 - Not done: any two-computer run, an iPad run, or timing of P6.
