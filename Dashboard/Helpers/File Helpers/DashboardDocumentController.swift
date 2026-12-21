@@ -146,4 +146,17 @@ final class DashboardDocumentController: ObservableObject {
         guard pendingRequest?.id == request.id else { return }
         pendingRequest = nil
     }
+
+#if os(macOS)
+    /// The files an "open documents" Apple event names (a Finder double-click, `open x.relay`).
+    /// Only file references: plain text would otherwise be read as a file name.
+    nonisolated static func fileURLs(inOpenDocumentsEvent event: NSAppleEventDescriptor) -> [URL] {
+        guard let direct = event.paramDescriptor(forKeyword: keyDirectObject) else { return [] }
+        let items = direct.descriptorType == typeAEList
+            ? (direct.numberOfItems > 0 ? (1...direct.numberOfItems).compactMap { direct.atIndex($0) } : [])
+            : [direct]
+        let fileTypes: Set<DescType> = [typeFileURL, typeAlias, typeBookmarkData]
+        return items.filter { fileTypes.contains($0.descriptorType) }.compactMap(\.fileURLValue)
+    }
+#endif
 }

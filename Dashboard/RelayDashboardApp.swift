@@ -727,6 +727,11 @@ enum MenuItemLocator {
 }
 
 private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before launch finishes, so a file that starts Relay comes here too.
+        installOpenDocumentsAppleEventHandler()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         AutomationHistory.shared?.appStarted()
         AIAccessController.shared.start()
@@ -791,6 +796,47 @@ private final class RelayAppDelegate: NSObject, NSApplicationDelegate {
             forEventClass: AEEventClass(kCoreEventClass),
             andEventID: AEEventID(kAEQuitApplication)
         )
+    }
+
+    /// Files opened from outside Relay (a Finder double-click, `open x.relay`) come here
+    /// instead of through SwiftUI. SwiftUI's own handling closed the main window (when Home
+    /// was up, or when the file started Relay) and it stayed gone until the Dock was clicked.
+    private func installOpenDocumentsAppleEventHandler() {
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleOpenDocumentsAppleEvent(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kCoreEventClass),
+            andEventID: AEEventID(kAEOpenDocuments)
+        )
+    }
+
+    @objc private func handleOpenDocumentsAppleEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        // One dashboard is open at a time, so the last file named wins, as before.
+        guard let url = DashboardDocumentController.fileURLs(inOpenDocumentsEvent: event).last else { return }
+        // As SwiftUI's path did: Home closes first, so an "unsaved changes" question can show.
+        NotificationCenter.default.post(name: .dismissHomeRequested, object: nil)
+        DashboardDocumentController.shared.openSpecificDocument(url)
+        NSApp.activate()
+        if let window = Self.mainWindow() {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            // The file started Relay: SwiftUI makes no window when launched to open a
+            // document, and this handler kept the document from it. Ask for the window the
+            // way a Dock click does, once launch has finished.
+            DispatchQueue.main.async {
+                guard Self.mainWindow() == nil else { return }
+                // What a normal launch does; SwiftUI makes its window there.
+                _ = NSApp.delegate?.applicationOpenUntitledFile?(NSApp)
+            }
+        }
+    }
+
+    /// The main window, not a screen on another display or the Variables window.
+    private static func mainWindow() -> NSWindow? {
+        NSApp.windows.first {
+            $0.canBecomeMain && !$0.isSheet && $0.level == .normal && ($0.isVisible || $0.isMiniaturized)
+        }
     }
 
     @objc private func handleQuitAppleEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
