@@ -20,6 +20,7 @@ These pages live in the repository so they can be improved with pull requests. F
 - [Modules](dashboards/modules.md): [people and planning](dashboards/modules/people-planning.md), [audio](dashboards/modules/audio-visual.md), [video and presentation](dashboards/modules/video-presentation.md), [wireless](dashboards/modules/wireless.md), [utility](dashboards/modules/utility.md)
 - [Shared values and variables](dashboards/variables.md)
 - [Live Mode](dashboards/live-mode.md)
+- [Screens](dashboards/screens.md) (Preview feature, Mac)
 
 ## Automation
 
