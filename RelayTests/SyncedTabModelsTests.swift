@@ -3,6 +3,30 @@ import XCTest
 
 final class SyncedTabModelsTests: XCTestCase {
 
+    /// A new canvas size on the computer that shares the tab is a change to send (finding E7).
+    func testTheHostsNewCanvasSizeCountsAsAChange() {
+        var tab = DashboardTab(name: "Stage", tiles: [])
+        tab.syncGroupID = "GROUP"
+        tab.syncIsOwner = true
+        tab.canvasSize = CGSize(width: 1920, height: 1080)
+        let before = tab.syncChangeHashes()
+        tab.canvasSize = CGSize(width: 1280, height: 720)
+        XCTAssertNotEqual(tab.syncChangeHashes().content, before.content)
+        XCTAssertNotEqual(tab.syncChangeHashes().edit, before.edit, "Someone chose it")
+        tab.canvasSize = nil
+        XCTAssertNotEqual(tab.syncChangeHashes().content, before.content, "Back to the window's size")
+
+        // A joined computer takes the host's size, and its own is never sent.
+        tab.syncIsOwner = false
+        tab.canvasSize = CGSize(width: 1920, height: 1080)
+        let joined = tab.syncChangeHashes()
+        tab.canvasSize = CGSize(width: 1280, height: 720)
+        XCTAssertEqual(tab.syncChangeHashes().content, joined.content)
+        XCTAssertEqual(tab.syncChangeHashes().edit, joined.edit)
+        XCTAssertEqual(joined.content, tab.syncContentHash())
+        XCTAssertEqual(joined.edit, tab.syncEditHash())
+    }
+
     func testDashboardTabSyncedFieldsDefaultToUnsynced() {
         let tab = DashboardTab(name: "Stage Plot", tiles: [])
         XCTAssertNil(tab.syncGroupID)

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -61,6 +62,18 @@ final class NDIStreamRegistry {
     func ndiModuleCount(forTab tabID: UUID) -> Int {
         let tabStreams = activeStreams.values.filter { $0.snapshot.tabID == tabID }
         return tabStreams.count
+    }
+
+    /// The newest frame from this source on this tab. The pictures other computers see of a tab
+    /// are drawn off screen, without a stream of their own (finding M5).
+    func latestImage(sourceID: String, tabID: UUID) -> CGImage? {
+        let source = sourceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return activeStreams.values
+            .filter { $0.snapshot.sourceID == source && $0.snapshot.tabID == tabID }
+            .compactMap(\.pipeline.latestFrame)
+            .filter { $0.cgImage != nil }
+            .max { $0.timestamp < $1.timestamp }?
+            .cgImage
     }
 
     func acquireStream(

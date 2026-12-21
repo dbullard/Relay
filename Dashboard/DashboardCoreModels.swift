@@ -806,6 +806,15 @@ extension DashboardTab {
         return copy.syncContentHash()
     }
 
+    /// What a computer compares to notice a change here (`processSyncedTabRevisions`). The same
+    /// as `syncContentHash` and `syncEditHash`, except that the canvas size chosen on the
+    /// computer that shares the tab counts: the others take it from there. Those hashes leave
+    /// it out because they're also compared with the other computer's copy.
+    func syncChangeHashes() -> (content: String, edit: String) {
+        let size = syncIsOwner ? canvasSize.map { "|\($0.width)x\($0.height)" } ?? "|window" : ""
+        return (syncContentHash() + size, syncEditHash() + size)
+    }
+
     /// Stable content hash (ignoring sync metadata), used to detect local edits that
     /// should bump `syncRevision` and to detect whether an incoming snapshot actually
     /// differs from the local copy.

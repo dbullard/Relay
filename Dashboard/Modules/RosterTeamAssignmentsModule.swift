@@ -412,6 +412,7 @@ struct RosterTeamAssignmentsModuleView: View {
     let tab: DashboardTab
     let sharedRosters: [DashboardRoster]
     @ObservedObject private var viewModes = SyncedTabViewModes.shared
+    @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
 
     // Scale with Dynamic Type; the smallest label stays at 11pt or more.
     @ScaledMetric(relativeTo: .caption2) private var labelFontSize: CGFloat = 11
@@ -475,19 +476,29 @@ struct RosterTeamAssignmentsModuleView: View {
                 systemImage: "person.2",
                 hint: "Add rows to it in Rosters."
             )
+        } else if isLANSnapshotRendering {
+            // The picture other computers see draws a scrolling list empty, so it gets the
+            // rows as they'd sit at the top of the list.
+            rows
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
         } else {
             // Scrolls when the roster is taller than the tile instead of clipping rows.
             ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 8) {
-                    content
-                }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                rows
             }
             .scrollIndicators(.automatic)
             .scrollBounceBehavior(.basedOnSize)
         }
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder
