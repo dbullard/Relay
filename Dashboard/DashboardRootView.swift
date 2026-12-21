@@ -1585,6 +1585,7 @@ var body: some View {
                 if !newIsVisible {
                     applyHeldSyncedSnapshots()
                     scheduleSyncedTabPushDebounced()
+                    endTypingIfTextBoxWentAway()
                 }
             }
             .onChange(of: freshTileFootprint, initial: false) { _, _ in
@@ -7400,6 +7401,24 @@ private func updateLANSharedTabs(_ currentTabs: [DashboardTab]? = nil) {
         if changed {
             tabs = updated
         }
+    }
+
+    /// A tile's settings can close with the cursor still in their text. The text box goes
+    /// away without AppKit saying editing ended, which left Relay acting as if someone were
+    /// still typing: it held back every change to shared tabs and stopped checking for the
+    /// other computer's. Ask the windows once the settings are gone, and again once they've
+    /// finished animating away.
+    private func endTypingIfTextBoxWentAway() {
+        #if os(macOS)
+        for delay in [0.0, 0.6] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard isTextInputActive, !isInspectorVisible, !isTabInteractionActive else { return }
+                guard !TypingFocus.isTyping(in: NSApp.windows.filter(\.isVisible)) else { return }
+                isTextInputActive = false
+                updateLANPollingState()
+            }
+        }
+        #endif
     }
 
     /// Debounced (~600ms) push of every synced tab's current snapshot to LAN peers,
