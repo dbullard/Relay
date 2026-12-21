@@ -494,4 +494,19 @@ final class AppTerminationCoordinator {
 extension Notification.Name {
     static let dashboardAppTerminateRequested = Notification.Name("Relay.AppTerminateRequested")
 }
+
+#endif
+
+#if os(macOS)
+/// Whether someone still has the cursor in a text box. AppKit says when editing begins and
+/// ends, but a text box taken away with the cursor in it (a tile's settings closing) never
+/// says it ended: its window just takes the keyboard. So ask the windows instead.
+enum TypingFocus {
+    static func isTyping(in windows: [NSWindow]) -> Bool {
+        windows.contains { window in
+            guard let text = window.firstResponder as? NSText else { return false }
+            return text.isEditable && text.window === window
+        }
+    }
+}
 #endif

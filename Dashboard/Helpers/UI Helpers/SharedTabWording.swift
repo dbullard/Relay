@@ -54,6 +54,30 @@ enum SharedTabWording {
         return name.isEmpty ? "the other computer" : name
     }
 
+    /// When another computer's change to the same tile won (finding E3).
+    static func replacedTitle(by name: String) -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (name.isEmpty ? "Another computer" : name) + "\u{2019}s change replaced yours"
+    }
+
+    /// What was replaced, named from this computer's version of the tab.
+    static func replacedDetail(_ replaced: SyncedTabMerge.Replaced, in tab: DashboardTab) -> String {
+        let tabName = tab.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let theTab = tabName.isEmpty ? "this tab" : "the \(tabName) tab"
+        func capitalized(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
+        if replaced.isWholeTab { return capitalized(theTab) }
+        guard !replaced.tileIDs.isEmpty else { return capitalized(theTab) + "\u{2019}s settings" }
+        var tiles: String
+        if replaced.tileIDs.count == 1 {
+            let name = tab.tiles.first { $0.id == replaced.tileIDs[0] }?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            tiles = name.isEmpty ? "A tile" : "\u{201C}\(name)\u{201D}"
+        } else {
+            tiles = "\(replaced.tileIDs.count) tiles"
+        }
+        if replaced.tabSettings { tiles += " and the settings" }
+        return "\(tiles) on \(theTab)"
+    }
+
     /// "BOH", "BOH and Lobby", "BOH, Kids and Lobby".
     static func names(_ names: [String]) -> String {
         guard let last = names.last else { return "" }

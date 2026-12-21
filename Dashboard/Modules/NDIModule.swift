@@ -100,14 +100,35 @@ struct NDIModuleView: View {
     @State private var isOverBudget: Bool = false
     @State private var discoveryService = NDIDiscoveryService.shared
     @State private var streamRegistry = NDIStreamRegistry.shared
+    @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
+
+    /// In the pictures other computers see: the newest frame shown here, if any.
+    @ViewBuilder private var mirrorFrame: some View {
+        ZStack {
+            Color.black
+            if let frame = streamRegistry.latestImage(sourceID: model.sourceID, tabID: tabID) {
+                Image(decorative: frame, scale: 1, orientation: .up)
+                    .resizable()
+                    .aspectRatio(contentMode: model.displayMode == .fill ? .fill : .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+            }
+        }
+    }
 
     var body: some View {
         ZStack {
-            NDIVideoSurfaceView(
-                presentation: currentPresentation,
-                displayMode: model.displayMode,
-                pipeline: activeStream?.pipeline
-            )
+            Group {
+                if isLANSnapshotRendering {
+                    mirrorFrame
+                } else {
+                    NDIVideoSurfaceView(
+                        presentation: currentPresentation,
+                        displayMode: model.displayMode,
+                        pipeline: activeStream?.pipeline
+                    )
+                }
+            }
             // A frame that stops updating, or is held while reconnecting, goes dim with a
             // badge. Centred so it clears the header and metrics chrome.
             .liveDataStatus(
