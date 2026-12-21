@@ -29,8 +29,11 @@ struct DashboardScreensSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Screens")
-                    .font(.title2.bold())
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Screens")
+                        .font(.title2.bold())
+                    PreviewBadgeView(fontSize: 10)
+                }
 
                 Text("Show a tab full screen on another display. Taps work like Live Mode.")
                     .font(.callout)
