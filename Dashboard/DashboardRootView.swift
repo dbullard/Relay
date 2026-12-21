@@ -1259,6 +1259,7 @@ var body: some View {
                 lanService.setHostingAllowed(lanHostingAllowed)
                 updateLANBrowserViewSelection()
                 lanService.start()
+                attachScreens()
                 updateLANPollingState()
                 updateLANSharedTabs()
                 updateSyncedTabs()
@@ -1280,7 +1281,6 @@ var body: some View {
                 lanService.start()
                 updateLANSharedTabs()
                 startLANRenderUpdateLoop()
-                attachScreens()
             }
             .onChange(of: tabs, initial: false) { _, _ in
                 saveState.hasUnsavedChanges = true
