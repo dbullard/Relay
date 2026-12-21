@@ -576,6 +576,15 @@ Before a release, try it on two real computers. Include putting the host to slee
 4. When both sides changed during a drop, should Relay ask, or should the host always win? (Built in round 2 as I recommended: it asks, after Live Mode.)
 5. Should a wireless channel follow when both computers have the same receiver? (Not built. Then a change on a joined computer would also change the host's live tile. I recommend leaving it as it is.)
 
+## Two-computer test on campus (2026-12-21)
+
+The test copy ran on this Mac and on BOH, with only test copies able to see each other.
+
+- Section 10, step 1 passed: edits went both ways. Step 2 mostly passed: an open tile's settings stayed put while the other computer changed the same tile, and after a restart Relay asked which version to keep, as designed. Steps 3 to 5 weren't run.
+- **Found and fixed: the "Work with other Relay computers" switch.** Turning it off and back on left the computer unreachable until Relay was quit and reopened: nothing answered on its port and it was gone from the network, while Settings still said "Connected". It happened three times, on both computers. Many parts of the sharing service read the setting on the way (handing over the shared tabs does, straight after the switch), and only the settings watcher started listening again. By the time the watcher ran, the setting looked unchanged, so it did nothing. Now whichever part reads a change first acts on it. Two new tests flip the switch the way the dashboard does; both failed before the fix.
+- Seen only when typing on BOH through Screen Sharing, which also garbled the letters: after typing in a tile's settings and closing them, BOH acted as if someone was still typing. It stopped checking and held back its own change until another text box was used. Typing directly on this Mac didn't do this. Not changed.
+- When this Mac's network address changed, BOH took a few minutes to reconnect.
+
 ## What was checked, and what wasn't
 
 - I read the sharing service, the dashboard, tab bar, settings and tile code.
@@ -591,5 +600,6 @@ Before a release, try it on two real computers. Include putting the host to slee
 - Round 6: the E7, M3 and E6 tests were seen to fail before their fixes. The combining tests were checked by breaking the combining on purpose: they failed. The E8 check needed no change. M4, M5 and the notice itself are screen code, and weren't seen on screen.
 - The banners, both new windows, the mirror list and everything new in round 4 (menus, labels, the Other Computers button, Tab Settings) were not seen on screen. Tests cover the rules behind View, the click blocking on a Mac and the wording. They don't cover the dashboard's menus and shortcuts in View, or touch on an iPad.
 - No test covers the fix for M2, the step where the dashboard carries out the choice between two versions, or how the photo and document tiles look while they wait.
-- Relay was not opened. No real dashboard, church computer or gear was touched.
-- Not done: any two-computer run, an iPad run, or timing of P6.
+- Only test copies of Relay were opened. BOH ran one with your OK; no real dashboard or gear was touched.
+- Not done: an iPad run, or timing of P6. The two-computer run (above) covered section 10 steps 1 and 2.
+- After the switch fix: 3749 tests, with the same two failures.

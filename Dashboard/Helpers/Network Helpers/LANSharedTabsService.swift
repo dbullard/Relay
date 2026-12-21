@@ -1109,13 +1109,34 @@ private func stopPollingTasks() {
     private let minSettingsReadInterval: TimeInterval = 1.0
 
     private func refreshSettingsCache(force: Bool = false) {
-        let snap = Self.readLANSettings(from: defaults)
-        if didLoadSettingsCache, cachedSharingEnabled, !snap.sharingEnabled { tellOthersSharingStopped() }
+        applySettings(Self.readLANSettings(from: defaults))
+    }
+
+    /// Takes in the Linked Computers settings, whichever path read them. Sharing tabs, pushes
+    /// and requests all read them on the way, so the settings watcher often found nothing new
+    /// by the time it ran: turning "Work with other Relay computers" off and back on then left
+    /// this computer not listening (and gone from the network) until Relay was relaunched,
+    /// while Settings still said "Connected". So whoever sees a change first acts on it.
+    private func applySettings(_ snap: LANSettingsSnapshot) {
+        let old = LANSettingsSnapshot(
+            sharingEnabled: cachedSharingEnabled,
+            browserViewOnlyEnabled: cachedBrowserViewOnlyEnabled,
+            browserListenPort: cachedBrowserListenPort
+        )
+        let hadSettings = didLoadSettingsCache
+        if hadSettings, old.sharingEnabled, !snap.sharingEnabled { tellOthersSharingStopped() }
         cachedSharingEnabled = snap.sharingEnabled
         cachedBrowserViewOnlyEnabled = snap.browserViewOnlyEnabled
         cachedBrowserListenPort = snap.browserListenPort
         config.listenPort = snap.browserListenPort
         didLoadSettingsCache = true
+        guard hadSettings, isStarted, snap != old else { return }
+        if snap.browserListenPort != old.browserListenPort {
+            restartServer()
+        } else {
+            updateServerState()
+        }
+        updateDiscoveryState()
     }
 
     private func ensureSettingsCacheLoaded() {
@@ -1561,25 +1582,10 @@ init(
 
                     guard newSnap != oldSnap else { return }
 
-                    if oldSnap.sharingEnabled, !newSnap.sharingEnabled { self.tellOthersSharingStopped() }
-                    self.cachedSharingEnabled = newSnap.sharingEnabled
-                    self.cachedBrowserViewOnlyEnabled = newSnap.browserViewOnlyEnabled
-                    self.cachedBrowserListenPort = newSnap.browserListenPort
-                    self.config.listenPort = newSnap.browserListenPort
-                    self.didLoadSettingsCache = true
+                    let wasStarted = self.isStarted
+                    self.applySettings(newSnap)
                     self.lastSettingsReadTime = CFAbsoluteTimeGetCurrent()
-
-                    if !self.isStarted {
-                        self.start()
-                        return
-                    }
-
-                    if newSnap.browserListenPort != oldSnap.browserListenPort {
-                        self.restartServer()
-                    } else {
-                        self.updateServerState()
-                    }
-                    self.updateDiscoveryState()
+                    if !wasStarted { self.start() }
                 }
             }
         }
