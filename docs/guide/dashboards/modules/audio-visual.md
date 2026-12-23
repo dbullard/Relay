@@ -37,6 +37,7 @@ A visual analysis module that breaks down your audio inputs into discrete freque
 - **Peak hold:** Enable peak-hold to track the highest frequency levels over time, with a configurable decay rate in dB per second.
 - **Time smoothing:** Fast or Slow smoothing controls how quickly the display responds to level changes.
 - **Range:** Set the visible frequency range and dB range independently, and apply A, C or Z weighting to the analysis.
+- **Scale:** dBFS shows the digital level and ignores the input's SPL calibration. dB SPL adds the calibration, so levels match the SPL Meter, and the dB range follows when you recalibrate.
 - **Warning colors:** Optional threshold-based coloring, same as the SPL Meter.
 - **No-input state:** Shows a clear "No audio input available" message instead of a blank tile when no input is selected.
 

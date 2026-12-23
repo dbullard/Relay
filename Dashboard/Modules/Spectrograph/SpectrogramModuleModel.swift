@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-struct SpectrogramModuleModel: Codable, Equatable {
+struct SpectrogramModuleModel: Codable, Equatable, CalibratedLevelRange {
     var inputID: UUID?
     var frequencyScale: FrequencyScale
     var dBRangeLow: Double
@@ -16,6 +16,8 @@ struct SpectrogramModuleModel: Codable, Equatable {
     var linkToRTA: Bool
     /// dBFS, or calibrated dB SPL using the input's calibration offset.
     var levelScale: AudioLevelScale
+    /// The calibration offset the dB SPL range was set against (see `CalibratedLevelRange`).
+    var rangeCalibrationDb: Double? = nil
 
     init(
         inputID: UUID? = nil,
@@ -43,10 +45,15 @@ struct SpectrogramModuleModel: Codable, Equatable {
         self.linkToRTA = linkToRTA
     }
 
+    mutating func shiftLevels(by delta: Double) {
+        dBRangeLow += delta
+        dBRangeHigh += delta
+    }
+
     private enum CodingKeys: String, CodingKey {
         case inputID, frequencyScale, dBRangeLow, dBRangeHigh, scrollRate, colorMap,
              showFrequencyAxis, opacity, isEnabled, linkToRTA,
-             levelScale
+             levelScale, rangeCalibrationDb
     }
 
     /// Decodes leniently with defaults for any field, so documents saved before a field
@@ -67,6 +74,7 @@ struct SpectrogramModuleModel: Codable, Equatable {
         isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
         linkToRTA = try c.decodeIfPresent(Bool.self, forKey: .linkToRTA) ?? false
         levelScale = try c.decodeIfPresent(AudioLevelScale.self, forKey: .levelScale) ?? .dbfs
+        rangeCalibrationDb = try c.decodeIfPresent(Double.self, forKey: .rangeCalibrationDb)
     }
 }
 
