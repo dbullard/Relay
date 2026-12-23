@@ -177,37 +177,97 @@ struct LiveModePill: View {
     }
 }
 
-/// Hold Automations, beside the Live button: a plain pause button that turns solid orange while
-/// automations are held. Live Mode, tiles and monitoring carry on either way.
+/// The pause button beside the Live button. It opens a short menu: Hold Automations or Sandbox
+/// Mode. Solid orange while automations are held, purple with a test tube in Sandbox Mode.
+/// ⌃⌘H still holds in one step.
 struct HoldAutomationsButton: View {
     var size: CGFloat = 28
     var font: Font = .subheadline
-    var interaction: (@escaping () -> Void) -> Void = { $0() }
+    /// So a toolbar that hides itself stays up while the menu is open.
+    var onMenuPresentedChange: (Bool) -> Void = { _ in }
 
     @ObservedObject private var runner = AutomationRunnerCoordinator.shared
+    @ObservedObject private var sandbox = AutomationSandbox.shared
+    @State private var showsMenu = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Held wins: then nothing runs, in Sandbox Mode either.
+    private var fill: Color? {
+        if runner.isHeld { return .orange }
+        return sandbox.isOn ? .purple : nil
+    }
+
+    private var foreground: Color {
+        if runner.isHeld { return .black }
+        return sandbox.isOn ? .white : .primary
+    }
+
+    private var status: String {
+        switch (runner.isHeld, sandbox.isOn) {
+        case (true, true): return "Automations held, Sandbox Mode on"
+        case (true, false): return "Automations held"
+        case (false, true): return "Sandbox Mode on"
+        case (false, false): return "Running normally"
+        }
+    }
+
+    /// Finger-sized on iPad and in Live Mode, which runs on touch monitors.
+    private var rowHeight: CGFloat? {
+        #if os(iOS)
+        return max(size, 44)
+        #else
+        return size > 36 ? size : nil
+        #endif
+    }
+
+    // A Button and popover rather than a Menu, which is unreliable inside the toolbar pill.
     var body: some View {
         Button {
-            interaction { runner.toggleHeld() }
+            showsMenu.toggle()
         } label: {
-            Image(systemName: "pause.fill")
+            Image(systemName: sandbox.isOn && !runner.isHeld ? "testtube.2" : "pause.fill")
                 .imageScale(.small)
                 .font(font.weight(.semibold))
-                .foregroundStyle(runner.isHeld ? Color.black : Color.primary)
+                .foregroundStyle(foreground)
                 .frame(width: size, height: size)
-                .background(Circle().fill(runner.isHeld ? Color.orange : Color.primary.opacity(0.07)))
+                .background(Circle().fill(fill ?? Color.primary.opacity(0.07)))
                 .overlay(
-                    Circle().strokeBorder(runner.isHeld ? Color.clear : Color.primary.opacity(0.14), lineWidth: 0.5)
+                    Circle().strokeBorder(fill == nil ? Color.primary.opacity(0.14) : Color.clear, lineWidth: 0.5)
                 )
                 .contentShape(Circle())
         }
         .buttonStyle(LiveModePillButtonStyle(reduceMotion: reduceMotion))
-        .help(runner.isHeld ? "Resume Automations (⌃⌘H)"
-                            : "Hold Automations: stop them sending, and stop any that are waiting (⌃⌘H)")
-        .accessibilityLabel("Hold Automations")
-        .accessibilityValue(runner.isHeld ? "On" : "Off")
-        .accessibilityAddTraits(runner.isHeld ? .isSelected : [])
+        .help("Hold Automations (⌃⌘H) or Sandbox Mode")
+        .accessibilityLabel("Hold Automations or Sandbox Mode")
+        .accessibilityValue(status)
+        .popover(isPresented: $showsMenu, arrowEdge: .bottom) {
+            menu.presentationCompactAdaptation(.popover)
+        }
+        .onChange(of: showsMenu, initial: false) { _, isPresented in onMenuPresentedChange(isPresented) }
+    }
+
+    private var menu: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ToolbarPopoverMenuRow(
+                title: runner.isHeld ? "Resume Automations" : "Hold Automations",
+                systemImage: runner.isHeld ? "play.fill" : "pause.fill",
+                shortcut: "⌃⌘H",
+                minHeight: rowHeight
+            ) {
+                showsMenu = false
+                runner.toggleHeld()
+            }
+            ToolbarPopoverMenuRow(
+                title: sandbox.isOn ? "Turn Off Sandbox Mode" : "Turn On Sandbox Mode",
+                systemImage: "testtube.2",
+                minHeight: rowHeight
+            ) {
+                showsMenu = false
+                sandbox.setOn(!sandbox.isOn)
+            }
+        }
+        .padding(6)
+        .frame(minWidth: 240)
     }
 }
 

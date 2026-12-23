@@ -46,7 +46,7 @@ dB Reader and ProPresenter tiles only read their sources in Live mode, on every 
 
 ## Hold Automations
 
-If an automation is doing the wrong thing during a service, press **Hold Automations**, the pause button beside **Live**, or `Cmd-Ctrl-H`. In Live Mode it's also in the live menu.
+If an automation is doing the wrong thing during a service, press `Cmd-Ctrl-H`, or press the pause button beside **Live** and choose **Hold Automations**. In Live Mode it's also in the live menu.
 
 - Automations stop sending to your gear, and any that are waiting in a **Delay** or **Repeater** stop for good, even ones you fired yourself.
 - Live Mode, tiles and wireless monitoring carry on. Variables, counters and on-screen notices still update.
@@ -65,7 +65,7 @@ You can also put it on a Button tile or an **App Control** node: **Hold automati
 
 Sandbox Mode lets you rehearse automations without touching your gear. They run as usual, and Relay lists what each one would have sent instead of sending it.
 
-Turn it on with `View > Sandbox Mode`, or search for "Sandbox" in the command palette. On iPad it's in the commands menu. A purple **Sandbox: Nothing Is Sent** bar stays on screen the whole time, with **Show Log** and **Turn Off** buttons.
+Press the pause button beside **Live** and choose **Turn On Sandbox Mode**. The button turns purple while it's on. You can also use `View > Sandbox Mode`, or search for "Sandbox" in the command palette. On iPad it's in the commands menu. A purple **Sandbox: Nothing Is Sent** bar stays on screen the whole time, with **Show Log** and **Turn Off** buttons.
 
 - Everything an automation would send to other gear is logged instead: consoles, wireless, ProPresenter, Resolume, lights, OSC, MIDI, web requests and the rest. **Fire** buttons, **Run** buttons on nodes, and Button tiles are logged too.
 - Automations run whether or not Live Mode is on.

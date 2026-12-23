@@ -11907,7 +11907,9 @@ private struct DashboardLiveModeChromeView: View {
             }
 
             // Far from the Live pill, so reaching for one never presses the other.
-            HoldAutomationsButton(size: buttonSize, font: barFont) { interactionWrapped($0)() }
+            HoldAutomationsButton(size: buttonSize, font: barFont) { isPresented in
+                if isPresented { onInteractionBegan() } else { onInteractionEnded() }
+            }
                 .padding(.trailing, LiveModeChromeLayout.controlSpacing)
 
             Button(action: interactionWrapped(onSelectPreviousTab)) {
