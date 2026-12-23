@@ -63,4 +63,11 @@ final class ModuleSettingsConsistencyTests: XCTestCase {
         let items = DashboardModuleCatalog.all(initialPerson: nil, tileID: UUID())
         XCTAssertEqual(items.first { $0.id == "rosterPicker" }?.subtitle, "Pick one value from a roster column")
     }
+
+    func testTheRostersLinkAsksForTheRostersWindow() {
+        XCTAssertEqual(ModuleSourceSettingsPage.rosters.linkTitle, "Open Rosters…")
+        let asked = expectation(forNotification: .dashboardShowRostersRequested, object: nil)
+        ModuleSourceSettingsPage.rosters.open()
+        wait(for: [asked], timeout: 1)
+    }
 }

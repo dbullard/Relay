@@ -1897,11 +1897,7 @@ extension DashboardTileEditView {
     private func addModuleFromPalette(identifier: String) {
         switch identifier {
         case "person":
-            let basePerson = initialPerson ?? PersonTileModel(
-                name: "Person",
-                role: "Role",
-                initials: "P"
-            )
+            let basePerson = initialPerson ?? PersonTileModel.newTile()
             onAddModule(.person(basePerson))
         case "pcoRundown", "pco":
             onAddModule(.pcoRundown)
