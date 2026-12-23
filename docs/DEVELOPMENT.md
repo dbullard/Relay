@@ -55,7 +55,7 @@ Do not add SDK binaries to Git. Packaging NDI in a signed distribution is a sepa
 Tools/IsolatedTests/run-isolated-tests.sh
 ```
 
-Add `--no-build` to reuse the last build, or name tests to run only those, such as `CompanionClientTests/testRelayMayTalkToLocalAddresses`. CI runs the suite both ways. In this run `Bundle.main` is Apple's `xctest` tool and the home folder is temporary, so a test that needs the app's Info.plist should read `Bundle(for: AIAccessController.self)`.
+Add `--no-build` to reuse the last build, or name tests to run only those, such as `CompanionClientTests/testRelayMayTalkToLocalAddresses`. CI runs the suite both ways. In this run `Bundle.main` is Apple's `xctest` tool and the home folder is temporary, so a test that needs the app's Info.plist should read `Bundle(for: AIAccessController.self)`. Work scheduled on the main thread also runs up to a few tenths of a second later here, so a test should wait for a result instead of sleeping a fixed short time.
 
 ## Known limitations
 
