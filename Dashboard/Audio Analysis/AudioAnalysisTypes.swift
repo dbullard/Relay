@@ -119,6 +119,75 @@ nonisolated enum AudioLevelScale: String, Codable, CaseIterable {
 
     var unitLabel: String { self == .dbfs ? "dBFS" : "dB SPL" }
     var displayName: String { self == .dbfs ? "dBFS" : "dB SPL" }
+
+    /// The line under the Scale setting saying how the scale and the calibration relate.
+    static func note(for scale: AudioLevelScale, calibration: Double) -> String? {
+        switch scale {
+        case .dbfs:
+            return "dBFS ignores the input's SPL calibration. Choose dB SPL to match the SPL Meter."
+        case .calibrated where calibration == 0:
+            return "This input isn't calibrated yet, so dB SPL equals dBFS. Calibrate it in Settings › Audio."
+        case .calibrated:
+            return nil
+        }
+    }
+}
+
+/// A level range in dB that stays put against the picture when the input's calibration changes.
+///
+/// On the dB SPL scale the levels move with the calibration offset, so the range has to move
+/// by the same amount: calibrating an input by +110 dB used to leave a -90...0 range behind,
+/// with every bar pinned at the top.
+protocol CalibratedLevelRange {
+    var inputID: UUID? { get }
+    var levelScale: AudioLevelScale { get set }
+    var dBRangeLow: Double { get set }
+    var dBRangeHigh: Double { get set }
+    /// The calibration offset the range was set against, on the dB SPL scale. Nil on the
+    /// dBFS scale, and on tiles saved before this was kept.
+    var rangeCalibrationDb: Double? { get set }
+    /// Moves the range, and any thresholds on the same scale.
+    mutating func shiftLevels(by delta: Double)
+}
+
+extension CalibratedLevelRange {
+    /// The range lined up with the input's calibration. Nil (no input, or one this computer
+    /// doesn't have) leaves it as saved.
+    func following(calibration: Double?) -> Self {
+        guard levelScale == .calibrated, let calibration else { return self }
+        var copy = self
+        copy.shiftLevels(by: calibration - (rangeCalibrationDb ?? assumedRangeCalibration(for: calibration)))
+        copy.rangeCalibrationDb = calibration
+        return copy
+    }
+
+    /// Tiles saved before the offset was kept are taken as set against today's calibration,
+    /// unless their ceiling is below anything the slider offers at that calibration while
+    /// still a plausible uncalibrated one. That range was left behind by a later calibration.
+    private func assumedRangeCalibration(for calibration: Double) -> Double {
+        let wasLeftBehind = dBRangeHigh < calibration - 40 && (-40...30).contains(dBRangeHigh)
+        return wasLeftBehind ? 0 : calibration
+    }
+
+    /// The same picture on the other scale.
+    func switching(to scale: AudioLevelScale, calibration: Double?) -> Self {
+        guard scale != levelScale else { return self }
+        var copy = self
+        if scale == .calibrated {
+            copy.shiftLevels(by: calibration ?? 0)
+            copy.rangeCalibrationDb = calibration ?? 0
+        } else {
+            copy.shiftLevels(by: -(rangeCalibrationDb ?? calibration ?? 0))
+            copy.rangeCalibrationDb = nil
+        }
+        copy.levelScale = scale
+        return copy
+    }
+
+    /// `following(calibration:)` with the offset set for this tile's input on this computer.
+    @MainActor func followingInputCalibration() -> Self {
+        following(calibration: inputID.flatMap { AudioInputsConfigStore.shared.input(for: $0)?.calibrationOffsetDb })
+    }
 }
 
 enum FrequencyScale: String, Codable, CaseIterable {

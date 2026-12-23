@@ -74,7 +74,7 @@ nonisolated enum RTATimeSmoothing: String, Codable, CaseIterable {
     var tau: Double { self == .fast ? 0.125 : 1.0 }
 }
 
-struct RTAModuleModel: Codable, Equatable {
+struct RTAModuleModel: Codable, Equatable, CalibratedLevelRange {
     var inputID: UUID?
     /// Extra sources overlaid on the RTA as colored line traces, in addition to `inputID`.
     var additionalInputIDs: [UUID]
@@ -102,6 +102,8 @@ struct RTAModuleModel: Codable, Equatable {
     var isEnabled: Bool
     /// dBFS, or calibrated dB SPL using each input's calibration offset.
     var levelScale: AudioLevelScale
+    /// The calibration offset the dB SPL range was set against (see `CalibratedLevelRange`).
+    var rangeCalibrationDb: Double? = nil
     /// Band weighting: Z (none), A or C, applied at each band's centre frequency.
     var weighting: DbWeighting
 
@@ -157,12 +159,19 @@ struct RTAModuleModel: Codable, Equatable {
         self.isEnabled = isEnabled
     }
 
+    mutating func shiftLevels(by delta: Double) {
+        dBRangeLow += delta
+        dBRangeHigh += delta
+        limitWarningDb += delta
+        limitAlertDb += delta
+    }
+
     private enum CodingKeys: String, CodingKey {
         case inputID, additionalInputIDs, hiddenSourceIDs, bandResolution, displayMode, showPeakHold, peakHoldDecayDbPerSec,
              timeSmoothing, frequencyRangeLow, frequencyRangeHigh, dBRangeLow, dBRangeHigh,
              limitColorEnabled, limitColorNormal, limitColorWarning, limitColorAlert,
              limitWarningDb, limitAlertDb, showFrequencyAxis, showDBAxis, opacity,
-             isEnabled, levelScale, weighting
+             isEnabled, levelScale, rangeCalibrationDb, weighting
     }
 
     /// Decodes leniently with defaults for any field, so documents saved before a field
@@ -196,6 +205,7 @@ struct RTAModuleModel: Codable, Equatable {
         opacity = max(0.1, min(1.0, decodedOpacity))
         isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
         levelScale = try c.decodeIfPresent(AudioLevelScale.self, forKey: .levelScale) ?? .dbfs
+        rangeCalibrationDb = try c.decodeIfPresent(Double.self, forKey: .rangeCalibrationDb)
         let decodedWeighting = try c.decodeIfPresent(DbWeighting.self, forKey: .weighting) ?? .z
         weighting = decodedWeighting == .ca ? .z : decodedWeighting
     }
