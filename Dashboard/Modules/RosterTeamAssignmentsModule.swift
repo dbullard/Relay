@@ -647,6 +647,7 @@ struct RosterTeamAssignmentsSettingsInspector: View {
                 if let roster = resolvedRoster, !sharedRosters.contains(where: { $0.id == roster.id }) {
                     ModuleSettingsFootnote("\u{201C}\(roster.name)\u{201D} comes from another computer. Change its people in Rosters there.")
                 }
+                ModuleSourceSettingsLink(page: .rosters)
             }
         }
     }

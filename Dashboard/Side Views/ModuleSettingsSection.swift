@@ -388,6 +388,7 @@ enum ModuleSourceSettingsPage {
     case resolume
     case music
     case audioInputs
+    case rosters
 
     var linkTitle: String {
         switch self {
@@ -396,6 +397,7 @@ enum ModuleSourceSettingsPage {
         case .resolume: return "Open Resolume Settings…"
         case .music: return "Open Music Settings…"
         case .audioInputs: return "Configure Inputs…"
+        case .rosters: return "Open Rosters…"
         }
     }
 
@@ -404,6 +406,9 @@ enum ModuleSourceSettingsPage {
         switch self {
         case .audioInputs:
             NotificationCenter.default.post(name: .showAudioInputsConfigRequested, object: nil)
+            return
+        case .rosters:
+            NotificationCenter.default.post(name: .dashboardShowRostersRequested, object: nil)
             return
         case .externalDevices: pageValue = DashboardSettingsInitialSelection.externalDevicesPageValue
         case .proPresenter: pageValue = DashboardSettingsInitialSelection.proPresenterPageValue

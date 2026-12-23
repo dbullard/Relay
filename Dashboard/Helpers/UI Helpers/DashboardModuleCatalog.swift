@@ -105,7 +105,7 @@ enum DashboardModuleCatalog {
         tileID: UUID,
         ndiModuleCount: Int = 0
     ) -> [DashboardModuleCatalogItem] {
-        let basePerson = initialPerson ?? PersonTileModel(name: "Person", role: "Role", initials: "P")
+        let basePerson = initialPerson ?? PersonTileModel.newTile()
 
         var defaultText = AttributedString("New text module")
         defaultText.foregroundColor = .white

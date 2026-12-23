@@ -26,7 +26,7 @@ extension DashboardTileEditView {
             if case .person(let personModel) = module.kind {
                 return personModel
             }
-            return PersonTileModel(name: "Person", role: "Role", initials: "P")
+            return PersonTileModel.newTile()
         }()
         let personBinding = Binding<PersonTileModel>(
             get: {
