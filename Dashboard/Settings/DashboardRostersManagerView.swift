@@ -112,7 +112,14 @@ struct DashboardRostersManagerView: View {
             Divider()
             detailPane
         }
+        #if os(macOS)
         .frame(minWidth: 980, idealWidth: 1080, minHeight: 640, idealHeight: 720)
+        #else
+        // An iPad sheet can't grow to a minimum size: anything larger is cut off on every side,
+        // more so while the keyboard is up. Fill what there is, from the top left.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .presentationSizing(.page)
+        #endif
         .onAppear {
             normalizeRosterRows()
             normalizeRosterNames()
@@ -393,6 +400,7 @@ struct DashboardRostersManagerView: View {
                 }
                 Button("Import") {
                     importTargetRosterID = selectedRosterID
+                    endTextEditing()
                     isImportPickerPresented = true
                 }
                 .disabled(isImporting)
@@ -635,6 +643,15 @@ struct DashboardRostersManagerView: View {
         )
         draftRosters[targetIndex].columns = merged.columns
         draftRosters[targetIndex].rows = merged.rows
+    }
+
+    /// Puts the keyboard away, from the spreadsheet's cells too: the iPad import review would
+    /// otherwise open squeezed into the space above it.
+    private func endTextEditing() {
+        focusedField = nil
+        #if os(iOS)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
     }
 
     private func clearInitialTextFocus() {

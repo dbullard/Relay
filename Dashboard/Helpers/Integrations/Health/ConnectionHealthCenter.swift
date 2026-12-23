@@ -433,7 +433,7 @@ struct ConnectionHealthPill: View {
                 .buttonStyle(.plain)
                 .help("Connections and automation sends that need attention")
                 .accessibilityLabel("Connections: \(text)")
-                .popover(isPresented: $showingList, arrowEdge: .bottom) {
+                .popover(isPresented: $showingList, arrowEdge: .belowTopBar) {
                     ScrollView {
                         ConnectionHealthList(center: center)
                             .padding(14)
