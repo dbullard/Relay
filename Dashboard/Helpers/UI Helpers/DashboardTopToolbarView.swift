@@ -1331,6 +1331,16 @@ struct DashboardTopToolbarView: View {
                 .keyboardShortcut("h", modifiers: [.command, .control])
 
                 commandsMenuRow(
+                    "Sandbox Mode",
+                    isChecked: AutomationSandbox.shared.isOn,
+                    enabledColor: menuEnabledColor,
+                    disabledColor: menuDisabledColor
+                ) {
+                    AutomationSandbox.shared.setOn(!AutomationSandbox.shared.isOn)
+                    resumeAfterMenuSelection()
+                }
+
+                commandsMenuRow(
                     "Snap to Grid",
                     isChecked: snapToGridEnabled,
                     enabledColor: menuEnabledColor,

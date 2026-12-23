@@ -61,6 +61,29 @@ You can also put it on a Button tile or an **App Control** node: **Hold automati
 
 **Dashboards shared with Relay 2.3.3 or earlier** still open there, but an **App Control** node set to a Hold command only shows "No selected devices to refresh". If that Relay saves the dashboard, set the node's command again.
 
+## Sandbox Mode
+
+Sandbox Mode lets you rehearse automations without touching your gear. They run as usual, and Relay lists what each one would have sent instead of sending it.
+
+Turn it on with `View > Sandbox Mode`, or search for "Sandbox" in the command palette. On iPad it's in the commands menu. A purple **Sandbox: Nothing Is Sent** bar stays on screen the whole time, with **Show Log** and **Turn Off** buttons.
+
+- Everything an automation would send to other gear is logged instead: consoles, wireless, ProPresenter, Resolume, lights, OSC, MIDI, web requests and the rest. **Fire** buttons, **Run** buttons on nodes, and Button tiles are logged too.
+- Automations run whether or not Live Mode is on.
+- **Set Variable** and **Notify** stay on this computer, so they really happen.
+- The log shows the trigger, then what each step would have sent, with names and variables filled in. **Copy** copies it as text.
+- Smart Light nodes carry on down **Success**, because no light answers.
+- If you enter Live Mode with it on, Relay asks whether to turn it off. Automations that run when you go live were only logged by then.
+
+Turning it on or off stops automations that are waiting in a **Delay** or **Repeater**. When you turn it off, Toggles, Counters, Sequences and Latches go back to where they were, so your gear and the automation still agree. Variables keep their new values. Turn it off before you close the dashboard or quit, or those nodes stay where the rehearsal left them. Sandbox Mode is never saved: Relay always starts with it off.
+
+**What it doesn't cover:**
+
+- **Tiles you operate by hand**, other than Button tiles. ProPresenter, KLANG, music and DAW tiles still control your gear.
+- **Other computers.** It applies only to the computer you turn it on. If another linked computer runs this dashboard's automations, that one still sends.
+- **Relay's own connections.** Relay still connects to your gear to read it. If a console adds battery levels to channel names, those are still sent.
+- **App Control nodes** are only logged, so a rehearsal won't switch tabs or leave Live Mode.
+- **Triggers that only listen in Live Mode**, such as dB levels and ProPresenter, still need Live Mode.
+
 ## The same dashboard on two computers
 
 When the same dashboard is open on two computers on one network, only one of them sends.

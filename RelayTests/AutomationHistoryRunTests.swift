@@ -324,6 +324,16 @@ final class AutomationHistoryRunTests: FlowTestCase {
         XCTAssertFalse(isCleared)
     }
 
+    func testASandboxedActionIsRecordedAsNotSent() async {
+        let runtime = recordedRuntime(sendBoard())
+        runtime.setSandboxed(true)
+        fire(runtime)
+        await pause(200)
+        runtime.setSandboxed(false)
+        XCTAssertEqual(records(.action).map(\.outcome), [.sandboxed])
+        XCTAssertEqual(records(.sandboxOn, .sandboxOff).map(\.kind), [.sandboxOn, .sandboxOff])
+    }
+
     // MARK: Wireless Overview alerts
 
     private func alertCenter() -> WirelessAlertCenter {

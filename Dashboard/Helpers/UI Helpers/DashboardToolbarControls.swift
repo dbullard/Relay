@@ -214,6 +214,7 @@ struct HoldAutomationsButton: View {
 /// Always on screen while automations are held, so nobody forgets: the toolbar and the Live Mode
 /// bar can both be hidden. Also says when a hold didn't reach the computer that runs them.
 struct AutomationHoldBanner: View {
+    let isLiveMode: Bool
     /// Finger-sized in Live Mode, which runs on touch monitors.
     var buttonHeight: CGFloat = 28
 
@@ -224,6 +225,7 @@ struct AutomationHoldBanner: View {
             if let problem = runner.holdProblem {
                 problemCard(problem)
             }
+            AutomationSandboxBanner(isLiveMode: isLiveMode, buttonHeight: buttonHeight)
             if runner.isHeld {
                 heldCapsule
             }

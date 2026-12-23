@@ -3113,7 +3113,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             )
         }
 
-        AutomationHoldBanner(buttonHeight: isLiveMode ? LiveModeChromeLayout.controlSize : 28)
+        AutomationHoldBanner(isLiveMode: isLiveMode, buttonHeight: isLiveMode ? LiveModeChromeLayout.controlSize : 28)
 
         if isLiveMode {
             liveModeTopChrome()
@@ -5150,6 +5150,12 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                            systemImage: isHeld ? "play.fill" : "pause.fill", shortcut: "⌃⌘H",
                            keywords: ["stop", "pause", "panic", "cancel"]) {
             AutomationRunnerCoordinator.shared.toggleHeld()
+        })
+        let isSandboxed = AutomationSandbox.shared.isOn
+        items.append(.init(id: "automation.sandbox", title: isSandboxed ? "Turn Off Sandbox Mode" : "Turn On Sandbox Mode",
+                           section: .commands, systemImage: "testtube.2",
+                           keywords: ["rehearse", "rehearsal", "dry run", "test", "log", "simulate"]) {
+            AutomationSandbox.shared.setOn(!isSandboxed)
         })
         items.append(.init(id: "view.systemStatus", title: showSystemUsage ? "Hide System Status" : "Show System Status",
                            section: .commands, systemImage: "gauge.with.dots.needle.33percent", keywords: ["cpu", "memory"]) {

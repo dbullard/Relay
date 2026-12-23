@@ -100,6 +100,63 @@ final class GraphAutomationRuntime: ObservableObject {
         flowsToStop.forEach { $0.cancel() }
     }
 
+    /// Sandbox mode is on: automations run whether or not Live mode is on, and what they would
+    /// send is logged instead. Never saved. Read under `tabSnapshotLock`.
+    private var isSandboxed = false
+    /// Each tab's graph as it was when sandbox mode was turned on.
+    private var graphsBeforeSandbox: [UUID: DashboardGraph] = [:]
+
+    private var isSandboxedNow: Bool {
+        tabSnapshotLock.lock()
+        defer { tabSnapshotLock.unlock() }
+        return isSandboxed
+    }
+
+    /// Either way, automations waiting in a Delay or between repeats stop. Turning it off also
+    /// puts Toggles, Counters, Sequences and Latches back: the gear never got what moved them,
+    /// so the first real press would otherwise send the wrong step.
+    @MainActor
+    func setSandboxed(_ on: Bool) {
+        tabSnapshotLock.lock()
+        let isChange = isSandboxed != on
+        let flowsToStop = isChange ? takeRunningFlows() : []
+        isSandboxed = on
+        tabSnapshotLock.unlock()
+        guard isChange else { return }
+        flowsToStop.forEach { $0.cancel() }
+        history?.sandboxChanged(isOn: on)
+        if on {
+            // Every tab, not just the one showing: a tile can trigger its own tab's automation.
+            for tab in readActiveTabs() + tabsToProcess() {
+                graphsBeforeSandbox[tab.id] = effectiveGraph(for: latestTabSnapshot(for: tab.id) ?? tab)
+            }
+        } else {
+            for (tabId, before) in graphsBeforeSandbox { putBackUtilityNodes(from: before, tabId: tabId) }
+            graphsBeforeSandbox.removeAll()
+        }
+    }
+
+    /// A node with no settings yet is off, at zero, on its first step, or open.
+    @MainActor
+    private func putBackUtilityNodes(from before: DashboardGraph, tabId: UUID) {
+        guard let tab = latestTabSnapshot(for: tabId), let current = effectiveGraph(for: tab) else { return }
+        var graph = current
+        for id in current.toggleNodeConfigByNodeId.keys {
+            graph.toggleNodeConfigByNodeId[id]?.currentState = before.toggleNodeConfigByNodeId[id]?.currentState ?? false
+        }
+        for id in current.counterNodeConfigByNodeId.keys {
+            graph.counterNodeConfigByNodeId[id]?.currentCount = before.counterNodeConfigByNodeId[id]?.currentCount ?? 0
+        }
+        for id in current.sequenceNodeConfigByNodeId.keys {
+            graph.sequenceNodeConfigByNodeId[id]?.currentStep = before.sequenceNodeConfigByNodeId[id]?.currentStep ?? 0
+        }
+        for id in current.latchNodeConfigByNodeId.keys {
+            graph.latchNodeConfigByNodeId[id]?.isEnabled = before.latchNodeConfigByNodeId[id]?.isEnabled ?? true
+        }
+        guard graph != current else { return }
+        persistUpdatedGraph(graph, changedFrom: current, for: tabId)
+    }
+
     /// Flows that haven't finished, so leaving Live mode or Hold Automations can stop the ones
     /// still waiting. Read under `tabSnapshotLock`.
     private var runningFlows: [UUID: Task<Void, Never>] = [:]
@@ -178,12 +235,15 @@ final class GraphAutomationRuntime: ObservableObject {
         /// Held only by Hold Automations: an App Control node may still resume, so a Stream
         /// Deck that held the automations can let them go again.
         var runsHoldCommands = false
+        /// Sandbox mode is on: it runs, but what it would send is logged.
+        var isSandboxed = false
         var stops: Int
 
         func apply(to context: inout GraphActionExecutor.ExecutionContext) {
             context.sendsOutside = hold == nil
             if let hold { context.holdStatus = hold }
             context.runsHoldCommands = runsHoldCommands
+            context.isSandboxed = isSandboxed
         }
     }
 
@@ -193,9 +253,11 @@ final class GraphAutomationRuntime: ObservableObject {
         let isLive = isLiveModeOn
         let runnerHold = runnerHold
         let automationsHeld = automationsHeld
-        var start = FlowStart(hold: nil, stops: flowStops)
+        var start = FlowStart(hold: nil, isSandboxed: isSandboxed, stops: flowStops)
         tabSnapshotLock.unlock()
-        if !isDeliberate {
+        // Nothing leaves in sandbox mode, so there's no reason to wait for Live mode or for the
+        // computer that runs the automations.
+        if !isDeliberate, !start.isSandboxed {
             if let runnerHold {
                 start.hold = .held(runnerHold)
             } else if !outsideActionPolicy().sendsOutside(isLiveMode: isLive, isDeliberate: false) {
@@ -1519,7 +1581,8 @@ final class GraphAutomationRuntime: ObservableObject {
     /// Passes a fire held here to the computer that runs the automations, when only this
     /// computer received it.
     private func passOnIfHeld(_ id: UUID, userInfo ui: [AnyHashable: Any]) {
-        guard ui["forwardedFrom"] == nil, let onHeldTriggerFire,
+        // In sandbox mode it would really be sent from there.
+        guard !isSandboxedNow, ui["forwardedFrom"] == nil, let onHeldTriggerFire,
               case .held? = outsideSendHold(userInfo: ui), currentRunnerHold != nil,
               let kind = localInputKind(of: id, source: ui["source"] as? String) else { return }
         onHeldTriggerFire(ForwardedTriggerFire(
@@ -2113,8 +2176,9 @@ final class GraphAutomationRuntime: ObservableObject {
             "timestamp": entry.timestamp
         ]
         NotificationCenter.default.post(name: TriggerNodeNotifications.fired, object: nil, userInfo: info)
-        // Held here because another computer runs the automations: that computer sends it.
-        if currentRunnerHold != nil, let onHeldWordTrigger {
+        // Held here because another computer runs the automations: that computer sends it. Not in
+        // sandbox mode, where it would really be sent from there.
+        if !isSandboxedNow, currentRunnerHold != nil, let onHeldWordTrigger {
             onHeldWordTrigger(ForwardedWordTrigger(
                 dashboardID: "",
                 nodeId: nodeId,
@@ -2599,6 +2663,9 @@ final class GraphAutomationRuntime: ObservableObject {
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
                 start.apply(to: &context)
                 context.runID = runID
+                if start.isSandboxed, isLinkedFrom(triggerNodeId, graph: liveGraph) {
+                    logSandboxTrigger(triggerNodeId, userInfo: userInfo, graph: liveGraph)
+                }
                 await executeGraphFlow(
                     from: triggerNodeId,
                     payload: payload,
@@ -2642,6 +2709,22 @@ final class GraphAutomationRuntime: ObservableObject {
         runDownstreamActions(from: nodeId, sourcePortId: portId, userInfo: userInfo, isContinuation: true)
     }
 
+    private func isLinkedFrom(_ nodeId: UUID, graph: DashboardGraph) -> Bool {
+        graph.links.contains { link in
+            link.isEnabled && (link.fromTileId == nodeId || resolveNodeId(fromPortId: link.fromPortId, graph: graph) == nodeId)
+        }
+    }
+
+    /// Starts an automation's lines in the sandbox log.
+    @MainActor
+    private func logSandboxTrigger(_ nodeId: UUID, userInfo: [AnyHashable: Any], graph: DashboardGraph) {
+        let key = graph.moduleGroupNodeInstances.first { $0.id == nodeId }?.groupKey
+        let isButton = (userInfo[TriggerNodeUserInfoKeys.source] as? String) == "canvas.button"
+        let detail = (userInfo["matchPhrase"] as? String) ?? (userInfo[TriggerNodeUserInfoKeys.payloadText] as? String)
+        AutomationSandbox.shared.log(
+            .trigger, title: isButton ? "Button tile" : key.map(GraphNodeTitle.title(of:)) ?? "Trigger", detail: detail ?? "")
+    }
+
     /// Marks a node as held, and remembers why.
     private func hold(_ nodeId: UUID, key: String, context: GraphActionExecutor.ExecutionContext) {
         GraphActionExecutor.reportRunStatus(context.holdStatus, nodeId: nodeId)
@@ -2679,6 +2762,9 @@ final class GraphAutomationRuntime: ObservableObject {
                 var context = makeExecutionContext(tab: latestTab, graph: liveGraph)
                 start.apply(to: &context)
                 context.runID = runID
+                if start.isSandboxed, !isContinuation, isLinkedFrom(triggerNodeId, graph: liveGraph) {
+                    logSandboxTrigger(triggerNodeId, userInfo: userInfo, graph: liveGraph)
+                }
                 await executeGraphFlow(
                     from: triggerNodeId,
                     sourcePortId: sourcePortId,
@@ -2937,16 +3023,25 @@ final class GraphAutomationRuntime: ObservableObject {
                 hold(nodeId, key: "destination.console", context: context)
             }
         }
+        if context.sendsOutside, context.isSandboxed {
+            for nodeId in linkedNodeIds where externalDeviceIdForConsoleNode(graph: board.graph, nodeId: nodeId) != nil {
+                history?.action(runID: context.runID, nodeID: nodeId, nodeKey: "destination.console", outcome: .sandboxed)
+            }
+        }
         for consoleNodeId in linkedNodeIds where context.sendsOutside {
             let config = board.graph.consoleTriggerSendConfigByNodeId[consoleNodeId.uuidString]
                 ?? DashboardGraph.ConsoleTriggerSendConfig()
             let sendAssignments = config.assignmentsTriggerNodeId == sourceNodeId
             let sendSnapshots = config.snapshotsTriggerNodeId == sourceNodeId
             // The console actions below report their own start and result.
-            history?.willRun(nodeID: consoleNodeId, nodeKey: "destination.console", runID: context.runID)
+            if !context.isSandboxed {
+                history?.willRun(nodeID: consoleNodeId, nodeKey: "destination.console", runID: context.runID)
+            }
             guard sendAssignments || sendSnapshots else { continue }
             guard let deviceId = externalDeviceIdForConsoleNode(graph: board.graph, nodeId: consoleNodeId) else { continue }
-            history?.action(runID: context.runID, nodeID: consoleNodeId, nodeKey: "destination.console", outcome: .started)
+            if !context.isSandboxed {
+                history?.action(runID: context.runID, nodeID: consoleNodeId, nodeKey: "destination.console", outcome: .started)
+            }
             NotificationCenter.default.post(
                 name: .prodlinkGraphSendAllToConsoles,
                 object: [deviceId],
@@ -2954,7 +3049,8 @@ final class GraphAutomationRuntime: ObservableObject {
                     GraphSendAllUserInfoKeys.delayMs: 0.0,
                     GraphSendAllUserInfoKeys.includeAssignments: sendAssignments,
                     GraphSendAllUserInfoKeys.includeSnapshots: sendSnapshots,
-                    GraphSendAllUserInfoKeys.bypassPCOLinkFilter: true
+                    GraphSendAllUserInfoKeys.bypassPCOLinkFilter: true,
+                    GraphSendAllUserInfoKeys.isSandboxed: context.isSandboxed
                 ]
             )
         }
@@ -2962,9 +3058,12 @@ final class GraphAutomationRuntime: ObservableObject {
         // Only consoles on the output that fired: an If/Else's false branch, a Toggle's off
         // output or another Repeater output must not run this branch's consoles.
         if context.sendsOutside {
-            runQuConsoleActionsIfConfigured(graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
-            runDigiCoConsoleActionsIfConfigured(graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
-            runStandardConsoleActionsIfConfigured(graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
+            runQuConsoleActionsIfConfigured(
+                graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId, isSandboxed: context.isSandboxed)
+            runDigiCoConsoleActionsIfConfigured(
+                graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId, isSandboxed: context.isSandboxed)
+            runStandardConsoleActionsIfConfigured(
+                graph: board.graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId, isSandboxed: context.isSandboxed)
         }
 
         let downstream = GraphAutomationTraversal.downstreamConnections(
@@ -3003,13 +3102,28 @@ final class GraphAutomationRuntime: ObservableObject {
                     hold(connection.targetNodeId, key: key, context: context)
                     continue
                 }
-                history?.action(runID: context.runID, nodeID: connection.targetNodeId, nodeKey: key, outcome: .started)
+                let isLogged = context.isSandboxed && OutsideActionPolicy.leavesThisComputer(actionKey: key)
+                history?.action(runID: context.runID, nodeID: connection.targetNodeId, nodeKey: key,
+                                outcome: isLogged ? .sandboxed : .started)
                 executeActionNode(
                     nodeId: connection.targetNodeId,
                     key: key,
                     graph: board.graph,
                     context: context
                 )
+                if context.isSandboxed, key == "action.smartLightControl" {
+                    // No light answers in sandbox mode: go on as if it did what it was told.
+                    let config = board.graph.smartLightActionConfigByNodeId[connection.targetNodeId.uuidString]
+                    let isSetUp = config?.profileID != nil && config?.effectiveDeviceIDs.isEmpty == false
+                    for outcome in isSetUp ? ["success", "currentState"] : ["failure"] {
+                        waits += runBranches(
+                            from: connection.targetNodeId,
+                            sourcePortId: GraphAutomationTraversal.smartLightOutputPortId(nodeId: connection.targetNodeId, kind: outcome),
+                            visited: nextVisited,
+                            in: run
+                        )
+                    }
+                }
                 continue
             }
 
@@ -3018,7 +3132,8 @@ final class GraphAutomationRuntime: ObservableObject {
                     hold(connection.targetNodeId, key: key, context: context)
                     continue
                 }
-                history?.action(runID: context.runID, nodeID: connection.targetNodeId, nodeKey: key, outcome: .started)
+                history?.action(runID: context.runID, nodeID: connection.targetNodeId, nodeKey: key,
+                                outcome: context.isSandboxed ? .sandboxed : .started)
                 executeVistaDestinationNode(
                     nodeId: connection.targetNodeId,
                     payload: payload,
@@ -3069,6 +3184,9 @@ final class GraphAutomationRuntime: ObservableObject {
                 guard isGraphConditionalsFeatureEnabled else { continue }
                 let result = evaluateCondition(nodeId: connection.targetNodeId, payload: payload, graph: &board.graph, tab: tab)
                 let branch: GraphAutomationTraversal.UtilityBranch = result ? .`true` : .`false`
+                if context.isSandboxed {
+                    AutomationSandbox.shared.log(.done, title: GraphNodeTitle.title(of: key), detail: result ? "true" : "false")
+                }
                 waits += runBranches(
                     from: connection.targetNodeId,
                     sourcePortId: GraphAutomationTraversal.conditionOutputPortId(nodeId: connection.targetNodeId, branch: branch),
@@ -3161,6 +3279,10 @@ final class GraphAutomationRuntime: ObservableObject {
         context: GraphActionExecutor.ExecutionContext
     ) {
         if key == "action.sendAllConsoles" || key.lowercased().contains("sendall") {
+            let isSandboxed = context.isSandboxed || AutomationSandbox.shared.isOn
+            if isSandboxed {
+                GraphActionExecutor.holdBackInSandbox(actionKey: key, nodeId: nodeId, graph: graph, context: context)
+            }
             let flags = resolvedSendAllFlags(actionNodeId: nodeId, graph: graph)
             guard flags.includeAssignments || flags.includeSnapshots else { return }
             let linkedConsoleIds = linkedConsoleExternalDeviceIdsForSendAll(graph: graph, actionNodeId: nodeId)
@@ -3171,7 +3293,8 @@ final class GraphAutomationRuntime: ObservableObject {
                 userInfo: [
                     GraphSendAllUserInfoKeys.delayMs: flags.delayMs,
                     GraphSendAllUserInfoKeys.includeAssignments: flags.includeAssignments,
-                    GraphSendAllUserInfoKeys.includeSnapshots: flags.includeSnapshots
+                    GraphSendAllUserInfoKeys.includeSnapshots: flags.includeSnapshots,
+                    GraphSendAllUserInfoKeys.isSandboxed: isSandboxed
                 ]
             )
             return
@@ -3198,7 +3321,8 @@ final class GraphAutomationRuntime: ObservableObject {
                 config: cfg,
                 payload: payload,
                 source: "runtime",
-                nodeId: nodeId
+                nodeId: nodeId,
+                isSandboxed: context.isSandboxed
             )
         }
     }
@@ -3499,7 +3623,9 @@ final class GraphAutomationRuntime: ObservableObject {
         runQuConsoleActionsIfConfigured(graph: graph, sourceNodeId: triggerNodeId)
     }
 
-    private func runQuConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil) {
+    private func runQuConsoleActionsIfConfigured(
+        graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil, isSandboxed: Bool = false
+    ) {
         let consoleNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
         guard !consoleNodeIds.isEmpty else { return }
 
@@ -3525,6 +3651,11 @@ final class GraphAutomationRuntime: ObservableObject {
                     postConsoleActionFailed(nodeId: nodeId, message: "No valid commands could be built for the configured actions")
                     continue
                 }
+                if isSandboxed || AutomationSandbox.shared.isOn {
+                    GraphActionExecutor.holdBackInSandbox(
+                        consoleLines: commands.map(GraphActionExecutor.sandboxText(of:)), deviceId: device.id, nodeId: nodeId)
+                    continue
+                }
                 let skipped = actions.filter(\.isEnabled).count - commands.count
                 let result = await ConsoleConnectorRegistry.shared.execute(commands)
                 postConsoleResult(result, skippedActions: skipped, nodeId: nodeId)
@@ -3532,7 +3663,9 @@ final class GraphAutomationRuntime: ObservableObject {
         }
     }
 
-    private func runDigiCoConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil) {
+    private func runDigiCoConsoleActionsIfConfigured(
+        graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil, isSandboxed: Bool = false
+    ) {
         let consoleNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
         guard !consoleNodeIds.isEmpty else { return }
 
@@ -3555,6 +3688,10 @@ final class GraphAutomationRuntime: ObservableObject {
                     continue
                 }
 
+                if isSandboxed || AutomationSandbox.shared.isOn {
+                    holdBackDiGiCoInSandbox(actions: actions, snapshotActions: snapshotActions, device: device, nodeId: nodeId)
+                    continue
+                }
                 let midiFailure = Self.sendDiGiCoSnapshotMIDI(snapshotActions)
                 guard !actions.isEmpty else {
                     if let midiFailure { postConsoleActionFailed(nodeId: nodeId, message: midiFailure) }
@@ -3608,6 +3745,11 @@ final class GraphAutomationRuntime: ObservableObject {
                 postConsoleActionFailed(nodeId: consoleNodeId, message: "No valid commands could be built for the configured actions")
                 return
             }
+            if AutomationSandbox.shared.isOn {
+                GraphActionExecutor.holdBackInSandbox(
+                    consoleLines: commands.map(GraphActionExecutor.sandboxText(of:)), deviceId: device.id, nodeId: consoleNodeId)
+                return
+            }
             let skipped = actions.filter(\.isEnabled).count - commands.count
             let result = await ConsoleConnectorRegistry.shared.execute(commands)
             postConsoleResult(result, skippedActions: skipped, nodeId: consoleNodeId)
@@ -3636,6 +3778,10 @@ final class GraphAutomationRuntime: ObservableObject {
                 return
             }
 
+            if AutomationSandbox.shared.isOn {
+                holdBackDiGiCoInSandbox(actions: actions, snapshotActions: snapshotActions, device: device, nodeId: consoleNodeId)
+                return
+            }
             let midiFailure = Self.sendDiGiCoSnapshotMIDI(snapshotActions)
             guard !actions.isEmpty else {
                 if let midiFailure { postConsoleActionFailed(nodeId: consoleNodeId, message: midiFailure) }
@@ -3652,6 +3798,18 @@ final class GraphAutomationRuntime: ObservableObject {
             if let midiFailure { result.fail(midiFailure) }
             postConsoleResult(result, skippedActions: skipped, nodeId: consoleNodeId)
         }
+    }
+
+    @MainActor
+    private func holdBackDiGiCoInSandbox(
+        actions: [DashboardGraph.DiGiCoConsoleAction], snapshotActions: [DashboardGraph.DiGiCoSnapshotMIDIAction],
+        device: ExternalDeviceConfig, nodeId: UUID
+    ) {
+        let snapshots = snapshotActions.map { action in
+            action.operation == .fire ? "\(action.operation.displayName) \(action.snapshotNumber)" : action.operation.displayName
+        }
+        let commands = buildDigiCoOSCCommands(actions: actions, device: device).map(GraphActionExecutor.sandboxText(of:))
+        GraphActionExecutor.holdBackInSandbox(consoleLines: snapshots + commands, deviceId: device.id, nodeId: nodeId)
     }
 
     /// Sends DiGiCo snapshot actions as MIDI, in order. Returns why any failed, or nil.
@@ -3672,7 +3830,9 @@ final class GraphAutomationRuntime: ObservableObject {
         return problems.isEmpty ? nil : problems.joined(separator: "; ")
     }
 
-    private func runStandardConsoleActionsIfConfigured(graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil) {
+    private func runStandardConsoleActionsIfConfigured(
+        graph: DashboardGraph, sourceNodeId: UUID, sourcePortId: String? = nil, isSandboxed: Bool = false
+    ) {
         let consoleNodeIds = directLinkedConsoleNodeIds(graph: graph, sourceNodeId: sourceNodeId, sourcePortId: sourcePortId)
         guard !consoleNodeIds.isEmpty else { return }
 
@@ -3696,6 +3856,11 @@ final class GraphAutomationRuntime: ObservableObject {
                 let commands = buildStandardConsoleCommands(actions: actions, device: device)
                 guard !commands.isEmpty else {
                     postConsoleActionFailed(nodeId: nodeId, message: "No valid commands could be built for the configured actions")
+                    continue
+                }
+                if isSandboxed || AutomationSandbox.shared.isOn {
+                    GraphActionExecutor.holdBackInSandbox(
+                        consoleLines: commands.map(GraphActionExecutor.sandboxText(of:)), deviceId: device.id, nodeId: nodeId)
                     continue
                 }
                 let skipped = actions.filter(\.isEnabled).count - commands.count
@@ -3733,6 +3898,11 @@ final class GraphAutomationRuntime: ObservableObject {
             let commands = buildStandardConsoleCommands(actions: actions, device: device)
             guard !commands.isEmpty else {
                 postConsoleActionFailed(nodeId: consoleNodeId, message: "No valid commands could be built for the configured actions")
+                return
+            }
+            if AutomationSandbox.shared.isOn {
+                GraphActionExecutor.holdBackInSandbox(
+                    consoleLines: commands.map(GraphActionExecutor.sandboxText(of:)), deviceId: device.id, nodeId: consoleNodeId)
                 return
             }
             let skipped = actions.filter(\.isEnabled).count - commands.count
