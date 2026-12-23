@@ -255,6 +255,7 @@ struct DashboardTopToolbarView: View {
     @State private var iPadHideTask: Task<Void, Never>? = nil
     /// Width the floating toolbar is laid out in (narrower while the tile overview is open).
     @State private var iPadToolbarAvailableWidth: CGFloat = 0
+    @State private var iPadTabStripWidth: CGFloat = 0
     /// "1 offline", "Sending While Editing": the labels showing beside the pause button.
     @State private var iPadToolbarLabels: [String] = []
 #endif
@@ -368,7 +369,9 @@ struct DashboardTopToolbarView: View {
         }
     }
 
-    private func otherComputersButton(_ toView: [LANSharedTabManifest], tabHPad: CGFloat, tabsStripHeight: CGFloat) -> some View {
+    private func otherComputersButton(
+        _ toView: [LANSharedTabManifest], tabHPad: CGFloat, tabsStripHeight: CGFloat, showsText: Bool = true
+    ) -> OtherComputersButton {
         OtherComputersButton(
             menu: .make(
                 linked: lanService.pairedDevices.values.filter(\.isEnabled).map { ($0.deviceId, $0.deviceName) },
@@ -379,6 +382,7 @@ struct DashboardTopToolbarView: View {
             viewedShareID: selectedLANShareId,
             height: tabsStripHeight,
             horizontalPadding: tabHPad,
+            showsText: showsText,
             onEditTogether: joinSyncedTab,
             onView: selectLANManifest,
             onCopy: requestLANImport,
@@ -1159,6 +1163,22 @@ struct DashboardTopToolbarView: View {
                     resumeAfterMenuSelection()
                 }
             }
+            if !layout.showsNewTabButton {
+                commandsMenuRow("New Tab", systemImage: "plus.square.on.square",
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    addTab()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsOtherComputersButton {
+                Menu {
+                    otherComputersButton(lanService.remoteTabs, tabHPad: 0, tabsStripHeight: 0).menuItems
+                } label: {
+                    commandsMenuRowLabel("Other Computers", systemImage: "desktopcomputer")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(enabledColor)
+            }
             commandsMenuSectionDivider()
         }
     }
@@ -1474,30 +1494,34 @@ struct DashboardTopToolbarView: View {
         Button {
             action()
         } label: {
-            HStack(spacing: 8) {
-                if isChecked {
-                    Image(systemName: "checkmark")
-                        .frame(width: 16, alignment: .center)
-                } else {
-                    Color.clear.frame(width: 16, height: 16)
-                }
-
-                if let systemImage {
-                    DashboardSymbolImage(systemImage)
-                        .frame(width: 16, alignment: .center)
-                }
-
-                Text(title)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 6)
-            .contentShape(Rectangle())
+            commandsMenuRowLabel(title, systemImage: systemImage, isChecked: isChecked)
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
         .foregroundStyle(isEnabled ? enabledColor : disabledColor)
+    }
+
+    private func commandsMenuRowLabel(_ title: String, systemImage: String?, isChecked: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            if isChecked {
+                Image(systemName: "checkmark")
+                    .frame(width: 16, alignment: .center)
+            } else {
+                Color.clear.frame(width: 16, height: 16)
+            }
+
+            if let systemImage {
+                DashboardSymbolImage(systemImage)
+                    .frame(width: 16, alignment: .center)
+            }
+
+            Text(title)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
     }
 
     /// Dismisses the commands menu, then opens a sheet once the popover has gone: presenting
@@ -1655,7 +1679,8 @@ struct DashboardTopToolbarView: View {
         tabVPad: CGFloat,
         toolbarForeground: Color,
         tabsStripHeight: CGFloat,
-        truncatesTabName: Bool = false
+        truncatesTabName: Bool = false,
+        showsSyncedText: Bool = true
     ) -> some View {
         if tabs.indices.contains(selectedTabIndex) {
             let tab = tabs[selectedTabIndex]
@@ -1668,18 +1693,26 @@ struct DashboardTopToolbarView: View {
                         .font(barFont)
                         .foregroundStyle(toolbarForeground)
                         .lineLimit(1)
+                        // "Dashboard 1" and "Dashboard 2" differ only at the end.
+                        .truncationMode(.middle)
                         // When the pill may shrink, the tab name gives way first;
                         // the scope label and chevron keep their size.
                         .layoutPriority(truncatesTabName ? -1 : 0)
                     if hasOwnAutomation {
-                        Text("·")
-                            .font(barFont)
-                            .foregroundStyle(.secondary)
-                        Label("Synced", systemImage: "lock")
-                            .labelStyle(.titleAndIcon)
-                            .font(barFont)
-                            .foregroundStyle(Color.orange)
-                            .lineLimit(1)
+                        if showsSyncedText {
+                            Text("·")
+                                .font(barFont)
+                                .foregroundStyle(.secondary)
+                            Label("Synced", systemImage: "lock")
+                                .labelStyle(.titleAndIcon)
+                                .font(barFont)
+                                .foregroundStyle(Color.orange)
+                                .lineLimit(1)
+                        } else {
+                            Image(systemName: "lock")
+                                .font(barFont)
+                                .foregroundStyle(Color.orange)
+                        }
                     }
                     Image(systemName: "chevron.down")
                         .imageScale(.small)
@@ -2505,7 +2538,8 @@ struct DashboardTopToolbarView: View {
                             tabsStripHeight: tabsStripHeight
                         )
                         // Too narrow even so (Split View): pause and Live stay, at the right edge.
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        // Without `minWidth` the frame would grow with the bar instead.
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                         .background {
                             ToolbarStatusLabelsReader(isLive: isLiveMode) { iPadToolbarLabels = $0 }
                         }
@@ -2586,6 +2620,11 @@ struct DashboardTopToolbarView: View {
         #endif
     }
     #if os(iOS)
+    /// One tab is never wider than the strip, inside its 2 pt margins.
+    private var iPadTabMaxWidth: CGFloat {
+        iPadTabStripWidth > 4 ? iPadTabStripWidth - 4 : .infinity
+    }
+
     private func iPadToolbarLayout(mirrorSelected: Bool) -> DashboardIPadToolbarLayout {
         .fitting(iPadToolbarAvailableWidth, .init(
             labels: iPadToolbarLabels,
@@ -2611,7 +2650,7 @@ struct DashboardTopToolbarView: View {
         iconH: CGFloat,
         tabsStripHeight: CGFloat
     ) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: layout.tightensGaps ? 6 : 12) {
 
             // Leading cluster (no background)
             HStack(spacing: 8) {
@@ -2707,7 +2746,7 @@ struct DashboardTopToolbarView: View {
             // The side clusters keep their size; the centre pill absorbs a narrow bar.
             .fixedSize(horizontal: true, vertical: false)
 
-            Spacer(minLength: 6)
+            Spacer(minLength: layout.tightensGaps ? 0 : 6)
 
             // Center cluster (tabs) in a capsule
             Group {
@@ -2718,11 +2757,12 @@ struct DashboardTopToolbarView: View {
                         tabVPad: tabVPad,
                         toolbarForeground: toolbarForeground,
                         tabsStripHeight: tabsStripHeight,
-                        truncatesTabName: true
+                        truncatesTabName: true,
+                        showsSyncedText: !layout.tightensGaps
                     )
                 } else {
                     HStack(spacing: 8) {
-                        ZStack {
+                        ScrollViewReader { tabsScrollProxy in
                             ScrollView(.horizontal) {
                                 HStack(spacing: 8) {
                                     ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, _ in
@@ -2730,6 +2770,8 @@ struct DashboardTopToolbarView: View {
                                         let isSelected = (idx == selectedTabIndex)
                                         let tabID = tabs[idx].id
                                         let isPillSelected = (tabID == selectedTabID)
+                                        // Deleting is also in the tab's touch-and-hold menu.
+                                        let hasCloseButton = !isMirror && localNonMirrorTabCount > 1 && layout.showsNewTabButton
 
                                         Button {
                                             let old = selectedTabIndex
@@ -2763,8 +2805,9 @@ struct DashboardTopToolbarView: View {
                                                             .font(barFont)
                                                             .foregroundStyle(toolbarForeground.opacity(isSelected ? 1.0 : 0.82))
                                                             .lineLimit(1)
+                                                            .truncationMode(.middle)
                                                     }
-                                                    .padding(.trailing, ((!isMirror && localNonMirrorTabCount > 1) ? 18 : 0)) // reserve space for the close button so text never sits underneath it
+                                                    .padding(.trailing, hasCloseButton ? 18 : 0) // reserve space for the close button so text never sits underneath it
                                                 }
                                                 .padding(.horizontal, tabHPad)
                                                 .padding(.vertical, tabVPad)
@@ -2772,7 +2815,7 @@ struct DashboardTopToolbarView: View {
 
                                                 baseLabel
                                                     .overlay(alignment: .trailing) {
-                                                        if !isMirror && localNonMirrorTabCount > 1 {
+                                                        if hasCloseButton {
                                                             let showClose = isSelected
 
                                                             Button {
@@ -2792,6 +2835,8 @@ struct DashboardTopToolbarView: View {
                                                         }
                                                     }
                                             }
+                                            // A narrow strip shortens the name instead of cutting it off.
+                                            .modifier(DashboardMaxWidthLayout.Modifier(maxWidth: iPadTabMaxWidth))
                                             // --- END PATCHED LABEL CONTENT ---
                                         }
                                         .buttonStyle(.plain)
@@ -2831,19 +2876,29 @@ struct DashboardTopToolbarView: View {
                             // See the matching comment on the other tab-strip ScrollView above:
                             // `axes:` defaults to `.vertical`, so it must be explicit here too.
                             .scrollIndicators(.hidden, axes: .horizontal)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { iPadTabStripWidth = $0 }
+                            // A narrow strip shows one tab at a time: the selected one.
+                            .onChange(of: selectedTabID, initial: true) { _, id in
+                                if let id { tabsScrollProxy.scrollTo(id) }
+                            }
+                            .onChange(of: iPadTabStripWidth) { _, _ in
+                                if let id = selectedTabID { tabsScrollProxy.scrollTo(id) }
+                            }
                         }
                         .frame(maxWidth: 720 - iconW - 8)
                         .frame(height: tabsStripHeight)
                         .clipped()
 
-                        Button { addTab() } label: {
-                            Image(systemName: "plus.square.on.square")
-                                .imageScale(iconScale)
-                                .frame(width: iconW, height: iconH)
-                                .contentShape(Rectangle())
+                        if layout.showsNewTabButton {
+                            Button { addTab() } label: {
+                                Image(systemName: "plus.square.on.square")
+                                    .imageScale(iconScale)
+                                    .frame(width: iconW, height: iconH)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(ToolbarIconButtonStyle())
+                            .toolbarButtonAccessibility("New Tab", help: "New Tab (⌘T)")
                         }
-                        .buttonStyle(ToolbarIconButtonStyle())
-                        .toolbarButtonAccessibility("New Tab", help: "New Tab (⌘T)")
                     }
                     .frame(maxWidth: 720)
                     .frame(height: tabsStripHeight)
@@ -2854,14 +2909,17 @@ struct DashboardTopToolbarView: View {
             .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
             .tutorialAnchor("root.tabs")
 
-            if lanSharingEnabled {
-                otherComputersButton(lanRemoteTabsForUI, tabHPad: tabHPad, tabsStripHeight: tabsStripHeight)
+            if lanSharingEnabled && layout.showsOtherComputersButton {
+                otherComputersButton(
+                    lanRemoteTabsForUI, tabHPad: tabHPad, tabsStripHeight: tabsStripHeight,
+                    showsText: !layout.showsViewSwitchIcons
+                )
                     .padding(.horizontal, 6)
                     .padding(.vertical, 8)
                     .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: layout.tightensGaps ? 0 : 6)
 
             // Trailing cluster in a capsule
             HStack(spacing: 8) {
@@ -3149,6 +3207,35 @@ struct DashboardToolbarPillWidthLayout: Layout {
         guard let subview = subviews.first else { return }
         let childProposal = self.proposal(for: proposal, subview: subview)
         subview.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: childProposal)
+    }
+}
+
+/// The content's own width, up to `maxWidth`. Unlike `frame(maxWidth:)`, the content is offered
+/// that width even inside a scroll view, so its text shortens to fit.
+private struct DashboardMaxWidthLayout: Layout {
+    var maxWidth: CGFloat
+
+    struct Modifier: ViewModifier {
+        var maxWidth: CGFloat
+
+        func body(content: Content) -> some View {
+            DashboardMaxWidthLayout(maxWidth: maxWidth) { content }
+        }
+    }
+
+    private func childProposal(_ subview: LayoutSubview, height: CGFloat?) -> ProposedViewSize {
+        ProposedViewSize(width: min(maxWidth, subview.sizeThatFits(.unspecified).width), height: height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let child = childProposal(subview, height: proposal.height)
+        return CGSize(width: child.width ?? 0, height: subview.sizeThatFits(child).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(at: bounds.origin, proposal: childProposal(subview, height: bounds.height))
     }
 }
 

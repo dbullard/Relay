@@ -14,6 +14,8 @@ struct OtherComputersButton: View {
     let viewedShareID: String?
     let height: CGFloat
     let horizontalPadding: CGFloat
+    /// The words beside the icon when there are tabs to open. The color says it without them.
+    var showsText = true
     let onEditTogether: (SyncedTabManifest) -> Void
     let onView: (LANSharedTabManifest) -> Void
     let onCopy: (LANSharedTabManifest) -> Void
@@ -32,7 +34,7 @@ struct OtherComputersButton: View {
             Image(systemName: "desktopcomputer")
                 .imageScale(.small)
             // With nothing to open the icon is enough.
-            if hasTabs || viewedShareID != nil {
+            if showsText, hasTabs || viewedShareID != nil {
                 Text("Other Computers")
                     .font(.caption.weight(.semibold))
                     .fixedSize()
@@ -50,35 +52,39 @@ struct OtherComputersButton: View {
 
     #if os(iOS)
     var body: some View {
-        Menu {
-            if viewedShareID != nil {
-                Button { onStopViewing() } label: { Label("Stop Viewing", systemImage: "xmark.circle") }
-            }
-            if let note = menu.note { Text(note) }
-            ForEach(menu.computers) { computer in
-                Section(computer.name) {
-                    if let note = computer.note { Text(note) }
-                    ForEach(computer.toEdit) { tab in
-                        Button { onEditTogether(tab) } label: {
-                            Label("Edit “\(title(tab.tabName))” Together", systemImage: "arrow.triangle.2.circlepath")
-                        }
+        Menu { menuItems } label: { label }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Other Computers")
+            .animation(nil, value: viewedShareID)
+    }
+
+    /// Also the submenu in the More menu, when the toolbar has no room for the button.
+    @ViewBuilder
+    var menuItems: some View {
+        if viewedShareID != nil {
+            Button { onStopViewing() } label: { Label("Stop Viewing", systemImage: "xmark.circle") }
+        }
+        if let note = menu.note { Text(note) }
+        ForEach(menu.computers) { computer in
+            Section(computer.name) {
+                if let note = computer.note { Text(note) }
+                ForEach(computer.toEdit) { tab in
+                    Button { onEditTogether(tab) } label: {
+                        Label("Edit “\(title(tab.tabName))” Together", systemImage: "arrow.triangle.2.circlepath")
                     }
-                    ForEach(computer.toView) { tab in
-                        Button { onView(tab) } label: {
-                            Label("View “\(title(tab.tabName))”", systemImage: viewedShareID == tab.shareId ? "checkmark" : "eye")
-                        }
+                }
+                ForEach(computer.toView) { tab in
+                    Button { onView(tab) } label: {
+                        Label("View “\(title(tab.tabName))”", systemImage: viewedShareID == tab.shareId ? "checkmark" : "eye")
                     }
-                    if !computer.toView.isEmpty {
-                        Menu("Copy to This Dashboard") {
-                            ForEach(computer.toView) { tab in Button(title(tab.tabName)) { onCopy(tab) } }
-                        }
+                }
+                if !computer.toView.isEmpty {
+                    Menu("Copy to This Dashboard") {
+                        ForEach(computer.toView) { tab in Button(title(tab.tabName)) { onCopy(tab) } }
                     }
                 }
             }
-        } label: { label }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Other Computers")
-        .animation(nil, value: viewedShareID)
+        }
     }
     #else
     var body: some View {

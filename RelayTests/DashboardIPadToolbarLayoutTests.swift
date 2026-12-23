@@ -54,13 +54,34 @@ final class DashboardIPadToolbarLayoutTests: XCTestCase {
         }
     }
 
-    /// The overview takes 220 pt. 70 pt is what the tab pill needs around its New Tab button.
-    func testPauseAndLiveHaveRoomBesideTheOverviewOnAnElevenInchIPad() {
-        let width = elevenPortrait - openOverview
-        for contents in everyContents(isOverviewOpen: true) {
-            let middle = Layout.fitting(width, contents).middleWidth(in: width, contents)
-            XCTAssertGreaterThanOrEqual(middle, 70, "\(contents)")
+    /// The overview takes 220 pt, which on an iPad mini leaves 524.
+    func testPauseLiveAndTheTabNameHaveRoomBesideTheOverview() {
+        for screen in [miniPortrait, 810, 820, elevenPortrait, 1024, thirteenPortrait] {
+            let width = screen - openOverview
+            for contents in everyContents(isOverviewOpen: true) {
+                let middle = Layout.fitting(width, contents).middleWidth(in: width, contents)
+                // An iPad mini with both labels in Automation: the pill has 88 pt.
+                XCTAssertGreaterThanOrEqual(middle, contents.isAutomation ? 85 : Layout.smallestMiddle, "\(screen) \(contents)")
+            }
         }
+    }
+
+    func testNewTabAndOtherComputersMoveToTheMoreMenuOnlyWhenNothingElseIsLeft() {
+        let mini = Layout.fitting(miniPortrait - openOverview,
+                                  .init(labels: [offline, sending], hasOtherComputers: true, isOverviewOpen: true))
+        XCTAssertFalse(mini.showsNewTabButton)
+        XCTAssertFalse(mini.showsOtherComputersButton)
+        XCTAssertTrue(mini.hidesAnything)
+
+        let eleven = Layout.fitting(elevenPortrait - openOverview,
+                                    .init(labels: [offline], hasOtherComputers: true, isOverviewOpen: true))
+        XCTAssertTrue(eleven.showsNewTabButton)
+        XCTAssertTrue(eleven.showsOtherComputersButton)
+    }
+
+    /// Automation has no New Tab button to give up.
+    func testAutomationKeepsNewTabOutOfTheMoreMenu() {
+        XCTAssertTrue(Layout.fitting(400, .init(labels: [offline], isAutomation: true)).showsNewTabButton)
     }
 
     /// The button that closes the overview goes last.

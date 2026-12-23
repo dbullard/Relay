@@ -27,6 +27,10 @@ struct DashboardIPadToolbarLayout: Equatable {
     private(set) var showsUndoButtons = true
     private(set) var showsInspectorButton = true
     private(set) var showsSendAllButton = true
+    /// Less space between the groups of buttons.
+    private(set) var tightensGaps = false
+    private(set) var showsNewTabButton = true
+    private(set) var showsOtherComputersButton = true
 
     // Widths in points. Leading: five icons, the 176 pt switch, Undo and Redo. Trailing: pause,
     // Live and the inspector. An icon button is 42 pt and its 8 pt gap.
@@ -39,8 +43,12 @@ struct DashboardIPadToolbarLayout: Equatable {
     private static let sendAllWidth: CGFloat = 62
     private static let switchWordsWidth: CGFloat = 92
     private static let shortLabelWidth: CGFloat = 48
+    private static let newTabWidth: CGFloat = 50
+    /// What tight gaps save: 18 pt on each side of the middle.
+    private static let tightGapsSaving: CGFloat = 36
 
-    /// The middle: room for the Automation tab name, for a short tab name, and for a few letters.
+    // The middle: room for the Automation tab name, for a short tab name, and for a few letters.
+    // In Canvas it holds the New Tab button too.
     private static let roomyMiddle: CGFloat = 240
     private static let comfortableMiddle: CGFloat = 150
     static let smallestMiddle: CGFloat = 120
@@ -72,6 +80,13 @@ struct DashboardIPadToolbarLayout: Equatable {
         if isTooNarrow() { layout.showsInspectorButton = false }
         if isTooNarrow() { layout.showsOverviewButton = false }
         if contents.hasSendAll, isTooNarrow() { layout.showsSendAllButton = false }
+        // An iPad mini beside the overview, or Split View. In Canvas the tab name shares the
+        // middle with New Tab, so it needs more.
+        let middleNeeded = contents.isAutomation ? smallestMiddle : comfortableMiddle
+        func isTight() -> Bool { layout.middleWidth(in: availableWidth, contents) < middleNeeded }
+        if isTight() { layout.tightensGaps = true }
+        if !contents.isAutomation, isTight() { layout.showsNewTabButton = false }
+        if contents.hasOtherComputers, isTooNarrow() { layout.showsOtherComputersButton = false }
         return layout
     }
 
@@ -79,7 +94,9 @@ struct DashboardIPadToolbarLayout: Equatable {
     func middleWidth(in availableWidth: CGFloat, _ contents: Contents) -> CGFloat {
         var used = Self.leadingWidth + Self.trailingWidth + Self.gapsAndMargins
         used += contents.labels.reduce(0) { $0 + (shortensLabels ? Self.shortLabelWidth : Self.width(ofLabel: $1)) }
-        if contents.hasOtherComputers { used += Self.otherComputersWidth }
+        if contents.hasOtherComputers, showsOtherComputersButton { used += Self.otherComputersWidth }
+        if tightensGaps { used -= Self.tightGapsSaving }
+        if !showsNewTabButton { used -= Self.newTabWidth }
         if contents.hasSendAll, showsSendAllButton { used += Self.sendAllWidth }
         if showsViewSwitchIcons { used -= Self.switchWordsWidth }
         if !showsCommandPaletteButton { used -= Self.iconButtonWidth }
@@ -90,7 +107,8 @@ struct DashboardIPadToolbarLayout: Equatable {
     }
 
     var hidesAnything: Bool {
-        !(showsOverviewButton && showsUndoButtons && showsInspectorButton && showsSendAllButton)
+        !(showsOverviewButton && showsUndoButtons && showsInspectorButton && showsSendAllButton
+          && showsNewTabButton && showsOtherComputersButton)
     }
 }
 
