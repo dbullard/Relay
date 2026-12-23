@@ -13,6 +13,15 @@ final class TranscriptionThrottlerTests: XCTestCase {
     private let highHz: Double = 1000
     private let settleNanoseconds: UInt64 = 150_000_000
 
+    /// Waits for a publish that should come. On a busy Mac it can be later than the settle
+    /// time. Then waits the settle time as well, so one that shouldn't come still shows up.
+    @MainActor
+    private func settle(until published: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(3)
+        while !published(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await Task.sleep(nanoseconds: settleNanoseconds)
+    }
+
     @MainActor
     func testPendingPublishFiresWhenNotCancelled() async throws {
         let throttler = TranscriptionThrottler()
@@ -26,7 +35,7 @@ final class TranscriptionThrottlerTests: XCTestCase {
         throttler.publish(isFinal: false, targetHz: highHz) { publishCount += 1 }
         XCTAssertEqual(publishCount, 0, "a throttled publish should not fire synchronously")
 
-        try await Task.sleep(nanoseconds: settleNanoseconds)
+        try await settle { publishCount > 0 }
         XCTAssertEqual(publishCount, 1, "an uncancelled pending publish should fire after the throttle window")
     }
 
@@ -58,7 +67,7 @@ final class TranscriptionThrottlerTests: XCTestCase {
         throttler.publish(isFinal: false, targetHz: highHz) { fired.append("first") }
         throttler.publish(isFinal: false, targetHz: highHz) { fired.append("second") }
 
-        try await Task.sleep(nanoseconds: settleNanoseconds)
+        try await settle { !fired.isEmpty }
         XCTAssertEqual(fired, ["second"], "the earlier pending publish should have been cancelled, not fired")
     }
 

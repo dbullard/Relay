@@ -87,10 +87,14 @@ final class SPLLoggingManagerTests: XCTestCase {
         XCTAssertEqual(SPLLoggingSettings.load(from: defaults).folderPath, "")
     }
 
-    func testTemporaryLocationDetection() {
+    func testTemporaryLocationDetection() throws {
+        // The account's real home: `NSHomeDirectory()` is itself a temporary folder in an
+        // isolated run, so a folder in it is rightly called temporary.
+        let account = try XCTUnwrap(getpwuid(getuid()))
+        let home = String(cString: account.pointee.pw_dir)
         XCTAssertTrue(SPLLoggingManager.isTemporaryLocation(NSTemporaryDirectory() + "abc"))
         XCTAssertTrue(SPLLoggingManager.isTemporaryLocation("/tmp/relay"))
-        XCTAssertFalse(SPLLoggingManager.isTemporaryLocation(NSHomeDirectory() + "/Documents/Relay/SPL Logs"))
+        XCTAssertFalse(SPLLoggingManager.isTemporaryLocation(home + "/Documents/Relay/SPL Logs"))
         XCTAssertFalse(SPLLoggingManager.isTemporaryLocation("/Volumes/Media/SPL Logs"))
     }
 
