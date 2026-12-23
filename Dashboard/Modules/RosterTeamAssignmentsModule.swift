@@ -571,7 +571,7 @@ struct RosterTeamAssignmentsModuleView: View {
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.primary.opacity(0.05))
-        .background(.thinMaterial)
+        .teamCardMaterial()
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

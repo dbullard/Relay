@@ -26,6 +26,26 @@ extension View {
     func dashboardGlassCircleButton() -> some View {
         modifier(DashboardGlassCircleButtonModifier())
     }
+
+    /// The frosted background of a team tile's name cards and position chips.
+    func teamCardMaterial() -> some View {
+        modifier(TeamCardMaterialModifier())
+    }
+}
+
+/// `ImageRenderer` can't blur what's behind a material and draws it light grey instead, so the
+/// picture of a tab that other computers see gets a plain fill close to the frosted look.
+private struct TeamCardMaterialModifier: ViewModifier {
+    @Environment(\.dashboardIsLANSnapshotRendering) private var isLANSnapshotRendering
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var pictureFill: Color {
+        Color(white: colorScheme == .dark ? 0.16 : 0.96).opacity(0.75)
+    }
+
+    func body(content: Content) -> some View {
+        content.background(isLANSnapshotRendering ? AnyShapeStyle(pictureFill) : AnyShapeStyle(.thinMaterial))
+    }
 }
 
 private struct DashboardGlassPanelModifier: ViewModifier {

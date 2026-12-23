@@ -5531,7 +5531,7 @@ struct PCOTileView: View {
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(cardFillColor)
-            .background(.thinMaterial)
+            .teamCardMaterial()
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }
@@ -5550,7 +5550,7 @@ struct PCOTileView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(primaryColor.opacity(0.09))
-                .background(.thinMaterial)
+                .teamCardMaterial()
                 .clipShape(Capsule())
         }
     }

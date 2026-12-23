@@ -564,6 +564,10 @@ struct DashboardRootView: View {
     @State private var lanMirrorRefreshTask: Task<Void, Never>? = nil
     @State private var lanRenderUpdateTask: Task<Void, Never>? = nil
     @State private var lanRenderCursor: Int = 0
+    @Environment(\.colorScheme) private var colorScheme
+    /// This window's appearance, for pictures of its tabs. Kept in state because the render
+    /// loop outlives the view value it started from, whose environment never changes.
+    @State private var pictureColorScheme: ColorScheme = .dark
     @State private var selectedLANShareId: String? = nil
     @State private var selectedLANDeviceName: String? = nil
     @State private var selectedLANPeerEndpointKey: String? = nil
@@ -1292,6 +1296,9 @@ var body: some View {
                 saveState.hasUnsavedChanges = true
                 scheduleTabsDerivedStateUpdate()
                 updateScreens()
+            }
+            .onChange(of: colorScheme, initial: true) { _, newValue in
+                pictureColorScheme = newValue
             }
             .onChange(of: sharedRosters, initial: false) { _, _ in
                 updateScreens()
@@ -6732,6 +6739,8 @@ private func recomputeLANMirrorScale() {
             )
         }
         .environment(\.dashboardIsLANSnapshotRendering, true)
+        // A picture is drawn outside the window, so it doesn't pick up its appearance.
+        .environment(\.colorScheme, pictureColorScheme)
         .environmentObject(DashboardSaveState.shared)
         .environmentObject(lanService)
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
