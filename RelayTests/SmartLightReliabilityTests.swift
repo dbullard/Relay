@@ -258,7 +258,8 @@ final class SmartLightReliabilityTests: XCTestCase {
             }
         }
 
-        async let first = coalescer.submit(key: key, operation: command(10, delay: .milliseconds(200)))
+        // Long enough that both later commands arrive while it runs, even on a busy Mac.
+        async let first = coalescer.submit(key: key, operation: command(10, delay: .seconds(1)))
         try await Task.sleep(for: .milliseconds(50))
         async let second = coalescer.submit(key: key, operation: command(20, delay: .milliseconds(10)))
         try await Task.sleep(for: .milliseconds(20))

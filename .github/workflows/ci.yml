@@ -16,7 +16,7 @@ jobs:
   macos:
     name: Build and test (macOS)
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
 
@@ -46,3 +46,8 @@ jobs:
             -destination 'platform=macOS' \
             CODE_SIGN_IDENTITY='-' CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
             -parallel-testing-enabled NO
+
+      - name: Test outside the app
+        run: |
+          DERIVED_DATA="$(echo ~/Library/Developer/Xcode/DerivedData/Relay-*)" \
+            Tools/IsolatedTests/run-isolated-tests.sh --no-build

@@ -47,6 +47,16 @@ Obtain a compatible NDI 6 runtime from the official [NDI developer downloads](ht
 
 Do not add SDK binaries to Git. Packaging NDI in a signed distribution is a separate licensing/packaging step. See NDI's [licensing](https://docs.ndi.video/all/developing-with-ndi/sdk/licensing) and [distribution requirements](https://docs.ndi.video/all/developing-with-ndi/sdk/software-distribution).
 
+## Running the tests outside the app
+
+`xcodebuild test` runs the tests inside a copy of Relay. To run the whole suite without starting Relay, away from your settings:
+
+```
+Tools/IsolatedTests/run-isolated-tests.sh
+```
+
+Add `--no-build` to reuse the last build, or name tests to run only those, such as `CompanionClientTests/testRelayMayTalkToLocalAddresses`. CI runs the suite both ways. In this run `Bundle.main` is Apple's `xctest` tool and the home folder is temporary, so a test that needs the app's Info.plist should read `Bundle(for: AIAccessController.self)`. Work scheduled on the main thread also runs up to a few tenths of a second later here, so a test should wait for a result instead of sleeping a fixed short time.
+
 ## Known limitations
 
 Relay Mobile builds for the iOS Simulator (CI checks this) but is experimental: it hasn't been tested on devices and isn't a supported release target yet. When you add a Swift file that the Mobile target needs, add it to the Mobile target's file list (the "Exceptions for Dashboard folder in Relay Mobile target" entry in `Relay.xcodeproj/project.pbxproj`, or tick the Mobile target in Xcode's File inspector). The iOS NDI integration also requires the separately licensed iOS SDK; the static library is not included.

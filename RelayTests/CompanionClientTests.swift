@@ -142,9 +142,11 @@ final class CompanionClientTests: XCTestCase {
         XCTAssertNil(CompanionEndpoint(userInput: "   "))
     }
 
-    /// The test host is Relay itself, so this reads the app's own settings file.
+    /// Reads the built app's own Info.plist. `Bundle.main` is the app only when Relay hosts the
+    /// tests; in an isolated run it is Apple's `xctest` tool.
     func testRelayMayTalkToLocalAddresses() {
-        let rules = Bundle.main.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any]
+        let app = Bundle(for: AIAccessController.self)
+        let rules = app.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any]
         XCTAssertEqual(rules?["NSAllowsLocalNetworking"] as? Bool, true)
     }
 }
