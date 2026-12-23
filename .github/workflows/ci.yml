@@ -25,7 +25,10 @@ jobs:
           xcodebuild -version
           xcrun --show-sdk-version
 
-      - name: Build
+      # Builds the Release configuration, which takes over 20 minutes. Pull requests skip it:
+      # Test builds the Mac app in Debug, and the push to main after a merge runs this.
+      - name: Build (Release)
+        if: github.event_name != 'pull_request'
         run: |
           xcodebuild build -project Relay.xcodeproj -scheme Relay \
             -destination 'platform=macOS' \
