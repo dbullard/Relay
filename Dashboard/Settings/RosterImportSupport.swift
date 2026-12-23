@@ -674,7 +674,11 @@ struct RosterImportReviewView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                #if os(macOS)
                 .frame(minWidth: 700, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                #else
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                #endif
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
@@ -694,7 +698,13 @@ struct RosterImportReviewView: View {
             }
         }
         .padding(24)
+        #if os(macOS)
         .frame(minWidth: 1040, idealWidth: 1320, maxWidth: 1600, minHeight: 560, idealHeight: 700, maxHeight: 860)
+        #else
+        // Larger than an iPad sheet would cut off Cancel and Save.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .presentationSizing(.page)
+        #endif
         .onAppear {
             selectedSheetID = workbook.sheets.first?.id ?? ""
             if let maxColumns = workbook.sheets.first?.rows.map(\.count).max() {

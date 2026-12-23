@@ -177,6 +177,19 @@ struct LiveModePill: View {
     }
 }
 
+extension Edge {
+    /// The `arrowEdge` that opens a popover below a button in a bar at the top of the screen.
+    /// macOS takes the button's edge; iPadOS takes the popover's, so `.bottom` there opens it
+    /// upward, off the screen.
+    static var belowTopBar: Edge {
+        #if os(iOS)
+        .top
+        #else
+        .bottom
+        #endif
+    }
+}
+
 /// The pause button beside the Live button. It opens a short menu: Hold Automations or Sandbox
 /// Mode. Solid orange while automations are held, purple with a test tube in Sandbox Mode.
 /// ⌃⌘H still holds in one step.
@@ -240,8 +253,11 @@ struct HoldAutomationsButton: View {
         .help("Hold Automations (⌃⌘H) or Sandbox Mode")
         .accessibilityLabel("Hold Automations or Sandbox Mode")
         .accessibilityValue(status)
-        .popover(isPresented: $showsMenu, arrowEdge: .bottom) {
-            menu.presentationCompactAdaptation(.popover)
+        .popover(isPresented: $showsMenu, arrowEdge: .belowTopBar) {
+            menu
+                // Never squeezed when there's little room.
+                .fixedSize()
+                .presentationCompactAdaptation(.popover)
         }
         .onChange(of: showsMenu, initial: false) { _, isPresented in onMenuPresentedChange(isPresented) }
     }
@@ -409,7 +425,7 @@ struct HeldActionsBadge: View {
             .buttonStyle(.plain)
             .help(help(for: reason))
             .accessibilityLabel(help(for: reason))
-            .popover(isPresented: $showingExplanation, arrowEdge: .bottom) {
+            .popover(isPresented: $showingExplanation, arrowEdge: .belowTopBar) {
                 explanation(for: reason)
                     .padding(14)
                     .frame(width: 300)

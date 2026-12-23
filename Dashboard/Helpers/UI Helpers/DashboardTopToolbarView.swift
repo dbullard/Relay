@@ -1650,7 +1650,7 @@ struct DashboardTopToolbarView: View {
             .accessibilityLabel(hasOwnAutomation ? "\(tab.name), automation from another computer" : tab.name)
             .accessibilityHint("Switches tab.")
             .help("Switch tab")
-            .popover(isPresented: $showAutomationScopePopover, arrowEdge: .bottom) {
+            .popover(isPresented: $showAutomationScopePopover, arrowEdge: .belowTopBar) {
                 AutomationScopePopover(
                     currentTabName: tab.name,
                     currentTabHasOwnAutomation: hasOwnAutomation,

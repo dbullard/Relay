@@ -112,7 +112,14 @@ struct DashboardRostersManagerView: View {
             Divider()
             detailPane
         }
+        #if os(macOS)
         .frame(minWidth: 980, idealWidth: 1080, minHeight: 640, idealHeight: 720)
+        #else
+        // An iPad sheet can't grow to a minimum size: anything larger is cut off on every side,
+        // more so while the keyboard is up. Fill what there is, from the top left.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .presentationSizing(.page)
+        #endif
         .onAppear {
             normalizeRosterRows()
             normalizeRosterNames()
