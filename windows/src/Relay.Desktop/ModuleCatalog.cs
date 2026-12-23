@@ -1,0 +1,49 @@
+using System.Text.Json.Nodes;
+using Relay.Core;
+
+namespace Relay.Desktop;
+
+/// <summary>A choice in Add Module. The names and descriptions are the Mac app's.</summary>
+public sealed record CatalogItem(string Type, string Title, string Subtitle, string Category, string Icon, Func<JsonObject>? Create = null);
+
+public static class ModuleCatalog
+{
+    private const string Audio = "Audio", People = "People & Planning", Utility = "Utility", Video = "Video & Playback", Wireless = "Wireless";
+
+    public static readonly IReadOnlyList<(string Name, string Icon)> Categories =
+        [(Audio, Icons.Wave), (People, Icons.People), (Utility, Icons.Tools), (Video, Icons.PlaySquare), (Wireless, Icons.Wireless)];
+
+    /// <summary>Everything the Mac app offers. An item with nothing to create isn't on Windows yet.</summary>
+    public static readonly IReadOnlyList<CatalogItem> Items = new CatalogItem[]
+    {
+        new("text", "Text", "Custom note or label", Utility, Icons.Text, () => ModuleModel.CreateText()),
+        new("time", "Time", "Clock/date, timers", Utility, Icons.Clock, () => ModuleModel.CreateTime()),
+        new("image", "Image", "Custom logo or image, imported and downsized", Utility, Icons.Image, ModuleModel.CreateImage),
+        new("separator", "Separator", "Visual divider between modules", Utility, Icons.Separator, ModuleModel.CreateSeparator),
+        new("person", "Person", "Team member tile with role and badge", People, Icons.Person, () => ModuleModel.CreatePerson()),
+        new("pcoRundown", "PCO Rundown", "Service rundown, summary, and Live view", People, Icons.Rundown),
+        new("pcoTeamAssignments", "PCO Team Assignments", "Assigned positions with avatars and wireless picks", People, Icons.People),
+        new("pcoLive", "Planning Center LIVE", "Now, countdown, next and service clock from Services LIVE", People, Icons.Wireless),
+        new("rosterTeamAssignments", "Roster Team Assignments", "People-roster positions with avatars and equipment picks", People, Icons.People),
+        new("shureWireless", "Shure", "Wireless mics + IEMs", Wireless, Icons.Wireless),
+        new("sennheiserWireless", "Sennheiser", "Wireless mics + IEMs", Wireless, Icons.Wireless),
+        new("proPresenter", "ProPresenter", "Current slide + presentation status", Video, Icons.PlaySquare),
+        new("resolume", "Resolume", "What's playing on each layer, and time left", Video, Icons.Grid),
+        new("ndi", "NDI® Feed", "Network video feed with NIC-aware routing", Video, Icons.PlaySquare),
+        new("rosterPicker", "Picker", "Pick one value from a roster column", Utility, Icons.Sort),
+        new("document", "Document", "PDF or Word document", Utility, Icons.Rundown),
+        new("webpage", "Webpage", "Single webpage view with optional auto-refresh", Utility, Icons.Search),
+        new("button", "Button", "Trigger OSC, MIDI, or internal commands", Utility, Icons.PlaySquare),
+        new("timecode", "Timecode", "MIDI timecode display", Utility, Icons.Clock),
+        new("dbReader", "SPL Meter", "SPL-style meter with A/C/Z weighting", Audio, Icons.Wave),
+        new("rta", "RTA", "Real-time octave-band frequency analyzer (1-oct to 1/48-oct)", Audio, Icons.Wave),
+        new("spectrograph", "Spectrograph", "Scrolling waterfall frequency display", Audio, Icons.Wave),
+        new("consoleMeters", "Console Meters", "Live meters from X32, M32, DiGiCo or KLANG", Audio, Icons.Tabs),
+        new("klangCue", "KLANG Cue", "One-tap Engineer Cue buttons for each KLANG in-ear mix", Audio, Icons.Wave),
+        new("musicPlayer", "Music Player", "Play, skip, volume and fades for Spotify or Apple Music", Audio, Icons.Play),
+        new("dawTransport", "DAW Transport", "Pro Tools HUI and generic HUI transport control", Audio, Icons.Pause),
+        new("liveTranscription", "Live Transcription", "Single-input speech-to-text with triggers", Audio, Icons.Text),
+    }.OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    public static string Icon(string type) => Items.FirstOrDefault(i => i.Type == type)?.Icon ?? Icons.Grid;
+}
