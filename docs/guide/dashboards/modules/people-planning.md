@@ -69,7 +69,7 @@ If you aren't using Planning Center, Relay's built-in Rosters let you build your
 
 ### Setup
 1. Click the **Rosters** button in the toolbar at the top of the dashboard window, then create a Roster and add members there.
-2. Add the **Roster Team Assignments** module to a tile and select your Roster.
+2. Add the **Roster Team Assignments** module to a tile and select your Roster. The tile settings also have an **Open Rosters…** link.
 
 ### Features
 - **Local Control:** Manage your teams entirely offline without relying on external APIs.

@@ -1785,6 +1785,8 @@ struct ButtonItemView: View {
         // button posts runs the automations linked to it, so it must not post more than one.
         emitPressEvent()
         let hostAnswer = pressOnHost(config)
+        // Taken now, so turning sandbox mode off can't send the rest of this press.
+        let isSandboxed = AutomationSandbox.shared.isOn
         let delayNs = UInt64(max(0, config.behavior.commandDelayMilliseconds)) * 1_000_000
         let hasInternalAction = config.actions.contains { if case .internalCommand = $0.action { return true }; return false }
         if config.behavior.cooldownSeconds > 0 { runtime.cooldownUntil = Date().addingTimeInterval(config.behavior.cooldownSeconds) }
@@ -1796,7 +1798,7 @@ struct ButtonItemView: View {
         Task {
             var outcomes: [ButtonActionOutcome] = hostAnswer.map { [.waiting($0)] } ?? []
             for (index, entry) in config.actions.enumerated() {
-                outcomes.append(execute(entry: entry))
+                outcomes.append(execute(entry: entry, isSandboxed: isSandboxed))
                 if delayNs > 0 && index < (config.actions.count - 1) {
                     try? await Task.sleep(nanoseconds: delayNs)
                 }
@@ -1814,7 +1816,11 @@ struct ButtonItemView: View {
     }
 
     /// Starts one command. A command that has to wait for an answer doesn't hold up the next.
-    private func execute(entry: ButtonActionEntry) -> ButtonActionOutcome {
+    private func execute(entry: ButtonActionEntry, isSandboxed: Bool) -> ButtonActionOutcome {
+        if isSandboxed || AutomationSandbox.shared.isOn, let text = entry.action.sandboxText {
+            AutomationSandbox.shared.log(.notSent, title: "Button tile", detail: text)
+            return .finished(failure: nil)
+        }
         guard case .companion(let action) = entry.action else { return .finished(failure: send(entry)) }
         let run = CompanionActionRunner.run(action, fill: { GraphRuntime.interpolateSharedValues(in: $0) })
         return .waiting(Task {
@@ -3078,6 +3084,26 @@ enum OSCButtonArgumentKind: String, CaseIterable, Identifiable {
 }
 
 extension ButtonModuleAction {
+    /// What sandbox mode logs instead of sending it. Nil for Relay's own commands, which stay on
+    /// this computer and still run.
+    var sandboxText: String? {
+        switch self {
+        case .internalCommand:
+            return nil
+        case .osc(let action):
+            let value = action.argument.map { " " + GraphActionExecutor.sandboxText(of: $0.oscValue) } ?? ""
+            return "\(action.address)\(value) to \(action.endpoint.host):\(action.endpoint.port)"
+        case .midi(let action):
+            return GraphActionExecutor.sandboxText(ofMIDI: action.midiBytes)
+        case .klang(let action):
+            return GraphActionExecutor.sandboxText(of: action)
+        case .music(let action):
+            return GraphActionExecutor.sandboxText(of: action)
+        case .companion(let action):
+            return GraphActionExecutor.sandboxText(of: action, fill: { GraphRuntime.interpolateSharedValues(in: $0) })
+        }
+    }
+
     var kind: ButtonModuleActionKind {
         switch self {
         case .internalCommand:

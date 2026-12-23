@@ -54,6 +54,53 @@ final class PersonTileNamesTests: XCTestCase {
         XCTAssertEqual(decoded.name, "Mary Ann Smith")
     }
 
+    // MARK: - New tiles
+
+    func testANewPersonTileSavesNoMadeUpText() throws {
+        let items = DashboardModuleCatalog.all(initialPerson: nil, tileID: UUID())
+        guard case .person(let model)? = items.first(where: { $0.id == "person" })?.kind else {
+            return XCTFail("No Person module in the catalog")
+        }
+        XCTAssertEqual([model.name, model.role, model.initials], ["", "", ""])
+        XCTAssertTrue(model.isShowingPlaceholders)
+
+        let decoded = try JSONDecoder().decode(PersonTileModel.self, from: JSONEncoder().encode(model))
+        XCTAssertTrue(decoded.isShowingPlaceholders)
+    }
+
+    func testPlaceholdersGoOnceANewTileHasSomethingOfItsOwn() {
+        let new = PersonTileModel.newTile()
+
+        var named = new
+        named.setCustomName(first: "Jordan", last: "")
+        XCTAssertFalse(named.isShowingPlaceholders)
+        named.setCustomName(first: "", last: "")
+        XCTAssertTrue(named.isShowingPlaceholders)
+
+        var withRole = new
+        withRole.role = "Vocals"
+        XCTAssertFalse(withRole.isShowingPlaceholders)
+
+        var withPhoto = new
+        withPhoto.setPhoto(path: "/tmp/photo.jpg")
+        XCTAssertFalse(withPhoto.isShowingPlaceholders)
+
+        var fromPlanningCenter = new
+        fromPlanningCenter.source = .pcoTeam
+        XCTAssertFalse(fromPlanningCenter.isShowingPlaceholders)
+    }
+
+    func testTilesSavedBeforePlaceholdersStayAsTheyWere() throws {
+        let filled = try JSONDecoder().decode(PersonTileModel.self, from: Data(#"{"name":"Person","role":"Role","initials":"P"}"#.utf8))
+        XCTAssertEqual([filled.name, filled.role, filled.initials], ["Person", "Role", "P"])
+        XCTAssertFalse(filled.isShowingPlaceholders)
+
+        let blank = try JSONDecoder().decode(PersonTileModel.self, from: Data(#"{"name":"","role":"","initials":""}"#.utf8))
+        XCTAssertFalse(blank.isShowingPlaceholders)
+        let saved = try XCTUnwrap(String(data: JSONEncoder().encode(blank), encoding: .utf8))
+        XCTAssertFalse(saved.contains("showsPlaceholders"))
+    }
+
     func testDefaultsAreNotWrittenAndLinkRoundTrips() throws {
         let plain = try XCTUnwrap(String(data: JSONEncoder().encode(PersonTileModel(name: "A B", role: "", initials: "")), encoding: .utf8))
         XCTAssertFalse(plain.contains("nameStyle"))

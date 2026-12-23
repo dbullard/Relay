@@ -94,6 +94,7 @@ nonisolated enum AITriggerExplainer {
         let held = findings(.heldLiveModeOff, "held_live_mode_off") { "\($0) wasn't sent, because Live Mode was off." }
             + findings(.heldOtherComputer, "held_other_computer") { "\($0) wasn't sent from here, because another computer runs the automations." }
             + findings(.heldAutomations, "held_automations") { "\($0) wasn't sent, because Hold Automations was on." }
+            + findings(.sandboxed, "sandboxed") { "\($0) was only logged, because Sandbox Mode was on." }
         let stops = stopped.map {
             AITriggerExplanation.Finding(code: "stopped_waiting", text: "It was stopped while waiting in a Delay or Repeater.", from: $0.at, to: nil)
         }

@@ -500,7 +500,7 @@ struct RTATileView: View {
     }
 
     private static func resolveModel(module: DashboardModuleModel) -> RTAModuleModel {
-        if case .rta(let m) = module.kind { return m }
+        if case .rta(let m) = module.kind { return m.followingInputCalibration() }
         return RTAModuleModel()
     }
 }

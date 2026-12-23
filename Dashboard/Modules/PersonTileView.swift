@@ -80,6 +80,25 @@ struct PersonTileModel: Codable, Equatable {
     var pcoPersonName: String? = nil
     var pcoPersonPhotoURL: String? = nil
 
+    /// Set on tiles added since new tiles start empty. Older tiles don't have it, so one
+    /// someone left blank on purpose stays blank.
+    var showsPlaceholders: Bool = false
+
+    /// A just-added tile: nothing filled in, with "Person" and "Role" shown as placeholders.
+    static func newTile() -> PersonTileModel {
+        var model = PersonTileModel(name: "", role: "", initials: "")
+        model.showsPlaceholders = true
+        return model
+    }
+
+    /// True until a new custom tile gets a name, a role, initials or a photo of its own.
+    var isShowingPlaceholders: Bool {
+        showsPlaceholders && source == .custom
+            && [name, role, initials, backgroundImageName ?? ""].allSatisfy {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+    }
+
     /// The custom person's first and last name, from the First and Last fields, or from
     /// `name` split on its last space for older tiles.
     var customNameParts: PersonNameParts {
@@ -174,6 +193,7 @@ struct PersonTileModel: Codable, Equatable {
         case pcoPersonID
         case pcoPersonName
         case pcoPersonPhotoURL
+        case showsPlaceholders
     }
 
     init(from decoder: Decoder) throws {
@@ -200,6 +220,7 @@ struct PersonTileModel: Codable, Equatable {
         self.pcoPersonID = try container.decodeIfPresent(String.self, forKey: .pcoPersonID)
         self.pcoPersonName = try container.decodeIfPresent(String.self, forKey: .pcoPersonName)
         self.pcoPersonPhotoURL = try container.decodeIfPresent(String.self, forKey: .pcoPersonPhotoURL)
+        self.showsPlaceholders = try container.decodeIfPresent(Bool.self, forKey: .showsPlaceholders) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -230,6 +251,9 @@ struct PersonTileModel: Codable, Equatable {
         try container.encodeIfPresent(pcoPersonID, forKey: .pcoPersonID)
         try container.encodeIfPresent(pcoPersonName, forKey: .pcoPersonName)
         try container.encodeIfPresent(pcoPersonPhotoURL, forKey: .pcoPersonPhotoURL)
+        if showsPlaceholders {
+            try container.encode(showsPlaceholders, forKey: .showsPlaceholders)
+        }
     }
 
     /// Uses a photo chosen on this computer, or the automatic one (nil). The id of the photo
@@ -989,14 +1013,20 @@ struct PersonTileView: View {
                     .fill(Color(.sRGB, white: 0.26, opacity: 1.0))
                     .frame(width: 40, height: 40)
 
-                Text(displayInitials)
+                Text(model.isShowingPlaceholders ? "P" : displayInitials)
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.white.opacity(model.isShowingPlaceholders ? 0.5 : 1))
             }
 
             VStack(alignment: resolvedStackAlignment, spacing: 4) {
                 HStack(spacing: 6) {
-                    nameText
+                    if model.isShowingPlaceholders {
+                        Text(applyCapitalization("Person"))
+                            .font(nameFont)
+                            .foregroundStyle(resolvedTextColor.opacity(0.5))
+                    } else {
+                        nameText
+                    }
 
                     if let badge = sourceBadgeText {
                         Text(badge)
@@ -1011,9 +1041,9 @@ struct PersonTileView: View {
                     }
                 }
 
-                Text(applyCapitalization(displayRole))
+                Text(applyCapitalization(model.isShowingPlaceholders ? "Role" : displayRole))
                     .font(roleFont)
-                    .foregroundStyle(resolvedTextColor.opacity(0.85))
+                    .foregroundStyle(resolvedTextColor.opacity(model.isShowingPlaceholders ? 0.4 : 0.85))
 
                 if let team = displayPCOTeam, !team.isEmpty {
                     Text(applyCapitalization(team))

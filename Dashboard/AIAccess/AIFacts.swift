@@ -54,6 +54,8 @@ nonisolated struct AIFacts: Sendable {
         var holdsWhenNotLive = true
         /// Someone pressed Hold Automations.
         var isHeld = false
+        /// Sandbox mode is on.
+        var isSandboxed = false
         var runner = Runner.thisComputer
         /// The other computer's name.
         var runnerName: String?

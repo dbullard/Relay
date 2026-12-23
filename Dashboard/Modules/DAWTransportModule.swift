@@ -2856,7 +2856,8 @@ struct DAWTransportModuleSettingsHost: View {
         }
         guard config.dawType.supportsHUI else { return nil }
         if config.dawType.requiresHUIPingReply {
-            return "Pro Tools HUI requires Relay to answer the incoming HUI ping on the selected MIDI input. HUI exposes the DAW main counter only, not the Pro Tools sub counter."
+            // The profile notes above the ports already say which counter HUI sends.
+            return "Pro Tools HUI requires Relay to answer the incoming HUI ping on the selected MIDI input."
         }
         return "HUI transport sends note-on/note-off button messages on MIDI channel 1 using the selected output port. Incoming HUI display updates expose the DAW main counter only."
     }
@@ -2914,7 +2915,7 @@ struct DAWTransportModuleSettingsHost: View {
     }
 
     /// The Connection section's one footnote: the DAW's setup help, then the HUI/MCU note.
-    private var connectionFootnote: String {
+    var connectionFootnote: String {
         [config.dawType.setupHelpText, huiNoteText]
             .compactMap { $0 }
             .filter { !$0.isEmpty }

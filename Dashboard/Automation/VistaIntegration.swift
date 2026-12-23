@@ -268,7 +268,8 @@ enum VistaOSCCommandSender {
         config: DashboardGraph.VistaNodeConfig,
         payload: GraphTriggerPayload? = nil,
         source: String,
-        nodeId: UUID? = nil
+        nodeId: UUID? = nil,
+        isSandboxed: Bool = false
     ) {
         let device = resolvedDevice(for: config)
         let host = (device?.host ?? config.externalDeviceConfig.host)
@@ -285,6 +286,13 @@ enum VistaOSCCommandSender {
 
         let address = address(for: config.commandKind, targetPath: targetPath)
         let args = args(for: config, payload: payload)
+        guard !isSandboxed, !AutomationSandbox.shared.isOn else {
+            let message = ([address] + args.map(GraphActionExecutor.sandboxText(of:))).joined(separator: " ")
+            let text = "\(config.commandKind.displayName) (\(message)) to \(host):\(port)"
+            AutomationSandbox.shared.log(.notSent, title: device?.name ?? "Vista", detail: text)
+            if let nodeId { GraphActionExecutor.reportRunStatus(.sandboxed(text), nodeId: nodeId) }
+            return
+        }
         let argsSummary = args.map(\.debugDescription).joined(separator: ",")
         print("[Vista] send source=\(source) nodeId=\(nodeId?.uuidString ?? "nil") host=\(host) port=\(port) address=\(address) args=[\(argsSummary)]")
         let endpoint = OSCEndpoint(host: host, port: port)

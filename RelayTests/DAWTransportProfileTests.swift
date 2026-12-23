@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Relay
 
 @MainActor
@@ -29,6 +30,19 @@ final class DAWTransportProfileTests: XCTestCase {
             )
 
             XCTAssertEqual(bytes, expectedPlayBytes, "Unexpected play bytes for \(dawType)")
+        }
+    }
+
+    /// The profile notes and the footnote sit in the same Connection section.
+    func testTheConnectionNotesSayMainCounterOnlyOnce() {
+        for dawType in DAWTransportType.selectableCases {
+            var configuration = DAWTransportModuleConfiguration()
+            configuration.dawType = dawType
+            let host = DAWTransportModuleSettingsHost(config: .constant(configuration), onPersist: {})
+            let notes = dawType.profileInfo.troubleshootingNotes + " " + host.connectionFootnote
+            let mentions = notes.components(separatedBy: "main counter only").count - 1
+            XCTAssertLessThanOrEqual(mentions, 1, "\(dawType.title): \(notes)")
+            if dawType == .proToolsHUI { XCTAssertEqual(mentions, 1, notes) }
         }
     }
 

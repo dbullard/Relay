@@ -478,6 +478,11 @@ final class AutomationRunnerCoordinator: ObservableObject {
         guard SharedTabButtonPress.goesToHost(tab, hasAutomationHere: runsHere),
               let groupID = tab.syncGroupID, let hostID = tab.syncOwnerDeviceID else { return nil }
         let hostName = tab.syncOwnerDeviceName.isEmpty ? "The computer that shares this tab" : tab.syncOwnerDeviceName
+        // The host isn't in sandbox mode just because this computer is: it would really send.
+        guard !AutomationSandbox.shared.isOn else {
+            AutomationSandbox.shared.log(.notSent, title: "Button tile", detail: "The press, to \(hostName)")
+            return Task { nil }
+        }
         let service = lanService
         return Task {
             let press = ForwardedButtonPress(groupID: groupID, moduleID: moduleID, buttonID: button.id)

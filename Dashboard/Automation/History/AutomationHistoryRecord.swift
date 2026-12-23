@@ -55,6 +55,8 @@ nonisolated enum AutomationActionOutcome: String, Codable, Sendable {
     case heldOtherComputer
     /// Someone pressed Hold Automations.
     case heldAutomations
+    /// Sandbox mode was on: it was logged instead of sent.
+    case sandboxed
 }
 
 nonisolated struct AutomationHistoryRecord: Codable, Equatable, Sendable {
@@ -67,6 +69,7 @@ nonisolated struct AutomationHistoryRecord: Codable, Equatable, Sendable {
         case holdStarted, holdEnded
         /// Hold Automations was pressed, then let go.
         case automationsHeld, automationsResumed
+        case sandboxOn, sandboxOff
         case check, fired, firedNothingLinked, action
         /// A Delay or Repeater was cut short.
         case stoppedWaiting
