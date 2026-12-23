@@ -30,8 +30,14 @@ final class TestSettingsGuard: NSObject, XCTestObservation {
     private let domainName: String
     private let ledgerURL: URL
     private let lockURL: URL
+    /// Held for the whole run when Relay isn't the host. macOS lets timers in a plain command-line
+    /// tool run late, which a foreground app doesn't see, and tests that time short waits then fail.
+    private let onTimeActivity: NSObjectProtocol?
 
     override init() {
+        let appBundle = Bundle(for: AIAccessController.self)
+        onTimeActivity = Bundle.main.bundleURL == appBundle.bundleURL ? nil : ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .latencyCritical], reason: "Tests that time short waits")
         domainName = Bundle.main.bundleIdentifier ?? "app.relay.Relay"
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("RelayTestSettingsGuard", isDirectory: true)
