@@ -12,5 +12,8 @@ The MIT License in the repository root applies to Relay-owned source. It does no
 | Yams 6.4.1, which includes LibYAML | `relay-mcp` helper, for the MCP SDK | [MIT](https://github.com/jpsim/Yams/blob/6.4.1/LICENSE), and [MIT for LibYAML](https://github.com/yaml/libyaml/blob/0.2.5/License) |
 | NDI headers | SDK interface declarations | MIT notices included in each vendored header; those notices apply to the individual files, not the entire SDK |
 | NDI runtime | Optional video discovery/receiving | Proprietary, separately obtained; **not distributed in this repository**. [NDI SDK terms](https://docs.ndi.video/all/developing-with-ndi/sdk/licensing) |
+| Avalonia 12.2.2 | Relay for Windows interface | [MIT](https://github.com/AvaloniaUI/Avalonia/blob/12.2.2/licence.md); NuGet. Includes SkiaSharp and HarfBuzzSharp (MIT) |
+| Inter | Relay for Windows typeface, through Avalonia.Fonts.Inter | [SIL Open Font License 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt) |
+| Lucide | Relay for Windows icons | [ISC, with parts under MIT](windows/src/Relay.Desktop/Assets/lucide-license.txt) |
 
 Preserve the licenses and notices included with these components. Dependency source code obtained by the package manager may contain additional third-party notices; distributors must retain the applicable notices and satisfy those components' terms. Apple frameworks, system assets, and separately installed vendor software remain subject to their own terms.

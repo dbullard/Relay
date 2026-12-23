@@ -1,0 +1,326 @@
+using System.Text.Json.Nodes;
+
+namespace Relay.Core;
+
+/// <summary>
+/// A tab, tile or module, read straight from the dashboard's JSON. Nothing is copied out, so fields this
+/// app doesn't know are still there when the file is saved.
+/// </summary>
+public abstract class JsonModel(JsonObject json)
+{
+    public JsonObject Json { get; } = json;
+    public string Id => Json.Str("id") ?? "";
+}
+
+public sealed class TabModel(JsonObject json) : JsonModel(json)
+{
+    public string Name
+    {
+        get => Json.Str("name") ?? "";
+        set => Json["name"] = value;
+    }
+
+    public (double Width, double Height)? CanvasSize => Json.Pair("canvasSize") is { A: > 0, B: > 0 } p ? p : null;
+
+    /// <summary>
+    /// Linked to another computer. Edits to these carry revision and edit times that decide which
+    /// computer's copy wins; this app doesn't write those yet, so it only shows the tab.
+    /// </summary>
+    public bool IsLinked =>
+        !string.IsNullOrEmpty(Json.Str("syncGroupID")) || !string.IsNullOrEmpty(Json.Str("lanMirrorShareId"));
+
+    public JsonArray TileArray
+    {
+        get
+        {
+            if (Json.Arr("tiles") is { } tiles) return tiles;
+            var created = new JsonArray();
+            Json["tiles"] = created;
+            return created;
+        }
+    }
+
+    public IEnumerable<TileModel> Tiles => TileArray.OfType<JsonObject>().Select(t => new TileModel(t));
+    public TileModel? Tile(string? id) => Tiles.FirstOrDefault(t => Relay.Core.Json.SameId(t.Id, id));
+
+    public static JsonObject Create(string name) => new()
+    {
+        ["id"] = Relay.Core.Json.NewId(),
+        ["name"] = name,
+        ["tiles"] = new JsonArray(),
+        ["automationMode"] = "universal",
+    };
+}
+
+public sealed class TileModel(JsonObject json) : JsonModel(json)
+{
+    public const double DefaultWidth = 260, DefaultHeight = 200, MinimumSize = 40;
+
+    public string Name
+    {
+        get => Json.Str("name") ?? "";
+        set => Json["name"] = value;
+    }
+
+    public double X => Json.Pair("offset")?.A ?? 0;
+    public double Y => Json.Pair("offset")?.B ?? 0;
+    public double Width => Json.Pair("size") is { A: > 0 } p ? p.A : DefaultWidth;
+    public double Height => Json.Pair("size") is { B: > 0 } p ? p.B : DefaultHeight;
+
+    public void Place(double x, double y, double width, double height)
+    {
+        Json["offset"] = Relay.Core.Json.Pair(x, y);
+        Json["size"] = Relay.Core.Json.Pair(Math.Max(MinimumSize, width), Math.Max(MinimumSize, height));
+    }
+
+    public bool ShowsTitle { get => Json.Bool("showsTitle") ?? false; set => Json["showsTitle"] = value; }
+    public bool IsHidden { get => Json.Bool("isHidden") ?? false; set => Json["isHidden"] = value; }
+    public bool IsHorizontal => Json.Str("moduleLayout") == "horizontal";
+    public string? Collapse => Json.Str("collapse") is "down" or "up" ? Json.Str("collapse") : null;
+
+    public double CornerRadius
+    {
+        get => Math.Max(0, Json.Num("cornerRadius") ?? 12);
+        set => Json["cornerRadius"] = value;
+    }
+
+    public double BackgroundOpacity => Math.Clamp(Json.Num("backgroundOpacity") ?? 1, 0, 1);
+
+    public RelayColor BackgroundColor =>
+        RelayColor.From(Json.Obj("backgroundCustomColor")) ?? RelayColor.ForBackgroundStyle(Json.Str("backgroundStyle"));
+
+    /// <summary>A flat color replaces a gradient, as it does in the Mac inspector.</summary>
+    public void SetBackground(RelayColor color)
+    {
+        Json["backgroundCustomColor"] = color.ToJson();
+        Json.Remove("backgroundGradient");
+    }
+
+    public (RelayColor Start, RelayColor End, string Direction)? Gradient
+    {
+        get
+        {
+            var g = Json.Obj("backgroundGradient");
+            if (RelayColor.From(g?.Obj("startColor")) is not { } start || RelayColor.From(g?.Obj("endColor")) is not { } end) return null;
+            return (start, end, g!.Str("direction") ?? "down");
+        }
+    }
+
+    public (RelayColor Color, double Width)? Border =>
+        Json.Obj("border") is { } b && RelayColor.From(b.Obj("color")) is { } c && b.Num("width") is { } w
+            ? (c, Math.Clamp(w, 1, 8)) : null;
+
+    public (RelayColor Color, double Radius)? Glow
+    {
+        get
+        {
+            if (Json.Obj("glow") is not { } g || RelayColor.From(g.Obj("color")) is not { } c) return null;
+            return g.Str("strength") switch
+            {
+                "soft" => (c.Faded(0.5), 6),
+                "medium" => (c.Faded(0.75), 12),
+                "strong" => (c, 20),
+                _ => null,
+            };
+        }
+    }
+
+    /// <summary>The settings under a key such as "border", created when first changed.</summary>
+    public JsonObject Group(string key)
+    {
+        if (Json.Obj(key) is { } group) return group;
+        var created = new JsonObject();
+        Json[key] = created;
+        return created;
+    }
+
+    /// <summary>
+    /// Changes how the name looks. Relay for Mac ignores a title style with any part missing, so the parts
+    /// not set yet are written with their usual values.
+    /// </summary>
+    public void SetTitleStyle(string key, JsonNode value)
+    {
+        var style = Group("titleStyle");
+        var usual = Relay.Core.TitleStyle.Standard;
+        style["style"] ??= "text";
+        style["fontSize"] ??= usual.FontSize;
+        style["fontWeight"] ??= "bold";
+        style["color"] ??= usual.Color.ToJson();
+        style["alignment"] ??= "leading";
+        style["capitalization"] ??= "normal";
+        style["showsDivider"] ??= usual.ShowsDivider;
+        style["barColor"] ??= usual.BarColor.ToJson();
+        style[key] = value;
+    }
+
+    public TitleStyle TitleStyle => TitleStyle.From(Json.Obj("titleStyle"));
+
+    public double TitleHeaderHeight =>
+        Collapse is not null ? Math.Max(44, TitleStyle.HeaderHeight) : ShowsTitle ? TitleStyle.HeaderHeight : 0;
+
+    /// <summary>Tiles saved before the padding was stored have always been drawn with 12.</summary>
+    public double ContentPadding => Math.Clamp(Json.Num("contentPadding") ?? 12, 0, 100);
+    public double ModuleSpacing => Math.Clamp(Json.Num("moduleSpacing") ?? 8, 0, 60);
+
+    public double? TextFontSize => Json.Num("textFontSize") is > 0 and var s ? s : null;
+    public int TextWeight(int fallback) => TextStyle.Weight(Json.Str("textFontWeight"), fallback);
+    public RelayColor TextColor => RelayColor.From(Json.Obj("textColor")) ?? RelayColor.White;
+    public string? TextCapitalization => Json.Str("textCapitalization");
+    public Justify TextJustification => TextStyle.Justification(Json.Str("textJustification"));
+
+    public IReadOnlyList<ModuleModel> Modules =>
+        (Json.Arr("modules") ?? []).OfType<JsonObject>().Select(m => new ModuleModel(m)).OrderBy(m => m.Order).ToList();
+
+    public ModuleModel? Module(string? id) => Modules.FirstOrDefault(m => Relay.Core.Json.SameId(m.Id, id));
+
+    public static JsonObject Create(string name, double x, double y, double width, double height, JsonObject? module)
+    {
+        var tile = new JsonObject
+        {
+            ["id"] = Relay.Core.Json.NewId(),
+            ["name"] = name,
+            ["kind"] = new JsonObject { ["type"] = "empty" },
+            ["modules"] = module is null ? new JsonArray() : new JsonArray(module),
+            ["moduleLayout"] = "vertical",
+            ["offset"] = Relay.Core.Json.Pair(x, y),
+            ["size"] = Relay.Core.Json.Pair(width, height),
+            ["backgroundStyle"] = "system",
+            ["backgroundOpacity"] = 1.0,
+            ["cornerRadius"] = 12.0,
+            ["contentPadding"] = 0.0,
+            ["showsTitle"] = false,
+            ["isHidden"] = false,
+        };
+        return tile;
+    }
+}
+
+public sealed class ModuleModel(JsonObject json) : JsonModel(json)
+{
+    /// <summary>A module with no kind has always meant Time.</summary>
+    public string Type => Json["kind"] is null ? "time" : Json.Obj("kind")?.Str("type") ?? "";
+    public ModuleKindInfo Kind => ModuleKinds.Info(Type);
+    public int Order => Json.Int("order") ?? 0;
+    public double PaddingTop => Math.Clamp(Json.Num("paddingTop") ?? 0, 0, 200);
+    public double PaddingBottom => Math.Clamp(Json.Num("paddingBottom") ?? 0, 0, 200);
+    public double? FixedHeight => Json.Num("moduleHeightPoints") is > 0 and var h ? Math.Min(h, 4000) : null;
+
+    /// <summary>The settings stored inside the kind, such as a person's name.</summary>
+    public JsonObject Settings => Json.Obj("kind")?.Obj(Type) ?? new JsonObject();
+
+    /// <summary>The settings stored beside the kind (Time keeps its own there), created when first changed.</summary>
+    public JsonObject TimeConfig
+    {
+        get
+        {
+            if (Json.Obj("timeConfig") is { } config) return config;
+            var created = new JsonObject();
+            Json["timeConfig"] = created;
+            return created;
+        }
+    }
+
+    private static JsonObject Create(JsonObject kind) => new()
+    {
+        ["id"] = Relay.Core.Json.NewId(),
+        ["kind"] = kind,
+        ["order"] = 0,
+        ["paddingTop"] = 0.0,
+        ["paddingBottom"] = 0.0,
+    };
+
+    public static JsonObject CreateTime(string mode = "clock")
+    {
+        var module = Create(new JsonObject { ["type"] = "time" });
+        module["timeConfig"] = new JsonObject
+        {
+            ["modeRaw"] = mode,
+            ["countdownSeconds"] = 300,
+            ["clockShowsDate"] = true,
+            ["clockDateFormat"] = "EEE, MMM d",
+            ["clockTimeFormat"] = "",
+            ["showHeader"] = true,
+            ["clockFillsTile"] = true,
+        };
+        return module;
+    }
+
+    public static JsonObject CreateText(string text = "New text module") => Create(new JsonObject
+    {
+        ["type"] = "text",
+        ["text"] = new JsonObject
+        {
+            ["id"] = Relay.Core.Json.NewId(),
+            ["content"] = text,
+            ["showsHeaderBackground"] = true,
+        },
+    });
+
+    public static JsonObject CreatePerson(string first = "Person", string last = "", string role = "Role") => Create(new JsonObject
+    {
+        ["type"] = "person",
+        ["person"] = new JsonObject
+        {
+            ["name"] = $"{first} {last}".Trim(),
+            ["firstName"] = first,
+            ["lastName"] = last,
+            ["role"] = role,
+            ["initials"] = first.Length > 0 ? first[..1].ToUpperInvariant() : "",
+            ["source"] = "custom",
+            ["showPCOBadge"] = false,
+        },
+    });
+
+    public static JsonObject CreateImage() => Create(new JsonObject
+    {
+        ["type"] = "image",
+        ["image"] = new JsonObject { ["id"] = Relay.Core.Json.NewId(), ["contentMode"] = "fit" },
+    });
+
+    public static JsonObject CreateSeparator() => Create(new JsonObject
+    {
+        ["type"] = "separator",
+        ["separator"] = new JsonObject { ["id"] = Relay.Core.Json.NewId(), ["thickness"] = 2.0, ["style"] = "solid" },
+    });
+}
+
+/// <summary>A line on the canvas to line tiles up with.</summary>
+public sealed class GuideModel(JsonObject json) : JsonModel(json)
+{
+    public bool IsVertical => Json.Str("orientation") == "vertical";
+    public double Position => Json.Num("position") ?? 0;
+    public RelayColor Tint => RelayColor.From(Json.Obj("tint")) ?? new(0.24, 0.56, 0.98);
+}
+
+/// <summary>A tile's look, apart from its size, layout and modules: what Copy Style carries.</summary>
+public static class TileStyles
+{
+    private static readonly string[] Keys =
+    [
+        "backgroundStyle", "backgroundOpacity", "cornerRadius", "backgroundCustomColor", "backgroundGradient", "showsTitle",
+        "contentPadding", "moduleSpacing", "textFontSize", "textFontWeight", "textColor", "textCapitalization",
+        "textJustification", "textVerticalAlignment", "border", "glow", "titleStyle",
+    ];
+
+    public static JsonObject Read(JsonObject tile)
+    {
+        var style = new JsonObject();
+        foreach (string key in Keys)
+            if (tile[key] is { } value) style[key] = value.DeepClone();
+        // Relay for Mac can't read a default style without these.
+        style["backgroundStyle"] ??= "system";
+        style["backgroundOpacity"] ??= 1.0;
+        style["cornerRadius"] ??= 12.0;
+        style["showsTitle"] ??= false;
+        return style;
+    }
+
+    public static void Apply(JsonObject style, JsonObject tile)
+    {
+        foreach (string key in Keys)
+        {
+            if (style[key] is { } value) tile[key] = value.DeepClone();
+            else tile.Remove(key);
+        }
+    }
+}

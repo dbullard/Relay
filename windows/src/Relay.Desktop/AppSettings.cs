@@ -1,0 +1,53 @@
+using System.Text.Json;
+
+namespace Relay.Desktop;
+
+/// <summary>What this computer remembers between launches. None of it is saved in dashboards.</summary>
+public sealed class AppSettings
+{
+    public const int RecentLimit = 20;
+
+    public static string Folder { get; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Relay");
+
+    public List<string> Recents { get; set; } = [];
+    public string? StartupFile { get; set; }
+    public bool SnapToGrid { get; set; }
+    public bool ShowGrid { get; set; } = true;
+    public bool ShowGuides { get; set; } = true;
+    public bool AutoHideToolbar { get; set; }
+
+    private string? file;
+
+    public static AppSettings Load(string? path = null)
+    {
+        path ??= Path.Combine(Folder, "settings.json");
+        AppSettings? settings = null;
+        try { settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllBytes(path)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+        settings ??= new AppSettings();
+        settings.Recents ??= [];
+        settings.file = path;
+        return settings;
+    }
+
+    /// <summary>Losing a preference is never worth interrupting the person, so a failed write is dropped.</summary>
+    public void Save()
+    {
+        if (file is null) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllBytes(file, JsonSerializer.SerializeToUtf8Bytes(this));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    public void AddRecent(string path)
+    {
+        Recents.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        Recents.Insert(0, path);
+        if (Recents.Count > RecentLimit) Recents.RemoveRange(RecentLimit, Recents.Count - RecentLimit);
+        Save();
+    }
+}

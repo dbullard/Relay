@@ -63,6 +63,10 @@ The test suite includes integration fixtures that use shared preferences; serial
 
 See [development setup](docs/DEVELOPMENT.md) for optional configuration and NDI runtime setup. Planning Center, YouTube, and other integrations that need API keys or tokens use your own accounts; see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
+## Relay for Windows (early)
+
+A separate Windows app that opens the same dashboards is being built in [`windows/`](windows/README.md). It has the canvas and the basic modules so far, and isn't released yet.
+
 ## Documentation
 
 User guides live in the repository under [docs/guide](docs/guide/README.md): dashboards, automation, integrations, protocols, and troubleshooting. They are plain Markdown, so you can read them on GitHub and improve them with pull requests.
