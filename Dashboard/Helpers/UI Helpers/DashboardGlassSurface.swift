@@ -40,7 +40,8 @@ private struct TeamCardMaterialModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     private var pictureFill: Color {
-        Color(white: colorScheme == .dark ? 0.16 : 0.96).opacity(0.75)
+        // Light is thinner: on a black tile the host's light cards come out mid grey, not near white.
+        colorScheme == .dark ? Color(white: 0.16).opacity(0.75) : Color(white: 0.94).opacity(0.55)
     }
 
     func body(content: Content) -> some View {

@@ -72,5 +72,21 @@ final class RosterTeamTilePictureTests: XCTestCase {
         XCTAssertLessThan(try middle(.dark), 80)
         XCTAssertGreaterThan(try middle(.light), 200)
     }
+
+    /// On a black tile with the host in Light, the cards came out much lighter than on the host
+    /// and the white position labels vanished (found with two copies, 2026-12-23). The host
+    /// draws a card at about 132 and a position chip on top of it at about 194.
+    func testTheLightCardBackgroundInAPictureMatchesTheHostOnABlackTile() throws {
+        func middle(_ view: some View) throws -> UInt8 {
+            let values = try redValues(in: view
+                .background(Color.black)
+                .environment(\.colorScheme, .light)
+                .environment(\.dashboardIsLANSnapshotRendering, true))
+            return values[values.count / 2 + 10]
+        }
+        let card = Color.clear.frame(width: 20, height: 20).teamCardMaterial()
+        XCTAssertEqual(Double(try middle(card)), 132, accuracy: 12)
+        XCTAssertEqual(Double(try middle(card.teamCardMaterial())), 194, accuracy: 12)
+    }
 }
 #endif
