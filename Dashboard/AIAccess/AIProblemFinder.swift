@@ -39,6 +39,11 @@ nonisolated enum AIProblemFinder {
                                summary: "Hold Automations is on, so automations send nothing.",
                                fix: "Press Resume in Relay when automations should send again."))
         }
+        if facts.app.isSandboxed {
+            found.append(.init(code: "sandbox_mode", severity: .warning,
+                               summary: "Sandbox Mode is on, so automations only log what they would send.",
+                               fix: "Press Turn Off in Relay's sandbox bar when automations should send again."))
+        }
         if facts.app.runner == .anotherComputer {
             let name = facts.app.runnerName ?? "Another computer"
             found.append(.init(code: "runs_elsewhere", severity: .note,

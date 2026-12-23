@@ -103,6 +103,7 @@ private nonisolated struct Question {
             "live_mode": .flag(app.isLive),
             "when_not_live": .text(app.holdsWhenNotLive ? "automations that fire by themselves send nothing" : "automations send as usual"),
             "hold_automations": .flag(app.isHeld),
+            "sandbox_mode": .flag(app.isSandboxed),
             "automations_run_on": .text(runner),
             "counts": .fields([
                 "tabs": .count(facts.tabs.count), "tiles": .count(facts.tabs.reduce(0) { $0 + $1.tiles.count }),
@@ -476,6 +477,8 @@ private nonisolated struct Question {
         case .holdEnded: return "this computer runs the automations"
         case .automationsHeld: return "Hold Automations on"
         case .automationsResumed: return "Hold Automations off"
+        case .sandboxOn: return "Sandbox Mode on"
+        case .sandboxOff: return "Sandbox Mode off"
         case .fired: return "fired"
         case .firedNothingLinked: return "fired with nothing linked"
         case .action: return "action"
@@ -504,6 +507,7 @@ private nonisolated struct Question {
         case .heldLiveModeOff: return "not sent: Live Mode was off"
         case .heldOtherComputer: return "not sent: another computer runs the automations"
         case .heldAutomations: return "not sent: Hold Automations was on"
+        case .sandboxed: return "not sent: Sandbox Mode was on"
         }
     }
 

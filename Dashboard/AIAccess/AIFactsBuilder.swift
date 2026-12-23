@@ -39,7 +39,7 @@ struct LiveAIFactsSource: AIFactsSource {
             version: LANSharedTabsService.appVersion,
             isLive: UserDefaults.standard.bool(forKey: "dashboard_live_mode_enabled"),
             holdsWhenNotLive: OutsideActionPolicy.current() == .holdOutsideLiveMode,
-            isHeld: coordinator.isHeld, dashboardID: dashboardID
+            isHeld: coordinator.isHeld, isSandboxed: AutomationSandbox.shared.isOn, dashboardID: dashboardID
         )
         switch coordinator.decision {
         case .runs: app.runner = .thisComputer
@@ -104,47 +104,7 @@ enum AIFactsBuilder {
 
     /// What the step is called in the Add Node list.
     static func title(of key: String) -> String {
-        switch key {
-        case "action.httpRequest": return "HTTP Request"
-        case "action.setVariable": return "Set Variable"
-        case "destination.console": return "Console"
-        case "destination.vista": return "Vista"
-        case "utility.repeater": return "Repeater"
-        case "utility.delay": return "Delay"
-        case "utility.merge": return "Merge"
-        case "utility.toggle": return "Toggle"
-        case "utility.counter": return "Counter"
-        case "utility.sequence": return "Sequence"
-        case "utility.latch": return "Latch / Gate"
-        case "utility.condition": return "If / Else"
-        case "utility.variable": return "Variable"
-        case "source.roster": return "Roster"
-        case "source.consoleImport": return "Console Labels"
-        case "source.wirelessImport": return "Wireless Labels"
-        case "source.staticLabel": return "Static Label"
-        case "source.currentTime": return "Current Time"
-        case "moduleGroup.person": return "People"
-        case "moduleGroup.pco", "moduleGroup.pcoItemChanged": return "Planning Center"
-        case "moduleGroup.youtube": return "YouTube"
-        case "moduleGroup.resolume": return "Resolume"
-        case "moduleGroup.time": return "Time"
-        case "moduleGroup.shure": return "Shure"
-        case "moduleGroup.sennheiser": return "Sennheiser"
-        case "moduleGroup.oscReceive": return "OSC Receive"
-        case "moduleGroup.midiReceive": return "MIDI Receive"
-        case "moduleGroup.transcription", "moduleGroup.wordTrigger": return "Word Trigger"
-        case "moduleGroup.dbThreshold": return "dB Threshold"
-        case "moduleGroup.manualTrigger": return "Manual Trigger"
-        case "moduleGroup.keystrokeTrigger": return "Keystroke"
-        case "moduleGroup.musicPlayer": return "Music Player"
-        case "moduleGroup.appState": return "App State"
-        case "moduleGroup.proPresenterTrigger": return "ProPresenter State"
-        case DashboardGraph.buttonTriggerGroupKey: return "Canvas Button"
-        case DashboardGraph.timecodeTriggerGroupKey: return "Timecode"
-        case DashboardGraph.valueTriggerGroupKey: return "Value"
-        case DashboardGraph.dawTransportTriggerGroupKey: return "DAW Transport"
-        default: return DashboardActionDescriptor.kind(for: key)?.title ?? "Step"
-        }
+        GraphNodeTitle.title(of: key)
     }
 
     /// Never changes, unlike the title. A new kind of module has to be named here to build.
