@@ -115,6 +115,9 @@ final class AIProblemFinderTests: XCTestCase {
         facts.app.isHeld = true
         XCTAssertEqual(codes(facts), ["automations_held"])
         facts.app.isHeld = false
+        facts.app.isSandboxed = true
+        XCTAssertEqual(codes(facts), ["sandbox_mode"])
+        facts.app.isSandboxed = false
         facts.app.runner = .anotherComputer
         XCTAssertEqual(codes(facts), ["runs_elsewhere"])
     }

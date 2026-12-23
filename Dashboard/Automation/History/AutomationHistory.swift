@@ -96,6 +96,7 @@ nonisolated final class AutomationHistory: @unchecked Sendable {
     private var isLive: Bool?
     private var isRunElsewhere = false
     private var isHeld = false
+    private var isSandboxed = false
     private var isWatchingOverviewAlerts = false
     private var observers: [NSObjectProtocol] = []
 
@@ -163,6 +164,10 @@ nonisolated final class AutomationHistory: @unchecked Sendable {
 
     func automationsHeldChanged(isHeld held: Bool) {
         change(\.isHeld, to: held, .automationsHeld, .automationsResumed)
+    }
+
+    func sandboxChanged(isOn: Bool) {
+        change(\.isSandboxed, to: isOn, .sandboxOn, .sandboxOff)
     }
 
     /// Whether any Wireless Overview tile is watching for alerts.

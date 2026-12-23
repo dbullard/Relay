@@ -564,6 +564,10 @@ struct DashboardRootView: View {
     @State private var lanMirrorRefreshTask: Task<Void, Never>? = nil
     @State private var lanRenderUpdateTask: Task<Void, Never>? = nil
     @State private var lanRenderCursor: Int = 0
+    @Environment(\.colorScheme) private var colorScheme
+    /// This window's appearance, for pictures of its tabs. Kept in state because the render
+    /// loop outlives the view value it started from, whose environment never changes.
+    @State private var pictureColorScheme: ColorScheme = .dark
     @State private var selectedLANShareId: String? = nil
     @State private var selectedLANDeviceName: String? = nil
     @State private var selectedLANPeerEndpointKey: String? = nil
@@ -1292,6 +1296,9 @@ var body: some View {
                 saveState.hasUnsavedChanges = true
                 scheduleTabsDerivedStateUpdate()
                 updateScreens()
+            }
+            .onChange(of: colorScheme, initial: true) { _, newValue in
+                pictureColorScheme = newValue
             }
             .onChange(of: sharedRosters, initial: false) { _, _ in
                 updateScreens()
@@ -3113,7 +3120,7 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
             )
         }
 
-        AutomationHoldBanner(buttonHeight: isLiveMode ? LiveModeChromeLayout.controlSize : 28)
+        AutomationHoldBanner(isLiveMode: isLiveMode, buttonHeight: isLiveMode ? LiveModeChromeLayout.controlSize : 28)
 
         if isLiveMode {
             liveModeTopChrome()
@@ -5151,6 +5158,12 @@ private struct DashboardNotificationBanner: Identifiable, Equatable {
                            keywords: ["stop", "pause", "panic", "cancel"]) {
             AutomationRunnerCoordinator.shared.toggleHeld()
         })
+        let isSandboxed = AutomationSandbox.shared.isOn
+        items.append(.init(id: "automation.sandbox", title: isSandboxed ? "Turn Off Sandbox Mode" : "Turn On Sandbox Mode",
+                           section: .commands, systemImage: "testtube.2",
+                           keywords: ["rehearse", "rehearsal", "dry run", "test", "log", "simulate"]) {
+            AutomationSandbox.shared.setOn(!isSandboxed)
+        })
         items.append(.init(id: "view.systemStatus", title: showSystemUsage ? "Hide System Status" : "Show System Status",
                            section: .commands, systemImage: "gauge.with.dots.needle.33percent", keywords: ["cpu", "memory"]) {
             showSystemUsage.toggle()
@@ -6732,6 +6745,8 @@ private func recomputeLANMirrorScale() {
             )
         }
         .environment(\.dashboardIsLANSnapshotRendering, true)
+        // A picture is drawn outside the window, so it doesn't pick up its appearance.
+        .environment(\.colorScheme, pictureColorScheme)
         .environmentObject(DashboardSaveState.shared)
         .environmentObject(lanService)
         .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
@@ -11901,7 +11916,9 @@ private struct DashboardLiveModeChromeView: View {
             }
 
             // Far from the Live pill, so reaching for one never presses the other.
-            HoldAutomationsButton(size: buttonSize, font: barFont) { interactionWrapped($0)() }
+            HoldAutomationsButton(size: buttonSize, font: barFont) { isPresented in
+                if isPresented { onInteractionBegan() } else { onInteractionEnded() }
+            }
                 .padding(.trailing, LiveModeChromeLayout.controlSpacing)
 
             Button(action: interactionWrapped(onSelectPreviousTab)) {

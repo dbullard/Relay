@@ -28,6 +28,7 @@ struct RelayCommands: Commands {
     @ObservedObject private var recentDocuments = DashboardRecentDocumentsStore.shared
     @ObservedObject private var homeScreenState = DashboardHomeScreenState.shared
     @ObservedObject private var automationRunner = AutomationRunnerCoordinator.shared
+    @ObservedObject private var automationSandbox = AutomationSandbox.shared
     @AppStorage("dashboard_snap_to_grid_enabled")
     private var snapToGridEnabled: Bool = false
 
@@ -437,6 +438,12 @@ struct RelayCommands: Commands {
                 set: { automationRunner.setHeld($0) }
             ))
                 .keyboardShortcut("h", modifiers: [.command, .control])
+
+            // No shortcut: it stops everything being sent, so it shouldn't turn on by accident.
+            Toggle("Sandbox Mode", isOn: Binding(
+                get: { automationSandbox.isOn },
+                set: { automationSandbox.setOn($0) }
+            ))
 
             // ⌥⌘T is the Mac's Show/Hide Toolbar shortcut. (⌥⌘M is Minimize All.)
             Toggle("Auto-Hide Toolbar", isOn: $toolbarAutoHideEnabled)

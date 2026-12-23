@@ -1,0 +1,47 @@
+import XCTest
+@testable import Relay
+
+/// Relay for Windows (`windows/`) writes the same `.relay` files. Its tests keep
+/// `made-on-windows.relay` equal to what it writes; these check that the Mac app reads it.
+@MainActor
+final class WindowsDashboardContractTests: XCTestCase {
+    func testOpensADashboardMadeOnWindows() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "made-on-windows", withExtension: "relay"))
+        let payload = try JSONDecoder().decode(DashboardDocument.Payload.self, from: Data(contentsOf: url))
+
+        XCTAssertEqual(payload.tabs.map(\.name), ["Service", "Tab 2"])
+        XCTAssertEqual(payload.canvasGuides.map(\.orientation), [.vertical, .horizontal])
+        XCTAssertNotNil(payload.defaultTileStyle)
+        XCTAssertEqual(payload.tabs[1].canvasSize, CGSize(width: 1280, height: 720))
+
+        let tiles = payload.tabs[0].tiles
+        XCTAssertEqual(tiles.map(\.name), ["Clock", "Notes", "Host"])
+
+        // A tile drops a look it can't read instead of failing, so check that each one arrived.
+        let clock = tiles[0]
+        XCTAssertEqual(clock.titleStyle?.style, .bar)
+        XCTAssertEqual(clock.backgroundGradient?.direction, .downRight)
+        XCTAssertEqual(clock.border?.width, 2)
+        XCTAssertEqual(clock.glow?.strength, .medium)
+        XCTAssertEqual(clock.collapse, .down)
+        XCTAssertEqual(clock.modules?.first?.timeConfig?.clockFillsTile, true)
+
+        let notes = tiles[1]
+        XCTAssertEqual(notes.moduleLayout, .horizontal)
+        XCTAssertEqual(notes.textFontWeight, .bold)
+        XCTAssertEqual(notes.textVerticalAlignment, .bottom)
+        let kinds = try XCTUnwrap(notes.modules).map(\.kind)
+        guard kinds.count == 3, case .text(let text) = kinds[0], case .separator = kinds[1], case .image = kinds[2] else {
+            return XCTFail("unexpected modules: \(kinds)")
+        }
+        XCTAssertEqual(String(text.content.characters), "Doors at 9:00")
+
+        let host = try XCTUnwrap(tiles[2].modules)
+        XCTAssertEqual(host.count, 3)
+        guard case .person(let person) = host[0].kind else { return XCTFail("expected a person") }
+        XCTAssertEqual(person.name, "Sam Lee")
+        XCTAssertEqual(host[1].timeConfig?.modeRaw, "countdown")
+        XCTAssertEqual(host[1].timeConfig?.countdownSeconds, 600)
+        XCTAssertEqual(host[2].timeConfig?.timerElapsedAlertThresholdSeconds, 300)
+    }
+}

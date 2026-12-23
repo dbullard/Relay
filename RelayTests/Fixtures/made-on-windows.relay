@@ -1,0 +1,475 @@
+{
+  "version": 5,
+  "tabs": [
+    {
+      "id": "10016BE6-DBD1-445C-86EC-F228FC156C38",
+      "name": "Service",
+      "tiles": [
+        {
+          "id": "78EE6B88-52D7-4934-B840-B3B43096E525",
+          "name": "Clock",
+          "kind": {
+            "type": "empty"
+          },
+          "modules": [
+            {
+              "id": "E047DC61-8A09-4782-9D47-628EE85FC590",
+              "kind": {
+                "type": "time"
+              },
+              "order": 0,
+              "paddingTop": 0,
+              "paddingBottom": 0,
+              "timeConfig": {
+                "modeRaw": "clock",
+                "countdownSeconds": 300,
+                "clockShowsDate": true,
+                "clockDateFormat": "EEE, MMM d",
+                "clockTimeFormat": "",
+                "showHeader": true,
+                "clockFillsTile": true
+              }
+            }
+          ],
+          "moduleLayout": "vertical",
+          "offset": [
+            840,
+            440
+          ],
+          "size": [
+            260,
+            200
+          ],
+          "backgroundStyle": "system",
+          "backgroundOpacity": 1,
+          "cornerRadius": 12,
+          "contentPadding": 0,
+          "showsTitle": true,
+          "isHidden": false,
+          "titleStyle": {
+            "style": "bar",
+            "fontSize": 16,
+            "fontWeight": "bold",
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 1
+            },
+            "alignment": "leading",
+            "capitalization": "normal",
+            "showsDivider": true,
+            "barColor": {
+              "red": 0.12156862745098039,
+              "green": 0.30980392156862746,
+              "blue": 0.5607843137254902,
+              "alpha": 1
+            }
+          },
+          "backgroundGradient": {
+            "startColor": {
+              "red": 0,
+              "green": 0,
+              "blue": 0,
+              "alpha": 1
+            },
+            "endColor": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 0.28
+            },
+            "direction": "downRight"
+          },
+          "border": {
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 0.35
+            },
+            "width": 2
+          },
+          "glow": {
+            "color": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 1
+            },
+            "strength": "medium"
+          },
+          "collapse": "down"
+        },
+        {
+          "id": "99CB9AA1-9DDC-47C1-8F51-CF0004D9339D",
+          "name": "Notes",
+          "kind": {
+            "type": "empty"
+          },
+          "modules": [
+            {
+              "id": "4CC87E66-D2D7-4C20-9B61-B8FA11C3B443",
+              "kind": {
+                "type": "text",
+                "text": {
+                  "id": "234274A1-8CCA-43F1-B718-21426483A2C3",
+                  "content": "Doors at 9:00",
+                  "showsHeaderBackground": true,
+                  "header": "Notes"
+                }
+              },
+              "order": 0,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            },
+            {
+              "id": "F8BE5958-2507-45CF-8003-0A00BBEB3AE2",
+              "kind": {
+                "type": "separator",
+                "separator": {
+                  "id": "0EC40F3E-00F3-4580-B5FE-BF1C0E8BEC7D",
+                  "thickness": 2,
+                  "style": "solid",
+                  "color": {
+                    "red": 1,
+                    "green": 1,
+                    "blue": 1,
+                    "alpha": 1
+                  }
+                }
+              },
+              "order": 1,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            },
+            {
+              "id": "3A97C74A-E852-489E-B125-9E34FBD62108",
+              "kind": {
+                "type": "image",
+                "image": {
+                  "id": "6A98D290-6C87-4500-B4AF-6CAB9B935794",
+                  "contentMode": "fit",
+                  "backgroundColor": {
+                    "red": 0,
+                    "green": 0,
+                    "blue": 0,
+                    "alpha": 1
+                  }
+                }
+              },
+              "order": 2,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            }
+          ],
+          "moduleLayout": "horizontal",
+          "offset": [
+            840,
+            220
+          ],
+          "size": [
+            260,
+            200
+          ],
+          "backgroundStyle": "system",
+          "backgroundOpacity": 1,
+          "cornerRadius": 12,
+          "contentPadding": 12,
+          "showsTitle": true,
+          "isHidden": false,
+          "border": {
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 0.35
+            },
+            "width": 2
+          },
+          "glow": {
+            "color": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 1
+            },
+            "strength": "medium"
+          },
+          "titleStyle": {
+            "style": "bar",
+            "fontSize": 16,
+            "fontWeight": "bold",
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 1
+            },
+            "alignment": "leading",
+            "capitalization": "normal",
+            "showsDivider": true,
+            "barColor": {
+              "red": 0.12156862745098039,
+              "green": 0.30980392156862746,
+              "blue": 0.5607843137254902,
+              "alpha": 1
+            }
+          },
+          "textFontSize": 30,
+          "textFontWeight": "bold",
+          "textColor": {
+            "red": 1,
+            "green": 1,
+            "blue": 1,
+            "alpha": 1
+          },
+          "textCapitalization": "uppercase",
+          "textJustification": "center",
+          "textVerticalAlignment": "bottom",
+          "moduleSpacing": 8,
+          "backgroundCustomColor": {
+            "red": 0.1,
+            "green": 0.2,
+            "blue": 0.3,
+            "alpha": 1
+          }
+        },
+        {
+          "id": "0AE17052-9E5B-4577-8884-316379D03072",
+          "name": "Host",
+          "kind": {
+            "type": "empty"
+          },
+          "modules": [
+            {
+              "id": "BB540DD7-FACF-4023-BF9D-7F897844512D",
+              "kind": {
+                "type": "person",
+                "person": {
+                  "name": "Sam Lee",
+                  "firstName": "Sam",
+                  "lastName": "Lee",
+                  "role": "Host",
+                  "initials": "S",
+                  "source": "custom",
+                  "showPCOBadge": false,
+                  "headerPosition": "bottom",
+                  "nameStyle": "firstName"
+                }
+              },
+              "order": 0,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            },
+            {
+              "id": "435570A5-8884-421F-B953-DD05ED052606",
+              "kind": {
+                "type": "time"
+              },
+              "order": 1,
+              "paddingTop": 0,
+              "paddingBottom": 0,
+              "timeConfig": {
+                "modeRaw": "countdown",
+                "countdownSeconds": 600,
+                "clockShowsDate": true,
+                "clockDateFormat": "EEE, MMM d",
+                "clockTimeFormat": "",
+                "showHeader": true,
+                "clockFillsTile": true,
+                "autoStartCountdownInLiveMode": true
+              }
+            },
+            {
+              "id": "BD524BFC-9ABE-46DD-8EC7-ED2D5CEA783E",
+              "kind": {
+                "type": "time"
+              },
+              "order": 2,
+              "paddingTop": 0,
+              "paddingBottom": 0,
+              "timeConfig": {
+                "modeRaw": "timer",
+                "countdownSeconds": 300,
+                "clockShowsDate": true,
+                "clockDateFormat": "EEE, MMM d",
+                "clockTimeFormat": "",
+                "showHeader": true,
+                "clockFillsTile": true,
+                "timerElapsedAlertThresholdSeconds": 300,
+                "timerElapsedAlertColor": {
+                  "red": 1,
+                  "green": 0.5,
+                  "blue": 0,
+                  "alpha": 1
+                }
+              }
+            }
+          ],
+          "moduleLayout": "vertical",
+          "offset": [
+            840,
+            660
+          ],
+          "size": [
+            260,
+            200
+          ],
+          "backgroundStyle": "system",
+          "backgroundOpacity": 1,
+          "cornerRadius": 12,
+          "contentPadding": 0,
+          "showsTitle": true,
+          "isHidden": false,
+          "backgroundGradient": {
+            "startColor": {
+              "red": 0,
+              "green": 0,
+              "blue": 0,
+              "alpha": 1
+            },
+            "endColor": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 0.28
+            },
+            "direction": "downRight"
+          },
+          "border": {
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 0.35
+            },
+            "width": 2
+          },
+          "glow": {
+            "color": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 1
+            },
+            "strength": "medium"
+          },
+          "titleStyle": {
+            "style": "bar",
+            "fontSize": 16,
+            "fontWeight": "bold",
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 1
+            },
+            "alignment": "leading",
+            "capitalization": "normal",
+            "showsDivider": true,
+            "barColor": {
+              "red": 0.12156862745098039,
+              "green": 0.30980392156862746,
+              "blue": 0.5607843137254902,
+              "alpha": 1
+            }
+          }
+        }
+      ],
+      "automationMode": "universal"
+    },
+    {
+      "id": "F5A7895F-F709-439E-B475-EE56FCB9636B",
+      "name": "Tab 2",
+      "tiles": [],
+      "automationMode": "universal",
+      "canvasSize": [
+        1280,
+        720
+      ]
+    }
+  ],
+  "rosters": [],
+  "selectedTabIndex": 0,
+  "canvasGuides": [
+    {
+      "id": "7B7A529E-EE9F-49E7-AB13-F83831E8159C",
+      "orientation": "vertical",
+      "position": 960
+    },
+    {
+      "id": "A3F6E0C1-8633-4446-8467-1468A7DB3D35",
+      "orientation": "horizontal",
+      "position": 540
+    }
+  ],
+  "canvasSize": [
+    1920,
+    1080
+  ],
+  "referenceCanvasSize": [
+    1920,
+    1080
+  ],
+  "defaultTileStyle": {
+    "backgroundStyle": "system",
+    "backgroundOpacity": 1,
+    "cornerRadius": 12,
+    "backgroundGradient": {
+      "startColor": {
+        "red": 0,
+        "green": 0,
+        "blue": 0,
+        "alpha": 1
+      },
+      "endColor": {
+        "red": 0.04,
+        "green": 0.52,
+        "blue": 1,
+        "alpha": 0.28
+      },
+      "direction": "downRight"
+    },
+    "showsTitle": true,
+    "contentPadding": 0,
+    "border": {
+      "color": {
+        "red": 1,
+        "green": 1,
+        "blue": 1,
+        "alpha": 0.35
+      },
+      "width": 2
+    },
+    "glow": {
+      "color": {
+        "red": 0.04,
+        "green": 0.52,
+        "blue": 1,
+        "alpha": 1
+      },
+      "strength": "medium"
+    },
+    "titleStyle": {
+      "style": "bar",
+      "fontSize": 16,
+      "fontWeight": "bold",
+      "color": {
+        "red": 1,
+        "green": 1,
+        "blue": 1,
+        "alpha": 1
+      },
+      "alignment": "leading",
+      "capitalization": "normal",
+      "showsDivider": true,
+      "barColor": {
+        "red": 0.12156862745098039,
+        "green": 0.30980392156862746,
+        "blue": 0.5607843137254902,
+        "alpha": 1
+      }
+    }
+  }
+}

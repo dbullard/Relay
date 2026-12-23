@@ -93,6 +93,10 @@ enum GraphActionRunStatus: Equatable {
     static let heldOutsideLiveMode = GraphActionRunStatus.held("Live Mode is off")
     /// Someone pressed Hold Automations.
     static let automationsHeld = GraphActionRunStatus.held("Automations are held")
+    /// Sandbox mode logged it instead. `text` is what it would have sent.
+    static func sandboxed(_ text: String) -> GraphActionRunStatus {
+        .held(text.isEmpty ? "Sandbox" : "Sandbox: \(text)")
+    }
 
     /// 2xx is success; anything else (or no response at all) is a failure.
     static func forHTTPStatus(_ statusCode: Int) -> GraphActionRunStatus {
@@ -138,6 +142,8 @@ enum GraphSendAllUserInfoKeys {
     static let includeAssignments = "includeAssignments"
     static let includeSnapshots = "includeSnapshots"
     static let bypassPCOLinkFilter = "bypassPCOLinkFilter"
+    /// True when an automation running in sandbox mode asked: the names are logged, not sent.
+    static let isSandboxed = "isSandboxed"
 }
 
 // MARK: - Console Snapshot Edits Cache (from Console node UI)
@@ -208,6 +214,9 @@ enum GraphActionExecutor {
         /// computer runs the dashboard, and the fire wasn't on purpose; see `OutsideActionPolicy`).
         /// The runtime holds those sends.
         var sendsOutside: Bool = true
+        /// Sandbox mode was on when the flow started: what it would send is logged instead, even
+        /// if sandbox mode has been turned off since.
+        var isSandboxed = false
         /// Shown on the nodes a held flow skips.
         var holdStatus: GraphActionRunStatus = .heldOutsideLiveMode
         /// Whether a held flow may still hold or resume the automations (App Control).
@@ -240,7 +249,22 @@ enum GraphActionExecutor {
 
     /// Executes an action immediately using a runtime context (Canvas/Graph neutral).
     /// - Important: For `action.sendAllConsoles`, this will orchestrate ordering/availability and post `.prodlinkGraphSendAllToConsoles`.
+    /// - In sandbox mode, only actions that stay on this computer run. The rest are logged. Every
+    ///   automation and every Run button in the Automation view comes through here, and a new kind
+    ///   of action is held back until `OutsideActionPolicy` says it stays here.
     static func execute(actionKey: String, nodeId: UUID, graph: DashboardGraph, context: ExecutionContext?) {
+        if context?.isSandboxed == true || AutomationSandbox.shared.isOn {
+            if OutsideActionPolicy.leavesThisComputer(actionKey: actionKey) {
+                holdBackInSandbox(actionKey: actionKey, nodeId: nodeId, graph: graph, context: context)
+                // Goes on to work out each console's names, which are then logged too.
+                guard actionKey == "action.sendAllConsoles", AutomationSandbox.shared.isOn else { return }
+            } else {
+                AutomationSandbox.shared.log(
+                    .done, title: GraphNodeTitle.title(of: actionKey),
+                    detail: sandboxText(actionKey: actionKey, nodeId: nodeId, graph: graph, context: context))
+            }
+        }
+
         switch actionKey {
         case "action.sendAllConsoles":
             let cfg = graph.sendAllConsolesActionConfigByNodeId[nodeId.uuidString]
@@ -531,48 +555,8 @@ enum GraphActionExecutor {
             let command: String
             switch cfg.commandKind {
             case .setChannelName:
-                let linkedNames = (context?.linkedSourceTextsForDestinationNode?(nodeId, graph) ?? [])
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                let linkedName = linkedNames.first
-                let shouldFormatPeople = linkedName == nil && cfg.channelNameSource == "people"
-                let namesToSend: [(channel: Int, name: String)] = {
-                    if !linkedNames.isEmpty {
-                        let explicit = linkedNames.compactMap { raw -> (channel: Int, name: String)? in
-                            guard let channel = cfg.channelAssignments[raw], (1...shureChannelCount).contains(channel) else { return nil }
-                            return (channel, raw)
-                        }
-                        if !explicit.isEmpty {
-                            return explicit
-                        }
-
-                        let startChannels = ([cfg.channelIndex] + cfg.additionalChannelIndices)
-                            .map { max(1, $0) }
-                            .filter { $0 <= shureChannelCount }
-                            .sorted()
-                        let uniqueStartChannels = Array(NSOrderedSet(array: startChannels)) as? [Int] ?? [max(1, cfg.channelIndex)]
-                        var remaining = linkedNames[...]
-                        var out: [(channel: Int, name: String)] = []
-                        for (index, startChannel) in uniqueStartChannels.enumerated() {
-                            let endExclusive = index + 1 < uniqueStartChannels.count
-                                ? min(uniqueStartChannels[index + 1], shureChannelCount + 1)
-                                : shureChannelCount + 1
-                            guard endExclusive > startChannel else { continue }
-                            let capacity = endExclusive - startChannel
-                            for offset in 0..<capacity {
-                                guard let nextName = remaining.popFirst() else { return out }
-                                out.append((startChannel + offset, nextName))
-                            }
-                        }
-                        return out
-                    }
-                    let rawName = cfg.channelName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !rawName.isEmpty else { return [] }
-                    let formatted = shouldFormatPeople
-                        ? formattedPeopleName(from: rawName, format: cfg.nameFormat, casing: cfg.nameCasing)
-                        : rawName
-                    return [(max(1, cfg.channelIndex), formatted)]
-                }()
+                let namesToSend = shureNamesToSend(
+                    cfg, nodeId: nodeId, graph: graph, context: context, channelCount: shureChannelCount)
                 guard !namesToSend.isEmpty else {
                     reportRunStatus(.failed("There's no channel name to send."), nodeId: nodeId)
                     return
@@ -700,47 +684,8 @@ enum GraphActionExecutor {
                     reportRunStatus(.failed(unsupportedMessage), nodeId: nodeId)
                     return
                 }
-                let linkedNames = (context?.linkedSourceTextsForDestinationNode?(nodeId, graph) ?? [])
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                let linkedName = linkedNames.first
-                let shouldFormatPeople = linkedName == nil && cfg.channelNameSource == "people"
-                let namesToSend: [(channel: Int, name: String)] = {
-                    if !linkedNames.isEmpty {
-                        let explicit = linkedNames.compactMap { raw -> (channel: Int, name: String)? in
-                            guard let assignedChannel = cfg.channelAssignments[raw], (1...channelCount).contains(assignedChannel) else { return nil }
-                            return (assignedChannel, raw)
-                        }
-                        if !explicit.isEmpty {
-                            return explicit
-                        }
-
-                        let startChannels = ([channel] + cfg.additionalChannelIndices)
-                            .map { min(max(1, $0), channelCount) }
-                            .sorted()
-                        let uniqueStartChannels = Array(NSOrderedSet(array: startChannels)) as? [Int] ?? [channel]
-                        var remaining = linkedNames[...]
-                        var out: [(channel: Int, name: String)] = []
-                        for (index, startChannel) in uniqueStartChannels.enumerated() {
-                            let endExclusive = index + 1 < uniqueStartChannels.count
-                                ? min(uniqueStartChannels[index + 1], channelCount + 1)
-                                : channelCount + 1
-                            guard endExclusive > startChannel else { continue }
-                            let capacity = endExclusive - startChannel
-                            for offset in 0..<capacity {
-                                guard let nextName = remaining.popFirst() else { return out }
-                                out.append((startChannel + offset, nextName))
-                            }
-                        }
-                        return out
-                    }
-                    let rawName = cfg.channelName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !rawName.isEmpty else { return [] }
-                    let formatted = shouldFormatPeople
-                        ? formattedPeopleName(from: rawName, format: cfg.nameFormat, casing: cfg.nameCasing)
-                        : rawName
-                    return [(channel, formatted)]
-                }()
+                let namesToSend = sennheiserNamesToSend(
+                    cfg, nodeId: nodeId, graph: graph, context: context, channel: channel, channelCount: channelCount)
                 guard !namesToSend.isEmpty else {
                     reportRunStatus(.failed("There's no channel name to send."), nodeId: nodeId)
                     return
@@ -791,9 +736,7 @@ enum GraphActionExecutor {
                     reportRunStatus(.failed(unsupportedMessage), nodeId: nodeId)
                     return
                 }
-                let clamped = min(42, max(-3, cfg.gainDb))
-                let stepped = (clamped / 3).rounded() * 3
-                let message: [String: Any] = ["rx\(channel)": ["gain": stepped]]
+                let message: [String: Any] = ["rx\(channel)": ["gain": sennheiserGain(cfg.gainDb)]]
 
                 reportRunStatus(.running, nodeId: nodeId)
                 Task {
@@ -911,6 +854,104 @@ enum GraphActionExecutor {
         }
     }
 
+    /// The channel names a node would send now, from its links or its own settings.
+    static func shureNamesToSend(
+        _ cfg: DashboardGraph.ShureSendActionConfig, nodeId: UUID, graph: DashboardGraph, context: ExecutionContext?,
+        channelCount shureChannelCount: Int
+    ) -> [(channel: Int, name: String)] {
+        let linkedNames = (context?.linkedSourceTextsForDestinationNode?(nodeId, graph) ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let linkedName = linkedNames.first
+        let shouldFormatPeople = linkedName == nil && cfg.channelNameSource == "people"
+        if !linkedNames.isEmpty {
+            let explicit = linkedNames.compactMap { raw -> (channel: Int, name: String)? in
+                guard let channel = cfg.channelAssignments[raw], (1...shureChannelCount).contains(channel) else { return nil }
+                return (channel, raw)
+            }
+            if !explicit.isEmpty {
+                return explicit
+            }
+
+            let startChannels = ([cfg.channelIndex] + cfg.additionalChannelIndices)
+                .map { max(1, $0) }
+                .filter { $0 <= shureChannelCount }
+                .sorted()
+            let uniqueStartChannels = Array(NSOrderedSet(array: startChannels)) as? [Int] ?? [max(1, cfg.channelIndex)]
+            var remaining = linkedNames[...]
+            var out: [(channel: Int, name: String)] = []
+            for (index, startChannel) in uniqueStartChannels.enumerated() {
+                let endExclusive = index + 1 < uniqueStartChannels.count
+                    ? min(uniqueStartChannels[index + 1], shureChannelCount + 1)
+                    : shureChannelCount + 1
+                guard endExclusive > startChannel else { continue }
+                let capacity = endExclusive - startChannel
+                for offset in 0..<capacity {
+                    guard let nextName = remaining.popFirst() else { return out }
+                    out.append((startChannel + offset, nextName))
+                }
+            }
+            return out
+        }
+        let rawName = cfg.channelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawName.isEmpty else { return [] }
+        let formatted = shouldFormatPeople
+            ? formattedPeopleName(from: rawName, format: cfg.nameFormat, casing: cfg.nameCasing)
+            : rawName
+        return [(max(1, cfg.channelIndex), formatted)]
+    }
+
+    /// The channel names a node would send now, from its links or its own settings.
+    static func sennheiserNamesToSend(
+        _ cfg: DashboardGraph.SennheiserSendActionConfig, nodeId: UUID, graph: DashboardGraph, context: ExecutionContext?,
+        channel: Int, channelCount: Int
+    ) -> [(channel: Int, name: String)] {
+        let linkedNames = (context?.linkedSourceTextsForDestinationNode?(nodeId, graph) ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let linkedName = linkedNames.first
+        let shouldFormatPeople = linkedName == nil && cfg.channelNameSource == "people"
+        if !linkedNames.isEmpty {
+            let explicit = linkedNames.compactMap { raw -> (channel: Int, name: String)? in
+                guard let assignedChannel = cfg.channelAssignments[raw], (1...channelCount).contains(assignedChannel) else { return nil }
+                return (assignedChannel, raw)
+            }
+            if !explicit.isEmpty {
+                return explicit
+            }
+
+            let startChannels = ([channel] + cfg.additionalChannelIndices)
+                .map { min(max(1, $0), channelCount) }
+                .sorted()
+            let uniqueStartChannels = Array(NSOrderedSet(array: startChannels)) as? [Int] ?? [channel]
+            var remaining = linkedNames[...]
+            var out: [(channel: Int, name: String)] = []
+            for (index, startChannel) in uniqueStartChannels.enumerated() {
+                let endExclusive = index + 1 < uniqueStartChannels.count
+                    ? min(uniqueStartChannels[index + 1], channelCount + 1)
+                    : channelCount + 1
+                guard endExclusive > startChannel else { continue }
+                let capacity = endExclusive - startChannel
+                for offset in 0..<capacity {
+                    guard let nextName = remaining.popFirst() else { return out }
+                    out.append((startChannel + offset, nextName))
+                }
+            }
+            return out
+        }
+        let rawName = cfg.channelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawName.isEmpty else { return [] }
+        let formatted = shouldFormatPeople
+            ? formattedPeopleName(from: rawName, format: cfg.nameFormat, casing: cfg.nameCasing)
+            : rawName
+        return [(channel, formatted)]
+    }
+
+    /// Sennheiser receivers take gain in 3 dB steps.
+    static func sennheiserGain(_ gainDb: Double) -> Double {
+        (min(42, max(-3, gainDb)) / 3).rounded() * 3
+    }
+
     /// Back-compat: notification-based execution.
     static func postExecute(actionKey: String, nodeId: UUID, graph: DashboardGraph) {
         execute(actionKey: actionKey, nodeId: nodeId, graph: graph, context: nil)
@@ -924,7 +965,8 @@ enum GraphActionExecutor {
         externalDeviceId: UUID,
         deviceAny: Any,
         rundownSnapshotTitles: [String],
-        snapshotNameEdits: [Int: String] = [:]
+        snapshotNameEdits: [Int: String] = [:],
+        isSandboxed: Bool = false
     ) {
         // Merge caller edits with any per-device stored edits (so Send-All matches destination node list).
         var mergedEdits = extractSnapshotNameEdits(deviceAny)
@@ -985,6 +1027,11 @@ enum GraphActionExecutor {
             ]
         }
 
+        guard !isSandboxed, !AutomationSandbox.shared.isOn else {
+            holdBackInSandbox(consoleLines: commands.map(sandboxText(of:)), deviceId: externalDeviceId)
+            return
+        }
+
         postSendAllDebug("Snapshots: commands=\(commands.count) model=\(modelId)")
         postSendAllDebug("Snapshots: executing cmds for id=\(externalDeviceId.uuidString.prefix(6))")
 
@@ -1008,7 +1055,7 @@ enum GraphActionExecutor {
         )
     }
 
-    private static func buildMIDIBytes(from cfg: DashboardGraph.MIDISendActionConfig) -> [UInt8] {
+    static func buildMIDIBytes(from cfg: DashboardGraph.MIDISendActionConfig) -> [UInt8] {
         let channel = UInt8(max(0, min(15, cfg.channel - 1)))
         let note = UInt8(max(0, min(127, cfg.note)))
         let velocity = UInt8(max(0, min(127, cfg.velocity)))
@@ -1054,7 +1101,7 @@ enum GraphActionExecutor {
         return result
     }
 
-    private static func hexString(_ bytes: [UInt8]) -> String {
+    static func hexString(_ bytes: [UInt8]) -> String {
         bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
     }
 
@@ -1074,7 +1121,7 @@ enum GraphActionExecutor {
         }
     }
 
-    private static func resolvedSmartLightAction(
+    static func resolvedSmartLightAction(
         config: DashboardGraph.SmartLightActionConfig,
         nodeId: UUID,
         graph: DashboardGraph,
@@ -1121,7 +1168,8 @@ enum GraphActionExecutor {
     static func sendConsoleChannelAssignments(
         externalDeviceId: UUID,
         deviceAny: Any,
-        peopleLabelsInOrder: [String]
+        peopleLabelsInOrder: [String],
+        isSandboxed: Bool = false
     ) {
         let items = buildAssignmentWorkItems(deviceAny: deviceAny, peopleLabelsInOrder: peopleLabelsInOrder)
         guard !items.isEmpty else {
@@ -1133,6 +1181,11 @@ enum GraphActionExecutor {
 
         let commands: [GraphCommand] = items.map { item in
             .console(.setChannelName(externalDeviceId: externalDeviceId, channel: item.channel, name: item.name))
+        }
+
+        guard !isSandboxed, !AutomationSandbox.shared.isOn else {
+            holdBackInSandbox(consoleLines: commands.map(sandboxText(of:)), deviceId: externalDeviceId)
+            return
         }
 
         Task { @MainActor in
@@ -1232,6 +1285,9 @@ enum GraphActionExecutor {
                 let delayMs = (note.userInfo?[GraphSendAllUserInfoKeys.delayMs] as? Double) ?? 0
                 let includeAssignments = (note.userInfo?[GraphSendAllUserInfoKeys.includeAssignments] as? Bool) ?? true
                 let includeSnapshots = (note.userInfo?[GraphSendAllUserInfoKeys.includeSnapshots] as? Bool) ?? true
+                // Decided now: consoles further down the list are reached after a delay.
+                let isSandboxed = (note.userInfo?[GraphSendAllUserInfoKeys.isSandboxed] as? Bool) == true
+                    || AutomationSandbox.shared.isOn
                 // De-dupe on ids + delay + snapshots flag only. This prevents double snapshot sends when a second
                 // post flips includeAssignments without changing snapshot intent.
                 let stableIds = orderedIds.map { $0.uuidString }.sorted().joined(separator: ",")
@@ -1295,7 +1351,8 @@ enum GraphActionExecutor {
                                 sendConsoleChannelAssignments(
                                     externalDeviceId: consoleId,
                                     deviceAny: devAny,
-                                    peopleLabelsInOrder: peopleLabels
+                                    peopleLabelsInOrder: peopleLabels,
+                                    isSandboxed: isSandboxed
                                 )
                             }
                         }
@@ -1324,7 +1381,8 @@ enum GraphActionExecutor {
                                         externalDeviceId: consoleId,
                                         deviceAny: devAny,
                                         rundownSnapshotTitles: consoleTitles,
-                                        snapshotNameEdits: edits
+                                        snapshotNameEdits: edits,
+                                        isSandboxed: isSandboxed
                                     )
                                 }
                             }

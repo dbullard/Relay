@@ -74,6 +74,7 @@ final class SpectrogramController: ObservableObject {
         let enabledChanged = newSettings.isEnabled  != settings.isEnabled
         let scaleChanged   = newSettings.frequencyScale != settings.frequencyScale
             || newSettings.levelScale != settings.levelScale
+            || newSettings.rangeCalibrationDb != settings.rangeCalibrationDb
 
         settings = newSettings
 

@@ -121,6 +121,11 @@ struct SpectrogramTileView: View {
             let m = effectiveModel(Self.resolveModel(module: module))
             controller.updateSettings(m)
         }
+        .onChange(of: model.rangeCalibrationDb) { _, _ in
+            // Calibrated in Settings: neither the module nor the tab changes.
+            guard !isLANSnapshotRendering else { return }
+            controller.updateSettings(effectiveModel(Self.resolveModel(module: module)))
+        }
         .onChange(of: isLiveMode) { _, newValue in
             guard !isLANSnapshotRendering else { return }
             let m = effectiveModel(Self.resolveModel(module: module))
@@ -133,7 +138,7 @@ struct SpectrogramTileView: View {
     private func linkedRTAModel() -> RTAModuleModel? {
         for tile in tab.tiles {
             for module in tile.modules ?? [] {
-                if case .rta(let m) = module.kind { return m }
+                if case .rta(let m) = module.kind { return m.followingInputCalibration() }
             }
         }
         return nil
@@ -148,6 +153,7 @@ struct SpectrogramTileView: View {
         m.dBRangeLow = rta.dBRangeLow
         m.dBRangeHigh = rta.dBRangeHigh
         m.levelScale = rta.levelScale
+        m.rangeCalibrationDb = rta.rangeCalibrationDb
         return m
     }
 
@@ -335,7 +341,7 @@ struct SpectrogramTileView: View {
     }
 
     private static func resolveModel(module: DashboardModuleModel) -> SpectrogramModuleModel {
-        if case .spectrograph(let m) = module.kind { return m }
+        if case .spectrograph(let m) = module.kind { return m.followingInputCalibration() }
         return SpectrogramModuleModel()
     }
 }

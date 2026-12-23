@@ -1,0 +1,45 @@
+namespace Relay.Core;
+
+/// <summary>What this app knows about each kind of module Relay can save.</summary>
+public sealed record ModuleKindInfo(string Type, string Title, double MinHeight, double MinWidth, bool OnWindows = false);
+
+public static class ModuleKinds
+{
+    // Sizes match DashboardModuleSizing in Relay for Mac, so a tile's modules land in the same places.
+    private static readonly Dictionary<string, ModuleKindInfo> All = new ModuleKindInfo[]
+    {
+        new("time", "Time", 60, 120, true),
+        new("text", "Text", 72, 60, true),
+        new("person", "Person", 84, 120, true),
+        new("image", "Image", 120, 80, true),
+        new("separator", "Separator", 6, 6, true),
+        new("pcoRundown", "PCO Rundown", 96, 220, true),
+        new("pcoTeamAssignments", "PCO Team Assignments", 96, 180),
+        new("rosterTeamAssignments", "Roster Team Assignments", 96, 180),
+        new("pcoLive", "Planning Center LIVE", 110, 160),
+        new("shureWireless", "Shure", 110, 150),
+        new("shureOverview", "Shure Overview", 110, 200),
+        new("sennheiserWireless", "Sennheiser", 110, 150),
+        new("proPresenter", "ProPresenter", 88, 190),
+        new("resolume", "Resolume", 72, 160),
+        new("timecode", "Timecode", 60, 140),
+        new("dawTransport", "DAW Transport", 60, 210),
+        new("proToolsTransport", "DAW Transport", 60, 210),
+        new("rosterPicker", "Picker", 72, 160),
+        new("document", "Document", 120, 80),
+        new("ndi", "NDI Feed", 120, 80),
+        new("webpage", "Webpage", 120, 80),
+        new("youtubeStreamMonitor", "YouTube Stream Monitor", 96, 160),
+        new("liveTranscription", "Live Transcription", 160, 180),
+        new("dbReader", "SPL Meter", 180, 140),
+        new("button", "Button", 64, 60),
+        new("rta", "RTA", 120, 160),
+        new("spectrograph", "Spectrograph", 120, 160),
+        new("consoleMeters", "Console Meters", 140, 120),
+        new("klangCue", "KLANG Cue", 120, 160),
+        new("musicPlayer", "Music Player", 200, 220),
+    }.ToDictionary(k => k.Type);
+
+    public static ModuleKindInfo Info(string type) =>
+        All.TryGetValue(type, out var info) ? info : new(type, "Newer module", 72, 120);
+}

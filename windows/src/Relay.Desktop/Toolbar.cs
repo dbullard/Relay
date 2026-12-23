@@ -1,0 +1,151 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Relay.Core;
+
+namespace Relay.Desktop;
+
+/// <summary>One thing the person can do, shared by the toolbar's menu, its shortcut and the command palette.</summary>
+public sealed record Command(
+    string Title, string Icon, Action Run, KeyGesture? Keys = null, Func<bool>? Enabled = null, Func<bool>? Checked = null, bool InMenu = true)
+{
+    /// <summary>Draws a line above this one in the menu.</summary>
+    public bool StartsGroup { get; init; }
+    public bool CanRun => Enabled?.Invoke() ?? true;
+
+    public MenuItem MenuItem()
+    {
+        var item = new MenuItem
+        {
+            Header = Title, InputGesture = Keys, IsEnabled = CanRun,
+            Icon = Checked?.Invoke() == true ? Ui.Icon(Icons.Check, 13) : Ui.Icon(Icon, 13, Ui.Secondary),
+        };
+        item.Click += (_, _) => Run();
+        return item;
+    }
+}
+
+/// <summary>The floating bar at the top.</summary>
+public sealed class Toolbar : UserControl
+{
+    public sealed record State(bool SidebarOpen, bool InspectorOpen);
+    public sealed record Actions(
+        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize);
+
+    private readonly DashboardSession session;
+    private readonly IReadOnlyList<Command> commands;
+    private readonly Actions actions;
+    private readonly Func<State> state;
+
+    public Toolbar(DashboardSession session, IReadOnlyList<Command> commands, Actions actions, Func<State> state)
+    {
+        (this.session, this.commands, this.actions, this.state) = (session, commands, actions, state);
+        session.Changed += _ => Refresh();
+        Refresh();
+    }
+
+    public void Refresh()
+    {
+        var now = state();
+        var canvas = Ui.Button(Ui.Text("Canvas", 12.5, 600, Brushes.White), () => { }, null, 17, Ui.Selected);
+        var automation = Ui.Button(Ui.Text("Automation", 12.5, 500), () => { }, null, 17);
+        automation.IsEnabled = false;
+        foreach (var b in new[] { canvas, automation }) (b.Height, b.Padding) = (34, new(13, 0));
+        var automationHolder = new Border { Child = automation, Background = Brushes.Transparent };
+        ToolTip.SetTip(automationHolder, "Automation isn't on Windows yet. Cues in this dashboard are kept as they are.");
+        var modes = new Border { Child = Ui.Row(0, canvas, automationHolder), Background = Ui.Fill, CornerRadius = new(18), Padding = new(1), VerticalAlignment = VerticalAlignment.Center };
+
+        var undo = Ui.Disc(Icons.Undo, session.UndoName is { } u ? $"Undo {u} (Ctrl+Z)" : "Undo (Ctrl+Z)", session.Undo);
+        var redo = Ui.Disc(Icons.Redo, session.RedoName is { } r ? $"Redo {r} (Ctrl+Y)" : "Redo (Ctrl+Y)", session.Redo);
+        undo.IsEnabled = session.UndoName is not null && !session.IsLive;
+        redo.IsEnabled = session.RedoName is not null && !session.IsLive;
+
+        var tabs = Ui.Row(4);
+        if (session.File is { } file)
+            for (int i = 0; i < file.Tabs.Count; i++) tabs.Children.Add(Tab(file, i));
+        var strip = new ScrollViewer
+        {
+            Content = tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        strip.PointerWheelChanged += (_, e) =>
+        {
+            strip.Offset = strip.Offset.WithX(strip.Offset.X - (e.Delta.Y + e.Delta.X) * 50);
+            e.Handled = true;
+        };
+
+        var live = Ui.Button(Ui.Row(7, Ui.Icon(Icons.Play, 11, Ui.Red, filled: true), Ui.Text("Live", 12.5, 600)), actions.ToggleLive,
+            session.IsLive ? "Exit Live Mode (Ctrl+L)" : "Enter Live Mode (Ctrl+L)", 18, session.IsLive ? Ui.Selected : Ui.White(0.05));
+        (live.Height, live.Padding, live.BorderBrush, live.BorderThickness, live.IsEnabled) = (36, new(14, 0), Ui.White(0.08), new(1), session.IsOpen);
+
+        var newTab = Ui.Disc(Icons.NewTab, "New Tab (Ctrl+T)", actions.NewTab);
+        newTab.IsEnabled = session.IsOpen && !session.IsLive;
+        var more = Ui.Disc(Icons.More, "More", () => { });
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        menu.Opening += (_, _) => FillMenu(menu);
+        more.Flyout = menu;
+
+        var left = Ui.Row(8, Ui.Disc(Icons.Sidebar, now.SidebarOpen ? "Hide Sidebar" : "Show Sidebar", actions.ToggleSidebar, now.SidebarOpen),
+            modes, Ui.Divider(true), undo, redo);
+        var right = Ui.Row(8, newTab, live, more,
+            Ui.Disc(Icons.Inspector, now.InspectorOpen ? "Hide Inspector" : "Show Inspector", actions.ToggleInspector, now.InspectorOpen));
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Margin = new(14, 8), Children = { left, strip, right } };
+        Grid.SetColumn(strip, 1);
+        Grid.SetColumn(right, 2);
+        Content = Ui.Glass(grid, 27);
+    }
+
+    private void FillMenu(MenuFlyout menu)
+    {
+        menu.Items.Clear();
+        foreach (var command in commands.Where(c => c.InMenu))
+        {
+            if (command.StartsGroup) menu.Items.Add(new Separator());
+            menu.Items.Add(command.MenuItem());
+        }
+    }
+
+    private Button Tab(DashboardFile file, int index)
+    {
+        var tab = file.Tabs[index];
+        bool on = index == session.TabIndex;
+        var name = Ui.Text(tab.Name.Length > 0 ? tab.Name : $"Tab {index + 1}", 12.5, on ? 600 : 500, on ? Ui.Primary : Ui.Secondary);
+        (name.MaxWidth, name.TextTrimming) = (180, TextTrimming.CharacterEllipsis);
+        var content = Ui.Row(7, name);
+        if (tab.IsLinked) content.Children.Insert(0, Ui.Icon(Icons.Lock, 11, Ui.Secondary));
+        if (on)
+        {
+            var (w, h) = file.CanvasSize(tab);
+            var size = Ui.Text($"{w:N0}×{h:N0}", 10.5, 400, Ui.Tertiary);
+            size.FontFeatures = FontFeatureCollection.Parse("tnum");
+            content.Children.Add(size);
+            if (file.Tabs.Count > 1 && session.CanEdit) content.Children.Add(Ui.Glyph(Icons.Close, "Delete Tab", () => actions.DeleteTab(index), size: 9));
+        }
+        var pill = Ui.Button(content, () => session.SelectTab(index), null, 15, on ? Ui.Selected : null);
+        (pill.Height, pill.Padding) = (30, new(12, 0));
+        AutomationProperties.SetName(pill, name.Text!);
+        pill.DoubleTapped += (_, _) => actions.RenameTab(index);
+        MenuItem Item(string title, Action action, bool enabled = true)
+        {
+            var item = new MenuItem { Header = title, IsEnabled = enabled };
+            item.Click += (_, _) => action();
+            return item;
+        }
+        bool editable = !tab.IsLinked && !session.IsLive;
+        pill.ContextMenu = new ContextMenu
+        {
+            Items =
+            {
+                Item("Rename Tab…", () => actions.RenameTab(index), editable),
+                Item("Canvas Size…", () => { session.SelectTab(index); actions.CanvasSize(); }, editable),
+                new Separator(),
+                Item("Delete Tab", () => actions.DeleteTab(index), editable && file.Tabs.Count > 1),
+            },
+        };
+        return pill;
+    }
+}

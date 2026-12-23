@@ -1,0 +1,426 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using Relay.Core;
+using Xunit;
+
+namespace Relay.Tests;
+
+public class DashboardFileTests
+{
+    private static DashboardFile Parse(string json) => DashboardFile.Parse(Encoding.UTF8.GetBytes(json));
+
+    private const string FromAMac = """
+    {
+      "version": 5, "selectedTabIndex": 1, "fromTheFuture": { "a": [1, 2.50, null] },
+      "graph": { "nodes": [{ "id": "6E1F0B1C-0000-4000-8000-000000000001", "x": 0.1 }] },
+      "tabs": [
+        { "id": "A", "name": "Café", "tiles": [] },
+        { "id": "B", "name": "Main", "canvasSize": [1728, 1117], "unknownTabField": true, "tiles": [
+          { "id": "T1", "name": "", "kind": { "type": "empty" }, "offset": [80, 120], "size": [420, 300], "backgroundStyle": "system",
+            "newTileField": "keep me",
+            "modules": [
+              { "id": "M1", "order": 1, "kind": { "type": "rta", "rta": { "bands": 31, "secret": 9007199254740993 } } },
+              { "id": "M2", "order": 0, "kind": { "type": "text", "text": { "id": "X", "content": ["Hi ", { "SwiftUI.Font": "abc" }, "there", {}] } } }
+            ] }
+        ] }
+      ]
+    }
+    """;
+
+    [Fact]
+    public void Saving_without_changes_keeps_everything_this_app_does_not_know()
+    {
+        var before = JsonNode.Parse(FromAMac);
+        var after = JsonNode.Parse(Parse(FromAMac).ToBytes());
+        Assert.True(JsonNode.DeepEquals(before, after));
+        Assert.Contains("9007199254740993", Encoding.UTF8.GetString(Parse(FromAMac).ToBytes()));
+        Assert.Contains("Café", Encoding.UTF8.GetString(Parse(FromAMac).ToBytes()));
+    }
+
+    [Fact]
+    public void Editing_a_tile_changes_only_that_value()
+    {
+        var session = new DashboardSession();
+        session.Open(Parse(FromAMac), null);
+        session.SelectTile("T1");
+        session.EditTile("Rename", t => t.Name = "New");
+        var expected = JsonNode.Parse(FromAMac)!;
+        expected["tabs"]![1]!["tiles"]![0]!["name"] = "New";
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(session.File!.ToBytes())));
+    }
+
+    [Fact]
+    public void Reads_what_the_mac_wrote()
+    {
+        var file = Parse(FromAMac);
+        var tab = file.Tabs[file.SelectedTabIndex];
+        var tile = tab.Tiles.Single();
+        Assert.Equal((1728, 1117), file.CanvasSize(tab));
+        Assert.Equal((80, 120, 420, 300), (tile.X, tile.Y, tile.Width, tile.Height));
+        Assert.Equal(["text", "rta"], tile.Modules.Select(m => m.Type));
+        Assert.Equal(("Hi there", true), RichText.Read(tile.Modules[0].Settings["content"]));
+        Assert.False(tile.Modules[1].Kind.OnWindows);
+        Assert.Equal(12, tile.ContentPadding);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("""{"tabs": []}""")]
+    [InlineData("""{"tabs": [{"id":"A","id":"B"}]}""")]
+    public void A_file_that_is_not_a_dashboard_is_refused(string text) =>
+        Assert.Throws<DashboardFileException>(() => Parse(text));
+
+    [Fact]
+    public void Values_of_the_wrong_type_count_as_missing()
+    {
+        var file = Parse("""{"tabs":[{"id":"A","name":7,"tiles":[{"id":"T","size":"big","offset":[1],"modules":[{"order":"x","kind":{"type":"time"},"timeConfig":[]}]}, 5]}]}""");
+        var tile = file.Tabs[0].Tiles.Single();
+        Assert.Equal((0, TileModel.DefaultWidth), (tile.X, tile.Width));
+        Assert.Equal("clock", TimeSettings.From(tile.Modules[0]).Mode);
+    }
+
+    [Fact]
+    public void Old_tiles_gain_the_module_they_showed()
+    {
+        var file = Parse("""{"tabs":[{"id":"A","name":"","tiles":[{"id":"T","kind":"time","offset":[0,0]},{"id":"P","kind":{"type":"person","person":{"name":"Sam Lee"}},"offset":[0,0]}]}]}""");
+        Assert.Equal(["time", "person"], file.Tabs[0].Tiles.Select(t => t.Modules.Single().Type));
+    }
+
+    [Fact]
+    public void Saving_replaces_the_file_and_a_failed_save_leaves_it_alone()
+    {
+        string folder = Directory.CreateTempSubdirectory("relay-tests").FullName;
+        try
+        {
+            string path = Path.Combine(folder, "a.relay");
+            File.WriteAllText(path, "old");
+            DashboardFile.CreateNew().Save(path);
+            Assert.Single(DashboardFile.Load(path).Tabs);
+            Assert.Equal([path], Directory.GetFiles(folder));
+            Assert.Throws<DashboardFileException>(() => DashboardFile.CreateNew().Save(Path.Combine(folder, "missing", "b.relay")));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    /// <summary>
+    /// The same file is opened by WindowsDashboardContractTests in the Mac's test suite. To change it on
+    /// purpose, run the tests with RELAY_UPDATE_FIXTURES=1.
+    /// </summary>
+    [Fact]
+    public void The_file_the_mac_tests_open_is_what_this_app_writes()
+    {
+        var written = MadeOnWindows.Create();
+        if (Environment.GetEnvironmentVariable("RELAY_UPDATE_FIXTURES") == "1")
+        {
+            string target = Path.Combine(MadeOnWindows.RepositoryRoot(), "RelayTests", "Fixtures", "made-on-windows.relay");
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllBytes(target, written.ToBytes());
+        }
+        var saved = JsonNode.Parse(File.ReadAllBytes(Path.Combine(MadeOnWindows.RepositoryRoot(), "RelayTests", "Fixtures", "made-on-windows.relay")));
+        Assert.True(JsonNode.DeepEquals(MadeOnWindows.WithoutIds(saved!), MadeOnWindows.WithoutIds(written.Root)));
+    }
+}
+
+/// <summary>A dashboard made only with what this app can do, touching every setting it writes.</summary>
+public static class MadeOnWindows
+{
+    public static DashboardFile Create()
+    {
+        var session = new DashboardSession();
+        session.New();
+        void Module(JsonObject module, Action<ModuleModel>? change = null)
+        {
+            session.AddModule(module);
+            if (change is not null) session.Edit("x", () => change(session.SelectedTile!.Modules[^1]));
+        }
+
+        session.RenameTab("Service");
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Clock");
+        Module(ModuleModel.CreateTime());
+        session.EditTile("x", t =>
+        {
+            t.ShowsTitle = true;
+            t.SetTitleStyle("style", "bar");
+            t.Json["backgroundGradient"] = new JsonObject
+            {
+                ["startColor"] = RelayColor.Black.ToJson(), ["endColor"] = new RelayColor(0.04, 0.52, 1, 0.28).ToJson(), ["direction"] = "downRight",
+            };
+            t.Json["border"] = new JsonObject { ["color"] = RelayColor.White.Faded(0.35).ToJson(), ["width"] = 2.0 };
+            t.Json["glow"] = new JsonObject { ["color"] = new RelayColor(0.04, 0.52, 1).ToJson(), ["strength"] = "medium" };
+            t.Json["collapse"] = "down";
+        });
+        session.SetDefaultStyle();
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Notes");
+        Module(ModuleModel.CreateText("Doors at 9:00"), m => m.Settings["header"] = "Notes");
+        Module(ModuleModel.CreateSeparator(), m => m.Settings["color"] = RelayColor.White.ToJson());
+        Module(ModuleModel.CreateImage(), m => m.Settings["backgroundColor"] = RelayColor.Black.ToJson());
+        session.EditTile("x", t =>
+        {
+            foreach (var (key, value) in new (string, JsonNode)[]
+            {
+                ("textFontSize", 30.0), ("textFontWeight", "bold"), ("textColor", RelayColor.White.ToJson()), ("textCapitalization", "uppercase"),
+                ("textJustification", "center"), ("textVerticalAlignment", "bottom"), ("contentPadding", 12.0), ("moduleSpacing", 8.0), ("moduleLayout", "horizontal"),
+            }) t.Json[key] = value;
+            t.SetBackground(new(0.1, 0.2, 0.3));
+        });
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Host");
+        Module(ModuleModel.CreatePerson("Sam", "Lee", "Host"), m =>
+        {
+            m.Settings["headerPosition"] = "bottom";
+            m.Settings["nameStyle"] = "firstName";
+        });
+        Module(ModuleModel.CreateTime("countdown"), m =>
+        {
+            m.TimeConfig["autoStartCountdownInLiveMode"] = true;
+            m.TimeConfig["countdownSeconds"] = 600;
+        });
+        Module(ModuleModel.CreateTime("timer"), m =>
+        {
+            m.TimeConfig["timerElapsedAlertThresholdSeconds"] = 300;
+            m.TimeConfig["timerElapsedAlertColor"] = new RelayColor(1, 0.5, 0).ToJson();
+        });
+        session.AddGuide(true, 960);
+        session.AddGuide(false, 540);
+        session.AddTab();
+        session.SetCanvasSize(1280, 720);
+        return session.File!;
+    }
+
+    public static JsonNode WithoutIds(JsonNode node)
+    {
+        var copy = node.DeepClone();
+        void Clear(JsonNode? n)
+        {
+            if (n is JsonObject o)
+            {
+                if (o.ContainsKey("id")) o["id"] = "";
+                foreach (var (_, child) in o) Clear(child);
+            }
+            else if (n is JsonArray a) foreach (var child in a) Clear(child);
+        }
+        Clear(copy);
+        return JsonNode.Parse(copy.ToJsonString())!;
+    }
+
+    public static string RepositoryRoot([System.Runtime.CompilerServices.CallerFilePath] string here = "")
+    {
+        var folder = new DirectoryInfo(Path.GetDirectoryName(here)!);
+        while (folder is not null && !Directory.Exists(Path.Combine(folder.FullName, "RelayTests"))) folder = folder.Parent;
+        return folder?.FullName ?? throw new DirectoryNotFoundException("The repository isn't above this test.");
+    }
+}
+
+public class SessionTests
+{
+    private static DashboardSession Open()
+    {
+        var session = new DashboardSession();
+        session.New();
+        return session;
+    }
+
+    [Fact]
+    public void Undo_returns_to_saved()
+    {
+        var session = Open();
+        Assert.False(session.HasUnsavedChanges);
+        session.AddTile();
+        Assert.True(session.HasUnsavedChanges);
+        session.Undo();
+        Assert.False(session.HasUnsavedChanges);
+        Assert.Empty(session.Tab!.Tiles);
+        session.Redo();
+        Assert.Single(session.Tab!.Tiles);
+        Assert.True(session.HasUnsavedChanges);
+    }
+
+    [Fact]
+    public void Typing_is_one_undo_step()
+    {
+        var session = Open();
+        session.AddTile();
+        foreach (string name in new[] { "N", "No", "Not" }) session.EditTile("Rename Tile", t => t.Name = name, key: "name");
+        session.Undo();
+        Assert.Equal("Tile 1", session.SelectedTile!.Name);
+    }
+
+    [Fact]
+    public void New_tiles_take_free_space_near_the_middle_of_the_view()
+    {
+        var session = Open();
+        for (int i = 0; i < 8; i++) session.AddTile((400, 400));
+        var tiles = session.Tab!.Tiles.ToList();
+        Assert.Equal(Enumerable.Range(1, 8).Select(i => $"Tile {i}"), tiles.Select(t => t.Name));
+        foreach (var a in tiles)
+        {
+            Assert.True(a.X >= 0 && a.Y >= 0 && a.X + a.Width <= 1920 && a.Y + a.Height <= 1080);
+            Assert.DoesNotContain(tiles, b => b.Id != a.Id && a.X < b.X + b.Width && b.X < a.X + a.Width && a.Y < b.Y + b.Height && b.Y < a.Y + a.Height);
+        }
+        Assert.True(Math.Abs(tiles[0].X + 130 - 400) <= 10 && Math.Abs(tiles[0].Y + 100 - 400) <= 10);
+    }
+
+    [Fact]
+    public void Copies_get_ids_of_their_own()
+    {
+        var session = Open();
+        session.AddTile(module: ModuleModel.CreateText());
+        session.DuplicateSelectedTile();
+        session.CopySelectedTile();
+        session.PasteTile();
+        session.DuplicateModule(session.SelectedTile!.Modules[0].Id);
+        var ids = session.Tab!.Tiles.SelectMany(t => t.Modules.SelectMany(m => new[] { m.Id, m.Settings.Str("id")! }).Append(t.Id)).ToList();
+        Assert.Equal(11, ids.Count);
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+    }
+
+    [Fact]
+    public void Modules_can_be_moved_and_deleted()
+    {
+        var session = Open();
+        session.AddTile();
+        session.AddModule(ModuleModel.CreateText());
+        session.AddModule(ModuleModel.CreateTime());
+        session.AddModule(ModuleModel.CreateSeparator());
+        session.MoveModule(session.SelectedTile!.Modules[2].Id, 0);
+        Assert.Equal(["separator", "text", "time"], session.SelectedTile!.Modules.Select(m => m.Type));
+        session.DeleteModule(session.SelectedTile!.Modules[1].Id);
+        Assert.Equal([0, 1], session.SelectedTile!.Modules.Select(m => m.Order));
+        session.Undo();
+        session.Undo();
+        Assert.Equal(["text", "time", "separator"], session.SelectedTile!.Modules.Select(m => m.Type));
+    }
+
+    [Fact]
+    public void Tabs_linked_to_a_mac_and_live_mode_cannot_be_edited()
+    {
+        var session = Open();
+        session.AddTile();
+        session.SetLive(true);
+        session.AddTile();
+        session.Undo();
+        Assert.Single(session.Tab!.Tiles);
+        session.SetLive(false);
+        session.Tab!.Json["syncGroupID"] = "G";
+        session.AddTile();
+        session.RenameTab("x");
+        session.DeleteTab();
+        Assert.Single(session.Tab!.Tiles);
+        Assert.Equal("Tab 1", session.Tab!.Name);
+    }
+
+    [Fact]
+    public void Tiles_this_app_cannot_fully_read_are_not_duplicated()
+    {
+        var session = Open();
+        session.AddTile(module: new JsonObject { ["id"] = "B", ["kind"] = new JsonObject { ["type"] = "button" } });
+        session.DuplicateSelectedTile();
+        Assert.Single(session.Tab!.Tiles);
+    }
+
+    [Fact]
+    public void Style_carries_the_look_but_not_the_modules()
+    {
+        var session = Open();
+        session.AddTile(module: ModuleModel.CreateText());
+        session.EditTile("x", t => { t.CornerRadius = 30; t.Json["textFontSize"] = 40; });
+        session.CopyStyle();
+        session.AddTile();
+        session.PasteStyle();
+        Assert.Equal((30, 40, 0), (session.SelectedTile!.CornerRadius, session.SelectedTile.TextFontSize, session.SelectedTile.Modules.Count));
+        session.ResetStyle();
+        Assert.Equal(12, session.SelectedTile.CornerRadius);
+        Assert.Null(session.SelectedTile.TextFontSize);
+    }
+}
+
+public class LayoutTests
+{
+    private static IReadOnlyList<ModuleModel> Modules(params JsonObject[] modules) => modules.Select(m => new ModuleModel(m)).ToList();
+
+    [Fact]
+    public void Modules_share_the_height_and_stay_inside_the_tile()
+    {
+        var frames = ModuleLayoutPlan.Frames(Modules(ModuleModel.CreateText(), ModuleModel.CreateTime()), false, 260, 200, 0, 8);
+        Assert.Equal([(0, 96), (104, 96)], frames.Select(f => (f.Y, f.Height)));
+        Assert.All(frames, f => Assert.Equal(260, f.Width));
+    }
+
+    [Theory]
+    [InlineData(false, 60, 40)]
+    [InlineData(true, 60, 40)]
+    [InlineData(false, 260, 200)]
+    [InlineData(true, 1000, 90)]
+    public void Nothing_overlaps_or_goes_missing_however_small_the_tile(bool horizontal, double width, double height)
+    {
+        var frames = ModuleLayoutPlan.Frames(
+            Modules(ModuleModel.CreateText(), ModuleModel.CreateSeparator(), ModuleModel.CreatePerson(), ModuleModel.CreateTime()), horizontal, width, height, 12, 8);
+        double at = 0;
+        foreach (var f in frames)
+        {
+            double start = horizontal ? f.X : f.Y, length = horizontal ? f.Width : f.Height;
+            Assert.True(start >= at - 0.001 && length >= 0);
+            at = start + length;
+        }
+        Assert.True(at <= (horizontal ? width : height) + 0.001);
+    }
+
+    [Fact]
+    public void Dragging_an_edge_leaves_the_opposite_one()
+    {
+        var rect = new TileRect(100, 100, 200, 100);
+        var left = Snapping.Resize(rect, -1, 0, -48, 30, [], 1920, 1080, 6);
+        Assert.Equal(new TileRect(52, 100, 248, 100), left);
+        var tiny = Snapping.Resize(rect, -1, -1, 900, 900, [], 1920, 1080, 0);
+        Assert.Equal((300, 200, TileModel.MinimumSize), (tiny.Right, tiny.Bottom, tiny.Width));
+        Assert.Equal(300, Snapping.Resize(rect, 1, 0, 97, 0, [new(400, 0, 50, 50)], 1920, 1080, 6).Width);
+    }
+}
+
+public class TimeTests
+{
+    [Fact]
+    public void Dates_use_the_patterns_saved_by_the_mac()
+    {
+        var date = new DateTime(2026, 12, 6, 15, 4, 9);
+        var us = CultureInfo.GetCultureInfo("en-US");
+        Assert.Equal("Sun, Dec 6", SwiftDateFormat.Format(date, "EEE, MMM d", us));
+        Assert.Equal("Sunday, Dec 6", SwiftDateFormat.Format(date, "EEEE, MMM d", us));
+        Assert.Equal("3:04:09 PM", SwiftDateFormat.Format(date, "h:mm:ss a", us));
+        Assert.Equal("2026-12-06 o'clock", SwiftDateFormat.Format(date, "yyyy-MM-dd 'o''clock'", us));
+    }
+
+    [Fact]
+    public void Countdowns_count_down_then_over()
+    {
+        var now = new DateTime(2026, 1, 1);
+        var watch = new StopwatchState(() => now);
+        watch.Start();
+        now = now.AddSeconds(59.5);
+        Assert.Equal((1, 0), (watch.Remaining(60), watch.Overrun(60)));
+        watch.Pause();
+        now = now.AddHours(1);
+        Assert.Equal(1, watch.Remaining(60));
+        watch.Start();
+        now = now.AddSeconds(5.6);
+        Assert.Equal((0, 5), (watch.Remaining(60), watch.Overrun(60)));
+    }
+
+    [Theory]
+    [InlineData("5", 300)]
+    [InlineData("5:30", 330)]
+    [InlineData("1:00:00", 3600)]
+    [InlineData("", null)]
+    [InlineData("a:b", null)]
+    [InlineData("-5", null)]
+    [InlineData("999999999", null)]
+    public void Reads_a_typed_length(string text, int? seconds) => Assert.Equal(seconds, TimeSettings.Parse(text));
+}

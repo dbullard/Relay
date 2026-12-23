@@ -12095,6 +12095,8 @@ private func handleActionRunStatus(_ note: Notification) {
     if actionRunStatuses[id] != status {
         actionRunStatuses[id] = status
     }
+    // A console's Test button in sandbox mode: held is all it will say.
+    if status.isHeld { consoleActionRunningNodeIds.remove(id) }
     // A result that never arrives (graph hidden mid-run, a hung request) mustn't leave
     // "Sending…" up for good.
     if status == .running {

@@ -26,7 +26,7 @@ extension DashboardTileEditView {
             if case .person(let personModel) = module.kind {
                 return personModel
             }
-            return PersonTileModel(name: "Person", role: "Role", initials: "P")
+            return PersonTileModel.newTile()
         }()
         let personBinding = Binding<PersonTileModel>(
             get: {
@@ -1077,8 +1077,8 @@ extension DashboardTileEditView {
         let moduleID = module.id
         let currentModel: RTAModuleModel = {
             if let latest = editableModules.first(where: { $0.id == moduleID }),
-               case .rta(let m) = latest.kind { return m }
-            if case .rta(let m) = module.kind { return m }
+               case .rta(let m) = latest.kind { return m.followingInputCalibration() }
+            if case .rta(let m) = module.kind { return m.followingInputCalibration() }
             return RTAModuleModel()
         }()
         let update: (RTAModuleModel) -> Void = { updated in
@@ -1221,21 +1221,15 @@ extension DashboardTileEditView {
             }
             // Level scale and weighting
             let rtaCal = audioCalibrationOffset(for: currentModel.inputID)
-            let rtaShift = currentModel.levelScale == .calibrated ? rtaCal : 0
+            let rtaShift = currentModel.levelScale == .calibrated ? (currentModel.rangeCalibrationDb ?? rtaCal) : 0
             settingsSection("Levels") {
                 ModuleSettingsRow("Scale") {
                     Picker("Scale", selection: Binding(
                         get: { currentModel.levelScale },
                         set: { v in
                             guard v != currentModel.levelScale else { return }
-                            // Keep the same picture framed: move the range and alert thresholds
-                            // by the input's calibration offset.
-                            var u = currentModel
-                            let delta = v == .calibrated ? rtaCal : -rtaCal
-                            u.levelScale = v
-                            u.dBRangeLow += delta; u.dBRangeHigh += delta
-                            u.limitWarningDb += delta; u.limitAlertDb += delta
-                            update(u)
+                            // Keeps the same picture framed.
+                            update(currentModel.switching(to: v, calibration: rtaCal))
                         }
                     )) {
                         ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -1255,10 +1249,8 @@ extension DashboardTileEditView {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
-                if currentModel.levelScale == .calibrated && rtaCal == 0 {
-                    Text("This input isn't calibrated yet, so dB SPL equals dBFS. Calibrate it in Settings › Audio.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if let note = AudioLevelScale.note(for: currentModel.levelScale, calibration: rtaCal) {
+                    ModuleSettingsFootnote(note)
                 }
             }
             // Level Range (threshold controls)
@@ -1290,9 +1282,9 @@ extension DashboardTileEditView {
                             get: { currentModel.dBRangeHigh },
                             set: { v in var u = currentModel; u.dBRangeHigh = v; update(u) }
                         ),
-                        // RTA band energy sums multiple FFT bins, so it can read well above
-                        // 0 dBFS even when no single bin is clipping — allow gaining down further.
-                        in: (-40 + rtaShift)...(30 + rtaShift)
+                        // Bands are on the SPL meter's RMS scale, where a full-scale sine reads
+                        // -3 dB, so there is nothing to show above 0 dBFS.
+                        in: (-40 + rtaShift)...(0 + rtaShift)
                     )
                 }
             }
@@ -1305,8 +1297,8 @@ extension DashboardTileEditView {
         let moduleID = module.id
         let currentModel: SpectrogramModuleModel = {
             if let latest = editableModules.first(where: { $0.id == moduleID }),
-               case .spectrograph(let m) = latest.kind { return m }
-            if case .spectrograph(let m) = module.kind { return m }
+               case .spectrograph(let m) = latest.kind { return m.followingInputCalibration() }
+            if case .spectrograph(let m) = module.kind { return m.followingInputCalibration() }
             return SpectrogramModuleModel()
         }()
         let update: (SpectrogramModuleModel) -> Void = { updated in
@@ -1397,24 +1389,23 @@ extension DashboardTileEditView {
             // Level Range (threshold controls)
             if !currentModel.linkToRTA {
                 let specCal = audioCalibrationOffset(for: currentModel.inputID)
-                let specShift = currentModel.levelScale == .calibrated ? specCal : 0
+                let specShift = currentModel.levelScale == .calibrated ? (currentModel.rangeCalibrationDb ?? specCal) : 0
                 settingsSection("Level range") {
                     ModuleSettingsRow("Scale") {
                         Picker("Scale", selection: Binding(
                             get: { currentModel.levelScale },
                             set: { v in
                                 guard v != currentModel.levelScale else { return }
-                                var u = currentModel
-                                let delta = v == .calibrated ? specCal : -specCal
-                                u.levelScale = v
-                                u.dBRangeLow += delta; u.dBRangeHigh += delta
-                                update(u)
+                                update(currentModel.switching(to: v, calibration: specCal))
                             }
                         )) {
                             ForEach(AudioLevelScale.allCases, id: \.self) { Text($0.displayName).tag($0) }
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+                    }
+                    if let note = AudioLevelScale.note(for: currentModel.levelScale, calibration: specCal) {
+                        ModuleSettingsFootnote(note)
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {

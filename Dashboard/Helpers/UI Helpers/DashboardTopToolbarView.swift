@@ -148,6 +148,8 @@ struct DashboardTopToolbarView: View {
     
     @State private var isPillVisible: Bool = true
     @State private var isHoveringPill: Bool = false
+    /// The toolbar stays up while the pause button's menu is open.
+    @State private var isHoldMenuOpen: Bool = false
     @State private var hideTask: Task<Void, Never>? = nil
     @State private var savedLabelVisible: Bool = false
     @State private var savedHideTask: Task<Void, Never>? = nil
@@ -572,7 +574,7 @@ struct DashboardTopToolbarView: View {
         hideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            if !isHoveringPill && renamingTabID == nil {
+            if !isHoveringPill && !isHoldMenuOpen && renamingTabID == nil {
                 hidePillHUD()
             }
         }
@@ -1331,6 +1333,16 @@ struct DashboardTopToolbarView: View {
                 .keyboardShortcut("h", modifiers: [.command, .control])
 
                 commandsMenuRow(
+                    "Sandbox Mode",
+                    isChecked: AutomationSandbox.shared.isOn,
+                    enabledColor: menuEnabledColor,
+                    disabledColor: menuDisabledColor
+                ) {
+                    AutomationSandbox.shared.setOn(!AutomationSandbox.shared.isOn)
+                    resumeAfterMenuSelection()
+                }
+
+                commandsMenuRow(
                     "Snap to Grid",
                     isChecked: snapToGridEnabled,
                     enabledColor: menuEnabledColor,
@@ -1489,7 +1501,7 @@ struct DashboardTopToolbarView: View {
         iPadHideTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            guard !commandsMenuState.isLikelyOpen else { return }
+            guard !commandsMenuState.isLikelyOpen, !isHoldMenuOpen else { return }
             hideIPadToolbar()
         }
     }
@@ -2151,7 +2163,12 @@ struct DashboardTopToolbarView: View {
                     HeldActionsBadge(isLive: isLiveMode, height: iconH + 12, font: barFont) {
                         showingSettings = true
                     }
-                    HoldAutomationsButton(size: iconH + 12, font: barFont)
+                    HoldAutomationsButton(size: iconH + 12, font: barFont) { isOpen in
+                        isHoldMenuOpen = isOpen
+                        if !isOpen, usesPillHUD, autoHideEnabled {
+                            scheduleAutoHidePillHUD(after: max(0.8, autoHideDelay))
+                        }
+                    }
                     LiveModePill(isLive: isLiveMode, height: iconH + 12, font: barFont) {
                         withAnimation(.easeInOut(duration: 0.25)) {
                             isLiveMode.toggle()
@@ -2783,7 +2800,10 @@ struct DashboardTopToolbarView: View {
                     showingSettings = true
                 }
                 if density.showsHoldButton {
-                    HoldAutomationsButton(size: iconH, font: barFont)
+                    HoldAutomationsButton(size: iconH, font: barFont) { isOpen in
+                        isHoldMenuOpen = isOpen
+                        if !isOpen { scheduleIPadAutoHideIfNeeded() }
+                    }
                 }
                 LiveModePill(isLive: isLiveMode, height: iconH, font: barFont) {
                     withAnimation(.easeInOut(duration: 0.25)) {
