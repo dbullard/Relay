@@ -703,6 +703,8 @@ struct RosterImportReviewView: View {
         #else
         // Larger than an iPad sheet would cut off Cancel and Save.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Nothing to type here, so don't make room for a keyboard that is still going away.
+        .ignoresSafeArea(.keyboard)
         .presentationSizing(.page)
         #endif
         .onAppear {

@@ -400,6 +400,7 @@ struct DashboardRostersManagerView: View {
                 }
                 Button("Import") {
                     importTargetRosterID = selectedRosterID
+                    endTextEditing()
                     isImportPickerPresented = true
                 }
                 .disabled(isImporting)
@@ -642,6 +643,15 @@ struct DashboardRostersManagerView: View {
         )
         draftRosters[targetIndex].columns = merged.columns
         draftRosters[targetIndex].rows = merged.rows
+    }
+
+    /// Puts the keyboard away, from the spreadsheet's cells too: the iPad import review would
+    /// otherwise open squeezed into the space above it.
+    private func endTextEditing() {
+        focusedField = nil
+        #if os(iOS)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
     }
 
     private func clearInitialTextFocus() {
