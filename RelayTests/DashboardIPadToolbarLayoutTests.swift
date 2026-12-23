@@ -1,0 +1,83 @@
+import XCTest
+@testable import Relay
+
+/// The iPad floating toolbar on a narrow screen. In portrait, a status label such as
+/// "1 offline" squeezed the tab name away, and "Sending While Editing" pushed the pause and
+/// Live buttons off the right edge. The bar now gives other things up until it fits.
+@MainActor
+final class DashboardIPadToolbarLayoutTests: XCTestCase {
+    private typealias Layout = DashboardIPadToolbarLayout
+
+    private let offline = "1 offline", sending = "Sending While Editing"
+    private let elevenPortrait: CGFloat = 834, elevenLandscape: CGFloat = 1194
+    private let miniPortrait: CGFloat = 744, thirteenPortrait: CGFloat = 1032
+    private let openOverview: CGFloat = 220
+
+    func testUnmeasuredWidthKeepsTheFullBar() {
+        XCTAssertEqual(Layout.fitting(0, .init(labels: [offline, sending])), Layout())
+    }
+
+    func testAWideBarKeepsEverything() {
+        XCTAssertEqual(Layout.fitting(thirteenPortrait, .init(hasOtherComputers: true)), Layout())
+        XCTAssertEqual(Layout.fitting(elevenLandscape, .init(labels: [offline], hasOtherComputers: true)), Layout())
+    }
+
+    func testElevenInchPortraitOnlySwapsWordsForIcons() {
+        let layout = Layout.fitting(elevenPortrait, .init(hasOtherComputers: true))
+        XCTAssertTrue(layout.showsViewSwitchIcons)
+        XCTAssertTrue(layout.showsCommandPaletteButton)
+        XCTAssertFalse(layout.hidesAnything)
+    }
+
+    func testALabelInPortraitIsShortenedAndTakesTheSearchButtonsPlace() {
+        for label in [offline, sending, "A Very Long Computer Name Sends"] {
+            let layout = Layout.fitting(elevenPortrait, .init(labels: [label], hasOtherComputers: true))
+            XCTAssertTrue(layout.shortensLabels, label)
+            XCTAssertFalse(layout.showsCommandPaletteButton, label)
+            XCTAssertFalse(layout.hidesAnything, label)
+        }
+    }
+
+    func testUndoStaysWithBothLabelsInPortrait() {
+        let layout = Layout.fitting(elevenPortrait, .init(labels: [offline, sending], hasOtherComputers: true))
+        XCTAssertTrue(layout.showsUndoButtons)
+        XCTAssertFalse(layout.showsOverviewButton)
+    }
+
+    /// Every full-screen iPad, with and without each thing the bar can hold.
+    func testPauseAndLiveAlwaysHaveRoomOnAFullScreenIPad() {
+        for width in [miniPortrait, 810, 820, elevenPortrait, 1024, thirteenPortrait, 1133, 1180, elevenLandscape, 1366] {
+            for contents in everyContents(isOverviewOpen: false) {
+                let middle = Layout.fitting(width, contents).middleWidth(in: width, contents)
+                XCTAssertGreaterThanOrEqual(middle, Layout.smallestMiddle, "\(width) \(contents)")
+            }
+        }
+    }
+
+    /// The overview takes 220 pt. 70 pt is what the tab pill needs around its New Tab button.
+    func testPauseAndLiveHaveRoomBesideTheOverviewOnAnElevenInchIPad() {
+        let width = elevenPortrait - openOverview
+        for contents in everyContents(isOverviewOpen: true) {
+            let middle = Layout.fitting(width, contents).middleWidth(in: width, contents)
+            XCTAssertGreaterThanOrEqual(middle, 70, "\(contents)")
+        }
+    }
+
+    /// The button that closes the overview goes last.
+    func testTheOverviewButtonStaysWhileTheOverviewIsOpen() {
+        let layout = Layout.fitting(elevenPortrait - openOverview, .init(hasOtherComputers: true, isOverviewOpen: true))
+        XCTAssertTrue(layout.showsOverviewButton)
+        XCTAssertFalse(layout.showsUndoButtons)
+    }
+
+    private func everyContents(isOverviewOpen: Bool) -> [Layout.Contents] {
+        [[], [offline], [sending], [offline, sending]].flatMap { labels in
+            [false, true].flatMap { hasOtherComputers in
+                [(false, false), (true, false), (true, true)].map { isAutomation, hasSendAll in
+                    Layout.Contents(labels: labels, hasOtherComputers: hasOtherComputers, isAutomation: isAutomation,
+                                    isOverviewOpen: isOverviewOpen, hasSendAll: hasSendAll)
+                }
+            }
+        }
+    }
+}

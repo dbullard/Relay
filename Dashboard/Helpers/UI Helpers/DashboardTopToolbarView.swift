@@ -255,6 +255,8 @@ struct DashboardTopToolbarView: View {
     @State private var iPadHideTask: Task<Void, Never>? = nil
     /// Width the floating toolbar is laid out in (narrower while the tile overview is open).
     @State private var iPadToolbarAvailableWidth: CGFloat = 0
+    /// "1 offline", "Sending While Editing": the labels showing beside the pause button.
+    @State private var iPadToolbarLabels: [String] = []
 #endif
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -1114,12 +1116,61 @@ struct DashboardTopToolbarView: View {
         }
     }
 
+    /// The buttons the toolbar has no room for right now.
+    @ViewBuilder
+    private func commandsMenuToolbarOverflow(enabledColor: Color, disabledColor: Color) -> some View {
+        let mirrorSelected = selectedLANShareId != nil || selectedTabSafe?.lanMirrorShareId != nil
+        let layout = iPadToolbarLayout(mirrorSelected: mirrorSelected)
+        if layout.hidesAnything {
+            commandsMenuSectionHeader("Toolbar", disabledColor: disabledColor)
+            if !layout.showsUndoButtons {
+                commandsMenuRow("Undo", systemImage: "arrow.uturn.backward", isEnabled: canUndo,
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    onUndo()
+                    resumeAfterMenuSelection()
+                }
+                commandsMenuRow("Redo", systemImage: "arrow.uturn.forward", isEnabled: canRedo,
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    onRedo()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsOverviewButton {
+                commandsMenuRow(DashboardMenuTitles.overviewToggle(isVisible: isTileOverviewVisible, isAutomation: isGraphMode),
+                                systemImage: "sidebar.leading", isEnabled: canToggleOverview,
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    toggleTileOverview()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsInspectorButton {
+                commandsMenuRow(isInspectorVisible ? "Hide Inspector" : "Show Inspector",
+                                systemImage: "sidebar.trailing",
+                                isEnabled: !isGraphMode && !mirrorSelected && canToggleInspector,
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    toggleInspector()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsSendAllButton {
+                commandsMenuRow("Send All to Consoles", systemImage: "paperplane",
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    sendAllToConsoles()
+                    resumeAfterMenuSelection()
+                }
+            }
+            commandsMenuSectionDivider()
+        }
+    }
+
     @ViewBuilder
     private var commandsPopoverContent: some View {
         let menuEnabledColor: Color = .white
         let menuDisabledColor: Color = Color(white: 0.35)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
+                commandsMenuToolbarOverflow(enabledColor: menuEnabledColor, disabledColor: menuDisabledColor)
+
                 // Former toolbar buttons, gathered here so the toolbar keeps only frequent actions.
                 commandsMenuSectionHeader("Dashboard", disabledColor: menuDisabledColor)
                 commandsMenuRow("Command Palette…", systemImage: "magnifyingglass", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
@@ -2440,7 +2491,7 @@ struct DashboardTopToolbarView: View {
 
                     if isTutorialPresented || !iPadAutoHideToolbarEnabled || isIPadToolbarVisible {
                         iPadFloatingToolbarOverlay(
-                            density: DashboardIPadToolbarDensity.forAvailableWidth(iPadToolbarAvailableWidth),
+                            layout: iPadToolbarLayout(mirrorSelected: mirrorSelected),
                             mirrorSelected: mirrorSelected,
                             lanRemoteTabsForUI: lanRemoteTabsForUI,
                             localNonMirrorTabCount: localNonMirrorTabCount,
@@ -2453,6 +2504,11 @@ struct DashboardTopToolbarView: View {
                             iconH: iconH,
                             tabsStripHeight: tabsStripHeight
                         )
+                        // Too narrow even so (Split View): pause and Live stay, at the right edge.
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .background {
+                            ToolbarStatusLabelsReader(isLive: isLiveMode) { iPadToolbarLabels = $0 }
+                        }
                         .reportsDashboardMainToolbarFrame()
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                         .onAppear {
@@ -2530,9 +2586,19 @@ struct DashboardTopToolbarView: View {
         #endif
     }
     #if os(iOS)
+    private func iPadToolbarLayout(mirrorSelected: Bool) -> DashboardIPadToolbarLayout {
+        .fitting(iPadToolbarAvailableWidth, .init(
+            labels: iPadToolbarLabels,
+            hasOtherComputers: lanSharingEnabled,
+            isAutomation: isGraphMode,
+            isOverviewOpen: isTileOverviewVisible,
+            hasSendAll: isGraphMode && canSendAllToConsoles && !mirrorSelected
+        ))
+    }
+
     @ViewBuilder
     private func iPadFloatingToolbarOverlay(
-        density: DashboardIPadToolbarDensity,
+        layout: DashboardIPadToolbarLayout,
         mirrorSelected: Bool,
         lanRemoteTabsForUI: [LANSharedTabManifest],
         localNonMirrorTabCount: Int,
@@ -2555,7 +2621,7 @@ struct DashboardTopToolbarView: View {
                 // after a menu closes, so a field being typed in keeps focus and a variable
                 // picked in the palette goes into it. In a tight bar it gives way: the More
                 // menu lists Command Palette first.
-                if density.showsCommandPaletteButton {
+                if layout.showsCommandPaletteButton {
                     Button {
                         NotificationCenter.default.post(name: .dashboardShowCommandPaletteRequested, object: nil)
                     } label: {
@@ -2570,65 +2636,69 @@ struct DashboardTopToolbarView: View {
                 }
 
                 // Every slot stays put in both views (disabled where it doesn't apply).
-                let overviewEnabled = canToggleOverview
-                Button {
-                    toggleTileOverview()
-                } label: {
-                    DashboardSymbolImage("sidebar.leading")
-                        .imageScale(iconScale)
-                        .foregroundStyle(isTileOverviewVisible ? Color.accentColor : toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: isTileOverviewVisible)
-                        .tutorialAnchor("root.overviewButton")
+                if layout.showsOverviewButton {
+                    let overviewEnabled = canToggleOverview
+                    Button {
+                        toggleTileOverview()
+                    } label: {
+                        DashboardSymbolImage("sidebar.leading")
+                            .imageScale(iconScale)
+                            .foregroundStyle(isTileOverviewVisible ? Color.accentColor : toolbarForeground)
+                            .frame(width: iconW, height: iconH)
+                            .toolbarIconChrome(isActive: isTileOverviewVisible)
+                            .tutorialAnchor("root.overviewButton")
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle())
+                    .toolbarButtonAccessibility(
+                        DashboardMenuTitles.overviewToggle(isVisible: isTileOverviewVisible, isAutomation: isGraphMode),
+                        isOn: isTileOverviewVisible
+                    )
+                    .disabled(!overviewEnabled)
+                    .opacity(overviewEnabled ? 1.0 : 0.35)
                 }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility(
-                    DashboardMenuTitles.overviewToggle(isVisible: isTileOverviewVisible, isAutomation: isGraphMode),
-                    isOn: isTileOverviewVisible
-                )
-                .disabled(!overviewEnabled)
-                .opacity(overviewEnabled ? 1.0 : 0.35)
 
                 DashboardViewModeSwitch(
                     isGraphMode: isGraphMode,
                     isEnabled: !mirrorSelected,
                     height: iconH,
                     font: barFont,
-                    showsIcons: density.showsViewSwitchIcons,
+                    showsIcons: layout.showsViewSwitchIcons,
                     onSelectCanvas: toggleGraphCanvas,
                     onSelectAutomation: toggleGraphCanvas
                 )
                 .tutorialAnchor("root.graphToggle")
 
-                toolbarClusterDivider(height: iconH * 0.6)
+                if layout.showsUndoButtons {
+                    toolbarClusterDivider(height: iconH * 0.6)
 
-                Button {
-                    onUndo()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .imageScale(iconScale)
-                        .foregroundStyle(toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: false)
-                }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility("Undo")
-                .disabled(!canUndo)
-                .opacity(canUndo ? 1.0 : 0.35)
+                    Button {
+                        onUndo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .imageScale(iconScale)
+                            .foregroundStyle(toolbarForeground)
+                            .frame(width: iconW, height: iconH)
+                            .toolbarIconChrome(isActive: false)
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle())
+                    .toolbarButtonAccessibility("Undo")
+                    .disabled(!canUndo)
+                    .opacity(canUndo ? 1.0 : 0.35)
 
-                Button {
-                    onRedo()
-                } label: {
-                    Image(systemName: "arrow.uturn.forward")
-                        .imageScale(iconScale)
-                        .foregroundStyle(toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: false)
+                    Button {
+                        onRedo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.forward")
+                            .imageScale(iconScale)
+                            .foregroundStyle(toolbarForeground)
+                            .frame(width: iconW, height: iconH)
+                            .toolbarIconChrome(isActive: false)
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle())
+                    .toolbarButtonAccessibility("Redo")
+                    .disabled(!canRedo)
+                    .opacity(canRedo ? 1.0 : 0.35)
                 }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility("Redo")
-                .disabled(!canRedo)
-                .opacity(canRedo ? 1.0 : 0.35)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -2795,15 +2865,13 @@ struct DashboardTopToolbarView: View {
 
             // Trailing cluster in a capsule
             HStack(spacing: 8) {
-                ConnectionHealthPill(height: iconH, font: barFont)
-                HeldActionsBadge(isLive: isLiveMode, height: iconH, font: barFont) {
+                ConnectionHealthPill(height: iconH, font: barFont, showsText: !layout.shortensLabels)
+                HeldActionsBadge(isLive: isLiveMode, height: iconH, font: barFont, showsText: !layout.shortensLabels) {
                     showingSettings = true
                 }
-                if density.showsHoldButton {
-                    HoldAutomationsButton(size: iconH, font: barFont) { isOpen in
-                        isHoldMenuOpen = isOpen
-                        if !isOpen { scheduleIPadAutoHideIfNeeded() }
-                    }
+                HoldAutomationsButton(size: iconH, font: barFont) { isOpen in
+                    isHoldMenuOpen = isOpen
+                    if !isOpen { scheduleIPadAutoHideIfNeeded() }
                 }
                 LiveModePill(isLive: isLiveMode, height: iconH, font: barFont) {
                     withAnimation(.easeInOut(duration: 0.25)) {
@@ -2812,7 +2880,7 @@ struct DashboardTopToolbarView: View {
                 }
                 .tutorialAnchor("root.liveMode")
 
-                if isGraphMode && canSendAllToConsoles && !mirrorSelected {
+                if isGraphMode && canSendAllToConsoles && !mirrorSelected && layout.showsSendAllButton {
                     Button {
                         sendAllToConsoles()
                     } label: {
@@ -2829,24 +2897,26 @@ struct DashboardTopToolbarView: View {
                     .help("Send All to Consoles")
                 }
 
-                let inspectorEnabled = !isGraphMode && !mirrorSelected && canToggleInspector
-                Button {
-                    toggleInspector()
-                } label: {
-                    DashboardSymbolImage("sidebar.trailing")
-                        .imageScale(iconScale)
-                        .foregroundStyle((isInspectorVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: isInspectorVisible && !isGraphMode)
+                if layout.showsInspectorButton {
+                    let inspectorEnabled = !isGraphMode && !mirrorSelected && canToggleInspector
+                    Button {
+                        toggleInspector()
+                    } label: {
+                        DashboardSymbolImage("sidebar.trailing")
+                            .imageScale(iconScale)
+                            .foregroundStyle((isInspectorVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
+                            .frame(width: iconW, height: iconH)
+                            .toolbarIconChrome(isActive: isInspectorVisible && !isGraphMode)
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle())
+                    .toolbarButtonAccessibility(
+                        isInspectorVisible ? "Hide Inspector" : "Show Inspector",
+                        isOn: isInspectorVisible && !isGraphMode
+                    )
+                    .disabled(!inspectorEnabled)
+                    .opacity(inspectorEnabled ? 1.0 : 0.35)
+                    .tutorialAnchor("root.inspectorButton")
                 }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility(
-                    isInspectorVisible ? "Hide Inspector" : "Show Inspector",
-                    isOn: isInspectorVisible && !isGraphMode
-                )
-                .disabled(!inspectorEnabled)
-                .opacity(inspectorEnabled ? 1.0 : 0.35)
-                .tutorialAnchor("root.inspectorButton")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)

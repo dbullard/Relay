@@ -1,40 +1,129 @@
 import SwiftUI
 
+/// What the iPad floating toolbar shows in the width it has.
+///
+/// The bar sits beside the tile overview when that is open, so a 13-inch iPad in portrait has
+/// ~810 pt and an 11-inch ~610 pt. It gives things up in steps until the tab in the middle has
+/// room. The pause and Live buttons are never given up, and whatever else goes is listed at the
+/// top of the More menu.
+struct DashboardIPadToolbarLayout: Equatable {
+    /// What the bar has to hold.
+    struct Contents: Equatable {
+        /// The status labels before the pause button, such as "1 offline". Usually none.
+        var labels: [String] = []
+        var hasOtherComputers = false
+        var isAutomation = false
+        var isOverviewOpen = false
+        /// The Send All to Consoles button, in Automation.
+        var hasSendAll = false
+    }
+
+    /// Canvas and Automation as icons instead of words.
+    private(set) var showsViewSwitchIcons = false
+    /// Status labels as an icon, or a dot and a number, instead of words.
+    private(set) var shortensLabels = false
+    private(set) var showsCommandPaletteButton = true
+    private(set) var showsOverviewButton = true
+    private(set) var showsUndoButtons = true
+    private(set) var showsInspectorButton = true
+    private(set) var showsSendAllButton = true
+
+    // Widths in points. Leading: five icons, the 176 pt switch, Undo and Redo. Trailing: pause,
+    // Live and the inspector. An icon button is 42 pt and its 8 pt gap.
+    private static let leadingWidth: CGFloat = 455
+    private static let trailingWidth: CGFloat = 187
+    private static let gapsAndMargins: CGFloat = 84
+    private static let otherComputersWidth: CGFloat = 60
+    private static let iconButtonWidth: CGFloat = 50
+    private static let undoButtonsWidth: CGFloat = 108
+    private static let sendAllWidth: CGFloat = 62
+    private static let switchWordsWidth: CGFloat = 92
+    private static let shortLabelWidth: CGFloat = 48
+
+    /// The middle: room for the Automation tab name, for a short tab name, and for a few letters.
+    private static let roomyMiddle: CGFloat = 240
+    private static let comfortableMiddle: CGFloat = 150
+    static let smallestMiddle: CGFloat = 120
+
+    /// On the wide side, so a long computer name shortens the label early instead of overflowing.
+    private static func width(ofLabel label: String) -> CGFloat {
+        CGFloat(label.count) * 7.5 + 36
+    }
+
+    /// `availableWidth` is the width the bar is laid out in; 0 means not measured yet.
+    static func fitting(_ availableWidth: CGFloat, _ contents: Contents) -> DashboardIPadToolbarLayout {
+        var layout = DashboardIPadToolbarLayout()
+        guard availableWidth > 0 else { return layout }
+        // Other Computers may take from the roomy middle, but not from what the tab name needs.
+        let otherComputers = contents.hasOtherComputers ? otherComputersWidth : 0
+        if layout.middleWidth(in: availableWidth, contents) + otherComputers < roomyMiddle {
+            layout.showsViewSwitchIcons = true
+        }
+        if !contents.labels.isEmpty, layout.middleWidth(in: availableWidth, contents) < comfortableMiddle {
+            layout.shortensLabels = true
+        }
+        func isTooNarrow() -> Bool { layout.middleWidth(in: availableWidth, contents) < smallestMiddle }
+        if isTooNarrow() { layout.showsCommandPaletteButton = false }
+        // It does nothing in Automation, so there it goes before anything that works.
+        if contents.isAutomation, isTooNarrow() { layout.showsInspectorButton = false }
+        // While the overview is open, this button is how it closes.
+        if !contents.isOverviewOpen, isTooNarrow() { layout.showsOverviewButton = false }
+        if isTooNarrow() { layout.showsUndoButtons = false }
+        if isTooNarrow() { layout.showsInspectorButton = false }
+        if isTooNarrow() { layout.showsOverviewButton = false }
+        if contents.hasSendAll, isTooNarrow() { layout.showsSendAllButton = false }
+        return layout
+    }
+
+    /// What's left for the tab strip or tab name. Negative when the bar doesn't fit.
+    func middleWidth(in availableWidth: CGFloat, _ contents: Contents) -> CGFloat {
+        var used = Self.leadingWidth + Self.trailingWidth + Self.gapsAndMargins
+        used += contents.labels.reduce(0) { $0 + (shortensLabels ? Self.shortLabelWidth : Self.width(ofLabel: $1)) }
+        if contents.hasOtherComputers { used += Self.otherComputersWidth }
+        if contents.hasSendAll, showsSendAllButton { used += Self.sendAllWidth }
+        if showsViewSwitchIcons { used -= Self.switchWordsWidth }
+        if !showsCommandPaletteButton { used -= Self.iconButtonWidth }
+        if !showsOverviewButton { used -= Self.iconButtonWidth }
+        if !showsInspectorButton { used -= Self.iconButtonWidth }
+        if !showsUndoButtons { used -= Self.undoButtonsWidth }
+        return availableWidth - used
+    }
+
+    var hidesAnything: Bool {
+        !(showsOverviewButton && showsUndoButtons && showsInspectorButton && showsSendAllButton)
+    }
+}
+
+/// Watches the status labels beside the pause button for the iPad toolbar, which has to know
+/// how much room they take. Draws nothing.
+struct ToolbarStatusLabelsReader: View {
+    let isLive: Bool
+    let onChange: ([String]) -> Void
+
+    @AppStorage(OutsideActionPolicy.storageKey) private var policyRaw: String = OutsideActionPolicy.holdOutsideLiveMode.rawValue
+    @ObservedObject private var runner = AutomationRunnerCoordinator.shared
+    @ObservedObject private var connections = ConnectionHealthCenter.shared
+
+    private var labels: [String] {
+        [
+            ConnectionHealthCenter.pillText(
+                problemCount: connections.problems.count, failureCount: connections.recentFailures.count),
+            HeldActionsBadgeReason.current(isLive: isLive, policyRaw: policyRaw, runner: runner)?.title
+        ].compactMap { $0 }
+    }
+
+    var body: some View {
+        Color.clear
+            .onChange(of: labels, initial: true) { _, labels in onChange(labels) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Labeled "Canvas | Automation" switch for the dashboard toolbar.
 ///
 /// Replaces the old single icon that showed the view you'd switch *to*: this always shows
 /// where you are, and both destinations are one click away.
-/// How much the iPad floating toolbar has to give up to fit its width.
-///
-/// The bar sits beside the tile overview when that is open, so a 13-inch iPad in
-/// portrait has ~810 pt and an 11-inch ~610 pt. Widths come from the bar's parts:
-/// leading cluster 455 pt (5 icons, the 176 pt Canvas/Automation switch, Undo, Redo),
-/// trailing 187 pt (Hold and Live), gaps and margins 84 pt, and a centre pill that needs ~240 pt in
-/// Automation (~150 pt once the tab name truncates).
-enum DashboardIPadToolbarDensity: Equatable {
-    /// Everything at full size.
-    case regular
-    /// The view switch shows icons instead of words (saves ~90 pt).
-    case compact
-    /// Also drops the Command Palette and Hold buttons, which the More menu still lists (~96 pt).
-    case tight
-
-    static let regularMinWidth: CGFloat = 966
-    static let compactMinWidth: CGFloat = 786
-
-    /// `availableWidth` is the width the bar is laid out in; 0 means not measured yet.
-    static func forAvailableWidth(_ availableWidth: CGFloat) -> DashboardIPadToolbarDensity {
-        guard availableWidth > 0 else { return .regular }
-        if availableWidth >= regularMinWidth { return .regular }
-        if availableWidth >= compactMinWidth { return .compact }
-        return .tight
-    }
-
-    var showsViewSwitchIcons: Bool { self != .regular }
-    var showsCommandPaletteButton: Bool { self != .tight }
-    var showsHoldButton: Bool { self != .tight }
-}
-
 struct DashboardViewModeSwitch: View {
     let isGraphMode: Bool
     var isEnabled: Bool = true
@@ -385,6 +474,8 @@ struct HeldActionsBadge: View {
     let isLive: Bool
     var height: CGFloat = 28
     var font: Font = .subheadline
+    /// Off where there's no room: just the icon, which still opens the explanation.
+    var showsText = true
     let openSettings: () -> Void
 
     @AppStorage(OutsideActionPolicy.storageKey) private var policyRaw: String = OutsideActionPolicy.holdOutsideLiveMode.rawValue
@@ -394,13 +485,7 @@ struct HeldActionsBadge: View {
     private typealias Reason = HeldActionsBadgeReason
 
     private var reason: Reason? {
-        Reason.make(
-            decision: runner.decision,
-            isLive: isLive,
-            policy: OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode,
-            handOffProblem: runner.handOffProblem,
-            differentVersionOn: runner.differentVersionOn
-        )
+        Reason.current(isLive: isLive, policyRaw: policyRaw, runner: runner)
     }
 
     var body: some View {
@@ -412,10 +497,12 @@ struct HeldActionsBadge: View {
                     Image(systemName: icon(for: reason))
                         .imageScale(.small)
                         .foregroundStyle(iconColor(for: reason))
-                    Text(title(for: reason))
-                        .font(font.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if showsText {
+                        Text(title(for: reason))
+                            .font(font.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .frame(height: height)
@@ -605,6 +692,17 @@ enum HeldActionsBadgeReason: Equatable {
             }
             return others.isEmpty ? nil : .alsoOpenOn(others)
         }
+    }
+
+    @MainActor
+    static func current(isLive: Bool, policyRaw: String, runner: AutomationRunnerCoordinator) -> HeldActionsBadgeReason? {
+        make(
+            decision: runner.decision,
+            isLive: isLive,
+            policy: OutsideActionPolicy(rawValue: policyRaw) ?? .holdOutsideLiveMode,
+            handOffProblem: runner.handOffProblem,
+            differentVersionOn: runner.differentVersionOn
+        )
     }
 
     /// The badge's label: where sends come from, at a glance. No state says "Held": it meant
