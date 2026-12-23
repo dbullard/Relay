@@ -379,6 +379,193 @@ final class PCOLiveSessionTests: XCTestCase {
         XCTAssertEqual(outlineFetches(), afterFirst + 1)
     }
 
+    // MARK: - Running LIVE
+
+    private func controlled(
+        by person: String?, item: String?, startedAt: String = "2026-12-13T16:30:00Z",
+        canControl: Bool = true, canTakeControl: Bool = false
+    ) -> PCOLiveState {
+        PCOLiveState(
+            currentItemID: item, currentStartedAt: item == nil ? nil : date(startedAt), planTimeID: item == nil ? nil : "t1",
+            currentItemTimeLength: nil, nextItemID: nil,
+            controller: person.map { .init(personID: $0, name: $0 == "me" ? "Me" : "Sam Keys", photoURL: nil) },
+            canControl: canControl, canTakeControl: canTakeControl, liveID: "live"
+        )
+    }
+
+    /// A stand-in for Planning Center: reads return `state`, and a sent command runs `onSend`.
+    private final class FakeLive {
+        var state: PCOLiveState
+        var sent: [PCOLiveCommand] = []
+        var onSend: (FakeLive) throws -> Void = { _ in }
+        init(_ state: PCOLiveState) { self.state = state }
+    }
+
+    /// A service following one plan, with its first check done.
+    private func runningService(_ fake: FakeLive) async throws -> (service: PCOLiveStatusService, key: String, token: UUID) {
+        let service = PCOLiveStatusService()
+        let outline = try outline()
+        service.confirmDelays = [0, 0]
+        service.fetchState = { _, _ in fake.state }
+        service.fetchOutline = { _, _ in outline }
+        service.fetchMyPersonID = { "me" }
+        service.sendCommand = { command, _, _, liveID, _ in
+            XCTAssertEqual(liveID, "live")
+            fake.sent.append(command)
+            try fake.onSend(fake)
+        }
+        let key = PCOLiveStatusService.key(serviceTypeID: "st", planID: "plan")
+        let token = service.subscribe(serviceTypeID: "st", planID: "plan", interval: 3600)
+        _ = await service.pollOnce(key: key)
+        return (service, key, token)
+    }
+
+    private func titlesPosted(during work: () async -> Void) async -> [String] {
+        var titles: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: .pcoLiveItemChanged, object: nil, queue: nil) { note in
+            titles.append(note.userInfo?[PCOLiveStatusService.UserInfoKey.title] as? String ?? "?")
+        }
+        await work()
+        NotificationCenter.default.removeObserver(observer)
+        return titles
+    }
+
+    func testNextSendsOnceAndFiresTheItemChangeWhenConfirmed() async throws {
+        let shown = controlled(by: "me", item: "welcome")
+        let fake = FakeLive(shown)
+        let after = controlled(by: "me", item: "song", startedAt: "2026-12-13T16:32:00Z")
+        fake.onSend = { $0.state = after }
+        let (service, key, token) = try await runningService(fake)
+        defer { service.unsubscribe(token) }
+
+        let titles = await titlesPosted {
+            await service.perform(.next, for: key, seen: shown)
+            _ = await service.pollOnce(key: key)
+        }
+        XCTAssertEqual(fake.sent, [.next])
+        XCTAssertEqual(titles, ["Great Are You"], "once, not again at the next check")
+        XCTAssertEqual(service.state(for: key)?.currentItemID, "song")
+        XCTAssertNil(service.commandErrors[key])
+        XCTAssertTrue(service.busyKeys.isEmpty)
+    }
+
+    func testRefusedMoveFiresNothingAndSaysWhy() async throws {
+        let shown = controlled(by: "me", item: "welcome")
+        let fake = FakeLive(shown)
+        fake.onSend = { _ in throw PCOLiveCommandError.refused(status: 403) }
+        let (service, key, token) = try await runningService(fake)
+        defer { service.unsubscribe(token) }
+
+        let titles = await titlesPosted { await service.perform(.next, for: key, seen: shown) }
+        XCTAssertEqual(fake.sent, [.next])
+        XCTAssertEqual(titles, [])
+        XCTAssertEqual(service.commandErrors[key], PCOLiveCommandError.refused(status: 403).errorDescription)
+    }
+
+    func testLostConnectionLooksInsteadOfSendingAgain() async throws {
+        // It arrived although the answer didn't: the move counts.
+        let shown = controlled(by: "me", item: "welcome")
+        let arrived = FakeLive(shown)
+        let after = controlled(by: "me", item: "song", startedAt: "2026-12-13T16:32:00Z")
+        arrived.onSend = { $0.state = after; throw URLError(.timedOut) }
+        let (first, key, firstToken) = try await runningService(arrived)
+        defer { first.unsubscribe(firstToken) }
+        await first.perform(.next, for: key, seen: shown)
+        XCTAssertEqual(arrived.sent, [.next])
+        XCTAssertNil(first.commandErrors[key])
+
+        // It didn't: say so, and leave pressing again to the person.
+        let lost = FakeLive(shown)
+        lost.onSend = { _ in throw URLError(.timedOut) }
+        let (second, _, secondToken) = try await runningService(lost)
+        defer { second.unsubscribe(secondToken) }
+        await second.perform(.next, for: key, seen: shown)
+        XCTAssertEqual(lost.sent, [.next])
+        XCTAssertEqual(second.commandErrors[key], PCOLiveCommandError.unconfirmed.errorDescription)
+    }
+
+    func testMoveIsNotSentWithoutControlOrWhenLiveHasMoved() async throws {
+        let shown = controlled(by: "me", item: "welcome")
+        let moved = FakeLive(controlled(by: "me", item: "song"))
+        let (first, key, firstToken) = try await runningService(moved)
+        defer { first.unsubscribe(firstToken) }
+        await first.perform(.next, for: key, seen: shown)
+        XCTAssertEqual(moved.sent, [])
+        XCTAssertEqual(first.commandErrors[key], PCOLiveCommandError.liveAlreadyMoved.errorDescription)
+
+        let taken = FakeLive(controlled(by: "sam", item: "welcome"))
+        let (second, _, secondToken) = try await runningService(taken)
+        defer { second.unsubscribe(secondToken) }
+        await second.perform(.next, for: key, seen: shown)
+        XCTAssertEqual(taken.sent, [])
+        XCTAssertEqual(second.commandErrors[key], PCOLiveCommandError.notInControl.errorDescription)
+    }
+
+    func testTakeControlNeverTogglesItAway() async throws {
+        let shown = controlled(by: nil, item: "welcome")
+        let fake = FakeLive(shown)
+        let mine = controlled(by: "me", item: "welcome")
+        fake.onSend = { $0.state = mine }
+        let (service, key, token) = try await runningService(fake)
+        defer { service.unsubscribe(token) }
+
+        await service.perform(.takeControl, for: key, seen: shown)
+        XCTAssertEqual(fake.sent, [.takeControl])
+        XCTAssertEqual(service.control(for: key), .mine)
+
+        // Pressed again from an old view: control is already ours, and a toggle would drop it.
+        await service.perform(.takeControl, for: key, seen: shown)
+        XCTAssertEqual(fake.sent, [.takeControl])
+        XCTAssertEqual(service.control(for: key), .mine)
+    }
+
+    func testTakeControlChecksWhoHasItAndWhoMay() async throws {
+        let shown = controlled(by: nil, item: "welcome")
+        let fake = FakeLive(controlled(by: "sam", item: "welcome", canTakeControl: true))
+        let (service, key, token) = try await runningService(fake)
+        defer { service.unsubscribe(token) }
+        await service.perform(.takeControl, for: key, seen: shown)
+        XCTAssertEqual(fake.sent, [], "Sam took it after the tile was drawn")
+        XCTAssertEqual(service.commandErrors[key], PCOLiveCommandError.controllerChanged.errorDescription)
+
+        fake.state = controlled(by: "sam", item: "welcome", canTakeControl: false)
+        await service.perform(.takeControl, for: key, seen: fake.state)
+        XCTAssertEqual(fake.sent, [])
+        XCTAssertEqual(service.commandErrors[key], PCOLiveCommandError.notAllowed.errorDescription)
+    }
+
+    func testCheckOvertakenByAPressIsDropped() async throws {
+        let shown = controlled(by: "me", item: "welcome")
+        let fake = FakeLive(shown)
+        let after = controlled(by: "me", item: "song", startedAt: "2026-12-13T16:32:00Z")
+        fake.onSend = { $0.state = after }
+        let (service, key, token) = try await runningService(fake)
+        defer { service.unsubscribe(token) }
+
+        // A check reads the old item, and the whole press happens before its answer arrives.
+        var pressed = false
+        service.fetchState = { [weak service] _, _ in
+            let read = fake.state
+            if !pressed {
+                pressed = true
+                await service?.perform(.next, for: key, seen: shown)
+            }
+            return read
+        }
+        let titles = await titlesPosted { _ = await service.pollOnce(key: key) }
+        XCTAssertEqual(service.state(for: key)?.currentItemID, "song", "the old item isn't put back")
+        XCTAssertEqual(titles, ["Great Are You"])
+    }
+
+    func testControlReading() {
+        XCTAssertEqual(PCOLiveControl(state: controlled(by: "me", item: "song"), myPersonID: nil), .unknown)
+        XCTAssertEqual(PCOLiveControl(state: controlled(by: "me", item: "song"), myPersonID: "me"), .mine)
+        // Planning Center says can_control while nobody does: that's permission, not control.
+        XCTAssertEqual(PCOLiveControl(state: controlled(by: nil, item: nil), myPersonID: "me"), .nobody(canTake: true))
+        XCTAssertEqual(PCOLiveControl(state: controlled(by: "sam", item: "song"), myPersonID: "me"),
+                       .someoneElse(name: "Sam Keys", canTake: false))
+    }
+
     // MARK: - Rate pacing
 
     func testRatePacingSlowsNearTheLimitOnly() {
@@ -417,6 +604,7 @@ final class PCOLiveSessionTests: XCTestCase {
         XCTAssertEqual(decoded.updateIntervalSeconds, 2)
         XCTAssertEqual(decoded.warningSeconds, 0)
         XCTAssertTrue(decoded.showsNext)
+        XCTAssertFalse(decoded.showsControls, "tiles saved before the buttons only follow LIVE")
         XCTAssertEqual(PCOLiveModuleModel(), try JSONDecoder().decode(PCOLiveModuleModel.self, from: Data("{}".utf8)))
     }
 
@@ -431,7 +619,7 @@ final class PCOLiveSessionTests: XCTestCase {
     }
 
     func testModuleKindRoundTrips() throws {
-        let kind = DashboardModuleKind.pcoLive(PCOLiveModuleModel(countdownMode: .endServiceOnTime, showsNext: false))
+        let kind = DashboardModuleKind.pcoLive(PCOLiveModuleModel(countdownMode: .endServiceOnTime, showsNext: false, showsControls: true))
         let data = try JSONEncoder().encode(kind)
         XCTAssertEqual(try JSONDecoder().decode(DashboardModuleKind.self, from: data), kind)
         XCTAssertTrue(DashboardCanvasCullingPolicy.holdsLiveResource(kind), "keeps polling while scrolled off")

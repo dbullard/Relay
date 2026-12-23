@@ -2095,7 +2095,14 @@ extension DashboardTileEditView {
                 Text(planText)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                ModuleSettingsFootnote("Follows the tab\u{2019}s plan in Planning Center LIVE using your Planning Center sign-in. Relay only follows LIVE; run it from Planning Center.")
+                ModuleSettingsFootnote("Follows the tab\u{2019}s plan in Planning Center LIVE using your Planning Center sign-in.")
+            }
+            settingsSection("Control") {
+                Toggle("Next and Back buttons", isOn: Binding(
+                    get: { currentModel.showsControls },
+                    set: { v in var u = currentModel; u.showsControls = v; update(u) }
+                ))
+                ModuleSettingsFootnote("Runs LIVE from this tile, for everyone watching it. The buttons work in Live Mode, once you take control. Automations set to \u{201C}LIVE item changed\u{201D} fire when Planning Center confirms the move.")
             }
             settingsSection("Countdown") {
                 ModuleSettingsRow("Count down to") {
