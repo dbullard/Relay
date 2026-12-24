@@ -31,6 +31,12 @@ struct DashboardIPadToolbarLayout: Equatable {
     private(set) var tightensGaps = false
     private(set) var showsNewTabButton = true
     private(set) var showsOtherComputersButton = true
+    private(set) var showsViewSwitch = true
+    /// Less space inside the groups and at the edges.
+    private(set) var tightensGroups = false
+    private(set) var showsTabs = true
+    /// The word beside the Live button's symbol.
+    private(set) var showsLiveText = true
 
     // Widths in points. Leading: five icons, the 176 pt switch, Undo and Redo. Trailing: pause,
     // Live and the inspector. An icon button is 42 pt and its 8 pt gap.
@@ -46,12 +52,19 @@ struct DashboardIPadToolbarLayout: Equatable {
     private static let newTabWidth: CGFloat = 50
     /// What tight gaps save: 18 pt on each side of the middle.
     private static let tightGapsSaving: CGFloat = 36
+    /// The icon switch and its gap.
+    private static let viewSwitchWidth: CGFloat = 92
+    private static let tightGroupsSaving: CGFloat = 32
+    private static let liveTextWidth: CGFloat = 36
 
     // The middle: room for the Automation tab name, for a short tab name, and for a few letters.
     // In Canvas it holds the New Tab button too.
     private static let roomyMiddle: CGFloat = 240
     private static let comfortableMiddle: CGFloat = 150
     static let smallestMiddle: CGFloat = 120
+    /// In a phone-width window: a shortened tab name, and the least that is still a name.
+    private static let narrowWindowMiddle: CGFloat = 70
+    static let smallestTabName: CGFloat = 60
 
     /// On the wide side, so a long computer name shortens the label early instead of overflowing.
     private static func width(ofLabel label: String) -> CGFloat {
@@ -87,6 +100,13 @@ struct DashboardIPadToolbarLayout: Equatable {
         if isTight() { layout.tightensGaps = true }
         if !contents.isAutomation, isTight() { layout.showsNewTabButton = false }
         if contents.hasOtherComputers, isTooNarrow() { layout.showsOtherComputersButton = false }
+        // A phone-width window. The More button stays, because everything else is in its menu.
+        func hasRoom(_ middle: CGFloat) -> Bool { layout.middleWidth(in: availableWidth, contents) >= middle }
+        if !hasRoom(narrowWindowMiddle) { layout.showsViewSwitch = false }
+        if !hasRoom(narrowWindowMiddle) { layout.tightensGroups = true }
+        if !hasRoom(smallestTabName) { layout.showsTabs = false }
+        // Without the tabs only the More button and the status side are left.
+        if !hasRoom(20) { layout.showsLiveText = false }
         return layout
     }
 
@@ -97,6 +117,9 @@ struct DashboardIPadToolbarLayout: Equatable {
         if contents.hasOtherComputers, showsOtherComputersButton { used += Self.otherComputersWidth }
         if tightensGaps { used -= Self.tightGapsSaving }
         if !showsNewTabButton { used -= Self.newTabWidth }
+        if !showsViewSwitch { used -= Self.viewSwitchWidth }
+        if tightensGroups { used -= Self.tightGroupsSaving }
+        if !showsLiveText { used -= Self.liveTextWidth }
         if contents.hasSendAll, showsSendAllButton { used += Self.sendAllWidth }
         if showsViewSwitchIcons { used -= Self.switchWordsWidth }
         if !showsCommandPaletteButton { used -= Self.iconButtonWidth }
@@ -108,7 +131,16 @@ struct DashboardIPadToolbarLayout: Equatable {
 
     var hidesAnything: Bool {
         !(showsOverviewButton && showsUndoButtons && showsInspectorButton && showsSendAllButton
-          && showsNewTabButton && showsOtherComputersButton)
+          && showsNewTabButton && showsOtherComputersButton && showsViewSwitch && showsTabs)
+    }
+
+    /// How far the bar moves right to clear iPadOS's window buttons, which float over the top
+    /// left corner of a window. The corner insets include the window's rounded corners, so only
+    /// a left corner bigger than the right one means buttons. `barMinX` is past them while the
+    /// tile overview is open.
+    static func windowButtonsInset(leadingCorner: CGFloat, trailingCorner: CGFloat, barMinX: CGFloat) -> CGFloat {
+        guard leadingCorner > trailingCorner + 1 else { return 0 }
+        return max(0, leadingCorner - max(0, barMinX))
     }
 }
 
@@ -238,6 +270,8 @@ struct LiveModePill: View {
     /// Lets the Live Mode bar guarantee a finger-sized target whatever the label's width.
     var minWidth: CGFloat = 0
     var font: Font = .subheadline
+    /// Off in a phone-width window: the symbol and color alone.
+    var showsText = true
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -254,9 +288,11 @@ struct LiveModePill: View {
                         .imageScale(.small)
                         .foregroundStyle(Color.red)
                 }
-                Text("Live")
-                    .font(font.weight(.semibold))
-                    .foregroundStyle(isLive ? Color.white : Color.primary)
+                if showsText {
+                    Text("Live")
+                        .font(font.weight(.semibold))
+                        .foregroundStyle(isLive ? Color.white : Color.primary)
+                }
             }
             .padding(.horizontal, 12)
             .frame(minWidth: minWidth)

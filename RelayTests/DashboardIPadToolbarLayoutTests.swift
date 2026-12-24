@@ -79,6 +79,36 @@ final class DashboardIPadToolbarLayoutTests: XCTestCase {
         XCTAssertTrue(eleven.showsOtherComputersButton)
     }
 
+    /// A window can be as narrow as a phone. The More button is always there, so what matters is
+    /// that the rest fits beside it.
+    func testAPhoneWidthWindowFitsBesideTheMoreButton() {
+        for width in stride(from: CGFloat(280), through: 740, by: 5) {
+            for contents in everyContents(isOverviewOpen: false) {
+                let layout = Layout.fitting(width, contents)
+                let middle = layout.middleWidth(in: width, contents)
+                XCTAssertGreaterThanOrEqual(middle, layout.showsTabs ? Layout.smallestTabName : 0, "\(width) \(contents)")
+                XCTAssertTrue(layout.showsLiveText || !layout.showsTabs, "\(width) \(contents)")
+            }
+        }
+    }
+
+    func testTheViewSwitchStaysOnEveryFullScreenIPadAndHalfOfOne() {
+        for width in [miniPortrait - openOverview, 507, miniPortrait, elevenPortrait] {
+            for contents in everyContents(isOverviewOpen: width == miniPortrait - openOverview) {
+                XCTAssertTrue(Layout.fitting(width, contents).showsViewSwitch, "\(width) \(contents)")
+            }
+        }
+    }
+
+    func testTheBarMovesOnlyForWindowButtons() {
+        // Full screen, and a window's rounded corners alone.
+        XCTAssertEqual(Layout.windowButtonsInset(leadingCorner: 0, trailingCorner: 0, barMinX: 0), 0)
+        XCTAssertEqual(Layout.windowButtonsInset(leadingCorner: 20, trailingCorner: 20, barMinX: 0), 0)
+        XCTAssertEqual(Layout.windowButtonsInset(leadingCorner: 70, trailingCorner: 20, barMinX: 0), 70)
+        // The tile overview is under the buttons instead.
+        XCTAssertEqual(Layout.windowButtonsInset(leadingCorner: 70, trailingCorner: 20, barMinX: openOverview), 0)
+    }
+
     /// Automation has no New Tab button to give up.
     func testAutomationKeepsNewTabOutOfTheMoreMenu() {
         XCTAssertTrue(Layout.fitting(400, .init(labels: [offline], isAutomation: true)).showsNewTabButton)
