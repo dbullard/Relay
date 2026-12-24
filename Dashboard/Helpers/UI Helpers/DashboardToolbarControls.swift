@@ -56,15 +56,20 @@ struct DashboardIPadToolbarLayout: Equatable {
     private static let viewSwitchWidth: CGFloat = 92
     private static let tightGroupsSaving: CGFloat = 32
     private static let liveTextWidth: CGFloat = 36
+    private static let gapBesideTabs: CGFloat = 12
 
     // The middle: room for the Automation tab name, for a short tab name, and for a few letters.
     // In Canvas it holds the New Tab button too.
     private static let roomyMiddle: CGFloat = 240
     private static let comfortableMiddle: CGFloat = 150
     static let smallestMiddle: CGFloat = 120
-    /// In a phone-width window: a shortened tab name, and the least that is still a name.
-    private static let narrowWindowMiddle: CGFloat = 70
-    static let smallestTabName: CGFloat = 60
+    /// Enough of a tab name to know it by: "Das…d 1".
+    static let smallestTabName: CGFloat = 48
+    /// What the middle holds around the tab name: its margins and padding, and in Automation
+    /// a chevron.
+    private static let canvasTabMargins: CGFloat = 40
+    private static let automationTabMargins: CGFloat = 58
+    private static let tightGroupsTabMargins: CGFloat = 8
 
     /// On the wide side, so a long computer name shortens the label early instead of overflowing.
     private static func width(ofLabel label: String) -> CGFloat {
@@ -99,15 +104,33 @@ struct DashboardIPadToolbarLayout: Equatable {
         func isTight() -> Bool { layout.middleWidth(in: availableWidth, contents) < middleNeeded }
         if isTight() { layout.tightensGaps = true }
         if !contents.isAutomation, isTight() { layout.showsNewTabButton = false }
-        if contents.hasOtherComputers, isTooNarrow() { layout.showsOtherComputersButton = false }
+        func isTabNameCutShort() -> Bool { layout.tabNameWidth(in: availableWidth, contents) < smallestTabName }
+        if contents.hasOtherComputers, isTooNarrow() || isTabNameCutShort() { layout.showsOtherComputersButton = false }
         // A phone-width window. The More button stays, because everything else is in its menu.
-        func hasRoom(_ middle: CGFloat) -> Bool { layout.middleWidth(in: availableWidth, contents) >= middle }
-        if !hasRoom(narrowWindowMiddle) { layout.showsViewSwitch = false }
-        if !hasRoom(narrowWindowMiddle) { layout.tightensGroups = true }
-        if !hasRoom(smallestTabName) { layout.showsTabs = false }
+        if isTabNameCutShort() { layout.tightensGroups = true }
+        if isTabNameCutShort() { layout.showsViewSwitch = false }
+        if isTabNameCutShort() { layout.showsTabs = false }
         // Without the tabs only the More button and the status side are left.
-        if !hasRoom(20) { layout.showsLiveText = false }
+        if !layout.showsTabs, layout.spareWidth(in: availableWidth, contents) < 0 { layout.showsLiveText = false }
         return layout
+    }
+
+    /// What's left for the text of the tab name.
+    func tabNameWidth(in availableWidth: CGFloat, _ contents: Contents) -> CGFloat {
+        var width = middleWidth(in: availableWidth, contents)
+        if contents.isAutomation {
+            width -= Self.automationTabMargins
+        } else {
+            // The middle counts the New Tab button's place, whether it shows or not.
+            width -= Self.newTabWidth + Self.canvasTabMargins
+        }
+        return tightensGroups ? width + Self.tightGroupsTabMargins : width
+    }
+
+    /// With the tabs in the More menu: what's left between the two groups.
+    func spareWidth(in availableWidth: CGFloat, _ contents: Contents) -> CGFloat {
+        // The gap on one side of the tabs goes with them.
+        middleWidth(in: availableWidth, contents) - (contents.isAutomation ? 0 : Self.newTabWidth) + Self.gapBesideTabs
     }
 
     /// What's left for the tab strip or tab name. Negative when the bar doesn't fit.

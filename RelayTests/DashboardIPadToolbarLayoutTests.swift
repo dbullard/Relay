@@ -82,11 +82,14 @@ final class DashboardIPadToolbarLayoutTests: XCTestCase {
     /// A window can be as narrow as a phone. The More button is always there, so what matters is
     /// that the rest fits beside it.
     func testAPhoneWidthWindowFitsBesideTheMoreButton() {
-        for width in stride(from: CGFloat(280), through: 740, by: 5) {
+        for width in stride(from: CGFloat(270), through: 740, by: 5) {
             for contents in everyContents(isOverviewOpen: false) {
                 let layout = Layout.fitting(width, contents)
-                let middle = layout.middleWidth(in: width, contents)
-                XCTAssertGreaterThanOrEqual(middle, layout.showsTabs ? Layout.smallestTabName : 0, "\(width) \(contents)")
+                if layout.showsTabs {
+                    XCTAssertGreaterThanOrEqual(layout.tabNameWidth(in: width, contents), Layout.smallestTabName, "\(width) \(contents)")
+                } else {
+                    XCTAssertGreaterThanOrEqual(layout.spareWidth(in: width, contents), 0, "\(width) \(contents)")
+                }
                 XCTAssertTrue(layout.showsLiveText || !layout.showsTabs, "\(width) \(contents)")
             }
         }
@@ -98,6 +101,19 @@ final class DashboardIPadToolbarLayoutTests: XCTestCase {
                 XCTAssertTrue(Layout.fitting(width, contents).showsViewSwitch, "\(width) \(contents)")
             }
         }
+    }
+
+    /// The narrowest window iPadOS allows is about 375 pt, less 66 for the window buttons. The
+    /// tab name was only "…" there.
+    func testTheTabNameIsReadableOrInTheMoreMenuInTheNarrowestWindow() {
+        let width: CGFloat = 375 - 66
+        let plain = Layout.Contents(hasOtherComputers: true)
+        XCTAssertTrue(Layout.fitting(width, plain).showsTabs)
+        XCTAssertGreaterThanOrEqual(Layout.fitting(width, plain).tabNameWidth(in: width, plain), Layout.smallestTabName)
+
+        let labeled = Layout.fitting(width, .init(labels: [offline], hasOtherComputers: true))
+        XCTAssertFalse(labeled.showsTabs)
+        XCTAssertTrue(labeled.showsLiveText)
     }
 
     func testTheBarMovesOnlyForWindowButtons() {

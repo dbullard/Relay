@@ -62,7 +62,7 @@ struct LearnRelayHintCard: View {
             .accessibilityLabel("Not now")
         }
         .padding(14)
-        .frame(width: 360, alignment: .leading)
+        .frame(maxWidth: 360, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         // S6: elevation from a ring plus soft shadows rather than a solid border.
         .overlay(
