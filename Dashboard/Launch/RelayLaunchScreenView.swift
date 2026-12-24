@@ -151,7 +151,9 @@ struct RelayLaunchScreenView: View {
                 .padding(.horizontal, 4)
             HStack(spacing: 8) {
                 newDashboardButton
+                // Its own width, so the longer title beside it isn't shortened.
                 openFileButton
+                    .fixedSize(horizontal: true, vertical: false)
             }
             HStack(spacing: 4) {
                 navItems(fillWidth: false)
