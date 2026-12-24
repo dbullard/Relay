@@ -1,5 +1,14 @@
 import SwiftUI
 
+/// Home and the New Dashboard sheet put their two sides beside each other. In a narrow iPad
+/// window there's no room for that, so they stack.
+enum LaunchCardLayout {
+    /// `width` is the card's own; 0 means not measured yet.
+    static func isNarrow(_ width: CGFloat) -> Bool {
+        width > 0 && width < 680
+    }
+}
+
 /// Home's main area when there are no recent dashboards.
 ///
 /// The sidebar already has New Dashboard… and Open File…, so this doesn't repeat them.
@@ -9,6 +18,7 @@ struct LaunchStartView: View {
     let onCreate: (CGSize) -> Void
     let onMoreSizes: () -> Void
     let onStartSetupWizard: (() -> Void)?
+    var isNarrow = false
 
     @ObservedObject private var boundsStore = DashboardCanvasBoundsStore.shared
 
@@ -21,8 +31,8 @@ struct LaunchStartView: View {
                     guidedSection(start: onStartSetupWizard)
                 }
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 30)
+            .padding(.horizontal, isNarrow ? 16 : 28)
+            .padding(.top, isNarrow ? 20 : 30)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -67,7 +77,7 @@ struct LaunchStartView: View {
         VStack(alignment: .leading, spacing: 8) {
             sectionLabel("Blank canvas")
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(minimum: 96), spacing: 12, alignment: .top), count: 4),
+                columns: Array(repeating: GridItem(.flexible(minimum: 96), spacing: 12, alignment: .top), count: isNarrow ? 2 : 4),
                 alignment: .leading,
                 spacing: 12
             ) {

@@ -9855,7 +9855,7 @@ private func inspectorView(for tileBinding: Binding<DashboardTileModel>) -> some
     private var learnHintOverlay: some View {
         if let hint = learnHint, !isLiveMode, hint != .automation || layoutMode == .graph {
             learnHintCard(hint)
-                .padding(.leading, 20)
+                .padding(.horizontal, 20)
                 .padding(.bottom, 20)
                 .transition(LearnRelayHintTransition.transition(reduceMotion: reduceMotionForLearnHint))
                 .id(hint)

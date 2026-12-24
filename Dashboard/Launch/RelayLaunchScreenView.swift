@@ -29,24 +29,40 @@ struct RelayLaunchScreenView: View {
     @State private var mainAreaContent: LaunchHomeMainContent = .recent
     @State private var filterText = ""
     @State private var sortNewest = true
+    @State private var cardWidth: CGFloat = 0
+
+    private var isNarrow: Bool { LaunchCardLayout.isNarrow(cardWidth) }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Divider()
-            mainArea
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if isNarrow {
+                VStack(spacing: 0) {
+                    narrowHeader
+                    Divider()
+                    mainArea
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    sidebar
+                    Divider()
+                    mainArea
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         }
         #if os(macOS)
         .frame(width: 860, height: 540)
         #else
         // A card like the Mac's, not a sheet that fills the iPad. Narrower than the
         // Mac's 860 so it still fits an 11-inch iPad held upright; where the system
-        // can't fit it and shows a full-size sheet instead, it fills that sheet.
-        .frame(minWidth: 640, idealWidth: 720, maxWidth: .infinity,
+        // can't fit it and shows a full-size sheet instead, it fills that sheet, down to
+        // the narrowest iPad window.
+        .frame(minWidth: 320, idealWidth: 720, maxWidth: .infinity,
                minHeight: 480, idealHeight: 540, maxHeight: .infinity)
         .presentationSizing(.fitted)
         #endif
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
         .sheet(isPresented: $showingNewDashboardSheet) { newDashboardSheetContent }
         .overlay(alignment: .topTrailing) {
             if saveState.hasRealDocument, let onClose {
@@ -96,36 +112,15 @@ struct RelayLaunchScreenView: View {
                 .padding(.bottom, 16)
 
             VStack(spacing: 6) {
-                Button {
-                    showingNewDashboardSheet = true
-                } label: {
-                    Label("New Dashboard…", systemImage: "plus")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(LaunchSidebarButtonStyle(prominence: .primary))
-
-                Button(action: onOpenFile) {
-                    Label("Open File…", systemImage: "arrow.up.doc")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(LaunchSidebarButtonStyle(prominence: .secondary))
+                newDashboardButton
+                openFileButton
             }
             .padding(.horizontal, 12)
 
             Divider().padding(.vertical, 14)
 
             VStack(spacing: 2) {
-                LaunchSidebarNavItem(label: "Home", icon: "house", isActive: mainAreaContent == .recent) {
-                    mainAreaContent = .recent
-                }
-                if !whatsNewStore.visibleReleases.isEmpty {
-                    LaunchSidebarNavItem(label: "What’s New", icon: "sparkles", isActive: mainAreaContent == .whatsNew, showsBadge: whatsNewStore.hasUnseenUpdates) {
-                        mainAreaContent = .whatsNew
-                    }
-                }
-                LaunchSidebarNavItem(label: "Settings", icon: "gearshape") {
-                    onOpenSettings?()
-                }
+                navItems(fillWidth: true)
             }
 
             Spacer(minLength: 12)
@@ -147,6 +142,67 @@ struct RelayLaunchScreenView: View {
         }
         .frame(width: 200)
         .background(.regularMaterial)
+    }
+
+    /// The sidebar's contents above the main area instead of beside it.
+    private var narrowHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sidebarLogo
+                .padding(.horizontal, 4)
+            HStack(spacing: 8) {
+                newDashboardButton
+                // Its own width, so the longer title beside it isn't shortened.
+                openFileButton
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            HStack(spacing: 4) {
+                navItems(fillWidth: false)
+            }
+            .labelStyle(.titleOnly)
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial)
+    }
+
+    private var newDashboardButton: some View {
+        Button {
+            showingNewDashboardSheet = true
+        } label: {
+            Label("New Dashboard…", systemImage: "plus")
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(LaunchSidebarButtonStyle(prominence: .primary))
+    }
+
+    private var openFileButton: some View {
+        Button(action: onOpenFile) {
+            Label("Open File…", systemImage: "arrow.up.doc")
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(LaunchSidebarButtonStyle(prominence: .secondary))
+    }
+
+    @ViewBuilder
+    private func navItems(fillWidth: Bool) -> some View {
+        LaunchSidebarNavItem(label: "Home", icon: "house", isActive: mainAreaContent == .recent, fillsWidth: fillWidth) {
+            mainAreaContent = .recent
+        }
+        if !whatsNewStore.visibleReleases.isEmpty {
+            LaunchSidebarNavItem(
+                label: "What’s New", icon: "sparkles", isActive: mainAreaContent == .whatsNew,
+                showsBadge: whatsNewStore.hasUnseenUpdates, fillsWidth: fillWidth
+            ) {
+                mainAreaContent = .whatsNew
+            }
+        }
+        LaunchSidebarNavItem(label: "Settings", icon: "gearshape", fillsWidth: fillWidth) {
+            onOpenSettings?()
+        }
     }
 
     private var sidebarLogo: some View {
@@ -210,10 +266,11 @@ struct RelayLaunchScreenView: View {
                 LaunchStartView(
                     onCreate: { size in onNewDashboard(size) },
                     onMoreSizes: { showingNewDashboardSheet = true },
-                    onStartSetupWizard: onStartSetupWizard
+                    onStartSetupWizard: onStartSetupWizard,
+                    isNarrow: isNarrow
                 )
                 // The close button sits over the top-trailing corner.
-                .padding(.trailing, saveState.hasRealDocument ? Self.closeButtonReservedWidth : 0)
+                .padding(.trailing, saveState.hasRealDocument && !isNarrow ? Self.closeButtonReservedWidth : 0)
             } else {
                 VStack(spacing: 0) {
                     recentToolbar
@@ -226,6 +283,24 @@ struct RelayLaunchScreenView: View {
     }
 
     private var recentToolbar: some View {
+        let layout = isNarrow
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
+            recentTitleAndSort
+            filterField
+        }
+        .padding(.leading, isNarrow ? 16 : 24)
+        .padding(.trailing, isNarrow ? 16 : 20)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
+        // Leave room on the trailing edge for the close button overlaid on top of
+        // this row when it's showing -- otherwise it collides with the filter field.
+        // In a narrow window the button is over the header instead.
+        .padding(.trailing, saveState.hasRealDocument && !isNarrow ? Self.closeButtonReservedWidth : 0)
+    }
+
+    private var recentTitleAndSort: some View {
         HStack(spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Recent")
@@ -253,16 +328,7 @@ struct RelayLaunchScreenView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .accessibilityLabel("Sort order")
-
-            filterField
         }
-        .padding(.leading, 24)
-        .padding(.trailing, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 10)
-        // Leave room on the trailing edge for the close button overlaid on top of
-        // this row when it's showing -- otherwise it collides with the filter field.
-        .padding(.trailing, saveState.hasRealDocument ? Self.closeButtonReservedWidth : 0)
     }
 
     private var filterField: some View {
@@ -287,7 +353,8 @@ struct RelayLaunchScreenView: View {
             }
         }
         .padding(.horizontal, 8)
-        .frame(width: 168, height: 26)
+        .frame(maxWidth: isNarrow ? .infinity : 168)
+        .frame(height: 26)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Color.primary.opacity(0.06))
@@ -327,7 +394,7 @@ struct RelayLaunchScreenView: View {
                     }
 #endif
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, isNarrow ? 16 : 24)
                 .padding(.top, 6)
                 .padding(.bottom, 20)
             }
@@ -354,6 +421,8 @@ private struct LaunchSidebarNavItem: View {
     var isActive: Bool = false
     var showsBadge: Bool = false
     var isMuted: Bool = false
+    /// Off in the narrow header, where the items sit side by side.
+    var fillsWidth: Bool = true
     var action: (() -> Void)? = nil
 
     @State private var isHovered = false
@@ -372,7 +441,7 @@ private struct LaunchSidebarNavItem: View {
                         .accessibilityLabel("New updates")
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 28, alignment: .leading)
             .padding(.horizontal, 8)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -381,7 +450,7 @@ private struct LaunchSidebarNavItem: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, fillsWidth ? 12 : 0)
         .onHover { isHovered = $0 }
         .accessibilityAddTraits(isActive ? .isSelected : [])
     }

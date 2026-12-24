@@ -255,6 +255,11 @@ struct DashboardTopToolbarView: View {
     @State private var iPadHideTask: Task<Void, Never>? = nil
     /// Width the floating toolbar is laid out in (narrower while the tile overview is open).
     @State private var iPadToolbarAvailableWidth: CGFloat = 0
+    @State private var iPadTabStripWidth: CGFloat = 0
+    /// Room left for iPadOS's window buttons when Relay is in a window.
+    @State private var iPadWindowButtonsInset: CGFloat = 0
+    /// "1 offline", "Sending While Editing": the labels showing beside the pause button.
+    @State private var iPadToolbarLabels: [String] = []
 #endif
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -366,7 +371,9 @@ struct DashboardTopToolbarView: View {
         }
     }
 
-    private func otherComputersButton(_ toView: [LANSharedTabManifest], tabHPad: CGFloat, tabsStripHeight: CGFloat) -> some View {
+    private func otherComputersButton(
+        _ toView: [LANSharedTabManifest], tabHPad: CGFloat, tabsStripHeight: CGFloat, showsText: Bool = true
+    ) -> OtherComputersButton {
         OtherComputersButton(
             menu: .make(
                 linked: lanService.pairedDevices.values.filter(\.isEnabled).map { ($0.deviceId, $0.deviceName) },
@@ -377,6 +384,7 @@ struct DashboardTopToolbarView: View {
             viewedShareID: selectedLANShareId,
             height: tabsStripHeight,
             horizontalPadding: tabHPad,
+            showsText: showsText,
             onEditTogether: joinSyncedTab,
             onView: selectLANManifest,
             onCopy: requestLANImport,
@@ -887,6 +895,8 @@ struct DashboardTopToolbarView: View {
             .accessibilityLabel("More")
             .popover(isPresented: $isCommandsPopoverPresented, arrowEdge: .top) {
                 commandsPopoverContent
+                    // Not a sheet in a phone-width window.
+                    .presentationCompactAdaptation(.popover)
             }
             .onChange(of: isCommandsPopoverPresented, initial: false) { _, isPresented in
                 if isPresented {
@@ -1114,12 +1124,101 @@ struct DashboardTopToolbarView: View {
         }
     }
 
+    /// The buttons the toolbar has no room for right now.
+    @ViewBuilder
+    private func commandsMenuToolbarOverflow(enabledColor: Color, disabledColor: Color) -> some View {
+        let mirrorSelected = selectedLANShareId != nil || selectedTabSafe?.lanMirrorShareId != nil
+        let layout = iPadToolbarLayout(mirrorSelected: mirrorSelected)
+        if layout.hidesAnything {
+            commandsMenuSectionHeader("Toolbar", disabledColor: disabledColor)
+            if !layout.showsViewSwitch {
+                commandsMenuRow(isGraphMode ? "Canvas View" : "Automation View",
+                                systemImage: isGraphMode ? "square.grid.2x2" : "point.3.connected.trianglepath.dotted",
+                                isEnabled: !mirrorSelected,
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    toggleGraphCanvas()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsUndoButtons {
+                commandsMenuRow("Undo", systemImage: "arrow.uturn.backward", isEnabled: canUndo,
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    onUndo()
+                    resumeAfterMenuSelection()
+                }
+                commandsMenuRow("Redo", systemImage: "arrow.uturn.forward", isEnabled: canRedo,
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    onRedo()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsOverviewButton {
+                commandsMenuRow(DashboardMenuTitles.overviewToggle(isVisible: isTileOverviewVisible, isAutomation: isGraphMode),
+                                systemImage: "sidebar.leading", isEnabled: canToggleOverview,
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    toggleTileOverview()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsInspectorButton {
+                commandsMenuRow(isInspectorVisible ? "Hide Inspector" : "Show Inspector",
+                                systemImage: "sidebar.trailing",
+                                isEnabled: !isGraphMode && !mirrorSelected && canToggleInspector,
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    toggleInspector()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsSendAllButton {
+                commandsMenuRow("Send All to Consoles", systemImage: "paperplane",
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    sendAllToConsoles()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsNewTabButton {
+                commandsMenuRow("New Tab", systemImage: "plus.square.on.square",
+                                enabledColor: enabledColor, disabledColor: disabledColor) {
+                    addTab()
+                    resumeAfterMenuSelection()
+                }
+            }
+            if !layout.showsOtherComputersButton {
+                Menu {
+                    otherComputersButton(lanService.remoteTabs, tabHPad: 0, tabsStripHeight: 0).menuItems
+                } label: {
+                    commandsMenuRowLabel("Other Computers", systemImage: "desktopcomputer")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(enabledColor)
+            }
+            commandsMenuSectionDivider()
+            if !layout.showsTabs {
+                commandsMenuSectionHeader("Tabs", disabledColor: disabledColor)
+                ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+                    commandsMenuRow(tab.name, isChecked: index == selectedTabIndex && selectedLANShareId == nil,
+                                    enabledColor: enabledColor, disabledColor: disabledColor) {
+                        selectedLANShareId = nil
+                        selectedLANDeviceName = nil
+                        withAnimation(DashboardTabSelectionAnimation.standard) {
+                            selectedTabIndex = index
+                        }
+                        resumeAfterMenuSelection()
+                    }
+                }
+                commandsMenuSectionDivider()
+            }
+        }
+    }
+
     @ViewBuilder
     private var commandsPopoverContent: some View {
         let menuEnabledColor: Color = .white
         let menuDisabledColor: Color = Color(white: 0.35)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
+                commandsMenuToolbarOverflow(enabledColor: menuEnabledColor, disabledColor: menuDisabledColor)
+
                 // Former toolbar buttons, gathered here so the toolbar keeps only frequent actions.
                 commandsMenuSectionHeader("Dashboard", disabledColor: menuDisabledColor)
                 commandsMenuRow("Command Palette…", systemImage: "magnifyingglass", enabledColor: menuEnabledColor, disabledColor: menuDisabledColor) {
@@ -1423,30 +1522,34 @@ struct DashboardTopToolbarView: View {
         Button {
             action()
         } label: {
-            HStack(spacing: 8) {
-                if isChecked {
-                    Image(systemName: "checkmark")
-                        .frame(width: 16, alignment: .center)
-                } else {
-                    Color.clear.frame(width: 16, height: 16)
-                }
-
-                if let systemImage {
-                    DashboardSymbolImage(systemImage)
-                        .frame(width: 16, alignment: .center)
-                }
-
-                Text(title)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 6)
-            .contentShape(Rectangle())
+            commandsMenuRowLabel(title, systemImage: systemImage, isChecked: isChecked)
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
         .foregroundStyle(isEnabled ? enabledColor : disabledColor)
+    }
+
+    private func commandsMenuRowLabel(_ title: String, systemImage: String?, isChecked: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            if isChecked {
+                Image(systemName: "checkmark")
+                    .frame(width: 16, alignment: .center)
+            } else {
+                Color.clear.frame(width: 16, height: 16)
+            }
+
+            if let systemImage {
+                DashboardSymbolImage(systemImage)
+                    .frame(width: 16, alignment: .center)
+            }
+
+            Text(title)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
     }
 
     /// Dismisses the commands menu, then opens a sheet once the popover has gone: presenting
@@ -1604,7 +1707,8 @@ struct DashboardTopToolbarView: View {
         tabVPad: CGFloat,
         toolbarForeground: Color,
         tabsStripHeight: CGFloat,
-        truncatesTabName: Bool = false
+        truncatesTabName: Bool = false,
+        showsSyncedText: Bool = true
     ) -> some View {
         if tabs.indices.contains(selectedTabIndex) {
             let tab = tabs[selectedTabIndex]
@@ -1617,18 +1721,26 @@ struct DashboardTopToolbarView: View {
                         .font(barFont)
                         .foregroundStyle(toolbarForeground)
                         .lineLimit(1)
+                        // "Dashboard 1" and "Dashboard 2" differ only at the end.
+                        .truncationMode(.middle)
                         // When the pill may shrink, the tab name gives way first;
                         // the scope label and chevron keep their size.
                         .layoutPriority(truncatesTabName ? -1 : 0)
                     if hasOwnAutomation {
-                        Text("·")
-                            .font(barFont)
-                            .foregroundStyle(.secondary)
-                        Label("Synced", systemImage: "lock")
-                            .labelStyle(.titleAndIcon)
-                            .font(barFont)
-                            .foregroundStyle(Color.orange)
-                            .lineLimit(1)
+                        if showsSyncedText {
+                            Text("·")
+                                .font(barFont)
+                                .foregroundStyle(.secondary)
+                            Label("Synced", systemImage: "lock")
+                                .labelStyle(.titleAndIcon)
+                                .font(barFont)
+                                .foregroundStyle(Color.orange)
+                                .lineLimit(1)
+                        } else {
+                            Image(systemName: "lock")
+                                .font(barFont)
+                                .foregroundStyle(Color.orange)
+                        }
                     }
                     Image(systemName: "chevron.down")
                         .imageScale(.small)
@@ -2440,7 +2552,7 @@ struct DashboardTopToolbarView: View {
 
                     if isTutorialPresented || !iPadAutoHideToolbarEnabled || isIPadToolbarVisible {
                         iPadFloatingToolbarOverlay(
-                            density: DashboardIPadToolbarDensity.forAvailableWidth(iPadToolbarAvailableWidth),
+                            layout: iPadToolbarLayout(mirrorSelected: mirrorSelected),
                             mirrorSelected: mirrorSelected,
                             lanRemoteTabsForUI: lanRemoteTabsForUI,
                             localNonMirrorTabCount: localNonMirrorTabCount,
@@ -2453,6 +2565,13 @@ struct DashboardTopToolbarView: View {
                             iconH: iconH,
                             tabsStripHeight: tabsStripHeight
                         )
+                        // Too narrow even so (Split View): pause and Live stay, at the right edge.
+                        // Without `minWidth` the frame would grow with the bar instead.
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                        .padding(.leading, iPadWindowButtonsInset)
+                        .background {
+                            ToolbarStatusLabelsReader(isLive: isLiveMode) { iPadToolbarLabels = $0 }
+                        }
                         .reportsDashboardMainToolbarFrame()
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                         .onAppear {
@@ -2466,6 +2585,7 @@ struct DashboardTopToolbarView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                     iPadToolbarAvailableWidth = width
                 }
+                .modifier(WindowButtonsInsetReader { iPadWindowButtonsInset = $0 })
             } else {
                 toolbarContent
                     .tutorialAnchor("root.toolbar")
@@ -2530,9 +2650,24 @@ struct DashboardTopToolbarView: View {
         #endif
     }
     #if os(iOS)
+    /// One tab is never wider than the strip, inside its 2 pt margins.
+    private var iPadTabMaxWidth: CGFloat {
+        iPadTabStripWidth > 4 ? iPadTabStripWidth - 4 : .infinity
+    }
+
+    private func iPadToolbarLayout(mirrorSelected: Bool) -> DashboardIPadToolbarLayout {
+        .fitting(max(0, iPadToolbarAvailableWidth - iPadWindowButtonsInset), .init(
+            labels: iPadToolbarLabels,
+            hasOtherComputers: lanSharingEnabled,
+            isAutomation: isGraphMode,
+            isOverviewOpen: isTileOverviewVisible,
+            hasSendAll: isGraphMode && canSendAllToConsoles && !mirrorSelected
+        ))
+    }
+
     @ViewBuilder
     private func iPadFloatingToolbarOverlay(
-        density: DashboardIPadToolbarDensity,
+        layout: DashboardIPadToolbarLayout,
         mirrorSelected: Bool,
         lanRemoteTabsForUI: [LANSharedTabManifest],
         localNonMirrorTabCount: Int,
@@ -2545,17 +2680,17 @@ struct DashboardTopToolbarView: View {
         iconH: CGFloat,
         tabsStripHeight: CGFloat
     ) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: layout.tightensGaps ? 6 : 12) {
 
             // Leading cluster (no background)
-            HStack(spacing: 8) {
+            HStack(spacing: layout.tightensGroups ? 4 : 8) {
                 commandsMenu()
 
                 // The command palette without a hardware keyboard (⌘K). Posted directly, not
                 // after a menu closes, so a field being typed in keeps focus and a variable
                 // picked in the palette goes into it. In a tight bar it gives way: the More
                 // menu lists Command Palette first.
-                if density.showsCommandPaletteButton {
+                if layout.showsCommandPaletteButton {
                     Button {
                         NotificationCenter.default.post(name: .dashboardShowCommandPaletteRequested, object: nil)
                     } label: {
@@ -2570,249 +2705,274 @@ struct DashboardTopToolbarView: View {
                 }
 
                 // Every slot stays put in both views (disabled where it doesn't apply).
-                let overviewEnabled = canToggleOverview
-                Button {
-                    toggleTileOverview()
-                } label: {
-                    DashboardSymbolImage("sidebar.leading")
-                        .imageScale(iconScale)
-                        .foregroundStyle(isTileOverviewVisible ? Color.accentColor : toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: isTileOverviewVisible)
-                        .tutorialAnchor("root.overviewButton")
+                if layout.showsOverviewButton {
+                    let overviewEnabled = canToggleOverview
+                    Button {
+                        toggleTileOverview()
+                    } label: {
+                        DashboardSymbolImage("sidebar.leading")
+                            .imageScale(iconScale)
+                            .foregroundStyle(isTileOverviewVisible ? Color.accentColor : toolbarForeground)
+                            .frame(width: iconW, height: iconH)
+                            .toolbarIconChrome(isActive: isTileOverviewVisible)
+                            .tutorialAnchor("root.overviewButton")
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle())
+                    .toolbarButtonAccessibility(
+                        DashboardMenuTitles.overviewToggle(isVisible: isTileOverviewVisible, isAutomation: isGraphMode),
+                        isOn: isTileOverviewVisible
+                    )
+                    .disabled(!overviewEnabled)
+                    .opacity(overviewEnabled ? 1.0 : 0.35)
                 }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility(
-                    DashboardMenuTitles.overviewToggle(isVisible: isTileOverviewVisible, isAutomation: isGraphMode),
-                    isOn: isTileOverviewVisible
-                )
-                .disabled(!overviewEnabled)
-                .opacity(overviewEnabled ? 1.0 : 0.35)
 
-                DashboardViewModeSwitch(
-                    isGraphMode: isGraphMode,
-                    isEnabled: !mirrorSelected,
-                    height: iconH,
-                    font: barFont,
-                    showsIcons: density.showsViewSwitchIcons,
-                    onSelectCanvas: toggleGraphCanvas,
-                    onSelectAutomation: toggleGraphCanvas
-                )
-                .tutorialAnchor("root.graphToggle")
-
-                toolbarClusterDivider(height: iconH * 0.6)
-
-                Button {
-                    onUndo()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .imageScale(iconScale)
-                        .foregroundStyle(toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: false)
+                if layout.showsViewSwitch {
+                    DashboardViewModeSwitch(
+                        isGraphMode: isGraphMode,
+                        isEnabled: !mirrorSelected,
+                        height: iconH,
+                        font: barFont,
+                        showsIcons: layout.showsViewSwitchIcons,
+                        onSelectCanvas: toggleGraphCanvas,
+                        onSelectAutomation: toggleGraphCanvas
+                    )
+                    .tutorialAnchor("root.graphToggle")
                 }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility("Undo")
-                .disabled(!canUndo)
-                .opacity(canUndo ? 1.0 : 0.35)
 
-                Button {
-                    onRedo()
-                } label: {
-                    Image(systemName: "arrow.uturn.forward")
-                        .imageScale(iconScale)
-                        .foregroundStyle(toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: false)
+                if layout.showsUndoButtons {
+                    toolbarClusterDivider(height: iconH * 0.6)
+
+                    Button {
+                        onUndo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .imageScale(iconScale)
+                            .foregroundStyle(toolbarForeground)
+                            .frame(width: iconW, height: iconH)
+                            .toolbarIconChrome(isActive: false)
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle())
+                    .toolbarButtonAccessibility("Undo")
+                    .disabled(!canUndo)
+                    .opacity(canUndo ? 1.0 : 0.35)
+
+                    Button {
+                        onRedo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.forward")
+                            .imageScale(iconScale)
+                            .foregroundStyle(toolbarForeground)
+                            .frame(width: iconW, height: iconH)
+                            .toolbarIconChrome(isActive: false)
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle())
+                    .toolbarButtonAccessibility("Redo")
+                    .disabled(!canRedo)
+                    .opacity(canRedo ? 1.0 : 0.35)
                 }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility("Redo")
-                .disabled(!canRedo)
-                .opacity(canRedo ? 1.0 : 0.35)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, layout.tightensGroups ? 6 : 10)
             .padding(.vertical, 8)
             .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
             .frostedGlassSurface()
             // The side clusters keep their size; the centre pill absorbs a narrow bar.
             .fixedSize(horizontal: true, vertical: false)
 
-            Spacer(minLength: 6)
+            Spacer(minLength: layout.tightensGaps ? 0 : 6)
 
             // Center cluster (tabs) in a capsule
-            Group {
-                if isGraphMode {
-                    automationTabScopePill(
-                        barFont: barFont,
-                        tabHPad: tabHPad,
-                        tabVPad: tabVPad,
-                        toolbarForeground: toolbarForeground,
-                        tabsStripHeight: tabsStripHeight,
-                        truncatesTabName: true
-                    )
-                } else {
-                    HStack(spacing: 8) {
-                        ZStack {
-                            ScrollView(.horizontal) {
-                                HStack(spacing: 8) {
-                                    ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, _ in
-                                        let isMirror = (tabs[idx].lanMirrorShareId != nil)
-                                        let isSelected = (idx == selectedTabIndex)
-                                        let tabID = tabs[idx].id
-                                        let isPillSelected = (tabID == selectedTabID)
+            if layout.showsTabs {
+                Group {
+                    if isGraphMode {
+                        automationTabScopePill(
+                            barFont: barFont,
+                            tabHPad: tabHPad,
+                            tabVPad: tabVPad,
+                            toolbarForeground: toolbarForeground,
+                            tabsStripHeight: tabsStripHeight,
+                            truncatesTabName: true,
+                            showsSyncedText: !layout.tightensGaps
+                        )
+                    } else {
+                        HStack(spacing: 8) {
+                            ScrollViewReader { tabsScrollProxy in
+                                ScrollView(.horizontal) {
+                                    HStack(spacing: 8) {
+                                        ForEach(Array(tabs.enumerated()), id: \.element.id) { idx, _ in
+                                            let isMirror = (tabs[idx].lanMirrorShareId != nil)
+                                            let isSelected = (idx == selectedTabIndex)
+                                            let tabID = tabs[idx].id
+                                            let isPillSelected = (tabID == selectedTabID)
+                                            // Deleting is also in the tab's touch-and-hold menu.
+                                            let hasCloseButton = !isMirror && localNonMirrorTabCount > 1 && layout.showsNewTabButton
 
-                                        Button {
-                                            let old = selectedTabIndex
-                                            lastSelectedTabIndex = old
+                                            Button {
+                                                let old = selectedTabIndex
+                                                lastSelectedTabIndex = old
 
-                                            selectedLANShareId = nil
-                                            selectedLANDeviceName = nil
+                                                selectedLANShareId = nil
+                                                selectedLANDeviceName = nil
 
-                                            triggerSelectionPulse(from: old, to: idx)
+                                                triggerSelectionPulse(from: old, to: idx)
 
-                                            withAnimation(DashboardTabSelectionAnimation.standard) {
-                                                selectedTabIndex = idx
-                                            }
-                                        } label: {
-                                            // --- BEGIN PATCHED LABEL CONTENT ---
-                                            ZStack {
-                                                if isPillSelected && selectedLANShareId == nil {
-                                                            Capsule()
-                                                                .fill(Color.white.opacity(0.10))
-                                                                .liquidGlassSelectedSegment()
-                                                                .matchedGeometryEffect(id: "tabSelectionPill", in: tabSelectionNamespace)
-                                                                .animation(selectionPillAnimation, value: selectedTabID)
-                                                        .allowsHitTesting(false)
+                                                withAnimation(DashboardTabSelectionAnimation.standard) {
+                                                    selectedTabIndex = idx
                                                 }
-
-                                                // Keep the label height stable; render the close button as an overlay so it can't change intrinsic height.
-                                                let baseLabel = HStack(spacing: 8) {
-                                                    HStack(spacing: 5) {
-                                                        localTabSyncMirrorBadge(idx: idx, isSelected: isSelected, toolbarForeground: toolbarForeground)
-                                                        Text(tabs[idx].name)
-                                                            .font(barFont)
-                                                            .foregroundStyle(toolbarForeground.opacity(isSelected ? 1.0 : 0.82))
-                                                            .lineLimit(1)
+                                            } label: {
+                                                // --- BEGIN PATCHED LABEL CONTENT ---
+                                                ZStack {
+                                                    if isPillSelected && selectedLANShareId == nil {
+                                                                Capsule()
+                                                                    .fill(Color.white.opacity(0.10))
+                                                                    .liquidGlassSelectedSegment()
+                                                                    .matchedGeometryEffect(id: "tabSelectionPill", in: tabSelectionNamespace)
+                                                                    .animation(selectionPillAnimation, value: selectedTabID)
+                                                            .allowsHitTesting(false)
                                                     }
-                                                    .padding(.trailing, ((!isMirror && localNonMirrorTabCount > 1) ? 18 : 0)) // reserve space for the close button so text never sits underneath it
-                                                }
-                                                .padding(.horizontal, tabHPad)
-                                                .padding(.vertical, tabVPad)
-                                                .frame(height: tabsStripHeight)
 
-                                                baseLabel
-                                                    .overlay(alignment: .trailing) {
-                                                        if !isMirror && localNonMirrorTabCount > 1 {
-                                                            let showClose = isSelected
-
-                                                            Button {
-                                                                requestDeleteTab(at: idx)
-                                                            } label: {
-                                                                Image(systemName: "xmark")
-                                                                    .font(.caption2.weight(.semibold))
-                                                                    .opacity(showClose ? 0.70 : 0.0)
-                                                                    .frame(width: tabCloseHitSize, height: tabCloseHitSize)
-                                                                    .contentShape(Rectangle())
-                                                            }
-                                                            .buttonStyle(.plain)
-                                                            // Keep the glyph where the old 18 pt frame centred it.
-                                                            .padding(.trailing, max(2, tabHPad - 6) - (tabCloseHitSize - 18) / 2)
-                                                            .accessibilityLabel("Delete Tab")
-                                                            .allowsHitTesting(showClose)
+                                                    // Keep the label height stable; render the close button as an overlay so it can't change intrinsic height.
+                                                    let baseLabel = HStack(spacing: 8) {
+                                                        HStack(spacing: 5) {
+                                                            localTabSyncMirrorBadge(idx: idx, isSelected: isSelected, toolbarForeground: toolbarForeground)
+                                                            Text(tabs[idx].name)
+                                                                .font(barFont)
+                                                                .foregroundStyle(toolbarForeground.opacity(isSelected ? 1.0 : 0.82))
+                                                                .lineLimit(1)
+                                                                .truncationMode(.middle)
                                                         }
+                                                        .padding(.trailing, hasCloseButton ? 18 : 0) // reserve space for the close button so text never sits underneath it
                                                     }
-                                            }
-                                            // --- END PATCHED LABEL CONTENT ---
-                                        }
-                                        .buttonStyle(.plain)
-                                        .contentShape(Capsule())
-                                        .contextMenu {
-                                            if !isMirror {
-                                                // No Rename here: the iPad tab strip has no inline rename field.
-                                                Button { duplicateTab(idx) } label: { Label("Duplicate Tab", systemImage: "square.on.square") }
-                                                Button {
-                                                    openTabSettings(forTabAt: idx)
-                                                } label: {
-                                                    Label("Tab Settings…", systemImage: "slider.horizontal.below.rectangle")
+                                                    .padding(.horizontal, tabHPad)
+                                                    .padding(.vertical, tabVPad)
+                                                    .frame(height: tabsStripHeight)
+
+                                                    baseLabel
+                                                        .overlay(alignment: .trailing) {
+                                                            if hasCloseButton {
+                                                                let showClose = isSelected
+
+                                                                Button {
+                                                                    requestDeleteTab(at: idx)
+                                                                } label: {
+                                                                    Image(systemName: "xmark")
+                                                                        .font(.caption2.weight(.semibold))
+                                                                        .opacity(showClose ? 0.70 : 0.0)
+                                                                        .frame(width: tabCloseHitSize, height: tabCloseHitSize)
+                                                                        .contentShape(Rectangle())
+                                                                }
+                                                                .buttonStyle(.plain)
+                                                                // Keep the glyph where the old 18 pt frame centred it.
+                                                                .padding(.trailing, max(2, tabHPad - 6) - (tabCloseHitSize - 18) / 2)
+                                                                .accessibilityLabel("Delete Tab")
+                                                                .allowsHitTesting(showClose)
+                                                            }
+                                                        }
                                                 }
-                                                Button {
-                                                    presentCanvasSizeForTab(idx)
-                                                } label: {
-                                                    Label("Canvas Size…", systemImage: "aspectratio")
+                                                // A narrow strip shortens the name instead of cutting it off.
+                                                .modifier(DashboardMaxWidthLayout.Modifier(maxWidth: iPadTabMaxWidth))
+                                                // --- END PATCHED LABEL CONTENT ---
+                                            }
+                                            .buttonStyle(.plain)
+                                            .contentShape(Capsule())
+                                            .contextMenu {
+                                                if !isMirror {
+                                                    // No Rename here: the iPad tab strip has no inline rename field.
+                                                    Button { duplicateTab(idx) } label: { Label("Duplicate Tab", systemImage: "square.on.square") }
+                                                    Button {
+                                                        openTabSettings(forTabAt: idx)
+                                                    } label: {
+                                                        Label("Tab Settings…", systemImage: "slider.horizontal.below.rectangle")
+                                                    }
+                                                    Button {
+                                                        presentCanvasSizeForTab(idx)
+                                                    } label: {
+                                                        Label("Canvas Size…", systemImage: "aspectratio")
+                                                    }
+                                                    .disabled(tabs.indices.contains(idx) && viewModes.isViewOnly(tabs[idx]))
+                                                    Divider()
+                                                    sharedTabMenuItems(at: idx)
+                                                    Divider()
+                                                    Button(role: .destructive) { deleteFromMenu(at: idx) } label: { Label("Delete Tab", systemImage: "trash") }
+                                                } else {
+                                                    Text("Tab from another computer")
+                                                    Divider()
+                                                    Button(role: .destructive) { deleteTab(idx) } label: { Label("Delete Tab", systemImage: "trash") }
                                                 }
-                                                .disabled(tabs.indices.contains(idx) && viewModes.isViewOnly(tabs[idx]))
-                                                Divider()
-                                                sharedTabMenuItems(at: idx)
-                                                Divider()
-                                                Button(role: .destructive) { deleteFromMenu(at: idx) } label: { Label("Delete Tab", systemImage: "trash") }
-                                            } else {
-                                                Text("Tab from another computer")
-                                                Divider()
-                                                Button(role: .destructive) { deleteTab(idx) } label: { Label("Delete Tab", systemImage: "trash") }
                                             }
                                         }
+
                                     }
-
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .frame(height: tabsStripHeight)
+                                    .padding(.horizontal, 2)
                                 }
-                                .fixedSize(horizontal: true, vertical: false)
-                                .frame(height: tabsStripHeight)
-                                .padding(.horizontal, 2)
+                                // See the matching comment on the other tab-strip ScrollView above:
+                                // `axes:` defaults to `.vertical`, so it must be explicit here too.
+                                .scrollIndicators(.hidden, axes: .horizontal)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { iPadTabStripWidth = $0 }
+                                // A narrow strip shows one tab at a time: the selected one.
+                                .onChange(of: selectedTabID, initial: true) { _, id in
+                                    if let id { tabsScrollProxy.scrollTo(id) }
+                                }
+                                .onChange(of: iPadTabStripWidth) { _, _ in
+                                    if let id = selectedTabID { tabsScrollProxy.scrollTo(id) }
+                                }
                             }
-                            // See the matching comment on the other tab-strip ScrollView above:
-                            // `axes:` defaults to `.vertical`, so it must be explicit here too.
-                            .scrollIndicators(.hidden, axes: .horizontal)
+                            .frame(maxWidth: 720 - iconW - 8)
+                            .frame(height: tabsStripHeight)
+                            .clipped()
+
+                            if layout.showsNewTabButton {
+                                Button { addTab() } label: {
+                                    Image(systemName: "plus.square.on.square")
+                                        .imageScale(iconScale)
+                                        .frame(width: iconW, height: iconH)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(ToolbarIconButtonStyle())
+                                .toolbarButtonAccessibility("New Tab", help: "New Tab (⌘T)")
+                            }
                         }
-                        .frame(maxWidth: 720 - iconW - 8)
+                        .frame(maxWidth: 720)
                         .frame(height: tabsStripHeight)
-                        .clipped()
-
-                        Button { addTab() } label: {
-                            Image(systemName: "plus.square.on.square")
-                                .imageScale(iconScale)
-                                .frame(width: iconW, height: iconH)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(ToolbarIconButtonStyle())
-                        .toolbarButtonAccessibility("New Tab", help: "New Tab (⌘T)")
                     }
-                    .frame(maxWidth: 720)
-                    .frame(height: tabsStripHeight)
                 }
+                .padding(.horizontal, layout.tightensGroups ? 6 : 10)
+                .padding(.vertical, 8)
+                .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
+                .tutorialAnchor("root.tabs")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
-            .tutorialAnchor("root.tabs")
 
-            if lanSharingEnabled {
-                otherComputersButton(lanRemoteTabsForUI, tabHPad: tabHPad, tabsStripHeight: tabsStripHeight)
+            if lanSharingEnabled && layout.showsOtherComputersButton {
+                otherComputersButton(
+                    lanRemoteTabsForUI, tabHPad: tabHPad, tabsStripHeight: tabsStripHeight,
+                    showsText: !layout.showsViewSwitchIcons
+                )
                     .padding(.horizontal, 6)
                     .padding(.vertical, 8)
                     .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: layout.tightensGaps ? 0 : 6)
 
             // Trailing cluster in a capsule
-            HStack(spacing: 8) {
-                ConnectionHealthPill(height: iconH, font: barFont)
-                HeldActionsBadge(isLive: isLiveMode, height: iconH, font: barFont) {
+            HStack(spacing: layout.tightensGroups ? 4 : 8) {
+                ConnectionHealthPill(height: iconH, font: barFont, showsText: !layout.shortensLabels)
+                HeldActionsBadge(isLive: isLiveMode, height: iconH, font: barFont, showsText: !layout.shortensLabels) {
                     showingSettings = true
                 }
-                if density.showsHoldButton {
-                    HoldAutomationsButton(size: iconH, font: barFont) { isOpen in
-                        isHoldMenuOpen = isOpen
-                        if !isOpen { scheduleIPadAutoHideIfNeeded() }
-                    }
+                HoldAutomationsButton(size: iconH, font: barFont) { isOpen in
+                    isHoldMenuOpen = isOpen
+                    if !isOpen { scheduleIPadAutoHideIfNeeded() }
                 }
-                LiveModePill(isLive: isLiveMode, height: iconH, font: barFont) {
+                LiveModePill(isLive: isLiveMode, height: iconH, font: barFont, showsText: layout.showsLiveText) {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         isLiveMode.toggle()
                     }
                 }
                 .tutorialAnchor("root.liveMode")
 
-                if isGraphMode && canSendAllToConsoles && !mirrorSelected {
+                if isGraphMode && canSendAllToConsoles && !mirrorSelected && layout.showsSendAllButton {
                     Button {
                         sendAllToConsoles()
                     } label: {
@@ -2829,31 +2989,33 @@ struct DashboardTopToolbarView: View {
                     .help("Send All to Consoles")
                 }
 
-                let inspectorEnabled = !isGraphMode && !mirrorSelected && canToggleInspector
-                Button {
-                    toggleInspector()
-                } label: {
-                    DashboardSymbolImage("sidebar.trailing")
-                        .imageScale(iconScale)
-                        .foregroundStyle((isInspectorVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
-                        .frame(width: iconW, height: iconH)
-                        .toolbarIconChrome(isActive: isInspectorVisible && !isGraphMode)
+                if layout.showsInspectorButton {
+                    let inspectorEnabled = !isGraphMode && !mirrorSelected && canToggleInspector
+                    Button {
+                        toggleInspector()
+                    } label: {
+                        DashboardSymbolImage("sidebar.trailing")
+                            .imageScale(iconScale)
+                            .foregroundStyle((isInspectorVisible && !isGraphMode) ? Color.accentColor : toolbarForeground)
+                            .frame(width: iconW, height: iconH)
+                            .toolbarIconChrome(isActive: isInspectorVisible && !isGraphMode)
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle())
+                    .toolbarButtonAccessibility(
+                        isInspectorVisible ? "Hide Inspector" : "Show Inspector",
+                        isOn: isInspectorVisible && !isGraphMode
+                    )
+                    .disabled(!inspectorEnabled)
+                    .opacity(inspectorEnabled ? 1.0 : 0.35)
+                    .tutorialAnchor("root.inspectorButton")
                 }
-                .buttonStyle(ToolbarIconButtonStyle())
-                .toolbarButtonAccessibility(
-                    isInspectorVisible ? "Hide Inspector" : "Show Inspector",
-                    isOn: isInspectorVisible && !isGraphMode
-                )
-                .disabled(!inspectorEnabled)
-                .opacity(inspectorEnabled ? 1.0 : 0.35)
-                .tutorialAnchor("root.inspectorButton")
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, layout.tightensGroups ? 6 : 10)
             .padding(.vertical, 8)
             .pillHUDSurface(strokeOpacity: 0.10, disableBackgroundExtension: true)
             .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, layout.tightensGroups ? 6 : 12)
         .padding(.top, 8)
         .padding(.bottom, 8)
     }
@@ -3081,6 +3243,62 @@ struct DashboardToolbarPillWidthLayout: Layout {
         subview.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: childProposal)
     }
 }
+
+/// The content's own width, up to `maxWidth`. Unlike `frame(maxWidth:)`, the content is offered
+/// that width even inside a scroll view, so its text shortens to fit.
+private struct DashboardMaxWidthLayout: Layout {
+    var maxWidth: CGFloat
+
+    struct Modifier: ViewModifier {
+        var maxWidth: CGFloat
+
+        func body(content: Content) -> some View {
+            DashboardMaxWidthLayout(maxWidth: maxWidth) { content }
+        }
+    }
+
+    private func childProposal(_ subview: LayoutSubview, height: CGFloat?) -> ProposedViewSize {
+        ProposedViewSize(width: min(maxWidth, subview.sizeThatFits(.unspecified).width), height: height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let child = childProposal(subview, height: proposal.height)
+        return CGSize(width: child.width ?? 0, height: subview.sizeThatFits(child).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(at: bounds.origin, proposal: childProposal(subview, height: bounds.height))
+    }
+}
+
+#if os(iOS)
+/// Reports how far a bar at the top of the window has to move right to clear iPadOS's window
+/// buttons (iPadOS 26 and later).
+private struct WindowButtonsInsetReader: ViewModifier {
+    let onChange: (CGFloat) -> Void
+
+    init(onChange: @escaping (CGFloat) -> Void) {
+        self.onChange = onChange
+    }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.onGeometryChange(for: [CGFloat].self) { proxy in
+                let corners = proxy.containerCornerInsets
+                return [corners.topLeading.width, corners.topTrailing.width, proxy.frame(in: .global).minX]
+            } action: { values in
+                onChange(DashboardIPadToolbarLayout.windowButtonsInset(
+                    leadingCorner: values[0], trailingCorner: values[1], barMinX: values[2]
+                ))
+            }
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 private struct ScrollGeometryObserver: ViewModifier {
     @Binding var contentWidth: CGFloat

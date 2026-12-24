@@ -402,6 +402,8 @@ final class ConnectionHealthCenter: ObservableObject {
 struct ConnectionHealthPill: View {
     var height: CGFloat = 28
     var font: Font = .subheadline
+    /// Off where there's no room: a dot and how many need attention.
+    var showsText = true
     /// Told when the list opens and closes, so the Live Mode menu can stay up meanwhile.
     var onListPresentedChange: (Bool) -> Void = { _ in }
 
@@ -420,7 +422,7 @@ struct ConnectionHealthPill: View {
                             .fill(problems.isEmpty ? Color.orange : Color.red)
                             .frame(width: 7, height: 7)
                             .accessibilityHidden(true)
-                        Text(text)
+                        Text(showsText ? text : "\(problems.count + center.recentFailures.count)")
                             .font(font.weight(.medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

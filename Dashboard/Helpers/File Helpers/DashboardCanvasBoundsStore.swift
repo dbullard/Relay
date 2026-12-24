@@ -491,6 +491,9 @@ struct DashboardCanvasSizePromptView: View {
     @State private var newPresetName: String = ""
     @State private var isSavingPreset: Bool = false
     @State private var selectedTab: PresetTab = .common
+    @State private var cardWidth: CGFloat = 0
+
+    private var isNarrow: Bool { LaunchCardLayout.isNarrow(cardWidth) }
 
     private enum PresetTab: String, CaseIterable, Identifiable {
         case common = "Common"
@@ -528,7 +531,7 @@ struct DashboardCanvasSizePromptView: View {
         #if os(macOS)
         let columnCount = 4
         #else
-        let columnCount = 3
+        let columnCount = isNarrow ? 2 : 3
         #endif
         return Array(repeating: GridItem(.flexible(minimum: 120), spacing: 12), count: columnCount)
     }
@@ -598,6 +601,9 @@ struct DashboardCanvasSizePromptView: View {
         let userOptions = options.filter { $0.isUserPreset }
         let hasSaved = userOptions.isEmpty == false
         let tabs = availableTabs(hasSaved: hasSaved)
+        let panels = isNarrow
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
 
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
@@ -611,7 +617,7 @@ struct DashboardCanvasSizePromptView: View {
             .padding(.top, 18)
             .padding(.bottom, 14)
 
-            HStack(alignment: .top, spacing: 18) {
+            panels {
                 leftPresetPanel(tabs: tabs, hasSaved: hasSaved, userOptions: userOptions)
                 sizePanel(selectedOption: selectedOption)
             }
@@ -654,11 +660,13 @@ struct DashboardCanvasSizePromptView: View {
         #else
         // A card like the Mac's sheet. The Mac's 880-point minimum was wider than an
         // iPad held upright, so the full-size sheet cut off the left edge. Where the
-        // system can't fit the card and shows a full-size sheet instead, it fills it.
-        .frame(minWidth: 640, idealWidth: 720, maxWidth: .infinity,
+        // system can't fit the card and shows a full-size sheet instead, it fills it, down
+        // to the narrowest iPad window.
+        .frame(minWidth: 320, idealWidth: 720, maxWidth: .infinity,
                minHeight: 480, idealHeight: 520, maxHeight: .infinity)
         .presentationSizing(.fitted)
         #endif
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { cardWidth = $0 }
         .onAppear {
             SharedSecondTicker.shared.setPaused(true)
             if selectedOption?.isCustom == true {
@@ -690,14 +698,12 @@ struct DashboardCanvasSizePromptView: View {
         userOptions: [DashboardCanvasBoundsStore.PresetOption]
     ) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker("Presets", selection: $selectedTab) {
-                ForEach(tabs) { tab in
-                    Text(tab.rawValue).tag(tab)
-                }
+            // Five segments are wider than a narrow window.
+            if isNarrow {
+                presetPicker(tabs).pickerStyle(.menu)
+            } else {
+                presetPicker(tabs).pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -748,6 +754,16 @@ struct DashboardCanvasSizePromptView: View {
             .frame(maxHeight: 360)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func presetPicker(_ tabs: [PresetTab]) -> some View {
+        Picker("Presets", selection: $selectedTab) {
+            ForEach(tabs) { tab in
+                Text(tab.rawValue).tag(tab)
+            }
+        }
+        .labelsHidden()
+        .fixedSize()
     }
 
     @ViewBuilder
@@ -825,7 +841,7 @@ struct DashboardCanvasSizePromptView: View {
             }
         }
         .padding(14)
-        .frame(width: 220, alignment: .topLeading)
+        .frame(maxWidth: isNarrow ? .infinity : 220, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
