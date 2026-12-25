@@ -34,7 +34,7 @@ public sealed class Toolbar : UserControl
 {
     public sealed record State(bool SidebarOpen, bool InspectorOpen);
     public sealed record Actions(
-        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize);
+        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize, Action TabSettings);
 
     private readonly DashboardSession session;
     private readonly IReadOnlyList<Command> commands;
@@ -142,6 +142,7 @@ public sealed class Toolbar : UserControl
             {
                 Item("Rename Tab…", () => actions.RenameTab(index), editable),
                 Item("Canvas Size…", () => { session.SelectTab(index); actions.CanvasSize(); }, editable),
+                Item("Tab Settings…", () => { session.SelectTab(index); actions.TabSettings(); }, editable),
                 new Separator(),
                 Item("Delete Tab", () => actions.DeleteTab(index), editable && file.Tabs.Count > 1),
             },

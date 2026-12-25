@@ -68,19 +68,3 @@ public sealed record PersonCard(string Name, string Role, string Initials, strin
         return space < 0 ? (name, "") : (name[..space], name[(space + 1)..]);
     }
 }
-
-/// <summary>A line of the order of service, from the copy Relay for Mac saves in the dashboard.</summary>
-public sealed record RundownRow(string Title, string Time, string Length, string Key, bool IsHeader)
-{
-    public static IReadOnlyList<RundownRow> From(TabModel tab)
-    {
-        string? chosen = tab.Json.Str("serviceTimeName")?.Split("||")[0];
-        return (tab.Json.Arr("pcoCachedRundownRows") ?? []).OfType<JsonObject>().Select(r =>
-        {
-            var times = r.Obj("timeTextsByLabel");
-            string time = (chosen is not null ? times?.Str(chosen) : null) ?? times?.Select(t => times.Str(t.Key)).FirstOrDefault() ?? "";
-            return new RundownRow(
-                r.Str("title") ?? "", time, r.Str("lengthText") ?? "", r.Str("keyText") ?? "", r.Bool("isHeader") ?? false);
-        }).ToList();
-    }
-}

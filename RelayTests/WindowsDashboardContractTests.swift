@@ -15,7 +15,7 @@ final class WindowsDashboardContractTests: XCTestCase {
         XCTAssertEqual(payload.tabs[1].canvasSize, CGSize(width: 1280, height: 720))
 
         let tiles = payload.tabs[0].tiles
-        XCTAssertEqual(tiles.map(\.name), ["Clock", "Notes", "Host"])
+        XCTAssertEqual(tiles.map(\.name), ["Clock", "Notes", "Host", "Service"])
 
         // A tile drops a look it can't read instead of failing, so check that each one arrived.
         let clock = tiles[0]
@@ -43,5 +43,45 @@ final class WindowsDashboardContractTests: XCTestCase {
         XCTAssertEqual(host[1].timeConfig?.modeRaw, "countdown")
         XCTAssertEqual(host[1].timeConfig?.countdownSeconds, 600)
         XCTAssertEqual(host[2].timeConfig?.timerElapsedAlertThresholdSeconds, 300)
+    }
+
+    func testReadsAPlanLoadedOnWindows() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "made-on-windows", withExtension: "relay"))
+        let tab = try JSONDecoder().decode(DashboardDocument.Payload.self, from: Data(contentsOf: url)).tabs[0]
+
+        XCTAssertEqual(tab.serviceTypeID, "10")
+        XCTAssertEqual(tab.planID, "100")
+        let nine = "9:00\u{202F}AM"
+        XCTAssertEqual(tab.serviceTimeName, "\(nine)||10:30\u{202F}AM")
+        XCTAssertEqual(tab.pcoTeamPositionsByTeamName?["Band"], ["Vocals", "Drums"])
+        XCTAssertEqual(tab.pcoServiceWindows.map(\.id), ["t1", "t2"])
+        XCTAssertEqual(tab.pcoCachedTeamAssignments.first?.status, .confirmed)
+
+        XCTAssertEqual(tab.pcoCachedRundownRows.count, 10)
+        XCTAssertTrue(tab.pcoCachedRundownRows[0].isHeader)
+        let song = try XCTUnwrap(tab.pcoCachedRundownRows.first { $0.id == "i1" })
+        XCTAssertEqual(song.title, "Opening Song")
+        XCTAssertEqual(song.timeTextsByLabel[nine], nine)
+        XCTAssertEqual(song.startDatesByLabel[nine], ISO8601DateFormatter().date(from: "2026-12-06T15:00:00Z"))
+        XCTAssertEqual(song.leaders.map(\.name), ["Robin Cruz", "Jo Park"])
+        XCTAssertEqual(song.meterText, "4/4")
+
+        let modules = try XCTUnwrap(tab.tiles[3].modules)
+        guard modules.count == 2, case .pcoRundown = modules[0].kind, case .pcoLive(let live) = modules[1].kind else {
+            return XCTFail("unexpected modules: \(modules.map(\.kind))")
+        }
+        XCTAssertEqual(live.countdownMode, .endServiceOnTime)
+        let config = try XCTUnwrap(modules[0].pcoConfig)
+        XCTAssertEqual(config.rundownNowMarkerSource, .pcoLive)
+        XCTAssertEqual(config.rundownOverflowBehavior, .startAtCurrent)
+        XCTAssertEqual(config.rundownRowDensity, .compact)
+        XCTAssertEqual(config.rundownServiceTimeCellStyle, .dots)
+        XCTAssertEqual(config.rundownLeaderStyle, .initials)
+        XCTAssertEqual(config.rundownColumnOrderKeys.first, .item)
+        XCTAssertEqual(config.rundownColumnWidthMode(.item), .fill)
+        XCTAssertTrue(config.rundownColumnWraps(.item))
+        XCTAssertTrue(config.isRundownColumnShown(.author))
+        XCTAssertEqual(config.rundownColumnWidth(.author), 160)
+        XCTAssertEqual(config.rundownVisibleNoteCategories, "Audio")
     }
 }

@@ -19,6 +19,12 @@ public sealed class ModuleContext
     public bool IsLive { get; set; }
     public Func<DateTime> Now { get; init; } = () => DateTime.Now;
 
+    /// <summary>The app's Planning Center connection. The window sets it before anything is drawn.</summary>
+    public PlanningCenter Planning { get; set; } = null!;
+
+    /// <summary>Opens Settings at Planning Center.</summary>
+    public Action OpenSettings { get; set; } = () => { };
+
     /// <summary>Asks before a reset in Live Mode, where a stray click would lose the time.</summary>
     public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
 
@@ -82,7 +88,8 @@ public static class ModuleViews
         "person" => Person(PersonCard.From(module, tab), tile),
         "image" => Picture(module, context),
         "separator" => new SeparatorView(module, tile),
-        "pcoRundown" => Rundown(tile, tab),
+        "pcoRundown" => new RundownView(module, tile, tab, context),
+        "pcoLive" => new LiveView(module, tab, context),
         _ => Unavailable($"{module.Kind.Title} isn't on Windows yet", "It stays in the dashboard and still works in Relay for Mac."),
     };
 
@@ -207,49 +214,6 @@ public static class ModuleViews
         return string.IsNullOrEmpty(path)
             ? Unavailable("No image selected", "Choose an image in the tile's settings.")
             : Unavailable("Image isn't on this computer", "The dashboard points to a picture on the computer it was made on. Choose it again here to see it.");
-    }
-
-    private static Control Rundown(TileModel tile, TabModel tab)
-    {
-        var rows = RundownRow.From(tab);
-        if (rows.Count == 0)
-            return Unavailable("No rundown saved", "Relay for Windows shows the rundown last saved in this dashboard. Open it in Relay for Mac to load a plan.");
-        double size = tile.TextFontSize ?? 13;
-        var color = tile.TextColor;
-        TextBlock Cell(string text, double opacity, int weight, TextAlignment alignment = TextAlignment.Left)
-        {
-            var cell = Ui.Text(text, size, weight, color.Faded(opacity).ToBrush());
-            (cell.TextTrimming, cell.TextAlignment) = (TextTrimming.CharacterEllipsis, alignment);
-            return cell;
-        }
-        Grid Line(Control time, Control title, Control key, Control length)
-        {
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions($"{size * 5.4:0},*,{size * 2.8:0},{size * 3.6:0}"), ColumnSpacing = 8, Margin = new(8, 5) };
-            Control[] cells = [time, title, key, length];
-            for (int i = 0; i < cells.Length; i++)
-            {
-                Grid.SetColumn(cells[i], i);
-                grid.Children.Add(cells[i]);
-            }
-            return grid;
-        }
-
-        var table = Ui.Column(0);
-        foreach (var row in rows)
-        {
-            Control line = row.IsHeader
-                ? new Border { Background = Ui.White(0.14), Child = Line(Cell("", 1, 600), Cell(row.Title, 1, 700), new Panel(), new Panel()) }
-                : Line(Cell(row.Time, 0.75, 400), Cell(row.Title, 1, 500), Cell(row.Key, 0.75, 400), Cell(row.Length, 0.75, 400, TextAlignment.Right));
-            table.Children.Add(line);
-            table.Children.Add(new Border { Height = 1, Background = Ui.White(0.08) });
-        }
-        string subtitle = string.Join(" · ", new[] { tab.Json.Str("serviceTypeName"), tab.Json.Str("planTitle") }.Where(s => !string.IsNullOrWhiteSpace(s)));
-        var heading = Ui.Column(1, Ui.Text("Planning Center", 14, 700, Brushes.White), Ui.Text(
-            subtitle.Length > 0 ? $"{subtitle} · Saved copy" : "Saved copy", 11, 400, Ui.White(0.6)));
-        var header = Line(Cell("Time", 0.6, 600), Cell("Item", 0.6, 600), Cell("Key", 0.6, 600), Cell("Length", 0.6, 600, TextAlignment.Right));
-        var top = Ui.Column(4, new Border { Padding = new(8, 6, 8, 0), Child = heading }, header);
-        DockPanel.SetDock(top, Dock.Top);
-        return new DockPanel { Children = { top, new ScrollViewer { Content = table } } };
     }
 }
 

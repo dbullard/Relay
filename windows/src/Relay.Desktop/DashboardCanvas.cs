@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
@@ -106,8 +108,10 @@ public sealed class DashboardCanvas : Panel
         var kept = new HashSet<string>();
         if (tab is not null)
         {
-            // Rundown and person modules read the tab, so a change there redraws every tile.
-            string shared = $"{session.IsLive}|{tab.Id}|{tab.Json["pcoCachedRundownRows"]?.ToJsonString().GetHashCode()}";
+            // Planning Center tiles read the tab, so a change there redraws every tile. The lists are long and
+            // this runs on every step of a drag; they're replaced, never edited, so it's enough to see they're the same ones.
+            string shared = $"{session.IsLive}|{tab.Id}|" + string.Join('|', TabFields.Select(f =>
+                tab.Json[f] is JsonValue text ? text.ToJsonString() : RuntimeHelpers.GetHashCode(tab.Json[f]).ToString()));
             int index = 0;
             foreach (var tile in tab.Tiles)
             {
@@ -132,6 +136,12 @@ public sealed class DashboardCanvas : Panel
         }
         ApplyViewport();
     }
+
+    private static readonly string[] TabFields =
+    [
+        "serviceTypeID", "serviceTypeName", "planID", "planTitle", "planDateLabel", "serviceTimeName", "pcoCachedRundownRows", "pcoItemNotes",
+        "pcoPositionAssignmentCandidates", "pcoAllPositionAssignments", "pcoPositionToTeamName",
+    ];
 
     private TileView MakeView(TileModel tile, TabModel tab, int index)
     {

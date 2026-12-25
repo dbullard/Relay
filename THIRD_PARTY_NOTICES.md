@@ -13,6 +13,7 @@ The MIT License in the repository root applies to Relay-owned source. It does no
 | NDI headers | SDK interface declarations | MIT notices included in each vendored header; those notices apply to the individual files, not the entire SDK |
 | NDI runtime | Optional video discovery/receiving | Proprietary, separately obtained; **not distributed in this repository**. [NDI SDK terms](https://docs.ndi.video/all/developing-with-ndi/sdk/licensing) |
 | Avalonia 12.2.2 | Relay for Windows interface | [MIT](https://github.com/AvaloniaUI/Avalonia/blob/12.2.2/licence.md); NuGet. Includes SkiaSharp and HarfBuzzSharp (MIT) |
+| System.Security.Cryptography.ProtectedData 10.0.16 | Relay for Windows, to encrypt the Planning Center sign-in | [MIT](https://github.com/dotnet/dotnet/blob/main/LICENSE.TXT); NuGet |
 | Inter | Relay for Windows typeface, through Avalonia.Fonts.Inter | [SIL Open Font License 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt) |
 | Lucide | Relay for Windows icons | [ISC, with parts under MIT](windows/src/Relay.Desktop/Assets/lucide-license.txt) |
 

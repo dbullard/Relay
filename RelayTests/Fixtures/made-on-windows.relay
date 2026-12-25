@@ -2,18 +2,18 @@
   "version": 5,
   "tabs": [
     {
-      "id": "10016BE6-DBD1-445C-86EC-F228FC156C38",
+      "id": "688A288B-C9E6-4DD2-B545-CA7D9CC69D28",
       "name": "Service",
       "tiles": [
         {
-          "id": "78EE6B88-52D7-4934-B840-B3B43096E525",
+          "id": "05AA0577-AB52-43EB-8CD6-AAC14EB99B1B",
           "name": "Clock",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "E047DC61-8A09-4782-9D47-628EE85FC590",
+              "id": "7964547A-0920-4819-80AB-F3BB99D05E50",
               "kind": {
                 "type": "time"
               },
@@ -102,18 +102,18 @@
           "collapse": "down"
         },
         {
-          "id": "99CB9AA1-9DDC-47C1-8F51-CF0004D9339D",
+          "id": "968FB180-6B5D-418F-93B4-50E9E182EFF8",
           "name": "Notes",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "4CC87E66-D2D7-4C20-9B61-B8FA11C3B443",
+              "id": "AAEF1F14-0D3B-4F0A-8EB1-2256EF52F7CC",
               "kind": {
                 "type": "text",
                 "text": {
-                  "id": "234274A1-8CCA-43F1-B718-21426483A2C3",
+                  "id": "465C9FCD-EE55-4F70-9E13-9BDC3FA5B938",
                   "content": "Doors at 9:00",
                   "showsHeaderBackground": true,
                   "header": "Notes"
@@ -124,11 +124,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "F8BE5958-2507-45CF-8003-0A00BBEB3AE2",
+              "id": "9476D3B1-AA19-4C1F-B372-56601AFDFC0F",
               "kind": {
                 "type": "separator",
                 "separator": {
-                  "id": "0EC40F3E-00F3-4580-B5FE-BF1C0E8BEC7D",
+                  "id": "33235F6F-C89F-4215-B8ED-C2AFC89E86C9",
                   "thickness": 2,
                   "style": "solid",
                   "color": {
@@ -144,11 +144,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "3A97C74A-E852-489E-B125-9E34FBD62108",
+              "id": "CB6125A7-2093-4E8F-A2C0-A9C2419DD371",
               "kind": {
                 "type": "image",
                 "image": {
-                  "id": "6A98D290-6C87-4500-B4AF-6CAB9B935794",
+                  "id": "AD1610D4-7746-4909-B82F-975C116042E6",
                   "contentMode": "fit",
                   "backgroundColor": {
                     "red": 0,
@@ -236,14 +236,14 @@
           }
         },
         {
-          "id": "0AE17052-9E5B-4577-8884-316379D03072",
+          "id": "B06429C0-ED24-44CF-B307-CF26FE91F2B3",
           "name": "Host",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "BB540DD7-FACF-4023-BF9D-7F897844512D",
+              "id": "B263E285-5F08-45EB-A8DF-2BC7D1F435EB",
               "kind": {
                 "type": "person",
                 "person": {
@@ -263,7 +263,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "435570A5-8884-421F-B953-DD05ED052606",
+              "id": "A43CABAB-DEA4-4255-B887-C557ADF7A1BA",
               "kind": {
                 "type": "time"
               },
@@ -282,7 +282,7 @@
               }
             },
             {
-              "id": "BD524BFC-9ABE-46DD-8EC7-ED2D5CEA783E",
+              "id": "2398F7C6-2703-4F55-AD22-D4ED540565D7",
               "kind": {
                 "type": "time"
               },
@@ -375,12 +375,567 @@
               "alpha": 1
             }
           }
+        },
+        {
+          "id": "E97720C0-5C1A-4FB7-8A8D-3498F876CCD9",
+          "name": "Service",
+          "kind": {
+            "type": "empty"
+          },
+          "modules": [
+            {
+              "id": "94665B40-7730-49DE-807F-FFAF2C2A7ABB",
+              "kind": {
+                "type": "pcoRundown"
+              },
+              "order": 0,
+              "paddingTop": 0,
+              "paddingBottom": 0,
+              "pcoConfig": {
+                "showHeader": true,
+                "showServiceRundown": true,
+                "showTeamAssignments": false,
+                "rundownNowMarkerSource": "pcoLive",
+                "rundownRowDensity": "compact",
+                "rundownOverflowBehavior": "startAtCurrent",
+                "rundownMinimumScale": 0.4,
+                "rundownServiceTimeCellStyle": "dots",
+                "rundownLeaderStyle": "initials",
+                "rundownVisibleNoteCategories": "Audio",
+                "showRundownLeaderColumn": true,
+                "rundownShownExtraColumns": [
+                  "author"
+                ],
+                "rundownExtraColumnWidths": {
+                  "author": 160
+                },
+                "rundownColumnWidthModes": {
+                  "item": "fill"
+                },
+                "rundownWrappedColumns": [
+                  "item"
+                ],
+                "rundownColumnOrder": [
+                  "item",
+                  "time",
+                  "leader",
+                  "key",
+                  "type",
+                  "length",
+                  "arrangement",
+                  "bpm",
+                  "ccli",
+                  "sequence",
+                  "notes",
+                  "myNotes",
+                  "itemDescription",
+                  "people",
+                  "author",
+                  "meter"
+                ],
+                "summaryLineHidden": [
+                  "planDate"
+                ],
+                "summaryLineOrder": [
+                  "serviceTime",
+                  "serviceType",
+                  "planTitle",
+                  "planDate"
+                ]
+              }
+            },
+            {
+              "id": "5F66771F-37E7-4093-BBDA-92690E16C2C5",
+              "kind": {
+                "type": "pcoLive",
+                "pcoLive": {
+                  "countdownMode": "endServiceOnTime",
+                  "showsNext": true,
+                  "showsServiceClock": true,
+                  "showsController": true,
+                  "showsItemDetail": false,
+                  "warningSeconds": 30,
+                  "updateIntervalSeconds": 5
+                }
+              },
+              "order": 1,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            }
+          ],
+          "moduleLayout": "vertical",
+          "offset": [
+            560,
+            440
+          ],
+          "size": [
+            260,
+            200
+          ],
+          "backgroundStyle": "system",
+          "backgroundOpacity": 1,
+          "cornerRadius": 12,
+          "contentPadding": 0,
+          "showsTitle": true,
+          "isHidden": false,
+          "backgroundGradient": {
+            "startColor": {
+              "red": 0,
+              "green": 0,
+              "blue": 0,
+              "alpha": 1
+            },
+            "endColor": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 0.28
+            },
+            "direction": "downRight"
+          },
+          "border": {
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 0.35
+            },
+            "width": 2
+          },
+          "glow": {
+            "color": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 1
+            },
+            "strength": "medium"
+          },
+          "titleStyle": {
+            "style": "bar",
+            "fontSize": 16,
+            "fontWeight": "bold",
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 1
+            },
+            "alignment": "leading",
+            "capitalization": "normal",
+            "showsDivider": true,
+            "barColor": {
+              "red": 0.12156862745098039,
+              "green": 0.30980392156862746,
+              "blue": 0.5607843137254902,
+              "alpha": 1
+            }
+          }
         }
       ],
-      "automationMode": "universal"
+      "automationMode": "universal",
+      "serviceTypeID": "10",
+      "serviceTypeName": "Sunday Morning",
+      "planID": "100",
+      "planTitle": "Advent Week 2",
+      "planDateLabel": "Dec 6, 2026",
+      "serviceTimeName": "9:00\u202FAM||10:30\u202FAM",
+      "teamName": "Band",
+      "pcoAutoAdvanceEnabled": true,
+      "pcoAutoAdvanceCheckWeekday": 2,
+      "pcoAutoAdvanceCheckTimeMinutes": 900,
+      "pcoAllPositionAssignments": {
+        "Host": "Sam Lee",
+        "Vocals": "Robin Cruz"
+      },
+      "pcoPositionAssignmentCandidates": {
+        "Production||Host": [
+          "Sam Lee"
+        ],
+        "Host": [
+          "Sam Lee"
+        ],
+        "Band||Vocals": [
+          "Robin Cruz",
+          "Jo Park",
+          "Kit Moss"
+        ],
+        "Vocals": [
+          "Robin Cruz",
+          "Jo Park",
+          "Kit Moss"
+        ]
+      },
+      "pcoPositionToTeamName": {
+        "Host": "Production",
+        "Vocals": "Band"
+      },
+      "pcoRundownSnapshotTitles": [
+        "Countdown Video",
+        "Opening Song\n__KEY__:G",
+        "Welcome",
+        "Second Song\n__KEY__:D",
+        "Baptism",
+        "Message",
+        "Closing Song\n__KEY__:A"
+      ],
+      "pcoSnapshotKey": "pco-rundown-v2|10|100|9:00\u202FAM||10:30\u202FAM",
+      "pcoCachedRundownRows": [
+        {
+          "id": "h0",
+          "title": "Pre-Service",
+          "keyText": "",
+          "type": "header",
+          "lengthText": "",
+          "arrangementText": "",
+          "bpmText": "",
+          "ccliText": "",
+          "sequenceText": "",
+          "notesText": "",
+          "noteTextsByCategory": {},
+          "timeTextsByLabel": {},
+          "isHeader": true,
+          "leaderText": "",
+          "leaders": [],
+          "startDatesByLabel": {},
+          "descriptionText": "",
+          "authorText": "",
+          "meterText": ""
+        },
+        {
+          "id": "i0",
+          "title": "Countdown Video",
+          "keyText": "",
+          "type": "media",
+          "lengthText": "5:00",
+          "arrangementText": "",
+          "bpmText": "",
+          "ccliText": "",
+          "sequenceText": "",
+          "notesText": "",
+          "noteTextsByCategory": {},
+          "timeTextsByLabel": {
+            "9:00\u202FAM": "8:55\u202FAM",
+            "10:30\u202FAM": "10:25\u202FAM"
+          },
+          "isHeader": false,
+          "leaderText": "",
+          "leaders": [],
+          "startDatesByLabel": {
+            "9:00\u202FAM": 818261700,
+            "10:30\u202FAM": 818267100
+          },
+          "descriptionText": "",
+          "authorText": "",
+          "meterText": "",
+          "order": 1,
+          "lengthSeconds": 300
+        },
+        {
+          "id": "h1",
+          "title": "Worship",
+          "keyText": "",
+          "type": "header",
+          "lengthText": "",
+          "arrangementText": "",
+          "bpmText": "",
+          "ccliText": "",
+          "sequenceText": "",
+          "notesText": "",
+          "noteTextsByCategory": {},
+          "timeTextsByLabel": {},
+          "isHeader": true,
+          "leaderText": "",
+          "leaders": [],
+          "startDatesByLabel": {},
+          "descriptionText": "",
+          "authorText": "",
+          "meterText": ""
+        },
+        {
+          "id": "i1",
+          "title": "Opening Song",
+          "keyText": "G",
+          "type": "song",
+          "lengthText": "5:12",
+          "arrangementText": "Default",
+          "bpmText": "128",
+          "ccliText": "1234567",
+          "sequenceText": "V1 C V2 C",
+          "notesText": "Audio: Click in ears • Lighting: Slow fade up",
+          "noteTextsByCategory": {
+            "Audio": [
+              "Click in ears"
+            ],
+            "Lighting": [
+              "Slow fade up"
+            ]
+          },
+          "timeTextsByLabel": {
+            "9:00\u202FAM": "9:00\u202FAM",
+            "10:30\u202FAM": "10:30\u202FAM"
+          },
+          "isHeader": false,
+          "leaderText": "Robin Cruz, Jo Park",
+          "leaders": [
+            {
+              "name": "Robin Cruz",
+              "isUnfilledPosition": false,
+              "role": "Vocals"
+            },
+            {
+              "name": "Jo Park",
+              "isUnfilledPosition": false,
+              "role": "Vocals"
+            }
+          ],
+          "startDatesByLabel": {
+            "9:00\u202FAM": 818262000,
+            "10:30\u202FAM": 818267400
+          },
+          "descriptionText": "",
+          "authorText": "J. Writer",
+          "meterText": "4/4",
+          "order": 2,
+          "lengthSeconds": 312
+        },
+        {
+          "id": "i2",
+          "title": "Welcome",
+          "keyText": "",
+          "type": "item",
+          "lengthText": "3:00",
+          "arrangementText": "",
+          "bpmText": "",
+          "ccliText": "",
+          "sequenceText": "",
+          "notesText": "Host greets the room and online guests",
+          "noteTextsByCategory": {
+            "General": [
+              "Host greets the room and online guests"
+            ]
+          },
+          "timeTextsByLabel": {
+            "9:00\u202FAM": "9:05\u202FAM",
+            "10:30\u202FAM": "10:35\u202FAM"
+          },
+          "isHeader": false,
+          "leaderText": "Sam Lee",
+          "leaders": [
+            {
+              "name": "Sam Lee",
+              "isUnfilledPosition": false,
+              "role": "Host"
+            }
+          ],
+          "startDatesByLabel": {
+            "9:00\u202FAM": 818262312,
+            "10:30\u202FAM": 818267712
+          },
+          "descriptionText": "Host greets the room and online guests",
+          "authorText": "",
+          "meterText": "",
+          "order": 3,
+          "lengthSeconds": 180
+        },
+        {
+          "id": "i3",
+          "title": "Second Song",
+          "keyText": "D",
+          "type": "song",
+          "lengthText": "4:40",
+          "arrangementText": "",
+          "bpmText": "",
+          "ccliText": "",
+          "sequenceText": "",
+          "notesText": "",
+          "noteTextsByCategory": {},
+          "timeTextsByLabel": {
+            "9:00\u202FAM": "9:08\u202FAM",
+            "10:30\u202FAM": "10:38\u202FAM"
+          },
+          "isHeader": false,
+          "leaderText": "",
+          "leaders": [],
+          "startDatesByLabel": {
+            "9:00\u202FAM": 818262492,
+            "10:30\u202FAM": 818267892
+          },
+          "descriptionText": "",
+          "authorText": "",
+          "meterText": "",
+          "order": 4,
+          "lengthSeconds": 280
+        },
+        {
+          "id": "i4",
+          "title": "Baptism",
+          "keyText": "",
+          "type": "item",
+          "lengthText": "4:00",
+          "arrangementText": "",
+          "bpmText": "",
+          "ccliText": "",
+          "sequenceText": "",
+          "notesText": "",
+          "noteTextsByCategory": {},
+          "timeTextsByLabel": {
+            "9:00\u202FAM": "9:12\u202FAM"
+          },
+          "isHeader": false,
+          "leaderText": "",
+          "leaders": [],
+          "startDatesByLabel": {
+            "9:00\u202FAM": 818262772
+          },
+          "descriptionText": "",
+          "authorText": "",
+          "meterText": "",
+          "order": 5,
+          "lengthSeconds": 240
+        },
+        {
+          "id": "h2",
+          "title": "Message",
+          "keyText": "",
+          "type": "header",
+          "lengthText": "",
+          "arrangementText": "",
+          "bpmText": "",
+          "ccliText": "",
+          "sequenceText": "",
+          "notesText": "",
+          "noteTextsByCategory": {},
+          "timeTextsByLabel": {},
+          "isHeader": true,
+          "leaderText": "",
+          "leaders": [],
+          "startDatesByLabel": {},
+          "descriptionText": "",
+          "authorText": "",
+          "meterText": ""
+        },
+        {
+          "id": "i5",
+          "title": "Message",
+          "keyText": "",
+          "type": "item",
+          "lengthText": "32:00",
+          "arrangementText": "",
+          "bpmText": "",
+          "ccliText": "",
+          "sequenceText": "",
+          "notesText": "Slides on the side screens",
+          "noteTextsByCategory": {
+            "General": [
+              "Slides on the side screens"
+            ]
+          },
+          "timeTextsByLabel": {
+            "9:00\u202FAM": "9:16\u202FAM",
+            "10:30\u202FAM": "10:42\u202FAM"
+          },
+          "isHeader": false,
+          "leaderText": "",
+          "leaders": [],
+          "startDatesByLabel": {
+            "9:00\u202FAM": 818263012,
+            "10:30\u202FAM": 818268172
+          },
+          "descriptionText": "Slides on the side screens",
+          "authorText": "",
+          "meterText": "",
+          "order": 6,
+          "lengthSeconds": 1920
+        },
+        {
+          "id": "i6",
+          "title": "Closing Song",
+          "keyText": "A",
+          "type": "song",
+          "lengthText": "4:25",
+          "arrangementText": "",
+          "bpmText": "",
+          "ccliText": "",
+          "sequenceText": "",
+          "notesText": "",
+          "noteTextsByCategory": {},
+          "timeTextsByLabel": {
+            "9:00\u202FAM": "9:48\u202FAM",
+            "10:30\u202FAM": "11:14\u202FAM"
+          },
+          "isHeader": false,
+          "leaderText": "",
+          "leaders": [],
+          "startDatesByLabel": {
+            "9:00\u202FAM": 818264932,
+            "10:30\u202FAM": 818270092
+          },
+          "descriptionText": "",
+          "authorText": "",
+          "meterText": "",
+          "order": 7,
+          "lengthSeconds": 265
+        }
+      ],
+      "pcoCachedTeamAssignments": [
+        {
+          "id": "323A0D78-5BFB-4D23-BF2E-98734673272C",
+          "positionName": "Host",
+          "personName": "Sam Lee",
+          "status": "confirmed",
+          "serviceTimeLabels": [],
+          "teamName": "Production"
+        },
+        {
+          "id": "7AAC9EB8-106C-46F3-9DB9-AEC454C26186",
+          "positionName": "Vocals",
+          "personName": "Robin Cruz",
+          "status": "confirmed",
+          "serviceTimeLabels": [],
+          "teamName": "Band"
+        },
+        {
+          "id": "A0E985A8-DB3E-4019-B518-17EF71EDD191",
+          "positionName": "Vocals",
+          "personName": "Jo Park",
+          "status": "pending",
+          "serviceTimeLabels": [],
+          "teamName": "Band"
+        },
+        {
+          "id": "148C9646-C767-4601-A3B1-1FD22C90E300",
+          "positionName": "Vocals",
+          "personName": "Kit Moss",
+          "status": "declined",
+          "serviceTimeLabels": [],
+          "teamName": "Band"
+        }
+      ],
+      "pcoServiceWindows": [
+        {
+          "id": "t1",
+          "label": "9:00\u202FAM",
+          "startsAt": 818262000,
+          "endsAt": 818265497
+        },
+        {
+          "id": "t2",
+          "label": "10:30\u202FAM",
+          "startsAt": 818267400,
+          "endsAt": 818270897
+        }
+      ],
+      "pcoTeamPositionsByTeamName": {
+        "Band": [
+          "Vocals",
+          "Drums"
+        ],
+        "Production": []
+      }
     },
     {
-      "id": "F5A7895F-F709-439E-B475-EE56FCB9636B",
+      "id": "8444E99E-036F-435F-9C28-7190549B62D6",
       "name": "Tab 2",
       "tiles": [],
       "automationMode": "universal",
@@ -394,12 +949,12 @@
   "selectedTabIndex": 0,
   "canvasGuides": [
     {
-      "id": "7B7A529E-EE9F-49E7-AB13-F83831E8159C",
+      "id": "245BAD2D-DEBF-48A9-A5A3-0205EB45A645",
       "orientation": "vertical",
       "position": 960
     },
     {
-      "id": "A3F6E0C1-8633-4446-8467-1468A7DB3D35",
+      "id": "FAC6FD5B-1074-4CA0-9C09-BF0C8B643BB6",
       "orientation": "horizontal",
       "position": 540
     }
