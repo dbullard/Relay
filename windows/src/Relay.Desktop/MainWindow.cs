@@ -38,6 +38,7 @@ public sealed class MainWindow : Window
         this.settings = settings;
         Modules = modules ?? new ModuleContext();
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
+        Modules.Gear ??= Gear.Default();
         Modules.OpenSettings = OpenSettings;
         Modules.Confirm = async (title, message, confirm) => await modal.Ask(title, message, [confirm]) == 0;
         (Width, Height, MinWidth, MinHeight, Background, WindowStartupLocation) = (1440, 860, 900, 560, Brushes.Black, WindowStartupLocation.CenterScreen);
@@ -45,7 +46,7 @@ public sealed class MainWindow : Window
 
         commands = BuildCommands();
         canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16) };
-        inspector = new Inspector(Session, () => ShowInspector(false), PickModule, ChooseImage, Modules.Planning, () => OpenTabSettings(true), OpenSettings)
+        inspector = new Inspector(Session, () => ShowInspector(false), PickModule, ChooseImage, Modules, () => OpenTabSettings(true))
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 14, 14),
         };
@@ -309,8 +310,19 @@ public sealed class MainWindow : Window
         modal.Show(new TabSettings(Session, Modules.Planning, planningCenter, () => { modal.Close(); Closed(); }, OpenSettings), Closed);
     }
 
-    /// <summary>Settings has one page so far: Planning Center.</summary>
-    public void OpenSettings() => modal.Show(new PlanningCenterSettings(Modules.Planning, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
+    public void OpenSettings() => OpenSettings("Planning Center");
+
+    /// <param name="page">The name of the page to open at.</param>
+    public void OpenSettings(string page) => modal.Show(new SettingsPanel(SettingsPages(), page, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
+
+    /// <summary>In the Mac app's order. Each connected system has its own page.</summary>
+    private IReadOnlyList<SettingsPage> SettingsPages() =>
+    [
+        new("Planning Center", SettingsPage.Connections, Icons.Calendar,
+            ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"], () => new PlanningCenterSettings(Modules.Planning)),
+        new("ProPresenter", SettingsPage.Connections, Icons.Slides, ["slides", "presentation", "host", "port", "profiles"], () => new ProPresenterSettingsPage(Modules.Gear)),
+        new("Resolume", SettingsPage.Connections, Icons.Grid, ["resolume", "arena", "avenue", "clips", "layers", "vj"], () => new ResolumeSettingsPage(Modules.Gear)),
+    ];
 
     // Panels
 

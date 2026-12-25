@@ -9,6 +9,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Relay.Core;
+using Relay.Core.Gear;
 using Relay.Desktop;
 using Relay.Tests;
 using Xunit;
@@ -23,11 +24,19 @@ public static class TestApp
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
 }
 
+/// <summary>Keeps passwords as they are, in memory only.</summary>
+public sealed class PlainBox : ISecretBox
+{
+    public string Seal(string secret) => secret;
+    public string Open(string sealed_) => sealed_;
+}
+
 public sealed partial class WindowTests : IDisposable
 {
     private readonly string folder = Directory.CreateTempSubdirectory("relay-tests").FullName;
     private readonly MainWindow window;
     private readonly FakePlanningCenter fake = new();
+    private readonly FakeGear gear = new();
     private readonly MemoryPcoTokenStore signIn = new();
     private readonly AppSettings settings;
     private Uri? opened;
@@ -42,6 +51,7 @@ public sealed partial class WindowTests : IDisposable
             {
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
             },
+            Gear = new(new Connections(box: new PlainBox()), gear.Network),
         }) { Width = 1280, Height = 800 };
         window.Show();
     }

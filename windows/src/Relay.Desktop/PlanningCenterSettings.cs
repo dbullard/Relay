@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -18,13 +17,12 @@ public sealed class PlanningCenterSettings : UserControl
         Guide = "https://github.com/dbullard/Relay/blob/main/docs/INTEGRATIONS.md";
 
     private readonly PlanningCenter planning;
-    private readonly Action close;
     private readonly TextBox clientId;
     private string? error, saved;
 
-    public PlanningCenterSettings(PlanningCenter planning, Action close)
+    public PlanningCenterSettings(PlanningCenter planning)
     {
-        (this.planning, this.close, Width, MaxHeight, Focusable) = (planning, close, 560, 720, true);
+        this.planning = planning;
         clientId = Ui.Field("Client ID (Application ID)", planning.ClientId, _ => { }, "Client ID (Application ID)");
         clientId.LostFocus += (_, _) => Commit();
         clientId.KeyDown += (_, e) =>
@@ -45,6 +43,7 @@ public sealed class PlanningCenterSettings : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         planning.Changed -= Refresh;
+        Commit();
         if (planning.IsSigningIn) planning.CancelSignIn();
         base.OnDetachedFromVisualTree(e);
     }
@@ -98,12 +97,9 @@ public sealed class PlanningCenterSettings : UserControl
         bool typing = clientId.IsKeyboardFocusWithin;
         (clientId.Parent as Panel)?.Children.Remove(clientId);
 
-        var help = Ui.Glyph(Icons.Help, "How to connect Planning Center", () => { }, size: 15);
-        var steps = Ui.Column(10, Ui.Text("Connect Planning Center", 13, 600),
-            Ui.Wrapped("Sign in through the browser and approve access. Relay stores the token locally.", 12, Ui.Primary),
-            Ui.Wrapped("1. Click “Connect to Planning Center…”\n2. Complete the browser sign‑in and approval.\n3. Return to Relay; status should show connected.", 11));
-        steps.MaxWidth = 300;
-        help.Flyout = new Flyout { Content = steps, Placement = PlacementMode.Bottom };
+        var help = SettingsPanel.Help("How to connect Planning Center", "Connect Planning Center",
+            "Sign in through the browser and approve access. Relay stores the token locally.",
+            "1. Click “Connect to Planning Center…”\n2. Complete the browser sign‑in and approval.\n3. Return to Relay; status should show connected.");
 
         bool connected = planning.IsSignedIn;
         var body = Ui.Column(16, StatusRow(connected, !connected ? "Not connected"
@@ -136,14 +132,7 @@ public sealed class PlanningCenterSettings : UserControl
             saved is not null ? Ui.Text(saved, 11, 400, Brushes.LimeGreen)
                 : Ui.Wrapped("Changes save when you press Return or leave a field. Clearing a field removes the saved value.", 11)));
 
-        var top = Ui.Split(Ui.Row(8, Ui.Text("Planning Center", 17, 700), help), Ui.Plain("Done", () => { Commit(); close(); }));
-        top.Margin = new(0, 0, 0, 16);
-        DockPanel.SetDock(top, Dock.Top);
-        Content = new Border
-        {
-            Padding = new(24), CornerRadius = new(14), Background = Ui.Solid, BorderBrush = Ui.Hairline, BorderThickness = new(1),
-            Child = new DockPanel { Children = { top, new ScrollViewer { Content = body } } },
-        };
+        Content = SettingsPanel.Frame("Planning Center", help, body);
         if (typing) clientId.Focus();
     }
 

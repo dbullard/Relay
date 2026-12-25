@@ -308,6 +308,38 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
         },
     });
 
+    /// <summary>Settings the Mac keeps beside the kind, created when first changed.</summary>
+    public JsonObject Config(string key)
+    {
+        if (Json.Obj(key) is { } config) return config;
+        var created = new JsonObject();
+        Json[key] = created;
+        return created;
+    }
+
+    public static JsonObject CreateProPresenter()
+    {
+        var module = Create(new JsonObject { ["type"] = "proPresenter" });
+        module["proPresenterConfig"] = new JsonObject
+        {
+            ["id"] = module["id"]!.DeepClone(), ["dataMode"] = "slideCurrentNext", ["showPresentationName"] = true, ["showArrangementName"] = true,
+            ["showSlideNumbers"] = false, ["showGroupName"] = false, ["showGroupColor"] = false, ["slideContentMode"] = "text", ["maxPreviewLines"] = 2,
+            ["messageTarget"] = "stage", ["showHostAndPort"] = false,
+        };
+        return module;
+    }
+
+    public static JsonObject CreateResolume()
+    {
+        var module = Create(new JsonObject { ["type"] = "resolume", ["resolume"] = new JsonObject { ["displayMode"] = "finalOutput" } });
+        module["resolumeConfig"] = new JsonObject
+        {
+            ["id"] = module["id"]!.DeepClone(), ["endpoint"] = new JsonObject { ["host"] = "127.0.0.1", ["port"] = 8080 }, ["pollIntervalSeconds"] = 1.5,
+            ["showTitle"] = true, ["showThumbnails"] = true, ["thumbnailSize"] = 44.0, ["view"] = "allLayers", ["showsEmptyLayers"] = true, ["endWarningSeconds"] = 30,
+        };
+        return module;
+    }
+
     public static JsonObject CreateSeparator() => Create(new JsonObject
     {
         ["type"] = "separator",

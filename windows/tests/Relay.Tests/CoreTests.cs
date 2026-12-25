@@ -189,6 +189,7 @@ public static class MadeOnWindows
             m.TimeConfig["timerElapsedAlertColor"] = new RelayColor(1, 0.5, 0).ToJson();
         });
         PlanningCenterTiles(session, Module);
+        GearTiles(session, Module);
         session.AddGuide(true, 960);
         session.AddGuide(false, 540);
         session.AddTab();
@@ -227,6 +228,29 @@ public static class MadeOnWindows
         });
         if (!session.StorePlan(session.Tab!.Id, PcoSnapshot.Key(session.Tab.Json), Task.Run(() => FakePlanningCenter.LoadPlan(times)).Result))
             throw new InvalidOperationException("The plan wasn't stored.");
+    }
+
+    /// <summary>Modules that show gear on the network, with every choice the sidebar offers.</summary>
+    private static void GearTiles(DashboardSession session, Action<JsonObject, Action<ModuleModel>?> add)
+    {
+        const string profile = "11111111-2222-3333-4444-555555555555";
+        static void Set(JsonObject config, params (string Key, JsonNode Value)[] settings)
+        {
+            foreach (var (key, value) in settings) config[key] = value;
+        }
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Screens");
+        add(ModuleModel.CreateProPresenter(), m => Set(m.Config("proPresenterConfig"), ("connectionProfileID", profile), ("showSlideNumbers", true), ("showGroupName", true),
+            ("showGroupColor", true), ("slideContentMode", "thumbnail"), ("maxPreviewLines", 4), ("showHostAndPort", true)));
+        add(ModuleModel.CreateProPresenter(), m => Set(m.Config("proPresenterConfig"), ("dataMode", "timersCurrent"), ("selectedTimerUUID", "t1")));
+        add(ModuleModel.CreateProPresenter(), m => Set(m.Config("proPresenterConfig"), ("dataMode", "stageMessage"), ("messageTarget", "audience"),
+            ("audienceMessageFlashEnabled", true), ("audienceMessageFlashColor", new RelayColor(1, 0.5, 0).ToJson()), ("audienceMessageFlashRepeatCount", 3), ("audienceMessageFlashIndefinite", true),
+            ("stageMessageFlashEnabled", false), ("stageMessageFlashColor", new RelayColor(1, 0, 0).ToJson()), ("stageMessageFlashRepeatCount", 8), ("stageMessageFlashIndefinite", false)));
+        add(ModuleModel.CreateResolume(), m => Set(m.Config("resolumeConfig"), ("profileID", profile), ("view", "nowPlaying"),
+            ("layerSelection", new JsonObject { ["layer"] = new JsonObject { ["index"] = 2, ["name"] = "Videos" } })));
+        add(ModuleModel.CreateResolume(), m => Set(m.Config("resolumeConfig"), ("showTitle", false), ("showThumbnails", false), ("thumbnailSize", 60.0),
+            ("showsEmptyLayers", false), ("endWarningSeconds", 10), ("pollIntervalSeconds", 2.5), ("layerSelection", new JsonObject { ["all"] = new JsonObject() })));
     }
 
     public static JsonNode WithoutIds(JsonNode node)

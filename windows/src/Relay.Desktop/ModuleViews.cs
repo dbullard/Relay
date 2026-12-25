@@ -22,8 +22,11 @@ public sealed class ModuleContext
     /// <summary>The app's Planning Center connection. The window sets it before anything is drawn.</summary>
     public PlanningCenter Planning { get; set; } = null!;
 
-    /// <summary>Opens Settings at Planning Center.</summary>
-    public Action OpenSettings { get; set; } = () => { };
+    /// <summary>The app's other connections. The window sets it before anything is drawn.</summary>
+    public Gear Gear { get; set; } = null!;
+
+    /// <summary>Opens Settings at the page with this name.</summary>
+    public Action<string> OpenSettings { get; set; } = _ => { };
 
     /// <summary>Asks before a reset in Live Mode, where a stray click would lose the time.</summary>
     public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
@@ -90,6 +93,8 @@ public static class ModuleViews
         "separator" => new SeparatorView(module, tile),
         "pcoRundown" => new RundownView(module, tile, tab, context),
         "pcoLive" => new LiveView(module, tab, context),
+        "proPresenter" => new ProPresenterView(module, tile, context),
+        "resolume" => new ResolumeView(module, tile, context),
         _ => Unavailable($"{module.Kind.Title} isn't on Windows yet", "It stays in the dashboard and still works in Relay for Mac."),
     };
 
