@@ -121,7 +121,8 @@ public sealed class ButtonCards(DashboardSession session, ModuleContext context,
         foreach (var (value, name) in RelayCommands) relay.Items.Add(Item(name, () => Add(ButtonModel.CreateAction("internalCommand", value))));
         var add = Ui.Plain("Add command", () => { });
         add.HorizontalAlignment = HorizontalAlignment.Left;
-        add.Flyout = new MenuFlyout { Items = { relay, Item("OSC message", () => Add(ButtonModel.CreateAction("osc"))), Item("MIDI message", () => Add(ButtonModel.CreateAction("midi"))) } };
+        add.Flyout = new MenuFlyout { Items = { relay, Item("OSC message", () => Add(ButtonModel.CreateAction("osc"))), Item("MIDI message", () => Add(ButtonModel.CreateAction("midi"))),
+            Item("KLANG", () => Add(ButtonModel.CreateAction("klang"))), Item("Music", () => Add(ButtonModel.CreateAction("music"))) } };
         return Ui.Card("Commands", actions.Count > 0 ? column : null, add,
             Ui.Wrapped(actions.Count == 0 ? "No commands. Pressing this button runs only the automations linked to it." : "Commands run in order when the button is pressed.", 11));
     }
@@ -146,7 +147,7 @@ public sealed class ButtonCards(DashboardSession session, ModuleContext context,
         up.RenderTransform = new ScaleTransform(1, -1);
         var down = Ui.Glyph(Icons.ChevronDown, $"Move command {index + 1} down", () => Move(1), size: 11);
         (up.IsEnabled, down.IsEnabled) = (index > 0, index < count - 1);
-        string title = kind switch { "internalCommand" => "Relay command", "osc" => "OSC message", "midi" => "MIDI message", _ => "Command" };
+        string title = kind switch { "internalCommand" => "Relay command", "osc" => "OSC message", "midi" => "MIDI message", "klang" => "KLANG", "music" => "Music", _ => "Command" };
         var rows = Ui.Column(8, Ui.Split(Ui.Text(title, 13, 600), Ui.Row(0, up, down,
             Ui.Glyph(Icons.Trash, $"Remove command {index + 1}", () => Edit(module, button, "command-remove", b => b.Arr("actions")!.RemoveAt(index), All), size: 12))));
         switch (kind)
@@ -157,6 +158,10 @@ public sealed class ButtonCards(DashboardSession session, ModuleContext context,
                 break;
             case "osc": Osc(rows, action.Obj("osc") ?? [], Change); break;
             case "midi": Midi_(rows, action.Obj("midi") ?? [], Change); break;
+            case "klang" or "music":
+                void Inside(string key, Action<JsonObject> edit, SessionChange how) => Change(key, a => { if (a.Obj(kind) is { } inside) edit(inside); }, how);
+                rows.Children.Add(kind == "klang" ? GearForms.Klang(action.Obj(kind) ?? [], context, Inside) : GearForms.Music(action.Obj(kind) ?? [], context, Inside));
+                break;
             default: rows.Children.Add(Ui.Wrapped("This command isn’t on Windows yet. Its settings are kept as they are for Relay for Mac.", 11)); break;
         }
         return rows;
@@ -317,7 +322,6 @@ public sealed class ButtonCards(DashboardSession session, ModuleContext context,
         return Ui.Card("State display",
             Ui.Setting("Follow", Ui.Choice("Follow", Known(Sources, button.StateSource), button.StateSource, v => Set("source", v, All))),
             button.StateSource == "none" ? Ui.Wrapped("The button keeps the same label and icon all the time.", 11) : null,
-            button.StateSource == "splLogging" ? Ui.Wrapped("SPL logging isn’t on Windows yet, so here the button always shows as inactive.", 11) : null,
             button.StateSource != "selectedTab" ? null : Ui.Setting("Tab number", Ui.Number("Tab number", state.Int("selectedTabIndex") ?? 1, 1, 99, v => Set("selectedTabIndex", (int)v))),
             button.StateSource == "none" ? null : Ui.Setting("Show state badge", Ui.Switch("Show state badge", state.Bool("showsBadge") ?? true, v => Set("showsBadge", v))),
             Custom("active", "active"), Custom("inactive", "inactive"));

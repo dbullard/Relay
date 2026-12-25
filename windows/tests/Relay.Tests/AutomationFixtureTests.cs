@@ -29,7 +29,9 @@ public sealed partial class AutomationFixtureTests
             first.Obj("icon")!["systemName"] = "play.fill";
             foreach (string kind in new[] { "internalCommand", "osc", "midi" }) first.Arr("actions")!.Add(ButtonModel.CreateAction(kind));
             first.Arr("actions")![1]!["action"]!["osc"]!["argument"] = new JsonObject { ["type"] = "float", ["float"] = 0.5 };
-            buttons.Add(ButtonModel.Create("Stop"));
+            var second = ButtonModel.Create("Stop");
+            second["actions"] = new JsonArray(ButtonModel.CreateAction("klang"), ButtonModel.CreateAction("music"));
+            buttons.Add(second);
             tile.Settings["layout"] = new JsonObject { ["columnsPerRow"] = 2 };
         }, SessionChange.Structure);
 

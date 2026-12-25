@@ -63,6 +63,7 @@ public sealed class AutomationView : Panel
 
     public Thickness Covered { get; set; }
     public Automations Automations { get; }
+    public ModuleContext Modules => modules;
     public DashboardSession Session => Automations.Session;
     public AutomationRuntime Runtime => Automations.Runtime;
     public double Zoom => zoom;

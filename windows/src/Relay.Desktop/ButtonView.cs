@@ -121,12 +121,20 @@ public sealed class ButtonView : Grid
     {
         base.OnAttachedToVisualTree(e);
         context.Automations.Buttons.Changed += OnChanged;
+        // Starting and stopping SPL logging is saved there.
+        context.Gear.Connections.Changed += Refresh;
+        Refresh();
+    }
+
+    private void Refresh()
+    {
         foreach (var update in refresh.Values) update();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         context.Automations.Buttons.Changed -= OnChanged;
+        context.Gear.Connections.Changed -= Refresh;
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -230,7 +238,7 @@ public sealed class ButtonView : Grid
 
     private bool IsActive(ButtonModel button, ButtonState state) => button.StateSource switch
     {
-        "liveMode" => context.IsLive, "toggle" => state.IsOn, "running" => state.Running > 0, "error" => state.Error is not null, "success" => state.Result == true,
+        "liveMode" => context.IsLive, "splLogging" => context.Gear.SplLogging.IsLogging, "toggle" => state.IsOn, "running" => state.Running > 0, "error" => state.Error is not null, "success" => state.Result == true,
         "failure" => state.Result == false, "selectedTab" => context.Automations.Session.TabIndex + 1 == (button.State.Int("selectedTabIndex") ?? 1), _ => false,
     };
 

@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using Relay.Core.Gear;
+using Relay.Core.Music;
 
 namespace Relay.Core.Automation;
 
@@ -81,15 +83,21 @@ public static class NodeCatalog
             AddSubtitle: "Fire when LIVE moves to the next item or runs over, or the plan reloads"),
         new(Button, "Canvas Button", "Fires when this canvas button is pressed.", T, "button"),
         new("moduleGroup.valueTrigger", "Value", "Fires when one of Relay’s live values changes, matches something, or crosses a number.", T, "number", OnWindows: false),
-        new("moduleGroup.timecodeTrigger", "Timecode", "Fires when MIDI timecode reaches a set time, starts, or stops.", T, "timer", OnWindows: false),
-        new("moduleGroup.dbThreshold", "dB Threshold", "Emit events when a SPL Meter crosses the selected threshold.", T, "speaker", OnWindows: false),
+        new("moduleGroup.timecodeTrigger", "Timecode", "Fires when MIDI timecode reaches a set time, starts, or stops.", T, "timer", "timecodeTriggerConfigByNodeId",
+            () => New(("event", "atTimecode"), ("timecode", "01:00:00:00"), ("sourceID", -1), ("cooldownSeconds", 0.0)),
+            AddSubtitle: "Fire when MIDI timecode reaches a set time, starts, or stops", Preview: true),
+        new("moduleGroup.dbThreshold", "dB Threshold", "Emit events when a SPL Meter crosses the selected threshold.", T, "speaker", "dbThresholdConfigByNodeId",
+            () => New(("metric", "spl"), ("comparison", "above"), ("threshold", 70.0), ("cooldownSeconds", 2.0)), AddSubtitle: "Trigger events when a SPL Meter crosses a threshold"),
         new(Words, "Word Trigger", "Emit events when specific words are spoken.", T, "message", "wordTriggerConfigByNodeId", () => New(("rules", new JsonArray()))),
         new(Transcription, "Word Trigger", "Emit events when specific words are spoken.", T, "message", "wordTriggerConfigByNodeId", () => New(("rules", new JsonArray()))),
-        new("moduleGroup.shure", "Shure Wireless", "Emit events from Shure wireless state (battery/RF/audio) to drive actions.", T, "mic", OnWindows: false),
-        new("moduleGroup.sennheiser", "Sennheiser Wireless", "Emit events from Sennheiser wireless state (battery/RF/audio) to drive actions.", T, "mic", OnWindows: false),
-        new("moduleGroup.musicPlayer", "Music Player", "Fires when Spotify or Apple Music changes track, starts, pauses or closes.", T, "music", OnWindows: false),
-        new("moduleGroup.dawTransportTrigger", "DAW Transport", "Fires when a DAW Transport tile’s DAW starts or stops playing or recording.", T, "record", OnWindows: false),
-        new("moduleGroup.proPresenterTrigger", "ProPresenter State", "Emit events when the ProPresenter slide, presentation, message, or timer changes.", T, "tv", OnWindows: false),
+        new("moduleGroup.shure", "Shure Wireless", "Emit events from Shure wireless state (battery/RF/audio) to drive actions.", T, "mic", "shureTriggerConfigByNodeId", WirelessTrigger.Create),
+        new("moduleGroup.sennheiser", "Sennheiser Wireless", "Emit events from Sennheiser wireless state (battery/RF/audio) to drive actions.", T, "mic", "sennheiserTriggerConfigByNodeId", WirelessTrigger.Create),
+        new("moduleGroup.musicPlayer", "Music Player", "Fires when Spotify or Apple Music changes track, starts, pauses or closes.", T, "music", "musicTriggerConfigByNodeId",
+            () => New(("app", "spotify"), ("event", "trackChanged"), ("cooldownSeconds", 1.0))),
+        new("moduleGroup.dawTransportTrigger", "DAW Transport", "Fires when a DAW Transport tile’s DAW starts or stops playing or recording.", T, "record", "dawTransportTriggerConfigByNodeId",
+            () => New(("event", "playStarted"), ("cooldownSeconds", 0.0))),
+        new("moduleGroup.proPresenterTrigger", "ProPresenter State", "Emit events when the ProPresenter slide, presentation, message, or timer changes.", T, "tv", "proPresenterTriggerConfigByNodeId",
+            () => New(("event", "slideChanged"), ("filter", ""), ("cooldownSeconds", 0.5))),
 
         // Actions
         new("action.oscSend", "OSC Send", "Send a custom OSC message", A, "send", "oscSendActionConfigByNodeId",
@@ -112,12 +120,13 @@ public static class NodeCatalog
         // Destinations
         new("destination.console", "Console", "Send assignments, snapshots, and cues to a console", D, "sliders", OnWindows: false),
         new("destination.vista", "Vista", "Export cue lists and trigger basic Vista OSC commands", D, "bulb", OnWindows: false),
-        new("action.proPresenterTrigger", "ProPresenter Trigger", "Trigger a ProPresenter action", D, "tv", OnWindows: false),
-        new("action.resolumeTrigger", "Resolume", "Fire a Resolume clip or column", D, "grid", OnWindows: false),
+        new("action.proPresenterTrigger", "ProPresenter Trigger", "Trigger a ProPresenter action", D, "tv", "proPresenterTriggerActionConfigByNodeId", () => New(("triggerPath", "/v1/trigger/next"))),
+        new("action.resolumeTrigger", "Resolume", "Fire a Resolume clip or column", D, "grid", "resolumeTriggerActionConfigByNodeId",
+            () => New(("target", "clip"), ("targetName", ""), ("layerName", ""))),
         new("action.shureSend", "Shure Wireless", "Send control commands to a Shure receiver", D, "wireless", OnWindows: false),
         new("action.sennheiserSend", "Sennheiser Wireless", "Send control commands to a Sennheiser receiver", D, "wireless", OnWindows: false),
-        new("action.klang", "KLANG", "Cue, mute, level or snapshot commands for a KLANG processor", D, "headphones", OnWindows: false),
-        new("action.musicPlayer", "Music Player", "Play, pause, skip, volume or fade Spotify or Apple Music", D, "music", OnWindows: false),
+        new("action.klang", "KLANG", "Cue, mute, level or snapshot commands for a KLANG processor", D, "headphones", "klangActionConfigByNodeId", () => KlangAction.Create()),
+        new("action.musicPlayer", "Music Player", "Play, pause, skip, volume or fade Spotify or Apple Music", D, "music", "musicActionConfigByNodeId", MusicAction.Create),
         new("action.companion", "Companion", "Press a Companion button or set a Companion variable", D, "grid", OnWindows: false, Preview: true),
 
         // Utilities

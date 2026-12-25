@@ -73,6 +73,9 @@ public sealed class ModuleContext
     /// <summary>The open dashboard's automations. The window sets it before anything is drawn.</summary>
     public Automations Automations { get; set; } = null!;
 
+    /// <summary>What joins those automations to gear and other apps. The window sets it before anything is drawn.</summary>
+    public GearAutomation GearAutomation { get; set; } = null!;
+
     /// <summary>MIDI devices and where automations send. The window uses the real ones unless a test sets its own.</summary>
     public IMidiPorts? Midi { get; init; }
     public Relay.Core.Automation.IAutomationOutput? Output { get; init; }
@@ -115,6 +118,7 @@ public sealed class ModuleContext
         OpenTiles.Clear();
         TeamTabs.Clear();
         HiddenInputs.Clear();
+        GearAutomation?.Clear();
         Meters.Clear();
         Daws.Clear();
         Transcripts.Clear();

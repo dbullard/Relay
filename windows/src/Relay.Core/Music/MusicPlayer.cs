@@ -151,6 +151,8 @@ public sealed record MusicAction(MusicApp App, string Kind, string Item, int Vol
     public static MusicAction From(JsonObject? json) => new(MusicApps.From(json?.Str("app")), Kinds.Any(k => k.Item1 == json?.Str("kind")) ? json!.Str("kind")! : "toggle",
         json?.Str("item") ?? "", Math.Clamp(json?.Int("volume") ?? 70, 0, 100), json?.Num("seconds") is { } s && double.IsFinite(s) ? Math.Clamp(s, 0, MaxSeconds) : 5, json?.Bool("restoreVolume") ?? true);
 
+    public static JsonObject Create() => new() { ["app"] = "spotify", ["kind"] = "toggle", ["item"] = "", ["volume"] = 70, ["seconds"] = 5.0, ["restoreVolume"] = true };
+
     /// <summary>Throws when it can't be sent, such as with no playlist chosen.</summary>
     public MusicCommand Command() => Kind switch
     {

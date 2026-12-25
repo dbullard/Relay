@@ -22,7 +22,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Live Transcription, in English, on this PC and without a cloud service. It needs a speech model, which Relay downloads once from Settings › Audio Inputs, and Word Triggers can start automations from what's said. Not checked with a real microphone yet.
 - Webpage, drawn with the Edge WebView2 that comes with Windows, and Document, for PDFs.
 - Settings, with a page for each connected system. Connections stay on this PC, and passwords are encrypted for your Windows account.
-- Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI and Button tiles; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable or control Relay.
+- Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI, Button tiles, wireless, a sound level, timecode, a DAW, a music player and ProPresenter; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable, control Relay, or send to ProPresenter, Resolume, a KLANG cue or a music player.
 - The Button module, Hold Automations, and Sandbox Mode with its log. As on the Mac, automations don't send while Live Mode is off unless Settings › General says so.
 
 ## What isn't here yet
@@ -31,7 +31,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Finding receivers and consoles on the network, DiGiCo's iPad relay, wireless history, and KLANG's own channel levels and mutes.
 - Modules from a newer Relay for Mac show as a placeholder. Their settings, and everything else this app doesn't know, stay in the file unchanged.
 - Live Transcription in other languages, and the Mac's choice of speech engine. The choice is kept in the file for the Mac.
-- Automation nodes for gear and other apps (consoles, wireless, ProPresenter and so on) and the Value trigger. They show on the board and stay in the file, but don't run here.
+- Automation nodes that change consoles, wireless names, lights or Companion, KLANG's mutes, levels and snapshots, and the Value trigger. They show on the board and stay in the file, but don't run here.
 - Boards kept on a tab linked to another computer don't run here.
 - Sound from NDI, and choosing which network it uses. The Mac's settings for these are kept in the file, but don't change anything there yet either.
 - Playlists for the music apps on this PC, which Windows gives no way to list or start. The Spotify account player has them.
@@ -67,6 +67,7 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 ## Automations
 
 - `AutomationRuntime` runs the board. Everything that leaves this computer passes through its `Perform` or `RunButton`, which check Hold Automations, Live Mode and Sandbox Mode. Send to gear from there and nowhere else.
+- `GearAutomation` joins the runtime to gear. It connects to what linked triggers need in Live Mode only, and lets go when it ends.
 - **Two computers with the same dashboard Live both send.** Until sharing is on Windows, run automations on one of them and hold them on the other. `RunnerHold` is where sharing will say which one runs.
 - OSC ports and MIDI inputs are open only while a node on the board uses them.
 - A MIDI destination is saved as a number that differs between computers. One picked on a Mac shows as "Not on this computer" until another is picked. "Default" works on both.

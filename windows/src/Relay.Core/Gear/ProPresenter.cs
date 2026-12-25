@@ -74,6 +74,9 @@ public sealed record ProPresenterState(
     public IReadOnlyList<ProPresenterGroup> Groups { get; init; } = [];
     public IReadOnlyList<ProPresenterTimer> Timers { get; init; } = [];
     public string? Message { get; init; }
+
+    /// <summary>The name of an audience message in ProPresenter's list.</summary>
+    public string? MessageName { get; init; }
     public byte[]? Picture { get; init; }
     public byte[]? NextPicture { get; init; }
 
@@ -169,8 +172,10 @@ public static class ProPresenterReply
         ?? First(reply, [.. from place in new[] { "", "data.", "message.", "stage.", "stageMessage.", "current." } from key in new[] { "message", "text", "value", "content" } select place + key]);
 
     /// <summary>The message the audience can see now, from the list of every saved one.</summary>
-    public static string? ActiveMessage(JsonNode? reply) => (reply as JsonArray ?? At(reply, "messages") as JsonArray ?? []).OfType<JsonObject>()
-        .Where(m => m.Bool("is_active") == true && m.Bool("visible_on_network") != false).Select(m => First(m, "message")).FirstOrDefault(m => m is not null);
+    public static string? ActiveMessage(JsonNode? reply) => Active(reply).Text;
+
+    public static (string? Name, string? Text) Active(JsonNode? reply) => (reply as JsonArray ?? At(reply, "messages") as JsonArray ?? []).OfType<JsonObject>()
+        .Where(m => m.Bool("is_active") == true && m.Bool("visible_on_network") != false).Select(m => (First(m, "id.name", "name"), First(m, "message"))).FirstOrDefault(m => m.Item2 is not null);
 
     public static int? PlaylistItem(JsonNode? reply) =>
         new[] { "presentation.playlist_item.id.index", "presentation.playlist_item.index", "playlist_item.id.index", "playlist_item.index", "presentation.item.index", "item.index", "presentation.index" }
@@ -337,7 +342,8 @@ public sealed class ProPresenterMonitor : IDisposable
             case ProPresenterFeed.Stage:
                 return new() { Message = ProPresenterReply.Message(await Get("/v1/stage/message")) };
             case ProPresenterFeed.Audience:
-                return new() { Message = ProPresenterReply.ActiveMessage(await Get("/v1/messages")) };
+                var (name, text) = ProPresenterReply.Active(await Get("/v1/messages"));
+                return new() { Message = text, MessageName = name };
         }
 
         // With nothing live, some versions answer these with an error and no words.

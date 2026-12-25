@@ -12,6 +12,15 @@ public interface IAutomationHost
     string? Run(string command);
 }
 
+/// <summary>Sends to the gear and apps this computer is connected to, for the nodes and buttons that control them.</summary>
+public interface IAutomationGear
+{
+    /// <summary>What it would do, in words. Says so when it couldn't.</summary>
+    string Describe(string actionKey, JsonObject settings);
+
+    Task<(string? Failure, string Detail)> Send(string actionKey, JsonObject settings);
+}
+
 public enum NodeRun { Sending, Sent, Failed, NotSent }
 
 /// <summary>What a node last did, shown under its title.</summary>
@@ -67,6 +76,9 @@ public sealed class AutomationRuntime
     /// computer running the automations. Presses here still send. Null when this computer sends.
     /// </summary>
     public Func<string?>? RunnerHold { get; set; }
+
+    /// <summary>ProPresenter, Resolume, KLANG and the music players. Null when there are none to send to.</summary>
+    public IAutomationGear? Equipment { get; set; }
 
     public bool IsHeld { get; private set; }
 
@@ -367,6 +379,48 @@ public sealed class AutomationRuntime
     /// <summary>Planning Center triggers that follow LIVE, which the app has to keep checking for them.</summary>
     public bool WantsLive => Triggers("moduleGroup.pcoItemChanged").Any(t => t.Settings.Str("event") is "liveItemChanged" or "liveItemOverran" && t.Board.Graph.Downstream(t.Node.Id).Any());
 
+    // Gear and other apps. What watches them asks which triggers there are, and says what happened.
+
+    /// <summary>The triggers of a kind that are linked to something.</summary>
+    public IReadOnlyList<(string NodeId, JsonObject Settings)> Watching(string kind) =>
+        [.. Triggers(kind).Where(t => t.Board.Graph.Downstream(t.Node.Id).Any()).Select(t => (t.Node.Id, t.Settings))];
+
+    /// <param name="cooldown">Null for the trigger's own setting.</param>
+    public Task Happened(string nodeId, string source, string? text = null, double? number = null, double? cooldown = null) =>
+        BoardOf(nodeId) is { } board && board.Graph.Nodes.TryGetValue(nodeId, out var node)
+            ? Match(board, node, "runtime." + source, new(nodeId, text, number), cooldown ?? board.Graph.Settings(node).Num("cooldownSeconds") ?? 0) : Task.CompletedTask;
+
+    /// <summary>The gear nodes automations can send to, with their settings.</summary>
+    public IEnumerable<JsonObject> Actions(string kind) =>
+        from board in Boards from node in board.Graph.Nodes.Values where node.Kind.Key == kind select board.Graph.Settings(node);
+
+    /// <summary>An SPL Meter measured something.</summary>
+    public Task Measured(string moduleId, Audio.SplSample sample)
+    {
+        if (session.File is not { } file) return Task.CompletedTask;
+        var triggers = Triggers("moduleGroup.dbThreshold").ToList();
+        if (triggers.Count == 0) return Task.CompletedTask;
+        var running = new List<Task>();
+        foreach (var tab in file.Tabs.Where(t => !t.IsLinked))
+        {
+            if (tab.Tiles.FirstOrDefault(t => t.Modules.Any(m => Json.SameId(m.Id, moduleId))) is not { } tile) continue;
+            string? boardTab = AutomationBoards.HasOwnBoard(tab) ? tab.Id : null;
+            bool isOnlyMeter = tab.Tiles.Count(t => t.Modules.Any(m => m.Type == "dbReader")) == 1;
+            // Another tab's own node hears that tab's meters.
+            var others = file.Tabs.Where(t => !Json.SameId(t.Id, tab.Id)).Select(t => AutomationGraph.TileNodeId(t.Id, "moduleGroup.dbThreshold")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var (board, node, settings) in triggers)
+            {
+                if (!(board.TabId is null ? boardTab is null : Json.SameId(board.TabId, boardTab)) || others.Contains(node.Id)) continue;
+                if (boardTab is not null && !isOnlyMeter && !board.Graph.Links.Any(l => l.IsEnabled && Json.SameId(board.Graph.ToNode(l), node.Id) && Json.SameId(board.Graph.FromNode(l), tile.Id))) continue;
+                double value = settings.Str("metric") switch { "peak" => sample.Peak, "rawDbFS" => sample.Raw, "rawPeakDbFS" => sample.RawPeak, _ => sample.Level };
+                double limit = settings.Num("threshold") ?? 70;
+                if (settings.Str("comparison") == "below" ? value <= limit : value >= limit)
+                    running.Add(Match(board, node, "runtime.dbReader", new(node.Id, null, value), settings.Num("cooldownSeconds") ?? 2));
+            }
+        }
+        return Task.WhenAll(running);
+    }
+
     // Words. The rules are the ones Relay for Mac's Word Trigger nodes hold.
 
     private readonly Dictionary<string, (DateTime Fired, DateTime Matched, string Line, int Count)> words = new(StringComparer.OrdinalIgnoreCase);
@@ -587,7 +641,7 @@ public sealed class AutomationRuntime
         // Checked again here, so turning Sandbox Mode on stops an automation that's already running.
         if ((flow.IsSandboxed || sandbox.IsOn) && !StaysHere(key))
         {
-            string text = send?.Text ?? Choices.Name(Choices.AppCommands, command);
+            string text = send?.Text ?? (IsGear(key) ? Equipment?.Describe(key, settings) ?? "" : Choices.Name(Choices.AppCommands, command));
             sandbox.Log(SandboxEntryKind.NotSent, node.Kind.Title, text);
             Report(node.Id, NodeRun.NotSent, "Sandbox: " + text);
             return;
@@ -618,11 +672,13 @@ public sealed class AutomationRuntime
                 break;
             default:
                 Report(node.Id, NodeRun.Sending);
-                var (failure, detail) = await Send(send!);
+                var (failure, detail) = send is not null ? await Send(send) : Equipment is not null ? await Equipment.Send(key, settings) : ("There’s nothing to send this to.", "");
                 Finished(node, failure, detail);
                 break;
         }
     }
+
+    private static bool IsGear(string key) => key is "action.proPresenterTrigger" or "action.resolumeTrigger" or "action.klang" or "action.musicPlayer";
 
     private void Finished(GraphNode node, string? failure, string detail) =>
         Report(node.Id, failure is null ? NodeRun.Sent : NodeRun.Failed, failure ?? detail);
@@ -675,11 +731,14 @@ public sealed class AutomationRuntime
             "midi" when action.Obj("midi") is { } midi => PreparedSend.FromMidi(Midi.Bytes(midi, "kind"), midi.Int("destinationID")),
             _ => null,
         };
+        string? gear = kind switch { "klang" => "action.klang", "music" => "action.musicPlayer", _ => null };
+        var settings = kind is null || gear is null ? [] : action.Obj(kind) ?? [];
         if (isSandboxed || sandbox.IsOn)
         {
-            sandbox.Log(SandboxEntryKind.NotSent, "Button tile", send?.Text ?? "Not on Windows yet");
+            sandbox.Log(SandboxEntryKind.NotSent, "Button tile", send?.Text ?? (gear is null ? null : Equipment?.Describe(gear, settings)) ?? "Not on Windows yet");
             return null;
         }
+        if (gear is not null && Equipment is not null) return (await Equipment.Send(gear, settings)).Failure;
         if (send is null) return "This command isn’t on Windows yet.";
         return (await Send(send)).Failure switch
         {

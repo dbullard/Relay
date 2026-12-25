@@ -27,17 +27,32 @@ public static class AutomationBoards
         foreach (var tab in file.Tabs.Where(t => !t.IsLinked && !HasOwnBoard(t)))
         {
             nodes.AddRange(keys.Select(key => new GraphNode(AutomationGraph.TileNodeId(tab.Id, key), NodeCatalog.Info(key), true)));
-            nodes.AddRange(Own(tab));
+            nodes.AddRange(Own(tab, json));
         }
-        return nodes;
+        return [.. nodes.DistinctBy(n => n.Id, StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>The nodes that come with a tab's tiles: one for each Button module, and one for its Live Transcription.</summary>
-    private static IEnumerable<GraphNode> Own(TabModel tab)
+    /// <param name="graph">
+    /// The board. An SPL Meter's or a wireless tile's node, which can also be added by hand, only shows when the
+    /// board has settings for it or a link from it.
+    /// </param>
+    private static IEnumerable<GraphNode> Own(TabModel tab, JsonObject graph)
     {
+        foreach (var (key, types) in triggerTiles)
+        {
+            if (!tab.Tiles.SelectMany(t => t.Modules).Any(m => types.Contains(m.Type))) continue;
+            string node = AutomationGraph.TileNodeId(tab.Id, key);
+            var kind = NodeCatalog.Info(key);
+            if (graph.Obj(kind.Table!)?.Any(s => Json.SameId(s.Key, node)) == true
+                || (graph.Arr("links") ?? []).OfType<JsonObject>().Any(l => Json.SameId(Ports.Owner(l.Str("fromPortId") ?? ""), node))) yield return new(node, kind, true);
+        }
         if (Hears(tab)) yield return new(AutomationGraph.TileNodeId(tab.Id, NodeCatalog.Transcription), NodeCatalog.Info(NodeCatalog.Transcription), true);
         foreach (string id in Buttons(tab)) yield return new(id, NodeCatalog.Info(NodeCatalog.Button), true);
     }
+
+    private static readonly (string Key, string[] Types)[] triggerTiles =
+        [("moduleGroup.dbThreshold", ["dbReader"]), ("moduleGroup.shure", ["shureWireless", "shureOverview"]), ("moduleGroup.sennheiser", ["sennheiserWireless"])];
 
     private static bool Hears(TabModel tab) => tab.Tiles.SelectMany(t => t.Modules).Any(m => m.Type == "liveTranscription");
 
@@ -45,10 +60,10 @@ public static class AutomationBoards
 
     public static Board? For(DashboardFile file, TabModel tab) =>
         HasOwnBoard(tab) ? new(tab.Id, OwnGraph(tab)) : file.Root.Obj(Shared) is { } json ? new(null, SharedGraph(file, json))
-        : Own(tab).Any() ? new(null, SharedGraph(file, AutomationGraph.Create())) : null;
+        : Own(tab, []).Any() ? new(null, SharedGraph(file, AutomationGraph.Create())) : null;
 
     private static AutomationGraph OwnGraph(TabModel tab) =>
-        new(tab.Json.Obj("graph")!, Own(tab).ToList());
+        new(tab.Json.Obj("graph")!, Own(tab, tab.Json.Obj("graph")!).ToList());
 
     public static AutomationGraph? Find(DashboardFile file, string? tabId)
     {

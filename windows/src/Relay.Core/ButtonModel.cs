@@ -111,6 +111,8 @@ public sealed class ButtonModel(JsonObject json) : JsonModel(json)
                     ["kind"] = "noteOn", ["channel"] = 1, ["note"] = 60, ["velocity"] = 100, ["control"] = 1, ["value"] = 127, ["program"] = 0,
                 },
             },
+            "klang" => new JsonObject { ["type"] = "klang", ["klang"] = Gear.KlangAction.Create() },
+            "music" => new JsonObject { ["type"] = "music", ["music"] = Music.MusicAction.Create() },
             _ => new JsonObject { ["type"] = "internalCommand", ["internalCommand"] = command },
         },
         ["appControlRefreshDeviceOptions"] = Automation.NodeCatalog.RefreshOptions("allDevices"),

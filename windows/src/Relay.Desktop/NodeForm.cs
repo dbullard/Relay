@@ -9,13 +9,15 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Relay.Core;
 using Relay.Core.Automation;
+using Relay.Core.Gear;
+using Relay.Core.Music;
 using Relay.Core.Speech;
 
 namespace Relay.Desktop;
 
 /// <summary>A node's settings, with the Mac app's names for them.</summary>
 /// <param name="live">What to run when automations change something shown here, such as a Counter's count.</param>
-public sealed class NodeForm(AutomationView view, AutomationGraph graph, GraphNode node, List<Action> live)
+public sealed partial class NodeForm(AutomationView view, AutomationGraph graph, GraphNode node, List<Action> live)
 {
     private const SessionChange Rebuild = SessionChange.Structure;
 
@@ -43,6 +45,17 @@ public sealed class NodeForm(AutomationView view, AutomationGraph graph, GraphNo
         "moduleGroup.time" => Time(),
         "moduleGroup.appState" => AppState(),
         "moduleGroup.pcoItemChanged" => PlanningCenterTrigger(),
+        "moduleGroup.timecodeTrigger" => Timecode(),
+        "moduleGroup.dbThreshold" => SoundLevel(),
+        "moduleGroup.shure" => Wireless(true),
+        "moduleGroup.sennheiser" => Wireless(false),
+        "moduleGroup.musicPlayer" => MusicTrigger(),
+        "moduleGroup.dawTransportTrigger" => DawTrigger(),
+        "moduleGroup.proPresenterTrigger" => ProPresenterState(),
+        "action.proPresenterTrigger" => ProPresenterAction(),
+        "action.resolumeTrigger" => ResolumeAction(),
+        "action.klang" => GearForms.Klang(settings, view.Modules, (key, change, kind) => Change(key, change, kind)),
+        "action.musicPlayer" => GearForms.Music(settings, view.Modules, (key, change, kind) => Change(key, change, kind)),
         NodeCatalog.Button => Fired("Pressed"),
         NodeCatalog.Transcription => Words(),
         NodeCatalog.Words => SharedWords(),
@@ -96,9 +109,24 @@ public sealed class NodeForm(AutomationView view, AutomationGraph graph, GraphNo
                     "text" => $"“{s.Str("comparisonText")}”", "number" => (s.Num("comparisonNumber") ?? 0).ToString(CultureInfo.CurrentCulture),
                     "boolean" => s.Bool("comparisonBoolean") == false ? "false" : "true", _ => "",
                 }}".TrimEnd();
+            case "moduleGroup.timecodeTrigger":
+                return s.Str("event") is "started" or "stopped" ? NameOf(TimecodeTrigger.Events, s.Str("event")) : $"At {s.Str("timecode")}";
+            case "moduleGroup.dbThreshold":
+                return $"{NameOf(Metrics, s.Str("metric") ?? "spl")} {(s.Str("comparison") == "below" ? "below" : "above")} {Ui.Format(s.Num("threshold") ?? 70)} dB";
+            case "moduleGroup.shure" or "moduleGroup.sennheiser":
+                return NameOf(WirelessTrigger.ShureKinds, WirelessTrigger.From(s, node.Kind.Key == "moduleGroup.shure").Kind);
+            case "moduleGroup.musicPlayer": return $"{MusicApps.From(s.Str("app")).Title()}: {NameOf(MusicEventNames, s.Str("event") ?? "trackChanged")}";
+            case "moduleGroup.dawTransportTrigger": return NameOf(DawEvents, s.Str("event") ?? "playStarted");
+            case "moduleGroup.proPresenterTrigger": return NameOf(ProPresenterChanges.Events, s.Str("event") ?? "slideChanged");
+            case "action.proPresenterTrigger": return ProPresenterCommand.From(s).Describe(s);
+            case "action.resolumeTrigger": return ResolumeTarget.From(s) is { IsChosen: true } target ? $"Fire {target.Label}" : "Nothing chosen";
+            case "action.klang": return KlangAction.From(s).Summary;
+            case "action.musicPlayer": return MusicAction.From(s).Summary;
             default: return null;
         }
     }
+
+    private static string NameOf((string Value, string Name)[] names, string? value) => names.FirstOrDefault(n => n.Value == value).Name ?? names[0].Name;
 
     // Building blocks
 
@@ -131,7 +159,7 @@ public sealed class NodeForm(AutomationView view, AutomationGraph graph, GraphNo
     }
 
     /// <summary>A number that is saved as it's typed, so Run uses what's on screen. It goes back when left with something else in it.</summary>
-    private static TextBox PlainNumber(string name, double value, double min, double max, bool whole, Action<double> changed, double width = 76)
+    internal static TextBox PlainNumber(string name, double value, double min, double max, bool whole, Action<double> changed, double width = 76)
     {
         static string Show(double v) => v.ToString("0.######", CultureInfo.CurrentCulture);
         double current = value;

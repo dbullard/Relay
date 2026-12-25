@@ -50,6 +50,7 @@ public sealed class MainWindow : Window, IAutomationHost
         var output = Modules.Output ?? new AutomationOutput(midi);
         Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output, Modules.Gear);
         Modules.Automations.HearWords(Modules.Transcripts);
+        Modules.GearAutomation = new GearAutomation(Modules);
         Modules.SendMidi = output.SendMidi;
         Modules.Gear.ShowAlerts = ShowAlerts;
         Modules.OpenSettings = OpenSettings;
@@ -829,6 +830,7 @@ public sealed class MainWindow : Window, IAutomationHost
     {
         base.OnClosed(e);
         AutomationSandbox.Shared.Switched -= OnSandbox;
+        Modules.GearAutomation.Dispose();
         Modules.Automations.Dispose();
         Modules.Meters.Clear();
         Modules.Gear.SplLogging.Dispose();

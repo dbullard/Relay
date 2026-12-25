@@ -19,6 +19,12 @@ final class WindowsAutomationContractTests: XCTestCase {
             return XCTFail("unexpected commands: \(group.buttons[0].actions)")
         }
         XCTAssertEqual(osc.address, "/relay/button")
+        XCTAssertEqual(group.buttons[1].actions.count, 2)
+        guard case .klang(let klang) = group.buttons[1].actions[0].action, case .music(let music) = group.buttons[1].actions[1].action else {
+            return XCTFail("unexpected commands: \(group.buttons[1].actions)")
+        }
+        XCTAssertEqual(klang.kind, .cue)
+        XCTAssertEqual(music.kind, .toggle)
     }
 
     /// Settings a node can't read are dropped rather than failing the file, so this saves the

@@ -190,6 +190,9 @@ public sealed class SplMeter
         }
     }
 
+    /// <summary>The newest numbers, or null before there are any.</summary>
+    public SplSample? Latest { get { lock (gate) return history.Count > 0 ? history[^1] : null; } }
+
     private int IndexAt(DateTimeOffset time)
     {
         int from = 0, to = history.Count;
