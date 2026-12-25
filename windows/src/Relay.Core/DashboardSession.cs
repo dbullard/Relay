@@ -131,6 +131,32 @@ public sealed class DashboardSession
         Changed?.Invoke(SessionChange.Structure);
     }
 
+    /// <summary>
+    /// Keeps what Planning Center just sent, in Live Mode too. It isn't an edit: there's nothing to undo or
+    /// save, since it loads again with the dashboard. Undo steps that show the same plan get it as well, so
+    /// undoing a moved tile never brings an old rundown back.
+    /// </summary>
+    /// <param name="key">The selection the data belongs to. Tabs that have moved on to another plan keep theirs.</param>
+    public bool StorePlan(string tabId, string key, IReadOnlyDictionary<string, JsonNode?> fields)
+    {
+        if (File is null) return false;
+        bool stored = false;
+        foreach (var file in undo.Concat(redo).Select(s => s.File).Prepend(File))
+        {
+            // A linked tab's copy is shared with another computer, which this app doesn't write to.
+            if (file.Tabs.FirstOrDefault(t => Json.SameId(t.Id, tabId)) is not { IsLinked: false } tab || PcoSnapshot.Key(tab.Json) != key) continue;
+            foreach (var (name, value) in fields)
+            {
+                if (JsonNode.DeepEquals(tab.Json[name], value)) continue;
+                if (value is null) tab.Json.Remove(name);
+                else tab.Json[name] = value.DeepClone();
+            }
+            stored |= file == File;
+        }
+        if (stored) Changed?.Invoke(SessionChange.Content);
+        return stored;
+    }
+
     // Tabs
 
     public void AddTab() => EditDocument("New Tab", () =>

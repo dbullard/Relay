@@ -17,6 +17,10 @@ public sealed class AppSettings
     public bool ShowGuides { get; set; } = true;
     public bool AutoHideToolbar { get; set; }
 
+    /// <summary>The person's own Planning Center app. It isn't a secret; the sign-in itself is kept elsewhere, encrypted.</summary>
+    public string? PlanningCenterClientId { get; set; }
+    public string? PlanningCenterAccount { get; set; }
+
     private string? file;
 
     public static AppSettings Load(string? path = null)

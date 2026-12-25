@@ -277,6 +277,37 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
         ["image"] = new JsonObject { ["id"] = Relay.Core.Json.NewId(), ["contentMode"] = "fit" },
     });
 
+    /// <summary>The rundown's settings, which the Mac keeps beside the kind too. Everything left out has its usual value.</summary>
+    public RundownConfig Rundown => new(Json.Obj("pcoConfig"));
+
+    public void EditRundown(Action<JsonObject, RundownConfig> change)
+    {
+        if (Json.Obj("pcoConfig") is not { } config) Json["pcoConfig"] = config = [];
+        change(config, new(config));
+    }
+
+    public static JsonObject CreatePcoRundown()
+    {
+        var module = Create(new JsonObject { ["type"] = "pcoRundown" });
+        module["pcoConfig"] = new JsonObject { ["showHeader"] = true, ["showServiceRundown"] = true, ["showTeamAssignments"] = false };
+        return module;
+    }
+
+    public static JsonObject CreatePcoLive() => Create(new JsonObject
+    {
+        ["type"] = "pcoLive",
+        ["pcoLive"] = new JsonObject
+        {
+            ["countdownMode"] = "fullItemLength",
+            ["showsNext"] = true,
+            ["showsServiceClock"] = true,
+            ["showsController"] = true,
+            ["showsItemDetail"] = false,
+            ["warningSeconds"] = 30,
+            ["updateIntervalSeconds"] = 5,
+        },
+    });
+
     public static JsonObject CreateSeparator() => Create(new JsonObject
     {
         ["type"] = "separator",

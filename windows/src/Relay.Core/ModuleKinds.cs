@@ -16,7 +16,7 @@ public static class ModuleKinds
         new("pcoRundown", "PCO Rundown", 96, 220, true),
         new("pcoTeamAssignments", "PCO Team Assignments", 96, 180),
         new("rosterTeamAssignments", "Roster Team Assignments", 96, 180),
-        new("pcoLive", "Planning Center LIVE", 110, 160),
+        new("pcoLive", "Planning Center LIVE", 110, 160, true),
         new("shureWireless", "Shure", 110, 150),
         new("shureOverview", "Shure Overview", 110, 200),
         new("sennheiserWireless", "Sennheiser", 110, 150),

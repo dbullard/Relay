@@ -188,11 +188,45 @@ public static class MadeOnWindows
             m.TimeConfig["timerElapsedAlertThresholdSeconds"] = 300;
             m.TimeConfig["timerElapsedAlertColor"] = new RelayColor(1, 0.5, 0).ToJson();
         });
+        PlanningCenterTiles(session, Module);
         session.AddGuide(true, 960);
         session.AddGuide(false, 540);
         session.AddTab();
         session.SetCanvasSize(1280, 720);
         return session.File!;
+    }
+
+    /// <summary>A rundown and a LIVE tile, with a plan loaded from the pretend Planning Center.</summary>
+    private static void PlanningCenterTiles(DashboardSession session, Action<JsonObject, Action<ModuleModel>?> add)
+    {
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Service");
+        add(ModuleModel.CreatePcoRundown(), m => m.EditRundown((json, config) =>
+        {
+            (json["rundownNowMarkerSource"], json["rundownRowDensity"], json["rundownOverflowBehavior"], json["rundownMinimumScale"]) = ("pcoLive", "compact", "startAtCurrent", 0.4);
+            (json["rundownServiceTimeCellStyle"], json["rundownLeaderStyle"], json["rundownVisibleNoteCategories"]) = ("dots", "initials", "Audio");
+            config.SetShown(RundownColumn.Leader, true);
+            config.SetShown(RundownColumn.Author, true);
+            config.SetWidth(RundownColumn.Author, 160);
+            config.SetWidthMode(RundownColumn.Item, "fill");
+            config.SetWraps(RundownColumn.Item, true);
+            config.Move(RundownColumn.Item, 0);
+            config.SetSummaryHidden("planDate", true);
+            config.MoveSummary("serviceTime", 0);
+        }));
+        add(ModuleModel.CreatePcoLive(), m => m.Settings["countdownMode"] = "endServiceOnTime");
+
+        const string times = "9:00\u202FAM||10:30\u202FAM";
+        session.Edit("x", () =>
+        {
+            foreach (var (key, value) in new (string, JsonNode)[]
+            {
+                ("serviceTypeID", "10"), ("serviceTypeName", "Sunday Morning"), ("planID", "100"), ("planTitle", "Advent Week 2"), ("planDateLabel", "Dec 6, 2026"),
+                ("serviceTimeName", times), ("teamName", "Band"), ("pcoAutoAdvanceEnabled", true), ("pcoAutoAdvanceCheckWeekday", 2), ("pcoAutoAdvanceCheckTimeMinutes", 900),
+            }) session.Tab!.Json[key] = value;
+        });
+        if (!session.StorePlan(session.Tab!.Id, PcoSnapshot.Key(session.Tab.Json), Task.Run(() => FakePlanningCenter.LoadPlan(times)).Result))
+            throw new InvalidOperationException("The plan wasn't stored.");
     }
 
     public static JsonNode WithoutIds(JsonNode node)

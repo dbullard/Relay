@@ -37,13 +37,15 @@ public sealed class MainWindow : Window
     {
         this.settings = settings;
         Modules = modules ?? new ModuleContext();
+        Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
+        Modules.OpenSettings = OpenSettings;
         Modules.Confirm = async (title, message, confirm) => await modal.Ask(title, message, [confirm]) == 0;
         (Width, Height, MinWidth, MinHeight, Background, WindowStartupLocation) = (1440, 860, 900, 560, Brushes.Black, WindowStartupLocation.CenterScreen);
         Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Relay/Assets/relay.ico")));
 
         commands = BuildCommands();
         canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16) };
-        inspector = new Inspector(Session, () => ShowInspector(false), PickModule, ChooseImage)
+        inspector = new Inspector(Session, () => ShowInspector(false), PickModule, ChooseImage, Modules.Planning, () => OpenTabSettings(true), OpenSettings)
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 14, 14),
         };
@@ -52,7 +54,7 @@ public sealed class MainWindow : Window
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(14, 82, 0, 14),
         };
         toolbar = new Toolbar(Session, commands,
-            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize),
+            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false)),
             () => new(sidebar!.IsVisible, inspector.IsVisible))
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new(14, 12), MaxWidth = 1100,
@@ -90,6 +92,7 @@ public sealed class MainWindow : Window
             if (e.DataTransfer.TryGetFiles()?.FirstOrDefault()?.TryGetLocalPath() is { } path) OpenFile(path);
         });
         UpdateChrome();
+        Modules.Planning.Attach(Session);
         ShowHome();
     }
 
@@ -122,6 +125,7 @@ public sealed class MainWindow : Window
             new("Hide", Icons.EyeOff, () => Session.SetTileHidden(Session.SelectedTileId!, true), Key_(Key.H, shift), Tile),
             new("Delete Tile", Icons.Trash, Session.DeleteSelectedTile, null, Tile, InMenu: false),
             new("Canvas Size…", Icons.Grid, CanvasSize, null, Edit_),
+            new("Tab Settings…", Icons.Gear, () => OpenTabSettings(false), null, Edit_),
             new("New Tab", Icons.NewTab, Session.AddTab, Key_(Key.T), Editing, InMenu: false),
             new("Rename Tab…", Icons.Pencil, () => RenameTab(Session.TabIndex), null, Edit_, InMenu: false),
             new("Select Previous Tab", Icons.Undo, () => Session.MoveTab(-1), Key_(Key.OemOpenBrackets), Open, InMenu: false),
@@ -139,6 +143,7 @@ public sealed class MainWindow : Window
             new("Snap to Grid", Icons.Grid, () => Toggle(s => s.SnapToGrid = !s.SnapToGrid), Key_(Key.OemQuotes, shift), null, () => settings.SnapToGrid),
             new("Show Grid", Icons.Grid, () => Toggle(s => s.ShowGrid = !s.ShowGrid), Key_(Key.OemQuotes), null, () => settings.ShowGrid),
             new("Show Guides", Icons.GuideV, () => Toggle(s => s.ShowGuides = !s.ShowGuides), Key_(Key.OemSemicolon), null, () => settings.ShowGuides),
+            new("Settings…", Icons.Gear, OpenSettings, Key_(Key.OemComma)) { StartsGroup = true },
         ];
     }
 
@@ -295,6 +300,17 @@ public sealed class MainWindow : Window
         Session.SetCanvasSize(size.Width, size.Height);
         canvas.Fit();
     }
+
+    public void OpenTabSettings(bool planningCenter)
+    {
+        if (!Session.CanEdit) return;
+        void Closed() => Modules.Planning.Paused = false;
+        Modules.Planning.Paused = true;
+        modal.Show(new TabSettings(Session, Modules.Planning, planningCenter, () => { modal.Close(); Closed(); }, OpenSettings), Closed);
+    }
+
+    /// <summary>Settings has one page so far: Planning Center.</summary>
+    public void OpenSettings() => modal.Show(new PlanningCenterSettings(Modules.Planning, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
 
     // Panels
 

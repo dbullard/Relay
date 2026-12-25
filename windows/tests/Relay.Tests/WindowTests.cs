@@ -23,15 +23,26 @@ public static class TestApp
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
 }
 
-public sealed class WindowTests : IDisposable
+public sealed partial class WindowTests : IDisposable
 {
     private readonly string folder = Directory.CreateTempSubdirectory("relay-tests").FullName;
     private readonly MainWindow window;
+    private readonly FakePlanningCenter fake = new();
+    private readonly MemoryPcoTokenStore signIn = new();
+    private readonly AppSettings settings;
+    private Uri? opened;
 
     public WindowTests()
     {
-        window = new MainWindow(AppSettings.Load(Path.Combine(folder, "settings.json")),
-            new ModuleContext { Now = () => new DateTime(2026, 12, 6, 9, 41, 0) }) { Width = 1280, Height = 800 };
+        settings = AppSettings.Load(Path.Combine(folder, "settings.json"));
+        window = new MainWindow(settings, new ModuleContext
+        {
+            Now = () => new DateTime(2026, 12, 6, 9, 41, 0),
+            Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
+            {
+                Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
+            },
+        }) { Width = 1280, Height = 800 };
         window.Show();
     }
 

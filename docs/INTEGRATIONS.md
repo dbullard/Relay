@@ -35,6 +35,8 @@ Relay signs in with OAuth (PKCE), so no client secret is needed.
 
 The scopes requested are `services` and `people`. Your Planning Center account needs access to those products. The access token is stored in your macOS Keychain, not in the repository.
 
+**Relay for Windows** uses the same registration, redirect URI and steps; its button is **Connect to Planning Center…**. The sign-in is saved in a file encrypted for your Windows account.
+
 If you skip this, **Connect…** shows: "Planning Center sign-in is not configured".
 
 ![Planning Center settings showing the not-configured message](images/pco-not-configured.jpg)

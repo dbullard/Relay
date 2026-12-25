@@ -17,12 +17,15 @@ public sealed class Inspector : UserControl
     private readonly Action close, addModule;
     private readonly Func<Task<string?>> chooseImage;
     private readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    private readonly PlanningCenterCards planningCards;
     private bool formatting;
     private string? moduleId, shownTile;
 
-    public Inspector(DashboardSession session, Action close, Action addModule, Func<Task<string?>> chooseImage)
+    public Inspector(DashboardSession session, Action close, Action addModule, Func<Task<string?>> chooseImage,
+        PlanningCenter planning, Action openTabSettings, Action openSettings)
     {
         (this.session, this.close, this.addModule, this.chooseImage) = (session, close, addModule, chooseImage);
+        planningCards = new(session, planning, openTabSettings, openSettings);
         Width = 380;
         session.Changed += change => { if (change == SessionChange.Structure && IsVisible) Refresh(); };
     }
@@ -146,7 +149,8 @@ public sealed class Inspector : UserControl
             "person" => PersonCards(module),
             "image" => ImageCards(module),
             "separator" => SeparatorCards(module),
-            "pcoRundown" => [Ui.Card("Planning Center", Ui.Wrapped("Shows the rundown saved in this dashboard. Choosing a service and plan isn't on Windows yet."))],
+            "pcoRundown" => planningCards.Rundown(module),
+            "pcoLive" => planningCards.Live(module),
             _ => (Control[])[Ui.Card(module.Kind.Title, Ui.Wrapped("This module isn't on Windows yet. Its settings are kept as they are for Relay for Mac."))],
         };
         var column = Ui.Column(12, cards);
