@@ -172,6 +172,8 @@ public sealed class Inspector : UserControl
             "dawTransport" or "proToolsTransport" => moreCards.DawTransport(module),
             "rta" => moreCards.Rta(module),
             "spectrograph" => moreCards.Spectrograph(module),
+            "musicPlayer" => moreCards.MusicPlayer(module),
+            "youtubeStreamMonitor" => moreCards.YouTube(module),
             "webpage" => moreCards.Webpage(module),
             "document" => moreCards.Document(module),
             "button" => buttonCards.Create(module),

@@ -446,6 +446,22 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
 
     private static JsonObject TimecodeDefaults() => new() { ["timecodeMIDISourceID"] = -1, ["showHeader"] = true };
 
+    public static JsonObject CreateMusicPlayer() => Create(new JsonObject
+    {
+        ["type"] = "musicPlayer",
+        ["musicPlayer"] = new JsonObject
+        {
+            ["app"] = "spotify", ["showsArtwork"] = true, ["showsVolume"] = true, ["showsFadeOutButton"] = true, ["showsPlaylists"] = true, ["fadeOutSeconds"] = 5.0,
+            ["worksWhileEditing"] = false,
+        },
+    });
+
+    public static JsonObject CreateYouTube() => Create(new JsonObject
+    {
+        ["type"] = "youtubeStreamMonitor",
+        ["youtubeStreamMonitor"] = new JsonObject { ["id"] = Relay.Core.Json.NewId(), ["pollIntervalSeconds"] = 15.0, ["showHealthDetails"] = true },
+    });
+
     public static JsonObject CreateDawTransport()
     {
         var module = Create(new JsonObject { ["type"] = "dawTransport" });

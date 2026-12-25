@@ -61,6 +61,8 @@ This module is a Preview feature. Turn on **Settings → Preview Features** and 
 
 iOS uses the matching `YOUTUBE_OAUTH_CLIENT_ID_IOS`, `YOUTUBE_OAUTH_REDIRECT_URI_IOS`, and `YOUTUBE_OAUTH_CALLBACK_SCHEME` keys. Relay Mobile is experimental: it builds for the iOS Simulator but hasn't been tested on devices.
 
+**Relay for Windows** takes these in the app, with no rebuild. Do steps 1 to 3 with **Desktop app** as the client type, then in **Settings → Live Stream** enter the client ID and client secret Google shows, leave the redirect URI blank, and choose **Connect YouTube…**. The secret and the sign-in are saved in a file encrypted for your Windows account.
+
 ## Spotify
 
 Only the **Spotify account** player needs this: it controls Spotify on another computer through Spotify Connect. Spotify and Apple Music on the Mac running Relay need no credentials. See [Music](guide/integrations/music.md).
@@ -73,6 +75,8 @@ Relay signs in with OAuth (PKCE), so no client secret is needed, and the client 
 4. In Relay, open **Settings → Music**, expand **Spotify developer app**, paste the **Client ID**, then choose **Sign In…**.
 
 The scopes requested are `user-read-playback-state`, `user-modify-playback-state`, `user-read-currently-playing`, `playlist-read-private` and `playlist-read-collaborative`. Controlling playback needs Spotify Premium. The sign-in is stored in your Keychain.
+
+**Relay for Windows** uses the same app, redirect URI and steps. The sign-in is saved in a file encrypted for your Windows account.
 
 ## Sparkle updates
 

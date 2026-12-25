@@ -29,7 +29,7 @@ public static class ModuleKinds
         new("document", "Document", 120, 80, true),
         new("ndi", "NDI Feed", 120, 80),
         new("webpage", "Webpage", 120, 80, true),
-        new("youtubeStreamMonitor", "YouTube Stream Monitor", 96, 160),
+        new("youtubeStreamMonitor", "YouTube Stream Monitor", 96, 160, true),
         new("liveTranscription", "Live Transcription", 160, 180),
         new("dbReader", "SPL Meter", 180, 140, true),
         new("button", "Button", 64, 60, true),
@@ -37,7 +37,7 @@ public static class ModuleKinds
         new("spectrograph", "Spectrograph", 120, 160, true),
         new("consoleMeters", "Console Meters", 140, 120, true),
         new("klangCue", "KLANG Cue", 120, 160, true),
-        new("musicPlayer", "Music Player", 200, 220),
+        new("musicPlayer", "Music Player", 200, 220, true),
     }.ToDictionary(k => k.Type);
 
     public static ModuleKindInfo Info(string type) =>

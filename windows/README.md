@@ -17,6 +17,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Console Meters for X32, M32, WING, DiGiCo and KLANG, and KLANG Cue. Nothing here has been checked on a real console, processor or receiver yet.
 - SPL Meter, RTA and Spectrograph from this PC's audio inputs, with calibration and SPL logging to CSV under Settings › Audio Inputs.
 - Timecode from MIDI or from sound (SMPTE LTC), and DAW Transport for Pro Tools and other DAWs that speak HUI. A DAW on the same PC needs a virtual MIDI cable, since Windows apps can't make MIDI ports.
+- Music Player, for the Spotify and Apple Music apps on this PC, or Spotify on another computer after a sign-in. YouTube Stream Monitor, for your channel's live broadcasts. Neither has been checked with the real apps and services yet. See [the setup guide](../docs/INTEGRATIONS.md#spotify).
 - Webpage, drawn with the Edge WebView2 that comes with Windows, and Document, for PDFs.
 - Settings, with a page for each connected system. Connections stay on this PC, and passwords are encrypted for your Windows account.
 - Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI and Button tiles; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable or control Relay.
@@ -29,6 +30,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Every other module. It shows as a placeholder on Windows. Its settings, and everything else this app doesn't know, stay in the file unchanged.
 - Automation nodes for gear and other apps (consoles, wireless, ProPresenter and so on) and the Value trigger. They show on the board and stay in the file, but don't run here.
 - Boards kept on a tab linked to another computer don't run here.
+- Playlists for the music apps on this PC, which Windows gives no way to list or start. The Spotify account player has them.
 - Following another computer's timecode, sharing or sending timecode, and MIDI over the network.
 - In PCO Rundown: following timecode, leader photos from a folder, editing My Notes, and dragging columns (their order and widths are set in the inspector).
 - Word files in Document. The picture a Mac saved of one still shows. Photos in Apple's HEIC format don't show.
@@ -73,5 +75,5 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 - Some Mac types can't be read with a field missing. Write every field of those, and add the new setting to `MadeOnWindows` in the tests, then run them with `RELAY_UPDATE_FIXTURES=1`. The Mac tests open the resulting `RelayTests/Fixtures/made-on-windows.relay`.
 - `Relay.Core/Gear` reaches other systems, always through `GearNetwork` so tests can stand in for it. Saved connections keep the Mac's fields. Tiles that read the same thing hold one connection (`Shared`), and a `GearView` draws again only when what it shows changes.
 - Loading a plan isn't an edit: `StorePlan` leaves undo and the unsaved mark alone. `PcoSnapshot` writes a plan field for field as the Mac does, and `RundownColumns` and `PcoLiveReadout` are checked with the Mac tests' numbers.
-- The browser returns from a sign-in by starting Relay again with an `app.relay.pco:` address. That copy hands it to the open one and closes.
+- The browser returns from a sign-in by starting Relay again with an `app.relay.pco:` or `app.relay.spotify:` address. That copy hands it to the open one and closes. Google only returns to desktop apps through an address on the PC itself, so for YouTube, Relay listens on `127.0.0.1` until the sign-in ends.
 - `ModuleLayoutPlan` is a port of the Mac's `DashboardModuleLayoutPlan`. Change both together.

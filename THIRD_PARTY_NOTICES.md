@@ -17,6 +17,7 @@ The MIT License in the repository root applies to Relay-owned source. It does no
 | Avalonia.Controls.WebView 12.1.2 | Relay for Windows, for the Webpage module. It uses the Edge WebView2 already on the PC. | [MIT](https://licenses.nuget.org/MIT); NuGet |
 | PDFium 162.0.8230 | Relay for Windows, to draw PDFs in the Document module | [BSD-3-Clause and Apache 2.0](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/LICENSE), with notices for the parts it includes; built by [pdfium-binaries](https://github.com/bblanchon/pdfium-binaries); NuGet |
 | NAudio.Wasapi 3.4.0 and NAudio.Core | Relay for Windows, to listen to audio inputs | [MIT](https://github.com/naudio/NAudio/blob/master/license.txt); NuGet |
+| C#/WinRT and the Windows SDK projection (Microsoft.Windows.SDK.NET.Ref 10.0.19041.87) | Relay for Windows, to control the music apps on the PC | [MIT for C#/WinRT](https://github.com/microsoft/CsWinRT/blob/master/LICENSE), and the [Windows SDK license](https://aka.ms/WinSDKLicenseURL) for the projection; NuGet |
 | Inter | Relay for Windows typeface, through Avalonia.Fonts.Inter | [SIL Open Font License 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt) |
 | Lucide | Relay for Windows icons | [ISC, with parts under MIT](windows/src/Relay.Desktop/Assets/lucide-license.txt) |
 

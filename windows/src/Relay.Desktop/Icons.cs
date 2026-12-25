@@ -112,4 +112,8 @@ public static class Icons
     public const string Square = "M 5 3 h 14 a 2 2 0 0 1 2 2 v 14 a 2 2 0 0 1 -2 2 h -14 a 2 2 0 0 1 -2 -2 v -14 a 2 2 0 0 1 2 -2 Z";
     public const string SquareCheck = "M 21 10.656 V 19 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 V 5 a 2 2 0 0 1 2 -2 h 12.344 M 9 11 l 3 3 L 22 4";
     public const string Minus = "M 5 12 h 14";
+    public const string Shuffle = "M 18 14 l 4 4 -4 4 M 18 2 l 4 4 -4 4 M 2 18 h 1.973 a 4 4 0 0 0 3.3 -1.7 l 5.454 -8.6 a 4 4 0 0 1 3.3 -1.7 H 22 M 2 6 h 1.972 a 4 4 0 0 1 3.6 2.2 M 22 18 h -6.041 a 4 4 0 0 1 -3.3 -1.8 l -.359 -.45";
+    public const string Playlist = "M 16 5 H 3 M 11 12 H 3 M 11 19 H 3 M 21 16 V 5 M 15 16 A 3 3 0 1 0 21 16 A 3 3 0 1 0 15 16 Z";
+    public const string Speaker = "M 6 2 h 12 a 2 2 0 0 1 2 2 v 16 a 2 2 0 0 1 -2 2 h -12 a 2 2 0 0 1 -2 -2 v -16 a 2 2 0 0 1 2 -2 Z M 12 6 h .01 M 8 14 A 4 4 0 1 0 16 14 A 4 4 0 1 0 8 14 Z M 12 14 h .01";
+    public const string Key = "M 2.586 17.414 A 2 2 0 0 0 2 18.828 V 21 a 1 1 0 0 0 1 1 h 3 a 1 1 0 0 0 1 -1 v -1 a 1 1 0 0 1 1 -1 h 1 a 1 1 0 0 0 1 -1 v -1 a 1 1 0 0 1 1 -1 h .172 a 2 2 0 0 0 1.414 -.586 l .814 -.814 a 6.5 6.5 0 1 0 -4 -4 z M 16 7.5 A 0.5 0.5 0 1 0 17 7.5 A 0.5 0.5 0 1 0 16 7.5 Z";
 }

@@ -428,7 +428,7 @@ public sealed partial class WindowTests
         Snapshot("settings-general");
         window.OpenSettings("MIDI, OSC & Timecode");
         Settle();
-        Assert.True(Shows("Sources: Test Keys"));
+        Assert.True(ShowsPart("Sources: Test Keys"));
         Snapshot("settings-midi-osc");
     }
 

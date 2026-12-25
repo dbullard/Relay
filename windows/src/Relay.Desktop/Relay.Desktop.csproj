@@ -7,6 +7,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <WindowsApiVersion>10.0.19041.87</WindowsApiVersion>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Relay.Tests" />
@@ -22,6 +23,10 @@
     <PackageReference Include="bblanchon.PDFium.Win32" Version="162.0.8230" />
     <PackageReference Include="bblanchon.PDFium.Linux" Version="162.0.8230" Condition="!$([MSBuild]::IsOSPlatform('Windows'))" />
     <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
+    <!-- Windows' media controls. Used as plain references, so Relay still builds and tests on a Mac or Linux. -->
+    <PackageDownload Include="Microsoft.Windows.SDK.NET.Ref" Version="[$(WindowsApiVersion)]" />
+    <Reference Include="Microsoft.Windows.SDK.NET" HintPath="$(NuGetPackageRoot)microsoft.windows.sdk.net.ref/$(WindowsApiVersion)/lib/net9.0/Microsoft.Windows.SDK.NET.dll" />
+    <Reference Include="WinRT.Runtime" HintPath="$(NuGetPackageRoot)microsoft.windows.sdk.net.ref/$(WindowsApiVersion)/lib/net9.0/WinRT.Runtime.dll" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
   </ItemGroup>
 </Project>

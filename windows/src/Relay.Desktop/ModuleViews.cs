@@ -25,6 +25,9 @@ public sealed class ModuleContext
     /// <summary>The app's other connections. The window sets it before anything is drawn.</summary>
     public Gear Gear { get; set; } = null!;
 
+    /// <summary>Spotify, Apple Music and YouTube. The window sets it before anything is drawn.</summary>
+    public Online Online { get; set; } = null!;
+
     /// <summary>The open dashboard, for tiles that read its rosters.</summary>
     public Func<DashboardFile?> File { get; set; } = () => null;
 
@@ -168,6 +171,8 @@ public static class ModuleViews
         "spectrograph" => new SpectrographView(module, tab, context),
         "timecode" => new TimecodeView(module, tile, context),
         "dawTransport" or "proToolsTransport" => new DawTransportView(module, tile, context),
+        "musicPlayer" => new MusicPlayerView(module, context),
+        "youtubeStreamMonitor" => new YouTubeView(module, context),
         "webpage" => new WebpageView(module, context),
         "document" => new DocumentView(module, context),
         "button" => new ButtonView(module, tile, context),

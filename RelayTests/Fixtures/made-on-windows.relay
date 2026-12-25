@@ -2,18 +2,18 @@
   "version": 5,
   "tabs": [
     {
-      "id": "8B699FB9-F458-4353-B891-F60E2BE063E3",
+      "id": "B4A075B5-9FD9-43BA-A94C-B5F6A69D32BD",
       "name": "Service",
       "tiles": [
         {
-          "id": "2CAA984B-3EFB-49F6-8923-39A079EE7A35",
+          "id": "F45D8FAE-D578-40C1-8E11-1E53D82601BE",
           "name": "Clock",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "76E5EEA8-4F3F-4DF5-A037-A2927F11CA9F",
+              "id": "FC24EBBB-00F0-4C5E-B1D7-ECA979FD444B",
               "kind": {
                 "type": "time"
               },
@@ -102,18 +102,18 @@
           "collapse": "down"
         },
         {
-          "id": "3368F051-3754-4805-B256-8FD66287D2F1",
+          "id": "6B5C0D88-F566-4AAA-8F54-163924F7FDA3",
           "name": "Notes",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "30B5F6F7-B2D8-4E21-8000-C14D8F12D583",
+              "id": "E7847861-B6A1-4162-8465-39052EFC64BE",
               "kind": {
                 "type": "text",
                 "text": {
-                  "id": "2E713422-7E9B-4CA6-A301-E564AE5BFA61",
+                  "id": "A4B5723B-5913-4565-B722-D536943541E1",
                   "content": "Doors at 9:00",
                   "showsHeaderBackground": true,
                   "header": "Notes"
@@ -124,11 +124,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "C6D56764-09D7-4C16-893F-57623569FF81",
+              "id": "9209AE60-6053-410D-AF9B-A521B458F4D4",
               "kind": {
                 "type": "separator",
                 "separator": {
-                  "id": "BAD20630-A024-4DE9-A16A-0EC2DB4D59A0",
+                  "id": "8E3889E1-A6B7-4FD9-9998-1A23846A96F2",
                   "thickness": 2,
                   "style": "solid",
                   "color": {
@@ -144,11 +144,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "F6872B00-BEBE-49E9-A5C2-1045E31DB5F1",
+              "id": "9D366180-DA3C-468E-B3C9-9CD9892D927E",
               "kind": {
                 "type": "image",
                 "image": {
-                  "id": "D72EC3C1-75DC-41BC-8421-19FA8BA1A177",
+                  "id": "303630EF-7F92-446A-BF99-5006A61436B0",
                   "contentMode": "fit",
                   "backgroundColor": {
                     "red": 0,
@@ -236,14 +236,14 @@
           }
         },
         {
-          "id": "477CB953-3C52-46A4-B928-F9E9B1DB9F11",
+          "id": "684937DA-162E-4323-A3AC-40087040DE11",
           "name": "Host",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "C4E21685-E784-483B-86A5-41BFAF9281B1",
+              "id": "7883E50A-E3DF-4A1C-B461-19193153DF1C",
               "kind": {
                 "type": "person",
                 "person": {
@@ -263,7 +263,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "2A97FB17-0430-4F35-A812-8595009AF4C3",
+              "id": "03AEFA3C-6F9C-4B96-9B9A-C633159B45E5",
               "kind": {
                 "type": "time"
               },
@@ -282,7 +282,7 @@
               }
             },
             {
-              "id": "8493BCBD-3E80-47B6-95C8-B5621849F1CB",
+              "id": "7FCEE174-E5AF-4638-8B50-DB30E9FFD574",
               "kind": {
                 "type": "time"
               },
@@ -377,14 +377,14 @@
           }
         },
         {
-          "id": "C9965F4B-2589-4EAE-B3DA-273EC6A073BE",
+          "id": "726A0793-0D97-45D3-8369-B5E9954E4C7C",
           "name": "Service",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "43E636A6-FA8F-48B6-A123-08CC3C6AF394",
+              "id": "B7248AFE-3DD5-487F-913C-F3D5FBB3C99E",
               "kind": {
                 "type": "pcoRundown"
               },
@@ -445,7 +445,7 @@
               }
             },
             {
-              "id": "608CBAF7-E491-4BDA-8F5A-BD6804585392",
+              "id": "6B9AC6DE-5F2C-40DA-ADCC-978357C8C741",
               "kind": {
                 "type": "pcoLive",
                 "pcoLive": {
@@ -533,14 +533,14 @@
           }
         },
         {
-          "id": "1AAB28CE-B91D-4D58-99CD-A108865350D9",
+          "id": "1409FC27-D7FE-4D6F-B3B4-22A65A94B5FA",
           "name": "Screens",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "C71594CB-6881-41AD-A6D7-7EE0DFEB7737",
+              "id": "E3546EB9-8C57-42BC-AF02-4DAA37D8DB36",
               "kind": {
                 "type": "proPresenter"
               },
@@ -548,7 +548,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "proPresenterConfig": {
-                "id": "C71594CB-6881-41AD-A6D7-7EE0DFEB7737",
+                "id": "E3546EB9-8C57-42BC-AF02-4DAA37D8DB36",
                 "dataMode": "slideCurrentNext",
                 "showPresentationName": true,
                 "showArrangementName": true,
@@ -563,7 +563,7 @@
               }
             },
             {
-              "id": "9DF7A41A-4EC5-44FC-924B-A9772308F687",
+              "id": "54A68D68-4765-4751-8F18-6191DBF82FFF",
               "kind": {
                 "type": "proPresenter"
               },
@@ -571,7 +571,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "proPresenterConfig": {
-                "id": "9DF7A41A-4EC5-44FC-924B-A9772308F687",
+                "id": "54A68D68-4765-4751-8F18-6191DBF82FFF",
                 "dataMode": "timersCurrent",
                 "showPresentationName": true,
                 "showArrangementName": true,
@@ -586,7 +586,7 @@
               }
             },
             {
-              "id": "11CEFBBC-5F4B-4F31-A0A0-BE09519E27A0",
+              "id": "D162E2AF-E6C1-491D-896C-3547F2EB578A",
               "kind": {
                 "type": "proPresenter"
               },
@@ -594,7 +594,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "proPresenterConfig": {
-                "id": "11CEFBBC-5F4B-4F31-A0A0-BE09519E27A0",
+                "id": "D162E2AF-E6C1-491D-896C-3547F2EB578A",
                 "dataMode": "stageMessage",
                 "showPresentationName": true,
                 "showArrangementName": true,
@@ -626,7 +626,7 @@
               }
             },
             {
-              "id": "0F1E15A3-BFE4-49A7-82BF-829F7A2733E5",
+              "id": "4A647603-0906-425D-9350-95CBA9CC8538",
               "kind": {
                 "type": "resolume",
                 "resolume": {
@@ -637,7 +637,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "resolumeConfig": {
-                "id": "0F1E15A3-BFE4-49A7-82BF-829F7A2733E5",
+                "id": "4A647603-0906-425D-9350-95CBA9CC8538",
                 "endpoint": {
                   "host": "127.0.0.1",
                   "port": 8080
@@ -659,7 +659,7 @@
               }
             },
             {
-              "id": "B631604C-9817-4086-BA0F-93B557897891",
+              "id": "B449E423-C64E-4427-BD6C-405FCCC24873",
               "kind": {
                 "type": "resolume",
                 "resolume": {
@@ -670,7 +670,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "resolumeConfig": {
-                "id": "B631604C-9817-4086-BA0F-93B557897891",
+                "id": "B449E423-C64E-4427-BD6C-405FCCC24873",
                 "endpoint": {
                   "host": "127.0.0.1",
                   "port": 8080
@@ -758,62 +758,46 @@
           }
         },
         {
-          "id": "EE780241-3696-4AAA-88FF-A42BEA727CDD",
-          "name": "Timecode",
+          "id": "71E732EA-63AA-47E4-A071-3E48C6E06191",
+          "name": "Online",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "1BEF1758-475B-4534-96DC-CD73E3B6D304",
+              "id": "ECF45F38-5EE6-4A88-BBC1-8FD1C04D2DC2",
               "kind": {
-                "type": "timecode"
+                "type": "musicPlayer",
+                "musicPlayer": {
+                  "app": "spotifyAccount",
+                  "showsArtwork": false,
+                  "showsVolume": true,
+                  "showsFadeOutButton": true,
+                  "showsPlaylists": true,
+                  "fadeOutSeconds": 12,
+                  "worksWhileEditing": true
+                }
               },
               "order": 0,
               "paddingTop": 0,
-              "paddingBottom": 0,
-              "timecodeConfig": {
-                "timecodeMIDISourceID": 12345,
-                "showHeader": false
-              }
+              "paddingBottom": 0
             },
             {
-              "id": "F51A0152-CC18-4BE3-948A-E9A1878D96EC",
+              "id": "122873CC-C054-4E5D-842B-33C439F127D3",
               "kind": {
-                "type": "timecode"
+                "type": "youtubeStreamMonitor",
+                "youtubeStreamMonitor": {
+                  "id": "7CBD4861-F4D4-449F-97B1-F996EDC515A5",
+                  "pollIntervalSeconds": 30,
+                  "showHealthDetails": false,
+                  "selectedBroadcastID": "abc123",
+                  "selectedBroadcastTitle": "Morning Service",
+                  "selectedStreamID": "s1"
+                }
               },
               "order": 1,
               "paddingTop": 0,
-              "paddingBottom": 0,
-              "timecodeConfig": {
-                "timecodeMIDISourceID": -1,
-                "showHeader": true,
-                "ltcDeviceUID": "{0.0.1.00000000}.{interface}",
-                "ltcChannel": 3,
-                "ltcDeviceName": "Interface"
-              }
-            },
-            {
-              "id": "6BB1380E-EB2C-402E-8EA3-5BBDD408531B",
-              "kind": {
-                "type": "dawTransport"
-              },
-              "order": 2,
-              "paddingTop": 0,
-              "paddingBottom": 0,
-              "dawTransportConfig": {
-                "dawType": "genericHUI",
-                "connectionName": "Playback",
-                "commandMode": "hui",
-                "displayMode": "automatic",
-                "appendMTCToDAWDisplay": true,
-                "showHeader": true,
-                "showTimer": true,
-                "showTransportButtons": true,
-                "showDebugUI": true,
-                "midiInputSourceID": 12345,
-                "midiOutputDestinationID": 2147483647
-              }
+              "paddingBottom": 0
             }
           ],
           "moduleLayout": "vertical",
@@ -886,118 +870,62 @@
           }
         },
         {
-          "id": "2B233A37-DF1E-4C20-A5AD-B7F025D0FE4C",
-          "name": "Audio",
+          "id": "C0014A73-AB4A-4414-A65F-CEA82371AA3B",
+          "name": "Timecode",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "073714E6-5B6B-4CA5-90EC-1583EFB07B34",
+              "id": "C13273BC-ACDF-4591-886E-4F521A3E9AAF",
               "kind": {
-                "type": "dbReader",
-                "dbReader": {
-                  "isEnabled": true,
-                  "showsTitle": true,
-                  "weighting": "ca",
-                  "timeWeighting": "slow",
-                  "averagingEnabled": true,
-                  "averagingWindowSeconds": 300,
-                  "showMainValue": true,
-                  "showGraph": true,
-                  "graphHeight": 120,
-                  "showGraphUnits": true,
-                  "publishHz": 5,
-                  "isArmedByUser": false,
-                  "historyWindowSeconds": 30,
-                  "historyMaxSeconds": 600,
-                  "exportIncludeRawDbFS": true,
-                  "exportIncludePeak": true,
-                  "limitColorEnabled": true,
-                  "limitWarningDb": 90,
-                  "limitAlertDb": 100,
-                  "showsLimitText": true,
-                  "showBarMeter": false,
-                  "caUpperLimit": 14.5,
-                  "caLowerLimit": 8,
-                  "inputID": "11111111-2222-3333-4444-555555555555",
-                  "limitColorNormal": {
-                    "red": 0,
-                    "green": 1,
-                    "blue": 0,
-                    "alpha": 1
-                  },
-                  "limitColorWarning": {
-                    "red": 1,
-                    "green": 1,
-                    "blue": 0,
-                    "alpha": 1
-                  },
-                  "limitColorAlert": {
-                    "red": 1,
-                    "green": 0,
-                    "blue": 0,
-                    "alpha": 1
-                  }
-                }
+                "type": "timecode"
               },
               "order": 0,
               "paddingTop": 0,
-              "paddingBottom": 0
+              "paddingBottom": 0,
+              "timecodeConfig": {
+                "timecodeMIDISourceID": 12345,
+                "showHeader": false
+              }
             },
             {
-              "id": "5D223DF4-0E17-4735-A975-9C7AACA10C06",
+              "id": "2482D98E-BC5F-4289-A659-FF28EE4E3FE5",
               "kind": {
-                "type": "rta",
-                "rta": {
-                  "bandResolution": "twelfthOct",
-                  "displayMode": "filledCurve",
-                  "showPeakHold": true,
-                  "peakHoldDecayDbPerSec": 20,
-                  "timeSmoothing": "slow",
-                  "dBRangeLow": 10,
-                  "dBRangeHigh": 100,
-                  "showFrequencyAxis": true,
-                  "showDBAxis": true,
-                  "opacity": 0.8,
-                  "isEnabled": true,
-                  "levelScale": "calibrated",
-                  "weighting": "c",
-                  "inputID": "11111111-2222-3333-4444-555555555555",
-                  "additionalInputIDs": [
-                    "22222222-2222-3333-4444-555555555555"
-                  ],
-                  "rangeCalibrationDb": 100
-                }
+                "type": "timecode"
               },
               "order": 1,
               "paddingTop": 0,
-              "paddingBottom": 0
+              "paddingBottom": 0,
+              "timecodeConfig": {
+                "timecodeMIDISourceID": -1,
+                "showHeader": true,
+                "ltcDeviceUID": "{0.0.1.00000000}.{interface}",
+                "ltcChannel": 3,
+                "ltcDeviceName": "Interface"
+              }
             },
             {
-              "id": "D401B049-3247-447B-89C6-56D119AD0B76",
+              "id": "ECDF74F4-7987-47A0-BA33-24A845BDBD8A",
               "kind": {
-                "type": "spectrograph",
-                "spectrograph": {
-                  "frequencyScale": "logarithmic",
-                  "dBRangeLow": -90,
-                  "dBRangeHigh": 0,
-                  "scrollRate": 12,
-                  "colorMap": {
-                    "preset": "amber",
-                    "customStops": []
-                  },
-                  "showFrequencyAxis": false,
-                  "opacity": 1,
-                  "isEnabled": true,
-                  "linkToRTA": true,
-                  "levelScale": "dbfs",
-                  "inputID": "11111111-2222-3333-4444-555555555555"
-                }
+                "type": "dawTransport"
               },
               "order": 2,
               "paddingTop": 0,
-              "paddingBottom": 0
+              "paddingBottom": 0,
+              "dawTransportConfig": {
+                "dawType": "genericHUI",
+                "connectionName": "Playback",
+                "commandMode": "hui",
+                "displayMode": "automatic",
+                "appendMTCToDAWDisplay": true,
+                "showHeader": true,
+                "showTimer": true,
+                "showTransportButtons": true,
+                "showDebugUI": true,
+                "midiInputSourceID": 12345,
+                "midiOutputDestinationID": 2147483647
+              }
             }
           ],
           "moduleLayout": "vertical",
@@ -1070,162 +998,116 @@
           }
         },
         {
-          "id": "073E86C7-EC61-4EDA-AE73-F1A61B56DB06",
-          "name": "Wireless",
+          "id": "7A80B76A-E951-4F9F-974C-1269AC871229",
+          "name": "Audio",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "C9B7291E-F576-4016-8F43-D12CE2CA9F3B",
+              "id": "FA1FC929-59BA-469A-A607-CE00AAC9991A",
               "kind": {
-                "type": "shureWireless"
+                "type": "dbReader",
+                "dbReader": {
+                  "isEnabled": true,
+                  "showsTitle": true,
+                  "weighting": "ca",
+                  "timeWeighting": "slow",
+                  "averagingEnabled": true,
+                  "averagingWindowSeconds": 300,
+                  "showMainValue": true,
+                  "showGraph": true,
+                  "graphHeight": 120,
+                  "showGraphUnits": true,
+                  "publishHz": 5,
+                  "isArmedByUser": false,
+                  "historyWindowSeconds": 30,
+                  "historyMaxSeconds": 600,
+                  "exportIncludeRawDbFS": true,
+                  "exportIncludePeak": true,
+                  "limitColorEnabled": true,
+                  "limitWarningDb": 90,
+                  "limitAlertDb": 100,
+                  "showsLimitText": true,
+                  "showBarMeter": false,
+                  "caUpperLimit": 14.5,
+                  "caLowerLimit": 8,
+                  "inputID": "11111111-2222-3333-4444-555555555555",
+                  "limitColorNormal": {
+                    "red": 0,
+                    "green": 1,
+                    "blue": 0,
+                    "alpha": 1
+                  },
+                  "limitColorWarning": {
+                    "red": 1,
+                    "green": 1,
+                    "blue": 0,
+                    "alpha": 1
+                  },
+                  "limitColorAlert": {
+                    "red": 1,
+                    "green": 0,
+                    "blue": 0,
+                    "alpha": 1
+                  }
+                }
               },
               "order": 0,
-              "paddingTop": 0,
-              "paddingBottom": 0,
-              "shureConfig": {
-                "showDeviceName": true,
-                "showChannelName": true,
-                "showIPPort": true,
-                "showFrequency": true,
-                "showBattery": false,
-                "showRFStrength": true,
-                "showAudioMeter": true,
-                "demoEnabled": false,
-                "demoIsIem": false,
-                "demoMicName": "Pastor Mic",
-                "demoDeviceName": "Demo Rack",
-                "demoBatteryPercent": 82,
-                "demoFrequencyMHz": 552.125,
-                "selectedChannel": {
-                  "deviceID": "11111111-2222-3333-4444-555555555555",
-                  "channelIndex": 2
-                }
-              }
-            },
-            {
-              "id": "F9B6805E-9A56-48A2-95B5-11FA1940B902",
-              "kind": {
-                "type": "sennheiserWireless"
-              },
-              "order": 1,
-              "paddingTop": 0,
-              "paddingBottom": 0,
-              "sennheiserConfig": {
-                "channelIndex": 3,
-                "showDeviceName": true,
-                "showChannelName": true,
-                "showHost": true,
-                "showFrequency": true,
-                "showBattery": true,
-                "showRF": false,
-                "showAudio": true,
-                "externalDeviceID": "11111111-2222-3333-4444-555555555555",
-                "channelRemoteID": "r-3"
-              }
-            },
-            {
-              "id": "A68AB5F3-A20F-409F-910E-9C8CC45535B8",
-              "kind": {
-                "type": "shureOverview"
-              },
-              "order": 2,
-              "paddingTop": 0,
-              "paddingBottom": 0,
-              "shureOverviewConfig": {
-                "deviceScope": "selectedDevices",
-                "audioActivityMode": 2,
-                "sortOrder": "battery",
-                "displayStyle": "cards",
-                "selectedDeviceIDs": [
-                  "11111111-2222-3333-4444-555555555555"
-                ],
-                "defaultTab": "iems",
-                "lowBatteryWarningPercent": 40,
-                "criticalBatteryPercent": 20,
-                "lowRFWarningThreshold": 3,
-                "criticalRFThreshold": 2,
-                "staleTelemetryTimeoutSeconds": 12,
-                "hideOfflineChannels": true,
-                "showFrequency": false,
-                "showDeviceName": false,
-                "showSummaryStatusChips": false,
-                "showChannelStatusPill": false,
-                "showLastUpdatedTimestamp": true,
-                "cardSize": "large",
-                "channelPersonAssignments": {
-                  "device:rack a:channel:1": "__custom__",
-                  "device:rack a:channel:2": "Alex"
-                },
-                "customChannelNames": {
-                  "device:rack a:channel:1": "Lead"
-                },
-                "alertsEnabled": true,
-                "alertSoundEnabled": false,
-                "alertOnBattery": false,
-                "alertOnRF": false,
-                "alertOnConnectionLost": false,
-                "alertOnServiceShortfall": false,
-                "serviceCheckSource": "fixedTime",
-                "serviceEndMinutesAfterMidnight": 690,
-                "batteryReserveMinutes": 30,
-                "includeSennheiser": true,
-                "chargers": [
-                  {
-                    "id": "D201C396-1FA1-4DE4-8A6F-EAE00FA739AA",
-                    "name": "",
-                    "host": "",
-                    "port": 2202
-                  }
-                ],
-                "frequencyCheckEnabled": false,
-                "minimumChannelSpacingKHz": 400,
-                "intermodMarginKHz": 50
-              }
-            },
-            {
-              "id": "22F2F742-44FD-41A8-B7F5-AF6C17A23C96",
-              "kind": {
-                "type": "consoleMeters",
-                "consoleMeters": {
-                  "firstChannel": 3,
-                  "channelCount": 4,
-                  "showChannelNames": false,
-                  "style": "bridge",
-                  "showDBValues": false,
-                  "showPeakHold": false,
-                  "showDynamics": false,
-                  "deviceID": "11111111-2222-3333-4444-555555555555",
-                  "pickedChannels": [
-                    3,
-                    5,
-                    9,
-                    12
-                  ]
-                }
-              },
-              "order": 3,
               "paddingTop": 0,
               "paddingBottom": 0
             },
             {
-              "id": "C3156510-1E88-4144-A927-53C45DD09223",
+              "id": "50F40D29-2325-4832-9516-73658CEFEF17",
               "kind": {
-                "type": "klangCue",
-                "klangCue": {
-                  "columns": 2,
-                  "showsOffButton": false,
-                  "tapCuedMixToTurnOff": false,
-                  "worksWhileEditing": true,
-                  "deviceID": "11111111-2222-3333-4444-555555555555",
-                  "mixes": [
-                    1,
-                    3
-                  ]
+                "type": "rta",
+                "rta": {
+                  "bandResolution": "twelfthOct",
+                  "displayMode": "filledCurve",
+                  "showPeakHold": true,
+                  "peakHoldDecayDbPerSec": 20,
+                  "timeSmoothing": "slow",
+                  "dBRangeLow": 10,
+                  "dBRangeHigh": 100,
+                  "showFrequencyAxis": true,
+                  "showDBAxis": true,
+                  "opacity": 0.8,
+                  "isEnabled": true,
+                  "levelScale": "calibrated",
+                  "weighting": "c",
+                  "inputID": "11111111-2222-3333-4444-555555555555",
+                  "additionalInputIDs": [
+                    "22222222-2222-3333-4444-555555555555"
+                  ],
+                  "rangeCalibrationDb": 100
                 }
               },
-              "order": 4,
+              "order": 1,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            },
+            {
+              "id": "8624FFD2-C699-4478-BA50-9A0C7A60C2DD",
+              "kind": {
+                "type": "spectrograph",
+                "spectrograph": {
+                  "frequencyScale": "logarithmic",
+                  "dBRangeLow": -90,
+                  "dBRangeHigh": 0,
+                  "scrollRate": 12,
+                  "colorMap": {
+                    "preset": "amber",
+                    "customStops": []
+                  },
+                  "showFrequencyAxis": false,
+                  "opacity": 1,
+                  "isEnabled": true,
+                  "linkToRTA": true,
+                  "levelScale": "dbfs",
+                  "inputID": "11111111-2222-3333-4444-555555555555"
+                }
+              },
+              "order": 2,
               "paddingTop": 0,
               "paddingBottom": 0
             }
@@ -1300,18 +1182,248 @@
           }
         },
         {
-          "id": "9301E113-6594-48C3-B492-9734F8F7211A",
+          "id": "BCC2AD67-1506-4B65-A93A-349318302654",
+          "name": "Wireless",
+          "kind": {
+            "type": "empty"
+          },
+          "modules": [
+            {
+              "id": "13F944D5-DD63-47EC-B23D-63F6C99794EE",
+              "kind": {
+                "type": "shureWireless"
+              },
+              "order": 0,
+              "paddingTop": 0,
+              "paddingBottom": 0,
+              "shureConfig": {
+                "showDeviceName": true,
+                "showChannelName": true,
+                "showIPPort": true,
+                "showFrequency": true,
+                "showBattery": false,
+                "showRFStrength": true,
+                "showAudioMeter": true,
+                "demoEnabled": false,
+                "demoIsIem": false,
+                "demoMicName": "Pastor Mic",
+                "demoDeviceName": "Demo Rack",
+                "demoBatteryPercent": 82,
+                "demoFrequencyMHz": 552.125,
+                "selectedChannel": {
+                  "deviceID": "11111111-2222-3333-4444-555555555555",
+                  "channelIndex": 2
+                }
+              }
+            },
+            {
+              "id": "ED122905-9D62-4491-AC20-B828107C1DDC",
+              "kind": {
+                "type": "sennheiserWireless"
+              },
+              "order": 1,
+              "paddingTop": 0,
+              "paddingBottom": 0,
+              "sennheiserConfig": {
+                "channelIndex": 3,
+                "showDeviceName": true,
+                "showChannelName": true,
+                "showHost": true,
+                "showFrequency": true,
+                "showBattery": true,
+                "showRF": false,
+                "showAudio": true,
+                "externalDeviceID": "11111111-2222-3333-4444-555555555555",
+                "channelRemoteID": "r-3"
+              }
+            },
+            {
+              "id": "1DCCB09D-D44B-4EC0-B1BA-766E7AFF8F41",
+              "kind": {
+                "type": "shureOverview"
+              },
+              "order": 2,
+              "paddingTop": 0,
+              "paddingBottom": 0,
+              "shureOverviewConfig": {
+                "deviceScope": "selectedDevices",
+                "audioActivityMode": 2,
+                "sortOrder": "battery",
+                "displayStyle": "cards",
+                "selectedDeviceIDs": [
+                  "11111111-2222-3333-4444-555555555555"
+                ],
+                "defaultTab": "iems",
+                "lowBatteryWarningPercent": 40,
+                "criticalBatteryPercent": 20,
+                "lowRFWarningThreshold": 3,
+                "criticalRFThreshold": 2,
+                "staleTelemetryTimeoutSeconds": 12,
+                "hideOfflineChannels": true,
+                "showFrequency": false,
+                "showDeviceName": false,
+                "showSummaryStatusChips": false,
+                "showChannelStatusPill": false,
+                "showLastUpdatedTimestamp": true,
+                "cardSize": "large",
+                "channelPersonAssignments": {
+                  "device:rack a:channel:1": "__custom__",
+                  "device:rack a:channel:2": "Alex"
+                },
+                "customChannelNames": {
+                  "device:rack a:channel:1": "Lead"
+                },
+                "alertsEnabled": true,
+                "alertSoundEnabled": false,
+                "alertOnBattery": false,
+                "alertOnRF": false,
+                "alertOnConnectionLost": false,
+                "alertOnServiceShortfall": false,
+                "serviceCheckSource": "fixedTime",
+                "serviceEndMinutesAfterMidnight": 690,
+                "batteryReserveMinutes": 30,
+                "includeSennheiser": true,
+                "chargers": [
+                  {
+                    "id": "5CA6E920-CE68-4F73-B82B-E4AC43D4E49D",
+                    "name": "",
+                    "host": "",
+                    "port": 2202
+                  }
+                ],
+                "frequencyCheckEnabled": false,
+                "minimumChannelSpacingKHz": 400,
+                "intermodMarginKHz": 50
+              }
+            },
+            {
+              "id": "2020B30C-D3EF-4D72-82F7-41E6A011B800",
+              "kind": {
+                "type": "consoleMeters",
+                "consoleMeters": {
+                  "firstChannel": 3,
+                  "channelCount": 4,
+                  "showChannelNames": false,
+                  "style": "bridge",
+                  "showDBValues": false,
+                  "showPeakHold": false,
+                  "showDynamics": false,
+                  "deviceID": "11111111-2222-3333-4444-555555555555",
+                  "pickedChannels": [
+                    3,
+                    5,
+                    9,
+                    12
+                  ]
+                }
+              },
+              "order": 3,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            },
+            {
+              "id": "C7E5674D-E00A-494A-AEB4-19FB925FAB15",
+              "kind": {
+                "type": "klangCue",
+                "klangCue": {
+                  "columns": 2,
+                  "showsOffButton": false,
+                  "tapCuedMixToTurnOff": false,
+                  "worksWhileEditing": true,
+                  "deviceID": "11111111-2222-3333-4444-555555555555",
+                  "mixes": [
+                    1,
+                    3
+                  ]
+                }
+              },
+              "order": 4,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            }
+          ],
+          "moduleLayout": "vertical",
+          "offset": [
+            1120,
+            660
+          ],
+          "size": [
+            260,
+            200
+          ],
+          "backgroundStyle": "system",
+          "backgroundOpacity": 1,
+          "cornerRadius": 12,
+          "contentPadding": 0,
+          "showsTitle": true,
+          "isHidden": false,
+          "backgroundGradient": {
+            "startColor": {
+              "red": 0,
+              "green": 0,
+              "blue": 0,
+              "alpha": 1
+            },
+            "endColor": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 0.28
+            },
+            "direction": "downRight"
+          },
+          "border": {
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 0.35
+            },
+            "width": 2
+          },
+          "glow": {
+            "color": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 1
+            },
+            "strength": "medium"
+          },
+          "titleStyle": {
+            "style": "bar",
+            "fontSize": 16,
+            "fontWeight": "bold",
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 1
+            },
+            "alignment": "leading",
+            "capitalization": "normal",
+            "showsDivider": true,
+            "barColor": {
+              "red": 0.12156862745098039,
+              "green": 0.30980392156862746,
+              "blue": 0.5607843137254902,
+              "alpha": 1
+            }
+          }
+        },
+        {
+          "id": "09616C0E-768F-4FD7-BA49-881690104B9C",
           "name": "People",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "618E81E4-737B-4CC9-8B5D-DF67A197D32A",
+              "id": "7367273B-EDA0-45AE-900D-9A409016EE32",
               "kind": {
                 "type": "rosterPicker",
                 "rosterPicker": {
-                  "id": "BC260783-C116-4CDA-99B3-AD1271CB7EE9",
+                  "id": "F041890A-756B-4E19-BC63-3C2C46C0A3DE",
                   "cachedRosterColumns": [
                     {
                       "id": "AAAAAAAA-0000-0000-0000-000000000001",
@@ -1373,7 +1485,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "7A59AF4D-7610-4C2A-96CE-92F306FC4365",
+              "id": "7D60FEB8-337D-459D-A906-0C1E6858A052",
               "kind": {
                 "type": "rosterTeamAssignments"
               },
@@ -1394,7 +1506,7 @@
               }
             },
             {
-              "id": "3E8A4C55-A2E5-4329-8AD7-28445377AC67",
+              "id": "6465325D-1D72-47DA-A108-32B9B13E902D",
               "kind": {
                 "type": "pcoTeamAssignments"
               },
@@ -1410,7 +1522,7 @@
                     "pid:7": {
                       "assignments": [
                         {
-                          "id": "C94B07CC-E832-4ECC-AD20-903E0684B257",
+                          "id": "3C9A46F8-2728-4DA1-A78E-6F158BBAFD91",
                           "assignmentTypeID": "mic",
                           "itemRef": {
                             "kind": "wireless",
@@ -1424,7 +1536,7 @@
                           }
                         },
                         {
-                          "id": "E363A3A5-1733-4A5E-9A92-1D1160E83F7A",
+                          "id": "6F52950F-D4EC-463A-8A22-085A40ADA545",
                           "assignmentTypeID": "notes",
                           "itemRef": {
                             "kind": "text",
@@ -1441,7 +1553,7 @@
                     "vocals": {
                       "assignments": [
                         {
-                          "id": "0C8D98C5-1A5E-4575-8D4B-3CB816B74E95",
+                          "id": "EE6EAD0A-35F4-42FC-BD14-34EEFBA2C6D2",
                           "assignmentTypeID": "roster.AAAAAAAA-0000-0000-0000-000000000004",
                           "itemRef": {
                             "kind": "rosterColumn",
@@ -1468,8 +1580,8 @@
           ],
           "moduleLayout": "vertical",
           "offset": [
-            1120,
-            660
+            840,
+            0
           ],
           "size": [
             260,
@@ -1536,18 +1648,18 @@
           }
         },
         {
-          "id": "D19D4E5D-FECF-4314-A8F0-7C3116FA1A3C",
+          "id": "7AE8DA0A-D01C-422B-9270-E669E127EE73",
           "name": "Pages",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "F7ADAA78-1A7A-4A84-BE95-621EAE33A357",
+              "id": "B6A30F16-0432-49DB-A016-5F4F1D241F9D",
               "kind": {
                 "type": "webpage",
                 "webpage": {
-                  "id": "0618CC23-4CD4-4F5B-9221-3B40B4F925C4",
+                  "id": "F2CA5713-12AF-4D04-9D63-2032FE760DCB",
                   "urlString": "https://example.com",
                   "refreshIntervalSeconds": 60,
                   "sessionMode": "privateSession",
@@ -1560,11 +1672,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "1CEF11C0-107A-49D1-BFF2-F80EDFD8D621",
+              "id": "1F466216-BA94-4F38-9F42-3692D7F1EB9B",
               "kind": {
                 "type": "document",
                 "document": {
-                  "id": "0742CA51-5A10-42D7-8FF7-48573A6A8B65",
+                  "id": "E9ED431E-BC7E-4096-B3EB-DA3353DE75E2",
                   "selectedPageIndex": 1,
                   "cachedFilePath": "C:\\Relay\\plot.pdf",
                   "displayName": "plot.pdf",
@@ -1581,7 +1693,7 @@
           "moduleLayout": "vertical",
           "offset": [
             840,
-            0
+            880
           ],
           "size": [
             260,
@@ -1995,7 +2107,7 @@
       ],
       "pcoCachedTeamAssignments": [
         {
-          "id": "696D03CD-381E-44BC-A5BA-F403E3F88799",
+          "id": "3D389530-F86D-48E9-9AF8-02C2A4F89343",
           "positionName": "Host",
           "personName": "Sam Lee",
           "status": "confirmed",
@@ -2003,7 +2115,7 @@
           "teamName": "Production"
         },
         {
-          "id": "EAC0E9CA-0CFA-4CCF-9910-211636323564",
+          "id": "EF175F58-5BA0-46FA-9B25-F7A67880D575",
           "positionName": "Vocals",
           "personName": "Robin Cruz",
           "status": "confirmed",
@@ -2011,7 +2123,7 @@
           "teamName": "Band"
         },
         {
-          "id": "300D77CE-66D9-4AF8-A15F-8E2BFAE3A515",
+          "id": "86BA2B2B-38AB-4E18-9DA0-AC94016C4404",
           "positionName": "Vocals",
           "personName": "Jo Park",
           "status": "pending",
@@ -2019,7 +2131,7 @@
           "teamName": "Band"
         },
         {
-          "id": "FD2F8156-973C-460A-B255-A4B3BED008D5",
+          "id": "A34CAEDB-1DAB-4807-B75F-8462FB430411",
           "positionName": "Vocals",
           "personName": "Kit Moss",
           "status": "declined",
@@ -2054,7 +2166,7 @@
       "defaultPeopleRosterID": "BBBBBBBB-0000-0000-0000-000000000001"
     },
     {
-      "id": "9A017774-CBA9-430B-9831-C8AE85EEF58E",
+      "id": "902F4BE3-C6D6-4606-8B3E-829F439646A0",
       "name": "Tab 2",
       "tiles": [],
       "automationMode": "universal",
@@ -2124,12 +2236,12 @@
   "selectedTabIndex": 0,
   "canvasGuides": [
     {
-      "id": "42526B65-47AF-4475-BDAC-D226E2C3D5AD",
+      "id": "FB4F02E9-86D8-4C0E-A53F-93A6145F0E10",
       "orientation": "vertical",
       "position": 960
     },
     {
-      "id": "9D287B38-60AB-40D0-8184-7E4ECFD020F6",
+      "id": "26520E8F-CB7F-4F96-95F7-25C8133F4CF4",
       "orientation": "horizontal",
       "position": 540
     }

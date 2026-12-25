@@ -297,6 +297,12 @@ public static class MadeOnWindows
             ("showsEmptyLayers", false), ("endWarningSeconds", 10), ("pollIntervalSeconds", 2.5), ("layerSelection", new JsonObject { ["all"] = new JsonObject() })));
 
         session.AddTile();
+        session.EditTile("x", t => t.Name = "Online");
+        add(ModuleModel.CreateMusicPlayer(), m => Set(m.Settings, ("app", "spotifyAccount"), ("showsArtwork", false), ("fadeOutSeconds", 12.0), ("worksWhileEditing", true)));
+        add(ModuleModel.CreateYouTube(), m => Set(m.Settings, ("selectedBroadcastID", "abc123"), ("selectedBroadcastTitle", "Morning Service"), ("selectedStreamID", "s1"), ("pollIntervalSeconds", 30.0),
+            ("showHealthDetails", false)));
+
+        session.AddTile();
         session.EditTile("x", t => t.Name = "Timecode");
         add(ModuleModel.CreateTimecode(), m => Set(m.Config("timecodeConfig"), ("timecodeMIDISourceID", 12345), ("showHeader", false)));
         add(ModuleModel.CreateTimecode(), m => Set(m.Config("timecodeConfig"), ("ltcDeviceUID", "{0.0.1.00000000}.{interface}"), ("ltcChannel", 3), ("ltcDeviceName", "Interface")));

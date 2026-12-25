@@ -43,6 +43,10 @@ public sealed partial class WindowTests : IDisposable
     private readonly FakeMidi midi = new();
     private readonly FakeOutput output = new();
     private readonly FakeAudio audio;
+    private readonly FakeWeb internet = new();
+    private readonly FakePlayer music = new();
+    private readonly Connections kept = new(box: new PlainBox());
+    private readonly Online online;
     private readonly AppSettings settings;
     private Uri? opened;
 
@@ -50,6 +54,7 @@ public sealed partial class WindowTests : IDisposable
     {
         audio = new(gear);
         settings = AppSettings.Load(Path.Combine(folder, "settings.json"));
+        online = new(kept, internet, gear.Network, _ => music) { OpenBrowser = uri => opened = uri };
         window = new MainWindow(settings, new ModuleContext
         {
             Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, Output = output,
@@ -58,7 +63,7 @@ public sealed partial class WindowTests : IDisposable
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
             },
             Web = new() { Create = NewPage },
-            Gear = new(new Connections(box: new PlainBox()), gear.Network, audio, Path.Combine(folder, "SPL Logs")),
+            Gear = new(kept, gear.Network, audio, Path.Combine(folder, "SPL Logs")), Online = online,
         }) { Width = 1280, Height = 800 };
         window.Show();
     }

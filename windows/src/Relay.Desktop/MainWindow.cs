@@ -44,6 +44,7 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules = modules ?? new ModuleContext();
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
         Modules.Gear ??= Gear.Default();
+        Modules.Online ??= new Online(Modules.Gear.Connections);
         var midi = Modules.Midi ?? new WindowsMidiPorts();
         var output = Modules.Output ?? new AutomationOutput(midi);
         Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output);
@@ -431,6 +432,9 @@ public sealed class MainWindow : Window, IAutomationHost
             ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"], () => new PlanningCenterSettings(Modules.Planning)),
         new("ProPresenter", SettingsPage.Connections, Icons.Slides, ["slides", "presentation", "host", "port", "profiles"], () => new ProPresenterSettingsPage(Modules.Gear)),
         new("Resolume", SettingsPage.Connections, Icons.Grid, ["resolume", "arena", "avenue", "clips", "layers", "vj"], () => new ResolumeSettingsPage(Modules.Gear)),
+        new("Music", SettingsPage.Connections, Icons.Music,
+            ["spotify", "apple music", "itunes", "music player", "hallway", "walk-in", "connect", "premium", "client id", "sign in", "automation"], () => new MusicSettingsPage(Modules.Online)),
+        new("Live Stream", SettingsPage.Connections, Icons.Wireless, ["youtube", "stream", "google", "client id", "credentials"], () => new LiveStreamSettingsPage(Modules.Online)),
         new("External Devices", SettingsPage.Connections, Icons.Wireless,
             ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear)),
         new("Audio Inputs", SettingsPage.Connections, Icons.Mic, ["audio", "microphone", "mic", "spl", "calibration", "channel", "measurement", "logging"],

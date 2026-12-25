@@ -78,7 +78,9 @@ public sealed class ModulePicker : Border
     private Button ItemRow(CatalogItem item)
     {
         bool ready = item.Create is not null;
-        var words = Ui.Column(1, Ui.Text(item.Title, 13, 600), Ui.Text(ready ? item.Subtitle : "Not on Windows yet", 11, 400, Ui.Secondary));
+        var title = Ui.Row(8, Ui.Text(item.Title, 13, 600));
+        if (item.IsPreview) title.Children.Add(new Border { Child = Ui.Text("PREVIEW", 8.5, 700, Ui.Secondary), Padding = new(5, 2), CornerRadius = new(5), Background = Ui.Fill, VerticalAlignment = VerticalAlignment.Center });
+        var words = Ui.Column(1, title, Ui.Text(ready ? item.Subtitle : "Not on Windows yet", 11, 400, Ui.Secondary));
         ((TextBlock)words.Children[1]).TextTrimming = TextTrimming.CharacterEllipsis;
         var row = Ui.Button(Ui.Split(Ui.Row(12, Ui.Icon(item.Icon, 16), words), Ui.Icon(Icons.Plus, 14, Ui.Secondary)),
             () => pick(item.Create!()), null, 9, Ui.Fill);
