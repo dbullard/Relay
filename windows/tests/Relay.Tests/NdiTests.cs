@@ -164,6 +164,8 @@ public sealed partial class WindowTests
         Session.AddTile(module: ModuleModel.CreateNdi());
         OpenSidebar();
         Assert.True(Shows("NDI Unavailable"));
+        Assert.False(Shows("FPS CAP"));
+        Snapshot("ndi-unavailable");
         Click(WithText("Get the NDI runtime…"));
         Assert.Equal("ndi.link", opened!.Host);
     }

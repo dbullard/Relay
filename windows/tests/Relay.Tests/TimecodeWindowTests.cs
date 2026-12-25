@@ -1,5 +1,7 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
 using Relay.Core;
 using Relay.Core.Timecode;
 using Relay.Desktop;
@@ -54,6 +56,18 @@ public sealed partial class WindowTests
     }
 
     private static int TimecodeValueAt(int h, int m, int s, int f) => new TimecodeValue(h, m, s, f).Number(TimecodeRate.Fps25);
+
+    [AvaloniaFact]
+    public void A_new_timecode_tile_shows_all_of_what_is_wrong()
+    {
+        window.New(1920, 1080);
+        Session.AddTile(module: ModuleModel.CreateTimecode());
+        Settle();
+        var words = window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible && t.Text?.StartsWith("No timecode on", StringComparison.Ordinal) == true);
+        var tile = window.GetVisualDescendants().OfType<TileView>().Single();
+        Snapshot("timecode-new-tile");
+        Assert.InRange(words.TranslatePoint(new(words.Bounds.Width, 0), tile)!.Value.X, 0, tile.Bounds.Width);
+    }
 
     [AvaloniaFact]
     public async Task Timecode_settings_switch_between_midi_and_sound()

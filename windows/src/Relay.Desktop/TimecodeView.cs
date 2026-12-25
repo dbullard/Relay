@@ -77,17 +77,18 @@ public sealed class TimecodeView : GearView
         var side = ModuleViews.Horizontal(text.Justify);
         var page = Ui.Column(8);
         var badge = problem is null ? null : StatusBadge(problem, null, true, text.Size * 0.7);
-        if (badge is not null) (badge.Children[1] as TextBlock)!.TextTrimming = TextTrimming.CharacterEllipsis;
+        // Smaller in a narrow tile, so all of it can be read.
+        var fit = badge is null ? null : new Viewbox { Child = badge, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
         if (showsTitle)
         {
             var title = text.Line("Timecode", text.Size * 0.85, text.Weight, text.Secondary);
-            if (badge is null) page.Children.Add(title);
+            if (badge is null || fit is null) page.Children.Add(title);
             else
             {
                 title.Measure(Size.Infinity);
                 badge.Measure(Size.Infinity);
                 bool beside = title.DesiredSize.Width + badge.DesiredSize.Width + 8 <= Bounds.Width;
-                page.Children.Add(beside ? Ui.Split(title, badge) : Ui.Column(4, title, badge));
+                page.Children.Add(beside ? Ui.Split(title, fit) : Ui.Column(4, title, fit));
             }
         }
         digits = Counter(text, 1.3, text.Weight, shown, text.Primary, "88:88:88:88", out var fitted);
@@ -95,7 +96,7 @@ public sealed class TimecodeView : GearView
         fitted.HorizontalAlignment = side;
         // The last value stays, dimmed, so nobody takes it for a running one.
         fitted.Opacity = problem is null ? 1 : 0.5;
-        page.Children.Add(showsTitle || badge is null ? fitted : new Panel { Children = { fitted, badge } });
+        page.Children.Add(showsTitle || fit is null ? fitted : new Panel { Children = { fitted, fit } });
         if (problem is null && TimecodeReading.Caption(reading?.Rate, reading?.Status == TimecodeStatus.Stopped ? "Stopped" : null) is { } words)
         {
             var caption = text.Line(words, text.Size * 0.7, 400, text.Secondary);
