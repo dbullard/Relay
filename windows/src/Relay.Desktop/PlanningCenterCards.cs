@@ -205,6 +205,60 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
             Note(chosen is null ? "All note categories are visible." : "Only the selected note categories appear in the Notes column."));
     }
 
+    public Control[] Team(ModuleModel module, Func<Control> photosNote, Action openGear)
+    {
+        const string name = "Change Team Assignments Settings";
+        var c = new TeamAssignmentSettings(module.Json.Obj("pcoConfig"));
+        void Set(string key, JsonNode? value) => session.Edit(name, () =>
+        {
+            if (value is null) module.Config("pcoConfig").Remove(key);
+            else module.Config("pcoConfig")[key] = value;
+        }, All, $"{key}-{module.Id}");
+        void Extra(string key, JsonNode value) => session.Edit(name, () => TeamGear.Extras(module.Config("pcoConfig"))[key] = value, All, $"{key}-{module.Id}");
+        Grid Toggle(string label, string key, bool on) => Ui.Setting(label, Ui.Switch(label, on, v => Set(key, v)));
+
+        var cards = new List<Control>();
+        if (Banner() is { } banner) cards.Add(banner);
+        cards.Add(Ui.Card("Display", Toggle("Show title", "showHeader", c.ShowsTitle), Toggle("Show team member status", "showTeamMemberStatus", c.ShowsStatus),
+            Toggle("Use simplified status styling", "useStatusStyledAssignmentCards", c.IsSimple), Toggle("Hide declined positions", "hideDeclinedAssignments", c.HidesDeclined)));
+        cards.Add(Ui.Card("Layout", Ui.Setting("Sort by", Ui.Choice("Sort by", TeamAssignmentSettings.Sorts, c.Sort, v => Set("teamAssignmentSortMode", v))),
+            Ui.Setting("Two columns at", Ui.Row(6, Ui.Number("Two columns at", c.TwoColumnsAt, 1, 50, v => Set("assignmentTwoColumnThreshold", (int)Math.Round(v))), Ui.Text("people", 11, 400, Ui.Secondary)))));
+        cards.Add(Ui.Card("Avatars", Ui.Setting("Show person avatars", Ui.Switch("Show person avatars", c.ShowsAvatars, on => Extra("showPersonAvatars", on))),
+            c.ShowsAvatars ? Ui.Setting("Photos from", Ui.Choice("Photos from",
+                [("localFolder", "Photo folder"), ("planningCenter", "Planning Center"), ("localThenPlanningCenter", "Folder, then Planning Center")], c.PhotoSource, v => Extra("personPhotoSource", v))) : null,
+            c.ShowsAvatars && c.PhotoSource != "planningCenter" ? photosNote() : null));
+
+        var tab = session.Tab!;
+        var known = (tab.Json.Obj("pcoTeamPositionsByTeamName")?.Select(p => p.Key) ?? []).Concat(TeamMember.From(tab).Select(m => m.Team)).Concat(c.OwnTeams)
+            .Where(t => t.Length > 0).Distinct(StringComparer.CurrentCultureIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase).ToList();
+        if (known.Count > 0)
+        {
+            var chips = new WrapPanel { ItemSpacing = 6, LineSpacing = 6 };
+            var picked = c.OwnTeams;
+            foreach (string team in known)
+                chips.Children.Add(TabSettings.Chip(team, picked.Any(t => PcoText.Same(t, team)), () =>
+                {
+                    var now = picked.Where(t => !PcoText.Same(t, team)).ToList();
+                    if (now.Count == picked.Count) now.Add(team);
+                    Set("teamName", now.Count == 0 ? null : string.Join(PcoText.Separator, now));
+                }));
+            cards.Add(Ui.Card("Teams", chips, picked.Count > 0 ? Left(Ui.Plain("Use the tab's teams", () => Set("teamName", null))) : null,
+                Note(picked.Count == 0 ? "Follows the teams chosen in Tab Settings. Pick some to choose for this tile alone." : "Only the picked teams show on this tile.")));
+        }
+        var members = TeamMember.From(tab);
+        if (members.Count > 0)
+        {
+            var (people, withGear, clashes) = TeamGear.Coverage(members, c.Extras);
+            var summary = Ui.Row(4, Ui.Text($"{withGear} of {people} {(people == 1 ? "person has" : "people have")} gear", 11, 400, Ui.Secondary));
+            if (clashes > 0) summary.Children.Add(Ui.Text($"· {clashes} {(clashes == 1 ? "clash" : "clashes")}", 11, 400, Avalonia.Media.Brushes.Orange));
+            var open = Ui.Button(Ui.Split(Ui.Row(8, Ui.Icon(Icons.Mic, 15, Ui.Secondary), Ui.Column(2, Ui.Text("Edit gear…"), summary)), Ui.Icon(Icons.ChevronRight, 14, Ui.Secondary)), openGear);
+            (open.HorizontalAlignment, open.HorizontalContentAlignment, open.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch, new(4));
+            AutomationProperties.SetName(open, "Edit gear");
+            cards.Add(Ui.Card("Gear", open, Note("Set gear by position, then change it for anyone who needs something different.")));
+        }
+        return [.. cards];
+    }
+
     public Control[] Live(ModuleModel module)
     {
         var s = module.Settings;

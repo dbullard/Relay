@@ -22,8 +22,83 @@ public sealed class ModuleContext
     /// <summary>The app's Planning Center connection. The window sets it before anything is drawn.</summary>
     public PlanningCenter Planning { get; set; } = null!;
 
-    /// <summary>Opens Settings at Planning Center.</summary>
-    public Action OpenSettings { get; set; } = () => { };
+    /// <summary>The app's other connections. The window sets it before anything is drawn.</summary>
+    public Gear Gear { get; set; } = null!;
+
+    /// <summary>Spotify, Apple Music and YouTube. The window sets it before anything is drawn.</summary>
+    public Online Online { get; set; } = null!;
+
+    /// <summary>The open dashboard, for tiles that read its rosters.</summary>
+    public Func<DashboardFile?> File { get; set; } = () => null;
+
+    /// <summary>What this computer remembers, such as favorite pages.</summary>
+    public AppSettings Settings { get; set; } = new();
+    public PeoplePhotos People { get; set; } = new(new());
+    public WebPages Web { get; init; } = new();
+    public Documents Documents { get; init; } = new();
+
+    /// <summary>The team chosen on each PCO Team Assignments tile, by module.</summary>
+    public Dictionary<string, string> TeamTabs { get; } = [];
+
+    /// <summary>Which inputs are hidden on each RTA, by module, once its legend was clicked.</summary>
+    public Dictionary<string, HashSet<string>> HiddenInputs { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The SPL Meters, which go on measuring in Live Mode while another tab is in view.</summary>
+    public SplMeters Meters { get; }
+
+    /// <summary>The Live Transcription tiles, which go on listening while another tab is in view.</summary>
+    public Transcripts Transcripts { get; }
+
+    /// <summary>What a wireless channel saved in a dashboard is called now, or null when its receiver isn't on this computer's list.</summary>
+    public string? ChannelName(System.Text.Json.Nodes.JsonObject channel) => Gear.ChannelName(channel.Str("deviceID"), channel.Int("channelIndex") ?? 1);
+
+    /// <summary>Opens Settings at the page with this name.</summary>
+    public Action<string> OpenSettings { get; set; } = _ => { };
+
+    /// <summary>Opens the Rosters window.</summary>
+    public Action OpenRosters { get; set; } = () => { };
+
+    /// <summary>Opens the gear of a PCO Team Assignments tile.</summary>
+    public Action<ModuleModel> OpenGear { get; set; } = _ => { };
+
+    /// <summary>Draws every tile again, for a change the dashboard itself doesn't show.</summary>
+    public Action Redraw { get; set; } = () => { };
+
+    /// <summary>Asks for a file: the title, what it is, and the names to offer, such as "*.pdf".</summary>
+    public Func<string, string, string[], Task<string?>> ChooseFile { get; set; } = (_, _, _) => Task.FromResult<string?>(null);
+
+    /// <summary>Asks where to save some text: the title, the name to offer, and the text.</summary>
+    public Func<string, string, string, Task> SaveText { get; set; } = (_, _, _) => Task.CompletedTask;
+    /// <summary>Works with other computers. The app starts it; until then nothing goes over the network.</summary>
+    public LinkService? Link { get; set; }
+    public LinkStore LinkStore { get; init; } = new(null);
+
+    /// <summary>Pictures that came with another computer's tab, by their id.</summary>
+    public Func<string?, string?> SharedPicture { get; set; } = _ => null;
+    /// <summary>Goes up when one arrives, so tiles waiting for it are drawn again.</summary>
+    public int PicturesVersion { get; set; }
+
+    /// <summary>The open dashboard's automations. The window sets it before anything is drawn.</summary>
+    public Automations Automations { get; set; } = null!;
+    /// <summary>Which of the linked computers runs them.</summary>
+    public AutomationRunner Runner { get; set; } = null!;
+
+    /// <summary>What joins those automations to gear and other apps. The window sets it before anything is drawn.</summary>
+    public GearAutomation GearAutomation { get; set; } = null!;
+
+    /// <summary>MIDI devices and where automations send. The window uses the real ones unless a test sets its own.</summary>
+    public IMidiPorts? Midi { get; init; }
+    public Relay.Core.Automation.IAutomationOutput? Output { get; init; }
+
+    /// <summary>Sends for a tile someone pressed. False when the destination isn't there. The window sets it before anything is drawn.</summary>
+    public Func<byte[], int?, bool> SendMidi { get; set; } = (_, _) => false;
+
+    /// <summary>Timecode from MIDI and from sound, shared by every tile that reads the same one.</summary>
+    public Timecodes Timecodes => timecodes ??= new(Automations.Midi, Gear);
+    private Timecodes? timecodes;
+
+    /// <summary>The DAWs that DAW Transport tiles are connected to.</summary>
+    public DawTransports Daws { get; }
 
     /// <summary>Asks before a reset in Live Mode, where a stray click would lose the time.</summary>
     public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
@@ -33,6 +108,9 @@ public sealed class ModuleContext
 
     public ModuleContext()
     {
+        Meters = new(this);
+        Daws = new(this);
+        Transcripts = new(this);
         timer.Tick += (_, _) => Tick?.Invoke();
         timer.Start();
     }
@@ -48,6 +126,13 @@ public sealed class ModuleContext
         watches.Clear();
         images.Clear();
         OpenTiles.Clear();
+        TeamTabs.Clear();
+        HiddenInputs.Clear();
+        GearAutomation?.Clear();
+        Meters.Clear();
+        Daws.Clear();
+        Transcripts.Clear();
+        Web.Clear();
     }
 
     /// <summary>Starts the timers set to run when Live Mode begins, as the Mac app does.</summary>
@@ -64,13 +149,13 @@ public sealed class ModuleContext
 
     public Bitmap? Image(string? path)
     {
-        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
-        var written = File.GetLastWriteTimeUtc(path);
+        if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return null;
+        var written = System.IO.File.GetLastWriteTimeUtc(path);
         if (images.TryGetValue(path, out var known) && known.Written == written) return known.Image;
         Bitmap? image = null;
         try
         {
-            using var stream = File.OpenRead(path);
+            using var stream = System.IO.File.OpenRead(path);
             image = new Bitmap(stream);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { }
@@ -86,10 +171,32 @@ public static class ModuleViews
         "time" => new TimeView(module, tile, context),
         "text" => TextNote(module, tile),
         "person" => Person(PersonCard.From(module, tab), tile),
-        "image" => Picture(module, context),
+        "image" => Picture(module, tab, context),
         "separator" => new SeparatorView(module, tile),
         "pcoRundown" => new RundownView(module, tile, tab, context),
         "pcoLive" => new LiveView(module, tab, context),
+        "proPresenter" => new ProPresenterView(module, tile, context),
+        "resolume" => new ResolumeView(module, tile, context),
+        "pcoTeamAssignments" => new TeamAssignmentsView(module, tile, tab, context),
+        "rosterTeamAssignments" => RosterViews.Team(module, tab, context),
+        "rosterPicker" => RosterViews.Picker(module, tile, tab, context),
+        "shureWireless" => new ShureView(module, tile, context),
+        "shureOverview" => new OverviewView(module, tile, tab, context),
+        "sennheiserWireless" => new SennheiserView(module, tile, context),
+        "consoleMeters" => new ConsoleMetersView(module, context),
+        "klangCue" => new KlangCueView(module, context),
+        "dbReader" => new SplMeterView(module, tile, context),
+        "rta" => new RtaView(module, context),
+        "spectrograph" => new SpectrographView(module, tab, context),
+        "timecode" => new TimecodeView(module, tile, context),
+        "dawTransport" or "proToolsTransport" => new DawTransportView(module, tile, context),
+        "musicPlayer" => new MusicPlayerView(module, context),
+        "youtubeStreamMonitor" => new YouTubeView(module, context),
+        "ndi" => new NdiView(module, context),
+        "liveTranscription" => new TranscriptionView(module, tile, context),
+        "webpage" => new WebpageView(module, context),
+        "document" => new DocumentView(module, context),
+        "button" => new ButtonView(module, tile, context),
         _ => Unavailable($"{module.Kind.Title} isn't on Windows yet", "It stays in the dashboard and still works in Relay for Mac."),
     };
 
@@ -201,16 +308,19 @@ public static class ModuleViews
         return new Border { Padding = new(16), Child = row };
     }
 
-    private static Control Picture(ModuleModel module, ModuleContext context)
+    private static Control Picture(ModuleModel module, TabModel tab, ModuleContext context)
     {
         var settings = module.Settings;
         string? path = settings.Str("cachedFilePath");
-        if (context.Image(path) is { } image)
+        string? shared = settings.Str("relayFileHash");
+        if ((context.Image(path) ?? context.Image(context.SharedPicture(shared))) is { } image)
             return new Border
             {
                 Background = RelayColor.From(settings.Obj("backgroundColor"))?.ToBrush(),
                 Child = new Image { Source = image, Stretch = settings.Str("contentMode") == "fill" ? Stretch.UniformToFill : Stretch.Uniform },
             };
+        if (!string.IsNullOrEmpty(shared) && tab.SyncGroup is not null)
+            return Unavailable("Waiting for the other computer…", "The picture appears when that computer is on and Relay is open there.");
         return string.IsNullOrEmpty(path)
             ? Unavailable("No image selected", "Choose an image in the tile's settings.")
             : Unavailable("Image isn't on this computer", "The dashboard points to a picture on the computer it was made on. Choose it again here to see it.");

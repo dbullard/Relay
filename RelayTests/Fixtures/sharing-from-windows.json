@@ -1,0 +1,330 @@
+{
+  "keys": {
+    "joinerPrivateKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+    "joinerPublicKey": "pOCSkrZRwni5dyxWn1\u002BpuxPZBrRqtoyd\u002BdwrRAn4ogk=",
+    "hostPrivateKey": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+    "hostPublicKey": "zo060cy2M\u002Bx7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk=",
+    "requestId": "R1",
+    "secret": "5Tpu7hdh0TBP1Pgl1MUhoZBgvTFrwTX5ac\u002B1prVlljw=",
+    "code": "9138 3904",
+    "signedBody": "{\u0022groupID\u0022:\u0022G1\u0022,\u0022name\u0022:\u0022Caf\u00E9\u0022}",
+    "signature": "tOZp5EsMg0tS2hFltIMuEJMI0SadEiLxWQyOkm1AJlk="
+  },
+  "pairRequest": {
+    "requestId": "R1",
+    "deviceId": "625A2321-D937-4F32-B9AD-20B903F7C4F2",
+    "deviceName": "Booth PC",
+    "deviceKind": "windowsPC",
+    "reason": "connect",
+    "publicKey": "pOCSkrZRwni5dyxWn1\u002BpuxPZBrRqtoyd\u002BdwrRAn4ogk="
+  },
+  "health": {
+    "version": "1.0",
+    "features": [
+      "syncedTabs",
+      "unlink",
+      "wordTriggerHandoff",
+      "triggerFireHandoff",
+      "buttonPress"
+    ],
+    "trustsYou": true,
+    "sharesVariablesWithYou": false
+  },
+  "syncedTabs": {
+    "manifests": [
+      {
+        "groupID": "C33D778F-58F3-41C6-B89A-B7DB6D885B96",
+        "tabName": "Stage",
+        "deviceID": "625A2321-D937-4F32-B9AD-20B903F7C4F2",
+        "deviceName": "Booth PC",
+        "version": {
+          "revision": 1,
+          "editedAt": 1798179552.51,
+          "editedByDeviceID": "625A2321-D937-4F32-B9AD-20B903F7C4F2"
+        },
+        "summary": {
+          "tileCount": 1,
+          "moduleTypes": [
+            "text"
+          ]
+        }
+      }
+    ],
+    "liveSubscribersByGroupID": {
+      "C33D778F-58F3-41C6-B89A-B7DB6D885B96": [
+        "MAC-1"
+      ]
+    }
+  },
+  "syncedTab": {
+    "groupID": "C33D778F-58F3-41C6-B89A-B7DB6D885B96",
+    "tabName": "Stage",
+    "exportedTabJSON": "eyJpZCI6IjAyMDYwQUY1LUI2NEMtNEQzOS1CQkI0LTZFRUZFRTBGMURBMSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IjQ3MTMzOUZFLTI2Q0MtNDA2Ny04RThDLTMzMTJBNURGQUY2OCIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiNkYyODhCQjYtRUYwNS00QzZBLTgxMDQtN0JFMUUxNTdGMEIxIiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiI2MzdGMjk1RC05RjA1LTREMUYtQkM3OC0zQjIwNUQ1QjdCMzciLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCIsInN5bmNHcm91cElEIjoiQzMzRDc3OEYtNThGMy00MUM2LUI4OUEtQjdEQjZEODg1Qjk2Iiwic3luY0lzT3duZXIiOnRydWUsInN5bmNPd25lckRldmljZUlEIjoiNjI1QTIzMjEtRDkzNy00RjMyLUI5QUQtMjBCOTAzRjdDNEYyIiwic3luY093bmVyRGV2aWNlTmFtZSI6IkJvb3RoIFBDIiwic3luY1JldmlzaW9uIjoxLCJzeW5jTGFzdEVkaXRlZEF0IjoxNzk4MTc5NTUyLjUxLCJzeW5jTGFzdEVkaXRlZEJ5RGV2aWNlSUQiOiI2MjVBMjMyMS1EOTM3LTRGMzItQjlBRC0yMEI5MDNGN0M0RjIiLCJzeW5jTGFzdEVkaXRlZEJ5RGV2aWNlTmFtZSI6IkJvb3RoIFBDIiwic3luY0VkaXRTdGFtcHMiOnsiNjI1QTIzMjEtRDkzNy00RjMyLUI5QUQtMjBCOTAzRjdDNEYyIjoxNzk4MTc5NTUyNTEwfSwiY2FudmFzU2l6ZSI6WzE5MjAsMTA4MF19",
+    "schemaVersion": 1,
+    "version": {
+      "revision": 1,
+      "editedAt": 1798179552.51,
+      "editedByDeviceID": "625A2321-D937-4F32-B9AD-20B903F7C4F2"
+    },
+    "lastEditedByDeviceName": "Booth PC",
+    "hash": "8cbab153c8478caaf47e4d259ca8c5fe1f32e81c772a8eb1db735fb69f5de95e"
+  },
+  "syncedPresence": {
+    "deviceID": "625A2321-D937-4F32-B9AD-20B903F7C4F2",
+    "deviceName": "Booth PC",
+    "editingByGroup": {
+      "C33D778F-58F3-41C6-B89A-B7DB6D885B96": [
+        "471339FE-26CC-4067-8E8C-3312A5DFAF68"
+      ]
+    },
+    "selectedByGroup": {
+      "C33D778F-58F3-41C6-B89A-B7DB6D885B96": [
+        "471339FE-26CC-4067-8E8C-3312A5DFAF68"
+      ]
+    }
+  },
+  "sharedTabs": [
+    {
+      "shareId": "02060AF5-B64C-4D39-BBB4-6EEFEE0F1DA1",
+      "deviceId": "625A2321-D937-4F32-B9AD-20B903F7C4F2",
+      "deviceName": "Booth PC",
+      "deviceKind": "windowsPC",
+      "referenceCanvasWidth": 1920,
+      "referenceCanvasHeight": 1080,
+      "updatedAt": 1798179552.588,
+      "tabName": "Stage",
+      "summary": {
+        "tileCount": 1,
+        "moduleTypes": [
+          "text"
+        ]
+      },
+      "hash": "30b7576ae3f08ed1fbff9fd61cb96e10477cb9af5fcbada11ca4628d25f09a5b"
+    }
+  ],
+  "sharedTab": {
+    "shareId": "02060AF5-B64C-4D39-BBB4-6EEFEE0F1DA1",
+    "tabName": "Stage",
+    "exportedTabJSON": "eyJpZCI6IjAyMDYwQUY1LUI2NEMtNEQzOS1CQkI0LTZFRUZFRTBGMURBMSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IjQ3MTMzOUZFLTI2Q0MtNDA2Ny04RThDLTMzMTJBNURGQUY2OCIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiNkYyODhCQjYtRUYwNS00QzZBLTgxMDQtN0JFMUUxNTdGMEIxIiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiI2MzdGMjk1RC05RjA1LTREMUYtQkM3OC0zQjIwNUQ1QjdCMzciLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCJ9",
+    "schemaVersion": 1,
+    "hash": "30b7576ae3f08ed1fbff9fd61cb96e10477cb9af5fcbada11ca4628d25f09a5b"
+  },
+  "sharedTabBundle": {
+    "payload": {
+      "shareId": "02060AF5-B64C-4D39-BBB4-6EEFEE0F1DA1",
+      "tabName": "Stage",
+      "exportedTabJSON": "eyJpZCI6IjAyMDYwQUY1LUI2NEMtNEQzOS1CQkI0LTZFRUZFRTBGMURBMSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IjQ3MTMzOUZFLTI2Q0MtNDA2Ny04RThDLTMzMTJBNURGQUY2OCIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiNkYyODhCQjYtRUYwNS00QzZBLTgxMDQtN0JFMUUxNTdGMEIxIiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiI2MzdGMjk1RC05RjA1LTREMUYtQkM3OC0zQjIwNUQ1QjdCMzciLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCJ9",
+      "schemaVersion": 1,
+      "hash": "30b7576ae3f08ed1fbff9fd61cb96e10477cb9af5fcbada11ca4628d25f09a5b"
+    }
+  },
+  "automation": {
+    "dashboard": {
+      "version": 5,
+      "tabs": [
+        {
+          "id": "EBB95DC6-2F41-46A2-876D-E10D81EEB515",
+          "name": "Tab 1",
+          "tiles": [
+            {
+              "id": "A6342BE5-7094-40FC-9703-3F1E7AE2D3CD",
+              "name": "Tile 1",
+              "kind": {
+                "type": "empty"
+              },
+              "modules": [
+                {
+                  "id": "003EFF9D-5608-4197-9806-BA5A80A2436D",
+                  "kind": {
+                    "type": "liveTranscription",
+                    "liveTranscription": {
+                      "isEnabled": true,
+                      "label": "Live Transcription",
+                      "showsDiagnostics": false,
+                      "sources": [
+                        {
+                          "id": "0B478707-8941-477B-9928-2D506A4F6789",
+                          "kind": "microphone",
+                          "displayName": "Microphone",
+                          "channelName": "Microphone",
+                          "channelIndex": 0,
+                          "color": {
+                            "red": 0.196,
+                            "green": 0.678,
+                            "blue": 0.902,
+                            "alpha": 1
+                          },
+                          "isEnabled": true
+                        }
+                      ],
+                      "retention": {
+                        "limitsEnabled": false,
+                        "maxMinutes": 10,
+                        "maxEntries": 400,
+                        "maxCharacters": 8000
+                      },
+                      "profanity": {
+                        "mode": "off",
+                        "includeDefaultList": true,
+                        "customBlockedWords": []
+                      },
+                      "quality": "balanced",
+                      "includeTimestampsInExport": true,
+                      "includeSourceNamesInExport": true,
+                      "usesRelativeTimestamps": false,
+                      "listensOutsideLiveMode": true
+                    }
+                  },
+                  "order": 0,
+                  "paddingTop": 0,
+                  "paddingBottom": 0
+                }
+              ],
+              "moduleLayout": "vertical",
+              "offset": [
+                840,
+                440
+              ],
+              "size": [
+                260,
+                200
+              ],
+              "backgroundStyle": "system",
+              "backgroundOpacity": 1,
+              "cornerRadius": 12,
+              "contentPadding": 0,
+              "showsTitle": false,
+              "isHidden": false
+            }
+          ],
+          "automationMode": "universal"
+        }
+      ],
+      "rosters": [],
+      "selectedTabIndex": 0,
+      "canvasGuides": [],
+      "canvasSize": [
+        1920,
+        1080
+      ],
+      "referenceCanvasSize": [
+        1920,
+        1080
+      ],
+      "universalGraph": {
+        "id": "F4713D9D-48D0-47CB-BD2A-412FF47543F7",
+        "tileLayouts": [
+          "3129599B-1D94-4F63-840F-A3CFF1C5AB51",
+          {
+            "pinned": false,
+            "collapsed": false,
+            "position": {
+              "x": 0,
+              "y": 0
+            }
+          },
+          "6594C5F1-4735-4AD5-81C8-59E240B5B8A8",
+          {
+            "pinned": false,
+            "collapsed": false,
+            "position": {
+              "x": 0,
+              "y": 0
+            }
+          }
+        ],
+        "moduleGroupNodeInstances": [
+          {
+            "id": "3129599B-1D94-4F63-840F-A3CFF1C5AB51",
+            "groupKey": "moduleGroup.oscReceive"
+          },
+          {
+            "id": "6594C5F1-4735-4AD5-81C8-59E240B5B8A8",
+            "groupKey": "action.oscSend"
+          }
+        ],
+        "nodeIdByPortId": {
+          "node:3129599B-1D94-4F63-840F-A3CFF1C5AB51": "3129599B-1D94-4F63-840F-A3CFF1C5AB51",
+          "node:6594C5F1-4735-4AD5-81C8-59E240B5B8A8": "6594C5F1-4735-4AD5-81C8-59E240B5B8A8"
+        },
+        "links": [
+          {
+            "id": "7E9A9165-7436-4F37-BBD6-FF61A94E5DBF",
+            "fromTileId": "3129599B-1D94-4F63-840F-A3CFF1C5AB51",
+            "fromPortId": "node:3129599B-1D94-4F63-840F-A3CFF1C5AB51",
+            "toTileId": "6594C5F1-4735-4AD5-81C8-59E240B5B8A8",
+            "toPortId": "node:6594C5F1-4735-4AD5-81C8-59E240B5B8A8",
+            "kind": "automation",
+            "isEnabled": true
+          }
+        ],
+        "oscReceiveConfigByNodeId": {
+          "3129599B-1D94-4F63-840F-A3CFF1C5AB51": {
+            "id": "C7FBCD43-5C75-449F-8F2F-EA54008EFB4B",
+            "listenPort": 9000,
+            "useCustomPort": false,
+            "customListenPort": 9000,
+            "emitEventKind": "osc.received"
+          }
+        },
+        "oscSendActionConfigByNodeId": {
+          "6594C5F1-4735-4AD5-81C8-59E240B5B8A8": {
+            "id": "5A01FCB2-1E13-4E5D-8BC4-B1AF335E6F86",
+            "targetIP": "127.0.0.1",
+            "targetPort": 9000,
+            "address": "/sent",
+            "arguments": []
+          }
+        },
+        "wordTriggerConfigByNodeId": {
+          "6B5191E8-8C35-1D63-2C0F-54E4CE477630": {
+            "id": "E7D26C87-F7EB-42AE-A9B0-6241BB2A1357",
+            "rules": [
+              {
+                "id": "4C9EA733-13B7-4146-8CD9-3C7C8C436C6D",
+                "phrase": "amen",
+                "matchMode": "wholeWord",
+                "sourceIds": [],
+                "finalOnly": true,
+                "cooldownSeconds": 2,
+                "debounceSeconds": 0
+              }
+            ]
+          }
+        }
+      }
+    },
+    "dashboardID": "F4713D9D-48D0-47CB-BD2A-412FF47543F7",
+    "claim": "3:1766635200.125",
+    "hold": {
+      "dashboardID": "F4713D9D-48D0-47CB-BD2A-412FF47543F7",
+      "isHeld": true
+    },
+    "triggerFire": {
+      "dashboardID": "F4713D9D-48D0-47CB-BD2A-412FF47543F7",
+      "nodeId": "3129599B-1D94-4F63-840F-A3CFF1C5AB51",
+      "timestamp": 819872352.6402786,
+      "fromDeviceName": "",
+      "kind": "osc",
+      "text": "0.5",
+      "number": 0.5
+    },
+    "wordTrigger": {
+      "dashboardID": "F4713D9D-48D0-47CB-BD2A-412FF47543F7",
+      "nodeId": "6B5191E8-8C35-1D63-2C0F-54E4CE477630",
+      "timestamp": 819872352.6421332,
+      "fromDeviceName": "",
+      "ruleId": "4C9EA733-13B7-4146-8CD9-3C7C8C436C6D",
+      "phrase": "amen",
+      "sourceId": "MIC",
+      "sourceName": "Pastor",
+      "matchedText": "Amen"
+    },
+    "buttonPress": {
+      "groupID": "G1",
+      "moduleID": "3129599B-1D94-4F63-840F-A3CFF1C5AB51",
+      "buttonID": "3129599B-1D94-4F63-840F-A3CFF1C5AB51",
+      "fromDeviceName": ""
+    }
+  }
+}

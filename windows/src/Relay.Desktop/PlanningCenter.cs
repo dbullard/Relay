@@ -60,13 +60,17 @@ public sealed class ProtectedTokenStore(string path) : IPcoTokenStore
 public static class SignInCallback
 {
     private const string Pipe = "app.relay.pco.callback";
+    private static readonly Dictionary<string, string> Pipes = new() { [PcoAuth.Scheme] = Pipe, [Online.SpotifyScheme] = Online.SpotifyPipe };
 
-    /// <summary>Tells Windows, for this account only, that Relay opens the address Planning Center sends people back to.</summary>
-    public static void Register()
+    /// <summary>Where a sign-in address that started this copy of Relay should go. Null for anything else.</summary>
+    public static string? PipeFor(string text) => Pipes.FirstOrDefault(p => text.StartsWith(p.Key + ":", StringComparison.OrdinalIgnoreCase)).Value;
+
+    /// <summary>Tells Windows, for this account only, that Relay opens the addresses beginning with this, where a service sends people back to.</summary>
+    public static void Register(string scheme = PcoAuth.Scheme)
     {
         // Not from the tests or `dotnet`, which couldn't take the address.
         if (!OperatingSystem.IsWindows() || Environment.ProcessPath is not { } exe || Path.GetFileName(exe) != "Relay.exe") return;
-        using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{PcoAuth.Scheme}");
+        using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{scheme}");
         key.SetValue("", "URL:Relay sign-in");
         key.SetValue("URL Protocol", "");
         using var command = key.CreateSubKey(@"shell\open\command");
@@ -247,7 +251,7 @@ public sealed class PlanningCenter
 
     private async Task RefreshShown(TimeSpan every)
     {
-        if (!Paused && IsSignedIn && session?.Tab is { IsLinked: false } tab && IsConfigured(tab)) await Refresh(tab, every);
+        if (!Paused && IsSignedIn && session?.Tab is { IsMirror: false } tab && IsConfigured(tab)) await Refresh(tab, every);
     }
 
     private void OnTick()
@@ -319,7 +323,7 @@ public sealed class PlanningCenter
     internal async Task AutoAdvance()
     {
         if (session?.File is not { } file) return;
-        foreach (var tab in file.Tabs.Where(t => !t.IsLinked && t.Json.Bool("pcoAutoAdvanceEnabled") == true && IsConfigured(t)).ToList())
+        foreach (var tab in file.Tabs.Where(t => !t.IsMirror && t.Json.Bool("pcoAutoAdvanceEnabled") == true && IsConfigured(t)).ToList())
         {
             var now = TimeZoneInfo.ConvertTime(Now(), Locale.Zone);
             var check = PcoAutoAdvance.Checkpoint(tab.Json.Int("pcoAutoAdvanceCheckWeekday") ?? 2, tab.Json.Int("pcoAutoAdvanceCheckTimeMinutes") ?? 900, now.DateTime);

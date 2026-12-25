@@ -44,7 +44,7 @@ jobs:
       - name: Add the licenses
         shell: pwsh
         run: |
-          Remove-Item publish/*.pdb
+          Remove-Item publish/*.pdb, publish/*.xml
           Copy-Item ../LICENSE, ../THIRD_PARTY_NOTICES.md, src/Relay.Desktop/Assets/lucide-license.txt publish
 
       # Catches a missing library or a crash at launch, which the headless tests can't.

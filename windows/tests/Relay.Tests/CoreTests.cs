@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Relay.Core;
+using Relay.Core.Speech;
+using Relay.Core.Gear;
 using Xunit;
 
 namespace Relay.Tests;
@@ -60,7 +62,6 @@ public class DashboardFileTests
         Assert.Equal((80, 120, 420, 300), (tile.X, tile.Y, tile.Width, tile.Height));
         Assert.Equal(["text", "rta"], tile.Modules.Select(m => m.Type));
         Assert.Equal(("Hi there", true), RichText.Read(tile.Modules[0].Settings["content"]));
-        Assert.False(tile.Modules[1].Kind.OnWindows);
         Assert.Equal(12, tile.ContentPadding);
     }
 
@@ -189,6 +190,10 @@ public static class MadeOnWindows
             m.TimeConfig["timerElapsedAlertColor"] = new RelayColor(1, 0.5, 0).ToJson();
         });
         PlanningCenterTiles(session, Module);
+        GearTiles(session, Module);
+        PeopleTiles(session, Module);
+        session.SelectTiles(session.Tab!.Tiles.Take(2).Select(t => t.Id));
+        session.GroupSelectedTiles("Front", new RelayColor(1, 0.5, 0));
         session.AddGuide(true, 960);
         session.AddGuide(false, 540);
         session.AddTab();
@@ -229,6 +234,124 @@ public static class MadeOnWindows
             throw new InvalidOperationException("The plan wasn't stored.");
     }
 
+    /// <summary>Modules that show gear on the network, with every choice the sidebar offers.</summary>
+    private static void PeopleTiles(DashboardSession session, Action<JsonObject, Action<ModuleModel>?> add)
+    {
+        var draft = session.File!.Copy();
+        draft.Root.Arr("rosters")!.Add(PeopleTests.People());
+        foreach (var tab in draft.Tabs) Rosters.SetDefault(tab, Rosters.Find(draft, PeopleTests.PeopleId)!, true);
+        session.EditRosters(draft);
+        static JsonObject Item(string type, JsonObject item) => new() { ["id"] = Json.NewId(), ["assignmentTypeID"] = type, ["itemRef"] = item };
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "People");
+        add(ModuleModel.CreatePicker(), m =>
+        {
+            var roster = new RosterModel(PeopleTests.People());
+            (m.Settings["selectedRosterID"], m.Settings["selectedColumnID"], m.Settings["selectedRowID"]) = (PeopleTests.PeopleId, PeopleTests.NameId, roster.Rows[0].Id);
+            (m.Settings["cachedRosterColumns"], m.Settings["cachedRosterRows"]) = (roster.ColumnArray.DeepClone(), roster.RowArray.DeepClone());
+        });
+        add(ModuleModel.CreateRosterTeam(), m =>
+        {
+            var c = m.Config("rosterTeamAssignmentsConfig");
+            (c["selectedRosterID"], c["nameColumnID"], c["notesColumnID"], c["sortMode"], c["groupByTeam"]) = (PeopleTests.PeopleId, PeopleTests.NameId, PeopleTests.NotesId, "teamName", true);
+            c.Obj("extras")!["showPersonAvatars"] = true;
+        });
+        add(ModuleModel.CreatePcoTeam(), m =>
+        {
+            var c = m.Config("pcoConfig");
+            (c["showTeamMemberStatus"], c["useStatusStyledAssignmentCards"], c["hideDeclinedAssignments"], c["teamAssignmentSortMode"], c["assignmentTwoColumnThreshold"], c["teamName"]) =
+                (false, true, true, "scheduleTime", 8, "Band||Tech");
+            var extras = TeamGear.Extras(c);
+            extras["personPhotoSource"] = "localThenPlanningCenter";
+            extras["byKey"] = new JsonObject { ["pid:7"] = new JsonObject { ["assignments"] = new JsonArray(
+                Item("mic", new() { ["kind"] = "wireless", ["wireless"] = new JsonObject { ["vendor"] = "shure", ["deviceID"] = "11111111-2222-3333-4444-555555555555", ["channelIndex"] = 1, ["deviceName"] = "Rack", ["channelName"] = "Lead" } }),
+                Item("notes", new() { ["kind"] = "text", ["text"] = "Stand 2" })), ["suppressedTypeIDs"] = new JsonArray("iem") } };
+            extras["roleRulesByPosition"] = new JsonObject { ["vocals"] = new JsonObject { ["assignments"] = new JsonArray(Item($"roster.{PeopleTests.NotesId}",
+                new() { ["kind"] = "rosterColumn", ["columnID"] = PeopleTests.NotesId, ["columnTitle"] = "Pack", ["rowID"] = "CCCCCCCC-0000-0000-0000-000000000001", ["text"] = "4" })) } };
+        });
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Pages");
+        add(ModuleModel.CreateWebpage(), m => (m.Settings["urlString"], m.Settings["refreshIntervalSeconds"], m.Settings["sessionMode"], m.Settings["renderMode"], m.Settings["allowInteractionInLiveMode"]) =
+            ("https://example.com", 60.0, "privateSession", "mobile", true));
+        add(ModuleModel.CreateDocument(), m => (m.Settings["cachedFilePath"], m.Settings["displayName"], m.Settings["selectedPageIndex"], m.Settings["pdfPageCount"], m.Settings["snapshotImageData"], m.Settings["snapshotPixelSize"]) =
+            ("C:\\Relay\\plot.pdf", "plot.pdf", 1, 2, "iVBORw0KGgo=", 1000));
+    }
+
+    private static void GearTiles(DashboardSession session, Action<JsonObject, Action<ModuleModel>?> add)
+    {
+        const string profile = "11111111-2222-3333-4444-555555555555";
+        static void Set(JsonObject config, params (string Key, JsonNode Value)[] settings)
+        {
+            foreach (var (key, value) in settings) config[key] = value;
+        }
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Screens");
+        add(ModuleModel.CreateProPresenter(), m => Set(m.Config("proPresenterConfig"), ("connectionProfileID", profile), ("showSlideNumbers", true), ("showGroupName", true),
+            ("showGroupColor", true), ("slideContentMode", "thumbnail"), ("maxPreviewLines", 4), ("showHostAndPort", true)));
+        add(ModuleModel.CreateProPresenter(), m => Set(m.Config("proPresenterConfig"), ("dataMode", "timersCurrent"), ("selectedTimerUUID", "t1")));
+        add(ModuleModel.CreateProPresenter(), m => Set(m.Config("proPresenterConfig"), ("dataMode", "stageMessage"), ("messageTarget", "audience"),
+            ("audienceMessageFlashEnabled", true), ("audienceMessageFlashColor", new RelayColor(1, 0.5, 0).ToJson()), ("audienceMessageFlashRepeatCount", 3), ("audienceMessageFlashIndefinite", true),
+            ("stageMessageFlashEnabled", false), ("stageMessageFlashColor", new RelayColor(1, 0, 0).ToJson()), ("stageMessageFlashRepeatCount", 8), ("stageMessageFlashIndefinite", false)));
+        add(ModuleModel.CreateResolume(), m => Set(m.Config("resolumeConfig"), ("profileID", profile), ("view", "nowPlaying"),
+            ("layerSelection", new JsonObject { ["layer"] = new JsonObject { ["index"] = 2, ["name"] = "Videos" } })));
+        add(ModuleModel.CreateResolume(), m => Set(m.Config("resolumeConfig"), ("showTitle", false), ("showThumbnails", false), ("thumbnailSize", 60.0),
+            ("showsEmptyLayers", false), ("endWarningSeconds", 10), ("pollIntervalSeconds", 2.5), ("layerSelection", new JsonObject { ["all"] = new JsonObject() })));
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Online");
+        add(ModuleModel.CreateMusicPlayer(), m => Set(m.Settings, ("app", "spotifyAccount"), ("showsArtwork", false), ("fadeOutSeconds", 12.0), ("worksWhileEditing", true)));
+        add(ModuleModel.CreateYouTube(), m => Set(m.Settings, ("selectedBroadcastID", "abc123"), ("selectedBroadcastTitle", "Morning Service"), ("selectedStreamID", "s1"), ("pollIntervalSeconds", 30.0),
+            ("showHealthDetails", false)));
+        add(ModuleModel.CreateNdi(), m => Set(m.Settings, ("sourceID", "STAGE (Output 1)"), ("sourceName", "STAGE (Output 1)"), ("qualityTier", "live"), ("fpsCap", 30), ("displayMode", "fill"),
+            ("showOverlay", false)));
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Timecode");
+        add(ModuleModel.CreateTimecode(), m => Set(m.Config("timecodeConfig"), ("timecodeMIDISourceID", 12345), ("showHeader", false)));
+        add(ModuleModel.CreateTimecode(), m => Set(m.Config("timecodeConfig"), ("ltcDeviceUID", "{0.0.1.00000000}.{interface}"), ("ltcChannel", 3), ("ltcDeviceName", "Interface")));
+        add(ModuleModel.CreateDawTransport(), m => Set(m.Config("dawTransportConfig"), ("dawType", "genericHUI"), ("connectionName", "Playback"), ("midiInputSourceID", 12345), ("midiOutputDestinationID", 2147483647),
+            ("appendMTCToDAWDisplay", true), ("showDebugUI", true)));
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Audio");
+        add(ModuleModel.CreateSplMeter(), m => Set(m.Settings, ("inputID", profile), ("weighting", "ca"), ("timeWeighting", "slow"), ("averagingEnabled", true), ("averagingWindowSeconds", 300.0), ("publishHz", 5.0),
+            ("limitColorEnabled", true), ("limitColorNormal", new RelayColor(0, 1, 0).ToJson()), ("limitColorWarning", new RelayColor(1, 1, 0).ToJson()), ("limitColorAlert", new RelayColor(1, 0, 0).ToJson()), ("caUpperLimit", 14.5)));
+        add(ModuleModel.CreateRta(), m => Set(m.Settings, ("inputID", profile), ("additionalInputIDs", new JsonArray("22222222-2222-3333-4444-555555555555")), ("bandResolution", "twelfthOct"), ("displayMode", "filledCurve"),
+            ("timeSmoothing", "slow"), ("weighting", "c"), ("levelScale", "calibrated"), ("rangeCalibrationDb", 100.0), ("dBRangeLow", 10.0), ("dBRangeHigh", 100.0), ("opacity", 0.8)));
+        add(ModuleModel.CreateSpectrograph(), m =>
+        {
+            Set(m.Settings, ("inputID", profile), ("linkToRTA", true), ("scrollRate", 12.0), ("showFrequencyAxis", false));
+            m.Settings.Obj("colorMap")!["preset"] = "amber";
+        });
+        add(ModuleModel.CreateTranscription(), m =>
+        {
+            Set(m.Settings, ("label", "Captions"), ("listensOutsideLiveMode", false), ("usesRelativeTimestamps", true), ("showsDiagnostics", true), ("includeSourceNamesInExport", false),
+                ("retention", new JsonObject { ["limitsEnabled"] = true, ["maxMinutes"] = 30, ["maxEntries"] = 500, ["maxCharacters"] = 0 }));
+            var input = TranscriptionInput.Create("Pulpit");
+            (input.Json["id"], input.DeviceId, input.Channel) = (profile, "usb", 4);
+            var source = TranscriptionSource.Create(input);
+            (source["channelName"], source["liveModeOnly"]) = ("Pastor", true);
+            m.Settings["sources"] = new JsonArray(TranscriptionSource.Create(0), source);
+        });
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Wireless");
+        add(ModuleModel.CreateShure(), m => Set(m.Config("shureConfig"), ("selectedChannel", new ChannelRef(profile, 2).ToJson()), ("showIPPort", true), ("showBattery", false)));
+        add(ModuleModel.CreateSennheiser(), m => Set(m.Config("sennheiserConfig"), ("externalDeviceID", profile), ("channelIndex", 3), ("channelRemoteID", "r-3"), ("showHost", true), ("showRF", false)));
+        add(ModuleModel.CreateShureOverview(), m => Set(m.Config("shureOverviewConfig"), ("deviceScope", "selectedDevices"), ("selectedDeviceIDs", new JsonArray(profile)), ("defaultTab", "iems"),
+            ("lowBatteryWarningPercent", 40), ("criticalBatteryPercent", 20), ("lowRFWarningThreshold", 3), ("criticalRFThreshold", 2), ("staleTelemetryTimeoutSeconds", 12), ("hideOfflineChannels", true),
+            ("showFrequency", false), ("showDeviceName", false), ("audioActivityMode", 2), ("showSummaryStatusChips", false), ("showChannelStatusPill", false), ("showLastUpdatedTimestamp", true),
+            ("sortOrder", "battery"), ("cardSize", "large"), ("displayStyle", "cards"), ("channelPersonAssignments", new JsonObject { ["device:rack a:channel:1"] = "__custom__", ["device:rack a:channel:2"] = "Alex" }),
+            ("customChannelNames", new JsonObject { ["device:rack a:channel:1"] = "Lead" }), ("alertsEnabled", true), ("alertSoundEnabled", false), ("alertOnBattery", false), ("alertOnRF", false),
+            ("alertOnConnectionLost", false), ("alertOnServiceShortfall", false), ("serviceCheckSource", "fixedTime"), ("serviceEndMinutesAfterMidnight", 690), ("batteryReserveMinutes", 30),
+            ("includeSennheiser", true), ("chargers", new JsonArray(ChargerProfile.Create())), ("frequencyCheckEnabled", false), ("minimumChannelSpacingKHz", 400), ("intermodMarginKHz", 50)));
+        add(ModuleModel.CreateConsoleMeters(), m => Set(m.Settings, ("deviceID", profile), ("firstChannel", 3), ("channelCount", 4), ("pickedChannels", new JsonArray(3, 5, 9, 12)), ("style", "bridge"),
+            ("showChannelNames", false), ("showDBValues", false), ("showPeakHold", false), ("showDynamics", false)));
+        add(ModuleModel.CreateKlangCue(), m => Set(m.Settings, ("deviceID", profile), ("mixes", new JsonArray(1, 3)), ("columns", 2), ("showsOffButton", false), ("tapCuedMixToTurnOff", false), ("worksWhileEditing", true)));
+    }
+
     public static JsonNode WithoutIds(JsonNode node)
     {
         var copy = node.DeepClone();
@@ -237,6 +360,7 @@ public static class MadeOnWindows
             if (n is JsonObject o)
             {
                 if (o.ContainsKey("id")) o["id"] = "";
+                if (o.Arr("tileIds") is { } ids) o["tileIds"] = ids.Count;
                 foreach (var (_, child) in o) Clear(child);
             }
             else if (n is JsonArray a) foreach (var child in a) Clear(child);
@@ -307,9 +431,9 @@ public class SessionTests
     {
         var session = Open();
         session.AddTile(module: ModuleModel.CreateText());
-        session.DuplicateSelectedTile();
-        session.CopySelectedTile();
-        session.PasteTile();
+        session.DuplicateSelectedTiles();
+        session.CopySelectedTiles();
+        session.PasteTiles();
         session.DuplicateModule(session.SelectedTile!.Modules[0].Id);
         var ids = session.Tab!.Tiles.SelectMany(t => t.Modules.SelectMany(m => new[] { m.Id, m.Settings.Str("id")! }).Append(t.Id)).ToList();
         Assert.Equal(11, ids.Count);
@@ -334,7 +458,7 @@ public class SessionTests
     }
 
     [Fact]
-    public void Tabs_linked_to_a_mac_and_live_mode_cannot_be_edited()
+    public void Tabs_that_are_only_watched_and_live_mode_cannot_be_edited()
     {
         var session = Open();
         session.AddTile();
@@ -343,20 +467,25 @@ public class SessionTests
         session.Undo();
         Assert.Single(session.Tab!.Tiles);
         session.SetLive(false);
-        session.Tab!.Json["syncGroupID"] = "G";
-        session.AddTile();
-        session.RenameTab("x");
-        session.DeleteTab();
-        Assert.Single(session.Tab!.Tiles);
-        Assert.Equal("Tab 1", session.Tab!.Name);
+        foreach (string field in new[] { "lanMirrorShareId", "syncGroupID" })
+        {
+            session.Tab!.Json[field] = "G";
+            session.IsViewOnly = tab => tab.SyncGroup == "G";
+            session.AddTile();
+            session.RenameTab("x");
+            session.DeleteTab();
+            Assert.Single(session.Tab!.Tiles);
+            Assert.Equal("Tab 1", session.Tab!.Name);
+            session.Tab.Json.Remove(field);
+        }
     }
 
     [Fact]
     public void Tiles_this_app_cannot_fully_read_are_not_duplicated()
     {
         var session = Open();
-        session.AddTile(module: new JsonObject { ["id"] = "B", ["kind"] = new JsonObject { ["type"] = "button" } });
-        session.DuplicateSelectedTile();
+        session.AddTile(module: new JsonObject { ["id"] = "B", ["kind"] = new JsonObject { ["type"] = "fromANewerRelay" } });
+        session.DuplicateSelectedTiles();
         Assert.Single(session.Tab!.Tiles);
     }
 

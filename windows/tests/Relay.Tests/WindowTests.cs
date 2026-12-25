@@ -9,6 +9,8 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Relay.Core;
+using Relay.Core.Automation;
+using Relay.Core.Gear;
 using Relay.Desktop;
 using Relay.Tests;
 using Xunit;
@@ -23,25 +25,52 @@ public static class TestApp
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
 }
 
+/// <summary>Keeps passwords as they are, in memory only.</summary>
+public sealed class PlainBox : ISecretBox
+{
+    public string Seal(string secret) => secret;
+    public string Open(string sealed_) => sealed_;
+}
+
 public sealed partial class WindowTests : IDisposable
 {
     private readonly string folder = Directory.CreateTempSubdirectory("relay-tests").FullName;
     private readonly MainWindow window;
     private readonly FakePlanningCenter fake = new();
+    private readonly FakeGear gear = new();
     private readonly MemoryPcoTokenStore signIn = new();
+    private readonly TestNetwork network = new();
+    // Nothing a test does may leave this computer.
+    private readonly FakeMidi midi = new();
+    private readonly FakeOutput output = new();
+    private readonly FakeAudio audio;
+    private readonly FakeWeb internet = new();
+    private readonly FakePlayer music = new();
+    private readonly FakeNdi ndi = new();
+    private readonly Connections kept = new(box: new PlainBox());
+    private readonly FakeSpeech speech = new();
+    private int speechLoads;
+    private readonly Online online;
     private readonly AppSettings settings;
     private Uri? opened;
 
     public WindowTests()
     {
+        audio = new(gear);
         settings = AppSettings.Load(Path.Combine(folder, "settings.json"));
+        online = new(kept, internet, gear.Network, _ => music) { OpenBrowser = uri => opened = uri };
+        var link = new LinkStore(null) { DeviceName = "Booth PC" };
         window = new MainWindow(settings, new ModuleContext
         {
-            Now = () => new DateTime(2026, 12, 6, 9, 41, 0),
+            LinkStore = link, Link = new(link, network.Join(), "1.0", TestComputer.Fast, System.Net.IPAddress.Loopback),
+            Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, Output = output,
             Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
             {
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
             },
+            Web = new() { Create = NewPage },
+            Gear = new(kept, gear.Network, audio, Path.Combine(folder, "SPL Logs"), ndi,
+                new(kept, SpeechFolder, internet, (_, _) => { speechLoads++; return speech; }, FakeSpeech.Models)), Online = online,
         }) { Width = 1280, Height = 800 };
         window.Show();
     }
@@ -50,7 +79,9 @@ public sealed partial class WindowTests : IDisposable
     {
         // Leaves the "save changes?" question out of the next test.
         window.Session.Close();
+        AutomationSandbox.Shared.SetOn(false);
         window.Close();
+        window.Modules.Link!.Dispose();
         Directory.Delete(folder, true);
     }
 

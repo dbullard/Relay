@@ -1,8 +1,8 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
@@ -21,6 +21,7 @@ public static class Ui
     public static readonly IBrush Primary = White(0.92), Secondary = White(0.6), Tertiary = White(0.35);
     public static readonly IBrush Panel = new SolidColorBrush(Color.FromArgb(0xF5, 0x1C, 0x1C, 0x1E)).ToImmutable();
     public static readonly IBrush Solid = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2C)).ToImmutable();
+    public static readonly IBrush Green = new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x58)).ToImmutable();
     public static readonly IBrush Red = new SolidColorBrush(Color.FromRgb(0xFF, 0x45, 0x3A)).ToImmutable();
     public static readonly IBrush Hairline = White(0.12), Fill = White(0.08), Selected = White(0.16), Clear = Brushes.Transparent;
 
@@ -178,6 +179,22 @@ public static class Ui
         return button;
     }
 
+    /// <summary>
+    /// Opens a menu that is filled each time. Not through Button.Flyout and Opening: by then Avalonia has already
+    /// laid the menu out, and what's added shows as an empty sliver.
+    /// </summary>
+    public static void OpensMenu(Button button, Action<MenuFlyout> fill)
+    {
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        FlyoutBase.SetAttachedFlyout(button, menu);
+        button.Click += (_, _) =>
+        {
+            menu.Items.Clear();
+            fill(menu);
+            menu.ShowAt(button);
+        };
+    }
+
     public static Button Plain(string text, Action action, IBrush? color = null, bool enabled = true)
     {
         var button = Button(Text(text, 13, 500, color), action, null, 7, Fill);
@@ -278,17 +295,18 @@ public static class Ui
         return box;
     }
 
-    /// <summary>A number that takes effect on Enter or on leaving the field, and goes back when it isn't a number.</summary>
-    public static TextBox Number(string name, double value, double min, double max, Action<double> changed, double width = 56)
+    /// <summary>A number that takes effect on Enter or on leaving the field, and goes back when it isn't a number.
+    /// NaN stands for a value that differs between tiles: the field starts empty, and leaving it empty changes nothing.</summary>
+    public static TextBox Number(string name, double value, double min, double max, Action<double> changed, double width = 56, string? hint = null)
     {
-        var box = Field(name, Format(value), _ => { });
+        var box = Field(name, Format(value), _ => { }, hint);
         (box.Width, box.MinWidth, box.TextAlignment, box.VerticalAlignment) = (width, 0, TextAlignment.Right, VerticalAlignment.Center);
         void Commit()
         {
             if (double.TryParse(box.Text, out double typed) && double.IsFinite(typed))
             {
                 typed = Math.Clamp(typed, min, max);
-                if (Math.Abs(typed - value) > 0.0001) changed(value = typed);
+                if (!(Math.Abs(typed - value) <= 0.0001)) changed(value = typed);
             }
             box.Text = Format(value);
         }
@@ -297,7 +315,7 @@ public static class Ui
         return box;
     }
 
-    public static string Format(double value) => Math.Round(value, 1).ToString("0.#");
+    public static string Format(double value) => double.IsNaN(value) ? "" : Math.Round(value, 1).ToString("0.#");
 
     public static ComboBox Choice<T>(string name, IReadOnlyList<(T Value, string Label)> choices, T selected, Action<T> pick)
     {

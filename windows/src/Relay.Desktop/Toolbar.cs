@@ -15,35 +15,67 @@ public sealed record Command(
 {
     /// <summary>Draws a line above this one in the menu.</summary>
     public bool StartsGroup { get; init; }
+    /// <summary>The submenu this is in, such as "Arrange" or "Arrange/Align".</summary>
+    public string? Submenu { get; init; }
+    /// <summary>A shorter name for inside its submenu.</summary>
+    public string? MenuTitle { get; init; }
+    /// <summary>A title that depends on the selection, such as "Delete 3 Tiles".</summary>
+    public Func<string>? Label { get; init; }
+    public string ShownTitle => Label?.Invoke() ?? Title;
     public bool CanRun => Enabled?.Invoke() ?? true;
 
     public MenuItem MenuItem()
     {
         var item = new MenuItem
         {
-            Header = Title, InputGesture = Keys, IsEnabled = CanRun,
+            Header = MenuTitle ?? ShownTitle, InputGesture = Keys, IsEnabled = CanRun,
             Icon = Checked?.Invoke() == true ? Ui.Icon(Icons.Check, 13) : Ui.Icon(Icon, 13, Ui.Secondary),
         };
         item.Click += (_, _) => Run();
         return item;
+    }
+
+    /// <summary>Adds commands to a menu, making the submenus they name. A submenu with nothing to run in it is dimmed.</summary>
+    public static void Fill(ItemCollection menu, IEnumerable<Command> commands)
+    {
+        var submenus = new Dictionary<string, MenuItem>();
+        foreach (var command in commands)
+        {
+            var into = menu;
+            string path = "";
+            foreach (string name in command.Submenu?.Split('/') ?? [])
+            {
+                path += "/" + name;
+                if (!submenus.TryGetValue(path, out var submenu))
+                {
+                    submenus[path] = submenu = new MenuItem { Header = name, IsEnabled = false };
+                    into.Add(submenu);
+                }
+                submenu.IsEnabled |= command.CanRun;
+                into = submenu.Items;
+            }
+            if (command.StartsGroup) into.Add(new Separator());
+            into.Add(command.MenuItem());
+        }
     }
 }
 
 /// <summary>The floating bar at the top.</summary>
 public sealed class Toolbar : UserControl
 {
-    public sealed record State(bool SidebarOpen, bool InspectorOpen);
+    public sealed record State(bool SidebarOpen, bool InspectorOpen, bool AutomationShown);
     public sealed record Actions(
-        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize, Action TabSettings);
+        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize, Action TabSettings, SharingUi Sharing, AutomationRunner Runner, Action<bool> ShowAutomation);
 
     private readonly DashboardSession session;
     private readonly IReadOnlyList<Command> commands;
     private readonly Actions actions;
     private readonly Func<State> state;
+    private readonly Automations automations;
 
-    public Toolbar(DashboardSession session, IReadOnlyList<Command> commands, Actions actions, Func<State> state)
+    public Toolbar(DashboardSession session, IReadOnlyList<Command> commands, Actions actions, Func<State> state, Automations automations)
     {
-        (this.session, this.commands, this.actions, this.state) = (session, commands, actions, state);
+        (this.session, this.commands, this.actions, this.state, this.automations) = (session, commands, actions, state, automations);
         session.Changed += _ => Refresh();
         Refresh();
     }
@@ -51,13 +83,16 @@ public sealed class Toolbar : UserControl
     public void Refresh()
     {
         var now = state();
-        var canvas = Ui.Button(Ui.Text("Canvas", 12.5, 600, Brushes.White), () => { }, null, 17, Ui.Selected);
-        var automation = Ui.Button(Ui.Text("Automation", 12.5, 500), () => { }, null, 17);
-        automation.IsEnabled = false;
-        foreach (var b in new[] { canvas, automation }) (b.Height, b.Padding) = (34, new(13, 0));
-        var automationHolder = new Border { Child = automation, Background = Brushes.Transparent };
-        ToolTip.SetTip(automationHolder, "Automation isn't on Windows yet. Cues in this dashboard are kept as they are.");
-        var modes = new Border { Child = Ui.Row(0, canvas, automationHolder), Background = Ui.Fill, CornerRadius = new(18), Padding = new(1), VerticalAlignment = VerticalAlignment.Center };
+        Button Mode(string name, string tip, bool automation)
+        {
+            bool on = now.AutomationShown == automation;
+            var button = Ui.Button(Ui.Text(name, 12.5, on ? 600 : 500, on ? Brushes.White : null), () => actions.ShowAutomation(automation), tip, 17, on ? Ui.Selected : null);
+            (button.Height, button.Padding, button.IsEnabled) = (34, new(13, 0), session.IsOpen);
+            AutomationProperties.SetName(button, name);
+            AutomationProperties.SetItemStatus(button, on ? "Selected" : "");
+            return button;
+        }
+        var modes = new Border { Child = Ui.Row(0, Mode("Canvas", "Canvas View (Ctrl+1)", false), Mode("Automation", "Automation View (Ctrl+2)", true)), Background = Ui.Fill, CornerRadius = new(18), Padding = new(1), VerticalAlignment = VerticalAlignment.Center };
 
         var undo = Ui.Disc(Icons.Undo, session.UndoName is { } u ? $"Undo {u} (Ctrl+Z)" : "Undo (Ctrl+Z)", session.Undo);
         var redo = Ui.Disc(Icons.Redo, session.RedoName is { } r ? $"Redo {r} (Ctrl+Y)" : "Redo (Ctrl+Y)", session.Redo);
@@ -85,14 +120,13 @@ public sealed class Toolbar : UserControl
         var newTab = Ui.Disc(Icons.NewTab, "New Tab (Ctrl+T)", actions.NewTab);
         newTab.IsEnabled = session.IsOpen && !session.IsLive;
         var more = Ui.Disc(Icons.More, "More", () => { });
-        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
-        menu.Opening += (_, _) => FillMenu(menu);
-        more.Flyout = menu;
+        Ui.OpensMenu(more, FillMenu);
 
         var left = Ui.Row(8, Ui.Disc(Icons.Sidebar, now.SidebarOpen ? "Hide Sidebar" : "Show Sidebar", actions.ToggleSidebar, now.SidebarOpen),
             modes, Ui.Divider(true), undo, redo);
-        var right = Ui.Row(8, newTab, live, more,
+        var right = Ui.Row(8, newTab, actions.Sharing.OtherComputersButton(), AutomationControls.PauseButton(automations), live, more,
             Ui.Disc(Icons.Inspector, now.InspectorOpen ? "Hide Inspector" : "Show Inspector", actions.ToggleInspector, now.InspectorOpen));
+        if (RunnerBadge.For(actions.Runner, session.IsLive) is { } badge) right.Children.Insert(right.Children.IndexOf(live), badge);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Margin = new(14, 8), Children = { left, strip, right } };
         Grid.SetColumn(strip, 1);
         Grid.SetColumn(right, 2);
@@ -102,11 +136,7 @@ public sealed class Toolbar : UserControl
     private void FillMenu(MenuFlyout menu)
     {
         menu.Items.Clear();
-        foreach (var command in commands.Where(c => c.InMenu))
-        {
-            if (command.StartsGroup) menu.Items.Add(new Separator());
-            menu.Items.Add(command.MenuItem());
-        }
+        Command.Fill(menu.Items, commands.Where(c => c.InMenu));
     }
 
     private Button Tab(DashboardFile file, int index)
@@ -116,7 +146,11 @@ public sealed class Toolbar : UserControl
         var name = Ui.Text(tab.Name.Length > 0 ? tab.Name : $"Tab {index + 1}", 12.5, on ? 600 : 500, on ? Ui.Primary : Ui.Secondary);
         (name.MaxWidth, name.TextTrimming) = (180, TextTrimming.CharacterEllipsis);
         var content = Ui.Row(7, name);
-        if (tab.IsLinked) content.Children.Insert(0, Ui.Icon(Icons.Lock, 11, Ui.Secondary));
+        if (actions.Sharing.Badge(tab) is { } badge)
+        {
+            content.Children.Insert(0, Ui.Icon(badge.Icon, 11, badge.Color));
+            if (badge.Text is { } words) content.Children.Add(Ui.Text(words, 10.5, 500, badge.Color));
+        }
         if (on)
         {
             var (w, h) = file.CanvasSize(tab);
@@ -135,7 +169,8 @@ public sealed class Toolbar : UserControl
             item.Click += (_, _) => action();
             return item;
         }
-        bool editable = !tab.IsLinked && !session.IsLive;
+        bool editable = !tab.IsMirror && !session.IsViewOnly(tab) && !session.IsLive;
+        if (actions.Sharing.Badge(tab) is { } shared) ToolTip.SetTip(pill, shared.Tip);
         pill.ContextMenu = new ContextMenu
         {
             Items =
@@ -147,6 +182,8 @@ public sealed class Toolbar : UserControl
                 Item("Delete Tab", () => actions.DeleteTab(index), editable && file.Tabs.Count > 1),
             },
         };
+        int at = 3;
+        foreach (var item in actions.Sharing.TabMenu(tab, index)) pill.ContextMenu.Items.Insert(at++, item);
         return pill;
     }
 }

@@ -106,6 +106,72 @@ public sealed class ModalHost : Panel
         return answer.Task;
     }
 
+    public sealed record GroupChoice(string Name, RelayColor Color, IReadOnlyList<string> TileIds);
+
+    /// <summary>Names and colors a tile group. <paramref name="tiles"/> lists the tab's tiles to pick from, when editing one.</summary>
+    public Task<GroupChoice?> ChooseGroup(GroupChoice group, IReadOnlyList<(string Id, string Name)>? tiles)
+    {
+        var answer = new TaskCompletionSource<GroupChoice?>();
+        void Done(GroupChoice? value)
+        {
+            Close();
+            answer.TrySetResult(value);
+        }
+        var chosen = group.TileIds.ToList();
+        var color = group.Color;
+        string Count() => (tiles is null ? "Grouping " : "Group includes ") + (chosen.Count == 1 ? "1 tile" : $"{chosen.Count} tiles");
+        var count = Ui.Text(Count(), 12.5, 400, Ui.Secondary);
+        TextBox name = null!;
+        void Commit()
+        {
+            if (!string.IsNullOrWhiteSpace(name.Text)) Done(new(name.Text.Trim(), color, chosen));
+        }
+        var ok = Ui.Prominent(tiles is null ? "Create" : "Save", Commit);
+        name = Ui.Field("Group name", group.Name, text => ok.IsEnabled = !string.IsNullOrWhiteSpace(text), "Group name");
+        name.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Commit(); } };
+        var rows = new List<Control>
+        {
+            Ui.Text(tiles is null ? "Create Tile Group" : "Edit Tile Group", 15, 700), count, Ui.Text("Name", 11, 400, Ui.Secondary), name,
+            Ui.Setting("Color", Ui.ColorWell("Group color", color, false, c => color = c)),
+        };
+        if (tiles is not null)
+        {
+            var list = Ui.Column(2);
+            void Fill()
+            {
+                list.Children.Clear();
+                foreach (var (id, title) in tiles)
+                {
+                    bool on = chosen.Any(c => Json.SameId(c, id));
+                    var mark = new Border
+                    {
+                        Width = 16, Height = 16, CornerRadius = new(8), Background = on ? Ui.Accent : null, BorderBrush = on ? Ui.Accent : Ui.Tertiary,
+                        BorderThickness = new(1), Child = on ? Ui.Icon(Icons.Check, 10, Brushes.White) : null,
+                    };
+                    var row = Ui.Button(Ui.Row(10, mark, Ui.Text(title)), () =>
+                    {
+                        // A group always keeps at least one tile.
+                        if (!on) chosen.Add(id);
+                        else if (chosen.Count > 1) chosen.RemoveAll(c => Json.SameId(c, id));
+                        count.Text = Count();
+                        Fill();
+                    }, null, 6);
+                    (row.HorizontalAlignment, row.HorizontalContentAlignment) = (HorizontalAlignment.Stretch, HorizontalAlignment.Left);
+                    Avalonia.Automation.AutomationProperties.SetName(row, title);
+                    Avalonia.Automation.AutomationProperties.SetItemStatus(row, on ? "Selected" : "");
+                    list.Children.Add(row);
+                }
+            }
+            Fill();
+            rows.Add(Ui.Text("Tiles", 11, 400, Ui.Secondary));
+            rows.Add(new ScrollViewer { Content = list, MaxHeight = 220 });
+        }
+        rows.Add(Buttons(Ui.Plain("Cancel", () => Done(null)), ok));
+        Show(Box(360, [.. rows]), () => answer.TrySetResult(null));
+        Dispatcher.UIThread.Post(() => { name.Focus(); name.SelectAll(); });
+        return answer.Task;
+    }
+
     private static readonly (string Name, double Width, double Height)[] Sizes =
     [
         ("1280×720", 1280, 720), ("1920×1080", 1920, 1080), ("2560×1440", 2560, 1440), ("3840×2160", 3840, 2160), ("1080×1920 (Portrait)", 1080, 1920),
@@ -162,13 +228,13 @@ public sealed class ModalHost : Panel
         }
         void Refresh(string query)
         {
-            shown = ready.Where(c => c.Title.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList();
+            shown = ready.Where(c => c.ShownTitle.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList();
             at = Math.Clamp(at, 0, Math.Max(0, shown.Count - 1));
             list.Children.Clear();
             for (int i = 0; i < shown.Count; i++)
             {
                 var command = shown[i];
-                var row = Ui.Button(Ui.Split(Ui.Row(10, Ui.Icon(command.Icon, 14, Ui.Secondary), Ui.Text(command.Title)),
+                var row = Ui.Button(Ui.Split(Ui.Row(10, Ui.Icon(command.Icon, 14, Ui.Secondary), Ui.Text(command.ShownTitle)),
                     Ui.Text(command.Keys?.ToString("p", null) ?? "", 11, 400, Ui.Tertiary)), () => Run(command), null, 7, i == at ? Ui.Selected : null);
                 (row.HorizontalAlignment, row.HorizontalContentAlignment, row.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch, new(10, 7));
                 list.Children.Add(row);

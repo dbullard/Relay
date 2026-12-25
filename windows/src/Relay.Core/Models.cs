@@ -22,12 +22,14 @@ public sealed class TabModel(JsonObject json) : JsonModel(json)
 
     public (double Width, double Height)? CanvasSize => Json.Pair("canvasSize") is { A: > 0, B: > 0 } p ? p : null;
 
-    /// <summary>
-    /// Linked to another computer. Edits to these carry revision and edit times that decide which
-    /// computer's copy wins; this app doesn't write those yet, so it only shows the tab.
-    /// </summary>
-    public bool IsLinked =>
-        !string.IsNullOrEmpty(Json.Str("syncGroupID")) || !string.IsNullOrEmpty(Json.Str("lanMirrorShareId"));
+    /// <summary>Shows another computer's tab as it was when the dashboard was saved. It can't be changed here.</summary>
+    public bool IsMirror => !string.IsNullOrEmpty(Json.Str("lanMirrorShareId"));
+
+    /// <summary>Set while computers edit this tab together.</summary>
+    public string? SyncGroup => SharedTab.Group(Json);
+
+    /// <summary>Joined from another computer, which runs the automations kept on the tab itself.</summary>
+    public bool RunsElsewhere => SyncGroup is not null && !SharedTab.IsOwner(Json);
 
     public JsonArray TileArray
     {
@@ -70,7 +72,8 @@ public sealed class TileModel(JsonObject json) : JsonModel(json)
     public void Place(double x, double y, double width, double height)
     {
         Json["offset"] = Relay.Core.Json.Pair(x, y);
-        Json["size"] = Relay.Core.Json.Pair(Math.Max(MinimumSize, width), Math.Max(MinimumSize, height));
+        // A tile with no saved size takes one from its modules on the Mac, so moving it doesn't give it one.
+        if (width != Width || height != Height) Json["size"] = Relay.Core.Json.Pair(Math.Max(MinimumSize, width), Math.Max(MinimumSize, height));
     }
 
     public bool ShowsTitle { get => Json.Bool("showsTitle") ?? false; set => Json["showsTitle"] = value; }
@@ -195,6 +198,32 @@ public sealed class TileModel(JsonObject json) : JsonModel(json)
     }
 }
 
+/// <summary>Tiles kept together under a name and color, to select in one click.</summary>
+public sealed class TileGroupModel(JsonObject json) : JsonModel(json)
+{
+    /// <summary>The Mac's blue, which a new group starts with.</summary>
+    public static readonly RelayColor Blue = RelayColor.ForBackgroundStyle("blue");
+
+    public string Name => Json.Str("name") ?? "";
+    public RelayColor Color => RelayColor.From(Json.Obj("color")) ?? Blue;
+    public IReadOnlyList<string> TileIds =>
+        (Json.Arr("tileIds") ?? []).Select(n => n is JsonValue v && v.TryGetValue(out string? s) ? s : null).OfType<string>().ToList();
+
+    public void Set(string name, RelayColor color, IEnumerable<string> tileIds)
+    {
+        Json["name"] = name;
+        Json["color"] = color.ToJson();
+        Json["tileIds"] = new JsonArray([.. tileIds.Select(id => (JsonNode)id)]);
+    }
+
+    public static JsonObject Create(string name, RelayColor color, IEnumerable<string> tileIds)
+    {
+        var group = new TileGroupModel(new JsonObject { ["id"] = Relay.Core.Json.NewId() });
+        group.Set(name, color, tileIds);
+        return group.Json;
+    }
+}
+
 public sealed class ModuleModel(JsonObject json) : JsonModel(json)
 {
     /// <summary>A module with no kind has always meant Time.</summary>
@@ -305,6 +334,236 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
             ["showsItemDetail"] = false,
             ["warningSeconds"] = 30,
             ["updateIntervalSeconds"] = 5,
+        },
+    });
+
+    /// <summary>Settings the Mac keeps beside the kind, created when first changed.</summary>
+    public JsonObject Config(string key)
+    {
+        if (Json.Obj(key) is { } config) return config;
+        // Relay for Mac can only read these with every setting there.
+        var created = key switch { "shureConfig" => ShureDefaults(), "timecodeConfig" => TimecodeDefaults(), _ => new JsonObject() };
+        Json[key] = created;
+        return created;
+    }
+
+    public static JsonObject CreateProPresenter()
+    {
+        var module = Create(new JsonObject { ["type"] = "proPresenter" });
+        module["proPresenterConfig"] = new JsonObject
+        {
+            ["id"] = module["id"]!.DeepClone(), ["dataMode"] = "slideCurrentNext", ["showPresentationName"] = true, ["showArrangementName"] = true,
+            ["showSlideNumbers"] = false, ["showGroupName"] = false, ["showGroupColor"] = false, ["slideContentMode"] = "text", ["maxPreviewLines"] = 2,
+            ["messageTarget"] = "stage", ["showHostAndPort"] = false,
+        };
+        return module;
+    }
+
+    public static JsonObject CreateResolume()
+    {
+        var module = Create(new JsonObject { ["type"] = "resolume", ["resolume"] = new JsonObject { ["displayMode"] = "finalOutput" } });
+        module["resolumeConfig"] = new JsonObject
+        {
+            ["id"] = module["id"]!.DeepClone(), ["endpoint"] = new JsonObject { ["host"] = "127.0.0.1", ["port"] = 8080 }, ["pollIntervalSeconds"] = 1.5,
+            ["showTitle"] = true, ["showThumbnails"] = true, ["thumbnailSize"] = 44.0, ["view"] = "allLayers", ["showsEmptyLayers"] = true, ["endWarningSeconds"] = 30,
+        };
+        return module;
+    }
+
+    public static JsonObject CreatePicker() => Create(new JsonObject
+    {
+        ["type"] = "rosterPicker",
+        ["rosterPicker"] = new JsonObject
+        {
+            ["id"] = Relay.Core.Json.NewId(), ["cachedRosterColumns"] = new JsonArray(), ["cachedRosterRows"] = new JsonArray(), ["header"] = "Picker",
+            ["showsHeaderBackground"] = true, ["showsColumnName"] = true, ["showsRowNumber"] = false,
+        },
+    });
+
+    public static JsonObject CreateRosterTeam()
+    {
+        var module = Create(new JsonObject { ["type"] = "rosterTeamAssignments" });
+        module["rosterTeamAssignmentsConfig"] = new JsonObject
+        {
+            ["sortMode"] = "rosterOrder", ["groupByTeam"] = false, ["showHeader"] = true,
+            ["extras"] = new JsonObject { ["byRowID"] = new JsonObject(), ["showPersonAvatars"] = false },
+        };
+        return module;
+    }
+
+    public static JsonObject CreatePcoTeam()
+    {
+        var module = Create(new JsonObject { ["type"] = "pcoTeamAssignments" });
+        module["pcoConfig"] = new JsonObject
+        {
+            ["showHeader"] = false, ["showServiceRundown"] = false, ["showTeamAssignments"] = true,
+            ["teamExtras"] = new JsonObject
+            {
+                ["byKey"] = new JsonObject(), ["roleRulesByPosition"] = new JsonObject(), ["showPersonAvatars"] = true, ["personPhotoSource"] = "localFolder",
+            },
+        };
+        return module;
+    }
+
+    public static JsonObject CreateWebpage() => Create(new JsonObject
+    {
+        ["type"] = "webpage",
+        ["webpage"] = new JsonObject
+        {
+            ["id"] = Relay.Core.Json.NewId(), ["urlString"] = "", ["refreshIntervalSeconds"] = 0.0, ["sessionMode"] = "rememberLogin",
+            ["renderMode"] = "automatic", ["allowInteractionInLiveMode"] = false,
+        },
+    });
+
+    public static JsonObject CreateDocument() => Create(new JsonObject
+    {
+        ["type"] = "document",
+        ["document"] = new JsonObject { ["id"] = Relay.Core.Json.NewId(), ["selectedPageIndex"] = 0 },
+    });
+
+    public static JsonObject CreateShure()
+    {
+        var module = Create(new JsonObject { ["type"] = "shureWireless" });
+        module["shureConfig"] = ShureDefaults();
+        return module;
+    }
+
+    private static JsonObject ShureDefaults() => new()
+    {
+        ["showDeviceName"] = true, ["showChannelName"] = true, ["showIPPort"] = false, ["showFrequency"] = true, ["showBattery"] = true, ["showRFStrength"] = true, ["showAudioMeter"] = true,
+        ["demoEnabled"] = false, ["demoIsIem"] = false, ["demoMicName"] = "Pastor Mic", ["demoDeviceName"] = "Demo Rack", ["demoBatteryPercent"] = 82, ["demoFrequencyMHz"] = 552.125,
+    };
+
+    public static JsonObject CreateSennheiser()
+    {
+        var module = Create(new JsonObject { ["type"] = "sennheiserWireless" });
+        module["sennheiserConfig"] = new JsonObject
+        {
+            ["channelIndex"] = 1, ["showDeviceName"] = true, ["showChannelName"] = true, ["showHost"] = false, ["showFrequency"] = true, ["showBattery"] = true, ["showRF"] = true, ["showAudio"] = true,
+        };
+        return module;
+    }
+
+    public static JsonObject CreateShureOverview()
+    {
+        var module = Create(new JsonObject { ["type"] = "shureOverview" });
+        module["shureOverviewConfig"] = new JsonObject { ["deviceScope"] = "allShureDevices", ["audioActivityMode"] = 1, ["sortOrder"] = "severity", ["displayStyle"] = "list" };
+        return module;
+    }
+
+    public static JsonObject CreateConsoleMeters() => Create(new JsonObject
+    {
+        ["type"] = "consoleMeters",
+        ["consoleMeters"] = new JsonObject
+        {
+            ["firstChannel"] = 1, ["channelCount"] = 16, ["showChannelNames"] = true, ["style"] = "automatic", ["showDBValues"] = true, ["showPeakHold"] = true, ["showDynamics"] = true,
+        },
+    });
+
+    public static JsonObject CreateKlangCue() => Create(new JsonObject
+    {
+        ["type"] = "klangCue",
+        ["klangCue"] = new JsonObject { ["columns"] = 0, ["showsOffButton"] = true, ["tapCuedMixToTurnOff"] = true, ["worksWhileEditing"] = false },
+    });
+
+    public static JsonObject CreateTimecode()
+    {
+        var module = Create(new JsonObject { ["type"] = "timecode" });
+        module["timecodeConfig"] = TimecodeDefaults();
+        return module;
+    }
+
+    private static JsonObject TimecodeDefaults() => new() { ["timecodeMIDISourceID"] = -1, ["showHeader"] = true };
+
+    public static JsonObject CreateMusicPlayer() => Create(new JsonObject
+    {
+        ["type"] = "musicPlayer",
+        ["musicPlayer"] = new JsonObject
+        {
+            ["app"] = "spotify", ["showsArtwork"] = true, ["showsVolume"] = true, ["showsFadeOutButton"] = true, ["showsPlaylists"] = true, ["fadeOutSeconds"] = 5.0,
+            ["worksWhileEditing"] = false,
+        },
+    });
+
+    public static JsonObject CreateNdi() => Create(new JsonObject
+    {
+        ["type"] = "ndi",
+        ["ndi"] = new JsonObject
+        {
+            ["sourceID"] = "", ["sourceName"] = "", ["interfaceSelection"] = new JsonObject { ["type"] = "globalPreferred" }, ["qualityTier"] = "preview", ["fpsCap"] = 15,
+            ["audioEnabled"] = false, ["allowAutoFallback"] = true, ["preferLowLatency"] = true, ["showOverlay"] = true, ["isMuted"] = true, ["displayMode"] = "fit",
+            ["lastKnownResolution"] = "",
+        },
+    });
+
+    public static JsonObject CreateTranscription() => Create(new JsonObject
+    {
+        ["type"] = "liveTranscription",
+        ["liveTranscription"] = new JsonObject
+        {
+            ["isEnabled"] = true, ["label"] = "Live Transcription", ["showsDiagnostics"] = false, ["sources"] = new JsonArray(Speech.TranscriptionSource.Create(0)),
+            ["retention"] = new JsonObject { ["limitsEnabled"] = false, ["maxMinutes"] = 10, ["maxEntries"] = 400, ["maxCharacters"] = 8000 }, ["profanity"] = new Speech.ProfanitySettings().ToJson(),
+            ["quality"] = "balanced", ["includeTimestampsInExport"] = true, ["includeSourceNamesInExport"] = true, ["usesRelativeTimestamps"] = false, ["listensOutsideLiveMode"] = true,
+        },
+    });
+
+    public static JsonObject CreateYouTube() => Create(new JsonObject
+    {
+        ["type"] = "youtubeStreamMonitor",
+        ["youtubeStreamMonitor"] = new JsonObject { ["id"] = Relay.Core.Json.NewId(), ["pollIntervalSeconds"] = 15.0, ["showHealthDetails"] = true },
+    });
+
+    public static JsonObject CreateDawTransport()
+    {
+        var module = Create(new JsonObject { ["type"] = "dawTransport" });
+        module["dawTransportConfig"] = new JsonObject
+        {
+            ["dawType"] = "proToolsHUI", ["connectionName"] = "", ["commandMode"] = "hui", ["displayMode"] = "automatic", ["appendMTCToDAWDisplay"] = false,
+            ["showHeader"] = true, ["showTimer"] = true, ["showTransportButtons"] = true, ["showDebugUI"] = false,
+        };
+        return module;
+    }
+
+    public static JsonObject CreateSplMeter() => Create(new JsonObject
+    {
+        ["type"] = "dbReader",
+        ["dbReader"] = new JsonObject
+        {
+            ["isEnabled"] = true, ["showsTitle"] = true, ["weighting"] = "a", ["timeWeighting"] = "fast", ["averagingEnabled"] = false, ["averagingWindowSeconds"] = 60.0, ["showMainValue"] = true,
+            ["showGraph"] = true, ["graphHeight"] = 120.0, ["showGraphUnits"] = true, ["publishHz"] = 10.0, ["isArmedByUser"] = false, ["historyWindowSeconds"] = 30.0, ["historyMaxSeconds"] = 600.0,
+            ["exportIncludeRawDbFS"] = true, ["exportIncludePeak"] = true, ["limitColorEnabled"] = false, ["limitWarningDb"] = 90.0, ["limitAlertDb"] = 100.0, ["showsLimitText"] = true,
+            ["showBarMeter"] = false, ["caUpperLimit"] = 12.0, ["caLowerLimit"] = 8.0,
+        },
+    });
+
+    public static JsonObject CreateRta() => Create(new JsonObject
+    {
+        ["type"] = "rta",
+        ["rta"] = new JsonObject
+        {
+            ["bandResolution"] = "thirdOct", ["displayMode"] = "bars", ["showPeakHold"] = true, ["peakHoldDecayDbPerSec"] = 20.0, ["timeSmoothing"] = "fast", ["dBRangeLow"] = -90.0, ["dBRangeHigh"] = 0.0,
+            ["showFrequencyAxis"] = true, ["showDBAxis"] = true, ["opacity"] = 1.0, ["isEnabled"] = true, ["levelScale"] = "dbfs", ["weighting"] = "z",
+        },
+    });
+
+    public static JsonObject CreateSpectrograph() => Create(new JsonObject
+    {
+        ["type"] = "spectrograph",
+        ["spectrograph"] = new JsonObject
+        {
+            ["frequencyScale"] = "logarithmic", ["dBRangeLow"] = -90.0, ["dBRangeHigh"] = 0.0, ["scrollRate"] = 24.0, ["colorMap"] = new JsonObject { ["preset"] = "firePlasma", ["customStops"] = new JsonArray() },
+            ["showFrequencyAxis"] = true, ["opacity"] = 1.0, ["isEnabled"] = true, ["linkToRTA"] = false, ["levelScale"] = "dbfs",
+        },
+    });
+
+    public static JsonObject CreateButton() => Create(new JsonObject
+    {
+        ["type"] = "button",
+        ["button"] = new JsonObject
+        {
+            ["id"] = Relay.Core.Json.NewId(), ["buttons"] = new JsonArray(ButtonModel.Create()),
+            ["sharedStyle"] = new JsonObject { ["cornerRadius"] = 12.0, ["horizontalPadding"] = 12.0, ["verticalPadding"] = 10.0, ["buttonSpacing"] = 8.0 },
+            ["layout"] = new JsonObject(),
         },
     });
 

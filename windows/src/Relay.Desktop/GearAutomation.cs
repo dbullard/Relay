@@ -1,0 +1,389 @@
+using System.Text.Json.Nodes;
+using Avalonia.Threading;
+using Relay.Core;
+using Relay.Core.Automation;
+using Relay.Core.Daw;
+using Relay.Core.Gear;
+using Relay.Core.Music;
+using Relay.Core.Timecode;
+
+namespace Relay.Desktop;
+
+/// <summary>
+/// Joins automations to gear and other apps: it sends what their nodes ask for, and tells them what changed.
+/// Connections are only kept in Live Mode, and only while an automation needs them.
+/// </summary>
+public sealed class GearAutomation : IAutomationGear, IDisposable
+{
+    private static readonly TimeSpan ShureQuiet = TimeSpan.FromSeconds(20), SennheiserQuiet = TimeSpan.FromSeconds(30), ClipLasts = TimeSpan.FromSeconds(1.5);
+    private const double SpecteraDrop = 70;
+
+    private readonly ModuleContext context;
+    private readonly DispatcherTimer timecodeTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    private readonly WirelessTriggers wireless = new();
+    private readonly Dictionary<Endpoint, (DateTimeOffset At, ResolumeComposition Composition)> compositions = [];
+
+    // What's held, by what it's for. Each is let go when nothing needs it any more.
+    private readonly Dictionary<string, Shared<Endpoint, KlangProcessor>.Lease> processors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> cued = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (DeviceProfile Device, Shared<(Endpoint, string?, int), ShureReceiver>.Lease Lease)> shure = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (DeviceProfile Device, Shared<SennheiserReceiver.Key, SennheiserReceiver>.Lease Lease)> sennheiser = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Device, int Channel), DateTimeOffset> clipped = [];
+    private readonly Dictionary<ProPresenterMonitor.Key, Shared<ProPresenterMonitor.Key, ProPresenterMonitor>.Lease> presenters = [];
+    private readonly Dictionary<string, (ProPresenterMonitor.Key Key, DateTimeOffset At, ProPresenterState State)> presented = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<MusicApp, IDisposable> players = [];
+    private readonly Dictionary<int, Shared<int, ITimecodeStream>.Lease> timecodes = [];
+    private readonly Dictionary<string, TimecodeReading> timecodeBefore = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DawPhase> phases = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> measured = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<(string Node, JsonObject Settings)> timecodeTriggers = [], dawTriggers = [];
+    private bool hasMeters;
+    private int ticks;
+
+    public GearAutomation(ModuleContext context)
+    {
+        this.context = context;
+        Runtime.Equipment = this;
+        context.Tick += OnTick;
+        timecodeTimer.Tick += (_, _) => ReadTimecode();
+        foreach (var player in context.Online.Players) player.Happened += (what, song) => OnMusic(player.App, what, song);
+    }
+
+    private Gear Gear => context.Gear;
+    private Connections Connections => Gear.Connections;
+    private AutomationRuntime Runtime => context.Automations.Runtime;
+
+    // Sending
+
+    public string Describe(string key, JsonObject settings)
+    {
+        var (problem, text) = Plan(key, settings);
+        return problem is null ? text : $"Would fail. {problem}";
+    }
+
+    /// <summary>What can be said before trying: why it can't work, and what it is.</summary>
+    private (string? Problem, string Text) Plan(string key, JsonObject settings)
+    {
+        switch (key)
+        {
+            case "action.proPresenterTrigger":
+                var command = ProPresenterCommand.From(settings);
+                return (command.Problem(settings) ?? (Connections.ProPresenterFor(settings.Str("profileId")) is null ? "No ProPresenter connection configured in Settings." : null), command.Describe(settings));
+            case "action.resolumeTrigger":
+                var target = ResolumeTarget.From(settings);
+                return (!target.IsChosen ? "Choose a clip or column first."
+                    : Connections.ResolumeFor(settings.Str("profileId")) is not null ? null
+                    : settings.Str("profileId") is null ? "Add a Resolume profile in Settings › Resolume." : "The chosen Resolume profile no longer exists. Pick one in the node’s settings.", $"Fire {target.Label}");
+            case "action.klang":
+                var cue = KlangAction.From(settings);
+                var device = Processor(cue);
+                return (!cue.IsOnWindows ? $"{cue.Title} isn’t on Windows yet."
+                    : device is null ? cue.DeviceId is null ? "Choose a KLANG processor in the command’s settings." : "The chosen KLANG processor isn’t set up on this computer."
+                    : Gear.KlangControl(device).Problem(device), device is null ? cue.Summary : $"{device.Name}: {cue.Summary}");
+            default:
+                var music = MusicAction.From(settings);
+                try { music.Command(); }
+                catch (MusicException e) { return (e.Message, music.Summary); }
+                return (null, music.Summary);
+        }
+    }
+
+    public async Task<(string? Failure, string Detail)> Send(string key, JsonObject settings)
+    {
+        var (problem, text) = Plan(key, settings);
+        if (problem is not null) return (problem, "");
+        switch (key)
+        {
+            case "action.proPresenterTrigger":
+                var profile = Connections.ProPresenterFor(settings.Str("profileId"))!;
+                try { await ProPresenterCommand.From(settings).Send(settings, Client(profile), default); }
+                catch (GearException e) { return ($"{text} failed: {e.Message}", ""); }
+                return (null, text);
+            case "action.resolumeTrigger": return await Fire(Connections.ResolumeFor(settings.Str("profileId"))!.Endpoint, ResolumeTarget.From(settings));
+            case "action.klang": return await Cue(KlangAction.From(settings), text);
+            default:
+                var music = MusicAction.From(settings);
+                return (await context.Online.Music(music.App).Perform(music.Command()), text);
+        }
+    }
+
+    public ProPresenterClient Client(ProPresenterProfile profile) => new(profile.Endpoint, Connections.Secret(profile.Id), profile.Transport, Gear.Network);
+
+    private async Task<(string? Failure, string Detail)> Fire(Endpoint endpoint, ResolumeTarget target)
+    {
+        ResolumeComposition composition;
+        try { composition = await Composition(endpoint); }
+        catch (GearException) { return ($"Can’t reach Resolume at {endpoint}.", ""); }
+        var (path, problem) = target.Find(composition);
+        if (path is null) return (problem, "");
+        try { await Gear.Network.Send(HttpMethod.Post, endpoint, path, TimeSpan.FromSeconds(2), default); }
+        catch (GearException e)
+        {
+            compositions.Remove(endpoint);
+            return ($"Resolume didn’t fire {target.Label}: {e.Message}", "");
+        }
+        return (null, $"Fired {target.Label}");
+    }
+
+    /// <summary>What's in Resolume now. One read does for a second, so a cue that fires several clips doesn't wait for each.</summary>
+    public async Task<ResolumeComposition> Composition(Endpoint endpoint)
+    {
+        if (compositions.TryGetValue(endpoint, out var known) && Gear.Network.Now() - known.At < TimeSpan.FromSeconds(1)) return known.Composition;
+        var read = await ResolumeMonitor.Read(endpoint, Gear.Network, default);
+        compositions[endpoint] = (Gear.Network.Now(), read);
+        return read;
+    }
+
+    private DeviceProfile? Processor(KlangAction action) => Connections.Device(action.DeviceId) is { Kind: DeviceProfile.Klang } device ? device : null;
+
+    private async Task<(string? Failure, string Detail)> Cue(KlangAction action, string text)
+    {
+        var device = Processor(action)!;
+        if (!processors.TryGetValue(device.Id, out var lease))
+        {
+            if (Gear.HoldKlang(device) is not { } held) return ($"{device.Name} has no address yet. Add it in Settings › External Devices.", "");
+            processors[device.Id] = lease = held;
+        }
+        // The processor drops Relay's cue when Relay leaves, so one that was used stays connected until the dashboard closes.
+        cued.Add(device.Id);
+        var processor = lease.Value;
+        for (int i = 0; i < 30 && processor.Phase == KlangPhase.Connecting; i++) await Gear.Network.Wait(TimeSpan.FromMilliseconds(100), default);
+        int mix = action.Kind == "cue" ? action.Mix : 0;
+        if (!await processor.Cue(mix)) return (processor.Failure ?? $"{device.Name} isn’t connected.", "");
+        Gear.CuedMixes[device.Id] = mix;
+        return (null, text);
+    }
+
+    // What changed
+
+    private void OnTick()
+    {
+        if (ticks++ % 10 == 0) Match();
+        if (!context.IsLive) return;
+        ReadPresenters();
+        ReadMeters();
+        ReadDaws();
+        NoteClips();
+        if (ticks % 10 == 1) CheckWireless();
+    }
+
+    /// <summary>Connects to what the linked triggers and the KLANG actions need, and lets go of the rest.</summary>
+    private void Match()
+    {
+        bool live = context.IsLive && context.File() is not null;
+        IReadOnlyList<(string Node, JsonObject Settings)> Watched(string kind) => live ? Runtime.Watching(kind) : [];
+
+        // KLANG
+        var wanted = live ? Runtime.Actions("action.klang").Select(KlangAction.From).Where(a => a.IsOnWindows).Select(Processor).OfType<DeviceProfile>()
+            .Where(d => Gear.KlangControl(d).Problem(d) is null).DistinctBy(d => d.Id).ToList() : [];
+        Release(processors, id => cued.Contains(id) || wanted.Any(d => Json.SameId(d.Id, id)));
+        foreach (var device in wanted)
+            if (!processors.ContainsKey(device.Id) && Gear.HoldKlang(device) is { } lease) processors[device.Id] = lease;
+
+        // Wireless
+        IReadOnlyList<DeviceProfile> Receivers(string kind, bool isShure, string device) => [.. Watched(kind).Select(t => WirelessTrigger.From(t.Settings, isShure)).Where(t => t.IsReady)
+            .Select(t => Connections.Device(t.DeviceId)).OfType<DeviceProfile>().Where(d => d.Kind == device).DistinctBy(d => d.Id)];
+        var wantedShure = Receivers("moduleGroup.shure", true, DeviceProfile.Shure);
+        foreach (string id in shure.Keys.Where(id => !wantedShure.Any(d => Json.SameId(d.Id, id))).ToList())
+        {
+            shure.Remove(id, out var gone);
+            gone.Lease.Value.Want(this, null);
+            gone.Lease.Dispose();
+        }
+        foreach (var device in wantedShure)
+        {
+            if (shure.ContainsKey(device.Id) || Gear.HoldShure(device) is not { } lease) continue;
+            lease.Value.Want(this, 100);
+            shure[device.Id] = (device, lease);
+        }
+        var wantedSennheiser = Receivers("moduleGroup.sennheiser", false, DeviceProfile.Sennheiser);
+        foreach (string id in sennheiser.Keys.Where(id => !wantedSennheiser.Any(d => Json.SameId(d.Id, id))).ToList())
+        {
+            sennheiser.Remove(id, out var gone);
+            gone.Lease.Dispose();
+        }
+        foreach (var device in wantedSennheiser)
+            if (!sennheiser.ContainsKey(device.Id) && Gear.HoldSennheiser(device) is { } lease) sennheiser[device.Id] = (device, lease);
+
+        // ProPresenter
+        var keys = new Dictionary<string, ProPresenterMonitor.Key>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (node, settings) in Watched("moduleGroup.proPresenterTrigger"))
+            if (Connections.ProPresenterFor(settings.Str("profileId")) is { } profile)
+                keys[node] = new(profile.Endpoint, Connections.Secret(profile.Id), profile.Transport, ProPresenterChanges.Feed(settings.Str("event")), Gear.ProPresenterInterval);
+        Release(presenters, keys.ContainsValue);
+        foreach (var key in keys.Values)
+            if (!presenters.ContainsKey(key)) presenters[key] = Gear.ProPresenter.Hold(key);
+        foreach (string node in presented.Keys.Where(n => !keys.TryGetValue(n, out var key) || key != presented[n].Key).ToList()) presented.Remove(node);
+        foreach (var (node, key) in keys)
+            if (!presented.ContainsKey(node)) presented[node] = (key, default, new());
+
+        // Music
+        var apps = Watched("moduleGroup.musicPlayer").Select(t => MusicApps.From(t.Settings.Str("app"))).ToHashSet();
+        Release(players, apps.Contains);
+        foreach (var app in apps)
+            if (!players.ContainsKey(app)) players[app] = context.Online.Music(app).Watch();
+
+        // Timecode
+        timecodeTriggers = Watched("moduleGroup.timecodeTrigger");
+        var sources = timecodeTriggers.Select(t => Source(t.Settings)).ToHashSet();
+        Release(timecodes, sources.Contains);
+        foreach (int source in sources)
+            if (!timecodes.ContainsKey(source)) timecodes[source] = context.Timecodes.HoldMidi(source == -1 ? null : source);
+        foreach (string gone in timecodeBefore.Keys.Where(n => !timecodeTriggers.Any(t => TimecodeKey(t.Node, t.Settings) == n)).ToList()) timecodeBefore.Remove(gone);
+        timecodeTimer.IsEnabled = timecodeTriggers.Count > 0;
+
+        dawTriggers = Watched("moduleGroup.dawTransportTrigger");
+        if (dawTriggers.Count == 0) phases.Clear();
+        hasMeters = Watched("moduleGroup.dbThreshold").Count > 0;
+        if (!hasMeters) measured.Clear();
+    }
+
+    private static void Release<TKey, T>(Dictionary<TKey, T> held, Func<TKey, bool> isWanted) where TKey : notnull where T : IDisposable
+    {
+        foreach (var key in held.Keys.Where(k => !isWanted(k)).ToList())
+        {
+            held.Remove(key, out var gone);
+            gone!.Dispose();
+        }
+    }
+
+    private void ReadPresenters()
+    {
+        foreach (var (node, settings) in presented.Count == 0 ? [] : Runtime.Watching("moduleGroup.proPresenterTrigger"))
+        {
+            // Through an error the last good look stays, so a reconnect only reports what's really different.
+            if (!presented.TryGetValue(node, out var before) || !presenters.TryGetValue(before.Key, out var lease) || lease.Value.SucceededAt is not { } at || at == before.At) continue;
+            var now = lease.Value.State;
+            presented[node] = (before.Key, at, now);
+            // The first look only learns what's there.
+            if (before.At == default) continue;
+            foreach (var (name, number) in ProPresenterChanges.Between(before.State, now, settings.Str("event")))
+                if (ProPresenterChanges.Passes(settings.Str("filter"), name)) _ = Runtime.Happened(node, "proPresenter", name, number);
+        }
+    }
+
+    private void ReadMeters()
+    {
+        if (!hasMeters || context.File() is not { } file) return;
+        foreach (var module in file.Tabs.Where(t => !t.IsMirror).SelectMany(t => t.Tiles).SelectMany(t => t.Modules).Where(m => m.Type == "dbReader"))
+        {
+            var meter = context.Meters[module.Id];
+            if (measured.TryGetValue(module.Id, out int seen) && seen == meter.Version || meter.IsLost || meter.Latest is not { } sample) continue;
+            measured[module.Id] = meter.Version;
+            _ = Runtime.Measured(module.Id, sample);
+        }
+    }
+
+    private void ReadDaws()
+    {
+        if (dawTriggers.Count == 0 || context.File() is not { } file) return;
+        foreach (var module in file.Tabs.SelectMany(t => t.Tiles).SelectMany(t => t.Modules).Where(m => m.Type == "dawTransport"))
+        {
+            // Not known until the DAW lights something.
+            if (context.Daws.Running(module.Id)?.Phase is not { } now) continue;
+            bool known = phases.TryGetValue(module.Id, out var before);
+            phases[module.Id] = now;
+            if (!known) continue;
+            foreach (string what in DawStatus.Events(before, now))
+                foreach (var (node, settings) in dawTriggers)
+                    if ((settings.Str("event") ?? "playStarted") == what && (settings.Str("moduleID") is not { } chosen || Json.SameId(chosen, module.Id)))
+                        _ = Runtime.Happened(node, "dawTransport", now.ToString());
+        }
+    }
+
+    private void OnMusic(MusicApp app, MusicEvent what, string song)
+    {
+        if (!players.ContainsKey(app)) return;
+        string name = what switch { MusicEvent.TrackChanged => "trackChanged", MusicEvent.Started => "started", MusicEvent.Paused => "paused", _ => "quit" };
+        foreach (var (node, settings) in Runtime.Watching("moduleGroup.musicPlayer"))
+            if (MusicApps.From(settings.Str("app")) == app && (settings.Str("event") ?? "trackChanged") == name) _ = Runtime.Happened(node, "musicPlayer", song);
+    }
+
+    private static int Source(JsonObject settings) => settings.Int("sourceID") ?? -1;
+
+    // Another cue or input starts fresh.
+    private static string TimecodeKey(string node, JsonObject settings) => $"{node} {Source(settings)} {settings.Str("event")} {settings.Str("timecode")}";
+
+    private void ReadTimecode()
+    {
+        foreach (var (node, settings) in timecodeTriggers)
+        {
+            if (!timecodes.TryGetValue(Source(settings), out var lease)) continue;
+            string key = TimecodeKey(node, settings);
+            var now = lease.Value.Read();
+            bool fires = TimecodeTrigger.Fires(settings, timecodeBefore.GetValueOrDefault(key), now);
+            timecodeBefore[key] = now;
+            if (fires) _ = Runtime.Happened(node, "timecode", now.Text);
+        }
+    }
+
+    // Wireless
+
+    private void NoteClips()
+    {
+        if (shure.Count == 0) return;
+        var now = Gear.Network.Now();
+        foreach (var (id, (_, lease)) in shure)
+            foreach (var channel in lease.Value.State.Channels)
+                if (channel.Clip) clipped[(id, channel.Number)] = now;
+    }
+
+    private void CheckWireless()
+    {
+        var watched = new List<(string, WirelessTrigger)>();
+        foreach (var (node, settings) in Runtime.Watching("moduleGroup.shure")) watched.Add((node, WirelessTrigger.From(settings, true)));
+        foreach (var (node, settings) in Runtime.Watching("moduleGroup.sennheiser")) watched.Add((node, WirelessTrigger.From(settings, false)));
+        foreach (var (node, text, number) in wireless.Check(watched, Gear.Network.Now(), Receiver))
+            _ = Runtime.Happened(node, watched.First(w => w.Item1 == node).Item2.IsShure ? "shure" : "sennheiser", text, number, 0);
+    }
+
+    /// <summary>A receiver as triggers see it, or null for one that isn't being followed.</summary>
+    public WirelessReceiver? Receiver(string id)
+    {
+        var now = Gear.Network.Now();
+        if (shure.TryGetValue(id, out var s))
+        {
+            var receiver = s.Lease.Value;
+            return new(s.Device.Name, receiver.IsConnected && now - receiver.HeardAt < ShureQuiet, [.. receiver.State.Channels.Select(c => new TriggerReading(c.Number,
+                c.Name ?? s.Device.ChannelName(c.Number) ?? $"CH {c.Number}", c.BatteryPercent, c.RfBars, null, clipped.TryGetValue((id, c.Number), out var at) && now - at < ClipLasts,
+                c.IsOn(now) == true, c.Status.Interference, c.Status.EncryptionMismatch))]);
+        }
+        if (!sennheiser.TryGetValue(id, out var e)) return null;
+        bool isSpectera = e.Device.Model?.Id == SennheiserModels.Spectera;
+        return new(e.Device.Name, isSpectera ? e.Lease.Value.IsConnected : now - e.Lease.Value.HeardAt < SennheiserQuiet,
+            [.. e.Lease.Value.State.Channels.Select(c => new TriggerReading(c.Number, c.Name ?? $"CH {c.Number}", c.Battery, c.Rf, c.Audio, IsOn: c.Battery is not null && c.Rf >= 0.05))],
+            isSpectera ? SpecteraDrop : 5);
+    }
+
+    /// <summary>For when the dashboard closes.</summary>
+    public void Clear()
+    {
+        cued.Clear();
+        Release(processors, _ => false);
+        foreach (var (_, lease) in shure.Values)
+        {
+            lease.Value.Want(this, null);
+            lease.Dispose();
+        }
+        shure.Clear();
+        foreach (var (_, lease) in sennheiser.Values) lease.Dispose();
+        sennheiser.Clear();
+        Release(presenters, _ => false);
+        Release(players, _ => false);
+        Release(timecodes, _ => false);
+        timecodeTimer.Stop();
+        (timecodeTriggers, dawTriggers, hasMeters) = ([], [], false);
+        presented.Clear();
+        timecodeBefore.Clear();
+        phases.Clear();
+        measured.Clear();
+        clipped.Clear();
+        compositions.Clear();
+    }
+
+    public void Dispose()
+    {
+        context.Tick -= OnTick;
+        Clear();
+    }
+}

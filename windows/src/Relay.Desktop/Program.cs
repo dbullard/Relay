@@ -1,5 +1,4 @@
 using Avalonia;
-using Relay.Core;
 
 namespace Relay.Desktop;
 
@@ -9,8 +8,8 @@ internal static class Program
     public static int Main(string[] args)
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) => CrashLog.Write(e.ExceptionObject as Exception);
-        // The browser starts Relay with this address after a Planning Center sign-in; the copy that's waiting takes it.
-        if (args is [var callback, ..] && PcoAuth.IsCallback(callback)) return SignInCallback.Send(callback) ? 0 : 1;
+        // The browser starts Relay with this address after a sign-in; the copy that's waiting takes it.
+        if (args is [var callback, ..] && SignInCallback.PipeFor(callback) is { } pipe) return SignInCallback.Send(callback, pipe) ? 0 : 1;
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

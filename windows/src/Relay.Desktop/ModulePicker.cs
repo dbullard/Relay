@@ -11,13 +11,15 @@ namespace Relay.Desktop;
 public sealed class ModulePicker : Border
 {
     private readonly Action<JsonObject> pick;
+    private readonly Func<string, string?>? full;
     private readonly StackPanel categories = Ui.Column(2), list = Ui.Column(8);
     private readonly TextBox search;
     private string? category;
 
-    public ModulePicker(Action<JsonObject> pick, Action close)
+    /// <param name="full">Why a kind of module can't be added again, or null when it can.</param>
+    public ModulePicker(Action<JsonObject> pick, Action close, Func<string, string?>? full = null)
     {
-        this.pick = pick;
+        (this.pick, this.full) = (pick, full);
         (Width, Height, CornerRadius, Background, BorderBrush, BorderThickness, ClipToBounds) =
             (620, 560, new(12), Ui.Solid, Ui.Hairline, new(1), true);
         search = Ui.Field("Search modules", "", _ => Refresh(), "Search modules");
@@ -77,8 +79,11 @@ public sealed class ModulePicker : Border
 
     private Button ItemRow(CatalogItem item)
     {
-        bool ready = item.Create is not null;
-        var words = Ui.Column(1, Ui.Text(item.Title, 13, 600), Ui.Text(ready ? item.Subtitle : "Not on Windows yet", 11, 400, Ui.Secondary));
+        string? limit = full?.Invoke(item.Type);
+        bool ready = item.Create is not null && limit is null;
+        var title = Ui.Row(8, Ui.Text(item.Title, 13, 600));
+        if (item.IsPreview) title.Children.Add(new Border { Child = Ui.Text("PREVIEW", 8.5, 700, Ui.Secondary), Padding = new(5, 2), CornerRadius = new(5), Background = Ui.Fill, VerticalAlignment = VerticalAlignment.Center });
+        var words = Ui.Column(1, title, Ui.Text(limit ?? (ready ? item.Subtitle : "Not on Windows yet"), 11, 400, Ui.Secondary));
         ((TextBlock)words.Children[1]).TextTrimming = TextTrimming.CharacterEllipsis;
         var row = Ui.Button(Ui.Split(Ui.Row(12, Ui.Icon(item.Icon, 16), words), Ui.Icon(Icons.Plus, 14, Ui.Secondary)),
             () => pick(item.Create!()), null, 9, Ui.Fill);
