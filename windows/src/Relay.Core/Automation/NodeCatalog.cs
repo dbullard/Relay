@@ -93,7 +93,7 @@ public static class NodeCatalog
         new("moduleGroup.shure", "Shure Wireless", "Emit events from Shure wireless state (battery/RF/audio) to drive actions.", T, "mic", "shureTriggerConfigByNodeId", WirelessTrigger.Create),
         new("moduleGroup.sennheiser", "Sennheiser Wireless", "Emit events from Sennheiser wireless state (battery/RF/audio) to drive actions.", T, "mic", "sennheiserTriggerConfigByNodeId", WirelessTrigger.Create),
         new("moduleGroup.musicPlayer", "Music Player", "Fires when Spotify or Apple Music changes track, starts, pauses or closes.", T, "music", "musicTriggerConfigByNodeId",
-            () => New(("app", "spotify"), ("event", "trackChanged"), ("cooldownSeconds", 1.0))),
+            () => new JsonObject { ["app"] = "spotify", ["event"] = "trackChanged", ["cooldownSeconds"] = 1.0 }),
         new("moduleGroup.dawTransportTrigger", "DAW Transport", "Fires when a DAW Transport tile’s DAW starts or stops playing or recording.", T, "record", "dawTransportTriggerConfigByNodeId",
             () => New(("event", "playStarted"), ("cooldownSeconds", 0.0))),
         new("moduleGroup.proPresenterTrigger", "ProPresenter State", "Emit events when the ProPresenter slide, presentation, message, or timer changes.", T, "tv", "proPresenterTriggerConfigByNodeId",

@@ -15,7 +15,9 @@ final class WindowsDashboardContractTests: XCTestCase {
         XCTAssertEqual(payload.tabs[1].canvasSize, CGSize(width: 1280, height: 720))
 
         let tiles = payload.tabs[0].tiles
-        XCTAssertEqual(tiles.map(\.name), ["Clock", "Notes", "Host", "Service"])
+        XCTAssertEqual(tiles.map(\.name), [
+            "Clock", "Notes", "Host", "Service", "Screens", "Online", "Timecode", "Audio", "Wireless", "People", "Pages"
+        ])
 
         let group = try XCTUnwrap(payload.tabs[0].tileGroups.first)
         XCTAssertEqual(group.name, "Front")
@@ -47,6 +49,43 @@ final class WindowsDashboardContractTests: XCTestCase {
         XCTAssertEqual(host[1].timeConfig?.modeRaw, "countdown")
         XCTAssertEqual(host[1].timeConfig?.countdownSeconds, 600)
         XCTAssertEqual(host[2].timeConfig?.timerElapsedAlertThresholdSeconds, 300)
+    }
+
+    /// A module drops a setting it can't read instead of failing, so this saves the dashboard again
+    /// and checks that every module and every setting the Windows app wrote is still there.
+    func testKeepsEveryModuleSettingMadeOnWindows() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "made-on-windows", withExtension: "relay"))
+        let data = try Data(contentsOf: url)
+        let tiles = try JSONDecoder().decode(DashboardDocument.Payload.self, from: data).tabs[0].tiles
+        for module in tiles.flatMap({ $0.modules ?? [] }) {
+            if case .unsupported(let payload) = module.kind { XCTFail("can't read \(payload)") }
+        }
+
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let written = try XCTUnwrap((root["tabs"] as? [[String: Any]])?.first?["tiles"] as? [[String: Any]])
+        let kept = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(tiles)) as? [[String: Any]])
+        XCTAssertEqual(kept.count, written.count)
+        var lost: [String] = []
+        for (before, after) in zip(written, kept) {
+            let name = before["name"] as? String ?? ""
+            compare(before["modules"] as Any, after["modules"], at: name, into: &lost)
+        }
+        XCTAssertEqual(lost, [], "\n" + lost.joined(separator: "\n"))
+    }
+
+    private func compare(_ written: Any, _ kept: Any?, at path: String, into lost: inout [String]) {
+        switch (written, kept) {
+        case (let a as [String: Any], let b as [String: Any]):
+            for key in a.keys.sorted() { compare(a[key]!, b[key], at: "\(path).\(key)", into: &lost) }
+        case (let a as [Any], let b as [Any]) where a.count == b.count:
+            for (index, value) in a.enumerated() { compare(value, b[index], at: "\(path)[\(index)]", into: &lost) }
+        case (let a as [Any], nil) where a.isEmpty: break
+        case (let a as [String: Any], nil) where a.isEmpty: break
+        case (let a as String, nil) where a.isEmpty: break
+        case (let a as NSNumber, let b as NSNumber) where abs(a.doubleValue - b.doubleValue) < 0.0001: break
+        case (let a as String, let b as String) where a == b: break
+        default: lost.append("\(path): \(written) became \(kept.map { "\($0)" } ?? "nothing")")
+        }
     }
 
     func testReadsAPlanLoadedOnWindows() throws {
