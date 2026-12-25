@@ -1,26 +1,19 @@
 namespace Relay.Core.Audio;
 
 /// <summary>
-/// Listens to one input for every tile that shows it. When the device goes away or won't open, everyone is told
-/// once, and it's tried again every two seconds. The events come on the device's own thread.
+/// Measures one input for every tile that shows it. When the device goes away or won't open, everyone is told
+/// once. The events come on the device's own thread.
 /// </summary>
 public sealed class AudioMonitor : IDisposable
 {
     private const int LongWindow = 8;
-    private static readonly TimeSpan Lost = TimeSpan.FromSeconds(1.5), Retry = TimeSpan.FromSeconds(2);
 
     private readonly Lock gate = new();
-    private readonly IAudioCapture capture;
     private readonly Func<DateTimeOffset> now;
-    private readonly Timer watchdog;
+    private readonly AudioLine line;
     private readonly List<Listener> listeners = [];
-    private Task device = Task.CompletedTask;
-    private IDisposable? open;
-    private string? deviceId;
-    private int channel, generation;
     private double calibration, rate, aEnergy, cEnergy, zEnergy, samples;
     private SplMeterDsp? meter;
-    private DateTimeOffset heardAt, triedAt;
     private bool lost, disposed;
 
     // Sound for the spectrum, newest last.
@@ -37,15 +30,14 @@ public sealed class AudioMonitor : IDisposable
 
     public AudioMonitor(AudioInput input, IAudioCapture capture, Func<DateTimeOffset> now)
     {
-        (this.capture, this.now, InputId, deviceId, channel, calibration) = (capture, now, input.Id, input.DeviceId, input.Channel, input.Calibration);
-        Open();
-        watchdog = new(_ => Check(), null, 1000, 1000);
+        (this.now, InputId, calibration) = (now, input.Id, input.Calibration);
+        line = new(capture, now, input.DeviceId, input.Channel, Hear, Lose);
     }
 
     public string InputId { get; }
 
     /// <summary>Why the device isn't open, or null.</summary>
-    public string? Failure { get; private set; }
+    public string? Failure => line.Failure;
 
     /// <summary>The last thing measured, or null before there was any.</summary>
     public SplReading? Reading { get; private set; }
@@ -53,14 +45,12 @@ public sealed class AudioMonitor : IDisposable
     /// <summary>Takes a changed input. Only another device or channel interrupts the sound.</summary>
     public void Update(AudioInput input)
     {
-        lock (gate)
-        {
-            calibration = input.Calibration;
-            if (input.DeviceId == deviceId && input.Channel == channel) return;
-            (deviceId, channel) = (input.DeviceId, input.Channel);
-        }
-        Open();
+        lock (gate) calibration = input.Calibration;
+        line.Use(input.DeviceId, input.Channel);
     }
+
+    /// <summary>Notices a device that went quiet, and tries it again.</summary>
+    public void Check() => line.Check();
 
     /// <summary>Hands over the spectrum about 23 times a second at 48 kHz, and null when the sound stops.</summary>
     public IDisposable Listen(string resolution, Action<Spectrum?> heard)
@@ -86,60 +76,13 @@ public sealed class AudioMonitor : IDisposable
         public void Dispose() => leave();
     }
 
-    // The device
-
-    /// <summary>Opening can take seconds, or wait on a driver, so it happens elsewhere, one at a time.</summary>
-    private void Open()
-    {
-        lock (gate)
-        {
-            int mine = ++generation;
-            triedAt = heardAt = now();
-            device = device.ContinueWith(_ =>
-            {
-                open?.Dispose();
-                open = null;
-                string? id;
-                int number;
-                lock (gate)
-                {
-                    if (disposed || mine != generation) return;
-                    (id, number) = (deviceId, channel);
-                }
-                string? failure = null;
-                try { open = capture.Open(id, number, (heard, at) => { if (mine == generation) Hear(heard, at); }); }
-                catch (AudioException e) { failure = e.Message; }
-                lock (gate)
-                {
-                    Failure = failure;
-                    heardAt = now();
-                }
-                if (failure is not null) Lose();
-            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
-        }
-    }
-
-    /// <summary>Notices a device that went quiet, and tries it again.</summary>
-    public void Check()
-    {
-        bool quiet, again;
-        lock (gate)
-        {
-            if (disposed || !device.IsCompleted) return;
-            quiet = open is null || now() - heardAt > Lost;
-            again = quiet && now() - triedAt >= Retry;
-        }
-        if (quiet) Lose();
-        if (again) Open();
-    }
-
     private void Lose()
     {
         Listener[] told;
         SplReading reading;
         lock (gate)
         {
-            if (lost || disposed) return;
+            if (disposed) return;
             lost = true;
             told = [.. listeners];
             Reading = reading = new() { IsLost = true, At = now(), Calibration = calibration, AEnergy = aEnergy, CEnergy = cEnergy, ZEnergy = zEnergy, Samples = samples };
@@ -152,15 +95,13 @@ public sealed class AudioMonitor : IDisposable
 
     private void Hear(ReadOnlySpan<float> heard, double at)
     {
-        if (heard.Length == 0 || at <= 0) return;
         SplReading reading;
         Spectrum? spectrum = null;
         Listener[] told = [];
         lock (gate)
         {
             if (disposed) return;
-            heardAt = now();
-            Failure = null;
+            var heardAt = now();
             // The levels from before a gap are old news.
             if (lost || at != rate || meter is null) meter = new(at);
             lost = false;
@@ -200,7 +141,7 @@ public sealed class AudioMonitor : IDisposable
     {
         // The long stretch changes slowly, so every fourth time is enough.
         if (written >= longAnalyzer!.Size && (low is null || ++sinceLow >= 4)) (low, sinceLow) = (longAnalyzer.Analyze(ring, written), 0);
-        return new(analyzer!.Analyze(ring, written), low, rate, calibration, heardAt);
+        return new(analyzer!.Analyze(ring, written), low, rate, calibration, now());
     }
 
     /// <summary>Analyzes as finely as the most demanding tile asks for.</summary>
@@ -216,13 +157,11 @@ public sealed class AudioMonitor : IDisposable
 
     public void Dispose()
     {
-        watchdog.Dispose();
+        line.Dispose();
         lock (gate)
         {
             disposed = true;
-            generation++;
             listeners.Clear();
-            device = device.ContinueWith(_ => { open?.Dispose(); open = null; }, TaskScheduler.Default);
         }
     }
 }

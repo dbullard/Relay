@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Avalonia.Threading;
 
@@ -17,10 +18,10 @@ public interface IMidiPorts : IDisposable
     bool Send(byte[] message, int? destination);
 
     /// <summary>
-    /// Listens to every input until the result is disposed. <paramref name="received"/> gets the port's name and one
-    /// complete message, SysEx included, on the window's thread.
+    /// Listens to every input until the result is disposed. <paramref name="received"/> gets the port's name, one
+    /// complete message, SysEx included, and how long ago it came in. It's called on the window's thread.
     /// </summary>
-    IDisposable Listen(Action<string, byte[]> received);
+    IDisposable Listen(Action<string, byte[], TimeSpan> received);
 
     /// <summary>Notices devices that were plugged in or taken out. Called every few seconds.</summary>
     void Refresh();
@@ -29,14 +30,14 @@ public interface IMidiPorts : IDisposable
 /// <summary>MIDI through Windows' own winmm. Elsewhere there are no ports.</summary>
 public sealed class WindowsMidiPorts : IMidiPorts
 {
-    private const string Synth = "Microsoft GS Wavetable Synth";
+    public const string Synth = "Microsoft GS Wavetable Synth";
     private const int BufferSize = 4096, BufferCount = 4;
     private const uint CallbackFunction = 0x30000, InData = 0x3C3, InLongData = 0x3C4, Done = 1;
 
     private readonly Dictionary<string, IntPtr> outputs = [];
     private readonly List<(IntPtr Header, IntPtr Data, IntPtr Output)> sending = [];
     private readonly List<Input> inputs = [];
-    private readonly List<Action<string, byte[]>> listeners = [];
+    private readonly List<Action<string, byte[], TimeSpan>> listeners = [];
     // Kept here so the garbage collector never takes the callback while Windows can still call it.
     private readonly InputCallback callback;
     private List<string> openedInputs = [];
@@ -163,7 +164,7 @@ public sealed class WindowsMidiPorts : IMidiPorts
         public List<byte> SysEx { get; } = [];
     }
 
-    public IDisposable Listen(Action<string, byte[]> received)
+    public IDisposable Listen(Action<string, byte[], TimeSpan> received)
     {
         listeners.Add(received);
         if (listeners.Count == 1) OpenInputs();
@@ -224,11 +225,13 @@ public sealed class WindowsMidiPorts : IMidiPorts
     /// <summary>Runs on a thread of Windows' own, which mustn't call back into winmm: everything moves to the window's thread.</summary>
     private void OnInput(IntPtr handle, uint kind, nint index, IntPtr first, IntPtr second)
     {
+        // The window can be busy for a moment, and timecode has to know when it really came.
+        long at = Stopwatch.GetTimestamp();
         if (kind == InData)
         {
             uint packed = (uint)(ulong)first;
             var bytes = new[] { (byte)packed, (byte)(packed >> 8), (byte)(packed >> 16) }[..LengthOf((byte)packed)];
-            Dispatcher.UIThread.Post(() => Received(handle, (int)index, bytes));
+            Dispatcher.UIThread.Post(() => Received(handle, (int)index, bytes, at));
         }
         else if (kind == InLongData)
         {
@@ -246,15 +249,15 @@ public sealed class WindowsMidiPorts : IMidiPorts
                 if (part[^1] != 0xF7) return;
                 byte[] whole = [.. input.SysEx];
                 input.SysEx.Clear();
-                Received(handle, (int)index, whole);
+                Received(handle, (int)index, whole, at);
             });
         }
     }
 
-    private void Received(IntPtr handle, int index, byte[] message)
+    private void Received(IntPtr handle, int index, byte[] message, long at)
     {
         if (index >= inputs.Count || inputs[index].Handle != handle) return;
-        foreach (var listener in listeners.ToList()) listener(inputs[index].Name, message);
+        foreach (var listener in listeners.ToList()) listener(inputs[index].Name, message, Stopwatch.GetElapsedTime(at));
     }
 
     public static int LengthOf(byte status) => status switch

@@ -35,14 +35,14 @@ public static class ModuleCatalog
         new("document", "Document", "PDF document", Utility, Icons.Document, ModuleModel.CreateDocument),
         new("webpage", "Webpage", "Single webpage view with optional auto-refresh", Utility, Icons.Globe, ModuleModel.CreateWebpage),
         new("button", "Button", "Trigger OSC, MIDI, or internal commands", Utility, Icons.PlaySquare, ModuleModel.CreateButton),
-        new("timecode", "Timecode", "MIDI timecode display", Utility, Icons.Clock),
+        new("timecode", "Timecode", "MIDI timecode display", Utility, Icons.Clock, ModuleModel.CreateTimecode),
         new("dbReader", "SPL Meter", "SPL-style meter with A/C/Z weighting", Audio, Icons.Wave, ModuleModel.CreateSplMeter),
         new("rta", "RTA", "Real-time octave-band frequency analyzer (1-oct to 1/48-oct)", Audio, Icons.Wave, ModuleModel.CreateRta),
         new("spectrograph", "Spectrograph", "Scrolling waterfall frequency display", Audio, Icons.Wave, ModuleModel.CreateSpectrograph),
         new("consoleMeters", "Console Meters", "Live meters from X32, M32, DiGiCo or KLANG", Audio, Icons.Tabs, ModuleModel.CreateConsoleMeters),
         new("klangCue", "KLANG Cue", "One-tap Engineer Cue buttons for each KLANG in-ear mix", Audio, Icons.Wave, ModuleModel.CreateKlangCue),
         new("musicPlayer", "Music Player", "Play, skip, volume and fades for Spotify or Apple Music", Audio, Icons.Play),
-        new("dawTransport", "DAW Transport", "Pro Tools HUI and generic HUI transport control", Audio, Icons.Pause),
+        new("dawTransport", "DAW Transport", "Pro Tools HUI and generic HUI transport control", Audio, Icons.Pause, ModuleModel.CreateDawTransport),
         new("liveTranscription", "Live Transcription", "Single-input speech-to-text with triggers", Audio, Icons.Text),
     }.OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
 

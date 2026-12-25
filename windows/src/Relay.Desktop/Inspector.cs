@@ -168,6 +168,8 @@ public sealed class Inspector : UserControl
             "consoleMeters" => moreCards.Meters(module),
             "klangCue" => moreCards.Klang(module),
             "dbReader" => moreCards.SplMeter(module),
+            "timecode" => moreCards.Timecode(module),
+            "dawTransport" or "proToolsTransport" => moreCards.DawTransport(module),
             "rta" => moreCards.Rta(module),
             "spectrograph" => moreCards.Spectrograph(module),
             "webpage" => moreCards.Webpage(module),

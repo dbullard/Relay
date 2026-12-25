@@ -312,8 +312,8 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
     public JsonObject Config(string key)
     {
         if (Json.Obj(key) is { } config) return config;
-        // Relay for Mac can only read a Shure tile with every setting there.
-        var created = key == "shureConfig" ? ShureDefaults() : new JsonObject();
+        // Relay for Mac can only read these with every setting there.
+        var created = key switch { "shureConfig" => ShureDefaults(), "timecodeConfig" => TimecodeDefaults(), _ => new JsonObject() };
         Json[key] = created;
         return created;
     }
@@ -436,6 +436,26 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
         ["type"] = "klangCue",
         ["klangCue"] = new JsonObject { ["columns"] = 0, ["showsOffButton"] = true, ["tapCuedMixToTurnOff"] = true, ["worksWhileEditing"] = false },
     });
+
+    public static JsonObject CreateTimecode()
+    {
+        var module = Create(new JsonObject { ["type"] = "timecode" });
+        module["timecodeConfig"] = TimecodeDefaults();
+        return module;
+    }
+
+    private static JsonObject TimecodeDefaults() => new() { ["timecodeMIDISourceID"] = -1, ["showHeader"] = true };
+
+    public static JsonObject CreateDawTransport()
+    {
+        var module = Create(new JsonObject { ["type"] = "dawTransport" });
+        module["dawTransportConfig"] = new JsonObject
+        {
+            ["dawType"] = "proToolsHUI", ["connectionName"] = "", ["commandMode"] = "hui", ["displayMode"] = "automatic", ["appendMTCToDAWDisplay"] = false,
+            ["showHeader"] = true, ["showTimer"] = true, ["showTransportButtons"] = true, ["showDebugUI"] = false,
+        };
+        return module;
+    }
 
     public static JsonObject CreateSplMeter() => Create(new JsonObject
     {

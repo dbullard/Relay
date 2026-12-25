@@ -216,6 +216,9 @@ public sealed class Shared<TKey, T>(Func<TKey, T> start) where TKey : notnull wh
 
     public IEnumerable<T> Running => open.Values.Select(o => o.Value);
 
+    /// <summary>The one that's open now, without holding it.</summary>
+    public T? Peek(TKey key) => open.TryGetValue(key, out var found) ? found.Value : default;
+
     public Lease Hold(TKey key)
     {
         open[key] = open.TryGetValue(key, out var found) ? (found.Value, found.Holders + 1) : (start(key), 1);

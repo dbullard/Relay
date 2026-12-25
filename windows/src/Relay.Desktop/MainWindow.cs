@@ -45,7 +45,9 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
         Modules.Gear ??= Gear.Default();
         var midi = Modules.Midi ?? new WindowsMidiPorts();
-        Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, Modules.Output ?? new AutomationOutput(midi));
+        var output = Modules.Output ?? new AutomationOutput(midi);
+        Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output);
+        Modules.SendMidi = output.SendMidi;
         Modules.Gear.ShowAlerts = ShowAlerts;
         Modules.OpenSettings = OpenSettings;
         Modules.OpenRosters = OpenRosters;

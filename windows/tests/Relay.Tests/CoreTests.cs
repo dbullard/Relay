@@ -297,6 +297,13 @@ public static class MadeOnWindows
             ("showsEmptyLayers", false), ("endWarningSeconds", 10), ("pollIntervalSeconds", 2.5), ("layerSelection", new JsonObject { ["all"] = new JsonObject() })));
 
         session.AddTile();
+        session.EditTile("x", t => t.Name = "Timecode");
+        add(ModuleModel.CreateTimecode(), m => Set(m.Config("timecodeConfig"), ("timecodeMIDISourceID", 12345), ("showHeader", false)));
+        add(ModuleModel.CreateTimecode(), m => Set(m.Config("timecodeConfig"), ("ltcDeviceUID", "{0.0.1.00000000}.{interface}"), ("ltcChannel", 3), ("ltcDeviceName", "Interface")));
+        add(ModuleModel.CreateDawTransport(), m => Set(m.Config("dawTransportConfig"), ("dawType", "genericHUI"), ("connectionName", "Playback"), ("midiInputSourceID", 12345), ("midiOutputDestinationID", 2147483647),
+            ("appendMTCToDAWDisplay", true), ("showDebugUI", true)));
+
+        session.AddTile();
         session.EditTile("x", t => t.Name = "Audio");
         add(ModuleModel.CreateSplMeter(), m => Set(m.Settings, ("inputID", profile), ("weighting", "ca"), ("timeWeighting", "slow"), ("averagingEnabled", true), ("averagingWindowSeconds", 300.0), ("publishHz", 5.0),
             ("limitColorEnabled", true), ("limitColorNormal", new RelayColor(0, 1, 0).ToJson()), ("limitColorWarning", new RelayColor(1, 1, 0).ToJson()), ("limitColorAlert", new RelayColor(1, 0, 0).ToJson()), ("caUpperLimit", 14.5)));

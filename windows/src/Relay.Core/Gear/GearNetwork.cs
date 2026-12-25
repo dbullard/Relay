@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
@@ -45,6 +46,9 @@ public sealed class GearNetwork
         };
 
     public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+
+    /// <summary>Nanoseconds on a clock that never jumps, as the one on the wall can. Timecode counts on it.</summary>
+    public Func<long> Clock { get; init; } = () => (long)(Stopwatch.GetTimestamp() * (1e9 / Stopwatch.Frequency));
 
     /// <summary>Waits, and comes back early instead of throwing when stopped.</summary>
     public Func<TimeSpan, CancellationToken, Task> Wait { get; init; } = async (time, stop) =>

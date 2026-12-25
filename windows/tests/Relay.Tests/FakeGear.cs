@@ -34,6 +34,7 @@ public sealed class FakeGear : HttpMessageHandler
     public FakeGear() => Network = new(this)
     {
         Now = () => Now,
+        Clock = () => (Now - DateTimeOffset.UnixEpoch).Ticks * 100,
         // Real waits, made short.
         Wait = async (_, stop) =>
         {

@@ -117,7 +117,7 @@ public sealed class Automations : IDisposable
         _ = Runtime.Osc(message, port, port == OscPort);
     }
 
-    private void OnMidi(string source, byte[] message)
+    private void OnMidi(string source, byte[] message, TimeSpan ago)
     {
         // Clock and active sensing arrive many times a second and no trigger uses them.
         if (message[0] is 0xF8 or 0xFE) return;

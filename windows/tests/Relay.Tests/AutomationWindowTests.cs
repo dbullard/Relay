@@ -18,20 +18,26 @@ namespace Relay.Tests;
 /// <summary>MIDI devices that aren't there.</summary>
 public sealed class FakeMidi : IMidiPorts
 {
-    private Action<string, byte[]>? received;
+    private readonly List<Action<string, byte[], TimeSpan>> listeners = [];
 
-    public IReadOnlyList<MidiPort> Inputs { get; } = [new(1, "Test Keys")];
+    public IReadOnlyList<MidiPort> Inputs { get; } = WindowsMidiPorts.Ports(["Test Keys", "Pro Tools"]);
     public IReadOnlyList<MidiPort> Outputs { get; } = [new(2, "Test Desk")];
-    public bool IsListening => received is not null;
+    public bool IsListening => listeners.Count > 0;
     public bool Send(byte[] message, int? destination) => throw new InvalidOperationException("The app sends through its output, which the tests replace.");
 
-    public IDisposable Listen(Action<string, byte[]> received)
+    public IDisposable Listen(Action<string, byte[], TimeSpan> received)
     {
-        this.received = received;
-        return new Stop(() => this.received = null);
+        listeners.Add(received);
+        return new Stop(() => listeners.Remove(received));
     }
 
-    public void Play(params byte[] message) => received?.Invoke("Test Keys", message);
+    public void Play(params byte[] message) => PlayFrom("Test Keys", message);
+
+    public void PlayFrom(string port, params byte[] message)
+    {
+        foreach (var received in listeners.ToList()) received(port, message, TimeSpan.Zero);
+    }
+
     public void Refresh() { }
     public void Dispose() { }
 

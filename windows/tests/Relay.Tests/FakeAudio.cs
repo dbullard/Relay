@@ -40,4 +40,15 @@ public sealed class FakeAudio(FakeGear gear) : IAudioCapture
             foreach (var (_, _, heard) in open.Values) heard(samples, rate);
         }
     }
+
+    /// <summary>Plays recorded sound into every open input.</summary>
+    public void Send(float[] sound, double rate = 48000)
+    {
+        for (int at = 0; at < sound.Length; at += 480)
+        {
+            var block = sound.AsSpan(at, Math.Min(480, sound.Length - at));
+            gear.Now += TimeSpan.FromSeconds(block.Length / rate);
+            foreach (var (_, _, heard) in open.Values) heard(block, rate);
+        }
+    }
 }

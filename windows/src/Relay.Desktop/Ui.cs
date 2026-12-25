@@ -21,6 +21,7 @@ public static class Ui
     public static readonly IBrush Primary = White(0.92), Secondary = White(0.6), Tertiary = White(0.35);
     public static readonly IBrush Panel = new SolidColorBrush(Color.FromArgb(0xF5, 0x1C, 0x1C, 0x1E)).ToImmutable();
     public static readonly IBrush Solid = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2C)).ToImmutable();
+    public static readonly IBrush Green = new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x58)).ToImmutable();
     public static readonly IBrush Red = new SolidColorBrush(Color.FromRgb(0xFF, 0x45, 0x3A)).ToImmutable();
     public static readonly IBrush Hairline = White(0.12), Fill = White(0.08), Selected = White(0.16), Clear = Brushes.Transparent;
 

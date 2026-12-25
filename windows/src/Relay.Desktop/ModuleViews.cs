@@ -71,6 +71,16 @@ public sealed class ModuleContext
     public IMidiPorts? Midi { get; init; }
     public Relay.Core.Automation.IAutomationOutput? Output { get; init; }
 
+    /// <summary>Sends for a tile someone pressed. False when the destination isn't there. The window sets it before anything is drawn.</summary>
+    public Func<byte[], int?, bool> SendMidi { get; set; } = (_, _) => false;
+
+    /// <summary>Timecode from MIDI and from sound, shared by every tile that reads the same one.</summary>
+    public Timecodes Timecodes => timecodes ??= new(Automations.Midi, Gear);
+    private Timecodes? timecodes;
+
+    /// <summary>The DAWs that DAW Transport tiles are connected to.</summary>
+    public DawTransports Daws { get; }
+
     /// <summary>Asks before a reset in Live Mode, where a stray click would lose the time.</summary>
     public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
 
@@ -80,6 +90,7 @@ public sealed class ModuleContext
     public ModuleContext()
     {
         Meters = new(this);
+        Daws = new(this);
         timer.Tick += (_, _) => Tick?.Invoke();
         timer.Start();
     }
@@ -98,6 +109,7 @@ public sealed class ModuleContext
         TeamTabs.Clear();
         HiddenInputs.Clear();
         Meters.Clear();
+        Daws.Clear();
         Web.Clear();
     }
 
@@ -154,6 +166,8 @@ public static class ModuleViews
         "dbReader" => new SplMeterView(module, tile, context),
         "rta" => new RtaView(module, context),
         "spectrograph" => new SpectrographView(module, tab, context),
+        "timecode" => new TimecodeView(module, tile, context),
+        "dawTransport" or "proToolsTransport" => new DawTransportView(module, tile, context),
         "webpage" => new WebpageView(module, context),
         "document" => new DocumentView(module, context),
         "button" => new ButtonView(module, tile, context),
