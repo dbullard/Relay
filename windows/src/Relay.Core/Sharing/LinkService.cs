@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Relay.Core.Automation;
 
 namespace Relay.Core;
 
@@ -61,6 +62,10 @@ public sealed record LinkTiming
     public TimeSpan PeerLost { get; init; } = TimeSpan.FromSeconds(20);
     public TimeSpan PairingAnswer { get; init; } = TimeSpan.FromSeconds(30);
     public int MissesUntilLost { get; init; } = 8;
+    /// <summary>How long after starting the other computers have usually been heard.</summary>
+    public TimeSpan Settle { get; init; } = TimeSpan.FromSeconds(4);
+    /// <summary>A computer that doesn't answer for this long no longer keeps this one from running the automations.</summary>
+    public TimeSpan Silent { get; init; } = TimeSpan.FromSeconds(15);
 }
 
 /// <summary>
@@ -77,7 +82,9 @@ public sealed class LinkService : IDisposable
     private sealed class Contact(Peer peer)
     {
         public Peer Peer = peer;
-        public DateTimeOffset LastSeen, HealthAt;
+        public DateTimeOffset LastSeen, HealthAt, AnsweredAt;
+        public bool? TakesTriggers;
+        public Dictionary<string, HashSet<string>> AutomatedButtons = [];
         public bool IsPolling, HasAnswered;
         public LinkHealth Health = LinkHealth.Checking;
         public IReadOnlyList<TabManifest> Shared = [];
@@ -146,6 +153,17 @@ public sealed class LinkService : IDisposable
     public bool IsOn => store.IsOn;
     public int? ListeningPort => server?.Port;
     public string? StartProblem { get; private set; }
+    public DateTimeOffset? StartedAt { get; private set; }
+    public LinkTiming Timing => timing;
+
+    /// <summary>Set by whoever runs the automations: holds or resumes them for a dashboard. False when they don't run here.</summary>
+    public Func<string, bool, bool>? HoldAsked { get; set; }
+    /// <summary>Takes a trigger for a dashboard. False when its automations don't run here.</summary>
+    public Func<string, HeardTrigger, bool>? TriggerPassed { get; set; }
+    /// <summary>Presses a button on a shared tab, by group, module and button. Null when it isn't here, or whether it started anything.</summary>
+    public Func<string, string, string, bool?>? ButtonPassed { get; set; }
+    /// <summary>The buttons on a shared tab that start an automation here.</summary>
+    public Func<string, IReadOnlyList<string>>? AutomatedButtons { get; set; }
 
     // Starting and stopping
 
@@ -154,13 +172,13 @@ public sealed class LinkService : IDisposable
         home = SynchronizationContext.Current ?? throw new InvalidOperationException("Sharing needs a thread of its own to run on.");
         if (!store.IsOn || running is not null) return;
         StartProblem = null;
-        running = new();
+        (running, StartedAt) = (new(), Now);
         try { server = LinkServer.Start(store.Port, Receive, listenOn); }
         catch (Exception e) when (e is InvalidOperationException or System.Net.Sockets.SocketException)
         {
             StartProblem = "Relay couldn't open a network port, so other computers can't reach this one.";
         }
-        try { nearby.Start(new(DeviceId, DeviceName, server?.Port ?? store.Port)); }
+        try { nearby.Start(Me); }
         catch (System.Net.Sockets.SocketException)
         {
             StartProblem = "Relay couldn't look for other computers. Another program may be blocking the network.";
@@ -173,7 +191,7 @@ public sealed class LinkService : IDisposable
     {
         if (running is null) return;
         running.Cancel();
-        running = null;
+        (running, StartedAt) = (null, null);
         nearby.Stop();
         server?.Dispose();
         server = null;
@@ -225,7 +243,7 @@ public sealed class LinkService : IDisposable
         if (!contacts.TryGetValue(peer.DeviceId, out var contact))
         {
             if (contacts.Count >= MaxPeers) return;
-            contacts[peer.DeviceId] = contact = new(peer);
+            contacts[peer.DeviceId] = contact = new(peer) { AnsweredAt = Now };
         }
         else if (contact.Peer == peer)
         {
@@ -305,6 +323,12 @@ public sealed class LinkService : IDisposable
                     404 => LinkHealth.Older,
                     _ => LinkHealth.NotAnswering,
                 };
+                if (health == LinkHealth.Connected)
+                {
+                    bool takes = Texts(Parse(answer.Body)?["features"]).Contains("triggerFireHandoff");
+                    changed |= takes != contact.TakesTriggers;
+                    contact.TakesTriggers = takes;
+                }
                 changed |= health != contact.Health;
                 contact.Health = health;
             }
@@ -314,7 +338,7 @@ public sealed class LinkService : IDisposable
             contact.HasAnswered = tabs.Status == 200;
             if (tabs.Status == 200)
             {
-                contact.LastSeen = Now;
+                contact.LastSeen = contact.AnsweredAt = Now;
                 var node = ParseNode(tabs.Body);
                 var list = (node as JsonArray ?? (node as JsonObject)?.Arr("manifests") ?? []).Select(TabManifest.From).OfType<TabManifest>()
                     .Where(m => m.DeviceId == id).ToList();
@@ -323,6 +347,7 @@ public sealed class LinkService : IDisposable
                 var open = ((node as JsonObject)?.Obj("liveSubscribersByGroupID") ?? []).ToDictionary(p => p.Key, p => Texts(p.Value).ToHashSet());
                 changed |= open.Count != contact.Subscribers.Count || open.Any(o => !contact.Subscribers.TryGetValue(o.Key, out var was) || !was.SetEquals(o.Value));
                 contact.Subscribers = open;
+                contact.AutomatedButtons = ((node as JsonObject)?.Obj("automatedButtonIDsByGroupID") ?? []).ToDictionary(p => p.Key, p => Texts(p.Value).ToHashSet(StringComparer.OrdinalIgnoreCase));
                 if (linked) await CatchUp(contact, token);
             }
             if (linked)
@@ -408,14 +433,15 @@ public sealed class LinkService : IDisposable
             case ("GET", "/peer/v1"):
                 return LinkResponse.Json(new JsonObject
                 {
-                    ["version"] = appVersion, ["features"] = new JsonArray("syncedTabs", "unlink"), ["trustsYou"] = sender is not null, ["sharesVariablesWithYou"] = false,
+                    ["version"] = appVersion, ["features"] = new JsonArray("syncedTabs", "unlink", "wordTriggerHandoff", "triggerFireHandoff", "buttonPress"), ["trustsYou"] = sender is not null, ["sharesVariablesWithYou"] = false,
                 });
             case ("GET", "/syncedTabs"): return SharedList(r, sender);
             case ("GET", "/sharedTabs"): return LinkResponse.Json(new JsonArray(Offers().Select(o => (JsonNode)o.ToJson()).ToArray()));
         }
         if (r.Method is not ("GET" or "POST")) return LinkResponse.Json("""{"error":"method_not_allowed"}""", 405);
         string[] path = r.Path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
-        bool known = (r.Method, path) is ("POST", ["pair", "unlink"] or ["syncedTab", "push"] or ["syncedTab", "stop"]) or (_, ["syncedPresence"])
+        bool known = (r.Method, path) is ("POST", ["pair", "unlink"] or ["syncedTab", "push"] or ["syncedTab", "stop"]
+                or ["automation", "hold" or "triggerFire" or "wordTrigger" or "buttonPress", "v1"]) or (_, ["syncedPresence"])
             or ("GET", ["syncedTab" or "sharedTab" or "sharedTabBundle" or "sharedTabRender" or "localFile", _]);
         if (!known) return LinkResponse.NotFound;
         if (sender is null) return LinkResponse.Unauthorized;
@@ -427,6 +453,18 @@ public sealed class LinkService : IDisposable
                 unlinkedBy[sender] = CleanName(body!.Str("deviceName") ?? NameOf(sender));
                 Drop(sender);
                 return LinkResponse.Json("""{"ok":true}""");
+            case ["automation", "buttonPress", _]:
+                if (body!.Str("groupID") is not { } pressedIn || body!.Str("moduleID") is not { } module || body!.Str("buttonID") is not { } button) return LinkResponse.BadRequest;
+                return ButtonPassed?.Invoke(pressedIn, module, button) is { } ran ? LinkResponse.Json(new JsonObject { ["ran"] = ran }.ToJsonString(), ran ? 202 : 200) : Conflict;
+            case ["automation", var what, _]:
+                if (body!.Str("dashboardID") is not { } dashboard) return LinkResponse.BadRequest;
+                bool? taken = what switch
+                {
+                    "hold" => body!.Bool("isHeld") is { } hold ? HoldAsked?.Invoke(dashboard, hold) ?? false : null,
+                    "wordTrigger" => HeardTrigger.FromWord(body!) is { } word ? TriggerPassed?.Invoke(dashboard, word) ?? false : null,
+                    _ => HeardTrigger.From(body!) is { } fire ? TriggerPassed?.Invoke(dashboard, fire) ?? false : null,
+                };
+                return taken is null ? LinkResponse.BadRequest : taken == true ? LinkResponse.Json("""{"ok":true}""", 202) : Conflict;
             case ["syncedTab", "push"]:
                 if (TabSnapshot.From(body) is not { } pushed) return LinkResponse.BadRequest;
                 bool applied = groups.TryGetValue(pushed.GroupId, out var to) && !(to.IsUncompared && (to.HostId is null || to.HostId == sender)) && Take(to, pushed);
@@ -467,6 +505,8 @@ public sealed class LinkService : IDisposable
         }
     }
 
+    private static LinkResponse Conflict => LinkResponse.Json("""{"error":"conflict"}""", 409);
+
     private LinkResponse SharedList(LinkRequest r, string? sender)
     {
         if (sender is not null)
@@ -479,13 +519,16 @@ public sealed class LinkService : IDisposable
                 if (isNew) Changed?.Invoke();
             }
         var hosted = groups.Values.Where(g => g is { IsHost: true, Snapshot: not null }).ToList();
-        return LinkResponse.Json(new JsonObject
+        var list = new JsonObject
         {
             ["manifests"] = new JsonArray(hosted.Select(g => Manifest(g.Snapshot!)).OfType<JsonNode>().ToArray()),
             // A computer that isn't linked sees which tabs there are, not who has them open.
             ["liveSubscribersByGroupID"] = new JsonObject(hosted.Select(g => KeyValuePair.Create(g.Id,
                 (JsonNode?)new JsonArray(sender is null ? [] : OpenOn(g.Id).Select(id => (JsonNode)id).ToArray())))),
-        });
+        };
+        if (sender is not null && AutomatedButtons is { } buttons)
+            list["automatedButtonIDsByGroupID"] = new JsonObject(hosted.Select(g => KeyValuePair.Create(g.Id, (JsonNode?)new JsonArray(buttons(g.Id).Select(id => (JsonNode)id).ToArray()))));
+        return LinkResponse.Json(list);
     }
 
     private readonly Dictionary<string, (TabSnapshot, JsonObject)> manifests = [];
@@ -512,10 +555,10 @@ public sealed class LinkService : IDisposable
         return nonces.TryAdd($"{id}|{nonce}", Now) ? id : null;
     }
 
-    private async Task<(int Status, byte[] Body)> Send(Peer peer, string method, string target, byte[]? body = null, bool sign = true, byte[]? secret = null, CancellationToken token = default)
+    private async Task<(int Status, byte[] Body)> Send(Peer peer, string method, string target, byte[]? body = null, bool sign = true, byte[]? secret = null, TimeSpan? limit = null, CancellationToken token = default)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(TimeSpan.FromSeconds(method == "GET" && !target.StartsWith("/localFile", StringComparison.Ordinal) ? 5 : 20));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        stop.CancelAfter(limit ?? TimeSpan.FromSeconds(method == "GET" && !target.StartsWith("/localFile", StringComparison.Ordinal) ? 5 : 20));
         using var request = new HttpRequestMessage(new(method), new Uri($"http://{peer.Address}{target}")) { Version = HttpVersion.Version11 };
         body ??= [];
         if (method == "POST")
@@ -535,8 +578,8 @@ public sealed class LinkService : IDisposable
         }
         try
         {
-            using var response = await http.SendAsync(request, limit.Token);
-            return ((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(limit.Token));
+            using var response = await http.SendAsync(request, stop.Token);
+            return ((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(stop.Token));
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or ObjectDisposedException) { return (0, []); }
     }
@@ -879,6 +922,57 @@ public sealed class LinkService : IDisposable
         }
         return all;
     }
+
+    // Who runs a dashboard's automations
+
+    private AutomationAd? automation;
+    private Advert Me => new(DeviceId, DeviceName, server?.Port ?? store.Port, automation);
+
+    /// <summary>Tells the others which dashboard is open here, and whether its automations run here.</summary>
+    public void Announce(AutomationAd? ad)
+    {
+        if (ad == automation) return;
+        automation = ad;
+        if (running is not null) nearby.Change(Me);
+    }
+
+    /// <summary>
+    /// The linked computers that have a dashboard with automations open. One that no longer trusts this computer,
+    /// or stopped answering, can't be relied on to send, so it's left out.
+    /// </summary>
+    public IReadOnlyList<AutomationPeer> AutomationPeers => running is null ? [] :
+        (from c in LinkedContacts() where c.Peer.Automation is not null && c.Health != LinkHealth.NotTrusted && Now - c.AnsweredAt < timing.Silent
+         select new AutomationPeer(c.Peer.DeviceId, c.Peer.DeviceName, c.Peer.Automation!, c.TakesTriggers)).ToList();
+
+    /// <summary>Passes something to the computer that runs the automations. The answer is what went wrong, or null.</summary>
+    public async Task<string?> PassToRunner(string deviceId, string path, JsonObject body)
+    {
+        if (!contacts.TryGetValue(deviceId, out var contact)) return $"{NameOf(deviceId)} isn’t on the network.";
+        var (status, _) = await Send(contact.Peer, "POST", path, SharedTab.Bytes(body), limit: TimeSpan.FromSeconds(5));
+        return status == 409 ? $"{contact.Peer.DeviceName} doesn’t run this dashboard’s automations right now." : PassProblem(status, contact.Peer.DeviceName);
+    }
+
+    /// <summary>Passes a press on a joined tab to the computer that shares it. The answer is what went wrong, or null.</summary>
+    public async Task<string?> PassPress(string deviceId, string name, string groupId, string moduleId, string buttonId)
+    {
+        if (!contacts.TryGetValue(deviceId, out var contact)) return $"{name} isn’t on the network.";
+        var body = new JsonObject { ["groupID"] = groupId, ["moduleID"] = moduleId, ["buttonID"] = buttonId, ["fromDeviceName"] = "" };
+        var (status, _) = await Send(contact.Peer, "POST", "/automation/buttonPress/v1", SharedTab.Bytes(body), limit: TimeSpan.FromSeconds(5));
+        return status switch { 200 => null, 409 => $"{name} isn’t sharing this tab right now.", _ => PassProblem(status, name) };
+    }
+
+    private static string? PassProblem(int status, string name) => status switch
+    {
+        202 => null,
+        0 => $"{name} didn’t answer.",
+        401 or 403 => $"{name} doesn’t trust this computer. Link them again in Settings › Linked Computers.",
+        404 => $"{name} has Linked Computers turned off, or runs an older Relay.",
+        _ => $"{name} answered with an error ({status}).",
+    };
+
+    /// <summary>Whether a button on a joined tab starts an automation on the computer that shares it. Null when it hasn't said.</summary>
+    public bool? IsAutomated(string deviceId, string groupId, string buttonId) =>
+        contacts.TryGetValue(deviceId, out var c) && c.AutomatedButtons.TryGetValue(groupId, out var buttons) ? buttons.Contains(buttonId) : null;
 
     // Reading what others send
 

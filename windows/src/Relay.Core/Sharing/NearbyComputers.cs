@@ -7,10 +7,10 @@ using System.Text;
 namespace Relay.Core;
 
 /// <summary>Another computer with Relay open on this network.</summary>
-public sealed record Peer(string DeviceId, string DeviceName, string DeviceKind, IPEndPoint Address);
+public sealed record Peer(string DeviceId, string DeviceName, string DeviceKind, IPEndPoint Address, AutomationAd? Automation = null);
 
 /// <summary>What this computer tells the others about itself.</summary>
-public sealed record Advert(string DeviceId, string DeviceName, int Port);
+public sealed record Advert(string DeviceId, string DeviceName, int Port, AutomationAd? Automation = null);
 
 /// <summary>Finds the other computers and lets them find this one. Events can come on any thread.</summary>
 public interface INearbyComputers : IDisposable
@@ -19,6 +19,8 @@ public interface INearbyComputers : IDisposable
     /// <summary>A computer said it is going away.</summary>
     event Action<string>? Left;
     void Start(Advert advert);
+    /// <summary>Tells the others that something about this computer changed.</summary>
+    void Change(Advert advert);
     void Stop();
 }
 
@@ -39,6 +41,7 @@ public sealed class Bonjour : INearbyComputers
     private Advert? advert;
     private string instance = "", host = "";
     private int renames;
+    private readonly Dictionary<string, int> ports = new(StringComparer.OrdinalIgnoreCase);
     private Socket? socket;
     private CancellationTokenSource? stop;
 
@@ -59,6 +62,27 @@ public sealed class Bonjour : INearbyComputers
         var token = stop.Token;
         _ = Task.Run(() => Listen(token), token);
         _ = Task.Run(() => Repeat(token), token);
+    }
+
+    public void Change(Advert advert)
+    {
+        CancellationToken token;
+        lock (gate)
+        {
+            if (stop is null) return;
+            (this.advert, token) = (advert, stop.Token);
+            Send(Announcement(goodbye: false));
+        }
+        _ = Again();
+
+        // One message can get lost, and who sends the automations hangs on this one.
+        async Task Again()
+        {
+            try { await Task.Delay(TimeSpan.FromSeconds(1), token); }
+            catch (OperationCanceledException) { return; }
+            lock (gate)
+                if (!token.IsCancellationRequested) Send(Announcement(goodbye: false));
+        }
     }
 
     public void Stop()
@@ -216,17 +240,22 @@ public sealed class Bonjour : INearbyComputers
             }
             if (text.Ttl == 0 || values.GetValueOrDefault("enabled") == "0")
             {
+                lock (gate) ports.Remove(id);
                 Left?.Invoke(id);
                 continue;
             }
-            if (packet.Records.FirstOrDefault(r => r.Type == Srv && r.Ttl > 0 && Same(r.Name, text.Name)) is not { Port: > 0 } service)
+            // A Mac that only has news about its automations sends no port with it.
+            int port = packet.Records.FirstOrDefault(r => r.Type == Srv && r.Ttl > 0 && Same(r.Name, text.Name))?.Port ?? KnownPort(id);
+            if (port <= 0)
             {
                 lock (gate) Send(Message(response: false, w => { Question(w, text.Name, Srv); Question(w, text.Name, Txt); }));
                 continue;
             }
+            lock (gate)
+                if (ports.Count < 256 || ports.ContainsKey(id)) ports[id] = port;
             // The address it speaks from is one this computer can reach; the ones it lists may not be.
             Found?.Invoke(new(id, values.GetValueOrDefault("deviceName") ?? text.Name[..^(Service.Length + 1)],
-                values.GetValueOrDefault("deviceKind") ?? "unknown", new(from.Address, service.Port)));
+                values.GetValueOrDefault("deviceKind") ?? "unknown", new(from.Address, port), AutomationAd.From(values)));
         }
         // Apple's answers can hold only the service's name; ask for the rest.
         foreach (var pointer in packet.Records.Where(r => r.Type == Ptr && r.Ttl > 0 && Same(r.Name, Service)))
@@ -236,6 +265,11 @@ public sealed class Bonjour : INearbyComputers
                 if (!Same(pointer.Target, $"{instance}.{Service}"))
                     Send(Message(response: false, w => { Question(w, pointer.Target, Srv); Question(w, pointer.Target, Txt); }));
         }
+    }
+
+    private int KnownPort(string deviceId)
+    {
+        lock (gate) return ports.GetValueOrDefault(deviceId);
     }
 
     private static bool Same(string a, string b) => string.Equals(a.TrimEnd('.'), b.TrimEnd('.'), StringComparison.OrdinalIgnoreCase);
@@ -260,10 +294,10 @@ public sealed class Bonjour : INearbyComputers
             }, instance);
             Record(w, name, Txt, Ttl(ServiceTtl), unique, d =>
             {
-                foreach (string entry in new[]
-                {
-                    $"deviceId={me.DeviceId}", $"deviceName={me.DeviceName}", "deviceKind=windowsPC", "proto=1", "pairing=1", "enabled=1", "tc=0",
-                })
+                foreach (string entry in (IEnumerable<string>)
+                [
+                    $"deviceId={me.DeviceId}", $"deviceName={me.DeviceName}", "deviceKind=windowsPC", "proto=1", "pairing=1", "enabled=1", "tc=0", .. me.Automation?.ToTexts() ?? [],
+                ])
                 {
                     byte[] bytes = Encoding.UTF8.GetBytes(entry);
                     d.Write([(byte)Math.Min(255, bytes.Length)]);

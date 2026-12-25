@@ -23,7 +23,7 @@ public class SharingContractTests
     {
         null => "null",
         JsonArray list => $"[{string.Join(",", list.Select(Shape))}]",
-        JsonObject o => $"{{{string.Join(",", o.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{(Guid.TryParse(p.Key, out _) ? "id" : p.Key)}:{Shape(p.Value)}"))}}}",
+        JsonObject o => $"{{{string.Join(",", o.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{System.Text.RegularExpressions.Regex.Replace(p.Key, "[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}", "id")}:{Shape(p.Value)}"))}}}",
         _ => node.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? "bool" : node.GetValueKind().ToString(),
     };
 
@@ -104,6 +104,7 @@ public class SharingContractTests
             ["sharedTabs"] = await Get("/sharedTabs"),
             ["sharedTab"] = await Get($"/sharedTab/{shareId}"),
             ["sharedTabBundle"] = await Get($"/sharedTabBundle/{shareId}"),
+            ["automation"] = await Automation(network),
         };
         if (Environment.GetEnvironmentVariable("RELAY_UPDATE_FIXTURES") == "1")
             await File.WriteAllTextAsync(Fixture("sharing-from-windows.json"), written.ToJsonString(new() { WriteIndented = true }) + "\n");
@@ -111,6 +112,40 @@ public class SharingContractTests
         Assert.True(JsonNode.DeepEquals(saved["keys"], written["keys"]));
         Assert.Equal(Shape(saved), Shape(written));
         Assert.Equal(Shape(TabSnapshot.From(saved["syncedTab"])!.Tab()), Shape(TabSnapshot.From(written["syncedTab"])!.Tab()));
+    }
+
+    /// <summary>A dashboard, what this app calls it on the network, and what it passes to the computer that runs its automations.</summary>
+    private static async Task<JsonObject> Automation(TestNetwork network)
+    {
+        var got = new Dictionary<string, JsonNode?>();
+        using var runner = LinkServer.Start(0, r =>
+        {
+            if (r.Path.StartsWith("/automation/", StringComparison.Ordinal)) got[r.Path] = Body(Encoding.UTF8.GetString(r.Body));
+            return Task.FromResult(LinkResponse.Json("""{"ok":true}""", 202));
+        }, IPAddress.Loopback);
+        var bench = new AutomationBench();
+        string trigger = bench.Add("moduleGroup.oscReceive");
+        bench.Link(trigger, bench.Osc("/sent"));
+        string dashboard = AutomationRunner.IdOf(bench.Session.File!)!;
+        var claim = new RunnerClaim(3, 1766635200.125);
+
+        using var pc = new TestComputer(network, "Holding PC");
+        pc.Store.SetSecret("RUNNER", new byte[32]);
+        pc.Store.Save(new("RUNNER", "Booth Mac", "mac", false, DateTimeOffset.UtcNow));
+        using var mac = network.Join("mac");
+        mac.Start(new("RUNNER", "Booth Mac", runner.Port, new(dashboard, claim, false)));
+        await Until(() => pc.Link.AutomationPeers.Count == 1);
+        pc.Automate(bench.Session.File!);
+        Assert.Equal(RunnerState.HeldBy, pc.Runner.State);
+        _ = pc.Runtime.Osc(new("/go", [0.5f]), 8000, true);
+        pc.Runtime.SetHeld(true);
+        Assert.Null(await pc.Link.PassPress("RUNNER", "Booth Mac", "G1", trigger, trigger));
+        await Until(() => got.Count == 3);
+        return new()
+        {
+            ["dashboard"] = JsonNode.Parse(bench.Session.File!.ToBytes()), ["dashboardID"] = dashboard, ["claim"] = claim.ToString(),
+            ["hold"] = got["/automation/hold/v1"]!.DeepClone(), ["triggerFire"] = got["/automation/triggerFire/v1"]!.DeepClone(), ["buttonPress"] = got["/automation/buttonPress/v1"]!.DeepClone(),
+        };
     }
 
     [Fact]

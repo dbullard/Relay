@@ -9,6 +9,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Relay.Core;
+using Relay.Core.Automation;
 using Relay.Desktop;
 using Relay.Tests;
 using Xunit;
@@ -30,6 +31,9 @@ public sealed partial class WindowTests : IDisposable
     private readonly FakePlanningCenter fake = new();
     private readonly MemoryPcoTokenStore signIn = new();
     private readonly TestNetwork network = new();
+    // Nothing a test does may leave this computer.
+    private readonly FakeMidi midi = new();
+    private readonly FakeOutput output = new();
     private readonly AppSettings settings;
     private Uri? opened;
 
@@ -40,7 +44,7 @@ public sealed partial class WindowTests : IDisposable
         window = new MainWindow(settings, new ModuleContext
         {
             LinkStore = link, Link = new(link, network.Join(), "1.0", TestComputer.Fast, System.Net.IPAddress.Loopback),
-            Now = () => new DateTime(2026, 12, 6, 9, 41, 0),
+            Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, Output = output,
             Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
             {
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
@@ -53,6 +57,7 @@ public sealed partial class WindowTests : IDisposable
     {
         // Leaves the "save changes?" question out of the next test.
         window.Session.Close();
+        AutomationSandbox.Shared.SetOn(false);
         window.Close();
         window.Modules.Link!.Dispose();
         Directory.Delete(folder, true);

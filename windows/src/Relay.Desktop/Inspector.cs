@@ -18,14 +18,16 @@ public sealed class Inspector : UserControl
     private readonly Func<Task<string?>> chooseImage;
     private readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly PlanningCenterCards planningCards;
+    private readonly ButtonCards buttonCards;
     private bool formatting;
     private string? moduleId, shownTile;
 
     public Inspector(DashboardSession session, Action close, Action addModule, Func<Task<string?>> chooseImage,
-        PlanningCenter planning, Action openTabSettings, Action openSettings)
+        ModuleContext context, Action openTabSettings)
     {
         (this.session, this.close, this.addModule, this.chooseImage) = (session, close, addModule, chooseImage);
-        planningCards = new(session, planning, openTabSettings, openSettings);
+        planningCards = new(session, context.Planning, openTabSettings, () => context.OpenSettings("Planning Center"));
+        buttonCards = new(session, context, () => Refresh());
         Width = 380;
         session.Changed += change => { if (change == SessionChange.Structure && IsVisible) Refresh(); };
     }
@@ -153,6 +155,7 @@ public sealed class Inspector : UserControl
             "separator" => SeparatorCards(module),
             "pcoRundown" => planningCards.Rundown(module),
             "pcoLive" => planningCards.Live(module),
+            "button" => buttonCards.Create(module),
             _ => (Control[])[Ui.Card(module.Kind.Title, Ui.Wrapped("This module isn't on Windows yet. Its settings are kept as they are for Relay for Mac."))],
         };
         var column = Ui.Column(12, cards);
@@ -520,7 +523,7 @@ public sealed class Inspector : UserControl
     }
 
     /// <summary>A slider with the number beside it and a button that puts the usual value back.</summary>
-    private static Grid SliderRow(string label, double value, double min, double max, double usual, string unit, Action<double> changed)
+    internal static Grid SliderRow(string label, double value, double min, double max, double usual, string unit, Action<double> changed)
     {
         // A saved value past the slider's end stays as it is until the person moves the slider.
         (min, max) = (Math.Min(min, value), Math.Max(max, value));

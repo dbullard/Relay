@@ -28,6 +28,9 @@ public sealed class TabModel(JsonObject json) : JsonModel(json)
     /// <summary>Set while computers edit this tab together.</summary>
     public string? SyncGroup => SharedTab.Group(Json);
 
+    /// <summary>Joined from another computer, which runs the automations kept on the tab itself.</summary>
+    public bool RunsElsewhere => SyncGroup is not null && !SharedTab.IsOwner(Json);
+
     public JsonArray TileArray
     {
         get
@@ -304,6 +307,17 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
             ["showsItemDetail"] = false,
             ["warningSeconds"] = 30,
             ["updateIntervalSeconds"] = 5,
+        },
+    });
+
+    public static JsonObject CreateButton() => Create(new JsonObject
+    {
+        ["type"] = "button",
+        ["button"] = new JsonObject
+        {
+            ["id"] = Relay.Core.Json.NewId(), ["buttons"] = new JsonArray(ButtonModel.Create()),
+            ["sharedStyle"] = new JsonObject { ["cornerRadius"] = 12.0, ["horizontalPadding"] = 12.0, ["verticalPadding"] = 10.0, ["buttonSpacing"] = 8.0 },
+            ["layout"] = new JsonObject(),
         },
     });
 

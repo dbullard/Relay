@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Avalonia.Headless.XUnit;
 using Relay.Core;
+using Relay.Core.Automation;
 using Xunit;
 
 namespace Relay.Tests;
@@ -21,13 +22,19 @@ internal sealed class TestNetwork
 
         public void Start(Advert advert)
         {
-            Me = new(advert.DeviceId, advert.DeviceName, kind, new(IPAddress.Loopback, advert.Port));
+            Me = new(advert.DeviceId, advert.DeviceName, kind, new(IPAddress.Loopback, advert.Port), advert.Automation);
             network.all.Add(this);
             foreach (var other in network.all.Where(o => o != this))
             {
                 other.Found?.Invoke(Me);
                 Found?.Invoke(other.Me!);
             }
+        }
+
+        public void Change(Advert advert)
+        {
+            Me = Me! with { Automation = advert.Automation };
+            foreach (var other in network.all.Where(n => n != this)) other.Found?.Invoke(Me);
         }
 
         public void Stop()
@@ -63,7 +70,7 @@ internal sealed class TestLinkStore(string name) : ILinkStore
 /// <summary>One computer with Relay open.</summary>
 internal sealed class TestComputer : IDisposable
 {
-    public static readonly LinkTiming Fast = new() { Poll = TimeSpan.FromMilliseconds(40), Health = TimeSpan.FromMilliseconds(80), MissesUntilLost = 5, PairingAnswer = TimeSpan.FromSeconds(5) };
+    public static readonly LinkTiming Fast = new() { Poll = TimeSpan.FromMilliseconds(40), Health = TimeSpan.FromMilliseconds(80), MissesUntilLost = 5, PairingAnswer = TimeSpan.FromSeconds(5), Settle = TimeSpan.FromMilliseconds(300) };
     public readonly TestLinkStore Store;
     public readonly LinkService Link;
     public readonly DashboardSession Session = new();
@@ -95,6 +102,19 @@ internal sealed class TestComputer : IDisposable
         Session.SelectTile(null);
     }
 
+    public FakeOutput Gear { get; } = new();
+    public AutomationSandbox Sandbox { get; } = new();
+    public AutomationRuntime Runtime { get; private set; } = null!;
+    public AutomationRunner Runner { get; private set; } = null!;
+
+    /// <summary>Lets this computer run automations, and opens a copy of a dashboard on it.</summary>
+    public void Automate(DashboardFile file)
+    {
+        Runtime ??= new(Session, Gear, Gear, Sandbox) { HoldsWhenNotLive = false };
+        Runner ??= new(Session, Link, Runtime);
+        Session.Open(DashboardFile.Parse(file.ToBytes()), null);
+    }
+
     public void Dispose()
     {
         Sharing.Dispose();
@@ -105,7 +125,7 @@ internal sealed class TestComputer : IDisposable
 
 public class SharingPeerTests
 {
-    private static async Task Until(Func<bool> done, string what)
+    internal static async Task Until(Func<bool> done, string what)
     {
         for (int i = 0; i < 400; i++)
         {
@@ -115,7 +135,7 @@ public class SharingPeerTests
         Assert.Fail($"Timed out: {what}");
     }
 
-    private static async Task LinkUp(TestComputer a, TestComputer b)
+    internal static async Task LinkUp(TestComputer a, TestComputer b)
     {
         await Until(() => a.Link.Nearby.Any(p => p.DeviceId == b.Id), "found");
         var asking = a.Link.Link(b.Id, "connect");

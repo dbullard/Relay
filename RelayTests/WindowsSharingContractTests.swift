@@ -134,6 +134,36 @@ final class WindowsSharingContractTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(DashboardTab.self, from: bundle.payload.exportedTabJSON).name, "Stage")
     }
 
+    /// With one dashboard open on both, the PC and the Mac have to agree on which dashboard it is and who runs it.
+    func testAgreesWithAWindowsPCOnWhoRunsTheAutomations() throws {
+        let sent = try XCTUnwrap(fixture("sharing-from-windows")["automation"] as? [String: Any])
+        let id = try XCTUnwrap(sent["dashboardID"] as? String)
+        let dashboard = try XCTUnwrap(sent["dashboard"] as? [String: Any])
+        let merged = try GlobalAutomationMerge.merged(
+            tabs: read([DashboardTab].self, dashboard["tabs"]),
+            universalGraph: read(DashboardGraph.self, dashboard["universalGraph"]))
+        let parts = AutomationDashboardIdentity.parts(tabs: merged.tabs, universalGraph: merged.universalGraph)
+        XCTAssertEqual(AutomationDashboardIdentity.dashboardID(of: parts), id)
+
+        let claim = AutomationRunnerClaim(epoch: 3, since: 1_766_635_200.125)
+        XCTAssertEqual(AutomationRunnerTXT.decodeClaim(sent["claim"] as? String), claim)
+        XCTAssertEqual(sent["claim"] as? String, AutomationRunnerTXT.encode(claim))
+
+        XCTAssertEqual(try read(AutomationHoldRequest.self, sent["hold"]), AutomationHoldRequest(dashboardID: id, isHeld: true))
+        let fire = try read(ForwardedTriggerFire.self, sent["triggerFire"])
+        XCTAssertEqual(fire.dashboardID, id)
+        XCTAssertEqual(fire.kind, "osc")
+        XCTAssertEqual(fire.number, 0.5)
+        XCTAssertLessThan(abs(fire.timestamp.timeIntervalSince1970 - 1_798_000_000), 30_000_000, "counted from 2001, as Swift does")
+        XCTAssertEqual(try read(ForwardedButtonPress.self, sent["buttonPress"]).groupID, "G1")
+
+        guard case .connected(let report) = PeerHealth.from(
+            statusCode: 200, body: try data(fixture("sharing-from-windows")["health"])) else {
+            return XCTFail("a linked PC should show as connected")
+        }
+        XCTAssertTrue(Set(LANSharedTabsService.triggerHandOffFeatures).isSubset(of: report.features))
+    }
+
     func testWhatTheWindowsTestsReadIsWhatAMacSends() throws {
         let sent = try fixture("sharing-from-mac")
 

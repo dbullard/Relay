@@ -147,7 +147,7 @@ public sealed class RundownView : Decorator
         var column = Ui.Column(6, Line($"Couldn't load Planning Center data: {reason}", 0.6, 0.7));
         if (reason == PcoException.SignInExpired)
         {
-            var again = Ui.Plain("Sign In Again", () => context.OpenSettings());
+            var again = Ui.Plain("Sign In Again", () => context.OpenSettings("Planning Center"));
             again.HorizontalAlignment = ModuleViews.Horizontal(tile.TextJustification);
             ToolTip.SetTip(again, "Opens Settings to sign in to Planning Center");
             column.Children.Add(again);

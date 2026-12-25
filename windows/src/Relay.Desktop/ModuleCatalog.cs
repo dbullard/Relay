@@ -33,7 +33,7 @@ public static class ModuleCatalog
         new("rosterPicker", "Picker", "Pick one value from a roster column", Utility, Icons.Sort),
         new("document", "Document", "PDF or Word document", Utility, Icons.Rundown),
         new("webpage", "Webpage", "Single webpage view with optional auto-refresh", Utility, Icons.Search),
-        new("button", "Button", "Trigger OSC, MIDI, or internal commands", Utility, Icons.PlaySquare),
+        new("button", "Button", "Trigger OSC, MIDI, or internal commands", Utility, Icons.PlaySquare, ModuleModel.CreateButton),
         new("timecode", "Timecode", "MIDI timecode display", Utility, Icons.Clock),
         new("dbReader", "SPL Meter", "SPL-style meter with A/C/Z weighting", Audio, Icons.Wave),
         new("rta", "RTA", "Real-time octave-band frequency analyzer (1-oct to 1/48-oct)", Audio, Icons.Wave),

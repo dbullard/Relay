@@ -12,7 +12,7 @@
   },
   "pairRequest": {
     "requestId": "R1",
-    "deviceId": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99",
+    "deviceId": "DD05CE7E-C819-4709-BEB6-F54DC71AE80E",
     "deviceName": "Booth PC",
     "deviceKind": "windowsPC",
     "reason": "connect",
@@ -22,7 +22,10 @@
     "version": "1.0",
     "features": [
       "syncedTabs",
-      "unlink"
+      "unlink",
+      "wordTriggerHandoff",
+      "triggerFireHandoff",
+      "buttonPress"
     ],
     "trustsYou": true,
     "sharesVariablesWithYou": false
@@ -30,14 +33,14 @@
   "syncedTabs": {
     "manifests": [
       {
-        "groupID": "FA7409A2-7485-4608-9555-A6A2A0B948B1",
+        "groupID": "A9CAE81E-DD7B-42C2-BB9D-846053963D19",
         "tabName": "Stage",
-        "deviceID": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99",
+        "deviceID": "DD05CE7E-C819-4709-BEB6-F54DC71AE80E",
         "deviceName": "Booth PC",
         "version": {
           "revision": 1,
-          "editedAt": 1798172700.295,
-          "editedByDeviceID": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99"
+          "editedAt": 1798173831.188,
+          "editedByDeviceID": "DD05CE7E-C819-4709-BEB6-F54DC71AE80E"
         },
         "summary": {
           "tileCount": 1,
@@ -48,47 +51,47 @@
       }
     ],
     "liveSubscribersByGroupID": {
-      "FA7409A2-7485-4608-9555-A6A2A0B948B1": [
+      "A9CAE81E-DD7B-42C2-BB9D-846053963D19": [
         "MAC-1"
       ]
     }
   },
   "syncedTab": {
-    "groupID": "FA7409A2-7485-4608-9555-A6A2A0B948B1",
+    "groupID": "A9CAE81E-DD7B-42C2-BB9D-846053963D19",
     "tabName": "Stage",
-    "exportedTabJSON": "eyJpZCI6IjIyOTI0QjQ3LUJCQ0MtNDM5NS1CMUZGLUM5MEI4RTcwREY0MSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IkY3NjJCMUM2LUU5MTctNDg5MS05Rjc1LTcwMTI5NURCRjQzMCIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiOEE5Q0NCNkMtQ0YzOS00MkQxLUE5RTItNzc2REYyQUI1MDk2Iiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiJERTNDMUJBQy1GNkI2LTQ2MTEtODM1My04QjE2QTczMUYwNTMiLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCIsInN5bmNHcm91cElEIjoiRkE3NDA5QTItNzQ4NS00NjA4LTk1NTUtQTZBMkEwQjk0OEIxIiwic3luY0lzT3duZXIiOnRydWUsInN5bmNPd25lckRldmljZUlEIjoiOEIyQkExRjctMkE1Ni00ODJCLTk4OEItOEI5ODU2QzlCRDk5Iiwic3luY093bmVyRGV2aWNlTmFtZSI6IkJvb3RoIFBDIiwic3luY1JldmlzaW9uIjoxLCJzeW5jTGFzdEVkaXRlZEF0IjoxNzk4MTcyNzAwLjI5NSwic3luY0xhc3RFZGl0ZWRCeURldmljZUlEIjoiOEIyQkExRjctMkE1Ni00ODJCLTk4OEItOEI5ODU2QzlCRDk5Iiwic3luY0xhc3RFZGl0ZWRCeURldmljZU5hbWUiOiJCb290aCBQQyIsInN5bmNFZGl0U3RhbXBzIjp7IjhCMkJBMUY3LTJBNTYtNDgyQi05ODhCLThCOTg1NkM5QkQ5OSI6MTc5ODE3MjcwMDI5NX0sImNhbnZhc1NpemUiOlsxOTIwLDEwODBdfQ==",
+    "exportedTabJSON": "eyJpZCI6IkExNzc4RjFFLUM3QzEtNDRGNC1CMzA2LTVGN0IzRTY4NkQ3RSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IjQ2MDkxNUYwLUQ1NTItNDU0Ri04RUVDLUQ1Rjg2MjRBNEIxNyIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiRjRGMjQ5RDAtQTFBMS00NTU0LTk3NkEtQUVCQjYxRkFGOUI1Iiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiI0REFDNDA0MC1CQjgzLTQ1NkItOThGQi05Qzg0NkQwQTI5NkMiLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCIsInN5bmNHcm91cElEIjoiQTlDQUU4MUUtREQ3Qi00MkMyLUJCOUQtODQ2MDUzOTYzRDE5Iiwic3luY0lzT3duZXIiOnRydWUsInN5bmNPd25lckRldmljZUlEIjoiREQwNUNFN0UtQzgxOS00NzA5LUJFQjYtRjU0REM3MUFFODBFIiwic3luY093bmVyRGV2aWNlTmFtZSI6IkJvb3RoIFBDIiwic3luY1JldmlzaW9uIjoxLCJzeW5jTGFzdEVkaXRlZEF0IjoxNzk4MTczODMxLjE4OCwic3luY0xhc3RFZGl0ZWRCeURldmljZUlEIjoiREQwNUNFN0UtQzgxOS00NzA5LUJFQjYtRjU0REM3MUFFODBFIiwic3luY0xhc3RFZGl0ZWRCeURldmljZU5hbWUiOiJCb290aCBQQyIsInN5bmNFZGl0U3RhbXBzIjp7IkREMDVDRTdFLUM4MTktNDcwOS1CRUI2LUY1NERDNzFBRTgwRSI6MTc5ODE3MzgzMTE4OH0sImNhbnZhc1NpemUiOlsxOTIwLDEwODBdfQ==",
     "schemaVersion": 1,
     "version": {
       "revision": 1,
-      "editedAt": 1798172700.295,
-      "editedByDeviceID": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99"
+      "editedAt": 1798173831.188,
+      "editedByDeviceID": "DD05CE7E-C819-4709-BEB6-F54DC71AE80E"
     },
     "lastEditedByDeviceName": "Booth PC",
-    "hash": "e412451be77e6a8134fec283fe48cc890b5559892cfe1cb117beae3f784a1cfb"
+    "hash": "7323e7c06243677845f5afd50691a342d808cd81761ddbbc43b3be70ac554bb7"
   },
   "syncedPresence": {
-    "deviceID": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99",
+    "deviceID": "DD05CE7E-C819-4709-BEB6-F54DC71AE80E",
     "deviceName": "Booth PC",
     "editingByGroup": {
-      "FA7409A2-7485-4608-9555-A6A2A0B948B1": [
-        "F762B1C6-E917-4891-9F75-701295DBF430"
+      "A9CAE81E-DD7B-42C2-BB9D-846053963D19": [
+        "460915F0-D552-454F-8EEC-D5F8624A4B17"
       ]
     },
     "selectedByGroup": {
-      "FA7409A2-7485-4608-9555-A6A2A0B948B1": [
-        "F762B1C6-E917-4891-9F75-701295DBF430"
+      "A9CAE81E-DD7B-42C2-BB9D-846053963D19": [
+        "460915F0-D552-454F-8EEC-D5F8624A4B17"
       ]
     }
   },
   "sharedTabs": [
     {
-      "shareId": "22924B47-BBCC-4395-B1FF-C90B8E70DF41",
-      "deviceId": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99",
+      "shareId": "A1778F1E-C7C1-44F4-B306-5F7B3E686D7E",
+      "deviceId": "DD05CE7E-C819-4709-BEB6-F54DC71AE80E",
       "deviceName": "Booth PC",
       "deviceKind": "windowsPC",
       "referenceCanvasWidth": 1920,
       "referenceCanvasHeight": 1080,
-      "updatedAt": 1798172700.367,
+      "updatedAt": 1798173831.258,
       "tabName": "Stage",
       "summary": {
         "tileCount": 1,
@@ -96,23 +99,134 @@
           "text"
         ]
       },
-      "hash": "c5a7b9e138c07ea8b792b82601cad7e0b745d91183da6bec1568055e8e126377"
+      "hash": "b740ad62e9573ff9fed0bd0390d5eb6a8e3815e5906026ded88501fdaa31d9cf"
     }
   ],
   "sharedTab": {
-    "shareId": "22924B47-BBCC-4395-B1FF-C90B8E70DF41",
+    "shareId": "A1778F1E-C7C1-44F4-B306-5F7B3E686D7E",
     "tabName": "Stage",
-    "exportedTabJSON": "eyJpZCI6IjIyOTI0QjQ3LUJCQ0MtNDM5NS1CMUZGLUM5MEI4RTcwREY0MSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IkY3NjJCMUM2LUU5MTctNDg5MS05Rjc1LTcwMTI5NURCRjQzMCIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiOEE5Q0NCNkMtQ0YzOS00MkQxLUE5RTItNzc2REYyQUI1MDk2Iiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiJERTNDMUJBQy1GNkI2LTQ2MTEtODM1My04QjE2QTczMUYwNTMiLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCJ9",
+    "exportedTabJSON": "eyJpZCI6IkExNzc4RjFFLUM3QzEtNDRGNC1CMzA2LTVGN0IzRTY4NkQ3RSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IjQ2MDkxNUYwLUQ1NTItNDU0Ri04RUVDLUQ1Rjg2MjRBNEIxNyIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiRjRGMjQ5RDAtQTFBMS00NTU0LTk3NkEtQUVCQjYxRkFGOUI1Iiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiI0REFDNDA0MC1CQjgzLTQ1NkItOThGQi05Qzg0NkQwQTI5NkMiLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCJ9",
     "schemaVersion": 1,
-    "hash": "c5a7b9e138c07ea8b792b82601cad7e0b745d91183da6bec1568055e8e126377"
+    "hash": "b740ad62e9573ff9fed0bd0390d5eb6a8e3815e5906026ded88501fdaa31d9cf"
   },
   "sharedTabBundle": {
     "payload": {
-      "shareId": "22924B47-BBCC-4395-B1FF-C90B8E70DF41",
+      "shareId": "A1778F1E-C7C1-44F4-B306-5F7B3E686D7E",
       "tabName": "Stage",
-      "exportedTabJSON": "eyJpZCI6IjIyOTI0QjQ3LUJCQ0MtNDM5NS1CMUZGLUM5MEI4RTcwREY0MSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IkY3NjJCMUM2LUU5MTctNDg5MS05Rjc1LTcwMTI5NURCRjQzMCIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiOEE5Q0NCNkMtQ0YzOS00MkQxLUE5RTItNzc2REYyQUI1MDk2Iiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiJERTNDMUJBQy1GNkI2LTQ2MTEtODM1My04QjE2QTczMUYwNTMiLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCJ9",
+      "exportedTabJSON": "eyJpZCI6IkExNzc4RjFFLUM3QzEtNDRGNC1CMzA2LTVGN0IzRTY4NkQ3RSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IjQ2MDkxNUYwLUQ1NTItNDU0Ri04RUVDLUQ1Rjg2MjRBNEIxNyIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiRjRGMjQ5RDAtQTFBMS00NTU0LTk3NkEtQUVCQjYxRkFGOUI1Iiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiI0REFDNDA0MC1CQjgzLTQ1NkItOThGQi05Qzg0NkQwQTI5NkMiLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCJ9",
       "schemaVersion": 1,
-      "hash": "c5a7b9e138c07ea8b792b82601cad7e0b745d91183da6bec1568055e8e126377"
+      "hash": "b740ad62e9573ff9fed0bd0390d5eb6a8e3815e5906026ded88501fdaa31d9cf"
+    }
+  },
+  "automation": {
+    "dashboard": {
+      "version": 5,
+      "tabs": [
+        {
+          "id": "D93E676E-D6E3-49C3-B87F-BCE900F1B061",
+          "name": "Tab 1",
+          "tiles": [],
+          "automationMode": "universal"
+        }
+      ],
+      "rosters": [],
+      "selectedTabIndex": 0,
+      "canvasGuides": [],
+      "canvasSize": [
+        1920,
+        1080
+      ],
+      "referenceCanvasSize": [
+        1920,
+        1080
+      ],
+      "universalGraph": {
+        "id": "DF1A3720-A2B9-49D7-B21E-44961D07A054",
+        "tileLayouts": [
+          "9D398912-EB6D-4CEE-AF92-7D5A51B70716",
+          {
+            "pinned": false,
+            "collapsed": false,
+            "position": {
+              "x": 0,
+              "y": 0
+            }
+          },
+          "C8C50D6D-FCE1-4BB3-BDF2-9BFBFF91F37F",
+          {
+            "pinned": false,
+            "collapsed": false,
+            "position": {
+              "x": 0,
+              "y": 0
+            }
+          }
+        ],
+        "moduleGroupNodeInstances": [
+          {
+            "id": "9D398912-EB6D-4CEE-AF92-7D5A51B70716",
+            "groupKey": "moduleGroup.oscReceive"
+          },
+          {
+            "id": "C8C50D6D-FCE1-4BB3-BDF2-9BFBFF91F37F",
+            "groupKey": "action.oscSend"
+          }
+        ],
+        "nodeIdByPortId": {
+          "node:9D398912-EB6D-4CEE-AF92-7D5A51B70716": "9D398912-EB6D-4CEE-AF92-7D5A51B70716",
+          "node:C8C50D6D-FCE1-4BB3-BDF2-9BFBFF91F37F": "C8C50D6D-FCE1-4BB3-BDF2-9BFBFF91F37F"
+        },
+        "links": [
+          {
+            "id": "4D8EFD04-9542-4100-8027-F91A91982473",
+            "fromTileId": "9D398912-EB6D-4CEE-AF92-7D5A51B70716",
+            "fromPortId": "node:9D398912-EB6D-4CEE-AF92-7D5A51B70716",
+            "toTileId": "C8C50D6D-FCE1-4BB3-BDF2-9BFBFF91F37F",
+            "toPortId": "node:C8C50D6D-FCE1-4BB3-BDF2-9BFBFF91F37F",
+            "kind": "automation",
+            "isEnabled": true
+          }
+        ],
+        "oscReceiveConfigByNodeId": {
+          "9D398912-EB6D-4CEE-AF92-7D5A51B70716": {
+            "id": "6553C367-EFEC-4ACC-ABF7-9C8FB5558744",
+            "listenPort": 9000,
+            "useCustomPort": false,
+            "customListenPort": 9000,
+            "emitEventKind": "osc.received"
+          }
+        },
+        "oscSendActionConfigByNodeId": {
+          "C8C50D6D-FCE1-4BB3-BDF2-9BFBFF91F37F": {
+            "id": "52AC4B64-71D4-4777-8A6B-546E044E5294",
+            "targetIP": "127.0.0.1",
+            "targetPort": 9000,
+            "address": "/sent",
+            "arguments": []
+          }
+        }
+      }
+    },
+    "dashboardID": "DF1A3720-A2B9-49D7-B21E-44961D07A054",
+    "claim": "3:1766635200.125",
+    "hold": {
+      "dashboardID": "DF1A3720-A2B9-49D7-B21E-44961D07A054",
+      "isHeld": true
+    },
+    "triggerFire": {
+      "dashboardID": "DF1A3720-A2B9-49D7-B21E-44961D07A054",
+      "nodeId": "9D398912-EB6D-4CEE-AF92-7D5A51B70716",
+      "kind": "osc",
+      "timestamp": 819866631.3302909,
+      "fromDeviceName": "",
+      "text": "0.5",
+      "number": 0.5
+    },
+    "buttonPress": {
+      "groupID": "G1",
+      "moduleID": "9D398912-EB6D-4CEE-AF92-7D5A51B70716",
+      "buttonID": "9D398912-EB6D-4CEE-AF92-7D5A51B70716",
+      "fromDeviceName": ""
     }
   }
 }
