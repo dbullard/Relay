@@ -27,6 +27,8 @@ public class AutomationRunnerTests
         var (file, _, send) = Board();
         mac.Automate(file);
         await SharingPeerTests.Until(() => mac.Runner.State == RunnerState.RunsHere, "the first one runs them");
+        // Two that start within the same millisecond are told apart by their ids.
+        await SharingPeerTests.Until(() => pc.Link.AutomationPeers.Any(p => p.Ad.Claim is not null), "the second one hears it");
         pc.Automate(file);
         await SharingPeerTests.Until(() => pc.Runner.State == RunnerState.HeldBy && mac.Runner.AlsoOpenOn.Count == 1, "the second one holds");
         return (mac, pc, send);
