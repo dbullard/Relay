@@ -9,6 +9,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Relay.Core;
+using Relay.Core.Automation;
 using Relay.Core.Gear;
 using Relay.Desktop;
 using Relay.Tests;
@@ -38,6 +39,9 @@ public sealed partial class WindowTests : IDisposable
     private readonly FakePlanningCenter fake = new();
     private readonly FakeGear gear = new();
     private readonly MemoryPcoTokenStore signIn = new();
+    // Nothing a test does may leave this computer.
+    private readonly FakeMidi midi = new();
+    private readonly FakeOutput output = new();
     private readonly AppSettings settings;
     private Uri? opened;
 
@@ -46,7 +50,7 @@ public sealed partial class WindowTests : IDisposable
         settings = AppSettings.Load(Path.Combine(folder, "settings.json"));
         window = new MainWindow(settings, new ModuleContext
         {
-            Now = () => new DateTime(2026, 12, 6, 9, 41, 0),
+            Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, Output = output,
             Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
             {
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
@@ -61,6 +65,7 @@ public sealed partial class WindowTests : IDisposable
     {
         // Leaves the "save changes?" question out of the next test.
         window.Session.Close();
+        AutomationSandbox.Shared.SetOn(false);
         window.Close();
         Directory.Delete(folder, true);
     }

@@ -84,6 +84,7 @@ public sealed partial class WindowTests
         await Until(() => Shows("Syncing") || Shows("On"));
         gear.Now += TimeSpan.FromSeconds(5);
         await Until(() => Shows("Critical") && Shows("Off") && Shows("Warning") && Shows("1 frequency conflict") && Shows("1 charging · 0 full") && Shows("1 to check"));
+        Assert.True(ShowsPart("wireless alerts") && ShowsPart("Host: battery critical"));
         Snapshot("overview");
 
         void OpenChip(string words) => Click(Find<Button>(words));

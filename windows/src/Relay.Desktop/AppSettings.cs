@@ -17,6 +17,14 @@ public sealed class AppSettings
     public bool ShowGuides { get; set; } = true;
     public bool AutoHideToolbar { get; set; }
 
+    /// <summary>While Live Mode is off, automations run but don't send.</summary>
+    public bool HoldsAutomationsWhenNotLive { get; set; } = true;
+    public int OscListenPort { get; set; } = Automations.UsualOscPort;
+    public bool MidiInput { get; set; } = true;
+
+    /// <summary>The nodes picked last in Add Node, newest first.</summary>
+    public List<string> RecentNodes { get; set; } = [];
+
     /// <summary>The person's own Planning Center app. It isn't a secret; the sign-in itself is kept elsewhere, encrypted.</summary>
     public string? PlanningCenterClientId { get; set; }
     public string? PlanningCenterAccount { get; set; }
@@ -38,6 +46,8 @@ public sealed class AppSettings
         settings ??= new AppSettings();
         settings.Recents ??= [];
         settings.FavoritePages ??= [];
+        settings.RecentNodes ??= [];
+        if (settings.OscListenPort is < 1 or > 65535) settings.OscListenPort = Automations.UsualOscPort;
         settings.file = path;
         return settings;
     }

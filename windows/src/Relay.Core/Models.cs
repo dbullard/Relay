@@ -437,6 +437,17 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
         ["klangCue"] = new JsonObject { ["columns"] = 0, ["showsOffButton"] = true, ["tapCuedMixToTurnOff"] = true, ["worksWhileEditing"] = false },
     });
 
+    public static JsonObject CreateButton() => Create(new JsonObject
+    {
+        ["type"] = "button",
+        ["button"] = new JsonObject
+        {
+            ["id"] = Relay.Core.Json.NewId(), ["buttons"] = new JsonArray(ButtonModel.Create()),
+            ["sharedStyle"] = new JsonObject { ["cornerRadius"] = 12.0, ["horizontalPadding"] = 12.0, ["verticalPadding"] = 10.0, ["buttonSpacing"] = 8.0 },
+            ["layout"] = new JsonObject(),
+        },
+    });
+
     public static JsonObject CreateSeparator() => Create(new JsonObject
     {
         ["type"] = "separator",

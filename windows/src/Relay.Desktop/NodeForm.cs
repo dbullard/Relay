@@ -1,0 +1,641 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Relay.Core;
+using Relay.Core.Automation;
+
+namespace Relay.Desktop;
+
+/// <summary>A node's settings, with the Mac app's names for them.</summary>
+/// <param name="live">What to run when automations change something shown here, such as a Counter's count.</param>
+public sealed class NodeForm(AutomationView view, AutomationGraph graph, GraphNode node, List<Action> live)
+{
+    private const SessionChange Rebuild = SessionChange.Structure;
+
+    private readonly JsonObject settings = graph.Settings(node);
+    private AutomationRuntime Runtime => view.Runtime;
+
+    /// <summary>The settings as they are now. The ones read when the card was made may be from before an Undo.</summary>
+    private JsonObject Now => view.Session.Board is { } board && board.Nodes.TryGetValue(node.Id, out var current) ? board.Settings(current) : settings;
+
+    private void Change(string key, Action<JsonObject> change, SessionChange kind = SessionChange.Content) =>
+        view.Session.EditBoard("Edit Node", g => { if (g.Nodes.TryGetValue(node.Id, out var n)) change(g.SettingsToEdit(n)); }, kind, $"{node.Id}-{key}");
+
+    private void Set(string key, JsonNode? value, SessionChange kind = SessionChange.Content) => Change(key, s =>
+    {
+        if (value is null) s.Remove(key);
+        else s[key] = value;
+    }, kind);
+
+    public Control? Build() => node.Kind.Key switch
+    {
+        "moduleGroup.manualTrigger" => Manual(),
+        "moduleGroup.keystrokeTrigger" => Keystroke(),
+        "moduleGroup.oscReceive" => OscReceive(),
+        "moduleGroup.midiReceive" => MidiReceive(),
+        "moduleGroup.time" => Time(),
+        "moduleGroup.appState" => AppState(),
+        "moduleGroup.pcoItemChanged" => PlanningCenterTrigger(),
+        NodeCatalog.Button => Fired("Pressed"),
+        "action.oscSend" => OscSend(),
+        "action.midiSend" => MidiSend(),
+        "action.httpRequest" => Http(),
+        "action.notify" => Notify(),
+        "action.appControl" => AppControl(),
+        "action.setVariable" => SetVariable(),
+        "utility.repeater" => Rows(
+            Steps("Outputs", "outputCount", 1, 8, 1, 2, v => $"{v}", rebuild: true),
+            Steps("Repeats", "repeatCount", 1, 50, 1, 1, v => $"{v}x"),
+            Steps("Delay", "delayMs", 0, 5000, 50, 250, v => $"{v} ms")),
+        "utility.delay" => Rows(Steps("Delay", "delayMs", 0, 10000, 50, 500, v => $"{v} ms")),
+        "utility.merge" => Note("Fires whenever any linked trigger fires."),
+        "utility.toggle" => Toggle(),
+        "utility.counter" => Counter(),
+        "utility.sequence" => Sequence(),
+        "utility.latch" => Latch(),
+        "utility.condition" => Condition(),
+        "utility.variable" => Variable(),
+        "source.staticLabel" => StaticLabel(),
+        "source.currentTime" => CurrentTime(),
+        _ => null,
+    };
+
+    /// <summary>One line that says what a node does, for when it's zoomed out.</summary>
+    public static string? Brief(AutomationGraph graph, GraphNode node)
+    {
+        var s = graph.Settings(node);
+        switch (node.Kind.Key)
+        {
+            case "moduleGroup.keystrokeTrigger": return AutomationRuntime.Shortcut(s) is { Length: > 0 } keys ? keys : "Not Set";
+            case "moduleGroup.time": return s.Str("mode") == "atTime" ? $"At {s.Str("timeOfDay")}" : $"Every {Ui.Format(s.Num("intervalSeconds") ?? 60)} sec";
+            case "moduleGroup.appState": return Choices.Name(Choices.AppStates, s.Str("eventKind"));
+            case "moduleGroup.pcoItemChanged": return Choices.Name(Choices.PlanEvents, s.Str("event") ?? "planUpdated");
+            case "action.oscSend": return $"{s.Str("address")} to {s.Str("targetIP")}:{s.Int("targetPort")}";
+            case "action.midiSend": return SendText.Midi(Midi.Bytes(s));
+            case "action.httpRequest": return s.Str("urlString") is { Length: > 0 } url ? $"{s.Str("method")} {url}" : null;
+            case "action.notify": return s.Str("message") is { Length: > 0 } message ? message : s.Str("title");
+            case "action.appControl": return Choices.Name(Choices.AppCommands, Choices.AppCommand(s));
+            case "utility.delay": return $"Waits {Math.Max(0, s.Int("delayMs") ?? 0)} ms";
+            case "utility.repeater":
+                int outputs = Math.Clamp(s.Int("outputCount") ?? 1, 1, 8);
+                return $"{outputs} output{(outputs == 1 ? "" : "s")} • {s.Int("repeatCount") ?? 1}× every {Math.Max(0, s.Int("delayMs") ?? 0)} ms";
+            case "utility.condition":
+                string source = s.Str("sourceKind") != "variable" ? Choices.Name(Choices.ConditionSources, s.Str("sourceKind"))
+                    : s.Str("variableNodeId") is { } id && graph.Nodes.TryGetValue(id, out var variable) ? $"Variable {graph.VariableName(variable)}" : "No variable selected";
+                return $"{source} {Choices.Name(Choices.Operators, s.Str("operator"))} {Compared(graph, s) switch
+                {
+                    "text" => $"“{s.Str("comparisonText")}”", "number" => (s.Num("comparisonNumber") ?? 0).ToString(CultureInfo.CurrentCulture),
+                    "boolean" => s.Bool("comparisonBoolean") == false ? "false" : "true", _ => "",
+                }}".TrimEnd();
+            default: return null;
+        }
+    }
+
+    // Building blocks
+
+    private static StackPanel Rows(params Control?[] rows)
+    {
+        var column = Ui.Column(9);
+        foreach (var row in rows) if (row is not null) column.Children.Add(row);
+        return column;
+    }
+
+    private static TextBlock Note(string text, IBrush? color = null) => Ui.Wrapped(text, 11, color);
+
+    private static Grid Wide(string label, Control control)
+    {
+        Grid.SetColumn(control, 1);
+        return new Grid { ColumnDefinitions = new ColumnDefinitions("104,*"), Children = { Ui.Text(label, 12, 400, Ui.Secondary), control } };
+    }
+
+    private TextBox Text(string key, string name, string? hint = null, bool multiline = false)
+    {
+        var box = Ui.Field(name, settings.Str(key) ?? "", value => Set(key, value), hint, multiline);
+        if (multiline) box.MinHeight = 64;
+        return box;
+    }
+
+    private StackPanel Number(string name, string key, double min, double max, double usual, string unit = "", double width = 76)
+    {
+        var box = PlainNumber(name, settings.Num(key) ?? usual, min, max, false, v => Set(key, v), width);
+        return unit.Length == 0 ? Ui.Row(0, box) : Ui.Row(6, box, Ui.Text(unit, 11, 400, Ui.Secondary));
+    }
+
+    /// <summary>A number that is saved as it's typed, so Run uses what's on screen. It goes back when left with something else in it.</summary>
+    private static TextBox PlainNumber(string name, double value, double min, double max, bool whole, Action<double> changed, double width = 76)
+    {
+        static string Show(double v) => v.ToString("0.######", CultureInfo.CurrentCulture);
+        double current = value;
+        var box = Ui.Field(name, Show(value), text =>
+        {
+            if (!double.TryParse(text, out double typed) || !double.IsFinite(typed) || typed < min || typed > max || whole && typed != Math.Truncate(typed) || typed == current) return;
+            changed(current = typed);
+        });
+        (box.Width, box.MinWidth, box.TextAlignment) = (width, 0, TextAlignment.Right);
+        box.LostFocus += (_, _) => box.Text = Show(current);
+        return box;
+    }
+
+    private StackPanel Whole(string name, string key, int min, int max, int usual, double width = 76) =>
+        Ui.Row(0, PlainNumber(name, settings.Int(key) ?? usual, min, max, true, v => Set(key, (int)v), width));
+
+    /// <summary>A whole number that can be left empty, for any.</summary>
+    private TextBox Optional(string name, string key, int min, int max, string hint = "Any")
+    {
+        int? current = settings.Int(key);
+        string Show() => current?.ToString(CultureInfo.InvariantCulture) ?? "";
+        var box = Ui.Field(name, Show(), text =>
+        {
+            int? typed = int.TryParse(text, out int number) ? number : null;
+            if (typed is null && text.Trim().Length > 0 || typed < min || typed > max || typed == current) return;
+            current = typed;
+            Set(key, typed);
+        }, hint);
+        (box.Width, box.MinWidth) = (90, 0);
+        box.LostFocus += (_, _) => box.Text = Show();
+        return box;
+    }
+
+    private Grid Switch(string label, string key, bool usual, SessionChange kind = SessionChange.Content) =>
+        Ui.Split(Ui.Text(label, 12), Ui.Switch(label, settings.Bool(key) ?? usual, on => Set(key, on, kind)));
+
+    private ComboBox Pick(string name, (string Value, string Name)[] choices, string selected, Action<string> pick)
+    {
+        var box = Ui.Choice(name, choices.Any(c => c.Value == selected) ? choices : [.. choices, (selected, selected)], selected, pick);
+        box.HorizontalAlignment = HorizontalAlignment.Stretch;
+        return box;
+    }
+
+    private ComboBox Pick(string name, string key, (string Value, string Name)[] choices, string usual) =>
+        Pick(name, choices, settings.Str(key) ?? usual, v => Set(key, v, Rebuild));
+
+    /// <summary>A number with − and + beside it, like the Mac's stepper.</summary>
+    private Grid Steps(string label, string key, int min, int max, int step, int usual, Func<int, string> show, bool rebuild = false)
+    {
+        int value = settings.Int(key) ?? usual;
+        var text = Ui.Text(show(value), 12.5, 500);
+        (text.MinWidth, text.TextAlignment) = (64, TextAlignment.Right);
+        text.FontFeatures = FontFeatureCollection.Parse("tnum");
+        AutomationProperties.SetName(text, label);
+        void Move(int by)
+        {
+            // A value from the Mac that's between steps moves to the next one.
+            int next = Math.Clamp(by > 0 ? (value / step + 1) * step : (value + step - 1) / step * step - step, min, max);
+            if (next == value) return;
+            value = next;
+            text.Text = show(value);
+            Set(key, value, rebuild ? Rebuild : SessionChange.Content);
+        }
+        Button Step(string sign, string tip, int by)
+        {
+            var button = Ui.Button(Ui.Text(sign, 15, 600), () => Move(by), $"{tip} {label.ToLowerInvariant()}", 6, Ui.Fill);
+            (button.Width, button.Height, button.Padding) = (28, 24, default);
+            // Holding it keeps going.
+            var again = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            again.Tick += (_, _) => { again.Interval = TimeSpan.FromMilliseconds(60); if (button.IsPressed) Move(by); else again.Stop(); };
+            button.PropertyChanged += (_, e) => { if (e.Property == Button.IsPressedProperty && button.IsPressed && !rebuild) { again.Interval = TimeSpan.FromMilliseconds(400); again.Start(); } };
+            button.DetachedFromVisualTree += (_, _) => again.Stop();
+            return button;
+        }
+        return Ui.Split(Ui.Text(label, 12), Ui.Row(6, text, Step("−", "Lower", -1), Step("+", "Raise", 1)));
+    }
+
+    private TextBlock Live(Func<string> text, double size = 11, IBrush? color = null)
+    {
+        var block = Ui.Text(text(), size, 400, color ?? Ui.Secondary);
+        block.TextWrapping = TextWrapping.Wrap;
+        live.Add(() => block.Text = text());
+        return block;
+    }
+
+    private static string Clock(DateTime? at) => at?.ToString("T") ?? "—";
+
+    private TextBlock Fired(string word) => Live(() => Runtime.Fires(node.Id) is { } f ? $"{word}: {f.Count} • Last: {Clock(f.Last)}" : $"{word}: 0 • Last: —");
+
+    // Triggers
+
+    private StackPanel Manual()
+    {
+        var fire = Ui.Button(Ui.Row(6, Ui.Icon(NodeIcons.Bolt, 12, Brushes.White, true), Ui.Text("Fire Trigger", 12.5, 600, Brushes.White)), () => view.Fire(node), null, 7, Ui.Accent);
+        fire.HorizontalAlignment = HorizontalAlignment.Left;
+        // Works in Live Mode too, where the rest of the settings don't.
+        AutomationProperties.SetName(fire, "Fire Trigger");
+        return Rows(fire, Fired("Fired"));
+    }
+
+    private StackPanel Keystroke()
+    {
+        bool isSet = AutomationRuntime.Shortcut(settings).Length > 0;
+        var shown = new Border
+        {
+            Child = Ui.Text(isSet ? AutomationRuntime.Shortcut(settings) : "Not Set", 12.5, 600), Padding = new(10, 6), CornerRadius = new(8), Background = Ui.Fill, MinWidth = 90,
+        };
+        var words = (TextBlock)shown.Child;
+        var hint = Note("Press the shortcut to assign it. Esc cancels.");
+        hint.IsVisible = false;
+        Button record = null!;
+        void Show(bool recording)
+        {
+            hint.IsVisible = recording;
+            record.Content = Ui.Row(5, Ui.Icon(recording ? Icons.Close : Icons.Record, 11, recording ? Ui.Primary : Ui.Red), Ui.Text(recording ? "Cancel" : "Record", 12, 500));
+            words.Text = recording ? "Press keys…" : isSet ? AutomationRuntime.Shortcut(settings) : "Not Set";
+        }
+        void Heard(string key, Relay.Core.Automation.KeyModifiers held)
+        {
+            view.StopRecording();
+            Change("shortcut", s =>
+            {
+                s["keyEquivalent"] = key;
+                Hold(s, held);
+            }, Rebuild);
+        }
+        record = Ui.Button(new Panel(), () =>
+        {
+            if (hint.IsVisible) view.StopRecording();
+            else
+            {
+                view.Record(Heard, () => Show(false));
+                Show(true);
+            }
+        }, null, 7, Ui.Fill);
+        AutomationProperties.SetName(record, "Record shortcut");
+        Show(false);
+        var row = Ui.Row(8, shown, record);
+        if (isSet) row.Children.Add(Ui.Glyph(Icons.Close, "Clear shortcut", () => Set("keyEquivalent", "", Rebuild)));
+        // Command and Control are the same key here, so there's one switch for them.
+        Grid Modifier(string label, string key, bool on) => Ui.Split(Ui.Text(label, 12), Ui.Switch(label, on, value => Change("shortcut", s =>
+        {
+            s[key] = value;
+            if (key == "requiresCommand") s["requiresControl"] = false;
+        }, Rebuild)));
+        return Rows(Ui.Text("Shortcut", 11, 400, Ui.Secondary), row, hint,
+            Modifier("Ctrl", "requiresCommand", (settings.Bool("requiresCommand") ?? true) || settings.Bool("requiresControl") == true),
+            Modifier("Shift", "requiresShift", settings.Bool("requiresShift") == true),
+            Modifier("Alt", "requiresOption", settings.Bool("requiresOption") == true),
+            Note("Ctrl is Command on a Mac, and Alt is Option."),
+            Switch("Allow Key Repeat", "allowsRepeat", false),
+            Wide("Cooldown", Number("Cooldown", "cooldownSeconds", 0, 86400, 0, "sec")), Fired("Fired"));
+    }
+
+    private static void Hold(JsonObject s, Relay.Core.Automation.KeyModifiers held)
+    {
+        s["requiresCommand"] = held.HasFlag(Relay.Core.Automation.KeyModifiers.Ctrl);
+        s["requiresControl"] = false;
+        s["requiresShift"] = held.HasFlag(Relay.Core.Automation.KeyModifiers.Shift);
+        s["requiresOption"] = held.HasFlag(Relay.Core.Automation.KeyModifiers.Alt);
+    }
+
+    private StackPanel OscReceive()
+    {
+        bool own = settings.Bool("useCustomPort") == true;
+        int Port() => Now.Bool("useCustomPort") == true ? Now.Int("customListenPort") ?? 9000 : view.Automations.OscPort;
+        var refused = Live(() => view.Automations.IsOscRefused(Port()) ? $"Another program is using port {Port()}, so Relay can’t listen on it." : "", 11, NodeCard.Orange);
+        live.Add(() => refused.IsVisible = refused.Text?.Length > 0);
+        return Rows(
+            Note("Listening is controlled globally in Settings › OSC & Timecode. These fields only define what this node matches."),
+            Switch("Override global listen port", "useCustomPort", false, Rebuild),
+            own ? Wide("Listen", Whole("Port", "customListenPort", 1, 65535, 9000)) : Note($"Global: {view.Automations.OscPort}"),
+            Wide("Address", OptionalText("addressFilter", "Address", "/any/address")),
+            refused,
+            Live(() => Seen("Packets", "packets", view.Automations.OscSeen(Port()))));
+    }
+
+    private TextBox OptionalText(string key, string name, string hint) => Ui.Field(name, settings.Str(key) ?? "", v => Set(key, v.Trim().Length > 0 ? v : null), hint);
+
+    private static string Seen(string word, string plain, (int Count, DateTime Last)? seen) => seen is not { } s ? $"No recent {plain} • {word}: 0 • Last: —"
+        : $"{(DateTime.Now - s.Last < TimeSpan.FromSeconds(5) ? "Receiving" : $"No recent {plain}")} • {word}: {s.Count} • Last: {Clock(s.Last)}";
+
+    private StackPanel MidiReceive()
+    {
+        string kind = settings.Str("messageType") ?? "programChange";
+        return Rows(
+            Note("Listening is controlled globally in Settings › MIDI. These fields only define what this node matches."),
+            view.Automations.ListensToMidi ? null : Note("MIDI is currently disabled globally.", NodeCard.Orange),
+            Wide("Type", Pick("Type", "messageType", [.. Choices.MidiKinds, ("any", "Any")], "programChange")),
+            kind == "programChange" ? Wide("Program", Optional("Program", "programFilter", 0, 127)) : null,
+            kind is "noteOn" or "noteOff" ? Wide("Note", Optional("Note", "noteFilter", 0, 127)) : null,
+            kind == "controlChange" ? Wide("CC", Ui.Row(8, Optional("CC number", "ccNumberFilter", 0, 127, "Number"), Ui.Text("Val", 12, 400, Ui.Secondary), Optional("CC value", "ccValueFilter", 0, 127))) : null,
+            kind == "sysex" ? Wide("SysEx", OptionalText("sysexPrefixHex", "SysEx prefix", "Hex prefix (optional)")) : null,
+            kind is "sysex" or "any" ? null : Wide("Channel", Optional("Channel", "channelFilter", 1, 16)),
+            Live(() => Seen("Messages", "messages", view.Automations.MidiSeen)));
+    }
+
+    private StackPanel Time()
+    {
+        bool atTime = settings.Str("mode") == "atTime";
+        TextBox At()
+        {
+            string saved = settings.Str("timeOfDay") ?? "09:00";
+            var box = Ui.Field("Time of day", saved, text =>
+            {
+                if (TimeOnly.TryParseExact(text.Trim(), ["H:mm", "HH:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+                    Set("timeOfDay", saved = time.ToString("HH:mm", CultureInfo.InvariantCulture));
+            }, "HH:mm");
+            (box.Width, box.HorizontalAlignment) = (90, HorizontalAlignment.Left);
+            box.LostFocus += (_, _) => box.Text = saved;
+            return box;
+        }
+        return Rows(Ui.Text("Time Trigger", 11, 400, Ui.Secondary),
+            Wide("Mode", Pick("Mode", "mode", [("interval", "Interval"), ("atTime", "At Time")], "interval")),
+            atTime ? Wide("Time", At()) : Wide("Every", Number("Every, in seconds", "intervalSeconds", 1, 604800, 60, "sec")),
+            Wide("Cooldown", Number("Cooldown", "cooldownSeconds", 0, 604800, 0, "sec")), Fired("Fired"));
+    }
+
+    private StackPanel AppState() => Rows(
+        Wide("Event", Pick("Event", "eventKind", Choices.AppStates, "enterLiveMode")),
+        Wide("Cooldown (s)", Number("Cooldown", "cooldownSeconds", 0, 86400, 0)), Fired("Fired"));
+
+    private StackPanel PlanningCenterTrigger()
+    {
+        // Without the setting, it's from before there was a choice.
+        string kind = settings.Str("event") ?? "planUpdated";
+        bool isLive = kind != "planUpdated";
+        string filter = (settings.Str("titleFilter") ?? "").Trim();
+        var titles = view.Session.File!.Tabs.SelectMany(Automations.PlanTitles).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        (string, string)[] items = [("", isLive ? "Any item" : "Any plan update"), .. titles.Select(t => (t, t))];
+        if (filter.Length > 0 && !titles.Contains(filter, StringComparer.OrdinalIgnoreCase)) items = [.. items, (filter, filter)];
+        string selected = items.FirstOrDefault(i => string.Equals(i.Item1, filter, StringComparison.OrdinalIgnoreCase)).Item1 ?? filter;
+        string item = filter.Length == 0 ? "" : $" \"{filter}\"";
+        return Rows(
+            Wide("Event", Pick("Event", "event", Choices.PlanEvents, kind)),
+            Ui.Text(isLive ? "Only for the item" : "Only fire when plan includes", 12, 400, Ui.Secondary),
+            Pick("Plan item", items, selected, v => Set("titleFilter", v, Rebuild)),
+            titles.Count == 0 ? Note("No Planning Center plan loaded yet") : null,
+            Wide("Cooldown (s)", Number("Cooldown", "cooldownSeconds", 0, 86400, 0)),
+            Note(kind switch
+            {
+                "liveItemChanged" => $"Fires when Planning Center LIVE moves to{(filter.Length == 0 ? " another item" : item)}, for the tab's plan. Relay checks LIVE every few seconds, so it can fire up to 5 s late. The new item's title is the payload.",
+                "liveItemOverran" => $"Fires once when the LIVE item{item} reaches the end of its planned length.",
+                _ => filter.Length == 0 ? "Fires whenever the plan is loaded or refreshed in Relay." : $"Fires only when the loaded plan contains \"{filter}\".",
+            }), Fired("Fired"));
+    }
+
+    // Actions
+
+    private static readonly (string, string)[] ArgumentTypes =
+    [
+        ("int32", "Int32"), ("float32", "Float32"), ("string", "String"), ("blobBase64", "Blob"), ("true", "True"), ("false", "False"),
+        ("null", "Null"), ("impulse", "Impulse"), ("timetag", "Timetag"),
+    ];
+
+    private StackPanel OscSend()
+    {
+        var list = Ui.Column(6);
+        var arguments = (settings.Arr("arguments") ?? []).OfType<JsonObject>().ToList();
+        void Edit(string key, Action<JsonArray> change, SessionChange kind) => Change(key, s =>
+        {
+            if (s.Arr("arguments") is not { } all) s["arguments"] = all = [];
+            change(all);
+        }, kind);
+        for (int i = 0; i < arguments.Count; i++)
+        {
+            int index = i;
+            var value = arguments[i].Obj("value") ?? [];
+            string type = value.Str("type") ?? "int32";
+            var picker = Pick($"Argument {index + 1} type", ArgumentTypes, type, t => Edit("argument-type", all => ((JsonObject)all[index]!)["value"] = Empty(t), Rebuild));
+            picker.Width = 104;
+            string saved = value[type] switch { JsonValue v => v.ToString(), _ => "" };
+            Control field = type is "true" or "false" or "null" or "impulse" ? Ui.Text("No value", 11, 400, Ui.Secondary)
+                : Ui.Field($"Argument {index + 1} value", saved, text =>
+                {
+                    if (Parse(type, text) is { } parsed) Edit($"argument-{index}", all => ((JsonObject)all[index]!)["value"] = new JsonObject { ["type"] = type, [type] = parsed }, SessionChange.Content);
+                }, type switch { "blobBase64" => "Base64", "timetag" => "Timetag", _ => "Value" });
+            void Move(int by) => Edit("argument-move", all =>
+            {
+                var moved = all[index];
+                all.RemoveAt(index);
+                all.Insert(index + by, moved);
+            }, Rebuild);
+            var up = Ui.Glyph(Icons.ChevronDown, $"Move argument {index + 1} up", () => Move(-1), size: 10);
+            up.RenderTransform = new ScaleTransform(1, -1);
+            var down = Ui.Glyph(Icons.ChevronDown, $"Move argument {index + 1} down", () => Move(1), size: 10);
+            (up.IsEnabled, down.IsEnabled) = (index > 0, index < arguments.Count - 1);
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 6 };
+            Control[] cells = [picker, field, Ui.Row(0, up, down, Ui.Glyph(Icons.Trash, $"Delete argument {index + 1}", () => Edit("argument-delete", all => all.RemoveAt(index), Rebuild), size: 11))];
+            for (int c = 0; c < cells.Length; c++)
+            {
+                Grid.SetColumn(cells[c], c);
+                row.Children.Add(cells[c]);
+            }
+            list.Children.Add(row);
+        }
+        var add = Ui.Button(Ui.Row(5, Ui.Icon(Icons.Plus, 11), Ui.Text("Add Argument", 12, 500)),
+            () => Edit("argument-add", all => all.Add(new JsonObject { ["id"] = Json.NewId(), ["value"] = Empty("int32") }), Rebuild), null, 7, Ui.Fill);
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        return Rows(Ui.Text("Send OSC", 11, 400, Ui.Secondary),
+            Wide("IP", Text("targetIP", "Target IP", "127.0.0.1")), Wide("Port", Whole("Target port", "targetPort", 1, 65535, 9000)),
+            Wide("Address", Text("address", "OSC address", "/address")), Ui.Text("Arguments", 12, 400, Ui.Secondary), arguments.Count > 0 ? list : null, add);
+    }
+
+    private static JsonObject Empty(string type)
+    {
+        var value = new JsonObject { ["type"] = type };
+        JsonNode? usual = type switch { "int32" or "timetag" => 0, "float32" => 0.0, "string" or "blobBase64" => "", _ => null };
+        if (usual is not null) value[type] = usual;
+        return value;
+    }
+
+    /// <summary>Null for something half typed, which isn't saved.</summary>
+    private static JsonNode? Parse(string type, string text) => type switch
+    {
+        "int32" => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int i) ? i : null,
+        "float32" => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double f) && float.IsFinite((float)f) ? f : null,
+        "timetag" => ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong t) ? t : null,
+        "blobBase64" => Convert.TryFromBase64String(text, new byte[text.Length], out _) ? text : null,
+        _ => text,
+    };
+
+    private static readonly (string, string)[] Channels = [.. Enumerable.Range(1, 16).Select(c => ($"{c}", $"Ch {c}"))];
+
+    private StackPanel MidiSend()
+    {
+        string kind = settings.Str("messageKind") ?? "noteOn";
+        return Rows(Ui.Text("Send MIDI", 11, 400, Ui.Secondary),
+            Wide("Device", MidiDevice(view.Automations.Midi, settings.Int("destinationUniqueID"), v => Set("destinationUniqueID", v, Rebuild), view.RebuildCards)),
+            Wide("Type", Pick("Message type", "messageKind", Choices.MidiKinds, "noteOn")),
+            kind == "sysex" ? null : Wide("Channel", Pick("Channel", Channels, $"{settings.Int("channel") ?? 1}", v => Set("channel", int.Parse(v, CultureInfo.InvariantCulture)))),
+            kind is "noteOn" or "noteOff" ? Wide("Note", Whole("Note", "note", 0, 127, 60)) : null,
+            kind is "noteOn" or "noteOff" ? Wide("Velocity", Whole("Velocity", "velocity", 0, 127, 100)) : null,
+            kind == "programChange" ? Wide("Program", Whole("Program", "program", 0, 127, 0)) : null,
+            kind == "controlChange" ? Wide("CC", Whole("CC", "control", 0, 127, 1)) : null,
+            kind == "controlChange" ? Wide("Value", Whole("Value", "value", 0, 127, 0)) : null,
+            kind == "sysex" ? Wide("SysEx", Text("sysexHex", "SysEx bytes", "F0 7E 7F 09 01 F7")) : null);
+    }
+
+    /// <summary>The list of MIDI destinations. One that isn't here, such as one picked on a Mac, stays picked and says so.</summary>
+    public static Control MidiDevice(IMidiPorts midi, int? chosen, Action<JsonNode?> pick, Action refresh)
+    {
+        (int?, string)[] choices = [(null, "Default"), .. midi.Outputs.Select(o => ((int?)o.Id, o.Name))];
+        if (chosen is not null && choices.All(c => c.Item1 != chosen)) choices = [.. choices, (chosen, "Not on this computer")];
+        var box = Ui.Choice("MIDI destination", choices, chosen, v => pick(v));
+        box.HorizontalAlignment = HorizontalAlignment.Stretch;
+        return Ui.Split(box, Ui.Plain("Refresh", () => { midi.Refresh(); refresh(); }));
+    }
+
+    private StackPanel Http() => Rows(
+        Text("urlString", "URL", "https://example.com/webhook"),
+        Wide("Method", Pick("Method", "method", [("GET", "GET"), ("POST", "POST"), ("PUT", "PUT"), ("PATCH", "PATCH"), ("DELETE", "DELETE")], "POST")),
+        Text("headersJSON", "Headers JSON (optional)", "Headers JSON (optional)", true), Text("body", "Body (optional)", "Body (optional)", true),
+        Wide("Timeout (s)", Number("Timeout", "timeoutSeconds", 1, 600, 10)));
+
+    private StackPanel Notify() => Rows(Ui.Text("Notification", 11, 400, Ui.Secondary), Wide("Title", Text("title", "Notification title", "Title")),
+        Wide("Message", Text("message", "Notification message", "Message")), Wide("Duration", Number("Duration", "durationSeconds", 1, 60, 3, "sec")));
+
+    private static readonly (string, string)[] Commands =
+        [.. Choices.AppCommands.Select(c => Choices.CommandsNotOnWindows.Contains(c.Value) ? (c.Value, c.Name + " (not on Windows yet)") : c)];
+
+    private StackPanel AppControl() => Rows(Wide("Action", Pick("In-app action", Commands, Choices.AppCommand(settings), v => Change("command", s => Choices.SetAppCommand(s, v), Rebuild))));
+
+    private (string, string)[] VariableChoices => [("", "Select Variable"), .. graph.Variables.Select(v => (v.Id, graph.VariableName(v)))];
+
+    private StackPanel SetVariable()
+    {
+        string chosen = settings.Str("targetVariableNodeId") ?? "";
+        var target = graph.Variables.FirstOrDefault(v => Json.SameId(v.Id, chosen));
+        string type = target is null ? "text" : graph.Settings(target).Str("valueType") ?? "text";
+        return Rows(Pick("Variable", VariableChoices, target?.Id ?? "", v => Set("targetVariableNodeId", v.Length > 0 ? v : null, Rebuild)),
+            target is null ? Note("Select a variable to set.") : Note($"Type: {Choices.Name(Choices.ValueTypes, type)}"),
+            target is null ? null : type switch
+            {
+                "boolean" => Switch("Value", "booleanValue", false),
+                "number" => Wide("Value", Number("Value", "numberValue", -1e15, 1e15, 0, width: 120)),
+                "float" => Wide("Value", Number("Value", "numberValue", -1e15, 1e15, 0, width: 120)),
+                _ => Wide("Value", Text("textValue", "Value", "Value")),
+            });
+    }
+
+    // Utilities
+
+    private static Button Small(string text, Action action)
+    {
+        var button = Ui.Button(Ui.Text(text, 12, 500), action, null, 7, Ui.Fill);
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        return button;
+    }
+
+    private Grid State(string label, Func<string> text) => Ui.Split(Ui.Text(label, 12, 400, Ui.Secondary), Live(text, 12.5, Ui.Primary));
+
+    private StackPanel Toggle() => Rows(State("Current state", () => Now.Bool("currentState") == true ? "On" : "Off"),
+        Switch("Reset to Off on launch", "resetOnLaunch", false), Note("Each trigger fire alternates between the On and Off output ports."));
+
+    private StackPanel Counter() => Rows(
+        Ui.Split(Ui.Text("Fire after", 12, 400, Ui.Secondary), Ui.Row(6, Whole("Fire after", "threshold", 1, 9999, 3), Ui.Text("triggers", 11, 400, Ui.Secondary))),
+        State("Count", () => $"{Now.Int("currentCount") ?? 0} / {Now.Int("threshold") ?? 3}"),
+        Switch("Reset after firing", "resetAfterFire", true), Switch("Reset to 0 on launch", "resetOnLaunch", false),
+        Small("Reset Count", () => Set("currentCount", 0)));
+
+    private StackPanel Sequence() => Rows(Steps("Steps", "stepCount", 2, 8, 1, 3, v => $"{v}", rebuild: true),
+        State("Current step", () => $"{(Now.Int("currentStep") ?? 0) + 1} of {Now.Int("stepCount") ?? 3}"), Switch("Reset to step 1 on launch", "resetOnLaunch", false),
+        Small("Reset to Step 1", () => Set("currentStep", 0)), Note("Wire output 1 to the first action, output 2 to the second, etc."));
+
+    private StackPanel Latch()
+    {
+        // Only what's linked into it can open or close it.
+        var linked = graph.Links.Where(l => l.IsEnabled && Json.SameId(graph.ToNode(l), node.Id)).Select(l => graph.FromNode(l)).OfType<string>()
+            .Where(graph.Nodes.ContainsKey).Distinct(StringComparer.OrdinalIgnoreCase).Select(id => (id, view.NameOf(graph, graph.Nodes[id]))).ToList();
+        ComboBox Trigger(string name, string key)
+        {
+            string chosen = settings.Str(key) ?? "";
+            string selected = linked.FirstOrDefault(l => Json.SameId(l.id, chosen)).id ?? "";
+            return Pick(name, [("", "None"), .. linked], selected, v => Set(key, v.Length > 0 ? v : null, Rebuild));
+        }
+        return Rows(State("State", () => Now.Bool("isEnabled") ?? true ? "Enabled (open)" : "Disabled (closed)"),
+            Wide("Enable trigger", Trigger("Enable trigger", "enableTriggerNodeId")), Wide("Disable trigger", Trigger("Disable trigger", "disableTriggerNodeId")),
+            linked.Count == 0 ? Note("Link the triggers to this node to choose them here.") : null,
+            Switch("Reset to Enabled on launch", "resetOnLaunch", false), Note("When disabled, all signal triggers are blocked."));
+    }
+
+    /// <summary>What an If / Else compares with: text, number, boolean, or nothing.</summary>
+    private static string Compared(AutomationGraph graph, JsonObject s)
+    {
+        string source = s.Str("sourceKind") ?? "payloadBoolean";
+        string kind = source switch
+        {
+            "payloadText" => "text", "payloadNumber" => "number", "payloadBoolean" => "boolean",
+            _ => s.Str("variableNodeId") is { } id && graph.Nodes.TryGetValue(id, out var v) ? graph.Settings(v).Str("valueType") switch { "number" or "float" => "number", "boolean" => "boolean", _ => "text" } : "text",
+        };
+        return (s.Str("operator"), kind) switch
+        {
+            ("equals" or "notEquals", _) => kind, ("contains", "text") => "text", ("greaterThan" or "lessThan", "number") => "number", _ => "",
+        };
+    }
+
+    private StackPanel Condition()
+    {
+        string chosen = settings.Str("variableNodeId") ?? "";
+        var target = graph.Variables.FirstOrDefault(v => Json.SameId(v.Id, chosen));
+        return Rows(
+            Wide("Source", Pick("Source", "sourceKind", Choices.ConditionSources, "payloadBoolean")),
+            settings.Str("sourceKind") == "variable" ? Wide("Variable", Pick("Variable", VariableChoices, target?.Id ?? "", v => Set("variableNodeId", v.Length > 0 ? v : null, Rebuild))) : null,
+            Wide("Operator", Pick("Operator", "operator", Choices.Operators, "isTrue")),
+            Compared(graph, settings) switch
+            {
+                "text" => Wide("Text", Text("comparisonText", "Comparison Text", "Comparison Text")),
+                "number" => Wide("Number", Number("Number", "comparisonNumber", -1e15, 1e15, 0, width: 120)),
+                "boolean" => Switch("Expected Boolean", "comparisonBoolean", true),
+                _ => null,
+            },
+            Ui.Text("Last Payload", 11, 600, Ui.Secondary),
+            Live(() => Runtime.LastCheck(node.Id) is not { } last ? "Resolved Input: —\nLast Result: —"
+                : $"Message: {last.Payload.Text ?? (last.Payload.Number is { } n ? GraphValues.Number(n, false) : last.Payload.Boolean is { } b ? b ? "true" : "false" : "—")}\nResolved Input: {last.Value}\nLast Result: {(last.Result ? "TRUE" : "FALSE")}"),
+            Problem());
+
+        TextBlock Problem()
+        {
+            var problem = Live(() => Runtime.LastCheck(node.Id)?.Problem ?? "", 11, Ui.Red);
+            live.Add(() => problem.IsVisible = problem.Text?.Length > 0);
+            return problem;
+        }
+    }
+
+    private StackPanel Variable()
+    {
+        string type = settings.Str("valueType") ?? "text", name = (settings.Str("name") ?? "").Trim();
+        bool linked = graph.DataInput(node.Id) is not null, shared = settings.Str("sharedValueToken") is not null;
+        var title = Ui.Field("Variable name", settings.Str("name") ?? "", _ => { }, "Variable name");
+        // Other nodes list variables by name, so they're redrawn once it's finished rather than at every letter.
+        void Commit() { if (title.Text != (Now.Str("name") ?? "")) Set("name", title.Text ?? "", Rebuild); }
+        title.LostFocus += (_, _) => Commit();
+        title.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Commit(); } };
+        // A new manual value takes over from one an automation set.
+        void Manual(string key, JsonNode value) => Change(key, s =>
+        {
+            s[key] = value;
+            if (linked) return;
+            foreach (string field in new[] { "currentTextValue", "currentNumberValue", "currentBooleanValue", "lastUpdatedAt", "sourceNodeId" }) s.Remove(field);
+        });
+        Control manual = type switch
+        {
+            "number" or "float" => Wide("Manual value", Ui.Row(0, PlainNumber("Manual value", settings.Num("manualNumberValue") ?? 0, -1e15, 1e15, type == "number", v => Manual("manualNumberValue", v), 120))),
+            "boolean" => Ui.Split(Ui.Text("Manual value", 12), Ui.Switch("Manual value", settings.Bool("manualBooleanValue") ?? false, on => Manual("manualBooleanValue", on))),
+            _ => Wide("Manual value", Ui.Field("Manual value", settings.Str("manualTextValue") ?? "", v => Manual("manualTextValue", v), "Manual value")),
+        };
+        return Rows(title, Wide("Type", Pick("Type", "valueType", Choices.ValueTypes, "text")), manual,
+            shared ? Note($"Source: {settings.Str("sharedValueToken")}. Shared Values aren’t on Windows yet, so this variable is empty here.", NodeCard.Orange) : null,
+            linked ? Note("Manual value overridden by linked input.") : null,
+            name.Length == 0 ? Note("Variable name is required.", NodeCard.Orange) : graph.IsVariableNameTaken(name, node.Id) ? Note("Variable name must be unique within this tab.", NodeCard.Orange) : null,
+            Note("Variables store values — they don't trigger actions when updated. Use a Condition node to act on a variable's value."),
+            Ui.Text("Current value", 11, 400, Ui.Secondary),
+            new Border { Padding = new(10, 8), CornerRadius = new(8), Background = Ui.White(0.06), Child = Live(Value, 13, Ui.Primary) });
+
+        string Value() => view.Session.Board is { } board && board.Nodes.TryGetValue(node.Id, out var now) && GraphValues.Variable(board, now, Runtime.Now()) is { Length: > 0 } value ? value : "Empty value";
+    }
+
+    // Sources
+
+    private StackPanel StaticLabel()
+    {
+        bool list = settings.Str("mode") == "labelList";
+        return Rows(Wide("Mode", Pick("Mode", "mode", [("singleValue", "Single"), ("labelList", "List")], "singleValue")),
+            Text("label", list ? "Labels" : "Label", list ? "Labels" : "Label", list));
+    }
+
+    private StackPanel CurrentTime() => Rows(Wide("Format", Pick("Format", "format", Choices.TimeFormats, "timeOfDay")),
+        Live(() => $"Current value: {GraphValues.CurrentTime(Now.Str("format"), Runtime.Now())}"));
+}

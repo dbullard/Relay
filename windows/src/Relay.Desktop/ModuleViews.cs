@@ -55,6 +55,13 @@ public sealed class ModuleContext
     /// <summary>Asks for a file: the title, what it is, and the names to offer, such as "*.pdf".</summary>
     public Func<string, string, string[], Task<string?>> ChooseFile { get; set; } = (_, _, _) => Task.FromResult<string?>(null);
 
+    /// <summary>The open dashboard's automations. The window sets it before anything is drawn.</summary>
+    public Automations Automations { get; set; } = null!;
+
+    /// <summary>MIDI devices and where automations send. The window uses the real ones unless a test sets its own.</summary>
+    public IMidiPorts? Midi { get; init; }
+    public Relay.Core.Automation.IAutomationOutput? Output { get; init; }
+
     /// <summary>Asks before a reset in Live Mode, where a stray click would lose the time.</summary>
     public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
 
@@ -134,6 +141,7 @@ public static class ModuleViews
         "klangCue" => new KlangCueView(module, context),
         "webpage" => new WebpageView(module, context),
         "document" => new DocumentView(module, context),
+        "button" => new ButtonView(module, tile, context),
         _ => Unavailable($"{module.Kind.Title} isn't on Windows yet", "It stays in the dashboard and still works in Relay for Mac."),
     };
 

@@ -12,14 +12,21 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - ProPresenter: current and next slides, timers, the video countdown and messages, over the web or TCP, whichever it answers.
 - Resolume: every layer or what's playing, with the time left, for as many Resolume computers as you like.
 - Rosters, with import from Excel, CSV and tab-separated text, and the Picker and Roster Team Assignments modules that read them.
-- PCO Team Assignments, with each person's status, times, photo and the gear chosen for them on a Mac.
+- PCO Team Assignments, with each person's status, times, photo and gear, and an editor for giving gear to positions and people.
+- Shure and Sennheiser wireless: one channel to a tile, or Shure Overview for all of them, with battery checks against the service, frequency conflicts, chargers and alerts. Alerts show in Relay's window with a sound, not as Windows notifications.
+- Console Meters for X32, M32, WING, DiGiCo and KLANG, and KLANG Cue. Nothing here has been checked on a real console, processor or receiver yet.
 - Webpage, drawn with the Edge WebView2 that comes with Windows, and Document, for PDFs.
 - Settings, with a page for each connected system. Connections stay on this PC, and passwords are encrypted for your Windows account.
+- Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI and Button tiles; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable or control Relay.
+- The Button module, Hold Automations, and Sandbox Mode with its log. As on the Mac, automations don't send while Live Mode is off unless Settings › General says so.
 
 ## What isn't here yet
 
-- Automation, Variables, the other pages of Settings, finding ProPresenter on the network by itself, the Setup Wizard, signing in to other services, and sharing with other computers.
+- Shared Values, finding ProPresenter on the network by itself, the Setup Wizard, and sharing with other computers.
+- Finding receivers and consoles on the network, DiGiCo's iPad relay, wireless history, and KLANG's own channel levels and mutes.
 - Every other module. It shows as a placeholder on Windows. Its settings, and everything else this app doesn't know, stay in the file unchanged.
+- Automation nodes for gear and other apps (consoles, wireless, ProPresenter and so on) and the Value trigger. They show on the board and stay in the file, but don't run here.
+- Boards kept on a tab linked to another computer don't run here.
 - In PCO Rundown: following timecode, leader photos from a folder, editing My Notes, and dragging columns (their order and widths are set in the inspector).
 - Word files in Document. The picture a Mac saved of one still shows. Photos in Apple's HEIC format don't show.
 - Choosing who a Person tile shows from Planning Center.
@@ -46,7 +53,15 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 |---|---|
 | `src/Relay.Core` | The dashboard file, editing, undo, layout and time. No UI. |
 | `src/Relay.Desktop` | The app, in C# with [Avalonia](https://avaloniaui.net). |
-| `tests/Relay.Tests` | Tests for both. Planning Center and gear are stand-ins there; no test uses the network. Set `RELAY_SCREENSHOTS` to a folder to save pictures of the window. |
+| `tests/Relay.Tests` | Tests for both. Planning Center, gear, MIDI and everything automations send are stand-ins there; no test uses the network. Set `RELAY_SCREENSHOTS` to a folder to save pictures of the window. |
+
+## Automations
+
+- `AutomationRuntime` runs the board. Everything that leaves this computer passes through its `Perform` or `RunButton`, which check Hold Automations, Live Mode and Sandbox Mode. Send to gear from there and nowhere else.
+- **Two computers with the same dashboard Live both send.** Until sharing is on Windows, run automations on one of them and hold them on the other. `RunnerHold` is where sharing will say which one runs.
+- OSC ports and MIDI inputs are open only while a node on the board uses them.
+- A MIDI destination is saved as a number that differs between computers. One picked on a Mac shows as "Not on this computer" until another is picked. "Default" works on both.
+- A shortcut's Command key is Ctrl here, and Option is Alt. The Mac's Control key also becomes Ctrl.
 
 ## Keeping step with the Mac app
 

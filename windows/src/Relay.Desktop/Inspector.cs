@@ -20,6 +20,7 @@ public sealed class Inspector : UserControl
     private readonly PlanningCenterCards planningCards;
     private readonly ModuleCards moreCards;
     private readonly ModuleContext context;
+    private readonly ButtonCards buttonCards;
     private bool formatting;
     private string? moduleId, shownTile;
 
@@ -30,6 +31,7 @@ public sealed class Inspector : UserControl
         planningCards = new(session, context.Planning, openTabSettings, () => context.OpenSettings("Planning Center"));
         this.context = context;
         moreCards = new(session, context, () => Refresh());
+        buttonCards = new(session, context, () => Refresh());
         Width = 380;
         session.Changed += change => { if (change == SessionChange.Structure && IsVisible) Refresh(); };
     }
@@ -167,6 +169,7 @@ public sealed class Inspector : UserControl
             "klangCue" => moreCards.Klang(module),
             "webpage" => moreCards.Webpage(module),
             "document" => moreCards.Document(module),
+            "button" => buttonCards.Create(module),
             _ => (Control[])[Ui.Card(module.Kind.Title, Ui.Wrapped("This module isn't on Windows yet. Its settings are kept as they are for Relay for Mac."))],
         };
         var column = Ui.Column(12, cards);

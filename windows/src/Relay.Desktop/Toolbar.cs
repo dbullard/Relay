@@ -32,18 +32,19 @@ public sealed record Command(
 /// <summary>The floating bar at the top.</summary>
 public sealed class Toolbar : UserControl
 {
-    public sealed record State(bool SidebarOpen, bool InspectorOpen);
+    public sealed record State(bool SidebarOpen, bool InspectorOpen, bool AutomationShown);
     public sealed record Actions(
-        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize, Action TabSettings);
+        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize, Action TabSettings, Action<bool> ShowAutomation);
 
     private readonly DashboardSession session;
     private readonly IReadOnlyList<Command> commands;
     private readonly Actions actions;
     private readonly Func<State> state;
+    private readonly Automations automations;
 
-    public Toolbar(DashboardSession session, IReadOnlyList<Command> commands, Actions actions, Func<State> state)
+    public Toolbar(DashboardSession session, IReadOnlyList<Command> commands, Actions actions, Func<State> state, Automations automations)
     {
-        (this.session, this.commands, this.actions, this.state) = (session, commands, actions, state);
+        (this.session, this.commands, this.actions, this.state, this.automations) = (session, commands, actions, state, automations);
         session.Changed += _ => Refresh();
         Refresh();
     }
@@ -51,13 +52,16 @@ public sealed class Toolbar : UserControl
     public void Refresh()
     {
         var now = state();
-        var canvas = Ui.Button(Ui.Text("Canvas", 12.5, 600, Brushes.White), () => { }, null, 17, Ui.Selected);
-        var automation = Ui.Button(Ui.Text("Automation", 12.5, 500), () => { }, null, 17);
-        automation.IsEnabled = false;
-        foreach (var b in new[] { canvas, automation }) (b.Height, b.Padding) = (34, new(13, 0));
-        var automationHolder = new Border { Child = automation, Background = Brushes.Transparent };
-        ToolTip.SetTip(automationHolder, "Automation isn't on Windows yet. Cues in this dashboard are kept as they are.");
-        var modes = new Border { Child = Ui.Row(0, canvas, automationHolder), Background = Ui.Fill, CornerRadius = new(18), Padding = new(1), VerticalAlignment = VerticalAlignment.Center };
+        Button Mode(string name, string tip, bool automation)
+        {
+            bool on = now.AutomationShown == automation;
+            var button = Ui.Button(Ui.Text(name, 12.5, on ? 600 : 500, on ? Brushes.White : null), () => actions.ShowAutomation(automation), tip, 17, on ? Ui.Selected : null);
+            (button.Height, button.Padding, button.IsEnabled) = (34, new(13, 0), session.IsOpen);
+            AutomationProperties.SetName(button, name);
+            AutomationProperties.SetItemStatus(button, on ? "Selected" : "");
+            return button;
+        }
+        var modes = new Border { Child = Ui.Row(0, Mode("Canvas", "Canvas View (Ctrl+1)", false), Mode("Automation", "Automation View (Ctrl+2)", true)), Background = Ui.Fill, CornerRadius = new(18), Padding = new(1), VerticalAlignment = VerticalAlignment.Center };
 
         var undo = Ui.Disc(Icons.Undo, session.UndoName is { } u ? $"Undo {u} (Ctrl+Z)" : "Undo (Ctrl+Z)", session.Undo);
         var redo = Ui.Disc(Icons.Redo, session.RedoName is { } r ? $"Redo {r} (Ctrl+Y)" : "Redo (Ctrl+Y)", session.Redo);
@@ -91,7 +95,7 @@ public sealed class Toolbar : UserControl
 
         var left = Ui.Row(8, Ui.Disc(Icons.Sidebar, now.SidebarOpen ? "Hide Sidebar" : "Show Sidebar", actions.ToggleSidebar, now.SidebarOpen),
             modes, Ui.Divider(true), undo, redo);
-        var right = Ui.Row(8, newTab, live, more,
+        var right = Ui.Row(8, newTab, AutomationControls.PauseButton(automations), live, more,
             Ui.Disc(Icons.Inspector, now.InspectorOpen ? "Hide Inspector" : "Show Inspector", actions.ToggleInspector, now.InspectorOpen));
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Margin = new(14, 8), Children = { left, strip, right } };
         Grid.SetColumn(strip, 1);

@@ -32,7 +32,7 @@ public static class ModuleKinds
         new("youtubeStreamMonitor", "YouTube Stream Monitor", 96, 160),
         new("liveTranscription", "Live Transcription", 160, 180),
         new("dbReader", "SPL Meter", 180, 140),
-        new("button", "Button", 64, 60),
+        new("button", "Button", 64, 60, true),
         new("rta", "RTA", 120, 160),
         new("spectrograph", "Spectrograph", 120, 160),
         new("consoleMeters", "Console Meters", 140, 120, true),

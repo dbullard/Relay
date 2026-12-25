@@ -5,10 +5,10 @@ using Relay.Core;
 
 namespace Relay.Desktop;
 
-/// <summary>Settings › General.</summary>
-public sealed class GeneralSettingsPage : UserControl
+/// <summary>Where people's photos are, in Settings › General.</summary>
+public sealed class PhotosFolderCard : UserControl
 {
-    public GeneralSettingsPage(AppSettings settings, Func<string, Task<string?>> chooseFolder, Action changed)
+    public PhotosFolderCard(AppSettings settings, Func<string, Task<string?>> chooseFolder, Action changed)
     {
         Show();
 
@@ -33,9 +33,9 @@ public sealed class GeneralSettingsPage : UserControl
             path.TextTrimming = TextTrimming.CharacterEllipsis;
             var buttons = Ui.Row(8, Ui.Plain("Choose Folder…", Choose));
             if (!string.IsNullOrEmpty(folder)) buttons.Children.Add(Ui.Plain("Clear", () => Save(null)));
-            Content = SettingsPanel.Frame("General", null, Ui.Column(0, Ui.Card("Person Images Folder", path,
+            Content = Ui.Card("Person Images Folder", path,
                 gone ? Ui.Wrapped("That folder can't be found right now.", 12, Brushes.Orange) : null, buttons,
-                Ui.Wrapped("Team tiles match photos to people by file name, such as “Sam Lee.jpg”. PNG and JPEG files work.", 11))));
+                Ui.Wrapped("Team tiles match photos to people by file name, such as “Sam Lee.jpg”. PNG and JPEG files work.", 11));
         }
     }
 }
