@@ -5,6 +5,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 ## What works
 
 - Home, tabs, the canvas (pan, zoom, grid, snapping, guides), tiles, the inspector, undo, and full-screen Live Mode.
+- Selecting several tiles: Shift-click, drag a box on empty canvas, or Ctrl+A. They move, resize, copy, hide and take formatting together. Tile groups and the Arrange commands work too. Pan with the scroll wheel or by dragging with the middle button.
 - Modules: Text, Time (clock, countdown, timer), Person, Image and Separator.
 - Planning Center: sign in under Settings, choose a tab's service, plan, times and teams in Tab Settings, and move on to the next plan each week. See [the setup guide](../docs/INTEGRATIONS.md#planning-center-pco).
 - PCO Rundown, with the Mac's columns, layout and leader settings, and a highlight on the current LIVE item. Without a connection it keeps showing the last copy and says so.
@@ -16,7 +17,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Every other module. It shows as a placeholder on Windows. Its settings, and everything else this app doesn't know, stay in the file unchanged.
 - In PCO Rundown: following timecode, leader photos from a folder, editing My Notes, and dragging columns (their order and widths are set in the inspector).
 - Choosing who a Person tile shows from Planning Center.
-- Selecting several tiles at once, tile groups, and the Arrange commands.
+- The Mac's preset sizes for a tile, and dragging a tile to an edge to fill that part of the canvas.
 - Tabs linked to another computer are view-only.
 - Colors and fonts given to single words in a Text module show plain. Editing that text on Windows removes them.
 - The app is always dark. The Mac app can also be light.
@@ -48,4 +49,4 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 - Some Mac types can't be read with a field missing. Write every field of those, and add the new setting to `MadeOnWindows` in the tests, then run them with `RELAY_UPDATE_FIXTURES=1`. The Mac tests open the resulting `RelayTests/Fixtures/made-on-windows.relay`.
 - Loading a plan isn't an edit: `StorePlan` leaves undo and the unsaved mark alone. `PcoSnapshot` writes a plan field for field as the Mac does, and `RundownColumns` and `PcoLiveReadout` are checked with the Mac tests' numbers.
 - The browser returns from a sign-in by starting Relay again with an `app.relay.pco:` address. That copy hands it to the open one and closes.
-- `ModuleLayoutPlan` is a port of the Mac's `DashboardModuleLayoutPlan`. Change both together.
+- `ModuleLayoutPlan` is a port of the Mac's `DashboardModuleLayoutPlan`. Change both together. So is `Arrangement`, of `RectArrangement`, `TileDistribution` and `DashboardTilePlacement`.

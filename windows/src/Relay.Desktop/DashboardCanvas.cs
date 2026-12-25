@@ -25,16 +25,28 @@ public sealed class DashboardCanvas : Panel
     private Point pan;
     private double zoom = 1;
     private Drag? drag;
-    private TileRect? liveRect;
+    /// <summary>Where the dragged tiles are shown until they're dropped.</summary>
+    private Dictionary<string, TileRect> liveRects = [];
+    private Point pointer;
+    private Rect? box;
 
-    private sealed record Drag(Point Start, Point Pan, TileRect Rect, int Dx, int Dy, GuideModel? Guide)
+    private enum DragKind { Pan, SelectionBox, Guide, Move, Resize }
+
+    /// <param name="Rect">The tile or guide under the pointer, as it was when the drag began.</param>
+    private sealed record Drag(DragKind Kind, Point Start, Point Pan, TileRect Rect = default, int Dx = 0, int Dy = 0, GuideModel? Guide = null)
     {
         public bool Moved { get; set; }
+        /// <summary>Every tile that moves or resizes, as it was when the drag began.</summary>
+        public IReadOnlyList<PlacedTile> Tiles { get; init; } = [];
+        /// <summary>The one of several selected tiles that was pressed. Letting go without dragging selects it alone.</summary>
+        public string? Pressed { get; init; }
     }
 
     public event Action? ViewportChanged;
     public event Action? OpenInspector;
-    public event Action<Control, Point>? TileMenuRequested;
+    public event Action? TileMenuRequested;
+    /// <summary>A right-click on the empty canvas, with the canvas point it was at.</summary>
+    public event Action<(double X, double Y)>? CanvasMenuRequested;
 
     /// <summary>The part of the canvas hidden behind panels, so Fit and new tiles use what's left.</summary>
     public Thickness Covered { get; set; }
@@ -60,6 +72,17 @@ public sealed class DashboardCanvas : Panel
 
     /// <summary>The middle of what's in view, in canvas points.</summary>
     public (double X, double Y) Center => ToCanvas(VisibleArea.Center) is var p ? (p.X, p.Y) : default;
+
+    /// <summary>The canvas point under the pointer, when it's over the canvas but not over a tile.</summary>
+    public (double X, double Y)? EmptyPoint
+    {
+        get
+        {
+            if (!IsPointerOver || session.Tab is not { } tab) return null;
+            var p = ToCanvas(pointer);
+            return tab.Tiles.Any(t => !t.IsHidden && RectOf(t) is var r && p.X >= r.X && p.X <= r.Right && p.Y >= r.Y && p.Y <= r.Bottom) ? null : (p.X, p.Y);
+        }
+    }
 
     private Rect VisibleArea => new Rect(Bounds.Size).Deflate(session.IsLive ? default : Covered);
     private Point ToCanvas(Point p) => new((p.X - pan.X) / zoom, (p.Y - pan.Y) / zoom);
@@ -164,20 +187,32 @@ public sealed class DashboardCanvas : Panel
         if (point.Properties.IsMiddleButtonPressed) return;
         Focus();
         string id = view.Tile.Id;
-        session.SelectTile(id);
         e.Handled = true;
         if (point.Properties.IsRightButtonPressed)
         {
-            TileMenuRequested?.Invoke(view, point.Position);
+            // Right-clicking one of several selected tiles acts on all of them.
+            if (!session.IsSelected(id)) session.SelectTile(id);
+            TileMenuRequested?.Invoke();
+            return;
+        }
+        if ((e.KeyModifiers & (KeyModifiers.Shift | KeyModifiers.Control)) != 0)
+        {
+            session.ToggleTile(id);
             return;
         }
         if (e.ClickCount == 2)
         {
+            session.SelectTile(id);
             OpenInspector?.Invoke();
             return;
         }
-        if (session.CanEdit && session.SelectedTile is { } tile) BeginDrag(e, new(point.Position, pan, RectOf(tile), 0, 0, null));
+        bool several = session.IsSelected(id) && session.SelectedTileIds.Count > 1;
+        if (!several || !session.CanEdit) session.SelectTile(id);
+        if (session.CanEdit && session.Tab!.Tile(id) is { } tile)
+            BeginDrag(e, new(DragKind.Move, point.Position, pan, RectOf(tile)) { Tiles = Selection(), Pressed = several ? id : null });
     }
+
+    private List<PlacedTile> Selection() => session.SelectedTiles.Select(t => new PlacedTile(t.Id, RectOf(t))).ToList();
 
     private static TileRect RectOf(TileModel t) => new(t.X, t.Y, t.Width, t.Height);
 
@@ -194,36 +229,64 @@ public sealed class DashboardCanvas : Panel
         base.OnPointerPressed(e);
         if (e.Handled || session.IsLive || !session.IsOpen) return;
         Focus();
-        if (!e.GetCurrentPoint(this).Properties.IsMiddleButtonPressed) session.SelectTile(null);
-        BeginDrag(e, new(e.GetPosition(this), pan, default, 0, 0, null) { Moved = false });
         e.Handled = true;
+        var point = e.GetCurrentPoint(this);
+        if (point.Properties.IsMiddleButtonPressed)
+        {
+            BeginDrag(e, new(DragKind.Pan, point.Position, pan));
+            return;
+        }
+        session.SelectTile(null);
+        if (point.Properties.IsRightButtonPressed)
+        {
+            var at = ToCanvas(point.Position);
+            CanvasMenuRequested?.Invoke((at.X, at.Y));
+        }
+        else BeginDrag(e, new(DragKind.SelectionBox, point.Position, pan));
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        pointer = e.GetPosition(this);
         if (drag is null) return;
-        var delta = e.GetPosition(this) - drag.Start;
+        var delta = pointer - drag.Start;
         if (!drag.Moved && Math.Abs(delta.X) + Math.Abs(delta.Y) < 4) return;
         drag.Moved = true;
         bool free = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
         double dx = delta.X / zoom, dy = delta.Y / zoom;
-        if (drag.Guide is { } guide)
+        switch (drag.Kind)
         {
-            double at = Math.Round((guide.IsVertical ? drag.Rect.X + dx : drag.Rect.Y + dy));
-            guidePosition = settings.SnapToGrid && !free ? Snapping.Grid(at, GridSize) : at;
-            RefreshOverlay();
+            case DragKind.Guide:
+                double at = Math.Round(drag.Guide!.IsVertical ? drag.Rect.X + dx : drag.Rect.Y + dy);
+                guidePosition = settings.SnapToGrid && !free ? Snapping.Grid(at, GridSize) : at;
+                RefreshOverlay();
+                break;
+            case DragKind.Pan:
+                pan = new(drag.Pan.X + delta.X, drag.Pan.Y + delta.Y);
+                ApplyViewport();
+                break;
+            case DragKind.SelectionBox:
+                box = new Rect(drag.Start, pointer).Normalize();
+                RefreshOverlay();
+                break;
+            case DragKind.Move:
+                // The tile under the pointer snaps, and the others keep their distance from it.
+                var moved = Moved(drag.Rect, dx, dy, free);
+                ShowLive(drag.Tiles.Select(t => t with { Rect = t.Rect with { X = t.Rect.X + moved.X - drag.Rect.X, Y = t.Rect.Y + moved.Y - drag.Rect.Y } }));
+                break;
+            case DragKind.Resize:
+                var resized = Resized(drag, dx, dy, free);
+                ShowLive(drag.Tiles.Select(t => t with { Rect = t.Rect == drag.Rect ? resized : Follow(t.Rect, resized.Height - drag.Rect.Height, drag.Dy) }));
+                break;
         }
-        else if (drag.Rect.Width == 0)
-        {
-            pan = new(drag.Pan.X + delta.X, drag.Pan.Y + delta.Y);
-            ApplyViewport();
-        }
-        else
-        {
-            liveRect = drag.Dx == 0 && drag.Dy == 0 ? Moved(drag.Rect, dx, dy, free) : Resized(drag, dx, dy, free);
-            ShowLive(liveRect.Value);
-        }
+    }
+
+    /// <summary>Several tiles only resize up or down, all by the same amount.</summary>
+    private static TileRect Follow(TileRect rect, double by, int side)
+    {
+        double height = Math.Max(TileModel.MinimumSize, rect.Height + by);
+        return rect with { Y = side < 0 ? rect.Bottom - height : rect.Y, Height = height };
     }
 
     private TileRect Moved(TileRect rect, double dx, double dy, bool free)
@@ -245,25 +308,29 @@ public sealed class DashboardCanvas : Panel
     }
 
     private List<TileRect> Neighbours() =>
-        session.Tab!.Tiles.Where(t => !t.IsHidden && !Json.SameId(t.Id, session.SelectedTileId)).Select(RectOf).ToList();
+        session.Tab!.Tiles.Where(t => !t.IsHidden && !session.IsSelected(t.Id)).Select(RectOf).ToList();
 
     private List<double> GuideLines(bool vertical) =>
         settings.ShowGuides ? session.Guides.Where(g => g.IsVertical == vertical).Select(g => g.Position).ToList() : [];
 
-    private void ShowLive(TileRect rect)
+    private void ShowLive(IEnumerable<PlacedTile> moving)
     {
-        if (session.SelectedTile is not { } tile || !views.TryGetValue(tile.Id, out var entry)) return;
-        if (rect.Width != entry.View.Tile.Width || rect.Height != entry.View.Tile.Height)
+        liveRects = moving.ToDictionary(t => t.Id, t => t.Rect);
+        foreach (var tile in session.SelectedTiles)
         {
-            var preview = new TileModel((System.Text.Json.Nodes.JsonObject)tile.Json.DeepClone());
-            preview.Place(rect.X, rect.Y, rect.Width, rect.Height);
-            int index = tiles.Children.IndexOf(entry.View);
-            var view = MakeView(preview, session.Tab!, index);
-            tiles.Children[index] = view;
-            views[tile.Id] = ("", view);
-            entry = views[tile.Id];
+            if (!views.TryGetValue(tile.Id, out var entry)) continue;
+            var rect = liveRects[tile.Id];
+            if (rect.Width != entry.View.Tile.Width || rect.Height != entry.View.Tile.Height)
+            {
+                var preview = new TileModel((System.Text.Json.Nodes.JsonObject)tile.Json.DeepClone());
+                preview.Place(rect.X, rect.Y, rect.Width, rect.Height);
+                int index = tiles.Children.IndexOf(entry.View);
+                var view = MakeView(preview, session.Tab!, index);
+                tiles.Children[index] = view;
+                views[tile.Id] = entry = ("", view);
+            }
+            Position(entry.View, rect.X, rect.Y);
         }
-        Position(entry.View, rect.X, rect.Y);
         RefreshOverlay();
     }
 
@@ -282,13 +349,23 @@ public sealed class DashboardCanvas : Panel
             else if (at != guide.Position) session.MoveGuide(guide, at);
             return;
         }
-        if (liveRect is { } rect)
+        if (box is { } area)
         {
-            liveRect = null;
-            if (rect != done.Rect)
-                session.PlaceSelectedTile(rect, done.Dx == 0 && done.Dy == 0 ? "Move Tile" : "Resize Tile");
+            box = null;
+            var (from, to) = (ToCanvas(area.TopLeft), ToCanvas(area.BottomRight));
+            var touched = new TileRect(from.X, from.Y, to.X - from.X, to.Y - from.Y);
+            session.SelectTiles(session.Tab!.Tiles.Where(t => !t.IsHidden && Arrangement.Overlaps(RectOf(t), touched)).Select(t => t.Id));
+            return;
+        }
+        if (liveRects.Count > 0)
+        {
+            var placed = done.Tiles.Select(t => t with { Rect = liveRects[t.Id] }).ToList();
+            liveRects = [];
+            if (!placed.SequenceEqual(done.Tiles))
+                session.PlaceTiles(placed, $"{(done.Kind == DragKind.Move ? "Move" : "Resize")} {(placed.Count == 1 ? "Tile" : "Tiles")}");
             else Refresh();
         }
+        else if (done.Pressed is { } id) session.SelectTile(id);
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
@@ -300,12 +377,12 @@ public sealed class DashboardCanvas : Panel
 
     private void EndDrag() => drag = null;
 
-    /// <summary>Puts a tile back where it was, when a drag is interrupted or Escape is pressed.</summary>
+    /// <summary>Puts tiles back where they were, when a drag is interrupted or Escape is pressed.</summary>
     public bool CancelDrag()
     {
         if (drag is null) return false;
         EndDrag();
-        (liveRect, guidePosition) = (null, null);
+        (liveRects, guidePosition, box) = ([], null, null);
         Refresh();
         return true;
     }
@@ -324,11 +401,11 @@ public sealed class DashboardCanvas : Panel
         e.Handled = true;
     }
 
-    /// <summary>Arrow keys nudge the selected tile one point, or a grid square with Shift.</summary>
+    /// <summary>Arrow keys nudge the selected tiles one point, or a grid square with Shift.</summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Handled || !session.CanEdit || session.SelectedTile is not { } tile || (e.KeyModifiers & ~KeyModifiers.Shift) != 0) return;
+        if (e.Handled || !session.CanEdit || session.SelectedTile is null || (e.KeyModifiers & ~KeyModifiers.Shift) != 0) return;
         double step = e.KeyModifiers == KeyModifiers.Shift ? GridSize : 1;
         var (dx, dy) = e.Key switch
         {
@@ -339,7 +416,7 @@ public sealed class DashboardCanvas : Panel
             _ => (0.0, 0.0),
         };
         if (dx == 0 && dy == 0) return;
-        session.PlaceSelectedTile(RectOf(tile) with { X = tile.X + dx, Y = tile.Y + dy }, "Move Tile", $"nudge-{tile.Id}");
+        session.NudgeSelectedTiles(dx, dy);
         e.Handled = true;
     }
 
@@ -356,7 +433,15 @@ public sealed class DashboardCanvas : Panel
         var corner = ToScreen(cw, ch);
         if (settings.ShowGuides)
             foreach (var guide in session.Guides) AddGuide(guide, origin, corner);
-        if (session.SelectedTile is { IsHidden: false } tile) AddSelection(liveRect ?? RectOf(tile));
+        AddSelection();
+        if (box is not { } area) return;
+        var marquee = new Border
+        {
+            Width = area.Width, Height = area.Height, BorderBrush = new SolidColorBrush(Ui.AccentColor, 0.8), BorderThickness = new(1),
+            Background = new SolidColorBrush(Ui.AccentColor, 0.15), IsHitTestVisible = false,
+        };
+        Position(marquee, area.X, area.Y);
+        overlay.Children.Add(marquee);
     }
 
     private void AddGuide(GuideModel guide, Point origin, Point corner)
@@ -392,7 +477,7 @@ public sealed class DashboardCanvas : Panel
                 new ContextMenu { Items = { delete } }.Open(band);
                 return;
             }
-            BeginDrag(e, new(e.GetPosition(this), pan, new(guide.Position, guide.Position, 0, 0), 0, 0, guide));
+            BeginDrag(e, new(DragKind.Guide, e.GetPosition(this), pan, new(guide.Position, guide.Position, 0, 0), Guide: guide));
         };
         overlay.Children.Add(band);
         overlay.Children.Add(line);
@@ -414,30 +499,74 @@ public sealed class DashboardCanvas : Panel
         };
     }
 
-    private void AddSelection(TileRect rect)
+    private void AddSelection()
     {
-        var a = ToScreen(rect.X, rect.Y);
-        double w = rect.Width * zoom, h = rect.Height * zoom;
-        double radius = session.SelectedTile!.CornerRadius * zoom;
-        var outline = new Border
+        var chosen = session.SelectedTiles.Where(t => !t.IsHidden).Select(t => (Tile: t, Rect: liveRects.TryGetValue(t.Id, out var live) ? live : RectOf(t))).ToList();
+        if (chosen.Count == 0) return;
+        bool several = session.SelectedTileIds.Count > 1;
+        var color = session.Groups.FirstOrDefault(g => Json.SameId(g.Id, session.SelectedGroupId))?.Color.ToBrush() ?? Ui.Accent;
+        foreach (var (tile, rect) in chosen)
         {
-            Width = w + 2, Height = h + 2, BorderBrush = Ui.Accent, BorderThickness = new(2), IsHitTestVisible = false,
-            CornerRadius = new(Math.Min(radius, Math.Min(w, h) / 2)),
-        };
-        Position(outline, a.X - 1, a.Y - 1);
-        overlay.Children.Add(outline);
+            var a = ToScreen(rect.X, rect.Y);
+            double w = rect.Width * zoom, h = rect.Height * zoom;
+            var outline = new Border
+            {
+                Width = w + 2, Height = h + 2, BorderBrush = color, BorderThickness = new(2), IsHitTestVisible = false,
+                CornerRadius = new(Math.Min(tile.CornerRadius * zoom, Math.Min(w, h) / 2)),
+            };
+            Position(outline, a.X - 1, a.Y - 1);
+            overlay.Children.Add(outline);
+            if (!session.CanEdit) continue;
+            // Several tiles have only top and bottom handles, as on the Mac.
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = several ? 0 : -1; dx <= (several ? 0 : 1); dx++)
+                    if (dx != 0 || dy != 0) AddHandle(rect, dx, dy, a.X + w * (dx + 1) / 2, a.Y + h * (dy + 1) / 2);
+        }
 
-        var size = Hud($"{rect.Width:0} × {rect.Height:0}");
-        size.Measure(Avalonia.Size.Infinity);
-        double top = a.Y - size.DesiredSize.Height - 12;
-        Position(size, Math.Clamp(a.X + (w - size.DesiredSize.Width) / 2, 8, Math.Max(8, Bounds.Width - size.DesiredSize.Width - 8)),
-            top < Covered.Top ? a.Y + h + 12 : top);
-        overlay.Children.Add(size);
+        var bounds = Arrangement.Bounds(chosen.Select(c => c.Rect));
+        var bar = Hud($"{bounds.Width:0} × {bounds.Height:0}");
+        if (chosen.Count > 1 && session.CanEdit) AddFillButtons(bar, chosen.Count, bounds);
+        bar.Measure(Avalonia.Size.Infinity);
+        var (from, to) = (ToScreen(bounds.X, bounds.Y), ToScreen(bounds.Right, bounds.Bottom));
+        var size = bar.DesiredSize;
+        double top = from.Y - size.Height - 12;
+        if (top < Covered.Top) top = to.Y + 12;
+        // No room below either: stay inside, clear of the zoom buttons.
+        if (top + size.Height > Bounds.Height - 56) top = Math.Max(Covered.Top, from.Y + 12);
+        Position(bar, Math.Clamp((from.X + to.X - size.Width) / 2, 8, Math.Max(8, Bounds.Width - size.Width - 8)), top);
+        overlay.Children.Add(bar);
+    }
 
-        if (!session.CanEdit) return;
-        for (int dy = -1; dy <= 1; dy++)
-            for (int dx = -1; dx <= 1; dx++)
-                if (dx != 0 || dy != 0) AddHandle(rect, dx, dy, a.X + w * (dx + 1) / 2, a.Y + h * (dy + 1) / 2);
+    /// <summary>Fill Horizontally and Fill Vertically, each drawn as the layout it would make.</summary>
+    private void AddFillButtons(Border bar, int count, TileRect bounds)
+    {
+        var size = bar.Child!;
+        bar.Child = null;
+        var row = Ui.Row(6, size, Ui.Divider(true));
+        foreach (bool horizontal in new[] { true, false })
+        {
+            const double width = 26, height = 16;
+            var picture = new Canvas { Width = width, Height = height };
+            foreach (var pane in Arrangement.PreviewPanes(count, horizontal, bounds.Width, bounds.Height))
+            {
+                var (x, y, w, h) = (3 + pane.X * (width - 6), 3 + pane.Y * (height - 6), pane.Width * (width - 6), pane.Height * (height - 6));
+                double inset = Math.Min(0.75, Math.Min(w, h) / 4);
+                var fill = new Border { Width = w - 2 * inset, Height = h - 2 * inset, Background = Ui.Accent, CornerRadius = new(1) };
+                Position(fill, x + inset, y + inset);
+                picture.Children.Add(fill);
+            }
+            var frame = new Border { Child = picture, BorderBrush = Ui.Secondary, BorderThickness = new(1), CornerRadius = new(3) };
+            string name = horizontal ? "Fill Horizontally" : "Fill Vertically";
+            var button = Ui.Button(frame, () => session.FillTiles(horizontal), name, 6);
+            (button.Padding, button.IsEnabled) = (new(4), Arrangement.CanFill(count, horizontal, bounds.Width, bounds.Height));
+            // A disabled button shows no tip of its own.
+            var holder = new Border { Child = button, Background = Brushes.Transparent };
+            if (!button.IsEnabled) ToolTip.SetTip(holder, "The selection is too small to fit these tiles at minimum size");
+            row.Children.Add(holder);
+        }
+        (bar.Child, bar.Padding, bar.IsHitTestVisible) = (row, new(10, 2), true);
+        // A press between the buttons isn't a press on the canvas.
+        bar.PointerPressed += (_, e) => e.Handled = true;
     }
 
     private void AddHandle(TileRect rect, int dx, int dy, double x, double y)
@@ -465,7 +594,7 @@ public sealed class DashboardCanvas : Panel
         {
             if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
             e.Handled = true;
-            BeginDrag(e, new(e.GetPosition(this), pan, rect, dx, dy, null));
+            BeginDrag(e, new(DragKind.Resize, e.GetPosition(this), pan, rect, dx, dy) { Tiles = Selection() });
         };
         overlay.Children.Add(target);
     }
