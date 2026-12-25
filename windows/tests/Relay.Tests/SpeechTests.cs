@@ -177,7 +177,8 @@ public sealed class SpeechTests : IDisposable
         listener.Dispose();
         await listener.Finished.WaitAsync(TimeSpan.FromSeconds(5), stop);
         Assert.False(stream.IsOpen);
-        Assert.Empty(audio.Open);
+        // The device closes on a thread of its own.
+        await Until(() => audio.Open.Count == 0);
 
         using var broken = new SpeechListener(audio, () => gear.Now, null, 0, () => throw new SpeechException("No model."));
         await Until(() => broken.Failure == "No model.");
