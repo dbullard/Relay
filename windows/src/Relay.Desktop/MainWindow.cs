@@ -53,6 +53,7 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.File = () => Session.File;
         (Modules.Settings, Modules.People) = (settings, new(settings));
         Modules.ChooseFile = ChooseFile;
+        Modules.SaveText = SaveText;
         Modules.Confirm = async (title, message, confirm) => await modal.Ask(title, message, [confirm]) == 0;
         (Width, Height, MinWidth, MinHeight, Background, WindowStartupLocation) = (1440, 860, 900, 560, Brushes.Black, WindowStartupLocation.CenterScreen);
         Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Relay/Assets/relay.ico")));
@@ -117,6 +118,7 @@ public sealed class MainWindow : Window, IAutomationHost
         });
         UpdateChrome();
         Modules.Planning.Attach(Session);
+        if (Modules.Gear.SplLogging.WasLogging) Modules.Gear.SplLogging.Start();
         ShowHome();
     }
 
@@ -429,6 +431,8 @@ public sealed class MainWindow : Window, IAutomationHost
         new("Resolume", SettingsPage.Connections, Icons.Grid, ["resolume", "arena", "avenue", "clips", "layers", "vj"], () => new ResolumeSettingsPage(Modules.Gear)),
         new("External Devices", SettingsPage.Connections, Icons.Wireless,
             ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear)),
+        new("Audio Inputs", SettingsPage.Connections, Icons.Mic, ["audio", "microphone", "mic", "spl", "calibration", "channel", "measurement", "logging"],
+            () => new AudioInputsPage(Modules.Gear, ChooseFolder, Modules.Confirm)),
         new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor"], () => new ControlInputSettings(Modules.Automations)),
     ];
 
@@ -477,11 +481,20 @@ public sealed class MainWindow : Window, IAutomationHost
             case "enterLiveMode": if (!Session.IsLive) ToggleLive(); return null;
             case "exitLiveMode": if (Session.IsLive) ToggleLive(); return null;
             case "toggleLiveMode": ToggleLive(); return null;
+            case "clearSplMeters": Modules.Meters.Reset(); return null;
+            case "startSplLogging": return StartLogging();
+            case "stopSplLogging": Modules.Gear.SplLogging.Stop(); return null;
+            case "toggleSplLogging":
+                if (!Modules.Gear.SplLogging.IsLogging) return StartLogging();
+                Modules.Gear.SplLogging.Stop();
+                return null;
             case "saveDashboard": _ = Save(); return null;
             case "saveDashboardAs": _ = SaveAs(); return null;
             default: return "This version of Relay doesn’t know this command.";
         }
     }
+
+    private string? StartLogging() => Modules.Gear.SplLogging.Start() ? null : Modules.Gear.SplLogging.Failure;
 
     // Panels
 
@@ -807,6 +820,8 @@ public sealed class MainWindow : Window, IAutomationHost
         base.OnClosed(e);
         AutomationSandbox.Shared.Switched -= OnSandbox;
         Modules.Automations.Dispose();
+        Modules.Meters.Clear();
+        Modules.Gear.SplLogging.Dispose();
     }
 
     private async void ConfirmClose()
@@ -826,6 +841,14 @@ public sealed class MainWindow : Window, IAutomationHost
     {
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
         return folders.FirstOrDefault()?.TryGetLocalPath();
+    }
+
+    private async Task SaveText(string title, string name, string text)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { Title = title, SuggestedFileName = name, FileTypeChoices = [new("CSV") { Patterns = ["*.csv"] }] });
+        if (file?.TryGetLocalPath() is not { } path) return;
+        try { await File.WriteAllTextAsync(path, text); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say("Couldn't save the file", e.Message, 6); }
     }
 
     private async Task<string?> ChooseImage()

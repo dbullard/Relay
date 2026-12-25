@@ -15,6 +15,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - PCO Team Assignments, with each person's status, times, photo and gear, and an editor for giving gear to positions and people.
 - Shure and Sennheiser wireless: one channel to a tile, or Shure Overview for all of them, with battery checks against the service, frequency conflicts, chargers and alerts. Alerts show in Relay's window with a sound, not as Windows notifications.
 - Console Meters for X32, M32, WING, DiGiCo and KLANG, and KLANG Cue. Nothing here has been checked on a real console, processor or receiver yet.
+- SPL Meter, RTA and Spectrograph from this PC's audio inputs, with calibration and SPL logging to CSV under Settings › Audio Inputs.
 - Webpage, drawn with the Edge WebView2 that comes with Windows, and Document, for PDFs.
 - Settings, with a page for each connected system. Connections stay on this PC, and passwords are encrypted for your Windows account.
 - Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI and Button tiles; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable or control Relay.

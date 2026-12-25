@@ -37,6 +37,12 @@ public sealed class ModuleContext
     /// <summary>The team chosen on each PCO Team Assignments tile, by module.</summary>
     public Dictionary<string, string> TeamTabs { get; } = [];
 
+    /// <summary>Which inputs are hidden on each RTA, by module, once its legend was clicked.</summary>
+    public Dictionary<string, HashSet<string>> HiddenInputs { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The SPL Meters, which go on measuring in Live Mode while another tab is in view.</summary>
+    public SplMeters Meters { get; }
+
     /// <summary>What a wireless channel saved in a dashboard is called now, or null when its receiver isn't on this computer's list.</summary>
     public string? ChannelName(System.Text.Json.Nodes.JsonObject channel) => Gear.ChannelName(channel.Str("deviceID"), channel.Int("channelIndex") ?? 1);
 
@@ -55,6 +61,9 @@ public sealed class ModuleContext
     /// <summary>Asks for a file: the title, what it is, and the names to offer, such as "*.pdf".</summary>
     public Func<string, string, string[], Task<string?>> ChooseFile { get; set; } = (_, _, _) => Task.FromResult<string?>(null);
 
+    /// <summary>Asks where to save some text: the title, the name to offer, and the text.</summary>
+    public Func<string, string, string, Task> SaveText { get; set; } = (_, _, _) => Task.CompletedTask;
+
     /// <summary>The open dashboard's automations. The window sets it before anything is drawn.</summary>
     public Automations Automations { get; set; } = null!;
 
@@ -70,6 +79,7 @@ public sealed class ModuleContext
 
     public ModuleContext()
     {
+        Meters = new(this);
         timer.Tick += (_, _) => Tick?.Invoke();
         timer.Start();
     }
@@ -86,6 +96,8 @@ public sealed class ModuleContext
         images.Clear();
         OpenTiles.Clear();
         TeamTabs.Clear();
+        HiddenInputs.Clear();
+        Meters.Clear();
         Web.Clear();
     }
 
@@ -139,6 +151,9 @@ public static class ModuleViews
         "sennheiserWireless" => new SennheiserView(module, tile, context),
         "consoleMeters" => new ConsoleMetersView(module, context),
         "klangCue" => new KlangCueView(module, context),
+        "dbReader" => new SplMeterView(module, tile, context),
+        "rta" => new RtaView(module, context),
+        "spectrograph" => new SpectrographView(module, tab, context),
         "webpage" => new WebpageView(module, context),
         "document" => new DocumentView(module, context),
         "button" => new ButtonView(module, tile, context),

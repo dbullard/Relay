@@ -21,6 +21,7 @@
     <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
     <PackageReference Include="bblanchon.PDFium.Win32" Version="162.0.8230" />
     <PackageReference Include="bblanchon.PDFium.Linux" Version="162.0.8230" Condition="!$([MSBuild]::IsOSPlatform('Windows'))" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
   </ItemGroup>
 </Project>

@@ -61,7 +61,6 @@ public class DashboardFileTests
         Assert.Equal((80, 120, 420, 300), (tile.X, tile.Y, tile.Width, tile.Height));
         Assert.Equal(["text", "rta"], tile.Modules.Select(m => m.Type));
         Assert.Equal(("Hi there", true), RichText.Read(tile.Modules[0].Settings["content"]));
-        Assert.False(tile.Modules[1].Kind.OnWindows);
         Assert.Equal(12, tile.ContentPadding);
     }
 
@@ -296,6 +295,18 @@ public static class MadeOnWindows
             ("layerSelection", new JsonObject { ["layer"] = new JsonObject { ["index"] = 2, ["name"] = "Videos" } })));
         add(ModuleModel.CreateResolume(), m => Set(m.Config("resolumeConfig"), ("showTitle", false), ("showThumbnails", false), ("thumbnailSize", 60.0),
             ("showsEmptyLayers", false), ("endWarningSeconds", 10), ("pollIntervalSeconds", 2.5), ("layerSelection", new JsonObject { ["all"] = new JsonObject() })));
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Audio");
+        add(ModuleModel.CreateSplMeter(), m => Set(m.Settings, ("inputID", profile), ("weighting", "ca"), ("timeWeighting", "slow"), ("averagingEnabled", true), ("averagingWindowSeconds", 300.0), ("publishHz", 5.0),
+            ("limitColorEnabled", true), ("limitColorNormal", new RelayColor(0, 1, 0).ToJson()), ("limitColorWarning", new RelayColor(1, 1, 0).ToJson()), ("limitColorAlert", new RelayColor(1, 0, 0).ToJson()), ("caUpperLimit", 14.5)));
+        add(ModuleModel.CreateRta(), m => Set(m.Settings, ("inputID", profile), ("additionalInputIDs", new JsonArray("22222222-2222-3333-4444-555555555555")), ("bandResolution", "twelfthOct"), ("displayMode", "filledCurve"),
+            ("timeSmoothing", "slow"), ("weighting", "c"), ("levelScale", "calibrated"), ("rangeCalibrationDb", 100.0), ("dBRangeLow", 10.0), ("dBRangeHigh", 100.0), ("opacity", 0.8)));
+        add(ModuleModel.CreateSpectrograph(), m =>
+        {
+            Set(m.Settings, ("inputID", profile), ("linkToRTA", true), ("scrollRate", 12.0), ("showFrequencyAxis", false));
+            m.Settings.Obj("colorMap")!["preset"] = "amber";
+        });
 
         session.AddTile();
         session.EditTile("x", t => t.Name = "Wireless");

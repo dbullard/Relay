@@ -42,11 +42,13 @@ public sealed partial class WindowTests : IDisposable
     // Nothing a test does may leave this computer.
     private readonly FakeMidi midi = new();
     private readonly FakeOutput output = new();
+    private readonly FakeAudio audio;
     private readonly AppSettings settings;
     private Uri? opened;
 
     public WindowTests()
     {
+        audio = new(gear);
         settings = AppSettings.Load(Path.Combine(folder, "settings.json"));
         window = new MainWindow(settings, new ModuleContext
         {
@@ -56,7 +58,7 @@ public sealed partial class WindowTests : IDisposable
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
             },
             Web = new() { Create = NewPage },
-            Gear = new(new Connections(box: new PlainBox()), gear.Network),
+            Gear = new(new Connections(box: new PlainBox()), gear.Network, audio, Path.Combine(folder, "SPL Logs")),
         }) { Width = 1280, Height = 800 };
         window.Show();
     }

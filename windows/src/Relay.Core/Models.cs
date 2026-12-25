@@ -437,6 +437,38 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
         ["klangCue"] = new JsonObject { ["columns"] = 0, ["showsOffButton"] = true, ["tapCuedMixToTurnOff"] = true, ["worksWhileEditing"] = false },
     });
 
+    public static JsonObject CreateSplMeter() => Create(new JsonObject
+    {
+        ["type"] = "dbReader",
+        ["dbReader"] = new JsonObject
+        {
+            ["isEnabled"] = true, ["showsTitle"] = true, ["weighting"] = "a", ["timeWeighting"] = "fast", ["averagingEnabled"] = false, ["averagingWindowSeconds"] = 60.0, ["showMainValue"] = true,
+            ["showGraph"] = true, ["graphHeight"] = 120.0, ["showGraphUnits"] = true, ["publishHz"] = 10.0, ["isArmedByUser"] = false, ["historyWindowSeconds"] = 30.0, ["historyMaxSeconds"] = 600.0,
+            ["exportIncludeRawDbFS"] = true, ["exportIncludePeak"] = true, ["limitColorEnabled"] = false, ["limitWarningDb"] = 90.0, ["limitAlertDb"] = 100.0, ["showsLimitText"] = true,
+            ["showBarMeter"] = false, ["caUpperLimit"] = 12.0, ["caLowerLimit"] = 8.0,
+        },
+    });
+
+    public static JsonObject CreateRta() => Create(new JsonObject
+    {
+        ["type"] = "rta",
+        ["rta"] = new JsonObject
+        {
+            ["bandResolution"] = "thirdOct", ["displayMode"] = "bars", ["showPeakHold"] = true, ["peakHoldDecayDbPerSec"] = 20.0, ["timeSmoothing"] = "fast", ["dBRangeLow"] = -90.0, ["dBRangeHigh"] = 0.0,
+            ["showFrequencyAxis"] = true, ["showDBAxis"] = true, ["opacity"] = 1.0, ["isEnabled"] = true, ["levelScale"] = "dbfs", ["weighting"] = "z",
+        },
+    });
+
+    public static JsonObject CreateSpectrograph() => Create(new JsonObject
+    {
+        ["type"] = "spectrograph",
+        ["spectrograph"] = new JsonObject
+        {
+            ["frequencyScale"] = "logarithmic", ["dBRangeLow"] = -90.0, ["dBRangeHigh"] = 0.0, ["scrollRate"] = 24.0, ["colorMap"] = new JsonObject { ["preset"] = "firePlasma", ["customStops"] = new JsonArray() },
+            ["showFrequencyAxis"] = true, ["opacity"] = 1.0, ["isEnabled"] = true, ["linkToRTA"] = false, ["levelScale"] = "dbfs",
+        },
+    });
+
     public static JsonObject CreateButton() => Create(new JsonObject
     {
         ["type"] = "button",

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Media.Imaging;
 using Relay.Core;
+using Relay.Core.Audio;
 using Relay.Core.Gear;
 
 namespace Relay.Desktop;
@@ -43,6 +44,11 @@ public sealed class Gear
     public Shared<(Endpoint Endpoint, string Model, int ReplyPort), ConsoleMeterSource> Consoles { get; }
     public Shared<Endpoint, ShureCharger> Chargers { get; }
 
+    /// <summary>The computer's microphones and interfaces, and what each input in Settings hears, by the input's id.</summary>
+    public IAudioCapture Audio { get; }
+    public Shared<string, AudioMonitor> Inputs { get; }
+    public SplLogging SplLogging { get; }
+
     /// <summary>What Overview tiles have to say. The window shows it.</summary>
     public WirelessAlerts Alerts { get; }
     public Action<IReadOnlyList<WirelessAlert>, bool> ShowAlerts { get; set; } = (_, _) => { };
@@ -53,9 +59,9 @@ public sealed class Gear
     /// <summary>What each tile last showed in Live Mode, kept on screen after it ends.</summary>
     public Dictionary<ProPresenterMonitor.Key, ProPresenterState> Paused { get; } = [];
 
-    public Gear(Connections connections, GearNetwork? network = null)
+    public Gear(Connections connections, GearNetwork? network = null, IAudioCapture? audio = null, string? logFolder = null)
     {
-        (Connections, Network) = (connections, network ?? new());
+        (Connections, Network, Audio) = (connections, network ?? new(), audio ?? new NoAudio());
         Resolume = new(k => new(k.Endpoint, k.Interval, Network));
         ProPresenter = new(k => new(k, Network));
         Shure = new(k => new(k.Endpoint, k.Model, k.Channels, Network));
@@ -64,9 +70,22 @@ public sealed class Gear
         Chargers = new(k => new(k, Network));
         Alerts = new((alerts, sound) => ShowAlerts(alerts, sound));
         Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network));
+        Inputs = new(id => new(Connections.AudioInput(id) ?? AudioInput.Create("Input"), Audio, () => Network.Now()));
+        SplLogging = new(Connections, Inputs, logFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Relay", "SPL Logs"), () => Network.Now());
+        Connections.Changed += () =>
+        {
+            foreach (var monitor in Inputs.Running)
+                if (Connections.AudioInput(monitor.InputId) is { } input) monitor.Update(input);
+            SplLogging.Match();
+        };
     }
 
-    public static Gear Default() => new(new(Path.Combine(AppSettings.Folder, "connections.json"), WindowsSecretBox.Default()));
+    /// <summary>Null for an input this computer doesn't have, such as one a tile brought from another.</summary>
+    public Shared<string, AudioMonitor>.Lease? HoldInput(string? id) => Connections.AudioInput(id) is { } input ? Inputs.Hold(input.Id) : null;
+
+    public double? Calibration(string id) => Connections.AudioInput(id)?.Calibration;
+
+    public static Gear Default() => new(new(Path.Combine(AppSettings.Folder, "connections.json"), WindowsSecretBox.Default()), audio: NoAudio.OrReal());
 
     public double ProPresenterInterval => Connections.Settings("proPresenterSettings")?.Num("pollInterval") is { } s ? Math.Clamp(s, 0.1, 10) : 0.5;
 

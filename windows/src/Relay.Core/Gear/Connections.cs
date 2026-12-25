@@ -129,6 +129,10 @@ public sealed class Connections
     public IReadOnlyList<DeviceProfile> Devices => [.. List("devices").OfType<JsonObject>().Select(o => new DeviceProfile(o))];
     public DeviceProfile? Device(string? id) => id is null ? null : Devices.FirstOrDefault(d => Json.SameId(d.Id, id));
 
+    /// <summary>The microphones and interface channels tiles measure.</summary>
+    public IReadOnlyList<Audio.AudioInput> AudioInputs => [.. List(Audio.AudioInput.Kind).OfType<JsonObject>().Select(o => new Audio.AudioInput(o))];
+    public Audio.AudioInput? AudioInput(string? id) => id is null ? null : AudioInputs.FirstOrDefault(i => Json.SameId(i.Id, id));
+
     /// <summary>The Resolume with this id; with no id, the first one that's turned on.</summary>
     public ResolumeProfile? ResolumeFor(string? id) =>
         id is null ? Resolume.FirstOrDefault(p => p.IsEnabled) : Resolume.FirstOrDefault(p => Json.SameId(p.Id, id));

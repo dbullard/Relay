@@ -198,8 +198,7 @@ public static class Choices
     ];
 
     /// <summary>Commands for parts of Relay that aren't on Windows yet.</summary>
-    public static readonly IReadOnlySet<string> CommandsNotOnWindows = new HashSet<string>
-        { "resyncDeviceNames", "clearSplMeters", "clearLiveTranscript", "startSplLogging", "stopSplLogging", "toggleSplLogging" };
+    public static readonly IReadOnlySet<string> CommandsNotOnWindows = new HashSet<string> { "resyncDeviceNames", "clearLiveTranscript" };
 
     public static readonly (string Value, string Name)[] MidiKinds =
         [("noteOn", "Note On"), ("noteOff", "Note Off"), ("programChange", "Program Change"), ("controlChange", "Control Change"), ("sysex", "SysEx")];
