@@ -228,6 +228,15 @@ public sealed partial class WindowTests
         Settle();
         Assert.Equal(["https://example.com/", "https://example.org/"], page.Asked);
         Assert.Same(page, Assert.Single(pages.Values));
+
+        // Behind the others and back in front of them.
+        foreach (int by in (int[])[1, -1, 1, 1, -1])
+        {
+            Session.MoveSelectedTile(by);
+            Settle();
+            var stacked = window.GetVisualDescendants().OfType<TileView>().OrderBy(v => v.ZIndex).Select(v => v.Tile.Id);
+            Assert.Equal(Session.Tab.Tiles.Select(t => t.Id), stacked);
+        }
         Assert.Equal(0, left);
     }
 

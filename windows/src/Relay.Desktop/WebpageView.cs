@@ -272,6 +272,7 @@ public sealed class WebpageView : DockPanel
                 Child = Ui.Split(Ui.Row(4, back, forward, Tool(Icons.Refresh, "Reload", Reload), holdGesture), browser), Padding = new(8, 5), Background = Ui.White(0.06),
             };
             SetDock(bar, Dock.Top);
+            bar.SizeChanged += (_, e) => browser.IsVisible = e.NewSize.Width >= 170;
             Children.Insert(0, bar);
         }
     }

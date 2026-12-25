@@ -329,7 +329,7 @@ public sealed class DashboardCanvas : Panel
             {
                 var preview = new TileModel((System.Text.Json.Nodes.JsonObject)tile.Json.DeepClone());
                 preview.Place(rect.X, rect.Y, rect.Width, rect.Height);
-                entry.View.Show(preview, session.Tab!, tiles.Children.IndexOf(entry.View));
+                entry.View.Show(preview, session.Tab!, session.Tab!.Tiles.ToList().FindIndex(t => t.Id == tile.Id));
                 views[tile.Id] = entry = ("", entry.View);
             }
             Position(entry.View, rect.X, rect.Y);

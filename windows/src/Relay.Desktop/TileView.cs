@@ -81,7 +81,7 @@ public sealed class TileView : Panel
         if (tile.Border is { } border) (front.BorderBrush, front.BorderThickness) = (border.Color.ToBrush(), new(border.Width));
     }
 
-    /// <summary>Makes a panel hold exactly these, without taking out the ones that stay.</summary>
+    /// <summary>Makes a panel hold exactly these, the last on top. The ones that stay never leave it, not even to change places.</summary>
     internal static void Arrange(Avalonia.Controls.Controls children, List<Control> wanted)
     {
         var staying = wanted.ToHashSet();
@@ -89,9 +89,8 @@ public sealed class TileView : Panel
             if (!staying.Contains(children[i])) children.RemoveAt(i);
         for (int i = 0; i < wanted.Count; i++)
         {
-            if (i < children.Count && children[i] == wanted[i]) continue;
-            children.Remove(wanted[i]);
-            children.Insert(i, wanted[i]);
+            wanted[i].ZIndex = i;
+            if (!children.Contains(wanted[i])) children.Add(wanted[i]);
         }
     }
 
