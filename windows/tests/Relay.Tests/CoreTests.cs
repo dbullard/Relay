@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Relay.Core;
+using Relay.Core.Gear;
 using Xunit;
 
 namespace Relay.Tests;
@@ -295,6 +296,21 @@ public static class MadeOnWindows
             ("layerSelection", new JsonObject { ["layer"] = new JsonObject { ["index"] = 2, ["name"] = "Videos" } })));
         add(ModuleModel.CreateResolume(), m => Set(m.Config("resolumeConfig"), ("showTitle", false), ("showThumbnails", false), ("thumbnailSize", 60.0),
             ("showsEmptyLayers", false), ("endWarningSeconds", 10), ("pollIntervalSeconds", 2.5), ("layerSelection", new JsonObject { ["all"] = new JsonObject() })));
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Wireless");
+        add(ModuleModel.CreateShure(), m => Set(m.Config("shureConfig"), ("selectedChannel", new ChannelRef(profile, 2).ToJson()), ("showIPPort", true), ("showBattery", false)));
+        add(ModuleModel.CreateSennheiser(), m => Set(m.Config("sennheiserConfig"), ("externalDeviceID", profile), ("channelIndex", 3), ("channelRemoteID", "r-3"), ("showHost", true), ("showRF", false)));
+        add(ModuleModel.CreateShureOverview(), m => Set(m.Config("shureOverviewConfig"), ("deviceScope", "selectedDevices"), ("selectedDeviceIDs", new JsonArray(profile)), ("defaultTab", "iems"),
+            ("lowBatteryWarningPercent", 40), ("criticalBatteryPercent", 20), ("lowRFWarningThreshold", 3), ("criticalRFThreshold", 2), ("staleTelemetryTimeoutSeconds", 12), ("hideOfflineChannels", true),
+            ("showFrequency", false), ("showDeviceName", false), ("audioActivityMode", 2), ("showSummaryStatusChips", false), ("showChannelStatusPill", false), ("showLastUpdatedTimestamp", true),
+            ("sortOrder", "battery"), ("cardSize", "large"), ("displayStyle", "cards"), ("channelPersonAssignments", new JsonObject { ["device:rack a:channel:1"] = "__custom__", ["device:rack a:channel:2"] = "Alex" }),
+            ("customChannelNames", new JsonObject { ["device:rack a:channel:1"] = "Lead" }), ("alertsEnabled", true), ("alertSoundEnabled", false), ("alertOnBattery", false), ("alertOnRF", false),
+            ("alertOnConnectionLost", false), ("alertOnServiceShortfall", false), ("serviceCheckSource", "fixedTime"), ("serviceEndMinutesAfterMidnight", 690), ("batteryReserveMinutes", 30),
+            ("includeSennheiser", true), ("chargers", new JsonArray(ChargerProfile.Create())), ("frequencyCheckEnabled", false), ("minimumChannelSpacingKHz", 400), ("intermodMarginKHz", 50)));
+        add(ModuleModel.CreateConsoleMeters(), m => Set(m.Settings, ("deviceID", profile), ("firstChannel", 3), ("channelCount", 4), ("pickedChannels", new JsonArray(3, 5, 9, 12)), ("style", "bridge"),
+            ("showChannelNames", false), ("showDBValues", false), ("showPeakHold", false), ("showDynamics", false)));
+        add(ModuleModel.CreateKlangCue(), m => Set(m.Settings, ("deviceID", profile), ("mixes", new JsonArray(1, 3)), ("columns", 2), ("showsOffButton", false), ("tapCuedMixToTurnOff", false), ("worksWhileEditing", true)));
     }
 
     public static JsonNode WithoutIds(JsonNode node)

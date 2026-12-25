@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -20,6 +21,15 @@ public interface IGearSocket : IDisposable
 
     /// <summary>The next message, or null once the other end has closed.</summary>
     Task<string?> Receive(CancellationToken stop);
+}
+
+/// <summary>Messages to and from one address over UDP.</summary>
+public interface IGearDatagrams : IDisposable
+{
+    /// <summary>The port on this computer, for gear that has to be told where to answer.</summary>
+    int LocalPort { get; }
+    Task Send(ReadOnlyMemory<byte> data, CancellationToken stop);
+    Task<byte[]> Receive(CancellationToken stop);
 }
 
 /// <summary>How gear is reached: web requests, sockets and the clock. Tests put stand-ins here.</summary>
@@ -61,6 +71,12 @@ public sealed class GearNetwork
         }
     };
 
+    /// <summary>Opens a port of its own to talk over UDP, or the port asked for when the gear only answers to that one.</summary>
+    public Func<Endpoint, int, CancellationToken, Task<IGearDatagrams>> OpenUdp { get; init; } = GearDatagrams.Open;
+
+    /// <summary>A secure read from gear with its own certificate: address, path, password, trusted fingerprint.</summary>
+    public Func<Endpoint, string, string, string?, CancellationToken, Task<(JsonNode? Answer, string? Untrusted)>> GetPinned { get; init; } = PinnedWeb.Get;
+
     public async Task<byte[]> Send(HttpMethod method, Endpoint endpoint, string path, TimeSpan limit, CancellationToken stop,
         JsonNode? body = null, Action<HttpRequestHeaders>? headers = null)
     {
@@ -97,6 +113,62 @@ public sealed class GearNetwork
         SocketError.NetworkUnreachable or SocketError.HostUnreachable => "That address can't be reached from this network.",
         _ => "The connection was lost.",
     };
+}
+
+internal sealed class GearDatagrams(Socket socket, IPEndPoint gear) : IGearDatagrams
+{
+    private readonly byte[] buffer = new byte[65536];
+
+    public int LocalPort { get; } = ((IPEndPoint)socket.LocalEndPoint!).Port;
+
+    public static async Task<IGearDatagrams> Open(Endpoint endpoint, int localPort, CancellationToken stop)
+    {
+        try
+        {
+            var found = await Dns.GetHostAddressesAsync(endpoint.Host, stop);
+            var address = found.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork) ?? found.FirstOrDefault()
+                ?? throw new SocketException((int)SocketError.HostNotFound);
+            var socket = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            try
+            {
+                // Without this, Windows ends every wait with an error once the gear has refused one message.
+                if (OperatingSystem.IsWindows()) socket.IOControl(unchecked((int)0x9800000C), [0], null);
+                socket.Bind(new IPEndPoint(address.AddressFamily == AddressFamily.InterNetwork ? IPAddress.Any : IPAddress.IPv6Any, localPort));
+                return new GearDatagrams(socket, new(address, endpoint.Port));
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+        catch (SocketException e)
+        {
+            throw new GearException(e.SocketErrorCode == SocketError.AddressAlreadyInUse ? $"Another app is using port {localPort} on this computer." : GearNetwork.Reason(e));
+        }
+    }
+
+    public async Task Send(ReadOnlyMemory<byte> data, CancellationToken stop)
+    {
+        try { await socket.SendToAsync(data, SocketFlags.None, gear, stop); }
+        catch (Exception e) when (e is SocketException or ObjectDisposedException) { throw new GearException(GearNetwork.Reason(e)); }
+    }
+
+    /// <summary>Some gear answers from another port than the one it listens on, so only the address has to match.</summary>
+    public async Task<byte[]> Receive(CancellationToken stop)
+    {
+        try
+        {
+            while (true)
+            {
+                var got = await socket.ReceiveFromAsync(buffer.AsMemory(), SocketFlags.None, new IPEndPoint(gear.AddressFamily == AddressFamily.InterNetwork ? IPAddress.Any : IPAddress.IPv6Any, 0), stop);
+                if (((IPEndPoint)got.RemoteEndPoint).Address.Equals(gear.Address)) return buffer[..got.ReceivedBytes];
+            }
+        }
+        catch (Exception e) when (e is SocketException or ObjectDisposedException) { throw new GearException(GearNetwork.Reason(e)); }
+    }
+
+    public void Dispose() => socket.Dispose();
 }
 
 internal sealed class WebGearSocket(ClientWebSocket socket) : IGearSocket

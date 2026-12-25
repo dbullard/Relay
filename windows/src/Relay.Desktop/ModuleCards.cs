@@ -47,8 +47,10 @@ internal sealed partial class ModuleCards(DashboardSession session, ModuleContex
     {
         var open = Ui.Button(Ui.Text($"{page} settings…", 12, 600, Ui.Accent), () => context.OpenSettings(page));
         (open.Padding, open.HorizontalAlignment) = (new(2), HorizontalAlignment.Left);
+        // Nothing picked, or picked on another computer.
+        if (options.Count > 0 && options.All(o => !Json.SameId(o.Id, chosen))) options = [("", "Choose…"), .. options];
         return options.Count == 0 ? [Note(empty), open]
-            : [Ui.Setting(label, Ui.Choice(label, options, options.FirstOrDefault(o => Json.SameId(o.Id, chosen)).Id ?? "", pick)), open];
+            : [Ui.Setting(label, Ui.Choice(label, options, options.FirstOrDefault(o => Json.SameId(o.Id, chosen)).Id ?? "", id => { if (id.Length > 0) pick(id); })), open];
     }
 
     // ProPresenter

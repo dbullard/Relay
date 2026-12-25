@@ -151,6 +151,11 @@ public static class TeamGear
             .ThenBy(g => g.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
+    /// <summary>Everyone holding each thing, by name.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<(string Person, string Name)>> Holders(IReadOnlyList<TeamMember> members, JsonObject? extras) =>
+        members.SelectMany(m => For(extras, m).Where(g => g.Key is not null).Select(g => (Gear: g.Key!, m.Key, m.Person))).GroupBy(h => h.Gear)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<(string, string)>)[.. g.DistinctBy(h => h.Key).OrderBy(h => h.Person, StringComparer.CurrentCultureIgnoreCase).Select(h => (h.Key, h.Person))]);
+
     /// <summary>
     /// Things two people hold at the same service time, and who they are. Someone with no service time counts as
     /// serving at all of them. Many in-ear packs can listen to one channel, so sharing a mix isn't a clash.

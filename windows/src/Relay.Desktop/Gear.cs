@@ -37,6 +37,19 @@ public sealed class Gear
     public Shared<(Endpoint Endpoint, double Interval), ResolumeMonitor> Resolume { get; }
     public Shared<ProPresenterMonitor.Key, ProPresenterMonitor> ProPresenter { get; }
 
+    public Shared<(Endpoint Endpoint, string? Model, int Channels), ShureReceiver> Shure { get; }
+    public Shared<SennheiserReceiver.Key, SennheiserReceiver> Sennheiser { get; }
+    public Shared<Endpoint, KlangProcessor> Klang { get; }
+    public Shared<(Endpoint Endpoint, string Model, int ReplyPort), ConsoleMeterSource> Consoles { get; }
+    public Shared<Endpoint, ShureCharger> Chargers { get; }
+
+    /// <summary>What Overview tiles have to say. The window shows it.</summary>
+    public WirelessAlerts Alerts { get; }
+    public Action<IReadOnlyList<WirelessAlert>, bool> ShowAlerts { get; set; } = (_, _) => { };
+
+    /// <summary>The mix Relay last cued on each KLANG processor. The processor doesn't say, so this is all there is to show.</summary>
+    public Dictionary<string, int> CuedMixes { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>What each tile last showed in Live Mode, kept on screen after it ends.</summary>
     public Dictionary<ProPresenterMonitor.Key, ProPresenterState> Paused { get; } = [];
 
@@ -45,11 +58,83 @@ public sealed class Gear
         (Connections, Network) = (connections, network ?? new());
         Resolume = new(k => new(k.Endpoint, k.Interval, Network));
         ProPresenter = new(k => new(k, Network));
+        Shure = new(k => new(k.Endpoint, k.Model, k.Channels, Network));
+        Sennheiser = new(k => new(k, Network));
+        Klang = new(k => new(k, KlangId, Network));
+        Chargers = new(k => new(k, Network));
+        Alerts = new((alerts, sound) => ShowAlerts(alerts, sound));
+        Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network));
     }
 
     public static Gear Default() => new(new(Path.Combine(AppSettings.Folder, "connections.json"), WindowsSecretBox.Default()));
 
     public double ProPresenterInterval => Connections.Settings("proPresenterSettings")?.Num("pollInterval") is { } s ? Math.Clamp(s, 0.1, 10) : 0.5;
+
+    // Mixers and wireless
+
+    /// <summary>What KLANG lists Relay under, the same each time so it counts as one device.</summary>
+    private string KlangId
+    {
+        get
+        {
+            if (Connections.Value("klangClientId") is { Length: 4 } saved) return saved;
+            string made = Random.Shared.Next(0x1000, 0x10000).ToString("x4");
+            Connections.SetValue("klangClientId", made);
+            return made;
+        }
+    }
+
+    /// <summary>Null for a device that isn't on the network, or has no address yet.</summary>
+    public Shared<(Endpoint, string?, int), ShureReceiver>.Lease? HoldShure(DeviceProfile device) =>
+        device.IsEnabled && device.Endpoint.Host.Length > 0 && device.Model?.OnNetwork != false ? Shure.Hold((device.Endpoint with { Port = 2202 }, device.Model?.Id, device.Channels)) : null;
+
+    public Shared<SennheiserReceiver.Key, SennheiserReceiver>.Lease? HoldSennheiser(DeviceProfile device) =>
+        device.IsEnabled && device.Endpoint.Host.Length > 0 && device.Model is { OnNetwork: true } model
+            ? Sennheiser.Hold(new(device.Id, device.Endpoint with { Port = model.Port }, model.Id, device.Channels, device.PollSeconds, Connections.Secret(device.Id), Certificate(device))) : null;
+
+    public Shared<Endpoint, KlangProcessor>.Lease? HoldKlang(DeviceProfile device) =>
+        device.IsEnabled && device.Endpoint.Host.Length > 0 ? Klang.Hold(device.Endpoint with { Port = 9110 }) : null;
+
+    /// <summary>A console's meters, or a KLANG processor's.</summary>
+    public (IDisposable Lease, IMeterSource Source)? HoldMeters(DeviceProfile device)
+    {
+        if (device.Kind == DeviceProfile.Klang) return HoldKlang(device) is { } processor ? (processor, processor.Value) : null;
+        if (!device.IsEnabled || device.Endpoint.Host.Length == 0 || !ConsoleMetersSettings.IsSupported(device)) return null;
+        var lease = Consoles.Hold((device.Endpoint, device.Model!.Id, device.DigicoReplyPort));
+        return (lease, lease.Value);
+    }
+
+    /// <summary>The certificate that was trusted for a Spectera.</summary>
+    public string? Certificate(DeviceProfile device) => Connections.Settings("trustedCertificates")?.Str(device.Id);
+    public void Trust(DeviceProfile device, string certificate) => Connections.EditSettings("trustedCertificates", o => o[device.Id] = certificate);
+
+    public KlangControl KlangControl(DeviceProfile device) => Relay.Core.Gear.KlangControl.From(Connections.Settings("klangControl")?.Obj(device.Id));
+
+    /// <summary>Keeps a name the receiver reported, so tiles can show it before they connect.</summary>
+    public void Hear(DeviceProfile device, ShureReceiver receiver)
+    {
+        if (receiver.State.Channels.Count(c => c.Name is { } name && device.Hear(c.Number, name)) > 0) Connections.Put("devices", device);
+    }
+
+    /// <summary>The wireless channels of every receiver set up here, by receiver.</summary>
+    public IReadOnlyList<GearChannel> Channels() =>
+    [
+        .. from device in Connections.Devices
+           where device.Kind is DeviceProfile.Shure or DeviceProfile.Sennheiser
+           orderby device.Name
+           from channel in Enumerable.Range(1, device.Channels)
+           select new GearChannel(device.Kind == DeviceProfile.Shure ? "shure" : "sennheiser", device.Id, device.Name, channel, HeardName(device, channel), device.IsIem),
+    ];
+
+    /// <summary>What a channel saved in a dashboard is called, or null when its receiver isn't on this computer's list.</summary>
+    public string? ChannelName(string? deviceId, int channel)
+    {
+        if (Connections.Device(deviceId) is not { } device) return null;
+        return HeardName(device, channel) ?? $"{device.Name} CH {channel}";
+    }
+
+    private string? HeardName(DeviceProfile device, int channel) => device.Kind == DeviceProfile.Sennheiser
+        ? Sennheiser.Running.FirstOrDefault(r => Json.SameId(r.DeviceId, device.Id))?.State[channel]?.Name : device.ChannelName(channel);
 
     /// <summary>A picture from gear, loaded once for each version of it. Null until it's here, and when there isn't one.</summary>
     public Bitmap? Picture(Endpoint endpoint, string? path, string? version)

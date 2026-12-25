@@ -17,9 +17,9 @@ public static class ModuleKinds
         new("pcoTeamAssignments", "PCO Team Assignments", 96, 180, true),
         new("rosterTeamAssignments", "Roster Team Assignments", 96, 180, true),
         new("pcoLive", "Planning Center LIVE", 110, 160, true),
-        new("shureWireless", "Shure", 110, 150),
-        new("shureOverview", "Shure Overview", 110, 200),
-        new("sennheiserWireless", "Sennheiser", 110, 150),
+        new("shureWireless", "Shure", 110, 150, true),
+        new("shureOverview", "Shure Overview", 110, 200, true),
+        new("sennheiserWireless", "Sennheiser", 110, 150, true),
         new("proPresenter", "ProPresenter", 88, 190, true),
         new("resolume", "Resolume", 72, 160, true),
         new("timecode", "Timecode", 60, 140),
@@ -35,8 +35,8 @@ public static class ModuleKinds
         new("button", "Button", 64, 60),
         new("rta", "RTA", 120, 160),
         new("spectrograph", "Spectrograph", 120, 160),
-        new("consoleMeters", "Console Meters", 140, 120),
-        new("klangCue", "KLANG Cue", 120, 160),
+        new("consoleMeters", "Console Meters", 140, 120, true),
+        new("klangCue", "KLANG Cue", 120, 160, true),
         new("musicPlayer", "Music Player", 200, 220),
     }.ToDictionary(k => k.Type);
 

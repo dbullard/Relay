@@ -102,4 +102,14 @@ public static class Icons
     public const string MinusCircle = "M 2 12 A 10 10 0 1 0 22 12 A 10 10 0 1 0 2 12 Z M 8 12 h 8";
     public const string Table = "M 12 3 v 18 M 5 3 h 14 a 2 2 0 0 1 2 2 v 14 a 2 2 0 0 1 -2 2 h -14 a 2 2 0 0 1 -2 -2 v -14 a 2 2 0 0 1 2 -2 Z M 3 9 h 18 M 3 15 h 18";
     public const string Question = "M 9 8.5 a 3 3 0 0 1 5.83 1 c 0 2 -2.83 3 -2.83 4 M 12 17.5 h .01";
+    public const string VolumeOff = "M 11 4.702 a .7.7 0 0 0 -1.203 -.498 L 6.413 7.587 A 1.4 1.4 0 0 1 5.416 8 H 3 a 1 1 0 0 0 -1 1 v 6 a 1 1 0 0 0 1 1 h 2.416 a 1.4 1.4 0 0 1 .997.413 l 3.383 3.384 A .7.7 0 0 0 11 19.298 z M 16.5 14.5 l 5 -5 M 16.5 9.5 l 5 5";
+    public const string Bell = "M 10.268 21 a 2 2 0 0 0 3.464 0 M 3.262 15.326 A 1 1 0 0 0 4 17 h 16 a 1 1 0 0 0 .74 -1.673 C 19.41 13.956 18 12.499 18 8 A 6 6 0 0 0 6 8 c 0 4.499 -1.411 5.956 -2.738 7.326";
+    public const string BellOff = "M 10.268 21 a 2 2 0 0 0 3.464 0 M 17 17 H 4 a 1 1 0 0 1 -.74 -1.673 C 4.59 13.956 6 12.499 6 8 a 6 6 0 0 1 .258 -1.742 M 2 2 l 20 20 M 8.668 3.01 A 6 6 0 0 1 18 8 c 0 2.687.77 4.653 1.707 6.05";
+    public const string Hourglass = "M 5 22 h 14 M 5 2 h 14 M 17 22 v -4.172 a 2 2 0 0 0 -.586 -1.414 L 12 12 l -4.414 4.414 A 2 2 0 0 0 7 17.828 V 22 M 7 2 v 4.172 a 2 2 0 0 0 .586 1.414 L 12 12 l 4.414 -4.414 A 2 2 0 0 0 17 6.172 V 2";
+    public const string BatteryCharging = "M 11 7 l -3 5 h 4 l -3 5 M 14.856 6 H 16 a 2 2 0 0 1 2 2 v 8 a 2 2 0 0 1 -2 2 h -2.935 M 22 14 v -4 M 5.14 18 H 4 a 2 2 0 0 1 -2 -2 V 8 a 2 2 0 0 1 2 -2 h 2.936";
+    public const string BatteryFull = "M 10 10 v 4 M 14 10 v 4 M 22 14 v -4 M 6 10 v 4 M 4 6 h 12 a 2 2 0 0 1 2 2 v 8 a 2 2 0 0 1 -2 2 h -12 a 2 2 0 0 1 -2 -2 v -8 a 2 2 0 0 1 2 -2 Z";
+    public const string MoveAcross = "M 18 8 l 4 4 -4 4 M 2 12 h 20 M 6 8 l -4 4 4 4";
+    public const string Square = "M 5 3 h 14 a 2 2 0 0 1 2 2 v 14 a 2 2 0 0 1 -2 2 h -14 a 2 2 0 0 1 -2 -2 v -14 a 2 2 0 0 1 2 -2 Z";
+    public const string SquareCheck = "M 21 10.656 V 19 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 V 5 a 2 2 0 0 1 2 -2 h 12.344 M 9 11 l 3 3 L 22 4";
+    public const string Minus = "M 5 12 h 14";
 }

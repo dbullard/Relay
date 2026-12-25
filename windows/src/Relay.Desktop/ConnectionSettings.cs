@@ -33,6 +33,15 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     protected abstract (string Name, Endpoint Endpoint) Describe(T item);
     protected virtual bool IsOn(T item) => true;
 
+    /// <summary>What one of these is called, such as "Resolume Connection".</summary>
+    protected virtual string Noun => $"{Title} Connection";
+    protected virtual string AddLabel => "Add Profile";
+    protected virtual string Heading => "Saved Connections";
+
+    /// <summary>The second line of a row.</summary>
+    protected virtual string Detail(T item) => Describe(item).Endpoint.ToString();
+    protected virtual bool CanSave(T item) => Describe(item).Endpoint.Url("/") is not null;
+
     /// <summary>The button at the end of a row, such as the one that turns a connection on.</summary>
     protected abstract Control Action(T item);
     protected abstract Control[] Fields(T item);
@@ -63,7 +72,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         if (editing is null) Refresh();
     }
 
-    private async void Check(T item)
+    protected async void Check(T item)
     {
         if (!IsOn(item))
         {
@@ -86,11 +95,11 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
 
     private StackPanel List()
     {
-        var add = Ui.Button(Ui.Row(6, Ui.Icon(Icons.Plus, 12), Ui.Text("Add Profile", 13, 500)), () => Edit(New(), true), null, 7, Ui.Fill);
-        AutomationProperties.SetName(add, "Add Profile");
+        var add = Ui.Button(Ui.Row(6, Ui.Icon(Icons.Plus, 12), Ui.Text(AddLabel, 13, 500)), () => Edit(New(), true), null, 7, Ui.Fill);
+        AutomationProperties.SetName(add, AddLabel);
         var rows = Ui.Column(4);
         foreach (var item in Items) rows.Children.Add(Row(item));
-        var card = Ui.Card("Saved Connections", Ui.Split(Ui.Wrapped(Intro, 11), add), rows.Children.Count > 0 ? rows : Ui.Wrapped(Empty), Ui.Wrapped(Footnote, 11));
+        var card = Ui.Card(Heading, Ui.Split(Ui.Wrapped(Intro, 11), add), rows.Children.Count > 0 ? rows : Ui.Wrapped(Empty), Ui.Wrapped(Footnote, 11));
         var page = Ui.Column(16, card);
         if (More is { } more) page.Children.Add(more);
         return page;
@@ -98,19 +107,19 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
 
     private Grid Row(T item)
     {
-        var (name, endpoint) = Describe(item);
+        var (name, detail) = (Describe(item).Name, Detail(item));
         var (color, word) = !IsOn(item) ? (Ui.White(0.2), "Disabled") : tests.GetValueOrDefault(item.Id) switch
         {
             { Works: true } t => ((IBrush)Brushes.LimeGreen, $"Connected · {t.Milliseconds} ms"),
             { Works: false } => (Ui.Red, "Connection failed"),
             _ => (Brushes.Yellow, "Testing…"),
         };
-        var words = Ui.Column(2, Ui.Text(name, 13, 500), Ui.Text(endpoint.ToString(), 11, 400, Ui.Secondary), Ui.Text(word, 11, 600, Ui.Secondary));
+        var words = Ui.Column(2, Ui.Text(name, 13, 500), Ui.Text(detail, 11, 400, Ui.Secondary), Ui.Text(word, 11, 600, Ui.Secondary));
         if (IsOn(item) && tests.GetValueOrDefault(item.Id).Error is { } error) words.Children.Add(Ui.Wrapped(error, 11, Ui.Red));
         var dot = new Ellipse { Width = 10, Height = 10, Fill = color, VerticalAlignment = VerticalAlignment.Center };
         var row = Ui.Button(Ui.Row(12, dot, words), () => Edit(item, false), null, 8, Ui.Fill);
         (row.HorizontalAlignment, row.HorizontalContentAlignment, row.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Left, new(12, 8));
-        AutomationProperties.SetName(row, $"{name}, {endpoint}, {word}");
+        AutomationProperties.SetName(row, $"{name}, {detail}, {word}");
         return Ui.Split(row, Action(item));
     }
 
@@ -133,8 +142,8 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
             Check(item);
             Refresh();
         });
-        void Allow() => save.IsEnabled = Describe(item).Endpoint.Url("/") is not null;
-        var fields = Ui.Card(isNew ? $"Add {Title} Connection" : $"Edit {Title} Connection", Fields(item));
+        void Allow() => save.IsEnabled = CanSave(item);
+        var fields = Ui.Card(isNew ? $"Add {Noun}" : $"Edit {Noun}", Fields(item));
         fields.AddHandler(TextBox.TextChangedEvent, (_, _) => Allow());
         Allow();
         var left = Ui.Row(8, Ui.Plain("Cancel", () => { editing = null; Refresh(); }));
@@ -155,7 +164,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         Wide("Port", Left(Ui.Field("Port", get().Port.ToString(), v => set(get() with { Port = int.TryParse(v.Trim(), out int port) ? port : 0 })), 90)),
     ];
 
-    private static TextBox Left(TextBox box, double width)
+    protected static TextBox Left(TextBox box, double width)
     {
         (box.Width, box.HorizontalAlignment) = (width, HorizontalAlignment.Left);
         return box;

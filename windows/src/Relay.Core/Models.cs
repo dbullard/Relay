@@ -312,7 +312,8 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
     public JsonObject Config(string key)
     {
         if (Json.Obj(key) is { } config) return config;
-        var created = new JsonObject();
+        // Relay for Mac can only read a Shure tile with every setting there.
+        var created = key == "shureConfig" ? ShureDefaults() : new JsonObject();
         Json[key] = created;
         return created;
     }
@@ -389,6 +390,51 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
     {
         ["type"] = "document",
         ["document"] = new JsonObject { ["id"] = Relay.Core.Json.NewId(), ["selectedPageIndex"] = 0 },
+    });
+
+    public static JsonObject CreateShure()
+    {
+        var module = Create(new JsonObject { ["type"] = "shureWireless" });
+        module["shureConfig"] = ShureDefaults();
+        return module;
+    }
+
+    private static JsonObject ShureDefaults() => new()
+    {
+        ["showDeviceName"] = true, ["showChannelName"] = true, ["showIPPort"] = false, ["showFrequency"] = true, ["showBattery"] = true, ["showRFStrength"] = true, ["showAudioMeter"] = true,
+        ["demoEnabled"] = false, ["demoIsIem"] = false, ["demoMicName"] = "Pastor Mic", ["demoDeviceName"] = "Demo Rack", ["demoBatteryPercent"] = 82, ["demoFrequencyMHz"] = 552.125,
+    };
+
+    public static JsonObject CreateSennheiser()
+    {
+        var module = Create(new JsonObject { ["type"] = "sennheiserWireless" });
+        module["sennheiserConfig"] = new JsonObject
+        {
+            ["channelIndex"] = 1, ["showDeviceName"] = true, ["showChannelName"] = true, ["showHost"] = false, ["showFrequency"] = true, ["showBattery"] = true, ["showRF"] = true, ["showAudio"] = true,
+        };
+        return module;
+    }
+
+    public static JsonObject CreateShureOverview()
+    {
+        var module = Create(new JsonObject { ["type"] = "shureOverview" });
+        module["shureOverviewConfig"] = new JsonObject { ["deviceScope"] = "allShureDevices", ["audioActivityMode"] = 1, ["sortOrder"] = "severity", ["displayStyle"] = "list" };
+        return module;
+    }
+
+    public static JsonObject CreateConsoleMeters() => Create(new JsonObject
+    {
+        ["type"] = "consoleMeters",
+        ["consoleMeters"] = new JsonObject
+        {
+            ["firstChannel"] = 1, ["channelCount"] = 16, ["showChannelNames"] = true, ["style"] = "automatic", ["showDBValues"] = true, ["showPeakHold"] = true, ["showDynamics"] = true,
+        },
+    });
+
+    public static JsonObject CreateKlangCue() => Create(new JsonObject
+    {
+        ["type"] = "klangCue",
+        ["klangCue"] = new JsonObject { ["columns"] = 0, ["showsOffButton"] = true, ["tapCuedMixToTurnOff"] = true, ["worksWhileEditing"] = false },
     });
 
     public static JsonObject CreateSeparator() => Create(new JsonObject

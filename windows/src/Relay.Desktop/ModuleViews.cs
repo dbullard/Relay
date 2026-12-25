@@ -37,14 +37,17 @@ public sealed class ModuleContext
     /// <summary>The team chosen on each PCO Team Assignments tile, by module.</summary>
     public Dictionary<string, string> TeamTabs { get; } = [];
 
-    /// <summary>What a wireless channel saved in a dashboard is called now, or null while its receiver isn't answering.</summary>
-    public string? ChannelName(System.Text.Json.Nodes.JsonObject channel) => null;
+    /// <summary>What a wireless channel saved in a dashboard is called now, or null when its receiver isn't on this computer's list.</summary>
+    public string? ChannelName(System.Text.Json.Nodes.JsonObject channel) => Gear.ChannelName(channel.Str("deviceID"), channel.Int("channelIndex") ?? 1);
 
     /// <summary>Opens Settings at the page with this name.</summary>
     public Action<string> OpenSettings { get; set; } = _ => { };
 
     /// <summary>Opens the Rosters window.</summary>
     public Action OpenRosters { get; set; } = () => { };
+
+    /// <summary>Opens the gear of a PCO Team Assignments tile.</summary>
+    public Action<ModuleModel> OpenGear { get; set; } = _ => { };
 
     /// <summary>Draws every tile again, for a change the dashboard itself doesn't show.</summary>
     public Action Redraw { get; set; } = () => { };
@@ -124,6 +127,11 @@ public static class ModuleViews
         "pcoTeamAssignments" => new TeamAssignmentsView(module, tile, tab, context),
         "rosterTeamAssignments" => RosterViews.Team(module, tab, context),
         "rosterPicker" => RosterViews.Picker(module, tile, tab, context),
+        "shureWireless" => new ShureView(module, tile, context),
+        "shureOverview" => new OverviewView(module, tile, tab, context),
+        "sennheiserWireless" => new SennheiserView(module, tile, context),
+        "consoleMeters" => new ConsoleMetersView(module, context),
+        "klangCue" => new KlangCueView(module, context),
         "webpage" => new WebpageView(module, context),
         "document" => new DocumentView(module, context),
         _ => Unavailable($"{module.Kind.Title} isn't on Windows yet", "It stays in the dashboard and still works in Relay for Mac."),

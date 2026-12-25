@@ -125,6 +125,10 @@ public sealed class Connections
     public IReadOnlyList<ResolumeProfile> Resolume => [.. List("resolume").OfType<JsonObject>().Select(o => new ResolumeProfile(o))];
     public IReadOnlyList<ProPresenterProfile> ProPresenter => [.. List("proPresenter").OfType<JsonObject>().Select(o => new ProPresenterProfile(o))];
 
+    /// <summary>Mixers and wireless receivers.</summary>
+    public IReadOnlyList<DeviceProfile> Devices => [.. List("devices").OfType<JsonObject>().Select(o => new DeviceProfile(o))];
+    public DeviceProfile? Device(string? id) => id is null ? null : Devices.FirstOrDefault(d => Json.SameId(d.Id, id));
+
     /// <summary>The Resolume with this id; with no id, the first one that's turned on.</summary>
     public ResolumeProfile? ResolumeFor(string? id) =>
         id is null ? Resolume.FirstOrDefault(p => p.IsEnabled) : Resolume.FirstOrDefault(p => Json.SameId(p.Id, id));

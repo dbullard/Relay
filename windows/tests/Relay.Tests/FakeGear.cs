@@ -21,6 +21,14 @@ public sealed class FakeGear : HttpMessageHandler
     public ConcurrentDictionary<string, FakeSocket> Sockets { get; } = [];
     public DateTimeOffset Now { get; set; } = new(2026, 12, 6, 15, 0, 0, TimeSpan.Zero);
 
+    /// <summary>Gear on TCP and UDP: what it answers to each thing sent to it.</summary>
+    public ConcurrentDictionary<string, Func<byte[], IEnumerable<byte[]>>> Tcp { get; } = [];
+    public ConcurrentDictionary<string, Func<byte[], IEnumerable<byte[]>>> Udp { get; } = [];
+    public ConcurrentDictionary<string, string> Pinned { get; } = [];
+
+    /// <summary>Everything sent over those, as text.</summary>
+    public ConcurrentQueue<string> Heard { get; } = [];
+
     public GearNetwork Network { get; }
 
     public FakeGear() => Network = new(this)
@@ -33,7 +41,11 @@ public sealed class FakeGear : HttpMessageHandler
             catch (OperationCanceledException) { }
         },
         OpenSocket = (url, _) => Sockets.TryGetValue(url.Authority, out var socket) ? Task.FromResult<IGearSocket>(socket) : throw new GearException("Nothing is listening at that address."),
-        OpenTcp = (endpoint, _) => Lines.Keys.Any(k => k.StartsWith($"{endpoint}/", StringComparison.Ordinal))
+        OpenUdp = (endpoint, port, _) => Udp.TryGetValue($"{endpoint}", out var answer) ? Task.FromResult<IGearDatagrams>(new FakeDatagrams(answer, port == 0 ? 50000 : port, Heard))
+            : Task.FromResult<IGearDatagrams>(new FakeDatagrams(_ => [], port == 0 ? 50000 : port, Heard)),
+        GetPinned = (endpoint, path, _, trusted, _) => Task.FromResult<(JsonNode?, string?)>(!Pinned.TryGetValue($"{endpoint}{path}", out string? answer)
+            ? throw new GearException("Nothing is listening at that address.") : trusted is null ? (null, "AA:BB") : (JsonNode.Parse(answer), null)),
+        OpenTcp = (endpoint, _) => Tcp.TryGetValue($"{endpoint}", out var talk) ? Task.FromResult<Stream>(new TalkingStream(talk, Heard)) : Lines.Keys.Any(k => k.StartsWith($"{endpoint}/", StringComparison.Ordinal))
             ? Task.FromResult<Stream>(new LineStream(path => Lines.GetValueOrDefault($"{endpoint}/{path}")))
             : throw new SocketException((int)SocketError.ConnectionRefused),
     };
@@ -65,6 +77,105 @@ public sealed class FakeGear : HttpMessageHandler
             Position = 0;
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class FakeDatagrams(Func<byte[], IEnumerable<byte[]>> answer, int port, ConcurrentQueue<string> heard) : IGearDatagrams
+    {
+        private readonly Channel<byte[]> incoming = Channel.CreateUnbounded<byte[]>();
+        public int LocalPort => port;
+
+        public Task Send(ReadOnlyMemory<byte> data, CancellationToken stop)
+        {
+            heard.Enqueue(Encoding.Latin1.GetString(data.Span));
+            foreach (byte[] reply in answer(data.ToArray())) incoming.Writer.TryWrite(reply);
+            return Task.CompletedTask;
+        }
+
+        public async Task<byte[]> Receive(CancellationToken stop) => await incoming.Reader.ReadAsync(stop);
+        public void Dispose() { }
+    }
+
+    private sealed class TalkingStream(Func<byte[], IEnumerable<byte[]>> answer, ConcurrentQueue<string> heard) : MemoryStream
+    {
+        private readonly Channel<byte[]> incoming = Channel.CreateUnbounded<byte[]>();
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken stop = default)
+        {
+            heard.Enqueue(Encoding.Latin1.GetString(buffer.Span));
+            foreach (byte[] reply in answer(buffer.ToArray()).Where(r => r.Length > 0)) incoming.Writer.TryWrite(reply);
+            return ValueTask.CompletedTask;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken stop = default)
+        {
+            byte[] next = await incoming.Reader.ReadAsync(stop);
+            next.CopyTo(buffer);
+            return next.Length;
+        }
+    }
+
+    // Wireless and consoles
+
+    /// <summary>A four-channel receiver: one mic doing well, one nearly out of battery, one switched off, and one with interference.</summary>
+    public void AddShure(string host = "10.0.0.20")
+    {
+        string[][] channels =
+        [
+            ["CHAN_NAME {Pastor}", "FREQUENCY 0554125", "TX_MODEL ADX2", "CHAN_QUALITY 5", "TX_BATT_CHARGE_PERCENT 82", "TX_BATT_MINS 330", "RSSI_LED_BITMAP 1 31", "RSSI 1 80", "RSSI 2 62", "AUDIO_LEVEL_RMS 100", "AUDIO_GAIN 030", "AUDIO_MUTE OFF"],
+            ["CHAN_NAME {Host}", "FREQUENCY 0554300", "TX_MODEL ADX1", "CHAN_QUALITY 4", "TX_BATT_CHARGE_PERCENT 12", "TX_BATT_MINS 045", "RSSI_LED_BITMAP 1 15", "AUDIO_LEVEL_RMS 090", "AUDIO_MUTE ON"],
+            ["CHAN_NAME {Spare}", "FREQUENCY 0560000", "TX_MODEL UNKNOWN", "CHAN_QUALITY 0"],
+            ["CHAN_NAME {Vocal 1}", "FREQUENCY 0566500", "TX_MODEL ADX2FD", "CHAN_QUALITY 5", "TX_BATT_CHARGE_PERCENT 64", "TX_BATT_MINS 240", "RSSI_LED_BITMAP 1 31", "INTERFERENCE_STATUS DETECTED", "AUDIO_LEVEL_RMS 080", "AUDIO_LED_BITMAP 128"],
+        ];
+        var gain = new Dictionary<string, string>();
+        Tcp[$"{host}:2202"] = data =>
+        {
+            var words = Encoding.ASCII.GetString(data).Trim('<', '>', ' ', '\r', '\n').Split(' ');
+            if (words is ["SET", _, "AUDIO_GAIN" or "AUDIO_MUTE", _]) gain[$"{words[1]} {words[2]}"] = words[3];
+            var answers = Enumerable.Range(1, 4).Where(n => words is ["GET", "0", ..] || words is ["GET", var c, _, ..] && c == $"{n}")
+                .SelectMany(n => channels[n - 1].Where(l => words[2] == "ALL" || l.StartsWith(words[2] + " ", StringComparison.Ordinal))
+                    .Select(l => gain.TryGetValue($"{n} {l.Split(' ')[0]}", out string? set) ? $"{l.Split(' ')[0]} {set}" : l).Select(l => $"< REP {n} {l} >"));
+            return [Encoding.ASCII.GetBytes(string.Concat(answers))];
+        };
+    }
+
+    /// <summary>An X32 whose first channels are at -12, -2 and -30 dB, with the second one's compressor working and the third one's gate shut.</summary>
+    public void AddX32(string host = "10.0.0.30")
+    {
+        static byte[] Osc(string address, params object?[] values) => new Relay.Core.Automation.OscMessage(address, values).ToBytes();
+        Udp[$"{host}:10023"] = data =>
+        {
+            string address = Encoding.ASCII.GetString(data).Split('\0')[0];
+            if (address == "/meters")
+            {
+                var blob = new byte[4 + 4 * 96];
+                blob[0] = 96;
+                for (int i = 0; i < 96; i++)
+                {
+                    double db = i switch { 0 => -12, 1 => -2, 2 => -30, < 32 => -45 - i % 5 * 3, 34 => -70, 65 => -6, _ => 0 };
+                    System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(blob.AsSpan(4 + 4 * i), (float)Math.Pow(10, db / 20));
+                }
+                return [Osc("/meters/1", blob)];
+            }
+            int channel = int.Parse(address.AsSpan(4, 2));
+            return address[7..] switch
+            {
+                "config/name" => channel <= 4 ? [Osc(address, new[] { "Kick", "Snare", "Hat", "Pastor" }[channel - 1])] : [Osc(address, "")],
+                "gate/on" => [Osc(address, channel == 3 ? 1 : 0)], "dyn/on" => [Osc(address, channel == 2 ? 1 : 0)], _ => [Osc(address, 1f)],
+            };
+        };
+    }
+
+    /// <summary>A KLANG processor with four mixes, two of them named.</summary>
+    public void AddKlang(string host = "10.0.0.40")
+    {
+        static byte[] Osc(string address, params object?[] values) => new Relay.Core.Automation.OscMessage(address, values).ToBytes();
+        Udp[$"{host}:9110"] = data => Encoding.ASCII.GetString(data).Split('\0')[0] switch
+        {
+            "/KLANGfabrik/control/ConnectRequest" => [.. Enumerable.Range(1, 4).Select(mix =>
+                Osc("/KLANGapp/control/UserInfo", mix switch { 1 => "Drums", 2 => "Bass", _ => "" }, "", mix, "", "", "", "", "6.2.0", "vokal", "", "", "FOH KLANG", 32, 4))],
+            "/KLANGfabrik/control/SwitchUser" => [Osc("/KLANGfabrik/user/OutputMeters", 8, 0x0A14_1E28, 0x5050_2832)],
+            _ => [],
+        };
     }
 
     // Resolume

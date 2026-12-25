@@ -19,6 +19,7 @@ public sealed class Inspector : UserControl
     private readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly PlanningCenterCards planningCards;
     private readonly ModuleCards moreCards;
+    private readonly ModuleContext context;
     private bool formatting;
     private string? moduleId, shownTile;
 
@@ -27,6 +28,7 @@ public sealed class Inspector : UserControl
     {
         (this.session, this.close, this.addModule, this.chooseImage) = (session, close, addModule, chooseImage);
         planningCards = new(session, context.Planning, openTabSettings, () => context.OpenSettings("Planning Center"));
+        this.context = context;
         moreCards = new(session, context, () => Refresh());
         Width = 380;
         session.Changed += change => { if (change == SessionChange.Structure && IsVisible) Refresh(); };
@@ -155,9 +157,14 @@ public sealed class Inspector : UserControl
             "pcoLive" => planningCards.Live(module),
             "proPresenter" => moreCards.ProPresenter(module),
             "resolume" => moreCards.Resolume(module),
-            "pcoTeamAssignments" => planningCards.Team(module, moreCards.PhotosNote),
+            "pcoTeamAssignments" => planningCards.Team(module, moreCards.PhotosNote, () => context.OpenGear(module)),
             "rosterTeamAssignments" => moreCards.RosterTeam(module),
             "rosterPicker" => moreCards.Picker(module),
+            "shureWireless" => moreCards.Shure(module),
+            "shureOverview" => moreCards.Overview(module),
+            "sennheiserWireless" => moreCards.Sennheiser(module),
+            "consoleMeters" => moreCards.Meters(module),
+            "klangCue" => moreCards.Klang(module),
             "webpage" => moreCards.Webpage(module),
             "document" => moreCards.Document(module),
             _ => (Control[])[Ui.Card(module.Kind.Title, Ui.Wrapped("This module isn't on Windows yet. Its settings are kept as they are for Relay for Mac."))],

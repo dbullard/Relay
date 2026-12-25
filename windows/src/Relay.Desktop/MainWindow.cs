@@ -41,6 +41,7 @@ public sealed class MainWindow : Window
         Modules.Gear ??= Gear.Default();
         Modules.OpenSettings = OpenSettings;
         Modules.OpenRosters = OpenRosters;
+        Modules.OpenGear = OpenGear;
         Modules.File = () => Session.File;
         (Modules.Settings, Modules.People) = (settings, new(settings));
         Modules.ChooseFile = ChooseFile;
@@ -326,6 +327,23 @@ public sealed class MainWindow : Window
         }), () => { });
     }
 
+    /// <summary>Opens the gear of a PCO Team Assignments tile.</summary>
+    private void OpenGear(ModuleModel module)
+    {
+        if (!Session.CanEdit || Session.Tab is not { } tab) return;
+        var settings = new TeamAssignmentSettings(module.Json.Obj("pcoConfig"));
+        modal.Show(new GearPanel(settings.Extras, tab, Rosters.For(Session.File!, tab, RosterModel.Equipment), Modules.Gear.Channels(), Photo, edited =>
+        {
+            modal.Close();
+            if (edited is not null) Session.Edit("Edit Gear", () => module.Config("pcoConfig")["teamExtras"] = edited, SessionChange.Structure);
+        }), () => { });
+
+        // The tile behind this has already loaded the ones from Planning Center.
+        Avalonia.Media.Imaging.Bitmap? Photo(TeamMember m) =>
+            settings.PhotoSource != "planningCenter" && Modules.People.Find(m.Person, m.PersonId) is { } local ? local
+            : settings.PhotoSource != "localFolder" && Modules.Planning.Photo(m.Photo) is { IsCompletedSuccessfully: true } task ? task.Result : null;
+    }
+
     public void OpenSettings() => OpenSettings("Planning Center");
 
     /// <param name="page">The name of the page to open at.</param>
@@ -339,6 +357,8 @@ public sealed class MainWindow : Window
             ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"], () => new PlanningCenterSettings(Modules.Planning)),
         new("ProPresenter", SettingsPage.Connections, Icons.Slides, ["slides", "presentation", "host", "port", "profiles"], () => new ProPresenterSettingsPage(Modules.Gear)),
         new("Resolume", SettingsPage.Connections, Icons.Grid, ["resolume", "arena", "avenue", "clips", "layers", "vj"], () => new ResolumeSettingsPage(Modules.Gear)),
+        new("External Devices", SettingsPage.Connections, Icons.Wireless,
+            ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear)),
     ];
 
     // Panels

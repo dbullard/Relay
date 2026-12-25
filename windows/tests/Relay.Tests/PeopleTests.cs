@@ -204,6 +204,51 @@ public class PeopleTests
     }
 
     [Fact]
+    public void Gear_is_edited_by_position_and_person()
+    {
+        var tab = new TabModel(TabModel.Create("x"));
+        Schedule(tab, Member("Vocals", "Sam Lee", "Band", "confirmed", "7", "9:00 AM"), Member("Vocals", "Kit Ray", "Band", "confirmed", null, "9:00 AM"));
+        var sam = TeamMember.From(tab)[0];
+        var saved = new JsonObject { ["showPersonAvatars"] = false, ["byKey"] = new JsonObject
+        {
+            ["pid:7"] = new JsonObject { ["mic"] = new JsonObject { ["vendor"] = "shure", ["deviceID"] = "D1", ["channelIndex"] = 3 }, ["imagePlacement"] = new JsonObject { ["scale"] = 1.5, ["offsetX"] = 0, ["offsetY"] = 0 } },
+        } };
+        string before = saved.ToJsonString();
+        var draft = new GearDraft(saved);
+        var channel = new GearChannel("shure", "D1", "Rack", 1, "Vox 1", false);
+        var types = GearType.All(new RosterModel(new JsonObject
+        {
+            ["columns"] = new JsonArray(Column(NameId, "Pack")), ["rows"] = new JsonArray(Row(1, "A1", "", "", ""), Row(2, "a1", "", "", ""), Row(3, "B2", "", "", "")),
+        }));
+        Assert.Equal(["Microphone", "IEM", "Pack", "Notes"], types.Select(t => t.Title));
+        Assert.Equal(["A1", "B2"], types[2].Choices.Select(c => c.Name));
+
+        string Boxes() => string.Join(" ", draft.For(sam, types, ["mic", "iem"]).Select(b => $"{b.Type.Short}:{b.Kind}{(b.Own ? "*" : "")}"));
+        Assert.Equal("Mic:Gear* IEM:Empty", Boxes());
+        draft.SetPosition("Vocals", "mic", null, channel.Item());
+        draft.UsePosition(sam, "mic");
+        Assert.Equal("Mic:Gear IEM:Empty", Boxes());
+        draft.TurnOff(sam, "mic");
+        Assert.Equal("Mic:TurnedOff IEM:Empty", Boxes());
+        draft.SetPerson(sam, "notes", null, null);
+        draft.SetPerson(sam, types[2].Id, null, types[2].Choices[1].Item);
+        Assert.Equal("Mic:TurnedOff IEM:Empty Pack:Gear* Notes:Text*", Boxes());
+        draft.SetPersonText(sam, "notes", "Capo 2");
+        draft.SetPersonText(sam, "notes", "");
+        var done = draft.Finished();
+        Assert.Equal(before, saved.ToJsonString());
+        Assert.Equal((false, "localFolder"), (done.Bool("showPersonAvatars"), done.Str("personPhotoSource")));
+        Assert.Single(done.Obj("byKey")!.Obj("pid:7")!.Arr("assignments")!);
+        Assert.Equal("mic", done.Obj("byKey")!.Obj("pid:7")!.Arr("suppressedTypeIDs")![0]!.GetValue<string>());
+        Assert.Equal(["Kit Ray"], TeamGear.Holders(TeamMember.From(tab), done)["w|shure|D1|1"].Select(h => h.Name));
+
+        draft.Clear();
+        Assert.False(draft.HasGear);
+        Assert.Equal(1.5, draft.Extras.Obj("byKey")!.Obj("pid:7")!.Obj("imagePlacement")!.Num("scale"));
+        Assert.Empty(draft.Extras.Obj("roleRulesByPosition")!);
+    }
+
+    [Fact]
     public void Old_gear_choices_still_count()
     {
         var old = new JsonObject { ["mic"] = new JsonObject { ["vendor"] = "shure", ["deviceID"] = "D1", ["channelIndex"] = 3, ["deviceName"] = "Rack" } };

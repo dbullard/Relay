@@ -205,7 +205,7 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
             Note(chosen is null ? "All note categories are visible." : "Only the selected note categories appear in the Notes column."));
     }
 
-    public Control[] Team(ModuleModel module, Func<Control> photosNote)
+    public Control[] Team(ModuleModel module, Func<Control> photosNote, Action openGear)
     {
         const string name = "Change Team Assignments Settings";
         var c = new TeamAssignmentSettings(module.Json.Obj("pcoConfig"));
@@ -244,6 +244,17 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
                 }));
             cards.Add(Ui.Card("Teams", chips, picked.Count > 0 ? Left(Ui.Plain("Use the tab's teams", () => Set("teamName", null))) : null,
                 Note(picked.Count == 0 ? "Follows the teams chosen in Tab Settings. Pick some to choose for this tile alone." : "Only the picked teams show on this tile.")));
+        }
+        var members = TeamMember.From(tab);
+        if (members.Count > 0)
+        {
+            var (people, withGear, clashes) = TeamGear.Coverage(members, c.Extras);
+            var summary = Ui.Row(4, Ui.Text($"{withGear} of {people} {(people == 1 ? "person has" : "people have")} gear", 11, 400, Ui.Secondary));
+            if (clashes > 0) summary.Children.Add(Ui.Text($"· {clashes} {(clashes == 1 ? "clash" : "clashes")}", 11, 400, Avalonia.Media.Brushes.Orange));
+            var open = Ui.Button(Ui.Split(Ui.Row(8, Ui.Icon(Icons.Mic, 15, Ui.Secondary), Ui.Column(2, Ui.Text("Edit gear…"), summary)), Ui.Icon(Icons.ChevronRight, 14, Ui.Secondary)), openGear);
+            (open.HorizontalAlignment, open.HorizontalContentAlignment, open.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch, new(4));
+            AutomationProperties.SetName(open, "Edit gear");
+            cards.Add(Ui.Card("Gear", open, Note("Set gear by position, then change it for anyone who needs something different.")));
         }
         return [.. cards];
     }
