@@ -29,14 +29,17 @@ public sealed partial class WindowTests : IDisposable
     private readonly MainWindow window;
     private readonly FakePlanningCenter fake = new();
     private readonly MemoryPcoTokenStore signIn = new();
+    private readonly TestNetwork network = new();
     private readonly AppSettings settings;
     private Uri? opened;
 
     public WindowTests()
     {
         settings = AppSettings.Load(Path.Combine(folder, "settings.json"));
+        var link = new LinkStore(null) { DeviceName = "Booth PC" };
         window = new MainWindow(settings, new ModuleContext
         {
+            LinkStore = link, Link = new(link, network.Join(), "1.0", TestComputer.Fast, System.Net.IPAddress.Loopback),
             Now = () => new DateTime(2026, 12, 6, 9, 41, 0),
             Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
             {
@@ -51,6 +54,7 @@ public sealed partial class WindowTests : IDisposable
         // Leaves the "save changes?" question out of the next test.
         window.Session.Close();
         window.Close();
+        window.Modules.Link!.Dispose();
         Directory.Delete(folder, true);
     }
 

@@ -334,7 +334,7 @@ public class SessionTests
     }
 
     [Fact]
-    public void Tabs_linked_to_a_mac_and_live_mode_cannot_be_edited()
+    public void Tabs_that_are_only_watched_and_live_mode_cannot_be_edited()
     {
         var session = Open();
         session.AddTile();
@@ -343,12 +343,17 @@ public class SessionTests
         session.Undo();
         Assert.Single(session.Tab!.Tiles);
         session.SetLive(false);
-        session.Tab!.Json["syncGroupID"] = "G";
-        session.AddTile();
-        session.RenameTab("x");
-        session.DeleteTab();
-        Assert.Single(session.Tab!.Tiles);
-        Assert.Equal("Tab 1", session.Tab!.Name);
+        foreach (string field in new[] { "lanMirrorShareId", "syncGroupID" })
+        {
+            session.Tab!.Json[field] = "G";
+            session.IsViewOnly = tab => tab.SyncGroup == "G";
+            session.AddTile();
+            session.RenameTab("x");
+            session.DeleteTab();
+            Assert.Single(session.Tab!.Tiles);
+            Assert.Equal("Tab 1", session.Tab!.Name);
+            session.Tab.Json.Remove(field);
+        }
     }
 
     [Fact]

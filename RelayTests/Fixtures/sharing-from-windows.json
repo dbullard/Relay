@@ -1,0 +1,118 @@
+{
+  "keys": {
+    "joinerPrivateKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+    "joinerPublicKey": "pOCSkrZRwni5dyxWn1\u002BpuxPZBrRqtoyd\u002BdwrRAn4ogk=",
+    "hostPrivateKey": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+    "hostPublicKey": "zo060cy2M\u002Bx7cMF4FKXHbs0CloUFDTRHRboFhw5YfVk=",
+    "requestId": "R1",
+    "secret": "5Tpu7hdh0TBP1Pgl1MUhoZBgvTFrwTX5ac\u002B1prVlljw=",
+    "code": "9138 3904",
+    "signedBody": "{\u0022groupID\u0022:\u0022G1\u0022,\u0022name\u0022:\u0022Caf\u00E9\u0022}",
+    "signature": "tOZp5EsMg0tS2hFltIMuEJMI0SadEiLxWQyOkm1AJlk="
+  },
+  "pairRequest": {
+    "requestId": "R1",
+    "deviceId": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99",
+    "deviceName": "Booth PC",
+    "deviceKind": "windowsPC",
+    "reason": "connect",
+    "publicKey": "pOCSkrZRwni5dyxWn1\u002BpuxPZBrRqtoyd\u002BdwrRAn4ogk="
+  },
+  "health": {
+    "version": "1.0",
+    "features": [
+      "syncedTabs",
+      "unlink"
+    ],
+    "trustsYou": true,
+    "sharesVariablesWithYou": false
+  },
+  "syncedTabs": {
+    "manifests": [
+      {
+        "groupID": "FA7409A2-7485-4608-9555-A6A2A0B948B1",
+        "tabName": "Stage",
+        "deviceID": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99",
+        "deviceName": "Booth PC",
+        "version": {
+          "revision": 1,
+          "editedAt": 1798172700.295,
+          "editedByDeviceID": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99"
+        },
+        "summary": {
+          "tileCount": 1,
+          "moduleTypes": [
+            "text"
+          ]
+        }
+      }
+    ],
+    "liveSubscribersByGroupID": {
+      "FA7409A2-7485-4608-9555-A6A2A0B948B1": [
+        "MAC-1"
+      ]
+    }
+  },
+  "syncedTab": {
+    "groupID": "FA7409A2-7485-4608-9555-A6A2A0B948B1",
+    "tabName": "Stage",
+    "exportedTabJSON": "eyJpZCI6IjIyOTI0QjQ3LUJCQ0MtNDM5NS1CMUZGLUM5MEI4RTcwREY0MSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IkY3NjJCMUM2LUU5MTctNDg5MS05Rjc1LTcwMTI5NURCRjQzMCIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiOEE5Q0NCNkMtQ0YzOS00MkQxLUE5RTItNzc2REYyQUI1MDk2Iiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiJERTNDMUJBQy1GNkI2LTQ2MTEtODM1My04QjE2QTczMUYwNTMiLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCIsInN5bmNHcm91cElEIjoiRkE3NDA5QTItNzQ4NS00NjA4LTk1NTUtQTZBMkEwQjk0OEIxIiwic3luY0lzT3duZXIiOnRydWUsInN5bmNPd25lckRldmljZUlEIjoiOEIyQkExRjctMkE1Ni00ODJCLTk4OEItOEI5ODU2QzlCRDk5Iiwic3luY093bmVyRGV2aWNlTmFtZSI6IkJvb3RoIFBDIiwic3luY1JldmlzaW9uIjoxLCJzeW5jTGFzdEVkaXRlZEF0IjoxNzk4MTcyNzAwLjI5NSwic3luY0xhc3RFZGl0ZWRCeURldmljZUlEIjoiOEIyQkExRjctMkE1Ni00ODJCLTk4OEItOEI5ODU2QzlCRDk5Iiwic3luY0xhc3RFZGl0ZWRCeURldmljZU5hbWUiOiJCb290aCBQQyIsInN5bmNFZGl0U3RhbXBzIjp7IjhCMkJBMUY3LTJBNTYtNDgyQi05ODhCLThCOTg1NkM5QkQ5OSI6MTc5ODE3MjcwMDI5NX0sImNhbnZhc1NpemUiOlsxOTIwLDEwODBdfQ==",
+    "schemaVersion": 1,
+    "version": {
+      "revision": 1,
+      "editedAt": 1798172700.295,
+      "editedByDeviceID": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99"
+    },
+    "lastEditedByDeviceName": "Booth PC",
+    "hash": "e412451be77e6a8134fec283fe48cc890b5559892cfe1cb117beae3f784a1cfb"
+  },
+  "syncedPresence": {
+    "deviceID": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99",
+    "deviceName": "Booth PC",
+    "editingByGroup": {
+      "FA7409A2-7485-4608-9555-A6A2A0B948B1": [
+        "F762B1C6-E917-4891-9F75-701295DBF430"
+      ]
+    },
+    "selectedByGroup": {
+      "FA7409A2-7485-4608-9555-A6A2A0B948B1": [
+        "F762B1C6-E917-4891-9F75-701295DBF430"
+      ]
+    }
+  },
+  "sharedTabs": [
+    {
+      "shareId": "22924B47-BBCC-4395-B1FF-C90B8E70DF41",
+      "deviceId": "8B2BA1F7-2A56-482B-988B-8B9856C9BD99",
+      "deviceName": "Booth PC",
+      "deviceKind": "windowsPC",
+      "referenceCanvasWidth": 1920,
+      "referenceCanvasHeight": 1080,
+      "updatedAt": 1798172700.367,
+      "tabName": "Stage",
+      "summary": {
+        "tileCount": 1,
+        "moduleTypes": [
+          "text"
+        ]
+      },
+      "hash": "c5a7b9e138c07ea8b792b82601cad7e0b745d91183da6bec1568055e8e126377"
+    }
+  ],
+  "sharedTab": {
+    "shareId": "22924B47-BBCC-4395-B1FF-C90B8E70DF41",
+    "tabName": "Stage",
+    "exportedTabJSON": "eyJpZCI6IjIyOTI0QjQ3LUJCQ0MtNDM5NS1CMUZGLUM5MEI4RTcwREY0MSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IkY3NjJCMUM2LUU5MTctNDg5MS05Rjc1LTcwMTI5NURCRjQzMCIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiOEE5Q0NCNkMtQ0YzOS00MkQxLUE5RTItNzc2REYyQUI1MDk2Iiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiJERTNDMUJBQy1GNkI2LTQ2MTEtODM1My04QjE2QTczMUYwNTMiLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCJ9",
+    "schemaVersion": 1,
+    "hash": "c5a7b9e138c07ea8b792b82601cad7e0b745d91183da6bec1568055e8e126377"
+  },
+  "sharedTabBundle": {
+    "payload": {
+      "shareId": "22924B47-BBCC-4395-B1FF-C90B8E70DF41",
+      "tabName": "Stage",
+      "exportedTabJSON": "eyJpZCI6IjIyOTI0QjQ3LUJCQ0MtNDM5NS1CMUZGLUM5MEI4RTcwREY0MSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbeyJpZCI6IkY3NjJCMUM2LUU5MTctNDg5MS05Rjc1LTcwMTI5NURCRjQzMCIsIm5hbWUiOiJOb3RlcyIsImtpbmQiOnsidHlwZSI6ImVtcHR5In0sIm1vZHVsZXMiOlt7ImlkIjoiOEE5Q0NCNkMtQ0YzOS00MkQxLUE5RTItNzc2REYyQUI1MDk2Iiwia2luZCI6eyJ0eXBlIjoidGV4dCIsInRleHQiOnsiaWQiOiJERTNDMUJBQy1GNkI2LTQ2MTEtODM1My04QjE2QTczMUYwNTMiLCJjb250ZW50IjoiRG9vcnMgYXQgOTowMCIsInNob3dzSGVhZGVyQmFja2dyb3VuZCI6dHJ1ZX19LCJvcmRlciI6MCwicGFkZGluZ1RvcCI6MCwicGFkZGluZ0JvdHRvbSI6MH1dLCJtb2R1bGVMYXlvdXQiOiJ2ZXJ0aWNhbCIsIm9mZnNldCI6Wzg0MCw0NDBdLCJzaXplIjpbMjYwLDIwMF0sImJhY2tncm91bmRTdHlsZSI6InN5c3RlbSIsImJhY2tncm91bmRPcGFjaXR5IjoxLCJjb3JuZXJSYWRpdXMiOjEyLCJjb250ZW50UGFkZGluZyI6MCwic2hvd3NUaXRsZSI6ZmFsc2UsImlzSGlkZGVuIjpmYWxzZX1dLCJhdXRvbWF0aW9uTW9kZSI6InVuaXZlcnNhbCJ9",
+      "schemaVersion": 1,
+      "hash": "c5a7b9e138c07ea8b792b82601cad7e0b745d91183da6bec1568055e8e126377"
+    }
+  }
+}

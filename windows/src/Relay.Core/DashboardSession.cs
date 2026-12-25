@@ -34,7 +34,14 @@ public sealed class DashboardSession
     public string Title => Path is null ? "Untitled" : System.IO.Path.GetFileNameWithoutExtension(Path);
     public TabModel? Tab => File is null ? null : File.Tabs[TabIndex];
     public TileModel? SelectedTile => Tab?.Tile(SelectedTileId);
-    public bool CanEdit => Tab is { IsLinked: false } && !IsLive;
+    public bool CanEdit => Tab is { } tab && CanChange(tab) && !IsLive;
+    private bool CanChange(TabModel tab) => !tab.IsMirror && !IsViewOnly(tab);
+
+    /// <summary>Tabs the person chose to only watch on this computer. Other computers' changes still show.</summary>
+    public Func<TabModel, bool> IsViewOnly { get; set; } = _ => false;
+
+    /// <summary>Goes up when another dashboard is opened, so that isn't taken for removed tabs.</summary>
+    public int Document { get; private set; }
     public string? UndoName => undo.Count > 0 ? undo[^1].Name : null;
     public string? RedoName => redo.Count > 0 ? redo[^1].Name : null;
 
@@ -44,6 +51,7 @@ public sealed class DashboardSession
     public void Open(DashboardFile file, string? path)
     {
         (File, Path, TabIndex, SelectedTileId, IsLive) = (file, path, file.SelectedTabIndex, null, false);
+        Document++;
         undo.Clear();
         redo.Clear();
         state = savedState = ++lastState;
@@ -53,6 +61,7 @@ public sealed class DashboardSession
 
     public void Close()
     {
+        Document++;
         (File, Path, SelectedTileId, IsLive) = (null, null, null, false);
         Changed?.Invoke(SessionChange.Structure);
     }
@@ -100,7 +109,8 @@ public sealed class DashboardSession
         EditDocument(name, change, kind, key);
     }
 
-    private void EditDocument(string name, Action change, SessionChange kind, string? key = null)
+    /// <summary>The same for the dashboard as a whole, whatever tab is in view.</summary>
+    public void EditDocument(string name, Action change, SessionChange kind = SessionChange.Structure, string? key = null)
     {
         if (File is null || IsLive) return;
         bool continues = key is not null && key == lastEditKey && undo.Count > 0 && DateTime.UtcNow - lastEditAt < TimeSpan.FromSeconds(2);
@@ -125,10 +135,53 @@ public sealed class DashboardSession
         var step = from[^1];
         from.RemoveAt(from.Count - 1);
         to.Add(new(File, state, step.Name));
+        KeepShared(from: File, to: step.File);
         (File, state, lastEditKey) = (step.File, step.State, null);
         TabIndex = Math.Clamp(TabIndex, 0, File.Tabs.Count - 1);
         if (SelectedTile is null) SelectedTileId = null;
         Changed?.Invoke(SessionChange.Structure);
+    }
+
+    /// <summary>
+    /// A shared tab's version says what the other computers have, which going back a step here doesn't change.
+    /// A tab this computer only watches stays as it is altogether.
+    /// </summary>
+    private void KeepShared(DashboardFile from, DashboardFile to)
+    {
+        foreach (var now in from.Tabs.Where(t => t.SyncGroup is not null))
+        {
+            if (to.Tabs.FirstOrDefault(t => t.SyncGroup == now.SyncGroup) is not { } tab) continue;
+            if (IsViewOnly(now)) TabPatch.Apply(tab.Json, now.Json);
+            else
+                foreach (string field in SharedTab.Fields)
+                {
+                    if (now.Json[field] is { } value) tab.Json[field] = value.DeepClone();
+                    else tab.Json.Remove(field);
+                }
+        }
+    }
+
+    /// <summary>
+    /// Shows another computer's version of a shared tab. It isn't an edit made here, so there's nothing to
+    /// undo; the undo steps get it too, and still take back only what was changed here.
+    /// </summary>
+    public void ApplyShared(string group, JsonObject next)
+    {
+        if (File?.Tabs.FirstOrDefault(t => t.SyncGroup == group) is not { } tab) return;
+        var before = (JsonObject)tab.Json.DeepClone();
+        foreach (var steps in new[] { undo, redo })
+            for (int i = 0; i < steps.Count; i++)
+            {
+                if (steps[i].File.Tabs.FirstOrDefault(t => t.SyncGroup == group) is not { } old) continue;
+                TabPatch.Apply(old.Json, TabMerge.Rebase(old.Json, before, next));
+                steps[i] = steps[i] with { State = ++lastState };
+            }
+        string? selected = SelectedTile?.Json.ToJsonString();
+        TabPatch.Apply(tab.Json, next);
+        state = ++lastState;
+        lastEditKey = null;
+        if (SelectedTile is null) SelectedTileId = null;
+        Changed?.Invoke(selected is null || SelectedTile?.Json.ToJsonString() != selected ? SessionChange.Structure : SessionChange.Content);
     }
 
     /// <summary>
@@ -143,11 +196,11 @@ public sealed class DashboardSession
         bool stored = false;
         foreach (var file in undo.Concat(redo).Select(s => s.File).Prepend(File))
         {
-            // A linked tab's copy is shared with another computer, which this app doesn't write to.
-            if (file.Tabs.FirstOrDefault(t => Json.SameId(t.Id, tabId)) is not { IsLinked: false } tab || PcoSnapshot.Key(tab.Json) != key) continue;
+            if (file.Tabs.FirstOrDefault(t => Json.SameId(t.Id, tabId)) is not { IsMirror: false } tab || PcoSnapshot.Key(tab.Json) != key) continue;
             foreach (var (name, value) in fields)
             {
-                if (JsonNode.DeepEquals(tab.Json[name], value)) continue;
+                // The Mac writes the same plan a little differently; that's no reason to send it back and forth.
+                if (TabCompare.Same(tab.Json[name], value)) continue;
                 if (value is null) tab.Json.Remove(name);
                 else tab.Json[name] = value.DeepClone();
             }
@@ -164,6 +217,10 @@ public sealed class DashboardSession
         File!.TabArray.Add(TabModel.Create($"Tab {File.Tabs.Count + 1}"));
         (TabIndex, SelectedTileId) = (File.Tabs.Count - 1, null);
     }, SessionChange.Structure);
+
+    /// <summary>For a change that adds or removes tabs: the one to show after it.</summary>
+    public void KeepTabInView(int index) =>
+        (TabIndex, SelectedTileId) = (Math.Clamp(index, 0, File!.Tabs.Count - 1), null);
 
     public void MoveTab(int by) => SelectTab(TabIndex + by);
 

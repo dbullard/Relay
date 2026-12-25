@@ -20,7 +20,11 @@ public sealed class MainWindow : Window
     private readonly Toolbar toolbar;
     private readonly Sidebar sidebar;
     private readonly Inspector inspector;
-    private readonly ModalHost modal = new();
+    /// <summary>Questions about other computers get their own layer: they can come up over any panel, which has to stay open.</summary>
+    private readonly ModalHost modal = new(), dialogs = new();
+    private readonly SharingUi sharing;
+    private readonly SharedTabPainter painter;
+    private string badges = "";
     private readonly Border zoomBar, banner, revealHandle;
     private readonly StackPanel corner = Ui.Column(10);
     private readonly TextBlock zoomLabel = Ui.Text("100%", 12, 500, Ui.Secondary);
@@ -39,12 +43,20 @@ public sealed class MainWindow : Window
         Modules = modules ?? new ModuleContext();
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
         Modules.OpenSettings = OpenSettings;
+        Modules.Link ??= new LinkService(Modules.LinkStore, new Bonjour(), typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0");
+        var files = new SharedFiles(Path.Combine(LinkStore.DefaultFolder, "SharedFiles"));
+        Modules.SharedPicture = files.Copy;
+        sharing = new SharingUi(Session, new TabSharing(Session, Modules.Link, files, Modules.LinkStore.ViewOnlyTabs, Modules.LinkStore.Save), Modules.Link, dialogs, () => OpenSettings("Linked Computers"));
+        painter = new SharedTabPainter(Session, Modules);
+        sharing.Sharing.Draw = painter.Draw;
         Modules.Confirm = async (title, message, confirm) => await modal.Ask(title, message, [confirm]) == 0;
         (Width, Height, MinWidth, MinHeight, Background, WindowStartupLocation) = (1440, 860, 900, 560, Brushes.Black, WindowStartupLocation.CenterScreen);
         Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Relay/Assets/relay.ico")));
 
         commands = BuildCommands();
-        canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16) };
+        canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16), Working = sharing.Working };
+        files.Arrived += () => { Modules.PicturesVersion++; canvas.Refresh(); };
+        sharing.Changed += SharingChanged;
         inspector = new Inspector(Session, () => ShowInspector(false), PickModule, ChooseImage, Modules.Planning, () => OpenTabSettings(true), OpenSettings)
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 14, 14),
@@ -54,7 +66,7 @@ public sealed class MainWindow : Window
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(14, 82, 0, 14),
         };
         toolbar = new Toolbar(Session, commands,
-            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false)),
+            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false), sharing),
             () => new(sidebar!.IsVisible, inspector.IsVisible))
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new(14, 12), MaxWidth = 1100,
@@ -74,7 +86,7 @@ public sealed class MainWindow : Window
         revealHandle.PointerEntered += (_, _) => RevealToolbar();
         revealHandle.PointerPressed += (_, _) => RevealToolbar();
 
-        Content = new Panel { Children = { canvas, zoomBar, corner, sidebar, toolbar, revealHandle, inspector, banner, modal } };
+        Content = new Panel { Children = { painter.Host, canvas, zoomBar, corner, sidebar, sharing.Mirror, toolbar, revealHandle, inspector, banner, sharing.Notices, modal, dialogs } };
 
         canvas.OpenInspector += () => ShowInspector(true);
         canvas.TileMenuRequested += (_, _) => TileMenu(canvas);
@@ -161,7 +173,7 @@ public sealed class MainWindow : Window
             e.Handled = Escape();
             return;
         }
-        if (modal.IsOpen) return;
+        if (modal.IsOpen || dialogs.IsOpen) return;
         bool typing = FocusManager?.GetFocusedElement() is TextBox;
         if (e.KeyModifiers == KeyModifiers.Control && !typing)
         {
@@ -191,6 +203,7 @@ public sealed class MainWindow : Window
 
     private bool Escape()
     {
+        if (dialogs.Dismiss() || dialogs.IsOpen) return true;
         if (modal.Dismiss()) return true;
         if (modal.IsOpen) return true;
         if (canvas.CancelDrag()) return true;
@@ -288,6 +301,11 @@ public sealed class MainWindow : Window
     private async void DeleteTab(int index)
     {
         Session.SelectTab(index);
+        if (Session.Tab is { SyncGroup: not null } shared && !Session.IsLive)
+        {
+            await sharing.Delete(shared);
+            return;
+        }
         if (!Session.CanEdit || Session.File!.Tabs.Count < 2) return;
         if (await modal.Ask($"Delete “{Session.Tab!.Name}”?", "Its tiles are deleted too. Undo brings the tab back.", ["Delete Tab"], danger: true) == 0)
             Session.DeleteTab();
@@ -306,11 +324,31 @@ public sealed class MainWindow : Window
         if (!Session.CanEdit) return;
         void Closed() => Modules.Planning.Paused = false;
         Modules.Planning.Paused = true;
-        modal.Show(new TabSettings(Session, Modules.Planning, planningCenter, () => { modal.Close(); Closed(); }, OpenSettings), Closed);
+        modal.Show(new TabSettings(Session, Modules.Planning, planningCenter, () => { modal.Close(); Closed(); }, OpenSettings, sharing), Closed);
     }
 
-    /// <summary>Settings has one page so far: Planning Center.</summary>
-    public void OpenSettings() => modal.Show(new PlanningCenterSettings(Modules.Planning, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
+    /// <summary>Badges and rings follow the other computers. An open menu would close if the toolbar were drawn again for nothing.</summary>
+    private void SharingChanged()
+    {
+        canvas.RefreshOverlay();
+        if (sharing.BadgeKey == badges) return;
+        badges = sharing.BadgeKey;
+        toolbar.Refresh();
+    }
+
+    public void OpenSettings() => OpenSettings("Planning Center");
+
+    /// <param name="page">The name of the page to open at.</param>
+    public void OpenSettings(string page) => modal.Show(new SettingsPanel(SettingsPages(), page, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
+
+    /// <summary>In the Mac app's order. Each connected system has its own page.</summary>
+    private IReadOnlyList<SettingsPage> SettingsPages() =>
+    [
+        new("Planning Center", SettingsPage.Connections, Icons.People,
+            ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"], () => new PlanningCenterSettings(Modules.Planning)),
+        new("Linked Computers", SettingsPage.Network, SharingUi.MonitorIcon,
+            ["sharing", "share", "pair", "pairing", "network", "mac", "sync", "port", "blocked", "other computers"], () => new LinkedComputersSettings(sharing, dialogs, Modules.LinkStore)),
+    ];
 
     // Panels
 

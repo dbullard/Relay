@@ -31,12 +31,16 @@ public static class Json
     public static double? Num(JsonNode? node)
     {
         if (node is not JsonValue v || v.GetValueKind() != JsonValueKind.Number) return null;
-        double d = v.TryGetValue(out double x) ? x : v.TryGetValue(out int i) ? i : double.NaN;
+        double d = v.TryGetValue(out double x) ? x : v.TryGetValue(out int i) ? i : v.TryGetValue(out long l) ? l : double.NaN;
         return double.IsFinite(d) ? d : null;
     }
 
     public static int? Int(this JsonObject o, string key) =>
         o.Num(key) is { } d and > int.MinValue and < int.MaxValue ? (int)d : null;
+
+    /// <summary>A whole number too large for an int, such as a time in milliseconds.</summary>
+    public static long? Long(this JsonObject o, string key) =>
+        o.Num(key) is { } d && Math.Abs(d) < 1L << 53 ? (long)d : null;
 
     /// <summary>Swift writes ids in upper case.</summary>
     public static string NewId() => Guid.NewGuid().ToString("D").ToUpperInvariant();

@@ -1,0 +1,149 @@
+import CryptoKit
+import XCTest
+@testable import Relay
+
+/// Relay for Windows (`windows/`) shares tabs with Macs in the same way Macs do with each other. Its
+/// tests keep `sharing-from-windows.json` equal to what it sends; these check that the Mac app reads it,
+/// and that `sharing-from-mac.json`, which the Windows tests read, is what a Mac sends.
+@MainActor
+final class WindowsSharingContractTests: XCTestCase {
+    /// This test's own settings store, so nothing here touches Relay's real settings.
+    private lazy var defaults: UserDefaults = TestDefaults.make("WindowsSharingContract", in: self)
+
+    private func fixture(_ name: String) throws -> [String: Any] {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "json"))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    }
+
+    private func data(_ part: Any?) throws -> Data {
+        try JSONSerialization.data(withJSONObject: XCTUnwrap(part))
+    }
+
+    private func read<T: Decodable>(_ type: T.Type, _ part: Any?) throws -> T {
+        try JSONDecoder().decode(type, from: data(part))
+    }
+
+    private func key(_ base64: String?) throws -> Curve25519.KeyAgreement.PrivateKey {
+        try .init(rawRepresentation: XCTUnwrap(Data(base64Encoded: XCTUnwrap(base64))))
+    }
+
+    private func body(_ response: Data) throws -> Data {
+        try response.suffix(from: XCTUnwrap(response.range(of: Data("\r\n\r\n".utf8))).upperBound)
+    }
+
+    private func status(_ response: Data) -> String {
+        String(decoding: response, as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
+    }
+
+    func testMakesTheSameKeysCodeAndSignature() throws {
+        let keys = try XCTUnwrap(fixture("sharing-from-windows")["keys"] as? [String: String])
+        let joiner = LANPairingKeyAgreement.KeyPair(privateKey: try key(keys["joinerPrivateKey"]))
+        let host = LANPairingKeyAgreement.KeyPair(privateKey: try key(keys["hostPrivateKey"]))
+        XCTAssertEqual(joiner.publicBase64, keys["joinerPublicKey"])
+        XCTAssertEqual(host.publicBase64, keys["hostPublicKey"])
+
+        let secret = try LANPairingKeyAgreement.deriveSecret(
+            privateKey: host.privateKey, peerPublicBase64: joiner.publicBase64, requestId: XCTUnwrap(keys["requestId"]))
+        XCTAssertEqual(secret.base64EncodedString(), keys["secret"])
+        XCTAssertEqual(
+            LANPairingKeyAgreement.shortAuthString(
+                joinerPublicBase64: joiner.publicBase64, hostPublicBase64: host.publicBase64, secret: secret),
+            keys["code"])
+        XCTAssertEqual(
+            LANRequestSigner.signature(
+                secret: secret, method: "POST", target: "/syncedTab/push?a=1%2C2", timestamp: 1_700_000_000, nonce: "nonce-1",
+                body: Data(try XCTUnwrap(keys["signedBody"]).utf8)),
+            keys["signature"])
+    }
+
+    /// A PC asks to link, a person approves it here, and then the PC sends an edited tab and what it has selected.
+    func testLinksAWindowsPCAndTakesItsEdits() throws {
+        let sent = try fixture("sharing-from-windows")
+        let keys = try XCTUnwrap(sent["keys"] as? [String: String])
+        let request = try XCTUnwrap(sent["pairRequest"] as? [String: Any])
+        let pcID = try XCTUnwrap(request["deviceId"] as? String)
+        let store = InMemoryPairingSecretStore()
+        let service = LANSharedTabsService(pairingSecretStore: store, defaults: defaults)
+
+        func post(_ path: String, _ part: Any?, signWith secret: Data? = nil) throws -> Data {
+            let body = try data(part)
+            var text = "POST \(path) HTTP/1.1\r\nHost: relay.local\r\nX-Relay-Device-Id: \(pcID)\r\n"
+            if let secret {
+                let now = Int(Date().timeIntervalSince1970)
+                let nonce = UUID().uuidString
+                let signature = LANRequestSigner.signature(
+                    secret: secret, method: "POST", target: path, timestamp: now, nonce: nonce, body: body)
+                text += "X-Relay-Timestamp: \(now)\r\nX-Relay-Nonce: \(nonce)\r\nX-Relay-Signature: \(signature)\r\n"
+            }
+            text += "Content-Type: application/json\r\nContent-Length: \(body.count)\r\n\r\n" + String(decoding: body, as: UTF8.self)
+            return service.route(request: text)
+        }
+
+        let answer = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: body(post("/pair/request", request))) as? [String: String])
+        XCTAssertEqual(answer["status"], "pending")
+        let pending = try XCTUnwrap(service.pendingPairingRequests.first)
+        XCTAssertEqual(pending.payload.deviceName, "Booth PC")
+        let secret = try LANPairingKeyAgreement.deriveSecret(
+            privateKey: key(keys["joinerPrivateKey"]), peerPublicBase64: XCTUnwrap(answer["hostPublicKey"]), requestId: "R1")
+        service.approvePairingRequest(pending)
+        XCTAssertEqual(store.secret(for: pcID), secret)
+
+        let snapshot = try read(SyncedTabSnapshot.self, sent["syncedTab"])
+        service.markGroupAsJoined(snapshot.groupID)
+        XCTAssertTrue(status(try post("/syncedTab/push", sent["syncedTab"])).contains("401"), "unsigned")
+        let pushed = try post("/syncedTab/push", sent["syncedTab"], signWith: secret)
+        XCTAssertTrue(status(pushed).contains("200"))
+        XCTAssertTrue(String(decoding: pushed, as: UTF8.self).contains("\"applied\":true"))
+        XCTAssertEqual(service.pendingSyncedSnapshots.first?.version, snapshot.version)
+        XCTAssertTrue(status(try post("/syncedPresence", sent["syncedPresence"], signWith: secret)).contains("200"))
+    }
+
+    func testReadsTheTabsAWindowsPCShares() throws {
+        let sent = try fixture("sharing-from-windows")
+        let snapshot = try read(SyncedTabSnapshot.self, sent["syncedTab"])
+        let tab = try JSONDecoder().decode(DashboardTab.self, from: snapshot.exportedTabJSON)
+        XCTAssertEqual(tab.name, "Stage")
+        XCTAssertEqual(tab.syncGroupID, snapshot.groupID)
+        XCTAssertTrue(tab.syncIsOwner)
+        XCTAssertEqual(tab.syncOwnerDeviceName, "Booth PC")
+        XCTAssertEqual(tab.syncRevision, snapshot.version.revision)
+        XCTAssertEqual(tab.tiles.map(\.name), ["Notes"])
+
+        let list = try read(SyncedTabsResponse.self, sent["syncedTabs"])
+        let manifest = try XCTUnwrap(list.manifests.first)
+        XCTAssertEqual(manifest.groupID, snapshot.groupID)
+        XCTAssertEqual(manifest.version, snapshot.version)
+        XCTAssertEqual(manifest.summary.tileCount, 1)
+        XCTAssertEqual(list.liveSubscribersByGroupID?[snapshot.groupID], ["MAC-1"])
+
+        let presence = try read(SyncedPresencePayload.self, sent["syncedPresence"])
+        XCTAssertEqual(presence.deviceName, "Booth PC")
+        XCTAssertEqual(presence.editingByGroup[snapshot.groupID], tab.tiles.map(\.id.uuidString))
+
+        guard case .connected = PeerHealth.from(statusCode: 200, body: try data(sent["health"])) else {
+            return XCTFail("a linked PC should show as connected")
+        }
+
+        let offered = try XCTUnwrap(read([LANSharedTabManifest].self, sent["sharedTabs"]).first)
+        XCTAssertEqual(offered.deviceKind, .windowsPC)
+        XCTAssertEqual(offered.tabName, "Stage")
+        let payload = try read(LANSharedTabPayload.self, sent["sharedTab"])
+        XCTAssertEqual(payload.shareId, offered.shareId)
+        let bundle = try read(LANSharedTabImportBundle.self, sent["sharedTabBundle"])
+        XCTAssertEqual(try JSONDecoder().decode(DashboardTab.self, from: bundle.payload.exportedTabJSON).name, "Stage")
+    }
+
+    func testWhatTheWindowsTestsReadIsWhatAMacSends() throws {
+        let sent = try fixture("sharing-from-mac")
+
+        func same<T: Codable>(_ type: T.Type, _ name: String) throws {
+            let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(read(type, sent[name])))
+            XCTAssertEqual(again as? NSObject, sent[name] as? NSObject, name)
+        }
+        try same(PeerHealthReport.self, "health")
+        try same(SyncedTabsResponse.self, "syncedTabs")
+        try same(SyncedTabSnapshot.self, "syncedTab")
+        try same([LANSharedTabManifest].self, "sharedTabs")
+    }
+}

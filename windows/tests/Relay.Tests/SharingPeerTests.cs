@@ -1,0 +1,334 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Avalonia.Headless.XUnit;
+using Relay.Core;
+using Xunit;
+
+namespace Relay.Tests;
+
+/// <summary>A network of computers inside a test: whoever starts is found by everyone else.</summary>
+internal sealed class TestNetwork
+{
+    private readonly List<Nearby> all = [];
+    public IPEndPoint PortOf(string deviceId) => all.First(n => n.Me!.DeviceId == deviceId).Me!.Address;
+    public Nearby Join(string kind = "windowsPC") => new(this, kind);
+
+    internal sealed class Nearby(TestNetwork network, string kind) : INearbyComputers
+    {
+        public Peer? Me { get; private set; }
+        public event Action<Peer>? Found;
+        public event Action<string>? Left;
+
+        public void Start(Advert advert)
+        {
+            Me = new(advert.DeviceId, advert.DeviceName, kind, new(IPAddress.Loopback, advert.Port));
+            network.all.Add(this);
+            foreach (var other in network.all.Where(o => o != this))
+            {
+                other.Found?.Invoke(Me);
+                Found?.Invoke(other.Me!);
+            }
+        }
+
+        public void Stop()
+        {
+            if (!network.all.Remove(this)) return;
+            foreach (var other in network.all) other.Left?.Invoke(Me!.DeviceId);
+        }
+
+        public void Dispose() => Stop();
+    }
+}
+
+internal sealed class TestLinkStore(string name) : ILinkStore
+{
+    private readonly Dictionary<string, LinkedComputer> computers = [];
+    private readonly Dictionary<string, byte[]> secrets = [];
+    public string DeviceId { get; } = Json.NewId();
+    public string DeviceName => name;
+    public bool IsOn { get; set; } = true;
+    public int Port { get; set; }
+    public IReadOnlyDictionary<string, LinkedComputer> Computers => computers;
+    public void Save(LinkedComputer computer) => computers[computer.DeviceId] = computer;
+    public void Forget(string deviceId) => computers.Remove(deviceId);
+    public byte[]? Secret(string deviceId) => secrets.GetValueOrDefault(deviceId);
+
+    public void SetSecret(string deviceId, byte[]? secret)
+    {
+        if (secret is null) secrets.Remove(deviceId);
+        else secrets[deviceId] = secret;
+    }
+}
+
+/// <summary>One computer with Relay open.</summary>
+internal sealed class TestComputer : IDisposable
+{
+    public static readonly LinkTiming Fast = new() { Poll = TimeSpan.FromMilliseconds(40), Health = TimeSpan.FromMilliseconds(80), MissesUntilLost = 5, PairingAnswer = TimeSpan.FromSeconds(5) };
+    public readonly TestLinkStore Store;
+    public readonly LinkService Link;
+    public readonly DashboardSession Session = new();
+    public readonly TabSharing Sharing;
+    public readonly SharedFiles Files;
+    public readonly HashSet<string> ViewOnly = [];
+    public readonly List<ReplacedNotice> Replaced = [];
+    public readonly string Folder = Directory.CreateTempSubdirectory("relay-sharing").FullName;
+
+    public TestComputer(TestNetwork network, string name)
+    {
+        Store = new(name);
+        Link = new(Store, network.Join(), "1.0", Fast, IPAddress.Loopback);
+        Files = new(Folder);
+        Session.New();
+        Sharing = new(Session, Link, Files, ViewOnly, () => { });
+        Sharing.Replaced += Replaced.Add;
+        Link.Start();
+    }
+
+    public string Id => Store.DeviceId;
+    public JsonObject? Shared => Session.File?.Tabs.FirstOrDefault(t => t.SyncGroup is not null)?.Json;
+    public string[] Tiles => Shared is { } tab ? TabMerge.Tiles(tab).Select(t => t.Str("name")!).ToArray() : [];
+
+    public void Rename(string from, string to)
+    {
+        Session.SelectTile(Session.Tab!.Tiles.First(t => t.Name == from).Id);
+        Session.EditTile("Rename", t => t.Name = to);
+        Session.SelectTile(null);
+    }
+
+    public void Dispose()
+    {
+        Sharing.Dispose();
+        Link.Dispose();
+        Directory.Delete(Folder, true);
+    }
+}
+
+public class SharingPeerTests
+{
+    private static async Task Until(Func<bool> done, string what)
+    {
+        for (int i = 0; i < 400; i++)
+        {
+            if (done()) return;
+            await Task.Delay(20);
+        }
+        Assert.Fail($"Timed out: {what}");
+    }
+
+    private static async Task LinkUp(TestComputer a, TestComputer b)
+    {
+        await Until(() => a.Link.Nearby.Any(p => p.DeviceId == b.Id), "found");
+        var asking = a.Link.Link(b.Id, "connect");
+        await Until(() => b.Link.Requests.Count == 1 && a.Link.Outgoing?.Code is not null, "asked");
+        Assert.Equal(a.Link.Outgoing!.Code, b.Link.Requests[0].Code);
+        b.Link.Approve(b.Link.Requests[0].RequestId);
+        Assert.Null(await asking);
+        Assert.True(a.Link.IsLinked(b.Id) && b.Link.IsLinked(a.Id));
+    }
+
+    /// <summary>Two linked computers with one tab open on both, shared by the first.</summary>
+    private static async Task ShareOne(TestComputer host, TestComputer guest)
+    {
+        await LinkUp(guest, host);
+        foreach (string name in new[] { "Clock", "Title" })
+        {
+            host.Session.AddTile();
+            host.Session.EditTile("Rename", t => t.Name = name);
+        }
+        host.Session.SelectTile(null);
+        host.Sharing.Share(0);
+        await Until(() => guest.Link.SharedBy(host.Id).Count == 1, "listed");
+        Assert.Equal(FetchProblem.None, await guest.Sharing.Open(guest.Link.SharedBy(host.Id)[0]));
+        Assert.Equal(["Clock", "Title"], guest.Tiles);
+        Assert.False(SharedTab.IsOwner(guest.Shared!));
+        await Until(() => host.Link.OpenOn(SharedTab.Group(host.Shared!)!).Contains(guest.Id), "open there");
+    }
+
+    [AvaloniaFact]
+    public async Task Linking_needs_the_other_computers_yes_and_can_be_ended_from_either_side()
+    {
+        var network = new TestNetwork();
+        using var a = new TestComputer(network, "Booth");
+        using var b = new TestComputer(network, "Stage");
+        await Until(() => a.Link.Nearby.Count == 1, "found");
+
+        var refused = a.Link.Link(b.Id, "connect");
+        await Until(() => b.Link.Requests.Count == 1, "asked");
+        Assert.Equal(("Booth", "connect"), (b.Link.Requests[0].DeviceName, b.Link.Requests[0].Reason));
+        b.Link.Deny(b.Link.Requests[0].RequestId);
+        Assert.Equal(LinkWording.Declined("Stage"), await refused);
+        Assert.Single(b.Link.Blocked);
+        Assert.Equal(LinkWording.Declined("Stage"), await a.Link.Link(b.Id, "connect"));
+        Assert.Empty(b.Link.Requests);
+
+        b.Link.Unblock(a.Id);
+        await LinkUp(a, b);
+        await Until(() => a.Link.Health(b.Id) == LinkHealth.Connected && b.Link.Health(a.Id) == LinkHealth.Connected, "healthy");
+        b.Link.Unlink(a.Id);
+        await Until(() => a.Link.Computers.Count == 0, "unlinked");
+        Assert.Equal("Stage", a.Link.UnlinkedByName(b.Id));
+    }
+
+    [AvaloniaFact]
+    public async Task Edits_go_both_ways_and_edits_at_once_are_combined()
+    {
+        var network = new TestNetwork();
+        using var host = new TestComputer(network, "Mac");
+        using var guest = new TestComputer(network, "PC");
+        await ShareOne(host, guest);
+
+        guest.Rename("Clock", "From the PC");
+        await Until(() => host.Tiles.Contains("From the PC"), "to the host");
+        host.Rename("Title", "From the Mac");
+        await Until(() => guest.Tiles.Contains("From the Mac"), "to the guest");
+        host.Session.Undo();
+        await Until(() => guest.Tiles.Contains("Title"), "undo travels");
+
+        host.Rename("From the PC", "A");
+        guest.Rename("Title", "B");
+        await Until(() => host.Tiles.SequenceEqual(["A", "B"]) && guest.Tiles.SequenceEqual(["A", "B"]), "combined");
+        Assert.Empty(host.Replaced.Concat(guest.Replaced));
+
+        host.Rename("A", "Host's");
+        guest.Rename("A", "Guest's");
+        await Until(() => host.Tiles[0] == guest.Tiles[0] && host.Replaced.Count + guest.Replaced.Count == 1, "one wins");
+        var (loser, notice) = host.Replaced.Count == 1 ? (host, host.Replaced[0]) : (guest, guest.Replaced[0]);
+        loser.Sharing.PutBack(notice);
+        string mine = loser == host ? "Host's" : "Guest's";
+        await Until(() => host.Tiles[0] == mine && guest.Tiles[0] == mine, "put back");
+        await Task.Delay(400);
+        Assert.Equal(SharedTab.Version(host.Shared!), SharedTab.Version(guest.Shared!));
+    }
+
+    [AvaloniaFact]
+    public async Task A_tab_that_only_watches_never_sends()
+    {
+        var network = new TestNetwork();
+        using var host = new TestComputer(network, "Mac");
+        using var guest = new TestComputer(network, "PC");
+        await ShareOne(host, guest);
+        guest.Sharing.SetViewOnly(SharedTab.Group(guest.Shared!)!, true);
+        Assert.False(guest.Session.CanEdit);
+        host.Rename("Clock", "Still arrives");
+        await Until(() => guest.Tiles.Contains("Still arrives"), "watching");
+    }
+
+    [AvaloniaFact]
+    public async Task Stopping_tells_the_others_and_undo_shares_it_again()
+    {
+        var network = new TestNetwork();
+        using var host = new TestComputer(network, "Mac");
+        using var guest = new TestComputer(network, "PC");
+        await ShareOne(host, guest);
+        string id = SharedTab.Group(host.Shared!)!;
+        host.Sharing.Leave(id);
+        await Until(() => guest.Link.Group(id) is { HostStopped: true, IsOrphaned: true }, "told");
+        Assert.Equal(2, guest.Tiles.Length);
+        host.Session.Undo();
+        await Until(() => guest.Link.Group(id) is { HostStopped: false, IsUncompared: false }, "back");
+        guest.Rename("Clock", "Connected");
+        await Until(() => host.Tiles.Contains("Connected"), "sends again");
+    }
+
+    [AvaloniaFact]
+    public async Task After_a_lost_connection_edits_on_both_sides_are_a_persons_choice()
+    {
+        var network = new TestNetwork();
+        using var host = new TestComputer(network, "Mac");
+        using var guest = new TestComputer(network, "PC");
+        await ShareOne(host, guest);
+        string id = SharedTab.Group(host.Shared!)!;
+
+        // Only one side changed: nobody is asked.
+        host.Link.SetOn(false);
+        await Until(() => guest.Link.Group(id)!.IsOrphaned, "lost");
+        guest.Rename("Clock", "Alone");
+        host.Link.SetOn(true);
+        await Until(() => host.Tiles.Contains("Alone"), "sent after the break");
+        Assert.Empty(guest.Sharing.Conflicts);
+
+        host.Link.SetOn(false);
+        await Until(() => guest.Link.Group(id)!.IsOrphaned, "lost again");
+        guest.Rename("Alone", "Guest's");
+        host.Rename("Alone", "Host's");
+        host.Link.SetOn(true);
+        await Until(() => guest.Sharing.Conflicts.Count == 1, "asked");
+        Assert.Equal(("Guest's", "Host's"), (guest.Tiles[0], host.Tiles[0]));
+        Assert.True(await guest.Sharing.Settle(id, useHost: false));
+        await Until(() => host.Tiles[0] == "Guest's", "mine kept");
+        Assert.Empty(guest.Sharing.Conflicts);
+    }
+
+    [AvaloniaFact]
+    public async Task Opening_another_dashboard_does_not_stop_sharing_and_opening_it_again_reconnects()
+    {
+        var network = new TestNetwork();
+        using var host = new TestComputer(network, "Mac");
+        using var guest = new TestComputer(network, "PC");
+        await ShareOne(host, guest);
+        string id = SharedTab.Group(host.Shared!)!;
+        var saved = guest.Session.File!.Copy();
+        guest.Session.New();
+        await Until(() => guest.Link.Groups.Count == 0, "put away");
+        host.Rename("Clock", "Meanwhile");
+        guest.Session.Open(saved, null);
+        await Until(() => guest.Tiles.Contains("Meanwhile"), "caught up");
+        Assert.False(guest.Link.Group(id)!.IsUncompared);
+    }
+
+    [AvaloniaFact]
+    public async Task Pictures_travel_with_the_tab()
+    {
+        var network = new TestNetwork();
+        using var host = new TestComputer(network, "Mac");
+        using var guest = new TestComputer(network, "PC");
+        string picture = Path.Combine(host.Folder, "logo.png");
+        await File.WriteAllBytesAsync(picture, [1, 2, 3], TestContext.Current.CancellationToken);
+        var image = ModuleModel.CreateImage();
+        image["kind"]!["image"]!["cachedFilePath"] = picture;
+        host.Session.AddTile(null, image);
+        await LinkUp(guest, host);
+        host.Sharing.Share(0);
+        await Until(() => guest.Link.SharedBy(host.Id).Count == 1, "listed");
+        Assert.Equal(FetchProblem.None, await guest.Sharing.Open(guest.Link.SharedBy(host.Id)[0]));
+        await Until(() => guest.Files.Copy(SharedFiles.IdOf([1, 2, 3])) is not null, "copied");
+        Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(guest.Files.Copy(SharedFiles.IdOf([1, 2, 3]))!, TestContext.Current.CancellationToken));
+    }
+
+    [AvaloniaFact]
+    public async Task Strangers_see_names_only_and_signatures_work_once()
+    {
+        var network = new TestNetwork();
+        using var host = new TestComputer(network, "Mac");
+        host.Sharing.Share(0);
+        string id = SharedTab.Group(host.Shared!)!;
+        await Until(() => host.Link.Group(id)?.Snapshot is not null, "shared");
+        using var http = new HttpClient { BaseAddress = new($"http://127.0.0.1:{host.Link.ListeningPort}") };
+        async Task<int> Get(string path, string? device = null, byte[]? secret = null, string nonce = "N")
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            if (device is not null) request.Headers.Add("X-Relay-Device-Id", device);
+            long at = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (secret is not null)
+            {
+                request.Headers.Add("X-Relay-Timestamp", at.ToString());
+                request.Headers.Add("X-Relay-Nonce", nonce);
+                request.Headers.Add("X-Relay-Signature", LinkSignature.Sign(secret, "GET", path, at, nonce, []));
+            }
+            return (int)(await http.SendAsync(request, TestContext.Current.CancellationToken)).StatusCode;
+        }
+        Assert.Equal(200, await Get("/syncedTabs"));
+        Assert.Equal(401, await Get($"/syncedTab/{id}"));
+        Assert.Equal(404, await Get("/elsewhere"));
+
+        byte[] secret = [.. Enumerable.Repeat((byte)7, 32)];
+        host.Store.Save(new("KNOWN", "Known", "mac", false, DateTimeOffset.UtcNow));
+        host.Store.SetSecret("KNOWN", secret);
+        Assert.Equal(401, await Get($"/syncedTab/{id}", "KNOWN"));
+        Assert.Equal(200, await Get($"/syncedTab/{id}", "KNOWN", secret));
+        Assert.Equal(401, await Get($"/syncedTab/{id}", "KNOWN", secret));
+        Assert.Equal(401, await Get($"/syncedTab/{id}", "KNOWN", new byte[32], "N2"));
+        host.Link.SetOn(false);
+        await Assert.ThrowsAsync<HttpRequestException>(() => Get("/syncedTabs"));
+    }
+}
