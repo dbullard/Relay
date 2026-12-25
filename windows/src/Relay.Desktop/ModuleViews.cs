@@ -69,9 +69,19 @@ public sealed class ModuleContext
 
     /// <summary>Asks where to save some text: the title, the name to offer, and the text.</summary>
     public Func<string, string, string, Task> SaveText { get; set; } = (_, _, _) => Task.CompletedTask;
+    /// <summary>Works with other computers. The app starts it; until then nothing goes over the network.</summary>
+    public LinkService? Link { get; set; }
+    public LinkStore LinkStore { get; init; } = new(null);
+
+    /// <summary>Pictures that came with another computer's tab, by their id.</summary>
+    public Func<string?, string?> SharedPicture { get; set; } = _ => null;
+    /// <summary>Goes up when one arrives, so tiles waiting for it are drawn again.</summary>
+    public int PicturesVersion { get; set; }
 
     /// <summary>The open dashboard's automations. The window sets it before anything is drawn.</summary>
     public Automations Automations { get; set; } = null!;
+    /// <summary>Which of the linked computers runs them.</summary>
+    public AutomationRunner Runner { get; set; } = null!;
 
     /// <summary>What joins those automations to gear and other apps. The window sets it before anything is drawn.</summary>
     public GearAutomation GearAutomation { get; set; } = null!;
@@ -161,7 +171,7 @@ public static class ModuleViews
         "time" => new TimeView(module, tile, context),
         "text" => TextNote(module, tile),
         "person" => Person(PersonCard.From(module, tab), tile),
-        "image" => Picture(module, context),
+        "image" => Picture(module, tab, context),
         "separator" => new SeparatorView(module, tile),
         "pcoRundown" => new RundownView(module, tile, tab, context),
         "pcoLive" => new LiveView(module, tab, context),
@@ -298,16 +308,19 @@ public static class ModuleViews
         return new Border { Padding = new(16), Child = row };
     }
 
-    private static Control Picture(ModuleModel module, ModuleContext context)
+    private static Control Picture(ModuleModel module, TabModel tab, ModuleContext context)
     {
         var settings = module.Settings;
         string? path = settings.Str("cachedFilePath");
-        if (context.Image(path) is { } image)
+        string? shared = settings.Str("relayFileHash");
+        if ((context.Image(path) ?? context.Image(context.SharedPicture(shared))) is { } image)
             return new Border
             {
                 Background = RelayColor.From(settings.Obj("backgroundColor"))?.ToBrush(),
                 Child = new Image { Source = image, Stretch = settings.Str("contentMode") == "fill" ? Stretch.UniformToFill : Stretch.Uniform },
             };
+        if (!string.IsNullOrEmpty(shared) && tab.SyncGroup is not null)
+            return Unavailable("Waiting for the other computer…", "The picture appears when that computer is on and Relay is open there.");
         return string.IsNullOrEmpty(path)
             ? Unavailable("No image selected", "Choose an image in the tile's settings.")
             : Unavailable("Image isn't on this computer", "The dashboard points to a picture on the computer it was made on. Choose it again here to see it.");

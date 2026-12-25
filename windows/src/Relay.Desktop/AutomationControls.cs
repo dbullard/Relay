@@ -6,6 +6,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Relay.Core;
 using Relay.Core.Automation;
 
 namespace Relay.Desktop;
@@ -16,16 +17,17 @@ public sealed class AutomationControls : StackPanel
     public const string HoldKeys = "Ctrl+Alt+H";
 
     private readonly Automations automations;
+    private readonly AutomationRunner runner;
     private readonly Func<string, string, string[], Task<int?>> ask;
-    private readonly Border held, sandbox, log;
+    private readonly Border held, sandbox, log, problem;
     private readonly StackPanel lines = Ui.Column(5);
     private readonly ScrollViewer scroll;
     private bool showsLog;
 
     /// <param name="ask">Asks a question. The answer is the index of the button, or null.</param>
-    public AutomationControls(Automations automations, Func<string, string, string[], Task<int?>> ask)
+    public AutomationControls(Automations automations, AutomationRunner runner, Func<string, string, string[], Task<int?>> ask)
     {
-        (this.automations, this.ask) = (automations, ask);
+        (this.automations, this.runner, this.ask) = (automations, runner, ask);
         (Spacing, HorizontalAlignment, VerticalAlignment, Margin) = (8, HorizontalAlignment.Center, VerticalAlignment.Bottom, new(0, 0, 0, 62));
 
         held = Capsule(NodeCard.Orange, Icons.Pause, "Automations Held", Brushes.Black, ("Resume", () => automations.Runtime.SetHeld(false)));
@@ -41,9 +43,12 @@ public sealed class AutomationControls : StackPanel
         DockPanel.SetDock(top, Dock.Top);
         log = Ui.Glass(new DockPanel { Children = { top, scroll } }, 14);
         (log.Width, log.Height) = (480, 280);
-        Children.AddRange([log, held, sandbox]);
+        problem = Ui.Glass(new Panel(), 14);
+        problem.Width = 380;
+        Children.AddRange([log, problem, sandbox, held]);
 
         automations.Runtime.HeldChanged += Refresh;
+        runner.Changed += Refresh;
         Refresh();
     }
 
@@ -91,6 +96,14 @@ public sealed class AutomationControls : StackPanel
             Refresh();
         }), ("Turn Off", () => AutomationSandbox.Shared.SetOn(false)));
         log.IsVisible = isOpen && isOn && showsLog;
+        problem.IsVisible = runner.HoldProblem is not null;
+        if (runner.HoldProblem is { } p)
+        {
+            var buttons = Ui.Row(8, Ui.Plain("Dismiss", runner.DismissHoldProblem),
+                p.WantedHeld ? Ui.Prominent("Hold Here Instead", runner.HoldHere) : Ui.Prominent("Try Again", () => automations.Runtime.SetHeld(false)));
+            buttons.HorizontalAlignment = HorizontalAlignment.Right;
+            problem.Child = new Border { Padding = new(14), Child = Ui.Column(8, Ui.Text(p.Title, 14, 700, Ui.Red), Ui.Wrapped(p.Explanation), buttons) };
+        }
         RefreshLog();
     }
 

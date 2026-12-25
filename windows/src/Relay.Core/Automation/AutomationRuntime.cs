@@ -48,7 +48,8 @@ public sealed class AutomationRuntime
     private readonly Dictionary<string, NodeStatus> statuses = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (int Count, DateTime Last)> fires = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ConditionResult> conditions = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, DateTime> lastFire = new(StringComparer.OrdinalIgnoreCase), lastMatch = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> lastFire = new(StringComparer.OrdinalIgnoreCase), lastMatch = new(StringComparer.OrdinalIgnoreCase),
+        heardHere = new(StringComparer.OrdinalIgnoreCase), passedHere = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> atTime = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(string Message, DateTime At)> sentMidi = [];
     private readonly Dictionary<(string? Tab, string Node), JsonObject> beforeSandbox = [];
@@ -84,6 +85,9 @@ public sealed class AutomationRuntime
 
     /// <summary>Hold went on or off.</summary>
     public event Action? HeldChanged;
+
+    /// <summary>A trigger that only this computer got came in while another one sends.</summary>
+    public event Action<HeardTrigger>? HeardForAnother;
 
     /// <summary>A node's status, count or last result changed. The argument is the node.</summary>
     public event Action<string>? NodeChanged;
@@ -128,7 +132,7 @@ public sealed class AutomationRuntime
     {
         boards = null;
         StopWaiting();
-        foreach (var table in new System.Collections.IDictionary[] { statuses, fires, conditions, lastFire, lastMatch, words }) table.Clear();
+        foreach (var table in new System.Collections.IDictionary[] { statuses, fires, conditions, lastFire, lastMatch, heardHere, passedHere, words, passedWords }) table.Clear();
         atTime.Clear();
         beforeSandbox.Clear();
         wasLive = false;
@@ -207,7 +211,7 @@ public sealed class AutomationRuntime
 
     /// <summary>A Button tile was pressed. The port says which of its buttons, when it has more than one.</summary>
     public Task Press(string moduleId, string buttonId, int buttonCount) =>
-        Trigger(moduleId, TilePress, new(moduleId), buttonCount > 1 ? Ports.Button(moduleId, buttonId) : null);
+        Trigger(moduleId, TilePress, new(moduleId), ButtonPort(moduleId, buttonId, buttonCount));
 
     private Task Trigger(string nodeId, string source, Payload payload, string? port = null)
     {
@@ -217,6 +221,13 @@ public sealed class AutomationRuntime
         string key = $"{nodeId}|{port}";
         if (lastFire.TryGetValue(key, out var last) && now - last < shortest && now >= last) return Task.CompletedTask;
         lastFire[key] = now;
+        if (HeardTrigger.KindOf(source) is { } heard)
+        {
+            // Already sent for a linked computer that got the same one first.
+            if (IsRecent(passedHere, nodeId, now)) return Task.CompletedTask;
+            heardHere[nodeId] = now;
+            if (!sandbox.IsOn && RunnerHold?.Invoke() is not null) HeardForAnother?.Invoke(new(nodeId, heard, payload.Text, payload.Number, payload.Boolean));
+        }
         fires[nodeId] = (fires.GetValueOrDefault(nodeId).Count + 1, now);
         NodeChanged?.Invoke(nodeId);
 
@@ -224,6 +235,45 @@ public sealed class AutomationRuntime
         if (sandbox.IsOn && board.Graph.Downstream(nodeId, port).Any())
             sandbox.Log(SandboxEntryKind.Trigger, source == TilePress ? "Button tile" : node.Kind.Title, payload.Text ?? "");
         return Start(board, source, payload, flow => Branches(nodeId, port, [], flow));
+    }
+
+    private static bool IsRecent(Dictionary<string, DateTime> times, string id, DateTime now) =>
+        times.TryGetValue(id, out var at) && now >= at && now - at < TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Runs a trigger a linked computer heard, unless this one heard the same a moment ago. False when it isn't on
+    /// this dashboard. It can be one this app doesn't listen for itself, such as a spoken word.
+    /// </summary>
+    public bool TakeTrigger(HeardTrigger trigger)
+    {
+        if (BoardOf(trigger.NodeId) is not { } board || !HeardTrigger.CanBe(board.Graph.Nodes[trigger.NodeId].Kind.Key)) return false;
+        var now = Now();
+        string? port = null;
+        if (trigger.RuleId is { } id)
+        {
+            if (board.Graph.Json.Obj("wordTriggerConfigByNodeId")?.Obj(trigger.NodeId)?.Arr("rules")?.OfType<JsonObject>().FirstOrDefault(r => Json.SameId(r.Str("id"), id)) is not { } rule) return false;
+            if (words.TryGetValue(id, out var heard) && now >= heard.Fired && now - heard.Fired < SameWord(rule)
+                || passedWords.TryGetValue(id, out var passed) && now >= passed && now - passed < WordCooldown(rule)) return true;
+            passedWords[id] = now;
+            port = WordPort(board, trigger.NodeId, id);
+        }
+        else if (IsRecent(heardHere, trigger.NodeId, now)) return true;
+        else passedHere[trigger.NodeId] = now;
+        _ = Trigger(trigger.NodeId, "forwarded." + trigger.Kind, new(trigger.NodeId, trigger.Text, trigger.Number, trigger.Boolean), port);
+        return true;
+    }
+
+    private static string? ButtonPort(string moduleId, string buttonId, int buttonCount) => buttonCount > 1 ? Ports.Button(moduleId, buttonId) : null;
+
+    /// <summary>Whether a press of this button starts anything here.</summary>
+    public bool HasAutomation(string moduleId, string buttonId, int buttonCount) =>
+        BoardOf(moduleId)?.Graph.Downstream(moduleId, ButtonPort(moduleId, buttonId, buttonCount)).Any() == true;
+
+    /// <summary>In Sandbox Mode, notes a press that would have gone to another computer. False when it's off.</summary>
+    public bool LogInsteadOfPressing(string what)
+    {
+        if (sandbox.IsOn) sandbox.Log(SandboxEntryKind.NotSent, "Button tile", what);
+        return sandbox.IsOn;
     }
 
     /// <summary>The Test button on a utility: what it does when a trigger reaches it.</summary>
@@ -401,7 +451,7 @@ public sealed class AutomationRuntime
         var triggers = Triggers("moduleGroup.dbThreshold").ToList();
         if (triggers.Count == 0) return Task.CompletedTask;
         var running = new List<Task>();
-        foreach (var tab in file.Tabs.Where(t => !t.IsLinked))
+        foreach (var tab in file.Tabs.Where(t => !t.IsMirror))
         {
             if (tab.Tiles.FirstOrDefault(t => t.Modules.Any(m => Json.SameId(m.Id, moduleId))) is not { } tile) continue;
             string? boardTab = AutomationBoards.HasOwnBoard(tab) ? tab.Id : null;
@@ -425,11 +475,14 @@ public sealed class AutomationRuntime
 
     private readonly Dictionary<string, (DateTime Fired, DateTime Matched, string Line, int Count)> words = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>When a linked computer last passed each word on.</summary>
+    private readonly Dictionary<string, DateTime> passedWords = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The Word Trigger rules a Live Transcription module can set off, each with its board and node.</summary>
     private IEnumerable<(Board Board, string NodeId, JsonObject Rule)> WordRules(string moduleId)
     {
         if (session.File is not { } file) yield break;
-        foreach (var tab in file.Tabs.Where(t => !t.IsLinked))
+        foreach (var tab in file.Tabs.Where(t => !t.IsMirror))
         {
             if (tab.Tiles.FirstOrDefault(t => t.Modules.Any(m => Json.SameId(m.Id, moduleId))) is not { } tile) continue;
             string own = AutomationGraph.TileNodeId(tab.Id, NodeCatalog.Transcription);
@@ -460,11 +513,23 @@ public sealed class AutomationRuntime
         foreach (var (board, nodeId, rule) in WordRules(moduleId).ToList())
         {
             if (!Matches(rule, line) || !fired.Add(rule.Str("phrase")!.Trim())) continue;
-            string port = Ports.Rule(nodeId, rule.Str("id") ?? "");
-            running.Add(Trigger(nodeId, "runtime.words", new(nodeId), board.Graph.Downstream(nodeId, port).Any() ? port : null));
+            string id = rule.Str("id") ?? "";
+            if (!sandbox.IsOn && RunnerHold?.Invoke() is not null)
+                HeardForAnother?.Invoke(new(nodeId, "word", line.Text, RuleId: id) { Phrase = rule.Str("phrase")!, SourceId = line.SourceId, Source = line.Source });
+            running.Add(Trigger(nodeId, "runtime.words", new(nodeId), WordPort(board, nodeId, id)));
         }
         return Task.WhenAll(running);
     }
+
+    /// <summary>Older boards link the node instead of its words.</summary>
+    private static string? WordPort(Board board, string nodeId, string ruleId) =>
+        Ports.Rule(nodeId, ruleId) is var port && board.Graph.Downstream(nodeId, port).Any() ? port : null;
+
+    /// <summary>Half a second more than asked, so a word doesn't count again when its line is finished.</summary>
+    private static TimeSpan WordCooldown(JsonObject rule) => TimeSpan.FromSeconds((rule.Num("cooldownSeconds") ?? 2) + 0.5);
+
+    /// <summary>Two computers that hear a word within this time heard the same one.</summary>
+    private static TimeSpan SameWord(JsonObject rule) => WordCooldown(rule) is var time && time.TotalSeconds > 3 ? time : TimeSpan.FromSeconds(3);
 
     private bool Matches(JsonObject rule, Speech.TranscriptLine line)
     {
@@ -473,8 +538,9 @@ public sealed class AutomationRuntime
         var now = Now();
         string key = rule.Str("id") ?? "";
         bool known = words.TryGetValue(key, out var last);
-        // Half a second more than asked, so a word doesn't count again when its line is finished.
-        if (known && now >= last.Fired && (now - last.Fired).TotalSeconds < (rule.Num("cooldownSeconds") ?? 2) + 0.5) return false;
+        if (known && now >= last.Fired && now - last.Fired < WordCooldown(rule)) return false;
+        // Already sent for a linked computer that heard it first.
+        if (passedWords.TryGetValue(key, out var passed) && now >= passed && now - passed < SameWord(rule)) return false;
         if (known && now >= last.Matched && (now - last.Matched).TotalSeconds < (rule.Num("debounceSeconds") ?? 0)) return false;
         string phrase = rule.Str("phrase")!;
         bool whole = rule.Str("matchMode") == "wholeWord";

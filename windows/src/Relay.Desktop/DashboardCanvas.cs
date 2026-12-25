@@ -110,7 +110,7 @@ public sealed class DashboardCanvas : Panel
         {
             // Planning Center tiles read the tab, so a change there redraws every tile. The lists are long and
             // this runs on every step of a drag; they're replaced, never edited, so it's enough to see they're the same ones.
-            string shared = $"{session.IsLive}|{tab.Id}|{RuntimeHelpers.GetHashCode(session.File!.Root["rosters"])}|" + string.Join('|', TabFields.Select(f =>
+            string shared = $"{session.IsLive}|{modules.PicturesVersion}|{tab.Id}|{RuntimeHelpers.GetHashCode(session.File!.Root["rosters"])}|" + string.Join('|', TabFields.Select(f =>
                 tab.Json[f] is JsonValue text ? text.ToJsonString() : RuntimeHelpers.GetHashCode(tab.Json[f]).ToString()));
             int index = 0;
             foreach (var tile in tab.Tiles)
@@ -355,7 +355,10 @@ public sealed class DashboardCanvas : Panel
 
     private double? guidePosition;
 
-    private void RefreshOverlay()
+    /// <summary>Tiles that people on other computers are working on.</summary>
+    public Func<IReadOnlyList<(string TileId, string Name, IBrush Color)>> Working { get; set; } = () => [];
+
+    public void RefreshOverlay()
     {
         overlay.Children.Clear();
         if (!session.IsOpen || session.IsLive) return;
@@ -364,6 +367,8 @@ public sealed class DashboardCanvas : Panel
         var corner = ToScreen(cw, ch);
         if (settings.ShowGuides)
             foreach (var guide in session.Guides) AddGuide(guide, origin, corner);
+        foreach (var others in Working().GroupBy(w => w.TileId, StringComparer.OrdinalIgnoreCase))
+            if (session.Tab?.Tile(others.Key) is { IsHidden: false } worked) AddWorking(RectOf(worked), worked.CornerRadius, others.ToList());
         if (session.SelectedTile is { IsHidden: false } tile) AddSelection(liveRect ?? RectOf(tile));
     }
 
@@ -420,6 +425,26 @@ public sealed class DashboardCanvas : Panel
             Child = label, Padding = new(10, 7), CornerRadius = new(10), Background = Ui.Panel, BorderBrush = Ui.Hairline, BorderThickness = new(1),
             IsHitTestVisible = false,
         };
+    }
+
+    private void AddWorking(TileRect rect, double radius, IReadOnlyList<(string TileId, string Name, IBrush Color)> people)
+    {
+        var a = ToScreen(rect.X, rect.Y);
+        double w = rect.Width * zoom, h = rect.Height * zoom;
+        var ring = new Border
+        {
+            Width = w + 6, Height = h + 6, BorderBrush = people[0].Color, BorderThickness = new(2), IsHitTestVisible = false,
+            CornerRadius = new(Math.Min(radius * zoom, Math.Min(w, h) / 2) + 3),
+        };
+        Position(ring, a.X - 3, a.Y - 3);
+        overlay.Children.Add(ring);
+        var names = new Border
+        {
+            Child = Ui.Text(string.Join(", ", people.Select(p => p.Name).Distinct()), 10.5, 600, Brushes.White), Background = people[0].Color,
+            CornerRadius = new(6), Padding = new(6, 2), IsHitTestVisible = false,
+        };
+        Position(names, a.X + 8, a.Y - 11);
+        overlay.Children.Add(names);
     }
 
     private void AddSelection(TileRect rect)

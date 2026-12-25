@@ -35,6 +35,9 @@ public sealed class ButtonPresses(DashboardSession session, AutomationRuntime ru
     /// <summary>Waits between a button's commands. Tests skip it.</summary>
     public Func<TimeSpan, Task> Wait { get; init; } = Task.Delay;
 
+    /// <summary>Passes a press on another computer's tab to that computer. Null when it's this one's own. The answer is what went wrong, or null.</summary>
+    public Func<string, ButtonModel, int, Task<string?>?>? PressElsewhere { get; set; }
+
     public ButtonState State(string buttonId) => states.TryGetValue(buttonId, out var state) ? state : states[buttonId] = new();
     public void Clear() => states.Clear();
 
@@ -51,7 +54,9 @@ public sealed class ButtonPresses(DashboardSession session, AutomationRuntime ru
         int press = ++state.Presses;
         if (button.Behavior.Str("interactionMode") == "toggle") state.IsOn = !state.IsOn;
         // Its own commands and the automations linked to it both start now.
-        _ = runtime.Press(moduleId, button.Id, buttonCount);
+        var runs = new List<Task<string?>>();
+        if (PressElsewhere?.Invoke(moduleId, button, buttonCount) is { } elsewhere) runs.Add(elsewhere);
+        else _ = runtime.Press(moduleId, button.Id, buttonCount);
         // Read once, so turning Sandbox Mode off can't send the rest of this press.
         bool isSandboxed = AutomationSandbox.Shared.IsOn;
         if (button.Cooldown > 0)
@@ -64,7 +69,6 @@ public sealed class ButtonPresses(DashboardSession session, AutomationRuntime ru
         Changed?.Invoke(button.Id);
 
         // One that has to wait for an answer doesn't hold up the next.
-        var runs = new List<Task<string?>>();
         for (int i = 0; i < button.Actions.Count; i++)
         {
             if (i > 0 && button.CommandDelay > 0) await Wait(TimeSpan.FromMilliseconds(button.CommandDelay));

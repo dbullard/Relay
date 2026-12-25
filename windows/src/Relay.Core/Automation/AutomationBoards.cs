@@ -24,7 +24,7 @@ public static class AutomationBoards
     {
         var keys = (json.Arr("enabledModuleGroupKeys") ?? []).OfType<JsonValue>().Select(v => v.TryGetValue(out string? s) ? s : null).OfType<string>().ToList();
         var nodes = new List<GraphNode>();
-        foreach (var tab in file.Tabs.Where(t => !t.IsLinked && !HasOwnBoard(t)))
+        foreach (var tab in file.Tabs.Where(t => !t.IsMirror && !HasOwnBoard(t)))
         {
             nodes.AddRange(keys.Select(key => new GraphNode(AutomationGraph.TileNodeId(tab.Id, key), NodeCatalog.Info(key), true)));
             nodes.AddRange(Own(tab, json));
@@ -68,7 +68,7 @@ public static class AutomationBoards
     public static AutomationGraph? Find(DashboardFile file, string? tabId)
     {
         if (tabId is null) return file.Root.Obj(Shared) is { } json ? SharedGraph(file, json) : null;
-        return file.Tabs.FirstOrDefault(t => Json.SameId(t.Id, tabId)) is { IsLinked: false } tab && HasOwnBoard(tab) ? OwnGraph(tab) : null;
+        return file.Tabs.FirstOrDefault(t => Json.SameId(t.Id, tabId)) is { IsMirror: false } tab && HasOwnBoard(tab) ? OwnGraph(tab) : null;
     }
 
     /// <summary>The tab's board in the file, made if there was none.</summary>
@@ -80,12 +80,12 @@ public static class AutomationBoards
         return SharedGraph(file, json);
     }
 
-    /// <summary>Every board that runs here. A linked tab's own automations run on the computer it came from.</summary>
+    /// <summary>Every board that runs here. A tab joined from another computer brings its own board along, which runs there.</summary>
     public static IReadOnlyList<Board> Running(DashboardFile file)
     {
         var boards = new List<Board>();
         if (Find(file, null) is { } shared) boards.Add(new(null, shared));
-        boards.AddRange(file.Tabs.Where(t => !t.IsLinked && HasOwnBoard(t)).Select(t => new Board(t.Id, OwnGraph(t))));
+        boards.AddRange(file.Tabs.Where(t => !t.IsMirror && !t.RunsElsewhere && HasOwnBoard(t)).Select(t => new Board(t.Id, OwnGraph(t))));
         return boards;
     }
 
@@ -93,10 +93,10 @@ public static class AutomationBoards
     public static void MatchButtons(DashboardFile file)
     {
         var everywhere = file.Tabs.SelectMany(Buttons).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var shared = file.Tabs.Where(t => !t.IsLinked && !HasOwnBoard(t)).ToList();
+        var shared = file.Tabs.Where(t => !t.IsMirror && !HasOwnBoard(t)).ToList();
         if (file.Root.Obj(Shared) is null && shared.SelectMany(Buttons).Any()) file.Root[Shared] = AutomationGraph.Create();
         if (file.Root.Obj(Shared) is { } json) Match(json, shared.SelectMany(Buttons), everywhere);
-        foreach (var tab in file.Tabs.Where(t => !t.IsLinked && HasOwnBoard(t))) Match(tab.Json.Obj("graph")!, Buttons(tab), everywhere);
+        foreach (var tab in file.Tabs.Where(t => !t.IsMirror && !t.RunsElsewhere && HasOwnBoard(t))) Match(tab.Json.Obj("graph")!, Buttons(tab), everywhere);
     }
 
     private static void Match(JsonObject json, IEnumerable<string> buttons, HashSet<string> everywhere)

@@ -14,6 +14,7 @@ public sealed class TabSettings : UserControl
     private readonly DashboardSession session;
     private readonly PlanningCenter planning;
     private readonly Action close, openSettings;
+    private readonly Control sharing;
     private readonly TabModel tab;
     private readonly ScrollViewer scroll = new();
     private bool onPlanning;
@@ -31,9 +32,10 @@ public sealed class TabSettings : UserControl
     // Counts choices, so an answer that comes back after another choice was made is dropped.
     private int typeTurn, planTurn;
 
-    public TabSettings(DashboardSession session, PlanningCenter planning, bool onPlanning, Action close, Action openSettings)
+    public TabSettings(DashboardSession session, PlanningCenter planning, bool onPlanning, Action close, Action openSettings, SharingUi sharing)
     {
         (this.session, this.planning, this.onPlanning, this.close, this.openSettings, tab) = (session, planning, onPlanning, close, openSettings, session.Tab!);
+        this.sharing = sharing.SettingsBox(tab);
         (Width, MinHeight, MaxHeight, Focusable) = (860, 520, 640, true);
         (width, height) = session.File!.CanvasSize(tab);
         var json = tab.Json;
@@ -245,10 +247,13 @@ public sealed class TabSettings : UserControl
     private StackPanel General()
     {
         static StackPanel Field(string label, Control field) => Ui.Column(6, Ui.Text(label, 11, 400, Ui.Secondary), field);
-        return Ui.Column(18, Ui.Column(6, Ui.Text("General", 15, 700), Ui.Wrapped("The tab's canvas size.")),
+        if (sharing.Parent is Border old) old.Child = null;
+        return Ui.Column(18, Ui.Column(6, Ui.Text("General", 15, 700),
+                Ui.Wrapped("The tab's canvas size, and sharing it with your other computers. Sharing is also in the tab's right-click menu.")),
             Box(Ui.Column(10, Ui.Text("Canvas", 13, 600), Ui.Row(12,
                 Field("Width", Ui.Number("Canvas width", width, 640, 20000, v => width = v, 90)),
-                Field("Height", Ui.Number("Canvas height", height, 360, 20000, v => height = v, 90))))));
+                Field("Height", Ui.Number("Canvas height", height, 360, 20000, v => height = v, 90))))),
+            Box(sharing));
     }
 
     private StackPanel Planning()

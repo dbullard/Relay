@@ -1,8 +1,8 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Layout;
@@ -177,6 +177,22 @@ public static class Ui
         (button.Width, button.Height, button.Padding) = (size, size, default);
         (button.BorderBrush, button.BorderThickness) = (active ? new SolidColorBrush(AccentColor, 0.7) : White(0.08), new(1));
         return button;
+    }
+
+    /// <summary>
+    /// Opens a menu that is filled each time. Not through Button.Flyout and Opening: by then Avalonia has already
+    /// laid the menu out, and what's added shows as an empty sliver.
+    /// </summary>
+    public static void OpensMenu(Button button, Action<MenuFlyout> fill)
+    {
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        FlyoutBase.SetAttachedFlyout(button, menu);
+        button.Click += (_, _) =>
+        {
+            menu.Items.Clear();
+            fill(menu);
+            menu.ShowAt(button);
+        };
     }
 
     public static Button Plain(string text, Action action, IBrush? color = null, bool enabled = true)

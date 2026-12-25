@@ -22,12 +22,14 @@ public sealed class TabModel(JsonObject json) : JsonModel(json)
 
     public (double Width, double Height)? CanvasSize => Json.Pair("canvasSize") is { A: > 0, B: > 0 } p ? p : null;
 
-    /// <summary>
-    /// Linked to another computer. Edits to these carry revision and edit times that decide which
-    /// computer's copy wins; this app doesn't write those yet, so it only shows the tab.
-    /// </summary>
-    public bool IsLinked =>
-        !string.IsNullOrEmpty(Json.Str("syncGroupID")) || !string.IsNullOrEmpty(Json.Str("lanMirrorShareId"));
+    /// <summary>Shows another computer's tab as it was when the dashboard was saved. It can't be changed here.</summary>
+    public bool IsMirror => !string.IsNullOrEmpty(Json.Str("lanMirrorShareId"));
+
+    /// <summary>Set while computers edit this tab together.</summary>
+    public string? SyncGroup => SharedTab.Group(Json);
+
+    /// <summary>Joined from another computer, which runs the automations kept on the tab itself.</summary>
+    public bool RunsElsewhere => SyncGroup is not null && !SharedTab.IsOwner(Json);
 
     public JsonArray TileArray
     {

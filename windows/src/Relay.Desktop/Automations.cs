@@ -146,7 +146,7 @@ public sealed class Automations : IDisposable
     private void OnPlan()
     {
         if (Session.File is not { } file) return;
-        foreach (var tab in file.Tabs.Where(t => !t.IsLinked && PlanningCenter.IsConfigured(t)))
+        foreach (var tab in file.Tabs.Where(t => !t.IsMirror && PlanningCenter.IsConfigured(t)))
         {
             string key = PcoSnapshot.Key(tab.Json);
             if (planning.StatusOf(tab) is not { SucceededAt: { } at } || loaded.TryGetValue(key, out var last) && last == at) continue;
@@ -164,7 +164,7 @@ public sealed class Automations : IDisposable
     {
         var wanted = new HashSet<(string, string)>();
         if (planning.IsSignedIn && Session.File is { } file && Runtime.WantsLive)
-            foreach (var tab in file.Tabs.Where(t => !t.IsLinked))
+            foreach (var tab in file.Tabs.Where(t => !t.IsMirror))
                 if (tab.Json.Str("serviceTypeID")?.Trim() is { Length: > 0 } type && tab.Json.Str("planID")?.Trim() is { Length: > 0 } plan) wanted.Add((type, plan));
         foreach (var gone in followed.Keys.Where(k => !wanted.Contains(k)).ToList())
         {

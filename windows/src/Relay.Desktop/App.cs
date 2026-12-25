@@ -26,7 +26,10 @@ public sealed class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var settings = AppSettings.Load();
-            var window = new MainWindow(settings);
+            var window = new MainWindow(settings, new ModuleContext { LinkStore = new(LinkStore.DefaultFolder) });
+            window.Opened += (_, _) => window.Modules.Link!.Start();
+            // Says goodbye, so the others notice at once.
+            desktop.Exit += (_, _) => window.Modules.Link!.Dispose();
             desktop.MainWindow = window;
             string? path = desktop.Args?.FirstOrDefault(File.Exists) ?? (File.Exists(settings.StartupFile) ? settings.StartupFile : null);
             if (path is not null) window.Opened += (_, _) => window.OpenFile(path);

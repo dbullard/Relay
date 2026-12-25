@@ -25,7 +25,11 @@ public sealed class MainWindow : Window, IAutomationHost
     private readonly Toolbar toolbar;
     private readonly Sidebar sidebar;
     private readonly Inspector inspector;
-    private readonly ModalHost modal = new();
+    /// <summary>Questions about other computers get their own layer: they can come up over any panel, which has to stay open.</summary>
+    private readonly ModalHost modal = new(), dialogs = new();
+    private readonly SharingUi sharing;
+    private readonly SharedTabPainter painter;
+    private string badges = "";
     private readonly Border zoomBar, banner, revealHandle;
     private readonly StackPanel corner = Ui.Column(10);
     private readonly TextBlock zoomLabel = Ui.Text("100%", 12, 500, Ui.Secondary);
@@ -60,15 +64,25 @@ public sealed class MainWindow : Window, IAutomationHost
         (Modules.Settings, Modules.People) = (settings, new(settings));
         Modules.ChooseFile = ChooseFile;
         Modules.SaveText = SaveText;
+        Modules.Link ??= new LinkService(Modules.LinkStore, new Bonjour(), typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0");
+        var files = new SharedFiles(Path.Combine(LinkStore.DefaultFolder, "SharedFiles"));
+        Modules.SharedPicture = files.Copy;
+        sharing = new SharingUi(Session, new TabSharing(Session, Modules.Link, files, Modules.LinkStore.ViewOnlyTabs, Modules.LinkStore.Save), Modules.Link, dialogs, () => OpenSettings("Linked Computers"));
+        Modules.Runner = new AutomationRunner(Session, Modules.Link, Modules.Automations.Runtime);
+        Modules.Automations.Buttons.PressElsewhere = Modules.Runner.PressOnHost;
+        painter = new SharedTabPainter(Session, Modules);
+        sharing.Sharing.Draw = painter.Draw;
         Modules.Confirm = async (title, message, confirm) => await modal.Ask(title, message, [confirm]) == 0;
         (Width, Height, MinWidth, MinHeight, Background, WindowStartupLocation) = (1440, 860, 900, 560, Brushes.Black, WindowStartupLocation.CenterScreen);
         Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Relay/Assets/relay.ico")));
 
         commands = BuildCommands();
-        canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16) };
+        canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16), Working = sharing.Working };
         Modules.Redraw = canvas.RedrawAll;
+        files.Arrived += () => { Modules.PicturesVersion++; canvas.Refresh(); };
+        sharing.Changed += SharingChanged;
         automation = new AutomationView(Modules.Automations, Modules, settings, AddNode) { IsVisible = false, Covered = canvas.Covered };
-        automationControls = new AutomationControls(Modules.Automations, (title, message, choices) => modal.Ask(title, message, choices, cancel: false));
+        automationControls = new AutomationControls(Modules.Automations, Modules.Runner, (title, message, choices) => modal.Ask(title, message, choices, cancel: false));
         inspector = new Inspector(Session, () => ShowInspector(false), PickModule, ChooseImage, Modules, () => OpenTabSettings(true))
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 14, 14),
@@ -78,7 +92,7 @@ public sealed class MainWindow : Window, IAutomationHost
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(14, 82, 0, 14),
         };
         toolbar = new Toolbar(Session, commands,
-            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false), ShowAutomation),
+            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false), sharing, Modules.Runner, ShowAutomation),
             () => new(sidebar!.IsVisible, inspector.IsVisible, automation.IsVisible), Modules.Automations)
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new(14, 12), MaxWidth = 1100,
@@ -98,7 +112,7 @@ public sealed class MainWindow : Window, IAutomationHost
         revealHandle.PointerEntered += (_, _) => RevealToolbar();
         revealHandle.PointerPressed += (_, _) => RevealToolbar();
 
-        Content = new Panel { Children = { canvas, automation, automationControls, zoomBar, corner, sidebar, toolbar, revealHandle, inspector, banner, modal } };
+        Content = new Panel { Children = { painter.Host, canvas, automation, automationControls, zoomBar, corner, sidebar, sharing.Mirror, toolbar, revealHandle, inspector, banner, sharing.Notices, modal, dialogs } };
 
         canvas.OpenInspector += () => ShowInspector(true);
         canvas.TileMenuRequested += (_, _) => TileMenu(canvas);
@@ -107,11 +121,12 @@ public sealed class MainWindow : Window, IAutomationHost
         canvas.SizeChanged += (_, _) => { if (fitPending) { fitPending = false; canvas.Fit(); } };
         Session.Changed += _ => UpdateChrome();
         Modules.Automations.Runtime.HeldChanged += toolbar.Refresh;
+        Modules.Runner.Changed += toolbar.Refresh;
         AutomationSandbox.Shared.Switched += OnSandbox;
         toolbar.PointerExited += (_, _) => { if (HidesToolbar) hideTimer.Start(); };
         toolbar.PointerEntered += (_, _) => hideTimer.Stop();
         // Above Automations Held, the sandbox and its log, never over their buttons.
-        automationControls.SizeChanged += (_, e) => banner.Margin = new(0, 0, 0, 70 + e.NewSize.Height);
+        automationControls.SizeChanged += (_, e) => (banner.Margin, sharing.Notices.Margin) = (new(0, 0, 0, 70 + e.NewSize.Height), new(0, 0, 0, 120 + e.NewSize.Height));
         bannerTimer.Tick += (_, _) => { bannerTimer.Stop(); banner.IsVisible = false; };
         hideTimer.Tick += (_, _) => { hideTimer.Stop(); toolbar.IsVisible = !HidesToolbar; UpdateHandle(); };
         AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
@@ -223,7 +238,7 @@ public sealed class MainWindow : Window, IAutomationHost
             e.Handled = Escape();
             return;
         }
-        if (modal.IsOpen) return;
+        if (modal.IsOpen || dialogs.IsOpen) return;
         bool typing = FocusManager?.GetFocusedElement() is TextBox;
         // A Keystroke Trigger fires without taking the key from what else uses it, as on the Mac.
         if (KeyName(e.Key) is { } name) Modules.Automations.Runtime.Key(name, Held(e.KeyModifiers), isRepeat, typing);
@@ -274,6 +289,7 @@ public sealed class MainWindow : Window, IAutomationHost
 
     private bool Escape()
     {
+        if (dialogs.Dismiss() || dialogs.IsOpen) return true;
         if (modal.Dismiss()) return true;
         if (modal.IsOpen) return true;
         if (automation.IsVisible && automation.Escape()) return true;
@@ -374,6 +390,11 @@ public sealed class MainWindow : Window, IAutomationHost
     private async void DeleteTab(int index)
     {
         Session.SelectTab(index);
+        if (Session.Tab is { SyncGroup: not null } shared && !Session.IsLive)
+        {
+            await sharing.Delete(shared);
+            return;
+        }
         if (!Session.CanEdit || Session.File!.Tabs.Count < 2) return;
         if (await modal.Ask($"Delete “{Session.Tab!.Name}”?", "Its tiles are deleted too. Undo brings the tab back.", ["Delete Tab"], danger: true) == 0)
             Session.DeleteTab();
@@ -392,7 +413,16 @@ public sealed class MainWindow : Window, IAutomationHost
         if (!Session.CanEdit) return;
         void Closed() => Modules.Planning.Paused = false;
         Modules.Planning.Paused = true;
-        modal.Show(new TabSettings(Session, Modules.Planning, planningCenter, () => { modal.Close(); Closed(); }, OpenSettings), Closed);
+        modal.Show(new TabSettings(Session, Modules.Planning, planningCenter, () => { modal.Close(); Closed(); }, OpenSettings, sharing), Closed);
+    }
+
+    /// <summary>Badges and rings follow the other computers. An open menu would close if the toolbar were drawn again for nothing.</summary>
+    private void SharingChanged()
+    {
+        canvas.RefreshOverlay();
+        if (sharing.BadgeKey == badges) return;
+        badges = sharing.BadgeKey;
+        toolbar.Refresh();
     }
 
     public void OpenRosters()
@@ -444,6 +474,8 @@ public sealed class MainWindow : Window, IAutomationHost
         new("Audio Inputs", SettingsPage.Connections, Icons.Mic, ["audio", "microphone", "mic", "spl", "calibration", "channel", "measurement", "logging", "transcription", "speech", "words", "profanity"],
             () => new AudioInputsPage(Modules.Gear, ChooseFolder, Modules.Confirm, transcription)),
         new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor"], () => new ControlInputSettings(Modules.Automations)),
+        new("Linked Computers", SettingsPage.Network, SharingUi.MonitorIcon,
+            ["sharing", "share", "pair", "pairing", "network", "mac", "sync", "port", "blocked", "other computers"], () => new LinkedComputersSettings(sharing, dialogs, Modules.LinkStore)),
     ];
 
     // Automation
@@ -484,7 +516,7 @@ public sealed class MainWindow : Window, IAutomationHost
             case "selectLastTab": Session.SelectTab(Session.File!.Tabs.Count - 1); return null;
             case "refreshPCO":
                 if (!Modules.Planning.IsSignedIn) return "Sign in to Planning Center first.";
-                foreach (var tab in Session.File!.Tabs.Where(t => !t.IsLinked && PlanningCenter.IsConfigured(t))) _ = Modules.Planning.Refresh(tab);
+                foreach (var tab in Session.File!.Tabs.Where(t => !t.IsMirror && PlanningCenter.IsConfigured(t))) _ = Modules.Planning.Refresh(tab);
                 return null;
             case "switchToCanvasView": ShowAutomation(false); return null;
             case "switchToAutomationView": ShowAutomation(true); return null;

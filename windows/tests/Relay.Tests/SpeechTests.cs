@@ -268,4 +268,45 @@ public sealed class SpeechTests : IDisposable
         bench.Session.AddTile(module: ModuleModel.CreateTranscription());
         Assert.Empty(bench.Runtime.WordsHeard(bench.Session.SelectedTile!.Modules[^1].Id));
     }
+
+    [Fact]
+    public void A_word_heard_on_one_computer_is_sent_once_by_the_one_that_runs_automations()
+    {
+        var runner = new AutomationBench();
+        runner.Session.AddTile(module: ModuleModel.CreateTranscription());
+        string id = runner.Session.SelectedTile!.Modules[^1].Id, node = AutomationGraph.TileNodeId(runner.Session.Tab!.Id, NodeCatalog.Transcription), rule = Json.NewId();
+        runner.Session.EditBoard("x", g => g.SettingsToEdit(g.Nodes[node])["rules"] = new JsonArray(
+            new JsonObject { ["id"] = rule, ["phrase"] = "amen", ["matchMode"] = "wholeWord", ["sourceIds"] = new JsonArray(), ["finalOnly"] = true, ["cooldownSeconds"] = 0.0, ["debounceSeconds"] = 0.0 }));
+        runner.Link(node, runner.Osc("/amen"), Ports.Rule(node, rule));
+        var holder = new AutomationBench(DashboardFile.Parse(runner.Session.File!.ToBytes()));
+        var passed = new List<HeardTrigger>();
+        holder.Runtime.RunnerHold = () => "Booth PC sends instead";
+        holder.Runtime.HeardForAnother += passed.Add;
+
+        void Say(AutomationBench on, string line) => _ = on.Runtime.Said(id, new(line, start, "MIC", "Pastor", "Amen.", "Amen.", true));
+        Say(holder, "1");
+        Assert.Empty(holder.Gear.Sent);
+        var word = Assert.Single(passed);
+        Assert.Equal((node, "word", "Amen.", rule, "amen", "MIC", "Pastor"), (word.NodeId, word.Kind, word.Text, word.RuleId, word.Phrase, word.SourceId, word.Source));
+        var arrived = HeardTrigger.FromWord(word.ToJson("D"))!;
+        Assert.True(runner.Runtime.TakeTrigger(arrived));
+        Assert.Single(runner.Gear.Sent);
+
+        // The runner's own microphone hears the same word a moment later, and the next time it hears it first.
+        runner.Advance(2000);
+        Say(runner, "a");
+        Assert.Single(runner.Gear.Sent);
+        runner.Advance(4000);
+        Say(runner, "b");
+        Assert.Equal(2, runner.Gear.Sent.Count);
+        runner.Advance(2000);
+        Assert.True(runner.Runtime.TakeTrigger(arrived));
+        Assert.Equal(2, runner.Gear.Sent.Count);
+
+        Assert.False(runner.Runtime.TakeTrigger(arrived with { RuleId = Json.NewId() }));
+        holder.Sandbox.SetOn(true);
+        holder.Advance(4000);
+        Say(holder, "2");
+        Assert.Single(passed);
+    }
 }

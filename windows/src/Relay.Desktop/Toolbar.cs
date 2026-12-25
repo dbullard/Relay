@@ -34,7 +34,7 @@ public sealed class Toolbar : UserControl
 {
     public sealed record State(bool SidebarOpen, bool InspectorOpen, bool AutomationShown);
     public sealed record Actions(
-        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize, Action TabSettings, Action<bool> ShowAutomation);
+        Action ToggleSidebar, Action ToggleInspector, Action NewTab, Action ToggleLive, Action<int> RenameTab, Action<int> DeleteTab, Action CanvasSize, Action TabSettings, SharingUi Sharing, AutomationRunner Runner, Action<bool> ShowAutomation);
 
     private readonly DashboardSession session;
     private readonly IReadOnlyList<Command> commands;
@@ -89,14 +89,13 @@ public sealed class Toolbar : UserControl
         var newTab = Ui.Disc(Icons.NewTab, "New Tab (Ctrl+T)", actions.NewTab);
         newTab.IsEnabled = session.IsOpen && !session.IsLive;
         var more = Ui.Disc(Icons.More, "More", () => { });
-        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
-        menu.Opening += (_, _) => FillMenu(menu);
-        more.Flyout = menu;
+        Ui.OpensMenu(more, FillMenu);
 
         var left = Ui.Row(8, Ui.Disc(Icons.Sidebar, now.SidebarOpen ? "Hide Sidebar" : "Show Sidebar", actions.ToggleSidebar, now.SidebarOpen),
             modes, Ui.Divider(true), undo, redo);
-        var right = Ui.Row(8, newTab, AutomationControls.PauseButton(automations), live, more,
+        var right = Ui.Row(8, newTab, actions.Sharing.OtherComputersButton(), AutomationControls.PauseButton(automations), live, more,
             Ui.Disc(Icons.Inspector, now.InspectorOpen ? "Hide Inspector" : "Show Inspector", actions.ToggleInspector, now.InspectorOpen));
+        if (RunnerBadge.For(actions.Runner, session.IsLive) is { } badge) right.Children.Insert(right.Children.IndexOf(live), badge);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Margin = new(14, 8), Children = { left, strip, right } };
         Grid.SetColumn(strip, 1);
         Grid.SetColumn(right, 2);
@@ -105,7 +104,6 @@ public sealed class Toolbar : UserControl
 
     private void FillMenu(MenuFlyout menu)
     {
-        menu.Items.Clear();
         foreach (var command in commands.Where(c => c.InMenu))
         {
             if (command.StartsGroup) menu.Items.Add(new Separator());
@@ -120,7 +118,11 @@ public sealed class Toolbar : UserControl
         var name = Ui.Text(tab.Name.Length > 0 ? tab.Name : $"Tab {index + 1}", 12.5, on ? 600 : 500, on ? Ui.Primary : Ui.Secondary);
         (name.MaxWidth, name.TextTrimming) = (180, TextTrimming.CharacterEllipsis);
         var content = Ui.Row(7, name);
-        if (tab.IsLinked) content.Children.Insert(0, Ui.Icon(Icons.Lock, 11, Ui.Secondary));
+        if (actions.Sharing.Badge(tab) is { } badge)
+        {
+            content.Children.Insert(0, Ui.Icon(badge.Icon, 11, badge.Color));
+            if (badge.Text is { } words) content.Children.Add(Ui.Text(words, 10.5, 500, badge.Color));
+        }
         if (on)
         {
             var (w, h) = file.CanvasSize(tab);
@@ -139,7 +141,8 @@ public sealed class Toolbar : UserControl
             item.Click += (_, _) => action();
             return item;
         }
-        bool editable = !tab.IsLinked && !session.IsLive;
+        bool editable = !tab.IsMirror && !session.IsViewOnly(tab) && !session.IsLive;
+        if (actions.Sharing.Badge(tab) is { } shared) ToolTip.SetTip(pill, shared.Tip);
         pill.ContextMenu = new ContextMenu
         {
             Items =
@@ -151,6 +154,8 @@ public sealed class Toolbar : UserControl
                 Item("Delete Tab", () => actions.DeleteTab(index), editable && file.Tabs.Count > 1),
             },
         };
+        int at = 3;
+        foreach (var item in actions.Sharing.TabMenu(tab, index)) pill.ContextMenu.Items.Insert(at++, item);
         return pill;
     }
 }

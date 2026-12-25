@@ -251,7 +251,7 @@ public sealed class PlanningCenter
 
     private async Task RefreshShown(TimeSpan every)
     {
-        if (!Paused && IsSignedIn && session?.Tab is { IsLinked: false } tab && IsConfigured(tab)) await Refresh(tab, every);
+        if (!Paused && IsSignedIn && session?.Tab is { IsMirror: false } tab && IsConfigured(tab)) await Refresh(tab, every);
     }
 
     private void OnTick()
@@ -323,7 +323,7 @@ public sealed class PlanningCenter
     internal async Task AutoAdvance()
     {
         if (session?.File is not { } file) return;
-        foreach (var tab in file.Tabs.Where(t => !t.IsLinked && t.Json.Bool("pcoAutoAdvanceEnabled") == true && IsConfigured(t)).ToList())
+        foreach (var tab in file.Tabs.Where(t => !t.IsMirror && t.Json.Bool("pcoAutoAdvanceEnabled") == true && IsConfigured(t)).ToList())
         {
             var now = TimeZoneInfo.ConvertTime(Now(), Locale.Zone);
             var check = PcoAutoAdvance.Checkpoint(tab.Json.Int("pcoAutoAdvanceCheckWeekday") ?? 2, tab.Json.Int("pcoAutoAdvanceCheckTimeMinutes") ?? 900, now.DateTime);

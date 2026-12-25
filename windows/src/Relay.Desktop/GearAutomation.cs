@@ -265,7 +265,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
     private void ReadMeters()
     {
         if (!hasMeters || context.File() is not { } file) return;
-        foreach (var module in file.Tabs.Where(t => !t.IsLinked).SelectMany(t => t.Tiles).SelectMany(t => t.Modules).Where(m => m.Type == "dbReader"))
+        foreach (var module in file.Tabs.Where(t => !t.IsMirror).SelectMany(t => t.Tiles).SelectMany(t => t.Modules).Where(m => m.Type == "dbReader"))
         {
             var meter = context.Meters[module.Id];
             if (measured.TryGetValue(module.Id, out int seen) && seen == meter.Version || meter.IsLost || meter.Latest is not { } sample) continue;

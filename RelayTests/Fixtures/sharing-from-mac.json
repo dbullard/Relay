@@ -1,0 +1,79 @@
+{
+  "health": {
+    "version": "2.4.1",
+    "features": [
+      "syncedTabs"
+    ],
+    "trustsYou": true,
+    "sharesVariablesWithYou": false
+  },
+  "syncedTabs": {
+    "manifests": [
+      {
+        "groupID": "G1",
+        "tabName": "Stage",
+        "deviceID": "MAC-1",
+        "deviceName": "Stage Mac",
+        "version": {
+          "revision": 7,
+          "editedAt": 1766635200.123456,
+          "editedByDeviceID": "MAC-1"
+        },
+        "summary": {
+          "tileCount": 2,
+          "moduleTypes": [
+            "text",
+            "time"
+          ]
+        }
+      }
+    ],
+    "localPresence": {
+      "deviceID": "MAC-1",
+      "deviceName": "Stage Mac",
+      "editingByGroup": {
+        "G1": [
+          "8B1C1B0E-0E0B-4C57-9C1F-2C8D1B7C0A02"
+        ]
+      },
+      "selectedByGroup": {}
+    },
+    "liveSubscribersByGroupID": {
+      "G1": [
+        "PC-1"
+      ]
+    }
+  },
+  "syncedTab": {
+    "groupID": "G1",
+    "tabName": "Stage",
+    "exportedTabJSON": "eyJpZCI6IjhCMUMxQjBFLTBFMEItNEM1Ny05QzFGLTJDOEQxQjdDMEEwMSIsIm5hbWUiOiJTdGFnZSIsInRpbGVzIjpbXX0=",
+    "schemaVersion": 1,
+    "version": {
+      "revision": 7,
+      "editedAt": 1766635200.123456,
+      "editedByDeviceID": "MAC-1"
+    },
+    "lastEditedByDeviceName": "Stage Mac",
+    "hash": "8ce243c93f9aa541eca71b5ebc60822f78c84684e33041bbe5dd687e29a08651"
+  },
+  "sharedTabs": [
+    {
+      "shareId": "8B1C1B0E-0E0B-4C57-9C1F-2C8D1B7C0A03",
+      "deviceId": "MAC-1",
+      "deviceName": "Stage Mac",
+      "deviceKind": "mac",
+      "referenceCanvasWidth": 1280,
+      "referenceCanvasHeight": 720,
+      "updatedAt": 1766635200,
+      "tabName": "Lyrics",
+      "summary": {
+        "tileCount": 1,
+        "moduleTypes": [
+          "text"
+        ]
+      },
+      "hash": "ab"
+    }
+  ]
+}

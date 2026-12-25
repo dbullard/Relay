@@ -52,8 +52,10 @@ public sealed class Inspector : UserControl
         {
             int index = session.Tab!.TileArray.IndexOf(tile.Json);
             title = tile.Name.Trim().Length > 0 ? tile.Name.Trim() : $"Tile {index + 1}";
-            if (session.Tab.IsLinked)
-                body.Children.Add(Ui.Card("View only", Ui.Wrapped("This tab is linked to another computer. Relay for Windows can show it but can't edit it yet.")));
+            if (session.Tab.IsMirror)
+                body.Children.Add(Ui.Card("View only", Ui.Wrapped("This tab shows another computer's tab. To change it, open it with Other Computers in the tab bar and choose to edit it together.")));
+            else if (session.IsViewOnly(session.Tab))
+                body.Children.Add(Ui.Card("View only", Ui.Wrapped("You chose to only view this tab on this computer. Right-click it in the tab bar to edit it again.")));
             var editor = formatting ? Formatting(tile) : Modules(tile);
             editor.IsEnabled = session.CanEdit;
             body.Children.Add(editor);

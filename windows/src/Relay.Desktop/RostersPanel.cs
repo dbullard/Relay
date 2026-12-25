@@ -168,14 +168,14 @@ public sealed class RostersPanel : UserControl
         foreach (var tab in tabs)
         {
             var toggle = Ui.Switch(tab.Name, Rosters.IsAttached(tab, roster.Id), on => { Rosters.Attach(tab, roster.Id, on); Refresh(); });
-            toggle.IsEnabled = !tab.IsLinked;
+            toggle.IsEnabled = !tab.IsMirror;
             toggles.Children.Add(Ui.Row(8, toggle, Ui.Text(tab.Name)));
         }
         string kind = RosterModel.Kinds.First(k => k.Kind == roster.Kind).Title;
         bool here = Rosters.IsAttached(Tab, roster.Id);
         string label = $"Use as Default {kind} Roster for This Tab";
         var usual = Ui.Switch(label, Rosters.IsDefault(Tab, roster), on => { Rosters.SetDefault(Tab, roster, on); Refresh(); });
-        usual.IsEnabled = !Tab.IsLinked;
+        usual.IsEnabled = !Tab.IsMirror;
         return Group(Ui.Text("Tab Usage", 13, 600),
             Ui.Wrapped("Shared rosters apply to every tab by default. Deselect any tabs that should not see this roster."),
             Ui.Row(6, Ui.Icon(all ? Icons.CheckCircle : Icons.Tabs, 13, color), Ui.Text(all ? $"Attached to all {tabs.Count} tabs" : $"Attached to {attached} of {tabs.Count} tabs", 12, 600, color)),

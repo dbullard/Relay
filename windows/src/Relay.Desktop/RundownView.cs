@@ -73,7 +73,7 @@ public sealed class RundownView : Decorator
 
         var status = planning.StatusOf(tab);
         string? current = follows && planning.Live.Get(type, plan)?.CurrentItem is { } id && rows.Any(r => !r.IsHeader && r.Id == id) ? id : null;
-        bool marks = context.IsLive && signedIn && configured && !tab.IsLinked && rows.Count > 0;
+        bool marks = context.IsLive && signedIn && configured && !tab.IsMirror && rows.Count > 0;
         freshness.Set(!marks || status.Error is null, marks ? status.SucceededAt : null, PlanningCenter.StaleAfter, status.Error);
 
         string now = $"{signedIn}|{configured}|{current}|{(rows.Count > 0 ? "" : $"{status.Loading}|{status.Error}")}";
@@ -93,7 +93,7 @@ public sealed class RundownView : Decorator
     {
         var hidden = config.SummaryHidden;
         if (RundownConfig.SummaryFields.All(f => hidden.Contains(f.Field))) return "";
-        bool saved = rows.Count > 0 && (!signedIn || tab.IsLinked);
+        bool saved = rows.Count > 0 && (!signedIn || tab.IsMirror);
         if (!signedIn && !saved) return "Sign in to Planning Center in Settings › Planning Center";
         if (string.IsNullOrEmpty(tab.Json.Str("serviceTypeName"))) return "Configure service in Tab Settings";
         var parts = config.SummaryOrder.Where(f => !hidden.Contains(f)).Select(f => f switch
@@ -135,7 +135,7 @@ public sealed class RundownView : Decorator
         else if (!signedIn) content = Line("Sign in to Planning Center in Settings › Planning Center.", 0.6, 0.7);
         else if (!configured) content = Line("Configure service in Tab Settings.", 0.6, 0.7);
         else if (status.Error is { } reason) content = Failed(reason);
-        else if (status.SucceededAt is null && !tab.IsLinked) content = Line("Loading rundown…", 0.6, 0.7);
+        else if (status.SucceededAt is null && !tab.IsMirror) content = Line("Loading rundown…", 0.6, 0.7);
         else content = Line("No items found for this plan.", 0.6, 0.7);
         if (rows.Count == 0) content.VerticalAlignment = VerticalAlignment.Top;
         body.Children.Add(content);

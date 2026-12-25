@@ -55,7 +55,7 @@ public sealed class TeamAssignmentsView : Decorator
     {
         bool signedIn = planning.IsSignedIn, configured = PlanningCenter.IsConfigured(tab);
         var status = planning.StatusOf(tab);
-        bool marks = context.IsLive && signedIn && configured && !tab.IsLinked && members.Count > 0;
+        bool marks = context.IsLive && signedIn && configured && !tab.IsMirror && members.Count > 0;
         freshness.Set(!marks || status.Error is null, marks ? status.SucceededAt : null, PlanningCenter.StaleAfter, status.Error);
         string channels = string.Join('|', members.SelectMany(m => TeamGear.For(settings.Extras, m)).Where(g => g.Wireless is not null).Select(g => g.Shown(context.ChannelName).Text));
         string now = $"{signedIn}|{configured}|{(members.Count > 0 ? "" : $"{status.Loading}|{status.Error}")}|{context.TeamTabs.GetValueOrDefault(moduleId)}|{channels}";
@@ -90,7 +90,7 @@ public sealed class TeamAssignmentsView : Decorator
         if (members.Count == 0)
         {
             string say = !signedIn ? "Sign in to Planning Center in Settings › Planning Center." : !configured ? "Configure service in Tab Settings."
-                : status.Error is { } reason ? $"Team error: {reason}" : status.SucceededAt is null && !tab.IsLinked ? "Loading team…" : "No team data loaded.";
+                : status.Error is { } reason ? $"Team error: {reason}" : status.SucceededAt is null && !tab.IsMirror ? "Loading team…" : "No team data loaded.";
             var message = Ui.Wrapped(text.Caps(say), size * 0.6, signedIn && configured && status.Error is not null ? Ui.Red : text.Secondary);
             (message.VerticalAlignment, message.TextAlignment) = (VerticalAlignment.Top, ModuleViews.Alignment(text.Justify));
             body.Children.Add(message);

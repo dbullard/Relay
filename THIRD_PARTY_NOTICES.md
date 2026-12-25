@@ -21,6 +21,7 @@ The MIT License in the repository root applies to Relay-owned source. It does no
 | sherpa-onnx 2.0.4 | Relay for Windows, to turn speech into text on the PC | [Apache 2.0](https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE); includes [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) (MIT); NuGet |
 | SharpZipLib 1.4.2 | Relay for Windows, to unpack speech models | [MIT](https://github.com/icsharpcode/SharpZipLib/blob/master/LICENSE.txt); NuGet |
 | NVIDIA speech models | Optional, for Live Transcription in Relay for Windows | Downloaded by the person who wants one; **not distributed in this repository or with Relay**. [Nemotron Speech Streaming](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) under the NVIDIA Open Model License, and [FastConformer](https://huggingface.co/nvidia/stt_en_fastconformer_hybrid_large_streaming_multi) under CC BY 4.0 |
+| BouncyCastle.Cryptography 2.7.0 | Relay for Windows, for the keys linked computers share | [MIT](https://www.bouncycastle.org/licence.html); NuGet |
 | Inter | Relay for Windows typeface, through Avalonia.Fonts.Inter | [SIL Open Font License 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt) |
 | Lucide | Relay for Windows icons | [ISC, with parts under MIT](windows/src/Relay.Desktop/Assets/lucide-license.txt) |
 

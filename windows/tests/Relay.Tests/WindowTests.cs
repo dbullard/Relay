@@ -39,6 +39,7 @@ public sealed partial class WindowTests : IDisposable
     private readonly FakePlanningCenter fake = new();
     private readonly FakeGear gear = new();
     private readonly MemoryPcoTokenStore signIn = new();
+    private readonly TestNetwork network = new();
     // Nothing a test does may leave this computer.
     private readonly FakeMidi midi = new();
     private readonly FakeOutput output = new();
@@ -58,8 +59,10 @@ public sealed partial class WindowTests : IDisposable
         audio = new(gear);
         settings = AppSettings.Load(Path.Combine(folder, "settings.json"));
         online = new(kept, internet, gear.Network, _ => music) { OpenBrowser = uri => opened = uri };
+        var link = new LinkStore(null) { DeviceName = "Booth PC" };
         window = new MainWindow(settings, new ModuleContext
         {
+            LinkStore = link, Link = new(link, network.Join(), "1.0", TestComputer.Fast, System.Net.IPAddress.Loopback),
             Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, Output = output,
             Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
             {
@@ -78,6 +81,7 @@ public sealed partial class WindowTests : IDisposable
         window.Session.Close();
         AutomationSandbox.Shared.SetOn(false);
         window.Close();
+        window.Modules.Link!.Dispose();
         Directory.Delete(folder, true);
     }
 

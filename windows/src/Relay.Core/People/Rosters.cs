@@ -204,7 +204,7 @@ public static class Rosters
     }
 
     /// <summary>Tabs this app may write to. A linked one is shared with another computer.</summary>
-    public static IEnumerable<TabModel> Editable(DashboardFile file) => file.Tabs.Where(t => !t.IsLinked);
+    public static IEnumerable<TabModel> Editable(DashboardFile file) => file.Tabs.Where(t => !t.IsMirror);
 
     /// <summary>Puts the rosters, and what each tab says about them, from a copy that was being edited.</summary>
     public static void Take(DashboardFile file, DashboardFile edited)

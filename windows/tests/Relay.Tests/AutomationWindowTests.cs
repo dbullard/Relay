@@ -320,7 +320,7 @@ public sealed partial class WindowTests
         Click(WithText("Cancel"));
         Assert.Empty(output.Sent);
         Click(Find<Button>("Run HTTP Request"));
-        Click(window.GetVisualDescendants().OfType<ModalHost>().Single().GetVisualDescendants().OfType<Button>().Last());
+        Click(window.GetVisualDescendants().OfType<ModalHost>().Single(m => m.IsOpen).GetVisualDescendants().OfType<Button>().Last());
         Assert.Single(output.Sent);
         Press(Key.A, RawInputModifiers.Control);
         Press(Key.Delete);
