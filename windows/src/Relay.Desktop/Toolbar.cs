@@ -85,9 +85,7 @@ public sealed class Toolbar : UserControl
         var newTab = Ui.Disc(Icons.NewTab, "New Tab (Ctrl+T)", actions.NewTab);
         newTab.IsEnabled = session.IsOpen && !session.IsLive;
         var more = Ui.Disc(Icons.More, "More", () => { });
-        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
-        menu.Opening += (_, _) => FillMenu(menu);
-        more.Flyout = menu;
+        Ui.OpensMenu(more, FillMenu);
 
         var left = Ui.Row(8, Ui.Disc(Icons.Sidebar, now.SidebarOpen ? "Hide Sidebar" : "Show Sidebar", actions.ToggleSidebar, now.SidebarOpen),
             modes, Ui.Divider(true), undo, redo);
@@ -101,7 +99,6 @@ public sealed class Toolbar : UserControl
 
     private void FillMenu(MenuFlyout menu)
     {
-        menu.Items.Clear();
         foreach (var command in commands.Where(c => c.InMenu))
         {
             if (command.StartsGroup) menu.Items.Add(new Separator());

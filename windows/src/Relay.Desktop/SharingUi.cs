@@ -204,15 +204,12 @@ public sealed class SharingUi
         }
         else button = Ui.Disc(MonitorIcon, tip, () => { });
         AutomationProperties.SetName(button, "Other Computers");
-        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
-        menu.Opening += (_, _) => FillOthers(menu);
-        button.Flyout = menu;
+        Ui.OpensMenu(button, FillOthers);
         return button;
     }
 
     private void FillOthers(MenuFlyout menu)
     {
-        menu.Items.Clear();
         if (viewing is { } open)
         {
             menu.Items.Add(Item($"Stop Viewing “{open.Title}”", StopViewing));

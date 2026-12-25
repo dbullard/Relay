@@ -1,5 +1,6 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
@@ -21,12 +22,16 @@ public sealed partial class WindowTests
 
     private static MenuItem InMenu(MenuFlyout menu, string header) => menu.Items.OfType<MenuItem>().First(i => i.Header as string == header);
 
-    private MenuFlyout OthersMenu()
+    private MenuFlyout OthersMenu() => OpenMenu("Other Computers");
+
+    private MenuFlyout OpenMenu(string name)
     {
-        var button = Find<Button>("Other Computers");
-        button.Flyout!.ShowAt(button);
-        Settle();
-        return (MenuFlyout)button.Flyout;
+        var button = Find<Button>(name);
+        Click(button);
+        var menu = (MenuFlyout)FlyoutBase.GetAttachedFlyout(button)!;
+        Assert.True(menu.IsOpen);
+        Assert.All(menu.Items.OfType<MenuItem>(), i => Assert.True(i.IsEffectivelyVisible && i.Bounds.Height > 0));
+        return menu;
     }
 
     private static void Choose(MenuFlyout menu, string header)
@@ -34,6 +39,13 @@ public sealed partial class WindowTests
         InMenu(menu, header).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         menu.Hide();
         Settle();
+    }
+
+    [AvaloniaFact]
+    public void The_more_menu_shows_its_commands()
+    {
+        window.New(1920, 1080);
+        Assert.Contains(OpenMenu("More").Items.OfType<MenuItem>(), i => i.Header as string == "Home");
     }
 
     [AvaloniaFact]
