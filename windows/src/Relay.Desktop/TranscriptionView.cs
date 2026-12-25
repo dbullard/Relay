@@ -207,7 +207,7 @@ public sealed class TranscriptionView : GearView
         if (Tile.State == TranscriptionState.NoModel)
         {
             bool loading = Gear.Speech.Progress is not null;
-            column.Children.Add(Ui.Wrapped(loading ? "Downloading the speech model…" : "Relay needs a speech model to transcribe. It's downloaded once, and then runs on this PC without the internet.", 12, Brushes.Orange));
+            column.Children.Add(Ui.Wrapped(loading ? "Downloading the speech model…" : "Relay needs to download a speech model once.", 12, Brushes.Orange));
             var open = Ui.Plain(loading ? "Show Download" : "Get Speech Model…", () => Context.OpenSettings(ModuleCards.TranscriptionPage));
             open.HorizontalAlignment = HorizontalAlignment.Left;
             column.Children.Add(open);

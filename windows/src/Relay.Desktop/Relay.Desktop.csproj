@@ -27,8 +27,8 @@
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <!-- Windows' media controls. Used as plain references, so Relay still builds and tests on a Mac or Linux. -->
     <PackageDownload Include="Microsoft.Windows.SDK.NET.Ref" Version="[$(WindowsApiVersion)]" />
-    <Reference Include="Microsoft.Windows.SDK.NET" HintPath="$(NuGetPackageRoot)microsoft.windows.sdk.net.ref/$(WindowsApiVersion)/lib/net9.0/Microsoft.Windows.SDK.NET.dll" />
-    <Reference Include="WinRT.Runtime" HintPath="$(NuGetPackageRoot)microsoft.windows.sdk.net.ref/$(WindowsApiVersion)/lib/net9.0/WinRT.Runtime.dll" />
+    <Reference Include="Microsoft.Windows.SDK.NET" HintPath="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.windows.sdk.net.ref/$(WindowsApiVersion)/lib/net9.0/Microsoft.Windows.SDK.NET.dll" />
+    <Reference Include="WinRT.Runtime" HintPath="$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.windows.sdk.net.ref/$(WindowsApiVersion)/lib/net9.0/WinRT.Runtime.dll" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
   </ItemGroup>
 </Project>

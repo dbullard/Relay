@@ -1,8 +1,10 @@
 using System.Text.Json.Nodes;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using Relay.Core;
 using Relay.Core.Automation;
 using Relay.Core.Speech;
@@ -89,10 +91,15 @@ public sealed partial class WindowTests
     public async Task Transcription_asks_for_a_speech_model()
     {
         window.New(1920, 1080);
-        AddTile("Captions", 40, 40, 700, 500, ModuleModel.CreateTranscription());
+        Session.AddTile(module: ModuleModel.CreateTranscription());
         DrawTiles();
         await Until(() => Shows("Needs a speech model"));
         Assert.Empty(audio.Open);
+        // All of the button fits in a new tile.
+        var get = WithText("Get Speech Model…");
+        var tile = window.GetVisualDescendants().OfType<TileView>().Single();
+        Snapshot("transcription-new-tile");
+        Assert.InRange(get.TranslatePoint(new(0, get.Bounds.Height), tile)!.Value.Y, 0, tile.Bounds.Height - 4);
         Click(WithText("Get Speech Model…"));
         Assert.True(Shows("Speech Model"));
         Snapshot("transcription-model");

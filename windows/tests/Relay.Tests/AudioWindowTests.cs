@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using Relay.Core;
 using Relay.Core.Audio;
 using Relay.Desktop;
@@ -88,6 +89,23 @@ public sealed partial class WindowTests
 
         Session.SetLive(false);
         await Until(() => audio.Open.Count == 0);
+    }
+
+    [AvaloniaFact]
+    public async Task Audio_tiles_say_why_there_is_no_sound()
+    {
+        window.New(1920, 1080);
+        var front = AddInput("Front of House", 110);
+        AddTile("Meter", 40, 40, 560, 460, Kind(ModuleModel.CreateSplMeter(), ("inputID", front.Id)));
+        AddTile("RTA", 640, 40, 1240, 460, Kind(ModuleModel.CreateRta(), ("inputID", front.Id)));
+        AddTile("Waterfall", 640, 540, 800, 460, Kind(ModuleModel.CreateSpectrograph(), ("linkToRTA", true)));
+        DrawTiles();
+        audio.Refusal = "This computer has no default input.";
+        Session.SetLive(true);
+        int Said(string words) => window.GetVisualDescendants().OfType<TextBlock>().Count(t => t.IsEffectivelyVisible && t.Text == words);
+        await Until(() => Said("No signal from input") == 3 && Said(audio.Refusal) == 3);
+        Snapshot("audio-no-input");
+        audio.Refusal = null;
     }
 
     [AvaloniaFact]

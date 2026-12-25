@@ -7,12 +7,27 @@ using Relay.Core;
 
 namespace Relay.Desktop;
 
-/// <summary>A tile as it looks on the canvas: background, name and modules.</summary>
+/// <summary>
+/// A tile as it looks on the canvas: background, name and modules. A changed tile is drawn again in place, so an
+/// open webpage never leaves the window. A browser that does has to start over.
+/// </summary>
 public sealed class TileView : Panel
 {
-    public TileModel Tile { get; }
+    private readonly ModuleContext context;
+    private readonly Canvas content = new();
+    private readonly Border back = new(), clip, front = new() { IsHitTestVisible = false };
+
+    public TileModel Tile { get; private set; }
 
     public TileView(TileModel tile, TabModel tab, ModuleContext context, int index)
+    {
+        (Tile, this.context) = (tile, context);
+        clip = new() { Child = content, ClipToBounds = true };
+        Children.AddRange([back, clip, front]);
+        Show(tile, tab, index);
+    }
+
+    public void Show(TileModel tile, TabModel tab, int index)
     {
         Tile = tile;
         Width = tile.Width;
@@ -20,6 +35,7 @@ public sealed class TileView : Panel
         string name = tile.Name.Trim().Length > 0 ? tile.Name.Trim() : $"Tile {index + 1}";
         AutomationProperties.SetName(this, name);
 
+        Margin = default;
         bool folded = context.IsLive && tile.Collapse is not null && !context.OpenTiles.Contains(tile.Id);
         double header = tile.TitleHeaderHeight;
         if (folded)
@@ -31,18 +47,19 @@ public sealed class TileView : Panel
         double radius = Math.Min(tile.CornerRadius, Math.Min(Width, Height) / 2);
         var glow = tile.Glow is { } g
             ? new BoxShadows(new BoxShadow { Blur = g.Radius * 2, Color = g.Color.ToColor() }) : default;
-        Children.Add(new Border { Background = Background_(tile), CornerRadius = new(radius), BoxShadow = glow });
+        (back.Background, back.CornerRadius, back.BoxShadow) = (Background_(tile), new(radius), glow);
 
-        var content = new Canvas();
+        var shown = new List<Control>();
         if (!folded)
         {
             double top = tile.Collapse == "up" ? 0 : header;
             var modules = tile.Modules;
-            if (modules.Count == 0 && !context.IsLive) content.Children.Add(Place(EmptyHint(), 0, top, tile.Width, tile.Height - header));
+            if (modules.Count == 0 && !context.IsLive) shown.Add(Place(EmptyHint(), 0, top, tile.Width, tile.Height - header));
             foreach (var frame in ModuleLayoutPlan.Frames(tile))
             {
-                var view = ModuleViews.Create(frame.Module, tile, tab, context);
-                content.Children.Add(Place(new Border { Child = view, ClipToBounds = true }, frame.X, frame.Y + top, frame.Width, frame.Height));
+                var holder = content.Children.OfType<Border>().FirstOrDefault(b => b.Child is WebpageView page && page.Show(frame.Module))
+                    ?? new() { Child = ModuleViews.Create(frame.Module, tile, tab, context), ClipToBounds = true };
+                shown.Add(Place(holder, frame.X, frame.Y + top, frame.Width, frame.Height));
             }
         }
         if (header > 0)
@@ -55,13 +72,27 @@ public sealed class TileView : Panel
                 (button.Padding, button.HorizontalContentAlignment, button.VerticalContentAlignment) =
                     (default, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
                 AutomationProperties.SetName(button, folded ? $"Open {name}" : $"Close {name}");
-                content.Children.Add(Place(button, 0, y, tile.Width, header));
+                shown.Add(Place(button, 0, y, tile.Width, header));
             }
-            else content.Children.Add(Place(bar, 0, y, tile.Width, header));
+            else shown.Add(Place(bar, 0, y, tile.Width, header));
         }
-        Children.Add(new Border { Child = content, CornerRadius = new(radius), ClipToBounds = true });
-        if (tile.Border is { } border)
-            Children.Add(new Border { BorderBrush = border.Color.ToBrush(), BorderThickness = new(border.Width), CornerRadius = new(radius), IsHitTestVisible = false });
+        Arrange(content.Children, shown);
+        (clip.CornerRadius, front.CornerRadius, front.IsVisible) = (new(radius), new(radius), tile.Border is not null);
+        if (tile.Border is { } border) (front.BorderBrush, front.BorderThickness) = (border.Color.ToBrush(), new(border.Width));
+    }
+
+    /// <summary>Makes a panel hold exactly these, without taking out the ones that stay.</summary>
+    internal static void Arrange(Avalonia.Controls.Controls children, List<Control> wanted)
+    {
+        var staying = wanted.ToHashSet();
+        for (int i = children.Count - 1; i >= 0; i--)
+            if (!staying.Contains(children[i])) children.RemoveAt(i);
+        for (int i = 0; i < wanted.Count; i++)
+        {
+            if (i < children.Count && children[i] == wanted[i]) continue;
+            children.Remove(wanted[i]);
+            children.Insert(i, wanted[i]);
+        }
     }
 
     public event Action? FoldChanged;

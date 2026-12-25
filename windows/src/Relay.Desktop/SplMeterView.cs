@@ -44,6 +44,8 @@ public sealed class SplMeters
             var lease = context.Gear.HoldInput(settings.InputId)!;
             running[id] = (meter, settings.InputId!, lease);
             lease.Value.Measured += meter.Hear;
+            // Told only once, which may have been before this meter listened.
+            if (lease.Value.Reading is { IsLost: true } lost) meter.Hear(lost);
         }
     }
 

@@ -74,6 +74,26 @@ public abstract class SpectrumView : GearView
         return new() { Child = words, Background = new SolidColorBrush(Colors.Black, 0.35).ToImmutable(), CornerRadius = new(8), Padding = new(10, 6), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
     }
 
+    /// <summary>Why none of these inputs can be heard, or null while any can.</summary>
+    protected string? WhyNot(IEnumerable<string?> inputs)
+    {
+        string? why = null;
+        foreach (var monitor in Gear.Inputs.Running.Where(m => inputs.Contains(m.InputId, StringComparer.OrdinalIgnoreCase)))
+        {
+            if (monitor.Failure is not { } failure) return null;
+            why ??= failure;
+        }
+        return why;
+    }
+
+    protected static StackPanel NoSignal(string why)
+    {
+        var words = Ui.Column(2, Ui.Text("No signal from input", 11, 600, Brushes.Orange), Ui.Wrapped(why, 11, Ui.Secondary));
+        foreach (var line in words.Children.OfType<TextBlock>()) line.TextAlignment = TextAlignment.Center;
+        (words.Margin, words.VerticalAlignment, words.IsHitTestVisible) = (new(10, 0), VerticalAlignment.Center, false);
+        return words;
+    }
+
     protected static readonly IPen Crosshair = new Pen(Ui.White(0.5), 0.75).ToImmutable();
 
     protected static string Level(double db, string unit) => db.ToString("0.0", CultureInfo.InvariantCulture) + " " + unit;
@@ -174,7 +194,7 @@ public sealed class RtaView : SpectrumView
     protected override bool HasNews() => traces.Values.Count(t => t.HasNews()) > 0;
 
     protected override object Shown() =>
-        (Context.IsLive, string.Join('\n', Inputs.Select(i => $"{i.Id} {i.Name} {i.Color}")), string.Join(',', hidden.Order(StringComparer.Ordinal)), traces.Values.Any(t => t.Now() is not null), settings.Range);
+        (Context.IsLive, string.Join('\n', Inputs.Select(i => $"{i.Id} {i.Name} {i.Color}")), string.Join(',', hidden.Order(StringComparer.Ordinal)), traces.Values.Any(t => t.Now() is not null), settings.Range, Failure);
 
     protected override Control Draw()
     {
@@ -191,11 +211,13 @@ public sealed class RtaView : SpectrumView
         {
             var waiting = Ui.Text("Waiting…", 11, 400, Ui.Secondary);
             waiting.HorizontalAlignment = HorizontalAlignment.Center;
-            panel.Children.Add(waiting);
+            panel.Children.Add(Failure is null ? waiting : NoSignal(Failure));
         }
         if (inputs.Count > 1) panel.Children.Add(Legend(inputs));
         return panel;
     }
+
+    private string? Failure => Context.IsLive && settings.IsEnabled ? WhyNot(settings.Inputs) : null;
 
     private StackPanel Legend(IReadOnlyList<AudioInput> inputs)
     {
@@ -370,7 +392,7 @@ public sealed class SpectrographView : SpectrumView
         return true;
     }
 
-    protected override object Shown() => (Context.IsLive, Gear.Connections.AudioInput(settings.InputId) is not null, settings.Range);
+    protected override object Shown() => (Context.IsLive, Gear.Connections.AudioInput(settings.InputId) is not null, settings.Range, Failure);
 
     protected override Control Draw()
     {
@@ -382,8 +404,11 @@ public sealed class SpectrographView : SpectrumView
         AutomationProperties.SetName(Picture, $"Spectrograph, {input.Name}");
         var panel = new Panel { Background = Brushes.Black, Opacity = settings.IsEnabled ? 1 : 0.45, Children = { Picture } };
         if (!Context.IsLive || !settings.IsEnabled) panel.Children.Add(Paused());
+        else if (Failure is { } failure) panel.Children.Add(NoSignal(failure));
         return panel;
     }
+
+    private string? Failure => Context.IsLive && settings.IsEnabled ? WhyNot([settings.InputId]) : null;
 
     private sealed class Waterfall : Control
     {

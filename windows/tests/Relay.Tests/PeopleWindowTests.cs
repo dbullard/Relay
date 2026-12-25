@@ -183,6 +183,67 @@ public sealed partial class WindowTests
         Assert.Contains(pages.Keys, k => k.IsPrivate);
     }
 
+    /// <summary>Windows' browser closes and starts over whenever it leaves the window, and doing that in the middle of a drag closed Relay.</summary>
+    [AvaloniaFact]
+    public void Webpages_never_leave_the_window_while_they_are_in_use()
+    {
+        window.New(1920, 1080);
+        AddTile("Page", 200, 200, 700, 500, ModuleModel.CreateWebpage());
+        AddTile("Other", 1000, 200, 300, 200, ModuleModel.CreateText());
+        var tile = Session.Tab!.Tiles.First();
+        Session.SelectTile(tile.Id);
+        Session.EditTile("Set Address", t => t.Modules[0].Settings["urlString"] = "example.com", SessionChange.Structure);
+        DrawTiles();
+        var page = Assert.Single(pages.Values);
+        page.Finish();
+        int left = 0;
+        page.View.DetachedFromVisualTree += (_, _) => left++;
+
+        Session.SelectTile(tile.Id);
+        Settle();
+        var corner = View("Page").TranslatePoint(new(700, 500), window)!.Value;
+        window.MouseMove(corner);
+        window.MouseDown(corner, MouseButton.Left);
+        for (int step = 1; step <= 12; step++)
+        {
+            window.MouseMove(corner + new Point(step * 9, step * 6));
+            Settle();
+        }
+        double during = page.View.Bounds.Width;
+        window.MouseUp(corner + new Point(108, 72), MouseButton.Left);
+        Settle();
+        Assert.True(Session.Tab.Tiles.First().Width > 700);
+        Assert.Equal(Session.Tab.Tiles.First().Width, during, 40.0);
+
+        Session.EditTile("Rename Tile", t => t.Name = "Renamed", SessionChange.Structure);
+        Session.AddTile(module: ModuleModel.CreateText());
+        Settle();
+        Assert.NotNull(Find<Button>("Webpage Gesture Mode"));
+        Session.SetLive(true);
+        Settle();
+        Assert.False(page.View.FindAncestorOfType<Panel>()!.IsHitTestVisible);
+        Session.SetLive(false);
+        Session.SelectTile(tile.Id);
+        Session.EditTile("Set Address", t => t.Modules[0].Settings["urlString"] = "example.org", SessionChange.Structure);
+        Settle();
+        Assert.Equal(["https://example.com/", "https://example.org/"], page.Asked);
+        Assert.Same(page, Assert.Single(pages.Values));
+        Assert.Equal(0, left);
+    }
+
+    private static class WebView2Adapter
+    {
+        public static void Fail() => throw new System.Runtime.InteropServices.COMException("Not in the correct state", unchecked((int)0x8007139F));
+    }
+
+    [AvaloniaFact]
+    public void Only_the_browsers_own_failures_are_survived()
+    {
+        Assert.True(WebPages.IsFromBrowser(Record.Exception(WebView2Adapter.Fail)!));
+        Assert.False(WebPages.IsFromBrowser(new System.Runtime.InteropServices.COMException()));
+        Assert.False(WebPages.IsFromBrowser(new InvalidOperationException()));
+    }
+
     [AvaloniaFact]
     public async Task Documents_show_the_chosen_page()
     {

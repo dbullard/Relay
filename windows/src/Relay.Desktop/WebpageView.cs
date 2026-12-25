@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -138,6 +139,12 @@ public sealed class WebPages
         return Uri.TryCreate(text, UriKind.Absolute, out var url) && url.Host.Length > 0 && (url.Scheme == Uri.UriSchemeHttps || url.Scheme == Uri.UriSchemeHttp) ? url : null;
     }
 
+    /// <summary>
+    /// The browser's own work can run a moment after it closed, and then fails where nothing catches it. That
+    /// must never take Relay down with it.
+    /// </summary>
+    public static bool IsFromBrowser(Exception e) => e is COMException && e.StackTrace?.Contains("WebView2") == true;
+
     public static void OpenInBrowser(Uri url)
     {
         if (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp) return;
@@ -191,14 +198,15 @@ internal sealed class NativeWebPage : IWebPage
 public sealed class WebpageView : DockPanel
 {
     private readonly ModuleContext context;
-    private readonly ModuleModel module;
-    private readonly Uri? url;
     private readonly PageKind kind;
-    private readonly double every;
+    private ModuleModel module;
+    private Uri? url;
+    private double every;
+    private Control? bar;
     private readonly Panel holder = new();
     private readonly Border loading, failed;
     private readonly TextBlock reason;
-    private readonly Button? back, forward;
+    private Button? back, forward;
     private Control? gesture;
     private WebPages.Open? open;
 
@@ -207,8 +215,7 @@ public sealed class WebpageView : DockPanel
         (this.module, this.context) = (module, context);
         var s = module.Settings;
         url = WebPages.Address(s.Str("urlString"));
-        kind = new(module.Id, s.Str("sessionMode") == "privateSession", s.Str("renderMode") ?? "automatic");
-        every = s.Num("refreshIntervalSeconds") is > 0 and { } seconds ? Math.Clamp(seconds, 15, 3600) : 0;
+        kind = KindOf(module);
         reason = Ui.Text("", 11.5);
         (reason.TextWrapping, reason.MaxLines, reason.TextTrimming) = (TextWrapping.Wrap, 2, TextTrimming.CharacterEllipsis);
         loading = new Border
@@ -223,6 +230,34 @@ public sealed class WebpageView : DockPanel
             IsVisible = false, VerticalAlignment = VerticalAlignment.Bottom,
         };
 
+        string? typed = s.Str("urlString")?.Trim();
+        Children.Add(url is null ? string.IsNullOrEmpty(typed) ? ModuleViews.Unavailable("No webpage URL", "Open module settings and add a URL.")
+            : ModuleViews.Unavailable("Invalid URL", "Use an http or https webpage address.") : new Panel { Children = { holder, loading, failed } });
+        Settle();
+    }
+
+    private static PageKind KindOf(ModuleModel module) =>
+        new(module.Id, module.Settings.Str("sessionMode") == "privateSession", module.Settings.Str("renderMode") ?? "automatic");
+
+    /// <summary>Takes changed settings, or Live Mode turning on or off, with the page left open. False when it needs another browser.</summary>
+    internal bool Show(ModuleModel changed)
+    {
+        if (url is null || KindOf(changed) != kind || WebPages.Address(changed.Settings.Str("urlString")) is not { } address) return false;
+        (module, url) = (changed, address);
+        Settle();
+        Load();
+        Update();
+        return true;
+    }
+
+    /// <summary>Everything that can change while the page stays open.</summary>
+    private void Settle()
+    {
+        every = module.Settings.Num("refreshIntervalSeconds") is > 0 and { } seconds ? Math.Clamp(seconds, 15, 3600) : 0;
+        holder.IsHitTestVisible = TakesMouse;
+        AutomationProperties.SetName(holder, url is null ? "Webpage" : $"Webpage {url.Host}");
+        if (bar is not null) Children.Remove(bar);
+        (bar, back, forward) = (null, null, null);
         if (!context.IsLive)
         {
             back = Tool(Icons.ChevronLeft, "Back", () => open?.Page.Back());
@@ -232,17 +267,13 @@ public sealed class WebpageView : DockPanel
             var holdGesture = new ContentControl();
             gesture = holdGesture;
             ShowGesture();
-            var bar = new Border
+            bar = new Border
             {
                 Child = Ui.Split(Ui.Row(4, back, forward, Tool(Icons.Refresh, "Reload", Reload), holdGesture), browser), Padding = new(8, 5), Background = Ui.White(0.06),
             };
             SetDock(bar, Dock.Top);
-            Children.Add(bar);
+            Children.Insert(0, bar);
         }
-        string? typed = s.Str("urlString")?.Trim();
-        Children.Add(url is null ? string.IsNullOrEmpty(typed) ? ModuleViews.Unavailable("No webpage URL", "Open module settings and add a URL.")
-            : ModuleViews.Unavailable("Invalid URL", "Use an http or https webpage address.") : new Panel { Children = { holder, loading, failed } });
-        AutomationProperties.SetName(holder, url is null ? "Webpage" : $"Webpage {url.Host}");
     }
 
     private static Button Tool(string icon, string tip, Action action) => Ui.Glyph(icon, tip, action, Ui.Primary, 15);
@@ -271,6 +302,13 @@ public sealed class WebpageView : DockPanel
         else open.Page.Go(url);
     }
 
+    private void Load()
+    {
+        if (open is null || url is null || open.Url == url) return;
+        (open.Url, open.HasLoaded) = (url, false);
+        open.Page.Go(url);
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -279,12 +317,7 @@ public sealed class WebpageView : DockPanel
         if (open.Page.View.Parent is Panel old && old != holder) old.Children.Remove(open.Page.View);
         if (!holder.Children.Contains(open.Page.View)) holder.Children.Add(open.Page.View);
         context.Web.Attached(open);
-        holder.IsHitTestVisible = TakesMouse;
-        if (open.Url != url)
-        {
-            (open.Url, open.HasLoaded) = (url, false);
-            open.Page.Go(url);
-        }
+        Load();
         context.Tick += Tick;
         Update();
     }

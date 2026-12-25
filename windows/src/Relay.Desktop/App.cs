@@ -3,6 +3,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
 
 namespace Relay.Desktop;
 
@@ -25,6 +26,12 @@ public sealed class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            Dispatcher.UIThread.UnhandledException += (_, e) =>
+            {
+                if (!WebPages.IsFromBrowser(e.Exception)) return;
+                CrashLog.Write(e.Exception);
+                e.Handled = true;
+            };
             var settings = AppSettings.Load();
             var window = new MainWindow(settings, new ModuleContext { LinkStore = new(LinkStore.DefaultFolder) });
             window.Opened += (_, _) => window.Modules.Link!.Start();

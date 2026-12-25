@@ -141,29 +141,26 @@ public sealed class DashboardCanvas : Panel
                 int position = index++;
                 if (tile.IsHidden) continue;
                 string key = $"{shared}|{position}|{modules.OpenTiles.Contains(tile.Id)}|{tile.Json.ToJsonString()}";
-                if (!views.TryGetValue(tile.Id, out var entry) || entry.Key != key || !kept.Add(tile.Id))
+                bool isFirst = kept.Add(tile.Id);
+                if (!isFirst || !views.TryGetValue(tile.Id, out var entry)) views[tile.Id] = entry = (key, MakeView(tile, tab, position));
+                else if (entry.Key != key)
                 {
-                    entry = (key, MakeView(tile, tab, position));
-                    views[tile.Id] = entry;
-                    kept.Add(tile.Id);
+                    entry.View.Show(tile, tab, position);
+                    views[tile.Id] = entry = (key, entry.View);
                 }
                 Position(entry.View, tile.X, tile.Y);
                 shown.Add(entry.View);
             }
         }
         foreach (string gone in views.Keys.Where(k => !kept.Contains(k)).ToList()) views.Remove(gone);
-        if (!tiles.Children.SequenceEqual(shown))
-        {
-            tiles.Children.Clear();
-            tiles.Children.AddRange(shown);
-        }
+        TileView.Arrange(tiles.Children, shown);
         ApplyViewport();
     }
 
     /// <summary>For a change outside the dashboard, such as a new folder of photos.</summary>
     public void RedrawAll()
     {
-        views.Clear();
+        foreach (var (id, entry) in views.ToList()) views[id] = ("", entry.View);
         Refresh();
     }
 
@@ -332,10 +329,8 @@ public sealed class DashboardCanvas : Panel
             {
                 var preview = new TileModel((System.Text.Json.Nodes.JsonObject)tile.Json.DeepClone());
                 preview.Place(rect.X, rect.Y, rect.Width, rect.Height);
-                int index = tiles.Children.IndexOf(entry.View);
-                var view = MakeView(preview, session.Tab!, index);
-                tiles.Children[index] = view;
-                views[tile.Id] = entry = ("", view);
+                entry.View.Show(preview, session.Tab!, tiles.Children.IndexOf(entry.View));
+                views[tile.Id] = entry = ("", entry.View);
             }
             Position(entry.View, rect.X, rect.Y);
         }
