@@ -10,6 +10,7 @@ using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Relay.Core;
+using Relay.Core.Gear;
 using Relay.Core.Automation;
 using KeyModifiers = Avalonia.Input.KeyModifiers;
 
@@ -318,7 +319,8 @@ public sealed class MainWindow : Window, IAutomationHost
     {
         modal.Close();
         Session.AddModule(module);
-    }, () => modal.Dismiss()), () => { });
+    }, () => modal.Dismiss(), type => type == "ndi" && Session.Tab?.Tiles.Sum(t => t.Modules.Count(m => m.Type == "ndi")) >= NdiVideo.MaxStreams
+        ? "Limit reached — 2 NDI modules per tab" : null), () => { });
 
     private void TileMenu(Control over)
     {

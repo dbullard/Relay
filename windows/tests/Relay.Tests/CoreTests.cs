@@ -301,6 +301,8 @@ public static class MadeOnWindows
         add(ModuleModel.CreateMusicPlayer(), m => Set(m.Settings, ("app", "spotifyAccount"), ("showsArtwork", false), ("fadeOutSeconds", 12.0), ("worksWhileEditing", true)));
         add(ModuleModel.CreateYouTube(), m => Set(m.Settings, ("selectedBroadcastID", "abc123"), ("selectedBroadcastTitle", "Morning Service"), ("selectedStreamID", "s1"), ("pollIntervalSeconds", 30.0),
             ("showHealthDetails", false)));
+        add(ModuleModel.CreateNdi(), m => Set(m.Settings, ("sourceID", "STAGE (Output 1)"), ("sourceName", "STAGE (Output 1)"), ("qualityTier", "live"), ("fpsCap", 30), ("displayMode", "fill"),
+            ("showOverlay", false)));
 
         session.AddTile();
         session.EditTile("x", t => t.Name = "Timecode");

@@ -76,7 +76,7 @@ public abstract class GearView : Decorator
         Child = Draw();
     }
 
-    private void Reconnect()
+    protected void Reconnect()
     {
         // The new hold comes first, so an unchanged connection carries on.
         var old = held;

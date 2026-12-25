@@ -34,7 +34,7 @@ public static class ModuleCatalog
         new("sennheiserWireless", "Sennheiser", "Wireless mics + IEMs", Wireless, Icons.Wireless, ModuleModel.CreateSennheiser),
         new("proPresenter", "ProPresenter", "Current slide + presentation status", Video, Icons.PlaySquare, ModuleModel.CreateProPresenter),
         new("resolume", "Resolume", "What's playing on each layer, and time left", Video, Icons.Grid, ModuleModel.CreateResolume),
-        new("ndi", "NDI® Feed", "Network video feed with NIC-aware routing", Video, Icons.PlaySquare),
+        new("ndi", "NDI® Feed", "Live video from an NDI source on the network", Video, Icons.PlaySquare, ModuleModel.CreateNdi),
         new("youtubeStreamMonitor", "YouTube Stream Monitor", "Live status, viewers, and stream health", Video, Icons.PlaySquare, ModuleModel.CreateYouTube),
         new("rosterPicker", "Picker", "Pick one value from a roster column", Utility, Icons.Sort, ModuleModel.CreatePicker),
         new("document", "Document", "PDF document", Utility, Icons.Document, ModuleModel.CreateDocument),

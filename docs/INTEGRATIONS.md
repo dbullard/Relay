@@ -95,7 +95,7 @@ An update installs only if it is signed with the private key matching `SUPublicE
 
 ## NDI
 
-NDI needs the separately licensed runtime. See [NDI runtime](DEVELOPMENT.md#ndi-runtime).
+NDI needs the separately licensed runtime. See [NDI runtime](DEVELOPMENT.md#ndi-runtime). For **Relay for Windows**, install NDI's own [runtime for Windows](http://ndi.link/NDIRedistV6) and start Relay again.
 
 ## Maintainers: official releases and existing users
 

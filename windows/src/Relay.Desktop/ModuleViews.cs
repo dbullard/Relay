@@ -173,6 +173,7 @@ public static class ModuleViews
         "dawTransport" or "proToolsTransport" => new DawTransportView(module, tile, context),
         "musicPlayer" => new MusicPlayerView(module, context),
         "youtubeStreamMonitor" => new YouTubeView(module, context),
+        "ndi" => new NdiView(module, context),
         "webpage" => new WebpageView(module, context),
         "document" => new DocumentView(module, context),
         "button" => new ButtonView(module, tile, context),

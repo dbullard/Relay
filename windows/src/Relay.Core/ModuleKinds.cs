@@ -27,7 +27,7 @@ public static class ModuleKinds
         new("proToolsTransport", "DAW Transport", 60, 210, true),
         new("rosterPicker", "Picker", 72, 160, true),
         new("document", "Document", 120, 80, true),
-        new("ndi", "NDI Feed", 120, 80),
+        new("ndi", "NDI Feed", 120, 80, true),
         new("webpage", "Webpage", 120, 80, true),
         new("youtubeStreamMonitor", "YouTube Stream Monitor", 96, 160, true),
         new("liveTranscription", "Live Transcription", 160, 180),

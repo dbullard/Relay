@@ -456,6 +456,17 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
         },
     });
 
+    public static JsonObject CreateNdi() => Create(new JsonObject
+    {
+        ["type"] = "ndi",
+        ["ndi"] = new JsonObject
+        {
+            ["sourceID"] = "", ["sourceName"] = "", ["interfaceSelection"] = new JsonObject { ["type"] = "globalPreferred" }, ["qualityTier"] = "preview", ["fpsCap"] = 15,
+            ["audioEnabled"] = false, ["allowAutoFallback"] = true, ["preferLowLatency"] = true, ["showOverlay"] = true, ["isMuted"] = true, ["displayMode"] = "fit",
+            ["lastKnownResolution"] = "",
+        },
+    });
+
     public static JsonObject CreateYouTube() => Create(new JsonObject
     {
         ["type"] = "youtubeStreamMonitor",

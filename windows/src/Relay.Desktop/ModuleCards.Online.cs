@@ -3,20 +3,16 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Relay.Core;
+using Relay.Core.Gear;
 using Relay.Core.Music;
 using Relay.Core.Online;
 
 namespace Relay.Desktop;
 
-/// <summary>Settings for the modules that play music and watch streams.</summary>
+/// <summary>Settings for the modules that play music and show streams.</summary>
 internal sealed partial class ModuleCards
 {
-    private Button SettingsLink(string page)
-    {
-        var open = Ui.Button(Ui.Text($"{page} settings…", 12, 600, Ui.Accent), () => context.OpenSettings(page));
-        (open.Padding, open.HorizontalAlignment) = (new(2), HorizontalAlignment.Left);
-        return open;
-    }
+    private Button SettingsLink(string page) => Link($"{page} settings…", () => context.OpenSettings(page));
 
     // Music Player
 
@@ -127,6 +123,74 @@ internal sealed partial class ModuleCards
             Ui.Card("Broadcast", [.. source]),
             Ui.Card("Display", edit.Slider("Poll every", "pollIntervalSeconds", s.Seconds, 10, 60, 15, "s", 5), edit.Toggle("Show health details", "showHealthDetails", s.ShowsDetails),
                 youTube.Error is { } error ? Ui.Wrapped(error, 11, Ui.Red) : null),
+        ];
+    }
+
+    // NDI
+
+    private bool findsHelp;
+
+    private async void FindSources(bool fresh)
+    {
+        var looking = context.Gear.Ndi.Refresh(fresh);
+        if (looking.IsCompleted) return;
+        await looking;
+        refresh();
+    }
+
+    public Control[] Ndi(ModuleModel module)
+    {
+        var s = NdiSettings.From(module);
+        var edit = Inside(module, "NDI Feed");
+        var video = context.Gear.Ndi;
+        var source = new List<Control?>();
+        if (video.Problem is { } problem)
+        {
+            source.Add(Ui.Wrapped(problem, 12, Brushes.Orange));
+            source.Add(Note("NDI’s license doesn’t let Relay include it. Install the free runtime from NDI, then start Relay again."));
+            source.Add(Link("Get the NDI runtime…", () => context.Online.OpenBrowser(new(NdiRuntime.Installer))));
+        }
+        else
+        {
+            FindSources(false);
+            var choices = new List<(string, string)> { ("", "Unassigned") };
+            choices.AddRange(video.Sources.Select(v => (v.Name, v.Name)));
+            // One that's switched off now stays chosen.
+            if (choices.All(c => c.Item1 != s.Source)) choices.Add((s.Source, video.IsFinding ? s.Name : $"{s.Name} (not found now)"));
+            var picker = Ui.Choice("Source", choices, s.Source, name => session.Edit("Change NDI Feed Settings", () =>
+            {
+                var o = module.Settings;
+                (o["sourceID"], o["sourceName"], o["lastKnownResolution"]) = (name, name, "");
+            }, All));
+            picker.MaxWidth = 230;
+            source.Add(Ui.Setting("Source", picker));
+            var again = Link(video.IsFinding ? "Looking…" : "Refresh sources", () =>
+            {
+                FindSources(true);
+                refresh();
+            });
+            again.IsEnabled = !video.IsFinding;
+            source.Add(again);
+            source.Add(Link("Can’t find your source?", () =>
+            {
+                findsHelp = !findsHelp;
+                refresh();
+            }));
+            if (findsHelp)
+                source.Add(Note("NDI discovery requires the source to be on the same network segment. Check that the sending device is on the same subnet as this PC, and that Windows Firewall allows Relay on this network."));
+        }
+        var quality = Ui.Segments([(NdiQuality.Poster, "Poster", ""), (NdiQuality.Preview, "Preview", ""), (NdiQuality.Live, "Live", "")], s.Quality, q => session.Edit("Change NDI Feed Settings", () =>
+        {
+            var o = module.Settings;
+            (o["qualityTier"], o["fpsCap"]) = (q.ToString().ToLowerInvariant(), q.Fps());
+        }, All));
+        return
+        [
+            Ui.Card("Source", [.. source]),
+            Ui.Card("Video", Ui.Setting("Quality", quality), Ui.Setting("Scale", Ui.Segments([(false, "Fit", ""), (true, "Fill", "")], s.Fills, fills => edit.Set("displayMode", fills ? "fill" : "fit"))),
+                edit.Toggle("Show overlay", "showOverlay", s.ShowsOverlay),
+                Note(s.Quality switch { NdiQuality.Poster => "1 fps — minimal CPU impact", NdiQuality.Live => "30 fps — full quality", _ => "15 fps — suitable for monitoring" })),
+            Ui.Column(4, Note("Powered by NDI®"), Note("NDI® is a registered trademark of Vizrt NDI AB"), Link("Learn more: ndi.video", () => context.Online.OpenBrowser(new("https://ndi.video")))),
         ];
     }
 }

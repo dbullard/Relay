@@ -49,6 +49,8 @@ public sealed class Gear
     public Shared<string, AudioMonitor> Inputs { get; }
     public SplLogging SplLogging { get; }
 
+    public NdiVideo Ndi { get; }
+
     /// <summary>What Overview tiles have to say. The window shows it.</summary>
     public WirelessAlerts Alerts { get; }
     public Action<IReadOnlyList<WirelessAlert>, bool> ShowAlerts { get; set; } = (_, _) => { };
@@ -59,7 +61,7 @@ public sealed class Gear
     /// <summary>What each tile last showed in Live Mode, kept on screen after it ends.</summary>
     public Dictionary<ProPresenterMonitor.Key, ProPresenterState> Paused { get; } = [];
 
-    public Gear(Connections connections, GearNetwork? network = null, IAudioCapture? audio = null, string? logFolder = null)
+    public Gear(Connections connections, GearNetwork? network = null, IAudioCapture? audio = null, string? logFolder = null, INdi? ndi = null)
     {
         (Connections, Network, Audio) = (connections, network ?? new(), audio ?? new NoAudio());
         Resolume = new(k => new(k.Endpoint, k.Interval, Network));
@@ -68,6 +70,7 @@ public sealed class Gear
         Sennheiser = new(k => new(k, Network));
         Klang = new(k => new(k, KlangId, Network));
         Chargers = new(k => new(k, Network));
+        Ndi = new(ndi ?? NdiRuntime.Lazily(), Network.Now, Network.Wait);
         Alerts = new((alerts, sound) => ShowAlerts(alerts, sound));
         Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network));
         Inputs = new(id => new(Connections.AudioInput(id) ?? AudioInput.Create("Input"), Audio, () => Network.Now()));
