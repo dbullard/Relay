@@ -14,6 +14,8 @@ public static class Icons
     public const string ZoomIn = "M 3 11 A 8 8 0 1 0 19 11 A 8 8 0 1 0 3 11 Z M 21 21 L 16.65 16.65 M 11 8 L 11 14 M 8 11 L 14 11";
     public const string ZoomOut = "M 3 11 A 8 8 0 1 0 19 11 A 8 8 0 1 0 3 11 Z M 21 21 L 16.65 16.65 M 8 11 L 14 11";
     public const string Fit = "M 14 10 l 7 -7 M 20 10 h -6 V 4 M 3 21 l 7 -7 M 4 14 h 6 v 6";
+    public const string Latest = "M 12 17 V 3 M 6 11 l 6 6 6 -6 M 19 21 H 5";
+    public const string ArrowRight = "M 5 12 h 14 M 12 5 l 7 7 -7 7";
     public const string Plus = "M 5 12 h 14 M 12 5 v 14";
     public const string Close = "M 18 6 6 18 M 6 6 l 12 12";
     public const string Trash = "M 10 11 v 6 M 14 11 v 6 M 19 6 v 14 a 2 2 0 0 1 -2 2 H 7 a 2 2 0 0 1 -2 -2 V 6 M 3 6 h 18 M 8 6 V 4 a 2 2 0 0 1 2 -2 h 4 a 2 2 0 0 1 2 2 v 2";

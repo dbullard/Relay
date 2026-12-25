@@ -467,6 +467,17 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
         },
     });
 
+    public static JsonObject CreateTranscription() => Create(new JsonObject
+    {
+        ["type"] = "liveTranscription",
+        ["liveTranscription"] = new JsonObject
+        {
+            ["isEnabled"] = true, ["label"] = "Live Transcription", ["showsDiagnostics"] = false, ["sources"] = new JsonArray(Speech.TranscriptionSource.Create(0)),
+            ["retention"] = new JsonObject { ["limitsEnabled"] = false, ["maxMinutes"] = 10, ["maxEntries"] = 400, ["maxCharacters"] = 8000 }, ["profanity"] = new Speech.ProfanitySettings().ToJson(),
+            ["quality"] = "balanced", ["includeTimestampsInExport"] = true, ["includeSourceNamesInExport"] = true, ["usesRelativeTimestamps"] = false, ["listensOutsideLiveMode"] = true,
+        },
+    });
+
     public static JsonObject CreateYouTube() => Create(new JsonObject
     {
         ["type"] = "youtubeStreamMonitor",

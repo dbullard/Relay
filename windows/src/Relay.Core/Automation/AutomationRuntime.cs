@@ -116,7 +116,7 @@ public sealed class AutomationRuntime
     {
         boards = null;
         StopWaiting();
-        foreach (var table in new System.Collections.IDictionary[] { statuses, fires, conditions, lastFire, lastMatch }) table.Clear();
+        foreach (var table in new System.Collections.IDictionary[] { statuses, fires, conditions, lastFire, lastMatch, words }) table.Clear();
         atTime.Clear();
         beforeSandbox.Clear();
         wasLive = false;
@@ -366,6 +366,70 @@ public sealed class AutomationRuntime
 
     /// <summary>Planning Center triggers that follow LIVE, which the app has to keep checking for them.</summary>
     public bool WantsLive => Triggers("moduleGroup.pcoItemChanged").Any(t => t.Settings.Str("event") is "liveItemChanged" or "liveItemOverran" && t.Board.Graph.Downstream(t.Node.Id).Any());
+
+    // Words. The rules are the ones Relay for Mac's Word Trigger nodes hold.
+
+    private readonly Dictionary<string, (DateTime Fired, DateTime Matched, string Line, int Count)> words = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The Word Trigger rules a Live Transcription module can set off, each with its board and node.</summary>
+    private IEnumerable<(Board Board, string NodeId, JsonObject Rule)> WordRules(string moduleId)
+    {
+        if (session.File is not { } file) yield break;
+        foreach (var tab in file.Tabs.Where(t => !t.IsLinked))
+        {
+            if (tab.Tiles.FirstOrDefault(t => t.Modules.Any(m => Json.SameId(m.Id, moduleId))) is not { } tile) continue;
+            string own = AutomationGraph.TileNodeId(tab.Id, NodeCatalog.Transcription);
+            string? boardTab = AutomationBoards.HasOwnBoard(tab) ? tab.Id : null;
+            if (Boards.FirstOrDefault(b => b.TabId == boardTab) is not { } board || board.Graph.Json.Obj("wordTriggerConfigByNodeId") is not { } saved) continue;
+            // Another tab's words belong to that tab's transcript.
+            var others = file.Tabs.Where(t => !Json.SameId(t.Id, tab.Id)).Select(t => AutomationGraph.TileNodeId(t.Id, NodeCatalog.Transcription)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var (id, value) in saved.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                if (value is not JsonObject config || others.Contains(id) || !board.Graph.Nodes.ContainsKey(id)) continue;
+                // On a tab's own board, the tile has to be linked to the node.
+                if (boardTab is not null && !Json.SameId(id, own) && !board.Graph.Links.Any(l => l.IsEnabled && Json.SameId(board.Graph.ToNode(l), id)
+                        && (Json.SameId(board.Graph.FromNode(l), tile.Id) || Json.SameId(board.Graph.FromNode(l), own)))) continue;
+                foreach (var rule in (config.Arr("rules") ?? []).OfType<JsonObject>())
+                    if (!string.IsNullOrWhiteSpace(rule.Str("phrase"))) yield return (board, id, rule);
+            }
+        }
+    }
+
+    /// <summary>The words a Live Transcription module underlines.</summary>
+    public IReadOnlyList<(string Phrase, bool WholeWord)> WordsHeard(string moduleId) => [.. WordRules(moduleId).Select(r => (r.Rule.Str("phrase")!, r.Rule.Str("matchMode") == "wholeWord")).Distinct()];
+
+    /// <summary>A line of a transcript was heard, in full or so far.</summary>
+    public Task Said(string moduleId, Speech.TranscriptLine line)
+    {
+        var fired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var running = new List<Task>();
+        foreach (var (board, nodeId, rule) in WordRules(moduleId).ToList())
+        {
+            if (!Matches(rule, line) || !fired.Add(rule.Str("phrase")!.Trim())) continue;
+            string port = Ports.Rule(nodeId, rule.Str("id") ?? "");
+            running.Add(Trigger(nodeId, "runtime.words", new(nodeId), board.Graph.Downstream(nodeId, port).Any() ? port : null));
+        }
+        return Task.WhenAll(running);
+    }
+
+    private bool Matches(JsonObject rule, Speech.TranscriptLine line)
+    {
+        if ((rule.Bool("finalOnly") ?? true) && !line.IsFinal) return false;
+        if (rule.Arr("sourceIds") is { Count: > 0 } sources && !sources.OfType<JsonValue>().Any(v => v.TryGetValue(out string? id) && Json.SameId(id, line.SourceId))) return false;
+        var now = Now();
+        string key = rule.Str("id") ?? "";
+        bool known = words.TryGetValue(key, out var last);
+        // Half a second more than asked, so a word doesn't count again when its line is finished.
+        if (known && now >= last.Fired && (now - last.Fired).TotalSeconds < (rule.Num("cooldownSeconds") ?? 2) + 0.5) return false;
+        if (known && now >= last.Matched && (now - last.Matched).TotalSeconds < (rule.Num("debounceSeconds") ?? 0)) return false;
+        string phrase = rule.Str("phrase")!;
+        bool whole = rule.Str("matchMode") == "wholeWord";
+        // What was heard and what is shown: a masked word still counts, and so does a corrected one.
+        int count = Math.Max(Speech.TranscriptPhrase.Find(line.Raw, phrase, whole).Count, Speech.TranscriptPhrase.Find(line.Text, phrase, whole).Count);
+        if (count == 0 || known && last.Line == line.Id && count <= last.Count) return false;
+        words[key] = (now, now, line.Id, count);
+        return true;
+    }
 
     // Flows
 

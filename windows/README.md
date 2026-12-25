@@ -19,6 +19,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Timecode from MIDI or from sound (SMPTE LTC), and DAW Transport for Pro Tools and other DAWs that speak HUI. A DAW on the same PC needs a virtual MIDI cable, since Windows apps can't make MIDI ports.
 - Music Player, for the Spotify and Apple Music apps on this PC, or Spotify on another computer after a sign-in. YouTube Stream Monitor, for your channel's live broadcasts. Neither has been checked with the real apps and services yet. See [the setup guide](../docs/INTEGRATIONS.md#spotify).
 - NDI Feed, two at a time, once NDI's own [runtime](http://ndi.link/NDIRedistV6) is on the PC. Its license doesn't let Relay include it. Not checked with a real source yet.
+- Live Transcription, in English, on this PC and without a cloud service. It needs a speech model, which Relay downloads once from Settings › Audio Inputs, and Word Triggers can start automations from what's said. Not checked with a real microphone yet.
 - Webpage, drawn with the Edge WebView2 that comes with Windows, and Document, for PDFs.
 - Settings, with a page for each connected system. Connections stay on this PC, and passwords are encrypted for your Windows account.
 - Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI and Button tiles; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable or control Relay.
@@ -28,7 +29,8 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 
 - Shared Values, finding ProPresenter on the network by itself, the Setup Wizard, and sharing with other computers.
 - Finding receivers and consoles on the network, DiGiCo's iPad relay, wireless history, and KLANG's own channel levels and mutes.
-- Every other module. It shows as a placeholder on Windows. Its settings, and everything else this app doesn't know, stay in the file unchanged.
+- Modules from a newer Relay for Mac show as a placeholder. Their settings, and everything else this app doesn't know, stay in the file unchanged.
+- Live Transcription in other languages, and the Mac's choice of speech engine. The choice is kept in the file for the Mac.
 - Automation nodes for gear and other apps (consoles, wireless, ProPresenter and so on) and the Value trigger. They show on the board and stay in the file, but don't run here.
 - Boards kept on a tab linked to another computer don't run here.
 - Sound from NDI, and choosing which network it uses. The Mac's settings for these are kept in the file, but don't change anything there yet either.
@@ -78,4 +80,5 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 - `Relay.Core/Gear` reaches other systems, always through `GearNetwork` so tests can stand in for it. Saved connections keep the Mac's fields. Tiles that read the same thing hold one connection (`Shared`), and a `GearView` draws again only when what it shows changes.
 - Loading a plan isn't an edit: `StorePlan` leaves undo and the unsaved mark alone. `PcoSnapshot` writes a plan field for field as the Mac does, and `RundownColumns` and `PcoLiveReadout` are checked with the Mac tests' numbers.
 - The browser returns from a sign-in by starting Relay again with an `app.relay.pco:` or `app.relay.spotify:` address. That copy hands it to the open one and closes. Google only returns to desktop apps through an address on the PC itself, so for YouTube, Relay listens on `127.0.0.1` until the sign-in ends.
+- Live Transcription uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). `SpeechModel` lists the models with their checksums and licenses. They're too big for the repository, and are never part of a build. The Mac's engines hide some swearing by themselves, and this one doesn't, so the word filters see every word here.
 - `ModuleLayoutPlan` is a port of the Mac's `DashboardModuleLayoutPlan`. Change both together.

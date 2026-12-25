@@ -97,6 +97,10 @@ An update installs only if it is signed with the private key matching `SUPublicE
 
 NDI needs the separately licensed runtime. See [NDI runtime](DEVELOPMENT.md#ndi-runtime). For **Relay for Windows**, install NDI's own [runtime for Windows](http://ndi.link/NDIRedistV6) and start Relay again.
 
+## Live Transcription on Windows
+
+**Relay for Windows** needs a speech model once: open Settings › Audio Inputs › Transcription and download **Best** (about 460 MB) or **Small** (about 105 MB, easier on an older PC). Both are for English and run on the PC, with no account and no internet afterwards.
+
 ## Maintainers: official releases and existing users
 
 Source builds ship with no Planning Center client ID, so contributors and forks register their own. A distributed release is different: people who download it should not have to register anything. Those builds get the maintainer's client ID at build time, from the maintainer's gitignored `Config/Local.xcconfig`. Never commit the file or the ID-bearing build settings.

@@ -43,7 +43,7 @@ public sealed record NodeKind(
 /// <summary>Every kind of node in Automation View, with the Mac app's names and settings.</summary>
 public static class NodeCatalog
 {
-    public const string Button = "moduleGroup.button";
+    public const string Button = "moduleGroup.button", Transcription = "moduleGroup.transcription", Words = "moduleGroup.wordTrigger";
 
     private static JsonObject New(params (string Key, JsonNode? Value)[] fields)
     {
@@ -83,8 +83,8 @@ public static class NodeCatalog
         new("moduleGroup.valueTrigger", "Value", "Fires when one of Relay’s live values changes, matches something, or crosses a number.", T, "number", OnWindows: false),
         new("moduleGroup.timecodeTrigger", "Timecode", "Fires when MIDI timecode reaches a set time, starts, or stops.", T, "timer", OnWindows: false),
         new("moduleGroup.dbThreshold", "dB Threshold", "Emit events when a SPL Meter crosses the selected threshold.", T, "speaker", OnWindows: false),
-        new("moduleGroup.wordTrigger", "Word Trigger", "Emit events when specific words are spoken.", T, "message", OnWindows: false),
-        new("moduleGroup.transcription", "Word Trigger", "Emit events when specific words are spoken.", T, "message", OnWindows: false),
+        new(Words, "Word Trigger", "Emit events when specific words are spoken.", T, "message", "wordTriggerConfigByNodeId", () => New(("rules", new JsonArray()))),
+        new(Transcription, "Word Trigger", "Emit events when specific words are spoken.", T, "message", "wordTriggerConfigByNodeId", () => New(("rules", new JsonArray()))),
         new("moduleGroup.shure", "Shure Wireless", "Emit events from Shure wireless state (battery/RF/audio) to drive actions.", T, "mic", OnWindows: false),
         new("moduleGroup.sennheiser", "Sennheiser Wireless", "Emit events from Sennheiser wireless state (battery/RF/audio) to drive actions.", T, "mic", OnWindows: false),
         new("moduleGroup.musicPlayer", "Music Player", "Fires when Spotify or Apple Music changes track, starts, pauses or closes.", T, "music", OnWindows: false),
@@ -162,8 +162,8 @@ public static class NodeCatalog
         "action" => A, "destination" => D, "utility" => U, "source" or "moduleGroup" => S, _ => NodeCategory.Unknown,
     };
 
-    /// <summary>The Add Node list: what can be made here. A Canvas Button node comes from its tile.</summary>
-    public static IEnumerable<NodeKind> Addable => All.Where(k => k.OnWindows && k.Key != Button)
+    /// <summary>The Add Node list: what can be made here. A Canvas Button or Word Trigger node comes from its tile.</summary>
+    public static IEnumerable<NodeKind> Addable => All.Where(k => k.OnWindows && k.Key is not (Button or Transcription or Words))
         .OrderBy(k => k.ListTitle, StringComparer.CurrentCultureIgnoreCase);
 }
 

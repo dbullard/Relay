@@ -34,6 +34,7 @@ public sealed class AutomationView : Panel
 
     private AutomationGraph graph = new(AutomationGraph.Create());
     private Dictionary<string, (double X, double Y)> positions = [];
+    private readonly Dictionary<string, (double X, double Y)> lined = new(StringComparer.OrdinalIgnoreCase);
     private string? shownTab, selectedLink, hoveredLink;
     private DashboardFile? shownFile;
     private Point pan;
@@ -230,11 +231,14 @@ public sealed class AutomationView : Panel
     /// <summary>Nodes that never had a place, such as a tile's, line up down the left.</summary>
     private void PlaceUnplaced()
     {
+        // One that was lined up before stays there when others are added.
+        foreach (string id in lined.Keys.Where(id => !graph.Nodes.ContainsKey(id)).ToList()) lined.Remove(id);
+        foreach (var (id, at) in lined) positions.TryAdd(id, at);
         double y = positions.Count > 0 ? positions.Values.Max(p => p.Y) + 260 : 200;
         double x = positions.Count > 0 ? positions.Values.Min(p => p.X) : 300;
         foreach (string id in graph.Nodes.Keys.Where(id => !positions.ContainsKey(id)))
         {
-            positions[id] = (x, y);
+            positions[id] = lined[id] = (x, y);
             y += 260;
         }
     }

@@ -28,6 +28,9 @@ public static class Ports
     public static string Sequence(string id, int step) => $"sequence:{id}:{step}";
     public static string Button(string id, string buttonId) => $"button:{id}:{buttonId}";
 
+    /// <summary>One of a Word Trigger's rules.</summary>
+    public static string Rule(string id, string ruleId) => $"wordTrigger:{id}:rule:{ruleId}";
+
     /// <summary>The node a port belongs to, going by its name.</summary>
     public static string? Owner(string port)
     {
@@ -205,8 +208,10 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
         "utility.toggle" => [(Ports.Toggle(node.Id, true), "On"), (Ports.Toggle(node.Id, false), "Off")],
         "utility.sequence" => [.. Enumerable.Range(0, Math.Clamp(Settings(node).Int("stepCount") ?? 3, 2, 8)).Select(i => (Ports.Sequence(node.Id, i), $"{i + 1}"))],
         _ when node.Kind.Role is NodeRole.Action or NodeRole.DestinationAction or NodeRole.ConsoleDestination or NodeRole.VistaDestination or NodeRole.Unknown => [],
-        // Outputs this app doesn't draw itself (a smart light's, a word trigger's) come from the links that use them.
-        _ when !node.Kind.OnWindows || node.Kind.Key == NodeCatalog.Button => LinkedOutputs(node),
+        NodeCatalog.Transcription when (Settings(node).Arr("rules") ?? []) is { Count: > 0 } rules =>
+            [.. rules.OfType<JsonObject>().Select(r => (Ports.Rule(node.Id, r.Str("id") ?? ""), r.Str("phrase")?.Trim() is { Length: > 0 } phrase ? phrase : "New rule"))],
+        // Outputs this app doesn't draw itself (a smart light's) come from the links that use them.
+        _ when !node.Kind.OnWindows || node.Kind.Key is NodeCatalog.Button or NodeCatalog.Transcription or NodeCatalog.Words => LinkedOutputs(node),
         _ => [(Ports.Node(node.Id), "")],
     };
 

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Relay.Core;
+using Relay.Core.Speech;
 using Relay.Core.Gear;
 using Xunit;
 
@@ -321,6 +322,16 @@ public static class MadeOnWindows
         {
             Set(m.Settings, ("inputID", profile), ("linkToRTA", true), ("scrollRate", 12.0), ("showFrequencyAxis", false));
             m.Settings.Obj("colorMap")!["preset"] = "amber";
+        });
+        add(ModuleModel.CreateTranscription(), m =>
+        {
+            Set(m.Settings, ("label", "Captions"), ("listensOutsideLiveMode", false), ("usesRelativeTimestamps", true), ("showsDiagnostics", true), ("includeSourceNamesInExport", false),
+                ("retention", new JsonObject { ["limitsEnabled"] = true, ["maxMinutes"] = 30, ["maxEntries"] = 500, ["maxCharacters"] = 0 }));
+            var input = TranscriptionInput.Create("Pulpit");
+            (input.Json["id"], input.DeviceId, input.Channel) = (profile, "usb", 4);
+            var source = TranscriptionSource.Create(input);
+            (source["channelName"], source["liveModeOnly"]) = ("Pastor", true);
+            m.Settings["sources"] = new JsonArray(TranscriptionSource.Create(0), source);
         });
 
         session.AddTile();

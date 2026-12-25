@@ -8,7 +8,7 @@ namespace Relay.Desktop;
 /// <summary>The sidebar's settings for the modules that listen to an audio input.</summary>
 internal sealed partial class ModuleCards
 {
-    private const string AudioPage = "Audio Inputs";
+    public const string AudioPage = "Audio Inputs";
 
     private Control[] AudioSource(string? chosen, Action<string> pick) =>
         Source("Input", [.. Gear.Connections.AudioInputs.Select(i => (i.Id, i.Name))], chosen, "No audio inputs are set up yet.", AudioPage, pick);

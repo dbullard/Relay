@@ -34,9 +34,9 @@ public sealed class Automations : IDisposable
     }
 
     public Automations(DashboardSession session, PlanningCenter planning, AppSettings settings, IAutomationHost host, IMidiPorts midi, IAutomationOutput output,
-        AutomationRuntime? runtime = null)
+        Gear gear, AutomationRuntime? runtime = null)
     {
-        (Session, this.planning, this.settings, Midi) = (session, planning, settings, midi);
+        (Session, this.planning, this.settings, Midi, Gear) = (session, planning, settings, midi, gear);
         Runtime = runtime ?? new AutomationRuntime(session, output, host);
         Runtime.HoldsWhenNotLive = settings.HoldsAutomationsWhenNotLive;
         Buttons = new ButtonPresses(session, Runtime);
@@ -50,9 +50,13 @@ public sealed class Automations : IDisposable
         MatchInputs();
     }
 
+    /// <summary>Joins the transcripts of Live Transcription tiles to Word Trigger nodes.</summary>
+    public void HearWords(Transcripts transcripts) => transcripts.Heard += (module, line) => _ = Runtime.Said(module, line);
+
     public DashboardSession Session { get; }
     public AutomationRuntime Runtime { get; }
     public IMidiPorts Midi { get; }
+    public Gear Gear { get; }
     public ButtonPresses Buttons { get; }
 
     /// <summary>Once a second, for what a card shows that goes out of date by itself.</summary>

@@ -9,6 +9,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Relay.Core;
 using Relay.Core.Automation;
+using Relay.Core.Speech;
 
 namespace Relay.Desktop;
 
@@ -43,6 +44,8 @@ public sealed class NodeForm(AutomationView view, AutomationGraph graph, GraphNo
         "moduleGroup.appState" => AppState(),
         "moduleGroup.pcoItemChanged" => PlanningCenterTrigger(),
         NodeCatalog.Button => Fired("Pressed"),
+        NodeCatalog.Transcription => Words(),
+        NodeCatalog.Words => SharedWords(),
         "action.oscSend" => OscSend(),
         "action.midiSend" => MidiSend(),
         "action.httpRequest" => Http(),
@@ -375,6 +378,76 @@ public sealed class NodeForm(AutomationView view, AutomationGraph graph, GraphNo
                 _ => filter.Length == 0 ? "Fires whenever the plan is loaded or refreshed in Relay." : $"Fires only when the loaded plan contains \"{filter}\".",
             }), Fired("Fired"));
     }
+
+    private StackPanel Words()
+    {
+        // The tab this node came from, whose Live Transcription tiles it hears.
+        var tab = view.Session.File!.Tabs.FirstOrDefault(t => Json.SameId(AutomationGraph.TileNodeId(t.Id, node.Kind.Key), node.Id));
+        var inputs = view.Automations.Gear.Connections.TranscriptionInputs;
+        var sources = tab is null ? [] : tab.Tiles.SelectMany(t => t.Modules).Where(m => m.Type == "liveTranscription").SelectMany(m => TranscriptionSettings.From(m).Sources).ToList();
+        void Edit(string key, Action<JsonArray> change, SessionChange kind) => Change(key, s =>
+        {
+            if (s.Arr("rules") is not { } all) s["rules"] = all = [];
+            change(all);
+        }, kind);
+        var column = Rows(Ui.Text("Trigger Words", 11, 400, Ui.Secondary));
+        var rules = (settings.Arr("rules") ?? []).OfType<JsonObject>().ToList();
+        for (int i = 0; i < rules.Count; i++)
+        {
+            int index = i;
+            var rule = rules[i];
+            string id = rule.Str("id") ?? "", name = $"Rule {i + 1}";
+            void Save(string key, JsonNode value, SessionChange kind = SessionChange.Content) => Edit($"rule-{id}-{key}", all => ((JsonObject)all[index]!)[key] = value, kind);
+            var phrase = Ui.Field($"{name} phrase", rule.Str("phrase") ?? "", _ => { }, "Phrase");
+            // The output beside the card has the phrase on it, so that's redrawn once it's finished.
+            void Commit() { if (phrase.Text != (rule.Str("phrase") ?? "")) Save("phrase", phrase.Text ?? "", Rebuild); }
+            phrase.LostFocus += (_, _) => Commit();
+            phrase.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Commit(); } };
+            var remove = Ui.Glyph(Icons.Trash, $"Remove {name}", () => view.Session.EditBoard("Remove Rule", g =>
+            {
+                if (!g.Nodes.TryGetValue(node.Id, out var n)) return;
+                g.SettingsToEdit(n).Arr("rules")?.RemoveAt(index);
+                g.Unlink(l => string.Equals(l.FromPort, Ports.Rule(node.Id, id), StringComparison.OrdinalIgnoreCase));
+            }), size: 12);
+            var body = Rows(new DockPanel { HorizontalSpacing = 6, Children = { Docked(remove), phrase } },
+                Ui.Segments([("contains", "Contains", ""), ("wholeWord", "Whole word", "")], rule.Str("matchMode") ?? "contains", v => Save("matchMode", v, Rebuild)),
+                Ui.Split(Ui.Text("Final only", 12), Ui.Switch($"{name} final only", rule.Bool("finalOnly") ?? true, on => Save("finalOnly", on))),
+                Wide("Cooldown", Ui.Row(6, PlainNumber($"{name} cooldown", rule.Num("cooldownSeconds") ?? 2, 0, 86400, false, v => Save("cooldownSeconds", v)), Ui.Text("sec", 11, 400, Ui.Secondary))));
+            if (sources.Count > 1)
+            {
+                body.Children.Add(Ui.Text("Sources", 11, 400, Ui.Secondary));
+                var chosen = (rule.Arr("sourceIds") ?? []).OfType<JsonValue>().Select(v => v.TryGetValue(out string? s) ? s : null).OfType<string>().ToList();
+                foreach (var source in sources)
+                    body.Children.Add(Ui.Split(Ui.Text(source.Name(inputs), 12), Ui.Switch($"{name} hears {source.Name(inputs)}", chosen.Count == 0 || chosen.Any(c => Json.SameId(c, source.Id)), on =>
+                    {
+                        // No list means all of them.
+                        var next = (chosen.Count == 0 ? sources.Select(s => s.Id) : chosen).Where(c => !Json.SameId(c, source.Id)).ToList();
+                        if (on) next.Add(source.Id);
+                        if (sources.All(s => next.Any(n => Json.SameId(n, s.Id)))) next = [];
+                        else if (next.Count == 0) { view.RebuildCards(); return; }
+                        Save("sourceIds", new JsonArray([.. next.Select(n => (JsonNode)n)]), Rebuild);
+                    })));
+            }
+            column.Children.Add(new Border { Child = body, Padding = new(8), CornerRadius = new(8), Background = Ui.White(0.06) });
+        }
+        var add = Ui.Button(Ui.Row(5, Ui.Icon(Icons.Plus, 11), Ui.Text("Add Rule", 12, 500)), () => Edit("rule-add", all => all.Add(new JsonObject
+        {
+            ["id"] = Json.NewId(), ["phrase"] = "", ["matchMode"] = "contains", ["sourceIds"] = new JsonArray(), ["finalOnly"] = false, ["cooldownSeconds"] = 2.0, ["debounceSeconds"] = 0.0,
+        }), Rebuild), null, 7, Ui.Fill);
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        column.Children.Add(add);
+        column.Children.Add(Fired("Fired"));
+        return column;
+
+        static Control Docked(Control control)
+        {
+            DockPanel.SetDock(control, Dock.Right);
+            return control;
+        }
+    }
+
+    /// <summary>A Word Trigger added by hand on a Mac, which shares the rules of a tab's own Word Trigger.</summary>
+    private static StackPanel SharedWords() => Rows(Note("This node shares its rules with the Word Trigger that comes with a tab's Live Transcription tile. Change them there."));
 
     // Actions
 

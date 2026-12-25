@@ -48,7 +48,8 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Online ??= new Online(Modules.Gear.Connections);
         var midi = Modules.Midi ?? new WindowsMidiPorts();
         var output = Modules.Output ?? new AutomationOutput(midi);
-        Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output);
+        Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output, Modules.Gear);
+        Modules.Automations.HearWords(Modules.Transcripts);
         Modules.SendMidi = output.SendMidi;
         Modules.Gear.ShowAlerts = ShowAlerts;
         Modules.OpenSettings = OpenSettings;
@@ -423,10 +424,10 @@ public sealed class MainWindow : Window, IAutomationHost
     public void OpenSettings() => OpenSettings("Planning Center");
 
     /// <param name="page">The name of the page to open at.</param>
-    public void OpenSettings(string page) => modal.Show(new SettingsPanel(SettingsPages(), page, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
+    public void OpenSettings(string page) => modal.Show(new SettingsPanel(SettingsPages(page == ModuleCards.TranscriptionPage), page == ModuleCards.TranscriptionPage ? ModuleCards.AudioPage : page, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
 
     /// <summary>In the Mac app's order. Each connected system has its own page.</summary>
-    private IReadOnlyList<SettingsPage> SettingsPages() =>
+    private IReadOnlyList<SettingsPage> SettingsPages(bool transcription) =>
     [
         new("General", SettingsPage.General, Icons.Gear, ["live mode", "automations", "when not live", "hold", "send", "photos", "person images", "avatars", "folder"],
             () => new GeneralSettings(Modules.Automations, new PhotosFolderCard(settings, ChooseFolder, canvas.RedrawAll))),
@@ -439,8 +440,8 @@ public sealed class MainWindow : Window, IAutomationHost
         new("Live Stream", SettingsPage.Connections, Icons.Wireless, ["youtube", "stream", "google", "client id", "credentials"], () => new LiveStreamSettingsPage(Modules.Online)),
         new("External Devices", SettingsPage.Connections, Icons.Wireless,
             ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear)),
-        new("Audio Inputs", SettingsPage.Connections, Icons.Mic, ["audio", "microphone", "mic", "spl", "calibration", "channel", "measurement", "logging"],
-            () => new AudioInputsPage(Modules.Gear, ChooseFolder, Modules.Confirm)),
+        new("Audio Inputs", SettingsPage.Connections, Icons.Mic, ["audio", "microphone", "mic", "spl", "calibration", "channel", "measurement", "logging", "transcription", "speech", "words", "profanity"],
+            () => new AudioInputsPage(Modules.Gear, ChooseFolder, Modules.Confirm, transcription)),
         new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor"], () => new ControlInputSettings(Modules.Automations)),
     ];
 
@@ -490,6 +491,7 @@ public sealed class MainWindow : Window, IAutomationHost
             case "exitLiveMode": if (Session.IsLive) ToggleLive(); return null;
             case "toggleLiveMode": ToggleLive(); return null;
             case "clearSplMeters": Modules.Meters.Reset(); return null;
+            case "clearLiveTranscript": return Modules.Transcripts.Clear(Session.Tab) ? null : "No live transcript found.";
             case "startSplLogging": return StartLogging();
             case "stopSplLogging": Modules.Gear.SplLogging.Stop(); return null;
             case "toggleSplLogging":
@@ -853,7 +855,7 @@ public sealed class MainWindow : Window, IAutomationHost
 
     private async Task SaveText(string title, string name, string text)
     {
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { Title = title, SuggestedFileName = name, FileTypeChoices = [new("CSV") { Patterns = ["*.csv"] }] });
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions { Title = title, SuggestedFileName = name, FileTypeChoices = [new(name.EndsWith(".txt", StringComparison.Ordinal) ? "Text" : "CSV") { Patterns = ["*" + Path.GetExtension(name)] }] });
         if (file?.TryGetLocalPath() is not { } path) return;
         try { await File.WriteAllTextAsync(path, text); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say("Couldn't save the file", e.Message, 6); }

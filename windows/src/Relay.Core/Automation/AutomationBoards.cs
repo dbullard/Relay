@@ -27,19 +27,28 @@ public static class AutomationBoards
         foreach (var tab in file.Tabs.Where(t => !t.IsLinked && !HasOwnBoard(t)))
         {
             nodes.AddRange(keys.Select(key => new GraphNode(AutomationGraph.TileNodeId(tab.Id, key), NodeCatalog.Info(key), true)));
-            nodes.AddRange(Buttons(tab).Select(id => new GraphNode(id, NodeCatalog.Info(NodeCatalog.Button), true)));
+            nodes.AddRange(Own(tab));
         }
         return nodes;
     }
+
+    /// <summary>The nodes that come with a tab's tiles: one for each Button module, and one for its Live Transcription.</summary>
+    private static IEnumerable<GraphNode> Own(TabModel tab)
+    {
+        if (Hears(tab)) yield return new(AutomationGraph.TileNodeId(tab.Id, NodeCatalog.Transcription), NodeCatalog.Info(NodeCatalog.Transcription), true);
+        foreach (string id in Buttons(tab)) yield return new(id, NodeCatalog.Info(NodeCatalog.Button), true);
+    }
+
+    private static bool Hears(TabModel tab) => tab.Tiles.SelectMany(t => t.Modules).Any(m => m.Type == "liveTranscription");
 
     private static IEnumerable<string> Buttons(TabModel tab) => tab.Tiles.SelectMany(t => t.Modules).Where(m => m.Type == "button").Select(m => m.Id);
 
     public static Board? For(DashboardFile file, TabModel tab) =>
         HasOwnBoard(tab) ? new(tab.Id, OwnGraph(tab)) : file.Root.Obj(Shared) is { } json ? new(null, SharedGraph(file, json))
-        : Buttons(tab).Any() ? new(null, SharedGraph(file, AutomationGraph.Create())) : null;
+        : Own(tab).Any() ? new(null, SharedGraph(file, AutomationGraph.Create())) : null;
 
     private static AutomationGraph OwnGraph(TabModel tab) =>
-        new(tab.Json.Obj("graph")!, Buttons(tab).Select(id => new GraphNode(id, NodeCatalog.Info(NodeCatalog.Button), true)).ToList());
+        new(tab.Json.Obj("graph")!, Own(tab).ToList());
 
     public static AutomationGraph? Find(DashboardFile file, string? tabId)
     {

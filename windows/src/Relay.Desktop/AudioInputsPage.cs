@@ -21,6 +21,8 @@ public sealed class AudioInputsPage : UserControl
     private readonly Gear gear;
     private readonly Func<string, Task<string?>> chooseFolder;
     private readonly Func<string, string, string, Task<bool>> confirm;
+    private readonly TranscriptionInputsList transcription;
+    private bool showsTranscription;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private IReadOnlyList<AudioDevice> devices = [];
     private string? chosen;
@@ -40,10 +42,11 @@ public sealed class AudioInputsPage : UserControl
         public string? Problem { get; set; }
     }
 
-    public AudioInputsPage(Gear gear, Func<string, Task<string?>> chooseFolder, Func<string, string, string, Task<bool>> confirm)
+    public AudioInputsPage(Gear gear, Func<string, Task<string?>> chooseFolder, Func<string, string, string, Task<bool>> confirm, bool showsTranscription = false)
     {
         (this.gear, this.chooseFolder, this.confirm) = (gear, chooseFolder, confirm);
         timer.Tick += (_, _) => Follow();
+        (transcription, this.showsTranscription) = (new(gear, confirm), showsTranscription);
     }
 
     private AudioInput? Input => gear.Connections.AudioInput(chosen);
@@ -90,6 +93,21 @@ public sealed class AudioInputsPage : UserControl
 
     private void Refresh()
     {
+        (transcription.Parent as Panel)?.Children.Remove(transcription);
+        var kinds = Ui.Segments([(false, "Measurement", "Inputs for SPL Meter, RTA and Spectrograph"), (true, "Transcription", "Inputs for Live Transcription")], showsTranscription, on =>
+        {
+            if (on) Choose(null);
+            showsTranscription = on;
+            Refresh();
+        });
+        kinds.HorizontalAlignment = HorizontalAlignment.Left;
+        if (showsTranscription)
+        {
+            show = null;
+            transcription.Refresh(devices);
+            Content = SettingsPanel.Frame("Audio Inputs", null, Ui.Column(16, kinds, transcription));
+            return;
+        }
         var add = Ui.Glyph(Icons.Plus, "Add Input", () =>
         {
             var input = AudioInput.Create($"Input {gear.Connections.AudioInputs.Count + 1}");
@@ -105,7 +123,7 @@ public sealed class AudioInputsPage : UserControl
         var body = new Grid { ColumnDefinitions = new("230,*"), ColumnSpacing = 20, Children = { left, right } };
         (left.VerticalAlignment, right.VerticalAlignment) = (VerticalAlignment.Top, VerticalAlignment.Top);
         Grid.SetColumn(right, 1);
-        Content = SettingsPanel.Frame("Audio Inputs", null, body);
+        Content = SettingsPanel.Frame("Audio Inputs", null, Ui.Column(16, kinds, body));
         show?.Invoke();
     }
 

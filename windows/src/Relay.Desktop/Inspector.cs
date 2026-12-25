@@ -175,6 +175,7 @@ public sealed class Inspector : UserControl
             "musicPlayer" => moreCards.MusicPlayer(module),
             "youtubeStreamMonitor" => moreCards.YouTube(module),
             "ndi" => moreCards.Ndi(module),
+            "liveTranscription" => moreCards.Transcription(module),
             "webpage" => moreCards.Webpage(module),
             "document" => moreCards.Document(module),
             "button" => buttonCards.Create(module),

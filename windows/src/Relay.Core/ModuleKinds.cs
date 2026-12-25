@@ -30,7 +30,7 @@ public static class ModuleKinds
         new("ndi", "NDI Feed", 120, 80, true),
         new("webpage", "Webpage", 120, 80, true),
         new("youtubeStreamMonitor", "YouTube Stream Monitor", 96, 160, true),
-        new("liveTranscription", "Live Transcription", 160, 180),
+        new("liveTranscription", "Live Transcription", 160, 180, true),
         new("dbReader", "SPL Meter", 180, 140, true),
         new("button", "Button", 64, 60, true),
         new("rta", "RTA", 120, 160, true),

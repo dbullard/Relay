@@ -48,7 +48,7 @@ public static class ModuleCatalog
         new("klangCue", "KLANG Cue", "One-tap Engineer Cue buttons for each KLANG in-ear mix", Audio, Icons.Wave, ModuleModel.CreateKlangCue),
         new("musicPlayer", "Music Player", "Play, skip, volume and fades for Spotify or Apple Music", Audio, Icons.Music, ModuleModel.CreateMusicPlayer),
         new("dawTransport", "DAW Transport", "Pro Tools HUI and generic HUI transport control", Audio, Icons.Pause, ModuleModel.CreateDawTransport),
-        new("liveTranscription", "Live Transcription", "Single-input speech-to-text with triggers", Audio, Icons.Text),
+        new("liveTranscription", "Live Transcription", "Single-input speech-to-text with triggers", Audio, Icons.Text, ModuleModel.CreateTranscription),
     }.OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
 
     public static string Icon(string type) => Items.FirstOrDefault(i => i.Type == type)?.Icon ?? Icons.Grid;

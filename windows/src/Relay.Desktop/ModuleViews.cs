@@ -46,6 +46,9 @@ public sealed class ModuleContext
     /// <summary>The SPL Meters, which go on measuring in Live Mode while another tab is in view.</summary>
     public SplMeters Meters { get; }
 
+    /// <summary>The Live Transcription tiles, which go on listening while another tab is in view.</summary>
+    public Transcripts Transcripts { get; }
+
     /// <summary>What a wireless channel saved in a dashboard is called now, or null when its receiver isn't on this computer's list.</summary>
     public string? ChannelName(System.Text.Json.Nodes.JsonObject channel) => Gear.ChannelName(channel.Str("deviceID"), channel.Int("channelIndex") ?? 1);
 
@@ -94,6 +97,7 @@ public sealed class ModuleContext
     {
         Meters = new(this);
         Daws = new(this);
+        Transcripts = new(this);
         timer.Tick += (_, _) => Tick?.Invoke();
         timer.Start();
     }
@@ -113,6 +117,7 @@ public sealed class ModuleContext
         HiddenInputs.Clear();
         Meters.Clear();
         Daws.Clear();
+        Transcripts.Clear();
         Web.Clear();
     }
 
@@ -174,6 +179,7 @@ public static class ModuleViews
         "musicPlayer" => new MusicPlayerView(module, context),
         "youtubeStreamMonitor" => new YouTubeView(module, context),
         "ndi" => new NdiView(module, context),
+        "liveTranscription" => new TranscriptionView(module, tile, context),
         "webpage" => new WebpageView(module, context),
         "document" => new DocumentView(module, context),
         "button" => new ButtonView(module, tile, context),
