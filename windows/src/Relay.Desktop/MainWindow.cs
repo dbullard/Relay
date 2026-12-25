@@ -87,7 +87,7 @@ public sealed class MainWindow : Window, IAutomationHost
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 14, 14),
         };
-        sidebar = new Sidebar(Session, () => ShowSidebar(false), TileMenu)
+        sidebar = new Sidebar(Session, () => ShowSidebar(false), TileMenu, EditGroup)
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(14, 82, 0, 14),
         };
@@ -115,7 +115,8 @@ public sealed class MainWindow : Window, IAutomationHost
         Content = new Panel { Children = { painter.Host, canvas, automation, automationControls, zoomBar, corner, sidebar, sharing.Mirror, toolbar, revealHandle, inspector, banner, sharing.Notices, modal, dialogs } };
 
         canvas.OpenInspector += () => ShowInspector(true);
-        canvas.TileMenuRequested += (_, _) => TileMenu(canvas);
+        canvas.TileMenuRequested += () => TileMenu(canvas);
+        canvas.CanvasMenuRequested += CanvasMenu;
         canvas.ViewportChanged += ShowZoom;
         automation.ViewportChanged += ShowZoom;
         canvas.SizeChanged += (_, _) => { if (fitPending) { fitPending = false; canvas.Fit(); } };
@@ -153,6 +154,14 @@ public sealed class MainWindow : Window, IAutomationHost
         bool Editing() => Session.IsOpen && !Session.IsLive;
         bool Tile() => Session.CanEdit && Session.SelectedTile is not null;
         bool Edit_() => Session.CanEdit;
+        bool One() => Tile() && Session.SelectedTileIds.Count == 1;
+        bool Several() => Session.CanArrange;
+        // "Delete Tile" for one, "Delete 3 Tiles" for several.
+        Func<string> Counted(string one, string several) => () => Session.SelectedTileIds.Count > 1 ? string.Format(several, Session.SelectedTileIds.Count) : one;
+        Command Arrange(string title, Action run, Func<bool> enabled, string? under = null, string? menuTitle = null, bool starts = false) =>
+            new(title, Icons.Grid, run, null, enabled) { Submenu = under is null ? "Arrange" : $"Arrange/{under}", MenuTitle = menuTitle, StartsGroup = starts };
+        Command Align(string edge, TileAlignment to, bool starts = false) => Arrange($"Align {edge}", () => Session.AlignTiles(to), Several, "Align", edge, starts);
+        Command Match(string size, MatchDimension dimension) => Arrange($"Match {size}", () => Session.MatchTileSize(dimension), Several, "Match Size", size);
         return
         [
             new("Command Palette…", Icons.Search, () => modal.ShowPalette(commands), Key_(Key.K)),
@@ -164,13 +173,30 @@ public sealed class MainWindow : Window, IAutomationHost
             new("Undo", Icons.Undo, Session.Undo, Key_(Key.Z), () => Editing() && Session.UndoName is not null, InMenu: false),
             new("Redo", Icons.Redo, Session.Redo, Key_(Key.Y), () => Editing() && Session.RedoName is not null, InMenu: false),
             new("Add Tile", Icons.Plus, AddTile, Key_(Key.N, shift), Edit_) { StartsGroup = true },
-            new("Duplicate Tile", Icons.Copy, Session.DuplicateSelectedTile, Key_(Key.D), () => Session.CanDuplicate),
-            new("Rename Tile…", Icons.Pencil, RenameTile, null, Tile, InMenu: false),
-            new("Copy Style", Icons.Brush, Session.CopyStyle, Key_(Key.C, alt), Tile),
-            new("Paste Style", Icons.Brush, Session.PasteStyle, Key_(Key.V, alt), () => Tile() && Session.HasCopiedStyle),
-            new("Reset Style", Icons.Reset, Session.ResetStyle, null, Tile),
-            new("Hide", Icons.EyeOff, () => Session.SetTileHidden(Session.SelectedTileId!, true), Key_(Key.H, shift), Tile),
-            new("Delete Tile", Icons.Trash, Session.DeleteSelectedTile, null, Tile, InMenu: false),
+            new("Duplicate Tile", Icons.Copy, Session.DuplicateSelectedTiles, Key_(Key.D), () => Session.CanDuplicate) { Label = Counted("Duplicate Tile", "Duplicate {0} Tiles") },
+            new("Select All", Icons.Check, Session.SelectAllTiles, Key_(Key.A), () => Editing() && Session.Tab!.Tiles.Any(t => !t.IsHidden), InMenu: false),
+            new("Rename Tile…", Icons.Pencil, RenameTile, null, One, InMenu: false),
+            new("Copy Style", Icons.Brush, Session.CopyStyle, Key_(Key.C, alt), One),
+            new("Paste Style", Icons.Brush, Session.PasteStyle, Key_(Key.V, alt), () => Tile() && Session.HasCopiedStyle) { Label = Counted("Paste Style", "Paste Style to {0} Tiles") },
+            new("Reset Style", Icons.Reset, Session.ResetStyle, null, Tile) { Label = Counted("Reset Style", "Reset Style of {0} Tiles") },
+            new("Hide", Icons.EyeOff, Session.ToggleSelectedTilesHidden, Key_(Key.H, shift), Tile) { Label = () => Session.SelectedTiles is { Count: > 0 } t && t.All(x => x.IsHidden) ? "Show" : "Hide" },
+            new("Delete Tile", Icons.Trash, Session.DeleteSelectedTiles, null, Tile, InMenu: false) { Label = Counted("Delete Tile", "Delete {0} Tiles") },
+            new("Group Selected Tiles…", Icons.Grid, GroupTiles, Key_(Key.G), Tile),
+            Align("Left Edges", TileAlignment.Left),
+            Align("Horizontal Centers", TileAlignment.HorizontalCenters),
+            Align("Right Edges", TileAlignment.Right),
+            Align("Top Edges", TileAlignment.Top, true),
+            Align("Vertical Centers", TileAlignment.VerticalCenters),
+            Align("Bottom Edges", TileAlignment.Bottom),
+            Match("Width", MatchDimension.Width),
+            Match("Height", MatchDimension.Height),
+            Match("Width and Height", MatchDimension.Both),
+            Arrange("Distribute Horizontally", () => Session.DistributeTiles(true), Several, starts: true),
+            Arrange("Distribute Vertically", () => Session.DistributeTiles(false), Several),
+            Arrange("Fill Horizontally", () => Session.FillTiles(true), Several),
+            Arrange("Fill Vertically", () => Session.FillTiles(false), Several),
+            Arrange("Align to Grid", () => Session.AlignTilesToGrid(DashboardCanvas.GridSize), Tile, starts: true),
+            Arrange("Resolve Overlaps", () => Session.ResolveOverlaps(DashboardCanvas.GridSize), () => Edit_() && Session.Tab!.Tiles.Any()),
             new("Canvas Size…", Icons.Grid, CanvasSize, null, Edit_),
             new("Tab Settings…", Icons.Gear, () => OpenTabSettings(false), null, Edit_),
             new("Rosters…", Icons.Table, OpenRosters, Key_(Key.R, alt), Editing),
@@ -254,19 +280,19 @@ public sealed class MainWindow : Window, IAutomationHost
         {
             switch (e.Key)
             {
-                case Key.C: Session.CopySelectedTile(); e.Handled = true; return;
-                case Key.V: Session.PasteTile(); e.Handled = true; return;
-                case Key.X: CutTile(); e.Handled = true; return;
+                case Key.C: Session.CopySelectedTiles(); e.Handled = true; return;
+                case Key.V: Session.PasteTiles(canvas.EmptyPoint); e.Handled = true; return;
+                case Key.X: CutTiles(); e.Handled = true; return;
             }
         }
         if (e.Key == Key.Delete && e.KeyModifiers == 0 && !typing && !automation.IsVisible)
         {
-            Session.DeleteSelectedTile();
+            Session.DeleteSelectedTiles();
             e.Handled = true;
             return;
         }
-        // Ctrl+Z in a text field undoes typing there first; Relay's own undo takes over outside it.
-        if (typing && e.KeyModifiers == KeyModifiers.Control && e.Key is Key.Z or Key.Y) return;
+        // In a text field these undo typing or select its text; Relay's own take over outside it.
+        if (typing && e.KeyModifiers == KeyModifiers.Control && e.Key is Key.Z or Key.Y or Key.A) return;
         var match = commands.FirstOrDefault(c => c.Keys is { } keys && keys.Key == MainRow(e.Key) && keys.KeyModifiers == e.KeyModifiers);
         if (match is null && e.Key == Key.Z && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift)) match = commands.First(c => c.Title == "Redo");
         if (match is null) return;
@@ -310,11 +336,11 @@ public sealed class MainWindow : Window, IAutomationHost
         return true;
     }
 
-    private void CutTile()
+    private void CutTiles()
     {
         if (!Session.CanDuplicate) return;
-        Session.CopySelectedTile();
-        Session.DeleteSelectedTile();
+        Session.CopySelectedTiles();
+        Session.DeleteSelectedTiles();
     }
 
     private void AddTile()
@@ -340,38 +366,70 @@ public sealed class MainWindow : Window, IAutomationHost
     }, () => modal.Dismiss(), type => type == "ndi" && Session.Tab?.Tiles.Sum(t => t.Modules.Count(m => m.Type == "ndi")) >= NdiVideo.MaxStreams
         ? "Limit reached — 2 NDI modules per tab" : null), () => { });
 
+    private static MenuItem Item(string title, Action action, bool enabled = true)
+    {
+        var item = new MenuItem { Header = title, IsEnabled = enabled };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    /// <summary>The menu for the selected tiles. With several, it leaves out what only makes sense for one.</summary>
     private void TileMenu(Control over)
     {
-        if (Session.SelectedTile is not { } tile) return;
-        MenuItem Item(string title, Action action, bool enabled = true)
-        {
-            var item = new MenuItem { Header = title, IsEnabled = enabled };
-            item.Click += (_, _) => action();
-            return item;
-        }
-        bool edit = Session.CanEdit, copy = Session.CanDuplicate;
-        new ContextMenu
+        int count = Session.SelectedTileIds.Count;
+        if (count == 0) return;
+        bool edit = Session.CanEdit, copy = Session.CanDuplicate, one = count == 1;
+        string Titled(string command) => commands.First(c => c.Title == command).ShownTitle;
+        var menu = new ContextMenu();
+        void Add(params Control[] items) => items.ToList().ForEach(i => menu.Items.Add(i));
+        Add(Item(one ? "Edit Tile…" : $"Edit {count} Tiles…", () => ShowInspector(true)));
+        if (one) Add(Item("Rename Tile…", RenameTile, edit));
+        Add(new Separator(), Item("Cut", CutTiles, copy), Item("Copy", Session.CopySelectedTiles, copy));
+        if (one) Add(Item("Copy Style", Session.CopyStyle));
+        Add(Item(Titled("Paste Style"), Session.PasteStyle, edit && Session.HasCopiedStyle), Item(Titled("Reset Style"), Session.ResetStyle, edit));
+        if (one) Add(Item("Set as Default Style", Session.SetDefaultStyle, edit));
+        Add(Item(Titled("Duplicate Tile"), Session.DuplicateSelectedTiles, copy));
+        if (!one) Add(Item($"Group {count} Tiles…", GroupTiles, edit));
+        Add(Item(Titled("Hide"), Session.ToggleSelectedTilesHidden, edit), new Separator());
+        Command.Fill(menu.Items, commands.Where(c => c.Submenu is not null));
+        if (one) Add(new Separator(), Item("Bring Forward", () => Session.MoveSelectedTile(1), edit), Item("Send Backward", () => Session.MoveSelectedTile(-1), edit));
+        Add(new Separator(), Item(Titled("Delete Tile"), Session.DeleteSelectedTiles, edit));
+        menu.Open(over);
+    }
+
+    /// <summary>The menu for the empty canvas. Add Tile and Paste use the spot that was clicked.</summary>
+    private void CanvasMenu((double X, double Y) at)
+    {
+        bool edit = Session.CanEdit;
+        var menu = new ContextMenu
         {
             Items =
             {
-                Item("Edit Tile…", () => ShowInspector(true)),
-                Item("Rename Tile…", RenameTile, edit),
+                Item("Add Tile", () => { Session.AddTile(at); ShowInspector(true); }, edit),
+                Item("Paste", () => Session.PasteTiles(at), edit && Session.HasCopiedTiles),
+                Item("Select All", Session.SelectAllTiles, Session.Tab!.Tiles.Any(t => !t.IsHidden)),
                 new Separator(),
-                Item("Cut", CutTile, copy),
-                Item("Copy", Session.CopySelectedTile, copy),
-                Item("Copy Style", Session.CopyStyle),
-                Item("Paste Style", Session.PasteStyle, edit && Session.HasCopiedStyle),
-                Item("Reset Style", Session.ResetStyle, edit),
-                Item("Set as Default Style", Session.SetDefaultStyle, edit),
-                Item("Duplicate Tile", Session.DuplicateSelectedTile, copy),
-                Item("Hide", () => Session.SetTileHidden(tile.Id, true), edit),
-                new Separator(),
-                Item("Bring Forward", () => Session.MoveSelectedTile(1), edit),
-                Item("Send Backward", () => Session.MoveSelectedTile(-1), edit),
-                new Separator(),
-                Item("Delete Tile", Session.DeleteSelectedTile, edit),
             },
-        }.Open(over);
+        };
+        foreach (string title in new[] { "Show Grid", "Snap to Grid", "Show Guides" }) menu.Items.Add(commands.First(c => c.Title == title).MenuItem());
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item("Canvas Size…", CanvasSize, edit));
+        menu.Open(canvas);
+    }
+
+    private async void GroupTiles()
+    {
+        if (!Session.CanEdit || Session.SelectedTileIds.Count == 0) return;
+        if (await modal.ChooseGroup(new(Session.NextGroupName(), TileGroupModel.Blue, Session.SelectedTileIds), null) is { } group)
+            Session.GroupSelectedTiles(group.Name, group.Color);
+    }
+
+    private async void EditGroup(TileGroupModel group)
+    {
+        if (!Session.CanEdit) return;
+        var tiles = Session.Tab!.Tiles.Select((t, i) => (t.Id, Sidebar.TileTitle(t, i))).ToList();
+        if (await modal.ChooseGroup(new(group.Name, group.Color, Session.TilesIn(group)), tiles) is { } edited)
+            Session.EditGroup(group.Id, edited.Name, edited.Color, edited.TileIds);
     }
 
     private async void RenameTile()
@@ -641,7 +699,7 @@ public sealed class MainWindow : Window, IAutomationHost
             corner.Children.Add(panel);
         }
         if (Session.SelectedTile is not null && Session.CanEdit && !addMenuOpen)
-            corner.Children.Add(Round(Icons.Trash, "Delete selected tiles", Session.DeleteSelectedTile, new SolidColorBrush(Color.FromRgb(0xC7, 0x29, 0x29))));
+            corner.Children.Add(Round(Icons.Trash, "Delete selected tiles", Session.DeleteSelectedTiles, new SolidColorBrush(Color.FromRgb(0xC7, 0x29, 0x29))));
 
         var bottom = Ui.Row(10);
         bottom.HorizontalAlignment = HorizontalAlignment.Right;

@@ -160,9 +160,8 @@ public static class TabMerge
     /// While a tile's settings are open here, a version that changed that tile waits until they close, so
     /// they don't change under the person's hands.
     /// </summary>
-    public static bool Waits(JsonObject incoming, JsonObject local, JsonObject? from, string? editingTile)
+    public static bool Waits(JsonObject incoming, JsonObject local, JsonObject? from, string editingTile)
     {
-        if (editingTile is null) return false;
         var (theirs, before) = (Find(incoming, editingTile), Find(from ?? local, editingTile));
         if (SameTile(theirs, before)) return false;
         return theirs is null || before is null || TabCompare.WithAdditions(before, theirs, before) is null;

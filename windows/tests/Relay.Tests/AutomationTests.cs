@@ -219,12 +219,12 @@ public class AutomationGraphTests
         Assert.Equal(NodeCatalog.Button, bench.Session.Board!.Nodes[module].Kind.Key);
         string action = bench.Osc("/x");
         bench.Link(module, action);
-        bench.Session.DuplicateSelectedTile();
+        bench.Session.DuplicateSelectedTiles();
         string copy = bench.Session.SelectedTile!.Modules.Single().Id;
         Assert.NotEqual(module, copy);
         Assert.Empty(bench.Session.Board!.Downstream(copy));
         bench.Session.SelectTile(bench.Session.Tab!.Tiles.First().Id);
-        bench.Session.DeleteSelectedTile();
+        bench.Session.DeleteSelectedTiles();
         Assert.False(bench.Session.Board!.Nodes.ContainsKey(module));
         Assert.Empty(bench.Session.Board!.Links);
         bench.Session.Undo();

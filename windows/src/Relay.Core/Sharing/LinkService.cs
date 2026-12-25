@@ -888,12 +888,12 @@ public sealed class LinkService : IDisposable
 
     // Who is working on which tile
 
-    /// <summary>Shows the others the tile selected here.</summary>
-    public void ShowSelection(string? groupId, string? tileId)
+    /// <summary>Shows the others the tiles selected here.</summary>
+    public void ShowSelection(string? groupId, params IReadOnlyList<string> tileIds)
     {
-        static JsonObject Tiles(string? group, string? tile) => group is null || tile is null ? [] : new() { [group] = new JsonArray(tile) };
-        var now = groupId is null || tileId is null ? null
-            : new JsonObject { ["deviceID"] = DeviceId, ["deviceName"] = DeviceName, ["editingByGroup"] = Tiles(groupId, tileId), ["selectedByGroup"] = Tiles(groupId, tileId) };
+        JsonObject Tiles() => new() { [groupId!] = new JsonArray([.. tileIds.Select(id => (JsonNode)id)]) };
+        var now = groupId is null || tileIds.Count == 0 ? null
+            : new JsonObject { ["deviceID"] = DeviceId, ["deviceName"] = DeviceName, ["editingByGroup"] = Tiles(), ["selectedByGroup"] = Tiles() };
         if (JsonNode.DeepEquals(now, myPresence)) return;
         myPresence = now;
         presenceDelay?.Cancel();

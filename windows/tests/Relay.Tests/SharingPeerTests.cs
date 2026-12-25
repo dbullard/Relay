@@ -221,6 +221,34 @@ public class SharingPeerTests
     }
 
     [AvaloniaFact]
+    public async Task Several_selected_tiles_and_groups_are_shared_too()
+    {
+        var network = new TestNetwork();
+        using var host = new TestComputer(network, "Mac");
+        using var guest = new TestComputer(network, "PC");
+        await ShareOne(host, guest);
+        string group = SharedTab.Group(guest.Shared!)!;
+
+        guest.Session.SelectAllTiles();
+        await Until(() => host.Link.Working(group).Count == 2, "both are shown as being worked on");
+        // A tile that's part of the selection here doesn't change under the person's hands.
+        host.Rename("Title", "Later");
+        await Task.Delay(400);
+        Assert.Equal(["Clock", "Title"], guest.Tiles);
+        guest.Session.SelectTile(null);
+        await Until(() => guest.Tiles.Contains("Later"), "once nothing is selected");
+
+        guest.Session.SelectAllTiles();
+        guest.Session.GroupSelectedTiles("Front", TileGroupModel.Blue);
+        await Until(() => host.Session.Groups is [{ Name: "Front" } made] && host.Session.TilesIn(made).Count == 2, "the group");
+        host.Session.SelectAllTiles();
+        guest.Session.SelectTile(guest.Session.Tab!.Tiles.First().Id);
+        guest.Session.DeleteSelectedTiles();
+        host.Session.SelectTile(null);
+        await Until(() => host.Tiles is ["Later"] && host.Session.TilesIn(host.Session.Groups[0]).Count == 1, "a deleted tile leaves the group");
+    }
+
+    [AvaloniaFact]
     public async Task A_tab_that_only_watches_never_sends()
     {
         var network = new TestNetwork();

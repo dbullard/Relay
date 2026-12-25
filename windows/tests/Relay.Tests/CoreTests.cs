@@ -192,6 +192,8 @@ public static class MadeOnWindows
         PlanningCenterTiles(session, Module);
         GearTiles(session, Module);
         PeopleTiles(session, Module);
+        session.SelectTiles(session.Tab!.Tiles.Take(2).Select(t => t.Id));
+        session.GroupSelectedTiles("Front", new RelayColor(1, 0.5, 0));
         session.AddGuide(true, 960);
         session.AddGuide(false, 540);
         session.AddTab();
@@ -358,6 +360,7 @@ public static class MadeOnWindows
             if (n is JsonObject o)
             {
                 if (o.ContainsKey("id")) o["id"] = "";
+                if (o.Arr("tileIds") is { } ids) o["tileIds"] = ids.Count;
                 foreach (var (_, child) in o) Clear(child);
             }
             else if (n is JsonArray a) foreach (var child in a) Clear(child);
@@ -428,9 +431,9 @@ public class SessionTests
     {
         var session = Open();
         session.AddTile(module: ModuleModel.CreateText());
-        session.DuplicateSelectedTile();
-        session.CopySelectedTile();
-        session.PasteTile();
+        session.DuplicateSelectedTiles();
+        session.CopySelectedTiles();
+        session.PasteTiles();
         session.DuplicateModule(session.SelectedTile!.Modules[0].Id);
         var ids = session.Tab!.Tiles.SelectMany(t => t.Modules.SelectMany(m => new[] { m.Id, m.Settings.Str("id")! }).Append(t.Id)).ToList();
         Assert.Equal(11, ids.Count);
@@ -482,7 +485,7 @@ public class SessionTests
     {
         var session = Open();
         session.AddTile(module: new JsonObject { ["id"] = "B", ["kind"] = new JsonObject { ["type"] = "fromANewerRelay" } });
-        session.DuplicateSelectedTile();
+        session.DuplicateSelectedTiles();
         Assert.Single(session.Tab!.Tiles);
     }
 

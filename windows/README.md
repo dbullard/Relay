@@ -5,6 +5,7 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 ## What works
 
 - Home, tabs, the canvas (pan, zoom, grid, snapping, guides), tiles, the inspector, undo, and full-screen Live Mode.
+- Selecting several tiles: Shift-click, drag a box on empty canvas, or Ctrl+A. They move, resize, copy, hide and take formatting together. Tile groups and the Arrange commands work too. Pan with the scroll wheel or by dragging with the middle button.
 - Modules: Text, Time (clock, countdown, timer), Person, Image and Separator.
 - Planning Center: sign in under Settings, choose a tab's service, plan, times and teams in Tab Settings, and move on to the next plan each week. See [the setup guide](../docs/INTEGRATIONS.md#planning-center-pco).
 - PCO Rundown, with the Mac's columns, layout and leader settings, and a highlight on the current LIVE item. Without a connection it keeps showing the last copy and says so.
@@ -40,8 +41,8 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - In PCO Rundown: following timecode, leader photos from a folder, editing My Notes, and dragging columns (their order and widths are set in the inspector).
 - Word files in Document. The picture a Mac saved of one still shows. Photos in Apple's HEIC format don't show.
 - Choosing who a Person tile shows from Planning Center.
-- Selecting several tiles at once, tile groups, and the Arrange commands.
 - Between linked computers: variables, timecode, battery names, a warning when two copies of a dashboard have different automations, and photos from a person photos folder.
+- The Mac's preset sizes for a tile, and dragging a tile to an edge to fill that part of the canvas.
 - Colors and fonts given to single words in a Text module show plain. Editing that text on Windows removes them.
 - The app is always dark. The Mac app can also be light.
 
@@ -85,6 +86,6 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 - Loading a plan isn't an edit: `StorePlan` leaves undo and the unsaved mark alone. `PcoSnapshot` writes a plan field for field as the Mac does, and `RundownColumns` and `PcoLiveReadout` are checked with the Mac tests' numbers.
 - The browser returns from a sign-in by starting Relay again with an `app.relay.pco:` or `app.relay.spotify:` address. That copy hands it to the open one and closes. Google only returns to desktop apps through an address on the PC itself, so for YouTube, Relay listens on `127.0.0.1` until the sign-in ends.
 - Live Transcription uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). `SpeechModel` lists the models with their checksums and licenses. They're too big for the repository, and are never part of a build. The Mac's engines hide some swearing by themselves, and this one doesn't, so the word filters see every word here.
-- `ModuleLayoutPlan` is a port of the Mac's `DashboardModuleLayoutPlan`. Change both together.
+- `ModuleLayoutPlan` is a port of the Mac's `DashboardModuleLayoutPlan`. Change both together. So is `Arrangement`, of `RectArrangement`, `TileDistribution` and `DashboardTilePlacement`.
 - Sharing speaks the Mac's own protocol, so a change to either side can break the other. `src/Relay.Core/Sharing` names the Mac file each part matches. `SharingContractTests` and the Mac's `WindowsSharingContractTests` check both directions with `RelayTests/Fixtures/sharing-from-windows.json` and `sharing-from-mac.json`; `RELAY_UPDATE_FIXTURES=1` rewrites the first.
 - Windows has no Bonjour for apps like this, so `NearbyComputers.cs` sends and reads those messages itself. Windows Firewall has to allow Relay before others can reach it.

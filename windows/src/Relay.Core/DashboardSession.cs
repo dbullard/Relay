@@ -25,7 +25,20 @@ public sealed class DashboardSession
     public DashboardFile? File { get; private set; }
     public string? Path { get; private set; }
     public int TabIndex { get; private set; }
-    public string? SelectedTileId { get; private set; }
+
+    /// <summary>The selected tiles, in the order they were picked.</summary>
+    public IReadOnlyList<string> SelectedTileIds { get; private set; } = [];
+
+    /// <summary>The first selected tile, whose values the inspector shows.</summary>
+    public string? SelectedTileId
+    {
+        get => SelectedTileIds.Count > 0 ? SelectedTileIds[0] : null;
+        private set => SetSelection(value is null ? [] : [value]);
+    }
+
+    /// <summary>The tile group picked in the sidebar, until the selection changes.</summary>
+    public string? SelectedGroupId { get; private set; }
+
     public bool IsLive { get; private set; }
 
     public event Action<SessionChange>? Changed;
@@ -37,6 +50,8 @@ public sealed class DashboardSession
     public string Title => Path is null ? "Untitled" : System.IO.Path.GetFileNameWithoutExtension(Path);
     public TabModel? Tab => File is null ? null : File.Tabs[TabIndex];
     public TileModel? SelectedTile => Tab?.Tile(SelectedTileId);
+    public IReadOnlyList<TileModel> SelectedTiles => Tab?.Tiles.Where(t => IsSelected(t.Id)).ToList() ?? [];
+    public bool IsSelected(string id) => SelectedTileIds.Any(s => Json.SameId(s, id));
     public bool CanEdit => Tab is { } tab && CanChange(tab) && !IsLive;
     private bool CanChange(TabModel tab) => !tab.IsMirror && !IsViewOnly(tab);
 
@@ -92,10 +107,31 @@ public sealed class DashboardSession
 
     public void SelectTile(string? id)
     {
-        if (IsLive || SelectedTileId == id) return;
+        if (IsLive || SelectedGroupId is null && SelectedTileIds.Count <= 1 && SelectedTileId == id) return;
         SelectedTileId = id;
         Changed?.Invoke(SessionChange.Structure);
     }
+
+    public void SelectTiles(IEnumerable<string> ids)
+    {
+        if (IsLive) return;
+        SetSelection([.. ids]);
+        Changed?.Invoke(SessionChange.Structure);
+    }
+
+    /// <summary>Adds a tile to the selection, or takes it out.</summary>
+    public void ToggleTile(string id) => SelectTiles(IsSelected(id) ? SelectedTileIds.Where(s => !Json.SameId(s, id)) : SelectedTileIds.Append(id));
+
+    public void SelectAllTiles() => SelectTiles(Tab?.Tiles.Where(t => !t.IsHidden).Select(t => t.Id) ?? []);
+
+    /// <summary>After an undo, or a change from another computer.</summary>
+    private void ForgetMissingTiles()
+    {
+        if (SelectedTileIds.Any(id => Tab!.Tile(id) is null)) SetSelection([.. SelectedTileIds.Where(id => Tab!.Tile(id) is not null)]);
+        if (SelectedGroupId is not null && Group(SelectedGroupId) is null) SelectedGroupId = null;
+    }
+
+    private void SetSelection(string[] ids) => (SelectedTileIds, SelectedGroupId) = (ids, null);
 
     public void SetLive(bool live)
     {
@@ -144,7 +180,7 @@ public sealed class DashboardSession
         KeepShared(from: File, to: step.File);
         (File, state, lastEditKey) = (step.File, step.State, null);
         TabIndex = Math.Clamp(TabIndex, 0, File.Tabs.Count - 1);
-        if (SelectedTile is null) SelectedTileId = null;
+        ForgetMissingTiles();
         Changed?.Invoke(SessionChange.Structure);
     }
 
@@ -182,12 +218,13 @@ public sealed class DashboardSession
                 TabPatch.Apply(old.Json, TabMerge.Rebase(old.Json, before, next));
                 steps[i] = steps[i] with { State = ++lastState };
             }
-        string? selected = SelectedTile?.Json.ToJsonString();
+        string Selected() => string.Join('\n', SelectedTiles.Select(t => t.Json.ToJsonString()));
+        string selected = Selected();
         TabPatch.Apply(tab.Json, next);
         state = ++lastState;
         lastEditKey = null;
-        if (SelectedTile is null) SelectedTileId = null;
-        Changed?.Invoke(selected is null || SelectedTile?.Json.ToJsonString() != selected ? SessionChange.Structure : SessionChange.Content);
+        ForgetMissingTiles();
+        Changed?.Invoke(selected == "" || Selected() != selected ? SessionChange.Structure : SessionChange.Content);
     }
 
     /// <summary>
@@ -325,19 +362,19 @@ public sealed class DashboardSession
         return best;
     }
 
-    public void DeleteSelectedTile()
+    /// <summary>"Delete Tile", or "Delete Tiles" for several.</summary>
+    private static string Named(string verb, int count) => count == 1 ? $"{verb} Tile" : $"{verb} Tiles";
+
+    public void DeleteSelectedTiles()
     {
-        if (SelectedTile is not { } tile) return;
-        Edit("Delete Tile", () =>
+        var chosen = SelectedTiles;
+        if (chosen.Count == 0) return;
+        Edit(Named("Delete", chosen.Count), () =>
         {
-            string id = tile.Id;
-            Tab!.TileArray.Remove(tile.Json);
-            foreach (var group in (Tab.Json.Arr("tileGroups") ?? []).OfType<JsonObject>().ToList())
+            foreach (var tile in chosen)
             {
-                if (group.Arr("tileIds") is not { } ids) continue;
-                foreach (var entry in ids.Where(n => n is JsonValue v && v.TryGetValue(out string? s) && Json.SameId(s, id)).ToList())
-                    ids.Remove(entry);
-                if (ids.Count == 0) Tab.Json.Arr("tileGroups")!.Remove(group);
+                Tab!.TileArray.Remove(tile.Json);
+                LeaveGroups(tile.Id);
             }
             SelectedTileId = null;
         });
@@ -347,17 +384,66 @@ public sealed class DashboardSession
     /// Only tiles made of modules this app knows: others can hold ids that automations point at, and a
     /// copy with the same ids would make both tiles fire.
     /// </summary>
-    public bool CanDuplicate => CanEdit && SelectedTile is { } t && t.Modules.All(m => m.Kind.OnWindows);
+    public bool CanDuplicate => CanEdit && SelectedTiles is { Count: > 0 } tiles && tiles.All(t => t.Modules.All(m => m.Kind.OnWindows));
 
-    public void DuplicateSelectedTile()
+    public void DuplicateSelectedTiles()
     {
         if (!CanDuplicate) return;
-        var source = SelectedTile!.Json;
-        Edit("Duplicate Tile", () => InsertCopy(source));
+        var sources = SelectedTiles.Select(t => t.Json).ToList();
+        Edit(Named("Duplicate", sources.Count), () => InsertCopies(sources, null));
     }
 
-    public void PlaceSelectedTile(TileRect r, string name, string? key = null) =>
-        Edit(name, () => SelectedTile?.Place(r.X, r.Y, r.Width, r.Height), SessionChange.Structure, key);
+    private static TileRect RectOf(TileModel t) => new(t.X, t.Y, t.Width, t.Height);
+
+    /// <summary>Moves or resizes tiles as one step.</summary>
+    public void PlaceTiles(IReadOnlyList<PlacedTile> tiles, string name, string? key = null)
+    {
+        if (tiles.Count == 0) return;
+        Edit(name, () =>
+        {
+            foreach (var (id, r) in tiles) Tab!.Tile(id)?.Place(r.X, r.Y, r.Width, r.Height);
+        }, SessionChange.Structure, key);
+    }
+
+    public void NudgeSelectedTiles(double dx, double dy) =>
+        PlaceTiles(SelectedTiles.Select(t => new PlacedTile(t.Id, RectOf(t) with { X = t.X + dx, Y = t.Y + dy })).ToList(),
+            Named("Move", SelectedTileIds.Count), "nudge-" + string.Join(',', SelectedTileIds));
+
+    /// <summary>Sets the width or height of every selected tile. Null leaves each tile its own.</summary>
+    public void ResizeSelectedTiles(double? width, double? height) =>
+        PlaceTiles(SelectedTiles.Select(t => new PlacedTile(t.Id, RectOf(t) with { Width = width ?? t.Width, Height = height ?? t.Height })).ToList(),
+            Named("Resize", SelectedTileIds.Count));
+
+    // Arrange. Hidden tiles stay where they are, even when they're part of the selection.
+
+    private List<PlacedTile> Arrangeable => SelectedTiles.Where(t => !t.IsHidden).Select(t => new PlacedTile(t.Id, RectOf(t))).ToList();
+    public bool CanArrange => CanEdit && SelectedTileIds.Count >= 2;
+
+    public void AlignTiles(TileAlignment alignment) => PlaceTiles(Arrangement.Align(Arrangeable, alignment), "Align Tiles");
+    public void DistributeTiles(bool horizontal) => PlaceTiles(Arrangement.Distribute(Arrangeable, horizontal), "Distribute Tiles");
+    public void FillTiles(bool horizontal) => PlaceTiles(Arrangement.Fill(Arrangeable, horizontal), "Fill Tiles");
+
+    public void MatchTileSize(MatchDimension dimension)
+    {
+        if (!CanArrange) return;
+        var (width, height) = File!.CanvasSize(Tab!);
+        PlaceTiles(Arrangement.MatchSize(Arrangeable, dimension, width, height), "Match Tile Size");
+    }
+
+    public void AlignTilesToGrid(double grid) => PlaceTiles(SelectedTiles
+        .Select(t => new PlacedTile(t.Id, RectOf(t) with { X = Snapping.Grid(t.X, grid), Y = Snapping.Grid(t.Y, grid) }))
+        .Where(p => Tab!.Tile(p.Id) is { } t && RectOf(t) != p.Rect).ToList(), "Align to Grid");
+
+    /// <summary>Acts on the selection, or on every visible tile when nothing is selected.</summary>
+    public void ResolveOverlaps(double grid)
+    {
+        if (!CanEdit) return;
+        var (width, height) = File!.CanvasSize(Tab!);
+        var visible = Tab!.Tiles.Where(t => !t.IsHidden).ToList();
+        bool Moves(TileModel t) => SelectedTileIds.Count == 0 || IsSelected(t.Id);
+        PlaceTiles(Arrangement.ResolveOverlaps(visible.Where(Moves).Select(t => new PlacedTile(t.Id, RectOf(t))).ToList(),
+            visible.Where(t => !Moves(t)).Select(RectOf), grid, width, height), "Resolve Overlaps");
+    }
 
     /// <summary>Tiles are drawn in order, so a later one is in front.</summary>
     public void MoveSelectedTile(int by) => Edit(by > 0 ? "Bring Forward" : "Send Backward", () =>
@@ -374,15 +460,30 @@ public sealed class DashboardSession
         if (SelectedTile is { } tile) Edit(name, () => change(tile), kind, key is null ? null : $"{key}-{tile.Id}");
     }
 
-    public void SetTileHidden(string id, bool hidden)
+    /// <summary>Makes the same change to every selected tile.</summary>
+    public void EditTiles(string name, Action<TileModel> change, SessionChange kind = SessionChange.Content, string? key = null)
     {
-        if (Tab?.Tile(id) is not { } tile) return;
-        Edit(hidden ? "Hide Tile" : "Show Tile", () =>
+        var chosen = SelectedTiles;
+        if (chosen.Count == 0) return;
+        Edit(name, () =>
         {
-            tile.IsHidden = hidden;
-            if (hidden && Json.SameId(SelectedTileId, id)) SelectedTileId = null;
+            foreach (var tile in chosen) change(tile);
+        }, kind, key is null ? null : $"{key}-{string.Join(',', SelectedTileIds)}");
+    }
+
+    public void SetTilesHidden(IReadOnlyList<string> ids, bool hidden)
+    {
+        var changed = ids.Select(id => Tab?.Tile(id)).OfType<TileModel>().Where(t => t.IsHidden != hidden).ToList();
+        if (changed.Count == 0) return;
+        Edit(Named(hidden ? "Hide" : "Show", changed.Count), () =>
+        {
+            foreach (var tile in changed) tile.IsHidden = hidden;
+            if (hidden) SetSelection([.. SelectedTileIds.Where(s => !ids.Any(id => Json.SameId(id, s)))]);
         });
     }
+
+    /// <summary>Hides the selected tiles, or shows them when all of them are hidden.</summary>
+    public void ToggleSelectedTilesHidden() => SetTilesHidden(SelectedTileIds, SelectedTiles.Any(t => !t.IsHidden));
 
     public void ShowAllTiles() => Edit("Show Tiles", () =>
     {
@@ -391,30 +492,51 @@ public sealed class DashboardSession
 
     // Copy and paste
 
-    private JsonObject? copiedTile, copiedStyle;
-    public bool HasCopiedTile => copiedTile is not null;
+    private List<JsonObject> copiedTiles = [];
+    private JsonObject? copiedStyle;
+    public bool HasCopiedTiles => copiedTiles.Count > 0;
     public bool HasCopiedStyle => copiedStyle is not null;
 
-    public void CopySelectedTile()
+    public void CopySelectedTiles()
     {
-        if (CanDuplicate) copiedTile = (JsonObject)SelectedTile!.Json.DeepClone();
+        if (CanDuplicate) copiedTiles = SelectedTiles.Select(t => (JsonObject)t.Json.DeepClone()).ToList();
     }
 
-    public void PasteTile()
+    /// <param name="center">Where the middle of the copies goes, such as the pointer. Without it they go where they were copied from, or beside that.</param>
+    public void PasteTiles((double X, double Y)? center = null)
     {
-        if (copiedTile is null || !CanEdit) return;
-        Edit("Paste Tile", () => InsertCopy(copiedTile));
+        if (copiedTiles.Count == 0 || !CanEdit) return;
+        Edit(Named("Paste", copiedTiles.Count), () =>
+        {
+            InsertCopies(copiedTiles, center);
+            foreach (var tile in SelectedTiles) tile.IsHidden = false;
+        });
     }
 
-    private void InsertCopy(JsonObject source)
+    private void InsertCopies(IReadOnlyList<JsonObject> sources, (double X, double Y)? center)
     {
-        var copy = (JsonObject)source.DeepClone();
-        var tile = new TileModel(copy);
-        copy["id"] = Json.NewId();
-        copy["offset"] = Json.Pair(tile.X + 20, tile.Y + 20);
-        foreach (var module in tile.Modules) GiveNewId(module);
-        Tab!.TileArray.Add(copy);
-        SelectedTileId = tile.Id;
+        var (width, height) = File!.CanvasSize(Tab!);
+        var rects = sources.Select(s => RectOf(new TileModel(s))).ToList();
+        var box = Arrangement.Bounds(rects);
+        (double X, double Y) by;
+        if (center is { } middle)
+        {
+            var spot = Arrangement.Inside(box with { X = Math.Round(middle.X - box.Width / 2), Y = Math.Round(middle.Y - box.Height / 2) }, width, height);
+            by = (spot.X - box.X, spot.Y - box.Y);
+        }
+        else by = Arrangement.FreeGroupMove(rects, Tab!.Tiles.Where(t => !t.IsHidden).Select(RectOf).ToList(), width, height) ?? (30, 30);
+        var added = new List<string>();
+        foreach (var source in sources)
+        {
+            var copy = (JsonObject)source.DeepClone();
+            var tile = new TileModel(copy);
+            copy["id"] = Json.NewId();
+            copy["offset"] = Json.Pair(tile.X + by.X, tile.Y + by.Y);
+            foreach (var module in tile.Modules) GiveNewId(module);
+            Tab!.TileArray.Add(copy);
+            added.Add(tile.Id);
+        }
+        SetSelection([.. added]);
     }
 
     private static void GiveNewId(ModuleModel module)
@@ -431,27 +553,94 @@ public sealed class DashboardSession
 
     public void CopyStyle()
     {
-        if (SelectedTile is { } tile) copiedStyle = TileStyles.Read(tile.Json);
+        if (SelectedTileIds.Count == 1 && SelectedTile is { } tile) copiedStyle = TileStyles.Read(tile.Json);
     }
 
     public void PasteStyle()
     {
-        if (copiedStyle is { } style) EditTile("Paste Style", t => TileStyles.Apply(style, t.Json), SessionChange.Structure);
+        if (copiedStyle is { } style) EditTiles("Paste Style", t => TileStyles.Apply(style, t.Json), SessionChange.Structure);
     }
 
     public bool HasDefaultStyle => File?.Root.Obj("defaultTileStyle") is not null;
 
-    public void ResetStyle() => EditTile("Reset Style", t => TileStyles.Apply(
+    public void ResetStyle() => EditTiles("Reset Style", t => TileStyles.Apply(
         File!.Root.Obj("defaultTileStyle") ?? TileStyles.Read(TileModel.Create("", 0, 0, 1, 1, null)), t.Json), SessionChange.Structure);
 
     public void SetDefaultStyle()
     {
-        if (SelectedTile is { } tile)
+        if (SelectedTileIds.Count == 1 && SelectedTile is { } tile)
             EditDocument("Set as Default Style", () => File!.Root["defaultTileStyle"] = TileStyles.Read(tile.Json), SessionChange.Structure);
     }
 
     public void ClearDefaultStyle() =>
         EditDocument("Clear Default Style", () => File!.Root.Remove("defaultTileStyle"), SessionChange.Structure);
+
+    // Tile groups
+
+    public IReadOnlyList<TileGroupModel> Groups =>
+        (Tab?.Json.Arr("tileGroups") ?? []).OfType<JsonObject>().Select(g => new TileGroupModel(g)).ToList();
+
+    private TileGroupModel? Group(string id) => Groups.FirstOrDefault(g => Json.SameId(g.Id, id));
+
+    /// <summary>"Group", then "Group 2" and so on.</summary>
+    public string NextGroupName()
+    {
+        var used = Groups.Select(g => g.Name).ToHashSet();
+        string name = "Group";
+        for (int i = 2; used.Contains(name); i++) name = $"Group {i}";
+        return name;
+    }
+
+    /// <summary>The group's tiles that are still in the tab, in drawing order.</summary>
+    public IReadOnlyList<string> TilesIn(TileGroupModel group)
+    {
+        var ids = group.TileIds;
+        return Tab?.Tiles.Select(t => t.Id).Where(id => ids.Any(g => Json.SameId(g, id))).ToList() ?? [];
+    }
+
+    public void SelectGroup(TileGroupModel group)
+    {
+        var ids = TilesIn(group);
+        if (IsLive || ids.Count == 0) return;
+        SetSelection([.. ids]);
+        SelectedGroupId = group.Id;
+        Changed?.Invoke(SessionChange.Structure);
+    }
+
+    /// <summary>A tile is in one group at a time, so grouping takes it out of any other.</summary>
+    public void GroupSelectedTiles(string name, RelayColor color)
+    {
+        var ids = SelectedTiles.Select(t => t.Id).ToList();
+        if (ids.Count == 0 || string.IsNullOrWhiteSpace(name)) return;
+        Edit("Create Tile Group", () =>
+        {
+            foreach (string id in ids) LeaveGroups(id);
+            if (Tab!.Json.Arr("tileGroups") is not { } groups) Tab.Json["tileGroups"] = groups = [];
+            groups.Add(TileGroupModel.Create(name.Trim(), color, ids));
+        });
+    }
+
+    public void EditGroup(string id, string name, RelayColor color, IReadOnlyList<string> tileIds)
+    {
+        if (tileIds.Count == 0 || string.IsNullOrWhiteSpace(name)) return;
+        Edit("Edit Tile Group", () => Group(id)?.Set(name.Trim(), color, tileIds));
+    }
+
+    public void DeleteGroup(string id) => Edit("Delete Tile Group", () =>
+    {
+        if (Group(id) is { } group) Tab!.Json.Arr("tileGroups")!.Remove(group.Json);
+        if (Json.SameId(SelectedGroupId, id)) SelectedGroupId = null;
+    });
+
+    private void LeaveGroups(string tileId)
+    {
+        foreach (var group in Groups)
+        {
+            if (group.Json.Arr("tileIds") is not { } ids) continue;
+            foreach (var entry in ids.Where(n => n is JsonValue v && v.TryGetValue(out string? s) && Json.SameId(s, tileId)).ToList()) ids.Remove(entry);
+            if (ids.Count == 0) Tab!.Json.Arr("tileGroups")!.Remove(group.Json);
+        }
+    }
 
     // Modules
 

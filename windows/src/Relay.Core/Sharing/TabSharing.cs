@@ -59,7 +59,7 @@ public sealed class TabSharing : IDisposable
     {
         offers = null;
         if (isApplying) return;
-        link.ShowSelection(session.IsLive ? null : session.Tab?.SyncGroup, session.SelectedTileId);
+        link.ShowSelection(session.IsLive ? null : session.Tab?.SyncGroup, session.SelectedTileIds);
         _ = LookSoon();
     }
 
@@ -177,9 +177,9 @@ public sealed class TabSharing : IDisposable
         var incoming = AsHere(snapshot, sent, tab);
         bool watching = !IsMine(tab) && viewOnly.Contains(group.Id);
         var from = history.Base(tab, incoming);
-        string? editing = !watching && !session.IsLive && session.Tab?.SyncGroup == group.Id ? session.SelectedTileId : null;
+        bool editing = !watching && !session.IsLive && session.Tab?.SyncGroup == group.Id;
         // Looked at again as soon as something else is selected.
-        if (TabMerge.Waits(incoming, tab, from, editing)) return;
+        if (editing && session.SelectedTileIds.Any(id => TabMerge.Waits(incoming, tab, from, id))) return;
 
         ledger.Note(snapshot.Version.Revision, group.Id);
         history.Record(incoming, isReceived: true);

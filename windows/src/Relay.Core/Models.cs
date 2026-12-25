@@ -72,7 +72,8 @@ public sealed class TileModel(JsonObject json) : JsonModel(json)
     public void Place(double x, double y, double width, double height)
     {
         Json["offset"] = Relay.Core.Json.Pair(x, y);
-        Json["size"] = Relay.Core.Json.Pair(Math.Max(MinimumSize, width), Math.Max(MinimumSize, height));
+        // A tile with no saved size takes one from its modules on the Mac, so moving it doesn't give it one.
+        if (width != Width || height != Height) Json["size"] = Relay.Core.Json.Pair(Math.Max(MinimumSize, width), Math.Max(MinimumSize, height));
     }
 
     public bool ShowsTitle { get => Json.Bool("showsTitle") ?? false; set => Json["showsTitle"] = value; }
@@ -194,6 +195,32 @@ public sealed class TileModel(JsonObject json) : JsonModel(json)
             ["isHidden"] = false,
         };
         return tile;
+    }
+}
+
+/// <summary>Tiles kept together under a name and color, to select in one click.</summary>
+public sealed class TileGroupModel(JsonObject json) : JsonModel(json)
+{
+    /// <summary>The Mac's blue, which a new group starts with.</summary>
+    public static readonly RelayColor Blue = RelayColor.ForBackgroundStyle("blue");
+
+    public string Name => Json.Str("name") ?? "";
+    public RelayColor Color => RelayColor.From(Json.Obj("color")) ?? Blue;
+    public IReadOnlyList<string> TileIds =>
+        (Json.Arr("tileIds") ?? []).Select(n => n is JsonValue v && v.TryGetValue(out string? s) ? s : null).OfType<string>().ToList();
+
+    public void Set(string name, RelayColor color, IEnumerable<string> tileIds)
+    {
+        Json["name"] = name;
+        Json["color"] = color.ToJson();
+        Json["tileIds"] = new JsonArray([.. tileIds.Select(id => (JsonNode)id)]);
+    }
+
+    public static JsonObject Create(string name, RelayColor color, IEnumerable<string> tileIds)
+    {
+        var group = new TileGroupModel(new JsonObject { ["id"] = Relay.Core.Json.NewId() });
+        group.Set(name, color, tileIds);
+        return group.Json;
     }
 }
 

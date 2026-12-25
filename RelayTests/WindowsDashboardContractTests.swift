@@ -17,6 +17,10 @@ final class WindowsDashboardContractTests: XCTestCase {
         let tiles = payload.tabs[0].tiles
         XCTAssertEqual(tiles.map(\.name), ["Clock", "Notes", "Host", "Service"])
 
+        let group = try XCTUnwrap(payload.tabs[0].tileGroups.first)
+        XCTAssertEqual(group.name, "Front")
+        XCTAssertEqual(group.tileIds, [tiles[0].id, tiles[1].id])
+
         // A tile drops a look it can't read instead of failing, so check that each one arrived.
         let clock = tiles[0]
         XCTAssertEqual(clock.titleStyle?.style, .bar)

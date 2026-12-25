@@ -10,7 +10,7 @@ using Relay.Core;
 
 namespace Relay.Desktop;
 
-/// <summary>The panel on the right that edits the selected tile.</summary>
+/// <summary>The panel on the right that edits the selected tile, or the formatting of several at once.</summary>
 public sealed class Inspector : UserControl
 {
     private readonly DashboardSession session;
@@ -23,6 +23,8 @@ public sealed class Inspector : UserControl
     private readonly ButtonCards buttonCards;
     private bool formatting;
     private string? moduleId, shownTile;
+    /// <summary>The "Mixed" notes on show, each with the check that says whether its value still differs between the selected tiles.</summary>
+    private readonly List<(Control Note, Func<bool> Differs)> mixedNotes = [];
 
     public Inspector(DashboardSession session, Action close, Action addModule, Func<Task<string?>> chooseImage,
         ModuleContext context, Action openTabSettings)
@@ -33,15 +35,22 @@ public sealed class Inspector : UserControl
         moreCards = new(session, context, () => Refresh());
         buttonCards = new(session, context, () => Refresh());
         Width = 380;
-        session.Changed += change => { if (change == SessionChange.Structure && IsVisible) Refresh(); };
+        session.Changed += change =>
+        {
+            if (change == SessionChange.Structure && IsVisible) Refresh();
+            else foreach (var (note, differs) in mixedNotes) note.IsVisible = differs();
+        };
     }
 
     public void Refresh()
     {
         var tile = session.SelectedTile;
-        if (tile?.Id != shownTile)
+        bool several = session.SelectedTileIds.Count > 1;
+        string? shown = tile is null ? null : string.Join(',', session.SelectedTileIds);
+        mixedNotes.Clear();
+        if (shown != shownTile)
         {
-            (shownTile, moduleId) = (tile?.Id, null);
+            (shownTile, moduleId) = (shown, null);
             scroll.Offset = default;
         }
         var offset = scroll.Offset;
@@ -51,12 +60,12 @@ public sealed class Inspector : UserControl
         else
         {
             int index = session.Tab!.TileArray.IndexOf(tile.Json);
-            title = tile.Name.Trim().Length > 0 ? tile.Name.Trim() : $"Tile {index + 1}";
+            title = several ? $"{session.SelectedTileIds.Count} Tiles" : Sidebar.TileTitle(tile, index);
             if (session.Tab.IsMirror)
                 body.Children.Add(Ui.Card("View only", Ui.Wrapped("This tab shows another computer's tab. To change it, open it with Other Computers in the tab bar and choose to edit it together.")));
             else if (session.IsViewOnly(session.Tab))
                 body.Children.Add(Ui.Card("View only", Ui.Wrapped("You chose to only view this tab on this computer. Right-click it in the tab bar to edit it again.")));
-            var editor = formatting ? Formatting(tile) : Modules(tile);
+            var editor = formatting || several ? Formatting(tile, several) : Modules(tile);
             editor.IsEnabled = session.CanEdit;
             body.Children.Add(editor);
         }
@@ -74,7 +83,7 @@ public sealed class Inspector : UserControl
             Refresh();
         });
         tabs.HorizontalAlignment = HorizontalAlignment.Left;
-        var top = new Border { Padding = new(18, 14, 12, 12), Child = Ui.Column(10, Ui.Split(heading, closeButton), tabs) };
+        var top = new Border { Padding = new(18, 14, 12, 12), Child = several ? Ui.Split(heading, closeButton) : Ui.Column(10, Ui.Split(heading, closeButton), tabs) };
         DockPanel.SetDock(top, Dock.Top);
         if (scroll.Parent is Panel old) old.Children.Remove(scroll);
         Content = Ui.Glass(new DockPanel { Children = { top, scroll } });
@@ -387,45 +396,76 @@ public sealed class Inspector : UserControl
 
     private const SessionChange All = SessionChange.Structure;
 
-    private StackPanel Formatting(TileModel tile)
+    /// <summary>Whether a value differs between the selected tiles.</summary>
+    private bool Differs(Func<TileModel, object?> read) => session.SelectedTiles.Select(read).Distinct().Skip(1).Any();
+
+    /// <summary>The selected tiles' value, or nothing when it differs, so that a menu shows no choice picked.</summary>
+    private string Same(Func<TileModel, string> read) => Differs(read) ? "" : read(session.SelectedTile!);
+
+    private TextBlock MixedNote(Func<TileModel, object?> read)
     {
-        void Change(string name, Action<TileModel> change, SessionChange kind = SessionChange.Content) => session.EditTile(name, change, kind, name);
+        var note = Ui.Text("Mixed", 11, 400, Ui.Secondary);
+        note.IsVisible = Differs(read);
+        mixedNotes.Add((note, () => Differs(read)));
+        return note;
+    }
+
+    /// <summary>A setting for every selected tile, with "Mixed" after it while they differ.</summary>
+    private Grid Setting(string label, Control control, Func<TileModel, object?> read) => Ui.Setting(label, Ui.Row(6, control, MixedNote(read)));
+
+    /// <summary>
+    /// The part of a tile's look under a key such as "border". A tile without one first gets a copy of the one
+    /// on show, because Relay for Mac can't read one with parts missing.
+    /// </summary>
+    private static JsonObject Part(TileModel tile, string key, bool has, TileModel shown)
+    {
+        if (!has && shown.Json.Obj(key) is { } whole) tile.Json[key] = whole.DeepClone();
+        return tile.Group(key);
+    }
+
+    private StackPanel Formatting(TileModel tile, bool several)
+    {
+        void Change(string name, Action<TileModel> change, SessionChange kind = SessionChange.Content) => session.EditTiles(name, change, kind, name);
         var title = tile.TitleStyle;
         void Title(string key, JsonNode value, SessionChange kind = SessionChange.Content) =>
             Change("Change Tile Name", t => t.SetTitleStyle(key, value), kind);
+        string NameWeight(TileModel t) => t.Json.Obj("titleStyle")?.Str("fontWeight") ?? "bold";
+        string NameCapitals(TileModel t) => t.TitleStyle.Capitalization ?? "normal";
         bool named = tile.ShowsTitle || tile.Collapse is not null;
 
         var name = Ui.Card("Tile Name",
-            Ui.Field("Tile name", tile.Name, v => Change("Rename Tile", t => t.Name = v), "Name"),
-            Ui.Setting("Show on tile", Ui.Switch("Show tile name", tile.ShowsTitle, on => Change("Show Tile Name", t => t.ShowsTitle = on, All))),
-            !named ? null : Ui.Setting("Style", Ui.Segments([("text", "Text", "The name on the tile's background"), ("bar", "Bar", "The name on a colored strip")],
-                title.IsBar ? "bar" : "text", v => Title("style", v, All))),
-            !named ? null : SliderRow("Size", title.FontSize, 10, 32, 16, "pt", v => Title("fontSize", Math.Round(v))),
-            !named ? null : Ui.Setting("Weight", Ui.Choice("Name weight", Weights, tile.Json.Obj("titleStyle")?.Str("fontWeight") ?? "bold", v => Title("fontWeight", v))),
-            !named ? null : Ui.Setting("Color", Ui.ColorWell("Name color", title.Color, true, c => Title("color", c.ToJson()))),
-            !named ? null : Ui.Setting("Alignment", AlignmentPicker(title.Alignment, v => Title("alignment", v, All))),
-            !named ? null : Ui.Setting("Capitalization", Ui.Choice("Name capitalization", Capitals, title.Capitalization ?? "normal", v => Title("capitalization", v))),
+            several ? null : Ui.Field("Tile name", tile.Name, v => Change("Rename Tile", t => t.Name = v), "Name"),
+            Setting("Show on tile", Ui.Switch("Show tile name", tile.ShowsTitle, on => Change("Show Tile Name", t => t.ShowsTitle = on, All)), t => t.ShowsTitle),
+            !named ? null : Setting("Style", Ui.Segments([("text", "Text", "The name on the tile's background"), ("bar", "Bar", "The name on a colored strip")],
+                Same(t => t.TitleStyle.IsBar ? "bar" : "text"), v => Title("style", v, All)), t => t.TitleStyle.IsBar),
+            !named ? null : SliderRow("Size", title.FontSize, 10, 32, 16, "pt", v => Title("fontSize", Math.Round(v)), t => t.TitleStyle.FontSize),
+            !named ? null : Setting("Weight", Ui.Choice("Name weight", Weights, Same(NameWeight), v => Title("fontWeight", v)), NameWeight),
+            !named ? null : Setting("Color", Ui.ColorWell("Name color", title.Color, true, c => Title("color", c.ToJson())), t => t.TitleStyle.Color),
+            !named ? null : Setting("Alignment", AlignmentPicker(Same(t => JustifyName(t.TitleStyle.Alignment)), v => Title("alignment", v, All)), t => t.TitleStyle.Alignment),
+            !named ? null : Setting("Capitalization", Ui.Choice("Name capitalization", Capitals, Same(NameCapitals), v => Title("capitalization", v)), NameCapitals),
             !named ? null : title.IsBar
-                ? Ui.Setting("Bar color", Ui.ColorWell("Bar color", title.BarColor, true, c => Title("barColor", c.ToJson())))
-                : Ui.Setting("Divider", Ui.Switch("Line under the name", title.ShowsDivider, on => Title("showsDivider", on))),
-            Ui.Setting("Collapse in Live Mode", Ui.Switch("Collapse in Live Mode", tile.Collapse is not null, on => Change("Collapse in Live Mode", t =>
+                ? Setting("Bar color", Ui.ColorWell("Bar color", title.BarColor, true, c => Title("barColor", c.ToJson())), t => t.TitleStyle.BarColor)
+                : Setting("Divider", Ui.Switch("Line under the name", title.ShowsDivider, on => Title("showsDivider", on)), t => t.TitleStyle.ShowsDivider),
+            Setting("Collapse in Live Mode", Ui.Switch("Collapse in Live Mode", tile.Collapse is not null, on => Change("Collapse in Live Mode", t =>
             {
                 if (on) t.Json["collapse"] = "down";
                 else t.Json.Remove("collapse");
-            }, All))),
-            tile.Collapse is null ? null : Ui.Setting("Opens", Ui.Segments([("down", "Down", ""), ("up", "Up", "")], tile.Collapse,
-                v => Change("Collapse in Live Mode", t => t.Json["collapse"] = v, All))));
+            }, All)), t => t.Collapse is not null),
+            tile.Collapse is null ? null : Setting("Opens", Ui.Segments([("down", "Down", ""), ("up", "Up", "")], Same(t => t.Collapse ?? ""),
+                v => Change("Collapse in Live Mode", t => t.Json["collapse"] = v, All)), t => t.Collapse));
 
-        return Ui.Column(12, name, Appearance(tile, Change), SizeCard(tile), Spacing(tile, Change), TextFormatting(tile, Change), StyleButtons());
+        return Ui.Column(12, name, Appearance(tile, Change), SizeCard(tile), Spacing(tile, Change), TextFormatting(tile, Change), StyleButtons(several));
     }
 
     private delegate void ChangeTile(string name, Action<TileModel> change, SessionChange kind = SessionChange.Content);
 
-    private static Border Appearance(TileModel tile, ChangeTile change)
+    private Border Appearance(TileModel tile, ChangeTile change)
     {
         var gradient = tile.Gradient;
         var border = tile.Border;
-        string glow = tile.Json.Obj("glow")?.Str("strength") ?? "off";
+        string GlowStrength(TileModel t) => t.Json.Obj("glow")?.Str("strength") ?? "off";
+        RelayColor GlowColor(TileModel t) => RelayColor.From(t.Json.Obj("glow")?.Obj("color")) ?? RelayColor.White;
+        string glow = GlowStrength(tile);
         var ends = gradient?.Direction switch
         {
             "right" => ("Left", "Right"),
@@ -434,11 +474,11 @@ public sealed class Inspector : UserControl
             _ => ("Top", "Bottom"),
         };
         void Gradient(Action<JsonObject> edit, SessionChange kind = SessionChange.Content) =>
-            change("Change Gradient", t => edit(t.Group("backgroundGradient")), kind);
+            change("Change Gradient", t => edit(Part(t, "backgroundGradient", t.Gradient is not null, tile)), kind);
 
         return Ui.Card("Tile Appearance",
-            gradient is not null ? null : Ui.Setting("Background color", Ui.ColorWell("Background color", tile.BackgroundColor, false, c => change("Change Background Color", t => t.SetBackground(c)))),
-            Ui.Setting("Gradient", Ui.Switch("Gradient background", gradient is not null, on => change("Change Gradient", t =>
+            gradient is not null ? null : Setting("Background color", Ui.ColorWell("Background color", tile.BackgroundColor, false, c => change("Change Background Color", t => t.SetBackground(c))), t => t.BackgroundColor),
+            Setting("Gradient", Ui.Switch("Gradient background", gradient is not null, on => change("Change Gradient", t =>
             {
                 if (!on)
                 {
@@ -449,27 +489,27 @@ public sealed class Inspector : UserControl
                 g["startColor"] = RelayColor.Black.ToJson();
                 g["endColor"] = new RelayColor(0.04, 0.52, 1, 0.28).ToJson();
                 g["direction"] = "down";
-            }, All))),
-            gradient is not { } shown ? null : Ui.Setting("Direction", Ui.Row(6,
+            }, All)), t => t.Gradient is not null),
+            gradient is not { } shown ? null : Setting("Direction", Ui.Row(6,
                 Ui.Choice("Gradient direction", [("down", "Top to bottom"), ("right", "Left to right"), ("downRight", "Top left to bottom right"), ("downLeft", "Top right to bottom left")],
-                    shown.Direction, v => Gradient(g => g["direction"] = v, All)),
+                    Same(t => t.Gradient?.Direction ?? ""), v => Gradient(g => g["direction"] = v, All)),
                 Ui.Glyph(Icons.Swap, "Swap gradient colors", () => Gradient(g =>
                 {
                     g["startColor"] = shown.End.ToJson();
                     g["endColor"] = shown.Start.ToJson();
-                }, All)))),
-            gradient is not { } from ? null : Ui.Setting(ends.Item1, Ui.ColorWell($"Gradient {ends.Item1.ToLower()} color", from.Start, true, c => Gradient(g => g["startColor"] = c.ToJson()))),
-            gradient is not { } to ? null : Ui.Setting(ends.Item2, Ui.ColorWell($"Gradient {ends.Item2.ToLower()} color", to.End, true, c => Gradient(g => g["endColor"] = c.ToJson()))),
-            SliderRow("Opacity", tile.BackgroundOpacity * 100, 20, 100, 100, "%", v => change("Change Opacity", t => t.Json["backgroundOpacity"] = Math.Round(v) / 100)),
-            SliderRow("Corner radius", tile.CornerRadius, 0, 40, 12, "pt", v => change("Change Corner Radius", t => t.CornerRadius = Math.Round(v))),
-            Ui.Setting("Border", Ui.Switch("Tile border", border is not null, on => change("Change Border", t =>
+                }, All))), t => t.Gradient?.Direction),
+            gradient is not { } from ? null : Setting(ends.Item1, Ui.ColorWell($"Gradient {ends.Item1.ToLower()} color", from.Start, true, c => Gradient(g => g["startColor"] = c.ToJson())), t => t.Gradient?.Start),
+            gradient is not { } to ? null : Setting(ends.Item2, Ui.ColorWell($"Gradient {ends.Item2.ToLower()} color", to.End, true, c => Gradient(g => g["endColor"] = c.ToJson())), t => t.Gradient?.End),
+            SliderRow("Opacity", tile.BackgroundOpacity * 100, 20, 100, 100, "%", v => change("Change Opacity", t => t.Json["backgroundOpacity"] = Math.Round(v) / 100), t => t.BackgroundOpacity),
+            SliderRow("Corner radius", tile.CornerRadius, 0, 40, 12, "pt", v => change("Change Corner Radius", t => t.CornerRadius = Math.Round(v)), t => t.CornerRadius),
+            Setting("Border", Ui.Switch("Tile border", border is not null, on => change("Change Border", t =>
             {
                 if (on) t.Json["border"] = new JsonObject { ["color"] = RelayColor.White.Faded(0.35).ToJson(), ["width"] = 2.0 };
                 else t.Json.Remove("border");
-            }, All))),
-            border is not { } line ? null : Ui.Setting("Border color", Ui.ColorWell("Border color", line.Color, true, c => change("Change Border", t => t.Group("border")["color"] = c.ToJson()))),
-            border is not { } edge ? null : SliderRow("Border width", edge.Width, 1, 8, 2, "pt", v => change("Change Border", t => t.Group("border")["width"] = Math.Round(v))),
-            Ui.Setting("Glow", Ui.Choice("Glow", [("off", "Off"), ("soft", "Soft"), ("medium", "Medium"), ("strong", "Strong")], glow, v => change("Change Glow", t =>
+            }, All)), t => t.Border is not null),
+            border is not { } line ? null : Setting("Border color", Ui.ColorWell("Border color", line.Color, true, c => change("Change Border", t => Part(t, "border", t.Border is not null, tile)["color"] = c.ToJson())), t => t.Border?.Color),
+            border is not { } edge ? null : SliderRow("Border width", edge.Width, 1, 8, 2, "pt", v => change("Change Border", t => Part(t, "border", t.Border is not null, tile)["width"] = Math.Round(v)), t => t.Border?.Width),
+            Setting("Glow", Ui.Choice("Glow", [("off", "Off"), ("soft", "Soft"), ("medium", "Medium"), ("strong", "Strong")], Same(GlowStrength), v => change("Change Glow", t =>
             {
                 if (v == "off")
                 {
@@ -479,39 +519,44 @@ public sealed class Inspector : UserControl
                 var g = t.Group("glow");
                 g["color"] ??= new RelayColor(0.04, 0.52, 1).ToJson();
                 g["strength"] = v;
-            }, All))),
-            glow == "off" ? null : Ui.Setting("Glow color", Ui.ColorWell("Glow color",
-                RelayColor.From(tile.Json.Obj("glow")?.Obj("color")) ?? RelayColor.White, true, c => change("Change Glow", t => t.Group("glow")["color"] = c.ToJson()))));
+            }, All)), GlowStrength),
+            glow == "off" ? null : Setting("Glow color", Ui.ColorWell("Glow color",
+                GlowColor(tile), true, c => change("Change Glow", t => Part(t, "glow", t.Glow is not null, tile)["color"] = c.ToJson())), t => GlowColor(t)));
     }
 
     private Border SizeCard(TileModel tile)
     {
-        void Resize(double width, double height) => session.PlaceSelectedTile(new(tile.X, tile.Y, width, height), "Resize Tile");
+        // Sizes that differ start empty, and leaving them empty changes nothing.
+        TextBox Side(string name, Func<TileModel, object?> read, double value, Action<double> resize)
+        {
+            bool differs = Differs(read);
+            return Ui.Number(name, differs ? double.NaN : value, TileModel.MinimumSize, 20000, resize, 64, differs ? "Mixed" : null);
+        }
         return Ui.Card("Tile Size", Ui.Row(8,
-            Ui.Text("Width"), Ui.Number("Tile width", tile.Width, TileModel.MinimumSize, 20000, v => Resize(v, tile.Height), 64),
-            Ui.Text("Height"), Ui.Number("Tile height", tile.Height, TileModel.MinimumSize, 20000, v => Resize(tile.Width, v), 64),
+            Ui.Text("Width"), Side("Tile width", t => t.Width, tile.Width, v => session.ResizeSelectedTiles(v, null)),
+            Ui.Text("Height"), Side("Tile height", t => t.Height, tile.Height, v => session.ResizeSelectedTiles(null, v)),
             Ui.Text("pt", 11, 400, Ui.Secondary)));
     }
 
     private static readonly (string Name, double Edges, double Between)[] Presets = [("Compact", 0, 8), ("Regular", 12, 8), ("Roomy", 20, 16)];
 
-    private static Border Spacing(TileModel tile, ChangeTile change)
+    private Border Spacing(TileModel tile, ChangeTile change)
     {
         double edges = tile.ContentPadding, between = tile.ModuleSpacing;
-        string preset = Presets.FirstOrDefault(p => p.Edges == edges && p.Between == between).Name ?? "Custom";
+        string Preset(TileModel t) => Presets.FirstOrDefault(p => p.Edges == t.ContentPadding && p.Between == t.ModuleSpacing).Name ?? "Custom";
         return Ui.Card("Module Appearance",
-            Ui.Setting("Module layout", Ui.Segments([("vertical", "Vertical", ""), ("horizontal", "Horizontal", "")], tile.IsHorizontal ? "horizontal" : "vertical",
-                v => change("Change Module Layout", t => t.Json["moduleLayout"] = v, All))),
-            Ui.Setting("Spacing", Ui.Choice("Spacing", [("Compact", "Compact"), ("Regular", "Regular"), ("Roomy", "Roomy"), ("Custom", "Custom")], preset, v =>
+            Setting("Module layout", Ui.Segments([("vertical", "Vertical", ""), ("horizontal", "Horizontal", "")], Same(t => t.IsHorizontal ? "horizontal" : "vertical"),
+                v => change("Change Module Layout", t => t.Json["moduleLayout"] = v, All)), t => t.IsHorizontal),
+            Setting("Spacing", Ui.Choice("Spacing", [("Compact", "Compact"), ("Regular", "Regular"), ("Roomy", "Roomy"), ("Custom", "Custom")], Same(Preset), v =>
             {
                 if (Presets.FirstOrDefault(p => p.Name == v) is { Name: not null } chosen) change("Change Spacing", t =>
                 {
                     t.Json["contentPadding"] = chosen.Edges;
                     t.Json["moduleSpacing"] = chosen.Between;
                 }, All);
-            })),
-            SliderRow("Edges", edges, 0, 60, 0, "pt", v => change("Change Spacing", t => t.Json["contentPadding"] = Math.Round(v))),
-            SliderRow("Between", between, 0, 60, 8, "pt", v => change("Change Spacing", t => t.Json["moduleSpacing"] = Math.Round(v))));
+            }), Preset),
+            SliderRow("Edges", edges, 0, 60, 0, "pt", v => change("Change Spacing", t => t.Json["contentPadding"] = Math.Round(v)), t => t.ContentPadding),
+            SliderRow("Between", between, 0, 60, 8, "pt", v => change("Change Spacing", t => t.Json["moduleSpacing"] = Math.Round(v)), t => t.ModuleSpacing));
     }
 
     private static readonly (string, string)[] Weights =
@@ -519,28 +564,34 @@ public sealed class Inspector : UserControl
     private static readonly (string, string)[] Capitals =
         [("normal", "Normal"), ("uppercase", "UPPERCASE"), ("lowercase", "lowercase"), ("titlecase", "Title Case")];
 
-    private static Border AlignmentPicker(Justify value, Action<string> pick) => Ui.Segments(
+    private static Border AlignmentPicker(string value, Action<string> pick) => Ui.Segments(
         [("leading", Icons.AlignStart, "Left"), ("center", Icons.AlignCenter, "Center"), ("trailing", Icons.AlignEnd, "Right")],
-        value switch { Justify.Center => "center", Justify.Trailing => "trailing", _ => "leading" }, pick);
+        value, pick);
 
-    private static Border TextFormatting(TileModel tile, ChangeTile change)
+    private static string JustifyName(Justify value) => value switch { Justify.Center => "center", Justify.Trailing => "trailing", _ => "leading" };
+
+    private Border TextFormatting(TileModel tile, ChangeTile change)
     {
         void Text(string key, JsonNode value, SessionChange kind = SessionChange.Content) => change("Change Text Formatting", t => t.Json[key] = value, kind);
+        string TextWeight(TileModel t) => t.Json.Str("textFontWeight") ?? "semibold";
+        string TextCapitals(TileModel t) => t.TextCapitalization ?? "normal";
+        string TextVertical(TileModel t) => t.Json.Str("textVerticalAlignment") ?? "top";
         return Ui.Card("Text Formatting",
-            SliderRow("Font size", tile.TextFontSize ?? 24, 12, 120, 24, "pt", v => Text("textFontSize", Math.Round(v))),
-            Ui.Setting("Font weight", Ui.Choice("Font weight", Weights, tile.Json.Str("textFontWeight") ?? "semibold", v => Text("textFontWeight", v))),
-            Ui.Setting("Text color", Ui.ColorWell("Text color", tile.TextColor, true, c => Text("textColor", c.ToJson()))),
-            Ui.Setting("Capitalization", Ui.Choice("Capitalization", Capitals, tile.TextCapitalization ?? "normal", v => Text("textCapitalization", v))),
-            Ui.Setting("Alignment", AlignmentPicker(tile.TextJustification, v => Text("textJustification", v, All))),
-            Ui.Setting("Vertical align", Ui.Segments(
+            SliderRow("Font size", tile.TextFontSize ?? 24, 12, 120, 24, "pt", v => Text("textFontSize", Math.Round(v)), t => t.TextFontSize ?? 24),
+            Setting("Font weight", Ui.Choice("Font weight", Weights, Same(TextWeight), v => Text("textFontWeight", v)), TextWeight),
+            Setting("Text color", Ui.ColorWell("Text color", tile.TextColor, true, c => Text("textColor", c.ToJson())), t => t.TextColor),
+            Setting("Capitalization", Ui.Choice("Capitalization", Capitals, Same(TextCapitals), v => Text("textCapitalization", v)), TextCapitals),
+            Setting("Alignment", AlignmentPicker(Same(t => JustifyName(t.TextJustification)), v => Text("textJustification", v, All)), t => t.TextJustification),
+            Setting("Vertical align", Ui.Segments(
                 [("top", Icons.AlignTop, "Top"), ("center", Icons.AlignMiddle, "Middle"), ("bottom", Icons.AlignBottom, "Bottom")],
-                tile.Json.Str("textVerticalAlignment") ?? "top", v => Text("textVerticalAlignment", v, All))),
+                Same(TextVertical), v => Text("textVerticalAlignment", v, All)), TextVertical),
             Ui.Wrapped("These settings apply to all text inside this tile's modules.", 11));
     }
 
-    private Control StyleButtons()
+    private Control StyleButtons(bool several)
     {
-        var row = Ui.Row(8, Ui.Plain("Reset Style", session.ResetStyle), Ui.Plain("Set as Default Style", session.SetDefaultStyle));
+        var row = Ui.Row(8, Ui.Plain(several ? "Reset Style of Tiles" : "Reset Style", session.ResetStyle));
+        if (!several) row.Children.Add(Ui.Plain("Set as Default Style", session.SetDefaultStyle));
         var column = Ui.Column(8, row);
         if (session.HasDefaultStyle) column.Children.Add(Ui.Plain("Clear Default Style", session.ClearDefaultStyle));
         column.Children.Add(Ui.Wrapped("Size, module layout and modules stay. Undo puts the style back.", 11));
@@ -548,7 +599,12 @@ public sealed class Inspector : UserControl
     }
 
     /// <summary>A slider with the number beside it and a button that puts the usual value back.</summary>
-    internal static Grid SliderRow(string label, double value, double min, double max, double usual, string unit, Action<double> changed)
+    /// <summary>For several tiles: <paramref name="read"/> gets the value from each.</summary>
+    private Grid SliderRow(string label, double value, double min, double max, double usual, string unit, Action<double> changed, Func<TileModel, object?> read) =>
+        SliderRow(label, value, min, max, usual, unit, changed, Differs(read), MixedNote(read));
+
+    internal static Grid SliderRow(string label, double value, double min, double max, double usual, string unit, Action<double> changed,
+        bool mixed = false, Control? note = null)
     {
         // A saved value past the slider's end stays as it is until the person moves the slider.
         (min, max) = (Math.Min(min, value), Math.Max(max, value));
@@ -556,8 +612,9 @@ public sealed class Inspector : UserControl
         AutomationProperties.SetName(slider, label);
         bool typing = false;
         TextBox? number = null;
-        number = Ui.Number(label, value, min, max, v =>
+        number = Ui.Number(label, mixed ? double.NaN : value, min, max, v =>
         {
+            mixed = false;
             typing = true;
             slider.Value = v;
             typing = false;
@@ -566,11 +623,26 @@ public sealed class Inspector : UserControl
         slider.PropertyChanged += (_, e) =>
         {
             if (e.Property != RangeBase.ValueProperty || typing) return;
+            mixed = false;
             number.Text = Ui.Format(Math.Round(slider.Value));
             changed(slider.Value);
         };
+        void Reset()
+        {
+            if (slider.Value != usual) slider.Value = usual;
+            else if (mixed)
+            {
+                // The tile on show already has the usual value, but others don't.
+                mixed = false;
+                number.Text = Ui.Format(usual);
+                changed(usual);
+            }
+        }
+        var name = Ui.Column(0, Ui.Text(label));
+        if (note is not null) name.Children.Add(note);
+        name.VerticalAlignment = VerticalAlignment.Center;
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("104,*,46,16,24"), ColumnSpacing = 5 };
-        Control[] cells = [Ui.Text(label), slider, number, Ui.Text(unit, 11, 400, Ui.Secondary), Ui.Glyph(Icons.Reset, $"Reset {label.ToLower()}", () => slider.Value = usual, size: 12)];
+        Control[] cells = [name, slider, number, Ui.Text(unit, 11, 400, Ui.Secondary), Ui.Glyph(Icons.Reset, $"Reset {label.ToLower()}", Reset, size: 12)];
         for (int i = 0; i < cells.Length; i++)
         {
             Grid.SetColumn(cells[i], i);

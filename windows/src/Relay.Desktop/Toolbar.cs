@@ -15,17 +15,48 @@ public sealed record Command(
 {
     /// <summary>Draws a line above this one in the menu.</summary>
     public bool StartsGroup { get; init; }
+    /// <summary>The submenu this is in, such as "Arrange" or "Arrange/Align".</summary>
+    public string? Submenu { get; init; }
+    /// <summary>A shorter name for inside its submenu.</summary>
+    public string? MenuTitle { get; init; }
+    /// <summary>A title that depends on the selection, such as "Delete 3 Tiles".</summary>
+    public Func<string>? Label { get; init; }
+    public string ShownTitle => Label?.Invoke() ?? Title;
     public bool CanRun => Enabled?.Invoke() ?? true;
 
     public MenuItem MenuItem()
     {
         var item = new MenuItem
         {
-            Header = Title, InputGesture = Keys, IsEnabled = CanRun,
+            Header = MenuTitle ?? ShownTitle, InputGesture = Keys, IsEnabled = CanRun,
             Icon = Checked?.Invoke() == true ? Ui.Icon(Icons.Check, 13) : Ui.Icon(Icon, 13, Ui.Secondary),
         };
         item.Click += (_, _) => Run();
         return item;
+    }
+
+    /// <summary>Adds commands to a menu, making the submenus they name. A submenu with nothing to run in it is dimmed.</summary>
+    public static void Fill(ItemCollection menu, IEnumerable<Command> commands)
+    {
+        var submenus = new Dictionary<string, MenuItem>();
+        foreach (var command in commands)
+        {
+            var into = menu;
+            string path = "";
+            foreach (string name in command.Submenu?.Split('/') ?? [])
+            {
+                path += "/" + name;
+                if (!submenus.TryGetValue(path, out var submenu))
+                {
+                    submenus[path] = submenu = new MenuItem { Header = name, IsEnabled = false };
+                    into.Add(submenu);
+                }
+                submenu.IsEnabled |= command.CanRun;
+                into = submenu.Items;
+            }
+            if (command.StartsGroup) into.Add(new Separator());
+            into.Add(command.MenuItem());
+        }
     }
 }
 
@@ -104,11 +135,8 @@ public sealed class Toolbar : UserControl
 
     private void FillMenu(MenuFlyout menu)
     {
-        foreach (var command in commands.Where(c => c.InMenu))
-        {
-            if (command.StartsGroup) menu.Items.Add(new Separator());
-            menu.Items.Add(command.MenuItem());
-        }
+        menu.Items.Clear();
+        Command.Fill(menu.Items, commands.Where(c => c.InMenu));
     }
 
     private Button Tab(DashboardFile file, int index)

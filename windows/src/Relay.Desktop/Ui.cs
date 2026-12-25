@@ -295,17 +295,18 @@ public static class Ui
         return box;
     }
 
-    /// <summary>A number that takes effect on Enter or on leaving the field, and goes back when it isn't a number.</summary>
-    public static TextBox Number(string name, double value, double min, double max, Action<double> changed, double width = 56)
+    /// <summary>A number that takes effect on Enter or on leaving the field, and goes back when it isn't a number.
+    /// NaN stands for a value that differs between tiles: the field starts empty, and leaving it empty changes nothing.</summary>
+    public static TextBox Number(string name, double value, double min, double max, Action<double> changed, double width = 56, string? hint = null)
     {
-        var box = Field(name, Format(value), _ => { });
+        var box = Field(name, Format(value), _ => { }, hint);
         (box.Width, box.MinWidth, box.TextAlignment, box.VerticalAlignment) = (width, 0, TextAlignment.Right, VerticalAlignment.Center);
         void Commit()
         {
             if (double.TryParse(box.Text, out double typed) && double.IsFinite(typed))
             {
                 typed = Math.Clamp(typed, min, max);
-                if (Math.Abs(typed - value) > 0.0001) changed(value = typed);
+                if (!(Math.Abs(typed - value) <= 0.0001)) changed(value = typed);
             }
             box.Text = Format(value);
         }
@@ -314,7 +315,7 @@ public static class Ui
         return box;
     }
 
-    public static string Format(double value) => Math.Round(value, 1).ToString("0.#");
+    public static string Format(double value) => double.IsNaN(value) ? "" : Math.Round(value, 1).ToString("0.#");
 
     public static ComboBox Choice<T>(string name, IReadOnlyList<(T Value, string Label)> choices, T selected, Action<T> pick)
     {
