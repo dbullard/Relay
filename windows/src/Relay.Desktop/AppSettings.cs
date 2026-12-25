@@ -21,6 +21,12 @@ public sealed class AppSettings
     public string? PlanningCenterClientId { get; set; }
     public string? PlanningCenterAccount { get; set; }
 
+    /// <summary>Photos named after people, for tiles that show who's who.</summary>
+    public string? PersonImagesFolder { get; set; }
+
+    /// <summary>Web addresses saved from Webpage tiles.</summary>
+    public List<string> FavoritePages { get; set; } = [];
+
     private string? file;
 
     public static AppSettings Load(string? path = null)
@@ -31,6 +37,7 @@ public sealed class AppSettings
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
         settings ??= new AppSettings();
         settings.Recents ??= [];
+        settings.FavoritePages ??= [];
         settings.file = path;
         return settings;
     }

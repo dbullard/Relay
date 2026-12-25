@@ -51,6 +51,7 @@ public sealed partial class WindowTests : IDisposable
             {
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
             },
+            Web = new() { Create = NewPage },
             Gear = new(new Connections(box: new PlainBox()), gear.Network),
         }) { Width = 1280, Height = 800 };
         window.Show();

@@ -2,18 +2,18 @@
   "version": 5,
   "tabs": [
     {
-      "id": "203C42A1-839E-4CD5-805C-23044B57DEA3",
+      "id": "5089C1DD-C676-4342-9633-4CD2725BBD03",
       "name": "Service",
       "tiles": [
         {
-          "id": "0A70667D-6929-4DBB-8CCC-454F790FA690",
+          "id": "784644E6-409F-4084-BCAF-D168A46CE681",
           "name": "Clock",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "F52F0F16-AFAA-4E39-9B5C-4A1A6E59E819",
+              "id": "AE3C2548-AABF-4038-9D9A-F56E7E9C9542",
               "kind": {
                 "type": "time"
               },
@@ -102,18 +102,18 @@
           "collapse": "down"
         },
         {
-          "id": "3BD8E135-F45A-4A82-97C1-0D9EE6EFD756",
+          "id": "28DFDAF7-54D1-4172-9AE1-7981E3B90285",
           "name": "Notes",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "0788963F-97FE-4EC9-979A-574C3633035C",
+              "id": "89F84293-DA1D-4B60-BC07-6A0DA21B097A",
               "kind": {
                 "type": "text",
                 "text": {
-                  "id": "9C1F2825-AF5E-4A3B-ADA3-11DB453D32AF",
+                  "id": "87AED610-5FE5-4E5C-9F43-5A250E2C3E7B",
                   "content": "Doors at 9:00",
                   "showsHeaderBackground": true,
                   "header": "Notes"
@@ -124,11 +124,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "926B8EAF-DB3D-4C6C-AD7A-A92F2073352E",
+              "id": "9E768056-07CF-4BB6-A580-30A240D4BF1C",
               "kind": {
                 "type": "separator",
                 "separator": {
-                  "id": "89627AF6-2A11-45FB-A471-3A51323BCAC8",
+                  "id": "5B6C4067-3E2C-4BE5-849A-09C2E3A83C80",
                   "thickness": 2,
                   "style": "solid",
                   "color": {
@@ -144,11 +144,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "9E20A2D1-8CDA-42B7-B4AA-A4FD7490390A",
+              "id": "93BCDE86-09E4-44AF-9989-50DCBDFECCF3",
               "kind": {
                 "type": "image",
                 "image": {
-                  "id": "2EB20091-9D1C-4304-A557-282DADD1D5D3",
+                  "id": "3CD2324F-BA04-4A04-AB18-59CC88085027",
                   "contentMode": "fit",
                   "backgroundColor": {
                     "red": 0,
@@ -236,14 +236,14 @@
           }
         },
         {
-          "id": "FC137BFE-0B5C-453A-B6D7-96CED4A70BE0",
+          "id": "13B4A4D3-4E6F-492C-81C5-CAB80EA4DFC8",
           "name": "Host",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "7AF280F9-972F-4FF5-8D0D-B8657D5018E5",
+              "id": "CCDF8D0D-A545-4B5D-A2E4-F87654B14076",
               "kind": {
                 "type": "person",
                 "person": {
@@ -263,7 +263,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "A250B80E-E645-453D-9D3A-A1456035B5BE",
+              "id": "9F6D629C-53D7-4E91-8B77-673F5562E7F7",
               "kind": {
                 "type": "time"
               },
@@ -282,7 +282,7 @@
               }
             },
             {
-              "id": "D1EACAA1-5B35-4EB6-8F21-022EF1F7242C",
+              "id": "822711B4-F422-456A-B7B8-F6E8765F2F42",
               "kind": {
                 "type": "time"
               },
@@ -377,14 +377,14 @@
           }
         },
         {
-          "id": "DFDE05F6-2DD5-4197-8E42-0C79812469F4",
+          "id": "27BAB8DF-8506-4BFC-A602-29AF86FFCDB1",
           "name": "Service",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "109AD834-7FDE-4137-B00D-B1AB7EC12D7D",
+              "id": "ED9E0198-8FDD-4B05-9E8F-3E70E3C32102",
               "kind": {
                 "type": "pcoRundown"
               },
@@ -445,7 +445,7 @@
               }
             },
             {
-              "id": "695A5F58-198B-423D-A161-215A3A29B028",
+              "id": "44FE8A0C-67B0-489E-91F3-6E997C4776D9",
               "kind": {
                 "type": "pcoLive",
                 "pcoLive": {
@@ -533,14 +533,14 @@
           }
         },
         {
-          "id": "8826C43C-BC9F-492B-9819-77F08FEC2FEF",
+          "id": "A962B2AB-2C7D-404C-BA70-98085A89EA76",
           "name": "Screens",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "F40F358A-DA63-4C12-9CD8-9DC85C20B9A2",
+              "id": "EF17967F-BB1E-42D4-A2AD-B121A71EC352",
               "kind": {
                 "type": "proPresenter"
               },
@@ -548,7 +548,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "proPresenterConfig": {
-                "id": "F40F358A-DA63-4C12-9CD8-9DC85C20B9A2",
+                "id": "EF17967F-BB1E-42D4-A2AD-B121A71EC352",
                 "dataMode": "slideCurrentNext",
                 "showPresentationName": true,
                 "showArrangementName": true,
@@ -563,7 +563,7 @@
               }
             },
             {
-              "id": "91762ABA-87EE-422E-9882-FA5252DD7C3D",
+              "id": "160B0A13-2874-425F-A023-B889EA24775D",
               "kind": {
                 "type": "proPresenter"
               },
@@ -571,7 +571,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "proPresenterConfig": {
-                "id": "91762ABA-87EE-422E-9882-FA5252DD7C3D",
+                "id": "160B0A13-2874-425F-A023-B889EA24775D",
                 "dataMode": "timersCurrent",
                 "showPresentationName": true,
                 "showArrangementName": true,
@@ -586,7 +586,7 @@
               }
             },
             {
-              "id": "48F3215B-02FF-4BDA-8E9D-D90E20348D4C",
+              "id": "B572F3C9-80FD-4321-BC4C-35E6C84F7978",
               "kind": {
                 "type": "proPresenter"
               },
@@ -594,7 +594,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "proPresenterConfig": {
-                "id": "48F3215B-02FF-4BDA-8E9D-D90E20348D4C",
+                "id": "B572F3C9-80FD-4321-BC4C-35E6C84F7978",
                 "dataMode": "stageMessage",
                 "showPresentationName": true,
                 "showArrangementName": true,
@@ -626,7 +626,7 @@
               }
             },
             {
-              "id": "2E05499C-FCD2-414E-B6F0-45F9E71DA227",
+              "id": "39A82533-F614-4AF0-8843-76CEE68C7ABA",
               "kind": {
                 "type": "resolume",
                 "resolume": {
@@ -637,7 +637,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "resolumeConfig": {
-                "id": "2E05499C-FCD2-414E-B6F0-45F9E71DA227",
+                "id": "39A82533-F614-4AF0-8843-76CEE68C7ABA",
                 "endpoint": {
                   "host": "127.0.0.1",
                   "port": 8080
@@ -659,7 +659,7 @@
               }
             },
             {
-              "id": "3A95A0C8-F192-4C31-8253-F022F40FF4AA",
+              "id": "F5F74DEE-2DEF-49B6-B275-0F0B402791B5",
               "kind": {
                 "type": "resolume",
                 "resolume": {
@@ -670,7 +670,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "resolumeConfig": {
-                "id": "3A95A0C8-F192-4C31-8253-F022F40FF4AA",
+                "id": "F5F74DEE-2DEF-49B6-B275-0F0B402791B5",
                 "endpoint": {
                   "host": "127.0.0.1",
                   "port": 8080
@@ -692,6 +692,354 @@
           "offset": [
             1120,
             440
+          ],
+          "size": [
+            260,
+            200
+          ],
+          "backgroundStyle": "system",
+          "backgroundOpacity": 1,
+          "cornerRadius": 12,
+          "contentPadding": 0,
+          "showsTitle": true,
+          "isHidden": false,
+          "backgroundGradient": {
+            "startColor": {
+              "red": 0,
+              "green": 0,
+              "blue": 0,
+              "alpha": 1
+            },
+            "endColor": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 0.28
+            },
+            "direction": "downRight"
+          },
+          "border": {
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 0.35
+            },
+            "width": 2
+          },
+          "glow": {
+            "color": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 1
+            },
+            "strength": "medium"
+          },
+          "titleStyle": {
+            "style": "bar",
+            "fontSize": 16,
+            "fontWeight": "bold",
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 1
+            },
+            "alignment": "leading",
+            "capitalization": "normal",
+            "showsDivider": true,
+            "barColor": {
+              "red": 0.12156862745098039,
+              "green": 0.30980392156862746,
+              "blue": 0.5607843137254902,
+              "alpha": 1
+            }
+          }
+        },
+        {
+          "id": "C8D3DC2C-91F0-41BB-BAAF-07228B4F1297",
+          "name": "People",
+          "kind": {
+            "type": "empty"
+          },
+          "modules": [
+            {
+              "id": "F564127F-F8E0-4604-843C-34AC4C3D9C03",
+              "kind": {
+                "type": "rosterPicker",
+                "rosterPicker": {
+                  "id": "858A99A0-B2D6-409B-B51C-95BD98A662CF",
+                  "cachedRosterColumns": [
+                    {
+                      "id": "AAAAAAAA-0000-0000-0000-000000000001",
+                      "title": "Name"
+                    },
+                    {
+                      "id": "AAAAAAAA-0000-0000-0000-000000000002",
+                      "title": "Position"
+                    },
+                    {
+                      "id": "AAAAAAAA-0000-0000-0000-000000000003",
+                      "title": "Team"
+                    },
+                    {
+                      "id": "AAAAAAAA-0000-0000-0000-000000000004",
+                      "title": "Notes"
+                    }
+                  ],
+                  "cachedRosterRows": [
+                    {
+                      "id": "CCCCCCCC-0000-0000-0000-000000000001",
+                      "values": {
+                        "AAAAAAAA-0000-0000-0000-000000000001": "Sam Lee",
+                        "AAAAAAAA-0000-0000-0000-000000000002": "Worship Leader",
+                        "AAAAAAAA-0000-0000-0000-000000000003": "Band",
+                        "AAAAAAAA-0000-0000-0000-000000000004": "Capo 2"
+                      }
+                    },
+                    {
+                      "id": "CCCCCCCC-0000-0000-0000-000000000002",
+                      "values": {
+                        "AAAAAAAA-0000-0000-0000-000000000001": "Jo Park",
+                        "AAAAAAAA-0000-0000-0000-000000000002": "Drums",
+                        "AAAAAAAA-0000-0000-0000-000000000003": "Band",
+                        "AAAAAAAA-0000-0000-0000-000000000004": ""
+                      }
+                    },
+                    {
+                      "id": "CCCCCCCC-0000-0000-0000-000000000003",
+                      "values": {
+                        "AAAAAAAA-0000-0000-0000-000000000001": "Alex Kim",
+                        "AAAAAAAA-0000-0000-0000-000000000002": "Audio",
+                        "AAAAAAAA-0000-0000-0000-000000000003": "Production",
+                        "AAAAAAAA-0000-0000-0000-000000000004": "Doors at 7:30"
+                      }
+                    }
+                  ],
+                  "header": "Picker",
+                  "showsHeaderBackground": true,
+                  "showsColumnName": true,
+                  "showsRowNumber": false,
+                  "selectedRosterID": "BBBBBBBB-0000-0000-0000-000000000001",
+                  "selectedColumnID": "AAAAAAAA-0000-0000-0000-000000000001",
+                  "selectedRowID": "CCCCCCCC-0000-0000-0000-000000000001"
+                }
+              },
+              "order": 0,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            },
+            {
+              "id": "029F6EA0-52D3-4280-8656-C3C2196B9761",
+              "kind": {
+                "type": "rosterTeamAssignments"
+              },
+              "order": 1,
+              "paddingTop": 0,
+              "paddingBottom": 0,
+              "rosterTeamAssignmentsConfig": {
+                "sortMode": "teamName",
+                "groupByTeam": true,
+                "showHeader": true,
+                "extras": {
+                  "byRowID": {},
+                  "showPersonAvatars": true
+                },
+                "selectedRosterID": "BBBBBBBB-0000-0000-0000-000000000001",
+                "nameColumnID": "AAAAAAAA-0000-0000-0000-000000000001",
+                "notesColumnID": "AAAAAAAA-0000-0000-0000-000000000004"
+              }
+            },
+            {
+              "id": "18FA7173-3242-45AD-B3BC-69BCFF2ED824",
+              "kind": {
+                "type": "pcoTeamAssignments"
+              },
+              "order": 2,
+              "paddingTop": 0,
+              "paddingBottom": 0,
+              "pcoConfig": {
+                "showHeader": false,
+                "showServiceRundown": false,
+                "showTeamAssignments": true,
+                "teamExtras": {
+                  "byKey": {
+                    "pid:7": {
+                      "assignments": [
+                        {
+                          "id": "6770CB9C-DEC8-4441-A327-4033268887B2",
+                          "assignmentTypeID": "mic",
+                          "itemRef": {
+                            "kind": "wireless",
+                            "wireless": {
+                              "vendor": "shure",
+                              "deviceID": "11111111-2222-3333-4444-555555555555",
+                              "channelIndex": 1,
+                              "deviceName": "Rack",
+                              "channelName": "Lead"
+                            }
+                          }
+                        },
+                        {
+                          "id": "4FEDCB41-5302-42F8-B167-E79C0D843334",
+                          "assignmentTypeID": "notes",
+                          "itemRef": {
+                            "kind": "text",
+                            "text": "Stand 2"
+                          }
+                        }
+                      ],
+                      "suppressedTypeIDs": [
+                        "iem"
+                      ]
+                    }
+                  },
+                  "roleRulesByPosition": {
+                    "vocals": {
+                      "assignments": [
+                        {
+                          "id": "876237CD-2CF8-4F6D-AB48-22F66B9C3A36",
+                          "assignmentTypeID": "roster.AAAAAAAA-0000-0000-0000-000000000004",
+                          "itemRef": {
+                            "kind": "rosterColumn",
+                            "columnID": "AAAAAAAA-0000-0000-0000-000000000004",
+                            "columnTitle": "Pack",
+                            "rowID": "CCCCCCCC-0000-0000-0000-000000000001",
+                            "text": "4"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "showPersonAvatars": true,
+                  "personPhotoSource": "localThenPlanningCenter"
+                },
+                "showTeamMemberStatus": false,
+                "useStatusStyledAssignmentCards": true,
+                "hideDeclinedAssignments": true,
+                "teamAssignmentSortMode": "scheduleTime",
+                "assignmentTwoColumnThreshold": 8,
+                "teamName": "Band||Tech"
+              }
+            }
+          ],
+          "moduleLayout": "vertical",
+          "offset": [
+            560,
+            220
+          ],
+          "size": [
+            260,
+            200
+          ],
+          "backgroundStyle": "system",
+          "backgroundOpacity": 1,
+          "cornerRadius": 12,
+          "contentPadding": 0,
+          "showsTitle": true,
+          "isHidden": false,
+          "backgroundGradient": {
+            "startColor": {
+              "red": 0,
+              "green": 0,
+              "blue": 0,
+              "alpha": 1
+            },
+            "endColor": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 0.28
+            },
+            "direction": "downRight"
+          },
+          "border": {
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 0.35
+            },
+            "width": 2
+          },
+          "glow": {
+            "color": {
+              "red": 0.04,
+              "green": 0.52,
+              "blue": 1,
+              "alpha": 1
+            },
+            "strength": "medium"
+          },
+          "titleStyle": {
+            "style": "bar",
+            "fontSize": 16,
+            "fontWeight": "bold",
+            "color": {
+              "red": 1,
+              "green": 1,
+              "blue": 1,
+              "alpha": 1
+            },
+            "alignment": "leading",
+            "capitalization": "normal",
+            "showsDivider": true,
+            "barColor": {
+              "red": 0.12156862745098039,
+              "green": 0.30980392156862746,
+              "blue": 0.5607843137254902,
+              "alpha": 1
+            }
+          }
+        },
+        {
+          "id": "1E32358F-4CD8-408E-90F1-49A45689C4CB",
+          "name": "Pages",
+          "kind": {
+            "type": "empty"
+          },
+          "modules": [
+            {
+              "id": "C7FC0EA5-6054-401C-9BEB-5B98E4D1C718",
+              "kind": {
+                "type": "webpage",
+                "webpage": {
+                  "id": "EA43D088-331B-471C-9122-995F77A1BF5A",
+                  "urlString": "https://example.com",
+                  "refreshIntervalSeconds": 60,
+                  "sessionMode": "privateSession",
+                  "renderMode": "mobile",
+                  "allowInteractionInLiveMode": true
+                }
+              },
+              "order": 0,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            },
+            {
+              "id": "61C0F70B-1EE9-44D8-869E-CA498C87F5A9",
+              "kind": {
+                "type": "document",
+                "document": {
+                  "id": "F068CC88-B8F6-4959-A539-E80BF978B5F8",
+                  "selectedPageIndex": 1,
+                  "cachedFilePath": "C:\\Relay\\plot.pdf",
+                  "displayName": "plot.pdf",
+                  "pdfPageCount": 2,
+                  "snapshotImageData": "iVBORw0KGgo=",
+                  "snapshotPixelSize": 1000
+                }
+              },
+              "order": 1,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            }
+          ],
+          "moduleLayout": "vertical",
+          "offset": [
+            1120,
+            220
           ],
           "size": [
             260,
@@ -1105,7 +1453,7 @@
       ],
       "pcoCachedTeamAssignments": [
         {
-          "id": "0521ADF5-2847-46E6-A12F-D9D0EDD5A39F",
+          "id": "5B80D25C-5B6E-49EC-ABD8-69263E881EC8",
           "positionName": "Host",
           "personName": "Sam Lee",
           "status": "confirmed",
@@ -1113,7 +1461,7 @@
           "teamName": "Production"
         },
         {
-          "id": "480DEB31-0900-47A6-8E37-3760E5270A69",
+          "id": "4794FC91-3C6C-4862-85D3-12627393C514",
           "positionName": "Vocals",
           "personName": "Robin Cruz",
           "status": "confirmed",
@@ -1121,7 +1469,7 @@
           "teamName": "Band"
         },
         {
-          "id": "F1BFE43A-C547-44AE-BE2F-F02CA0876CA9",
+          "id": "8A1F4B14-4B8E-47B5-AF62-0F415D02B092",
           "positionName": "Vocals",
           "personName": "Jo Park",
           "status": "pending",
@@ -1129,7 +1477,7 @@
           "teamName": "Band"
         },
         {
-          "id": "3AFE9DA7-29C7-45CD-88EA-1B501DEECBDB",
+          "id": "595029A6-E80E-499B-9F55-5C96570D3919",
           "positionName": "Vocals",
           "personName": "Kit Moss",
           "status": "declined",
@@ -1157,29 +1505,89 @@
           "Drums"
         ],
         "Production": []
-      }
+      },
+      "attachedRosterIDs": [
+        "BBBBBBBB-0000-0000-0000-000000000001"
+      ],
+      "defaultPeopleRosterID": "BBBBBBBB-0000-0000-0000-000000000001"
     },
     {
-      "id": "7AEBD062-6F53-4850-A050-51B2B96A7CA5",
+      "id": "1CC4E3B1-E645-413A-92D4-5E747DF70191",
       "name": "Tab 2",
       "tiles": [],
       "automationMode": "universal",
+      "attachedRosterIDs": [
+        "BBBBBBBB-0000-0000-0000-000000000001"
+      ],
       "canvasSize": [
         1280,
         720
       ]
     }
   ],
-  "rosters": [],
+  "rosters": [
+    {
+      "id": "BBBBBBBB-0000-0000-0000-000000000001",
+      "name": "Sunday Team",
+      "kind": "people",
+      "columns": [
+        {
+          "id": "AAAAAAAA-0000-0000-0000-000000000001",
+          "title": "Name"
+        },
+        {
+          "id": "AAAAAAAA-0000-0000-0000-000000000002",
+          "title": "Position"
+        },
+        {
+          "id": "AAAAAAAA-0000-0000-0000-000000000003",
+          "title": "Team"
+        },
+        {
+          "id": "AAAAAAAA-0000-0000-0000-000000000004",
+          "title": "Notes"
+        }
+      ],
+      "rows": [
+        {
+          "id": "CCCCCCCC-0000-0000-0000-000000000001",
+          "values": {
+            "AAAAAAAA-0000-0000-0000-000000000001": "Sam Lee",
+            "AAAAAAAA-0000-0000-0000-000000000002": "Worship Leader",
+            "AAAAAAAA-0000-0000-0000-000000000003": "Band",
+            "AAAAAAAA-0000-0000-0000-000000000004": "Capo 2"
+          }
+        },
+        {
+          "id": "CCCCCCCC-0000-0000-0000-000000000002",
+          "values": {
+            "AAAAAAAA-0000-0000-0000-000000000001": "Jo Park",
+            "AAAAAAAA-0000-0000-0000-000000000002": "Drums",
+            "AAAAAAAA-0000-0000-0000-000000000003": "Band",
+            "AAAAAAAA-0000-0000-0000-000000000004": ""
+          }
+        },
+        {
+          "id": "CCCCCCCC-0000-0000-0000-000000000003",
+          "values": {
+            "AAAAAAAA-0000-0000-0000-000000000001": "Alex Kim",
+            "AAAAAAAA-0000-0000-0000-000000000002": "Audio",
+            "AAAAAAAA-0000-0000-0000-000000000003": "Production",
+            "AAAAAAAA-0000-0000-0000-000000000004": "Doors at 7:30"
+          }
+        }
+      ]
+    }
+  ],
   "selectedTabIndex": 0,
   "canvasGuides": [
     {
-      "id": "98E45270-F7F4-4BBE-B54F-A271E4FB85C1",
+      "id": "64E9C5DA-DF0F-4FD5-96DC-F18C7F089A52",
       "orientation": "vertical",
       "position": 960
     },
     {
-      "id": "70E99CD5-D8B0-41A6-9226-2EE0C31F1AEA",
+      "id": "466122E7-AB93-473C-8036-02BBEA2A038D",
       "orientation": "horizontal",
       "position": 540
     }

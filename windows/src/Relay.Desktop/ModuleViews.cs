@@ -25,8 +25,32 @@ public sealed class ModuleContext
     /// <summary>The app's other connections. The window sets it before anything is drawn.</summary>
     public Gear Gear { get; set; } = null!;
 
+    /// <summary>The open dashboard, for tiles that read its rosters.</summary>
+    public Func<DashboardFile?> File { get; set; } = () => null;
+
+    /// <summary>What this computer remembers, such as favorite pages.</summary>
+    public AppSettings Settings { get; set; } = new();
+    public PeoplePhotos People { get; set; } = new(new());
+    public WebPages Web { get; init; } = new();
+    public Documents Documents { get; init; } = new();
+
+    /// <summary>The team chosen on each PCO Team Assignments tile, by module.</summary>
+    public Dictionary<string, string> TeamTabs { get; } = [];
+
+    /// <summary>What a wireless channel saved in a dashboard is called now, or null while its receiver isn't answering.</summary>
+    public string? ChannelName(System.Text.Json.Nodes.JsonObject channel) => null;
+
     /// <summary>Opens Settings at the page with this name.</summary>
     public Action<string> OpenSettings { get; set; } = _ => { };
+
+    /// <summary>Opens the Rosters window.</summary>
+    public Action OpenRosters { get; set; } = () => { };
+
+    /// <summary>Draws every tile again, for a change the dashboard itself doesn't show.</summary>
+    public Action Redraw { get; set; } = () => { };
+
+    /// <summary>Asks for a file: the title, what it is, and the names to offer, such as "*.pdf".</summary>
+    public Func<string, string, string[], Task<string?>> ChooseFile { get; set; } = (_, _, _) => Task.FromResult<string?>(null);
 
     /// <summary>Asks before a reset in Live Mode, where a stray click would lose the time.</summary>
     public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
@@ -51,6 +75,8 @@ public sealed class ModuleContext
         watches.Clear();
         images.Clear();
         OpenTiles.Clear();
+        TeamTabs.Clear();
+        Web.Clear();
     }
 
     /// <summary>Starts the timers set to run when Live Mode begins, as the Mac app does.</summary>
@@ -67,13 +93,13 @@ public sealed class ModuleContext
 
     public Bitmap? Image(string? path)
     {
-        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
-        var written = File.GetLastWriteTimeUtc(path);
+        if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return null;
+        var written = System.IO.File.GetLastWriteTimeUtc(path);
         if (images.TryGetValue(path, out var known) && known.Written == written) return known.Image;
         Bitmap? image = null;
         try
         {
-            using var stream = File.OpenRead(path);
+            using var stream = System.IO.File.OpenRead(path);
             image = new Bitmap(stream);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { }
@@ -95,6 +121,11 @@ public static class ModuleViews
         "pcoLive" => new LiveView(module, tab, context),
         "proPresenter" => new ProPresenterView(module, tile, context),
         "resolume" => new ResolumeView(module, tile, context),
+        "pcoTeamAssignments" => new TeamAssignmentsView(module, tile, tab, context),
+        "rosterTeamAssignments" => RosterViews.Team(module, tab, context),
+        "rosterPicker" => RosterViews.Picker(module, tile, tab, context),
+        "webpage" => new WebpageView(module, context),
+        "document" => new DocumentView(module, context),
         _ => Unavailable($"{module.Kind.Title} isn't on Windows yet", "It stays in the dashboard and still works in Relay for Mac."),
     };
 

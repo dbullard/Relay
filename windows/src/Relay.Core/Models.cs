@@ -340,6 +340,57 @@ public sealed class ModuleModel(JsonObject json) : JsonModel(json)
         return module;
     }
 
+    public static JsonObject CreatePicker() => Create(new JsonObject
+    {
+        ["type"] = "rosterPicker",
+        ["rosterPicker"] = new JsonObject
+        {
+            ["id"] = Relay.Core.Json.NewId(), ["cachedRosterColumns"] = new JsonArray(), ["cachedRosterRows"] = new JsonArray(), ["header"] = "Picker",
+            ["showsHeaderBackground"] = true, ["showsColumnName"] = true, ["showsRowNumber"] = false,
+        },
+    });
+
+    public static JsonObject CreateRosterTeam()
+    {
+        var module = Create(new JsonObject { ["type"] = "rosterTeamAssignments" });
+        module["rosterTeamAssignmentsConfig"] = new JsonObject
+        {
+            ["sortMode"] = "rosterOrder", ["groupByTeam"] = false, ["showHeader"] = true,
+            ["extras"] = new JsonObject { ["byRowID"] = new JsonObject(), ["showPersonAvatars"] = false },
+        };
+        return module;
+    }
+
+    public static JsonObject CreatePcoTeam()
+    {
+        var module = Create(new JsonObject { ["type"] = "pcoTeamAssignments" });
+        module["pcoConfig"] = new JsonObject
+        {
+            ["showHeader"] = false, ["showServiceRundown"] = false, ["showTeamAssignments"] = true,
+            ["teamExtras"] = new JsonObject
+            {
+                ["byKey"] = new JsonObject(), ["roleRulesByPosition"] = new JsonObject(), ["showPersonAvatars"] = true, ["personPhotoSource"] = "localFolder",
+            },
+        };
+        return module;
+    }
+
+    public static JsonObject CreateWebpage() => Create(new JsonObject
+    {
+        ["type"] = "webpage",
+        ["webpage"] = new JsonObject
+        {
+            ["id"] = Relay.Core.Json.NewId(), ["urlString"] = "", ["refreshIntervalSeconds"] = 0.0, ["sessionMode"] = "rememberLogin",
+            ["renderMode"] = "automatic", ["allowInteractionInLiveMode"] = false,
+        },
+    });
+
+    public static JsonObject CreateDocument() => Create(new JsonObject
+    {
+        ["type"] = "document",
+        ["document"] = new JsonObject { ["id"] = Relay.Core.Json.NewId(), ["selectedPageIndex"] = 0 },
+    });
+
     public static JsonObject CreateSeparator() => Create(new JsonObject
     {
         ["type"] = "separator",

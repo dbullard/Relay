@@ -110,7 +110,7 @@ public sealed class DashboardCanvas : Panel
         {
             // Planning Center tiles read the tab, so a change there redraws every tile. The lists are long and
             // this runs on every step of a drag; they're replaced, never edited, so it's enough to see they're the same ones.
-            string shared = $"{session.IsLive}|{tab.Id}|" + string.Join('|', TabFields.Select(f =>
+            string shared = $"{session.IsLive}|{tab.Id}|{RuntimeHelpers.GetHashCode(session.File!.Root["rosters"])}|" + string.Join('|', TabFields.Select(f =>
                 tab.Json[f] is JsonValue text ? text.ToJsonString() : RuntimeHelpers.GetHashCode(tab.Json[f]).ToString()));
             int index = 0;
             foreach (var tile in tab.Tiles)
@@ -137,9 +137,17 @@ public sealed class DashboardCanvas : Panel
         ApplyViewport();
     }
 
+    /// <summary>For a change outside the dashboard, such as a new folder of photos.</summary>
+    public void RedrawAll()
+    {
+        views.Clear();
+        Refresh();
+    }
+
     private static readonly string[] TabFields =
     [
         "serviceTypeID", "serviceTypeName", "planID", "planTitle", "planDateLabel", "serviceTimeName", "pcoCachedRundownRows", "pcoItemNotes",
+        "teamName", "pcoSnapshotKey", "pcoCachedTeamAssignments", "rosterColumns", "rosterRows", "attachedRosterIDs", "defaultPeopleRosterID",
         "pcoPositionAssignmentCandidates", "pcoAllPositionAssignments", "pcoPositionToTeamName",
     ];
 

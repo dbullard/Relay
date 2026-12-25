@@ -18,7 +18,7 @@ public sealed class Inspector : UserControl
     private readonly Func<Task<string?>> chooseImage;
     private readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly PlanningCenterCards planningCards;
-    private readonly GearCards gearCards;
+    private readonly ModuleCards moreCards;
     private bool formatting;
     private string? moduleId, shownTile;
 
@@ -27,7 +27,7 @@ public sealed class Inspector : UserControl
     {
         (this.session, this.close, this.addModule, this.chooseImage) = (session, close, addModule, chooseImage);
         planningCards = new(session, context.Planning, openTabSettings, () => context.OpenSettings("Planning Center"));
-        gearCards = new(session, context, () => Refresh());
+        moreCards = new(session, context, () => Refresh());
         Width = 380;
         session.Changed += change => { if (change == SessionChange.Structure && IsVisible) Refresh(); };
     }
@@ -153,8 +153,13 @@ public sealed class Inspector : UserControl
             "separator" => SeparatorCards(module),
             "pcoRundown" => planningCards.Rundown(module),
             "pcoLive" => planningCards.Live(module),
-            "proPresenter" => gearCards.ProPresenter(module),
-            "resolume" => gearCards.Resolume(module),
+            "proPresenter" => moreCards.ProPresenter(module),
+            "resolume" => moreCards.Resolume(module),
+            "pcoTeamAssignments" => planningCards.Team(module, moreCards.PhotosNote),
+            "rosterTeamAssignments" => moreCards.RosterTeam(module),
+            "rosterPicker" => moreCards.Picker(module),
+            "webpage" => moreCards.Webpage(module),
+            "document" => moreCards.Document(module),
             _ => (Control[])[Ui.Card(module.Kind.Title, Ui.Wrapped("This module isn't on Windows yet. Its settings are kept as they are for Relay for Mac."))],
         };
         var column = Ui.Column(12, cards);

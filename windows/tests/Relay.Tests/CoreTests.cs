@@ -190,6 +190,7 @@ public static class MadeOnWindows
         });
         PlanningCenterTiles(session, Module);
         GearTiles(session, Module);
+        PeopleTiles(session, Module);
         session.AddGuide(true, 960);
         session.AddGuide(false, 540);
         session.AddTab();
@@ -231,6 +232,49 @@ public static class MadeOnWindows
     }
 
     /// <summary>Modules that show gear on the network, with every choice the sidebar offers.</summary>
+    private static void PeopleTiles(DashboardSession session, Action<JsonObject, Action<ModuleModel>?> add)
+    {
+        var draft = session.File!.Copy();
+        draft.Root.Arr("rosters")!.Add(PeopleTests.People());
+        foreach (var tab in draft.Tabs) Rosters.SetDefault(tab, Rosters.Find(draft, PeopleTests.PeopleId)!, true);
+        session.EditRosters(draft);
+        static JsonObject Item(string type, JsonObject item) => new() { ["id"] = Json.NewId(), ["assignmentTypeID"] = type, ["itemRef"] = item };
+
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "People");
+        add(ModuleModel.CreatePicker(), m =>
+        {
+            var roster = new RosterModel(PeopleTests.People());
+            (m.Settings["selectedRosterID"], m.Settings["selectedColumnID"], m.Settings["selectedRowID"]) = (PeopleTests.PeopleId, PeopleTests.NameId, roster.Rows[0].Id);
+            (m.Settings["cachedRosterColumns"], m.Settings["cachedRosterRows"]) = (roster.ColumnArray.DeepClone(), roster.RowArray.DeepClone());
+        });
+        add(ModuleModel.CreateRosterTeam(), m =>
+        {
+            var c = m.Config("rosterTeamAssignmentsConfig");
+            (c["selectedRosterID"], c["nameColumnID"], c["notesColumnID"], c["sortMode"], c["groupByTeam"]) = (PeopleTests.PeopleId, PeopleTests.NameId, PeopleTests.NotesId, "teamName", true);
+            c.Obj("extras")!["showPersonAvatars"] = true;
+        });
+        add(ModuleModel.CreatePcoTeam(), m =>
+        {
+            var c = m.Config("pcoConfig");
+            (c["showTeamMemberStatus"], c["useStatusStyledAssignmentCards"], c["hideDeclinedAssignments"], c["teamAssignmentSortMode"], c["assignmentTwoColumnThreshold"], c["teamName"]) =
+                (false, true, true, "scheduleTime", 8, "Band||Tech");
+            var extras = TeamGear.Extras(c);
+            extras["personPhotoSource"] = "localThenPlanningCenter";
+            extras["byKey"] = new JsonObject { ["pid:7"] = new JsonObject { ["assignments"] = new JsonArray(
+                Item("mic", new() { ["kind"] = "wireless", ["wireless"] = new JsonObject { ["vendor"] = "shure", ["deviceID"] = "11111111-2222-3333-4444-555555555555", ["channelIndex"] = 1, ["deviceName"] = "Rack", ["channelName"] = "Lead" } }),
+                Item("notes", new() { ["kind"] = "text", ["text"] = "Stand 2" })), ["suppressedTypeIDs"] = new JsonArray("iem") } };
+            extras["roleRulesByPosition"] = new JsonObject { ["vocals"] = new JsonObject { ["assignments"] = new JsonArray(Item($"roster.{PeopleTests.NotesId}",
+                new() { ["kind"] = "rosterColumn", ["columnID"] = PeopleTests.NotesId, ["columnTitle"] = "Pack", ["rowID"] = "CCCCCCCC-0000-0000-0000-000000000001", ["text"] = "4" })) } };
+        });
+        session.AddTile();
+        session.EditTile("x", t => t.Name = "Pages");
+        add(ModuleModel.CreateWebpage(), m => (m.Settings["urlString"], m.Settings["refreshIntervalSeconds"], m.Settings["sessionMode"], m.Settings["renderMode"], m.Settings["allowInteractionInLiveMode"]) =
+            ("https://example.com", 60.0, "privateSession", "mobile", true));
+        add(ModuleModel.CreateDocument(), m => (m.Settings["cachedFilePath"], m.Settings["displayName"], m.Settings["selectedPageIndex"], m.Settings["pdfPageCount"], m.Settings["snapshotImageData"], m.Settings["snapshotPixelSize"]) =
+            ("C:\\Relay\\plot.pdf", "plot.pdf", 1, 2, "iVBORw0KGgo=", 1000));
+    }
+
     private static void GearTiles(DashboardSession session, Action<JsonObject, Action<ModuleModel>?> add)
     {
         const string profile = "11111111-2222-3333-4444-555555555555";

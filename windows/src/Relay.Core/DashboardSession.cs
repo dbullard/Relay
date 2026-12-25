@@ -162,6 +162,7 @@ public sealed class DashboardSession
     public void AddTab() => EditDocument("New Tab", () =>
     {
         File!.TabArray.Add(TabModel.Create($"Tab {File.Tabs.Count + 1}"));
+        foreach (var roster in Rosters.In(File)) Rosters.Attach(File.Tabs[^1], roster.Id, true);
         (TabIndex, SelectedTileId) = (File.Tabs.Count - 1, null);
     }, SessionChange.Structure);
 
@@ -178,6 +179,12 @@ public sealed class DashboardSession
             File.TabArray.Remove(Tab!.Json);
             (TabIndex, SelectedTileId) = (Math.Min(TabIndex, File.Tabs.Count - 1), null);
         });
+    }
+
+    /// <summary>Keeps the rosters from a copy that was being edited. Undo takes the whole visit back at once.</summary>
+    public void EditRosters(DashboardFile edited)
+    {
+        if (File is not null && !Rosters.Same(File, edited)) EditDocument("Edit Rosters", () => Rosters.Take(File, edited), SessionChange.Structure);
     }
 
     // Tiles

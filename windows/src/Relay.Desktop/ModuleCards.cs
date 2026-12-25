@@ -6,8 +6,8 @@ using Relay.Core.Gear;
 
 namespace Relay.Desktop;
 
-/// <summary>The sidebar's settings for the modules that show gear on the network.</summary>
-internal sealed partial class GearCards(DashboardSession session, ModuleContext context, Action refresh)
+/// <summary>The sidebar's settings for the modules added after the first few. Gear on the network is here, the rest beside it.</summary>
+internal sealed partial class ModuleCards(DashboardSession session, ModuleContext context, Action refresh)
 {
     private const SessionChange All = SessionChange.Structure;
     private Gear Gear => context.Gear;

@@ -40,12 +40,17 @@ public sealed class MainWindow : Window
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
         Modules.Gear ??= Gear.Default();
         Modules.OpenSettings = OpenSettings;
+        Modules.OpenRosters = OpenRosters;
+        Modules.File = () => Session.File;
+        (Modules.Settings, Modules.People) = (settings, new(settings));
+        Modules.ChooseFile = ChooseFile;
         Modules.Confirm = async (title, message, confirm) => await modal.Ask(title, message, [confirm]) == 0;
         (Width, Height, MinWidth, MinHeight, Background, WindowStartupLocation) = (1440, 860, 900, 560, Brushes.Black, WindowStartupLocation.CenterScreen);
         Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Relay/Assets/relay.ico")));
 
         commands = BuildCommands();
         canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16) };
+        Modules.Redraw = canvas.RedrawAll;
         inspector = new Inspector(Session, () => ShowInspector(false), PickModule, ChooseImage, Modules, () => OpenTabSettings(true))
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 14, 14),
@@ -127,6 +132,7 @@ public sealed class MainWindow : Window
             new("Delete Tile", Icons.Trash, Session.DeleteSelectedTile, null, Tile, InMenu: false),
             new("Canvas Size…", Icons.Grid, CanvasSize, null, Edit_),
             new("Tab Settings…", Icons.Gear, () => OpenTabSettings(false), null, Edit_),
+            new("Rosters…", Icons.Table, OpenRosters, Key_(Key.R, alt), Editing),
             new("New Tab", Icons.NewTab, Session.AddTab, Key_(Key.T), Editing, InMenu: false),
             new("Rename Tab…", Icons.Pencil, () => RenameTab(Session.TabIndex), null, Edit_, InMenu: false),
             new("Select Previous Tab", Icons.Undo, () => Session.MoveTab(-1), Key_(Key.OemOpenBrackets), Open, InMenu: false),
@@ -310,6 +316,16 @@ public sealed class MainWindow : Window
         modal.Show(new TabSettings(Session, Modules.Planning, planningCenter, () => { modal.Close(); Closed(); }, OpenSettings), Closed);
     }
 
+    public void OpenRosters()
+    {
+        if (!Session.IsOpen || Session.IsLive) return;
+        modal.Show(new RostersPanel(Session.File!, Session.TabIndex, () => ChooseFile("Import Roster", "Spreadsheet", ["*.csv", "*.txt", "*.xlsx"]), edited =>
+        {
+            modal.Close();
+            if (edited is not null) Session.EditRosters(edited);
+        }), () => { });
+    }
+
     public void OpenSettings() => OpenSettings("Planning Center");
 
     /// <param name="page">The name of the page to open at.</param>
@@ -318,6 +334,7 @@ public sealed class MainWindow : Window
     /// <summary>In the Mac app's order. Each connected system has its own page.</summary>
     private IReadOnlyList<SettingsPage> SettingsPages() =>
     [
+        new("General", SettingsPage.General, Icons.Gear, ["photos", "person images", "avatars", "folder"], () => new GeneralSettingsPage(settings, ChooseFolder, canvas.RedrawAll)),
         new("Planning Center", SettingsPage.Connections, Icons.Calendar,
             ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"], () => new PlanningCenterSettings(Modules.Planning)),
         new("ProPresenter", SettingsPage.Connections, Icons.Slides, ["slides", "presentation", "host", "port", "profiles"], () => new ProPresenterSettingsPage(Modules.Gear)),
@@ -623,6 +640,18 @@ public sealed class MainWindow : Window
         if (!await MayDiscard("quitting Relay")) return;
         closing = true;
         Close();
+    }
+
+    private async Task<string?> ChooseFile(string title, string kind, string[] names)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = title, FileTypeFilter = [new(kind) { Patterns = names }] });
+        return files.FirstOrDefault()?.TryGetLocalPath();
+    }
+
+    private async Task<string?> ChooseFolder(string title)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
+        return folders.FirstOrDefault()?.TryGetLocalPath();
     }
 
     private async Task<string?> ChooseImage()
