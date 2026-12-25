@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Relay.Core.Automation;
 
 namespace Relay.Core;
 
@@ -28,6 +29,8 @@ public sealed class DashboardSession
     public bool IsLive { get; private set; }
 
     public event Action<SessionChange>? Changed;
+    /// <summary>Another dashboard opened, or this one closed. Undo doesn't raise it.</summary>
+    public event Action? Opened;
 
     public bool IsOpen => File is not null;
     public bool HasUnsavedChanges => File is not null && state != savedState;
@@ -48,12 +51,14 @@ public sealed class DashboardSession
         redo.Clear();
         state = savedState = ++lastState;
         lastEditKey = null;
+        Opened?.Invoke();
         Changed?.Invoke(SessionChange.Structure);
     }
 
     public void Close()
     {
         (File, Path, SelectedTileId, IsLive) = (null, null, null, false);
+        Opened?.Invoke();
         Changed?.Invoke(SessionChange.Structure);
     }
 
@@ -112,6 +117,7 @@ public sealed class DashboardSession
         redo.Clear();
         (lastEditKey, lastEditAt) = (key, DateTime.UtcNow);
         change();
+        AutomationBoards.MatchButtons(File);
         state = ++lastState;
         Changed?.Invoke(kind);
     }
@@ -155,6 +161,34 @@ public sealed class DashboardSession
         }
         if (stored) Changed?.Invoke(SessionChange.Content);
         return stored;
+    }
+
+    // Automation
+
+    /// <summary>The board Automation View shows for the tab in view. Null for a tab linked to another computer.</summary>
+    public AutomationGraph? Board => File is null || Tab is not { IsLinked: false } tab ? null : AutomationBoards.For(File, tab)?.Graph
+        ?? new AutomationGraph(AutomationGraph.Create());
+
+    public void EditBoard(string name, Action<AutomationGraph> change, SessionChange kind = SessionChange.Structure, string? key = null) =>
+        Edit(name, () => change(AutomationBoards.ForEditing(File!, Tab!)), kind, key);
+
+    /// <summary>
+    /// Keeps what running automations changed, such as a Counter's count, in Live Mode too. It can't be
+    /// undone, and undoing an edit doesn't bring an old count back.
+    /// </summary>
+    /// <param name="tabId">The tab whose own board it is, or null for the board every tab shares.</param>
+    public void StoreAutomation(string? tabId, string nodeId, Action<JsonObject> change, bool isUnsavedChange = true)
+    {
+        if (File is null) return;
+        foreach (var file in undo.Concat(redo).Select(s => s.File).Prepend(File))
+        {
+            if (AutomationBoards.Find(file, tabId) is not { } graph || !graph.Nodes.TryGetValue(nodeId, out var node) || node.Kind.Table is null) continue;
+            change(graph.SettingsToEdit(node));
+        }
+        if (!isUnsavedChange) return;
+        bool wasSaved = !HasUnsavedChanges;
+        savedState = -1;
+        if (wasSaved) Changed?.Invoke(SessionChange.Content);
     }
 
     // Tabs
@@ -323,6 +357,12 @@ public sealed class DashboardSession
     {
         module.Json["id"] = Json.NewId();
         if (module.Settings.ContainsKey("id")) module.Settings["id"] = Json.NewId();
+        // Automations are linked to a button by its id, so a copy starts with none.
+        foreach (var button in (module.Settings.Arr("buttons") ?? []).OfType<JsonObject>())
+        {
+            button["id"] = Json.NewId();
+            foreach (var action in (button.Arr("actions") ?? []).OfType<JsonObject>()) action["id"] = Json.NewId();
+        }
     }
 
     public void CopyStyle()

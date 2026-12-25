@@ -257,9 +257,14 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
         Reread();
     }
 
-    public void Remove(IEnumerable<string> ids)
+    /// <summary>Takes nodes away with their links. A node that belongs to a tile goes with its tile instead.</summary>
+    public void Remove(IEnumerable<string> ids) => RemoveNodes(ids.Where(id => Nodes.TryGetValue(id, out var node) && !node.FromTile));
+    public void RemoveTileNodes(IEnumerable<string> ids) => RemoveNodes(ids);
+
+    private void RemoveNodes(IEnumerable<string> ids)
     {
-        var gone = ids.Where(id => Nodes.TryGetValue(id, out var node) && !node.FromTile).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var gone = ids.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (gone.Count == 0) return;
         Unlink(l => FromNode(l) is { } from && gone.Contains(from) || ToNode(l) is { } to && gone.Contains(to));
         foreach (string id in gone)
         {
