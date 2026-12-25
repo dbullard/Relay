@@ -355,7 +355,7 @@ public class SessionTests
     public void Tiles_this_app_cannot_fully_read_are_not_duplicated()
     {
         var session = Open();
-        session.AddTile(module: new JsonObject { ["id"] = "B", ["kind"] = new JsonObject { ["type"] = "button" } });
+        session.AddTile(module: new JsonObject { ["id"] = "B", ["kind"] = new JsonObject { ["type"] = "document" } });
         session.DuplicateSelectedTile();
         Assert.Single(session.Tab!.Tiles);
     }

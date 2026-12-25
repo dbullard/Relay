@@ -647,4 +647,14 @@ public class AutomationRuntimeTests
             OscMessage.Parse(bytes[..random.Next(bytes.Length + 1)]);
         }
     }
+
+    /// <summary>Only reads the names Windows gives, and asks for a destination that can't exist. Nothing is opened or sent.</summary>
+    [Fact]
+    public void Real_midi_ports_can_be_listed()
+    {
+        using var midi = new Relay.Desktop.WindowsMidiPorts();
+        midi.Refresh();
+        Assert.All(midi.Inputs.Concat(midi.Outputs), p => Assert.NotEmpty(p.Name));
+        Assert.False(midi.Send([0x90, 60, 100], -1));
+    }
 }

@@ -22,8 +22,15 @@ public sealed class ModuleContext
     /// <summary>The app's Planning Center connection. The window sets it before anything is drawn.</summary>
     public PlanningCenter Planning { get; set; } = null!;
 
-    /// <summary>Opens Settings at Planning Center.</summary>
-    public Action OpenSettings { get; set; } = () => { };
+    /// <summary>The open dashboard's automations. The window sets it before anything is drawn.</summary>
+    public Automations Automations { get; set; } = null!;
+
+    /// <summary>MIDI devices and where automations send. The window uses the real ones unless a test sets its own.</summary>
+    public IMidiPorts? Midi { get; init; }
+    public Relay.Core.Automation.IAutomationOutput? Output { get; init; }
+
+    /// <summary>Opens Settings at the page with this name.</summary>
+    public Action<string> OpenSettings { get; set; } = _ => { };
 
     /// <summary>Asks before a reset in Live Mode, where a stray click would lose the time.</summary>
     public Func<string, string, string, Task<bool>> Confirm { get; set; } = (_, _, _) => Task.FromResult(true);
@@ -90,6 +97,7 @@ public static class ModuleViews
         "separator" => new SeparatorView(module, tile),
         "pcoRundown" => new RundownView(module, tile, tab, context),
         "pcoLive" => new LiveView(module, tab, context),
+        "button" => new ButtonView(module, tile, context),
         _ => Unavailable($"{module.Kind.Title} isn't on Windows yet", "It stays in the dashboard and still works in Relay for Mac."),
     };
 

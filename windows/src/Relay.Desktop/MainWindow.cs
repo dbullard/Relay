@@ -10,13 +10,17 @@ using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Relay.Core;
+using Relay.Core.Automation;
+using KeyModifiers = Avalonia.Input.KeyModifiers;
 
 namespace Relay.Desktop;
 
-public sealed class MainWindow : Window
+public sealed class MainWindow : Window, IAutomationHost
 {
     private readonly AppSettings settings;
     private readonly DashboardCanvas canvas;
+    private readonly AutomationView automation;
+    private readonly AutomationControls automationControls;
     private readonly Toolbar toolbar;
     private readonly Sidebar sidebar;
     private readonly Inspector inspector;
@@ -27,6 +31,7 @@ public sealed class MainWindow : Window
     private readonly DispatcherTimer bannerTimer = new() { Interval = TimeSpan.FromSeconds(2.5) }, hideTimer = new() { Interval = TimeSpan.FromSeconds(1.5) };
     private readonly List<Command> commands;
     private WindowState stateBeforeLive;
+    private readonly HashSet<Key> heldKeys = [];
     private bool addMenuOpen, closing, busy, fitPending;
 
     public DashboardSession Session { get; } = new();
@@ -38,6 +43,8 @@ public sealed class MainWindow : Window
         this.settings = settings;
         Modules = modules ?? new ModuleContext();
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
+        var midi = Modules.Midi ?? new WindowsMidiPorts();
+        Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, Modules.Output ?? new AutomationOutput(midi));
         Modules.OpenSettings = OpenSettings;
         Modules.Confirm = async (title, message, confirm) => await modal.Ask(title, message, [confirm]) == 0;
         (Width, Height, MinWidth, MinHeight, Background, WindowStartupLocation) = (1440, 860, 900, 560, Brushes.Black, WindowStartupLocation.CenterScreen);
@@ -45,7 +52,9 @@ public sealed class MainWindow : Window
 
         commands = BuildCommands();
         canvas = new DashboardCanvas(Session, Modules, settings) { Covered = new(16, 84, 16, 16) };
-        inspector = new Inspector(Session, () => ShowInspector(false), PickModule, ChooseImage, Modules.Planning, () => OpenTabSettings(true), OpenSettings)
+        automation = new AutomationView(Modules.Automations, Modules, settings, AddNode) { IsVisible = false, Covered = canvas.Covered };
+        automationControls = new AutomationControls(Modules.Automations, (title, message, choices) => modal.Ask(title, message, choices, cancel: false));
+        inspector = new Inspector(Session, () => ShowInspector(false), PickModule, ChooseImage, Modules, () => OpenTabSettings(true))
         {
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 14, 14),
         };
@@ -54,8 +63,8 @@ public sealed class MainWindow : Window
             IsVisible = false, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(14, 82, 0, 14),
         };
         toolbar = new Toolbar(Session, commands,
-            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false)),
-            () => new(sidebar!.IsVisible, inspector.IsVisible))
+            new(() => ShowSidebar(!sidebar.IsVisible), () => ShowInspector(!inspector.IsVisible), Session.AddTab, ToggleLive, RenameTab, DeleteTab, CanvasSize, () => OpenTabSettings(false), ShowAutomation),
+            () => new(sidebar!.IsVisible, inspector.IsVisible, automation.IsVisible), Modules.Automations)
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new(14, 12), MaxWidth = 1100,
         };
@@ -74,18 +83,25 @@ public sealed class MainWindow : Window
         revealHandle.PointerEntered += (_, _) => RevealToolbar();
         revealHandle.PointerPressed += (_, _) => RevealToolbar();
 
-        Content = new Panel { Children = { canvas, zoomBar, corner, sidebar, toolbar, revealHandle, inspector, banner, modal } };
+        Content = new Panel { Children = { canvas, automation, automationControls, zoomBar, corner, sidebar, toolbar, revealHandle, inspector, banner, modal } };
 
         canvas.OpenInspector += () => ShowInspector(true);
         canvas.TileMenuRequested += (_, _) => TileMenu(canvas);
-        canvas.ViewportChanged += () => zoomLabel.Text = $"{canvas.Zoom * 100:0}%";
+        canvas.ViewportChanged += ShowZoom;
+        automation.ViewportChanged += ShowZoom;
         canvas.SizeChanged += (_, _) => { if (fitPending) { fitPending = false; canvas.Fit(); } };
         Session.Changed += _ => UpdateChrome();
+        Modules.Automations.Runtime.HeldChanged += toolbar.Refresh;
+        AutomationSandbox.Shared.Switched += OnSandbox;
         toolbar.PointerExited += (_, _) => { if (HidesToolbar) hideTimer.Start(); };
         toolbar.PointerEntered += (_, _) => hideTimer.Stop();
+        // Above Automations Held, the sandbox and its log, never over their buttons.
+        automationControls.SizeChanged += (_, e) => banner.Margin = new(0, 0, 0, 70 + e.NewSize.Height);
         bannerTimer.Tick += (_, _) => { bannerTimer.Stop(); banner.IsVisible = false; };
         hideTimer.Tick += (_, _) => { hideTimer.Stop(); toolbar.IsVisible = !HidesToolbar; UpdateHandle(); };
         AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, (_, e) => heldKeys.Remove(e.Key), RoutingStrategies.Tunnel, true);
+        Deactivated += (_, _) => heldKeys.Clear();
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DropEvent, (_, e) =>
         {
@@ -134,12 +150,17 @@ public sealed class MainWindow : Window
             new("Select Last Tab", Icons.Redo, () => Session.SelectTab(Session.File!.Tabs.Count - 1), Key_(Key.OemCloseBrackets, alt), Open, InMenu: false),
             new("Show Sidebar", Icons.Sidebar, () => ShowSidebar(!sidebar!.IsVisible), Key_(Key.S, alt), Editing, () => sidebar!.IsVisible, false),
             new("Show Inspector", Icons.Inspector, () => ShowInspector(!inspector!.IsVisible), Key_(Key.I, alt), Editing, () => inspector!.IsVisible, false),
-            new("Zoom In", Icons.ZoomIn, () => canvas!.ZoomTo(canvas.Zoom + DashboardCanvas.ZoomStep), Key_(Key.OemPlus), Editing, InMenu: false),
-            new("Zoom Out", Icons.ZoomOut, () => canvas!.ZoomTo(canvas.Zoom - DashboardCanvas.ZoomStep), Key_(Key.OemMinus), Editing, InMenu: false),
-            new("Actual Size", Icons.Search, () => canvas!.ZoomTo(1), Key_(Key.D0), Editing, InMenu: false),
-            new("Fit Canvas", Icons.Fit, () => canvas!.Fit(), null, Editing, InMenu: false),
+            new("Canvas View", Icons.Grid, () => ShowAutomation(false), Key_(Key.D1), Open, () => !automation!.IsVisible, false),
+            new("Automation View", Icons.Swap, () => ShowAutomation(true), Key_(Key.D2), Open, () => automation!.IsVisible, false),
+            new("Zoom In", Icons.ZoomIn, () => ZoomTo(Zoom + DashboardCanvas.ZoomStep), Key_(Key.OemPlus), Editing, InMenu: false),
+            new("Zoom Out", Icons.ZoomOut, () => ZoomTo(Zoom - DashboardCanvas.ZoomStep), Key_(Key.OemMinus), Editing, InMenu: false),
+            new("Actual Size", Icons.Search, () => ZoomTo(1), Key_(Key.D0), Editing, InMenu: false),
+            new("Fit Canvas", Icons.Fit, Fit, null, Editing, InMenu: false),
             new("Auto-hide Toolbar", Icons.EyeOff, ToggleAutoHide, Key_(Key.T, alt), null, () => settings.AutoHideToolbar) { StartsGroup = true },
             new("Live Mode", Icons.PlaySquare, ToggleLive, Key_(Key.L), Open, () => Session.IsLive) { StartsGroup = true },
+            new("Hold Automations", Icons.Pause, () => Modules.Automations.Runtime.SetHeld(!Modules.Automations.Runtime.IsHeld), KeyGesture.Parse(AutomationControls.HoldKeys), Open,
+                () => Modules.Automations.Runtime.IsHeld),
+            new("Sandbox Mode", NodeIcons.TestTube, () => AutomationSandbox.Shared.SetOn(!AutomationSandbox.Shared.IsOn), null, Open, () => AutomationSandbox.Shared.IsOn),
             new("Snap to Grid", Icons.Grid, () => Toggle(s => s.SnapToGrid = !s.SnapToGrid), Key_(Key.OemQuotes, shift), null, () => settings.SnapToGrid),
             new("Show Grid", Icons.Grid, () => Toggle(s => s.ShowGrid = !s.ShowGrid), Key_(Key.OemQuotes), null, () => settings.ShowGrid),
             new("Show Guides", Icons.GuideV, () => Toggle(s => s.ShowGuides = !s.ShowGuides), Key_(Key.OemSemicolon), null, () => settings.ShowGuides),
@@ -152,10 +173,34 @@ public sealed class MainWindow : Window
         change(settings);
         settings.Save();
         canvas.Refresh();
+        if (automation.IsVisible) automation.Refresh(SessionChange.Content);
+    }
+
+    // The zoom buttons work on whichever view is showing.
+    private double Zoom => automation.IsVisible ? automation.Zoom : canvas.Zoom;
+    private void ShowZoom() => zoomLabel.Text = $"{Zoom * 100:0}%";
+
+    private void ZoomTo(double value)
+    {
+        if (automation.IsVisible) automation.ZoomTo(value);
+        else canvas.ZoomTo(value);
+    }
+
+    private void Fit()
+    {
+        if (automation.IsVisible) automation.Fit();
+        else canvas.Fit();
     }
 
     private void OnShortcut(object? sender, KeyEventArgs e)
     {
+        bool isRepeat = !heldKeys.Add(e.Key);
+        if (automation.IsRecording && e.Key != Key.Escape)
+        {
+            automation.RecordKey(KeyName(e.Key), Held(e.KeyModifiers));
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             e.Handled = Escape();
@@ -163,7 +208,17 @@ public sealed class MainWindow : Window
         }
         if (modal.IsOpen) return;
         bool typing = FocusManager?.GetFocusedElement() is TextBox;
-        if (e.KeyModifiers == KeyModifiers.Control && !typing)
+        // A Keystroke Trigger fires without taking the key from what else uses it, as on the Mac.
+        if (KeyName(e.Key) is { } name) Modules.Automations.Runtime.Key(name, Held(e.KeyModifiers), isRepeat, typing);
+        if (automation.IsVisible)
+        {
+            if (!typing && automation.OnShortcut(e))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+        else if (e.KeyModifiers == KeyModifiers.Control && !typing)
         {
             switch (e.Key)
             {
@@ -172,7 +227,7 @@ public sealed class MainWindow : Window
                 case Key.X: CutTile(); e.Handled = true; return;
             }
         }
-        if (e.Key == Key.Delete && e.KeyModifiers == 0 && !typing)
+        if (e.Key == Key.Delete && e.KeyModifiers == 0 && !typing && !automation.IsVisible)
         {
             Session.DeleteSelectedTile();
             e.Handled = true;
@@ -187,12 +242,24 @@ public sealed class MainWindow : Window
         if (match.CanRun) match.Run();
     }
 
+    private static Relay.Core.Automation.KeyModifiers Held(KeyModifiers keys) => (keys.HasFlag(KeyModifiers.Control) ? Relay.Core.Automation.KeyModifiers.Ctrl : 0)
+        | (keys.HasFlag(KeyModifiers.Shift) ? Relay.Core.Automation.KeyModifiers.Shift : 0) | (keys.HasFlag(KeyModifiers.Alt) ? Relay.Core.Automation.KeyModifiers.Alt : 0);
+
+    /// <summary>The one character a Keystroke Trigger is saved with, or null for a key that can't be one.</summary>
+    private static string? KeyName(Key key) => key switch
+    {
+        >= Key.A and <= Key.Z => ((char)('a' + (key - Key.A))).ToString(), >= Key.D0 and <= Key.D9 => ((char)('0' + (key - Key.D0))).ToString(),
+        >= Key.NumPad0 and <= Key.NumPad9 => ((char)('0' + (key - Key.NumPad0))).ToString(), Key.OemComma => ",", Key.OemPeriod => ".", Key.OemQuestion => "/", Key.OemSemicolon => ";",
+        Key.OemQuotes => "'", Key.OemOpenBrackets => "[", Key.OemCloseBrackets => "]", Key.OemPipe => "\\", Key.OemMinus => "-", Key.OemPlus => "=", Key.OemTilde => "`", _ => null,
+    };
+
     private static Key MainRow(Key key) => key switch { Key.Add => Key.OemPlus, Key.Subtract => Key.OemMinus, Key.NumPad0 => Key.D0, _ => key };
 
     private bool Escape()
     {
         if (modal.Dismiss()) return true;
         if (modal.IsOpen) return true;
+        if (automation.IsVisible && automation.Escape()) return true;
         if (canvas.CancelDrag()) return true;
         if (addMenuOpen)
         {
@@ -220,6 +287,7 @@ public sealed class MainWindow : Window
     private void AddTile()
     {
         addMenuOpen = false;
+        ShowAutomation(false);
         Session.AddTile(canvas.Center);
         ShowInspector(true);
     }
@@ -309,8 +377,70 @@ public sealed class MainWindow : Window
         modal.Show(new TabSettings(Session, Modules.Planning, planningCenter, () => { modal.Close(); Closed(); }, OpenSettings), Closed);
     }
 
-    /// <summary>Settings has one page so far: Planning Center.</summary>
-    public void OpenSettings() => modal.Show(new PlanningCenterSettings(Modules.Planning, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
+    public void OpenSettings() => OpenSettings("Planning Center");
+
+    /// <param name="page">The name of the page to open at.</param>
+    public void OpenSettings(string page) => modal.Show(new SettingsPanel(SettingsPages(), page, () => { modal.Close(); HomeIfEmpty(); }), HomeIfEmpty);
+
+    /// <summary>In the Mac app's order. Each connected system has its own page.</summary>
+    private IReadOnlyList<SettingsPage> SettingsPages() =>
+    [
+        new("General", SettingsPage.General, Icons.Gear, ["live mode", "automations", "when not live", "hold", "send"], () => new GeneralSettings(Modules.Automations)),
+        new("Planning Center", SettingsPage.Connections, Icons.Calendar,
+            ["pco", "sign in", "account", "client id", "redirect", "credentials", "services", "plans"], () => new PlanningCenterSettings(Modules.Planning)),
+        new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor"], () => new ControlInputSettings(Modules.Automations)),
+    ];
+
+    // Automation
+
+    /// <summary>Switches between Canvas View and Automation View.</summary>
+    public void ShowAutomation(bool show)
+    {
+        if (!Session.IsOpen || show == automation.IsVisible) return;
+        addMenuOpen = false;
+        if (show) ShowInspector(false);
+        (canvas.IsVisible, automation.IsVisible) = (!show, show);
+        ShowZoom();
+        LayoutPanels();
+        UpdateChrome();
+        if (show) automation.Focus();
+        else canvas.Focus();
+    }
+
+    private void AddNode(PendingLink? link, Point at) => modal.Show(new AddNodePanel(settings, link, kind =>
+    {
+        modal.Close();
+        automation.Add(kind, at, link);
+    }, () => modal.Dismiss()), () => { });
+
+    private void OnSandbox(bool on) => toolbar.Refresh();
+
+    void IAutomationHost.Notify(string title, string message, double seconds) =>
+        Say(title.Trim().Length > 0 ? title : message, title.Trim().Length > 0 && message.Trim().Length > 0 ? message : null, seconds);
+
+    string? IAutomationHost.Run(string command)
+    {
+        if (!Session.IsOpen) return "No dashboard is open.";
+        switch (command)
+        {
+            case "selectFirstTab": Session.SelectTab(0); return null;
+            case "selectPreviousTab": Session.MoveTab(-1); return null;
+            case "selectNextTab": Session.MoveTab(1); return null;
+            case "selectLastTab": Session.SelectTab(Session.File!.Tabs.Count - 1); return null;
+            case "refreshPCO":
+                if (!Modules.Planning.IsSignedIn) return "Sign in to Planning Center first.";
+                foreach (var tab in Session.File!.Tabs.Where(t => !t.IsLinked && PlanningCenter.IsConfigured(t))) _ = Modules.Planning.Refresh(tab);
+                return null;
+            case "switchToCanvasView": ShowAutomation(false); return null;
+            case "switchToAutomationView": ShowAutomation(true); return null;
+            case "enterLiveMode": if (!Session.IsLive) ToggleLive(); return null;
+            case "exitLiveMode": if (Session.IsLive) ToggleLive(); return null;
+            case "toggleLiveMode": ToggleLive(); return null;
+            case "saveDashboard": _ = Save(); return null;
+            case "saveDashboardAs": _ = SaveAs(); return null;
+            default: return "This version of Relay doesn’t know this command.";
+        }
+    }
 
     // Panels
 
@@ -331,12 +461,13 @@ public sealed class MainWindow : Window
     private void LayoutPanels()
     {
         double left = sidebar.IsVisible ? sidebar.Width + 28 : 16, right = inspector.IsVisible ? inspector.Width + 28 : 16;
-        canvas.Covered = new(left, 84, right, 16);
+        canvas.Covered = automation.Covered = new(left, 84, right, 16);
         // The bar and buttons move out from under the inspector, as they do on the Mac.
         double bar = inspector.IsVisible ? inspector.Width + 14 : 0;
         toolbar.Margin = new(14, 12, 14 + bar, 12);
         zoomBar.Margin = new(0, 0, bar, 14);
         corner.Margin = new(0, 0, 36 + bar, 36);
+        automationControls.Margin = new(0, 0, bar, 62);
         toolbar.Refresh();
     }
 
@@ -373,6 +504,7 @@ public sealed class MainWindow : Window
             inspector.IsVisible = sidebar.IsVisible = false;
             LayoutPanels();
         }
+        automationControls.Refresh();
         BuildCorner();
     }
 
@@ -380,6 +512,20 @@ public sealed class MainWindow : Window
     {
         corner.Children.Clear();
         if (!Session.IsOpen || Session.IsLive) return;
+        Button Round(string icon, string tip, Action action, IBrush background)
+        {
+            var button = Ui.Button(Ui.Icon(icon, 20, Brushes.White), action, tip, 26, background);
+            (button.Width, button.Height, button.Padding, button.BorderBrush, button.BorderThickness, button.HorizontalAlignment) =
+                (52, 52, default, Ui.White(0.3), new(1.2), HorizontalAlignment.Right);
+            return button;
+        }
+        if (automation.IsVisible)
+        {
+            var node = Round(Icons.Plus, "Add Node", () => AddNode(null, automation.Center), new SolidColorBrush(Color.FromArgb(0xF0, 0x3A, 0x3A, 0x3D)));
+            node.IsEnabled = Session.CanEdit && Session.Board is not null;
+            corner.Children.Add(node);
+            return;
+        }
         if (addMenuOpen)
         {
             Button MenuRow(string icon, string text, Action action, bool primary = false)
@@ -396,13 +542,6 @@ public sealed class MainWindow : Window
             }, 16);
             panel.Width = 240;
             corner.Children.Add(panel);
-        }
-        Button Round(string icon, string tip, Action action, IBrush background)
-        {
-            var button = Ui.Button(Ui.Icon(icon, 20, Brushes.White), action, tip, 26, background);
-            (button.Width, button.Height, button.Padding, button.BorderBrush, button.BorderThickness, button.HorizontalAlignment) =
-                (52, 52, default, Ui.White(0.3), new(1.2), HorizontalAlignment.Right);
-            return button;
         }
         if (Session.SelectedTile is not null && Session.CanEdit && !addMenuOpen)
             corner.Children.Add(Round(Icons.Trash, "Delete selected tiles", Session.DeleteSelectedTile, new SolidColorBrush(Color.FromRgb(0xC7, 0x29, 0x29))));
@@ -433,21 +572,21 @@ public sealed class MainWindow : Window
         foreach (double level in new[] { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3 })
         {
             var item = new MenuItem { Header = $"{level * 100:0}%" };
-            item.Click += (_, _) => canvas.ZoomTo(level);
+            item.Click += (_, _) => ZoomTo(level);
             menu.Items.Add(item);
         }
         var level_ = Ui.Button(Ui.Row(4, zoomLabel, Ui.Icon(Icons.ChevronDown, 11, Ui.Secondary)), () => { }, "Zoom presets");
         level_.Flyout = menu;
         zoomLabel.FontFeatures = FontFeatureCollection.Parse("tnum");
         var row = Ui.Row(4,
-            Ui.Glyph(Icons.ZoomIn, "Zoom In (Ctrl+Plus)", () => canvas.ZoomTo(canvas.Zoom + DashboardCanvas.ZoomStep), Ui.Primary, 15),
-            Ui.Glyph(Icons.ZoomOut, "Zoom Out (Ctrl+Minus)", () => canvas.ZoomTo(canvas.Zoom - DashboardCanvas.ZoomStep), Ui.Primary, 15),
-            level_, Ui.Glyph(Icons.Fit, "Fit Canvas", () => canvas.Fit(), Ui.Primary, 15));
+            Ui.Glyph(Icons.ZoomIn, "Zoom In (Ctrl+Plus)", () => ZoomTo(Zoom + DashboardCanvas.ZoomStep), Ui.Primary, 15),
+            Ui.Glyph(Icons.ZoomOut, "Zoom Out (Ctrl+Minus)", () => ZoomTo(Zoom - DashboardCanvas.ZoomStep), Ui.Primary, 15),
+            level_, Ui.Glyph(Icons.Fit, "Fit Canvas", Fit, Ui.Primary, 15));
         row.Margin = new(8, 3);
         return row;
     }
 
-    private void Say(string text, string? detail = null)
+    private void Say(string text, string? detail = null, double seconds = 2.5)
     {
         var title = Ui.Text(text, 13, 700);
         title.HorizontalAlignment = HorizontalAlignment.Center;
@@ -456,6 +595,7 @@ public sealed class MainWindow : Window
         banner.Child = column;
         banner.IsVisible = true;
         bannerTimer.Stop();
+        bannerTimer.Interval = TimeSpan.FromSeconds(double.IsFinite(seconds) ? Math.Clamp(seconds, 1, 60) : 2.5);
         bannerTimer.Start();
     }
 
@@ -469,6 +609,8 @@ public sealed class MainWindow : Window
         {
             stateBeforeLive = WindowState;
             addMenuOpen = false;
+            // Live Mode opens on the canvas. The bar at the top can still switch to the automations.
+            ShowAutomation(false);
             Modules.StartLive(Session.File!);
         }
         hideTimer.Stop();
@@ -478,6 +620,7 @@ public sealed class MainWindow : Window
         WindowState = live ? WindowState.FullScreen : stateBeforeLive;
         canvas.Fit();
         if (live) Say("Live Mode", "Press Escape to leave");
+        if (live) automationControls.OnLive();
     }
 
     // Files
@@ -528,6 +671,7 @@ public sealed class MainWindow : Window
     {
         IsHomeShown = false;
         modal.Close();
+        ShowAutomation(false);
         canvas.Fit();
         canvas.Focus();
     }
@@ -604,6 +748,13 @@ public sealed class MainWindow : Window
         if (closing || !Session.HasUnsavedChanges) return;
         e.Cancel = true;
         ConfirmClose();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        AutomationSandbox.Shared.Switched -= OnSandbox;
+        Modules.Automations.Dispose();
     }
 
     private async void ConfirmClose()

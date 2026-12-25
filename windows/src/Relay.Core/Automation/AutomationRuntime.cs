@@ -335,7 +335,7 @@ public sealed class AutomationRuntime
 
     /// <summary>Command on the Mac is Ctrl here. Its Control key has no match on Windows, so that's Ctrl too.</summary>
     private static KeyModifiers ShortcutKeys(JsonObject s) =>
-        (s.Bool("requiresCommand") ?? true || s.Bool("requiresControl") == true ? KeyModifiers.Ctrl : 0)
+        ((s.Bool("requiresCommand") ?? true) || s.Bool("requiresControl") == true ? KeyModifiers.Ctrl : 0)
         | (s.Bool("requiresShift") == true ? KeyModifiers.Shift : 0) | (s.Bool("requiresOption") == true ? KeyModifiers.Alt : 0);
 
     public static string Shortcut(JsonObject settings)

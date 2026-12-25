@@ -1,0 +1,945 @@
+{
+  "version": 5,
+  "tabs": [
+    {
+      "id": "1C00FC35-0912-43AE-8992-A0CD3011CDB1",
+      "name": "Tab 1",
+      "tiles": [
+        {
+          "id": "497D3788-F186-4C32-9A1F-CD24D3D72299",
+          "name": "Tile 1",
+          "kind": {
+            "type": "empty"
+          },
+          "modules": [
+            {
+              "id": "41F6D8C0-054E-4B1A-8227-C3CEAB8AD95C",
+              "kind": {
+                "type": "button",
+                "button": {
+                  "id": "8873F7D2-C5F6-4323-8C0E-507DA2598CA2",
+                  "buttons": [
+                    {
+                      "id": "058694E9-9999-4D76-B737-8268EE1B9571",
+                      "title": "Walk-in",
+                      "subtitle": "",
+                      "actions": [
+                        {
+                          "id": "A5B10709-F7DF-48BA-A369-CB47D47B89B7",
+                          "action": {
+                            "type": "internalCommand",
+                            "internalCommand": "selectNextTab"
+                          },
+                          "appControlRefreshDeviceOptions": {
+                            "targetScope": "allDevices",
+                            "selectedDeviceIDs": []
+                          }
+                        },
+                        {
+                          "id": "6E94325B-F59F-439B-BB9F-C864BCB008F1",
+                          "action": {
+                            "type": "osc",
+                            "osc": {
+                              "endpoint": {
+                                "host": "127.0.0.1",
+                                "port": 8000
+                              },
+                              "address": "/relay/button",
+                              "argument": {
+                                "type": "float",
+                                "float": 0.5
+                              }
+                            }
+                          },
+                          "appControlRefreshDeviceOptions": {
+                            "targetScope": "allDevices",
+                            "selectedDeviceIDs": []
+                          }
+                        },
+                        {
+                          "id": "DFF56CFF-CD44-446C-A3A0-280AD918EE8A",
+                          "action": {
+                            "type": "midi",
+                            "midi": {
+                              "kind": "noteOn",
+                              "channel": 1,
+                              "note": 60,
+                              "velocity": 100,
+                              "control": 1,
+                              "value": 127,
+                              "program": 0
+                            }
+                          },
+                          "appControlRefreshDeviceOptions": {
+                            "targetScope": "allDevices",
+                            "selectedDeviceIDs": []
+                          }
+                        }
+                      ],
+                      "icon": {
+                        "source": "symbol",
+                        "systemName": "play.fill",
+                        "placement": "leading",
+                        "size": 18
+                      },
+                      "behavior": {
+                        "interactionMode": "momentary",
+                        "requiresConfirmation": false,
+                        "confirmationTitle": "",
+                        "confirmationMessage": "",
+                        "cooldownSeconds": 0,
+                        "allowsTriggerWhileEditing": false,
+                        "commandDelayMilliseconds": 0
+                      },
+                      "availability": {
+                        "liveModeRequirement": "liveOnly",
+                        "stateRequirement": "any",
+                        "disablesWhileRunning": true,
+                        "disablesDuringCooldown": true
+                      },
+                      "feedback": {
+                        "animatePress": true,
+                        "showsRunningIndicator": true,
+                        "showsResultBadge": true,
+                        "resultBadgeDurationSeconds": 1.5,
+                        "emitsDetailedEvents": true
+                      },
+                      "statePresentation": {
+                        "source": "none",
+                        "showsBadge": true,
+                        "selectedTabIndex": 1,
+                        "activeTitle": "",
+                        "inactiveTitle": "",
+                        "activeSubtitle": "",
+                        "inactiveSubtitle": "",
+                        "activeIconToken": "",
+                        "inactiveIconToken": ""
+                      },
+                      "color": {
+                        "backgroundColor": {
+                          "red": 1,
+                          "green": 1,
+                          "blue": 1,
+                          "alpha": 0.12
+                        },
+                        "borderColor": {
+                          "red": 1,
+                          "green": 1,
+                          "blue": 1,
+                          "alpha": 0.18
+                        },
+                        "titleColor": {
+                          "red": 1,
+                          "green": 1,
+                          "blue": 1,
+                          "alpha": 1
+                        },
+                        "subtitleColor": {
+                          "red": 1,
+                          "green": 1,
+                          "blue": 1,
+                          "alpha": 0.7
+                        }
+                      }
+                    },
+                    {
+                      "id": "AAEB72B3-D1FC-451D-A8B3-A257EA11A379",
+                      "title": "Stop",
+                      "subtitle": "",
+                      "actions": [],
+                      "icon": {
+                        "source": "none",
+                        "systemName": "",
+                        "placement": "leading",
+                        "size": 18
+                      },
+                      "behavior": {
+                        "interactionMode": "momentary",
+                        "requiresConfirmation": false,
+                        "confirmationTitle": "",
+                        "confirmationMessage": "",
+                        "cooldownSeconds": 0,
+                        "allowsTriggerWhileEditing": false,
+                        "commandDelayMilliseconds": 0
+                      },
+                      "availability": {
+                        "liveModeRequirement": "liveOnly",
+                        "stateRequirement": "any",
+                        "disablesWhileRunning": true,
+                        "disablesDuringCooldown": true
+                      },
+                      "feedback": {
+                        "animatePress": true,
+                        "showsRunningIndicator": true,
+                        "showsResultBadge": true,
+                        "resultBadgeDurationSeconds": 1.5,
+                        "emitsDetailedEvents": true
+                      },
+                      "statePresentation": {
+                        "source": "none",
+                        "showsBadge": true,
+                        "selectedTabIndex": 1,
+                        "activeTitle": "",
+                        "inactiveTitle": "",
+                        "activeSubtitle": "",
+                        "inactiveSubtitle": "",
+                        "activeIconToken": "",
+                        "inactiveIconToken": ""
+                      },
+                      "color": {
+                        "backgroundColor": {
+                          "red": 1,
+                          "green": 1,
+                          "blue": 1,
+                          "alpha": 0.12
+                        },
+                        "borderColor": {
+                          "red": 1,
+                          "green": 1,
+                          "blue": 1,
+                          "alpha": 0.18
+                        },
+                        "titleColor": {
+                          "red": 1,
+                          "green": 1,
+                          "blue": 1,
+                          "alpha": 1
+                        },
+                        "subtitleColor": {
+                          "red": 1,
+                          "green": 1,
+                          "blue": 1,
+                          "alpha": 0.7
+                        }
+                      }
+                    }
+                  ],
+                  "sharedStyle": {
+                    "cornerRadius": 12,
+                    "horizontalPadding": 12,
+                    "verticalPadding": 10,
+                    "buttonSpacing": 8
+                  },
+                  "layout": {
+                    "columnsPerRow": 2
+                  }
+                }
+              },
+              "order": 0,
+              "paddingTop": 0,
+              "paddingBottom": 0
+            }
+          ],
+          "moduleLayout": "vertical",
+          "offset": [
+            840,
+            440
+          ],
+          "size": [
+            260,
+            200
+          ],
+          "backgroundStyle": "system",
+          "backgroundOpacity": 1,
+          "cornerRadius": 12,
+          "contentPadding": 0,
+          "showsTitle": false,
+          "isHidden": false
+        }
+      ],
+      "automationMode": "universal"
+    }
+  ],
+  "rosters": [],
+  "selectedTabIndex": 0,
+  "canvasGuides": [],
+  "canvasSize": [
+    1920,
+    1080
+  ],
+  "referenceCanvasSize": [
+    1920,
+    1080
+  ],
+  "universalGraph": {
+    "id": "A554A066-D763-4B24-85A0-D5C0E407EA56",
+    "tileLayouts": [
+      "41F6D8C0-054E-4B1A-8227-C3CEAB8AD95C",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": -200,
+          "y": 200
+        }
+      },
+      "6FE49DD0-671A-4A81-933F-F7AD685CAA8A",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 300,
+          "y": 300
+        }
+      },
+      "C058A679-4A82-4402-ACA9-0831B57490C9",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 800,
+          "y": 300
+        }
+      },
+      "E7AB4BB1-4091-4432-A775-048547515DC1",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1300,
+          "y": 300
+        }
+      },
+      "00DD6BE3-FA39-410F-834C-7CAE65C717E0",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1800,
+          "y": 300
+        }
+      },
+      "4EC067B1-CCE5-4C7F-9E9F-3BB9A97A641D",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 2300,
+          "y": 300
+        }
+      },
+      "7D873040-8E98-4C5D-B627-7543C3D561AF",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 300,
+          "y": 700
+        }
+      },
+      "0709A0B6-2481-447A-ABC5-ECF2ED2CB856",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 800,
+          "y": 700
+        }
+      },
+      "9430CBA7-B556-4C0A-A00E-0D18BC161FDA",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1300,
+          "y": 700
+        }
+      },
+      "A0756FB2-1057-49A2-B2AD-FF31C37EEB29",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1800,
+          "y": 700
+        }
+      },
+      "671EA186-8A16-42D5-BA8E-BFB13C445067",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 2300,
+          "y": 700
+        }
+      },
+      "168F7B19-12EC-4A33-9EC9-1E5769A93FA8",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 300,
+          "y": 1100
+        }
+      },
+      "6C655C68-ACAB-423A-9D9B-59F24CEFF975",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 800,
+          "y": 1100
+        }
+      },
+      "9F1A024A-1BC0-4B99-8E5B-3A9D6E2CCF8A",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1300,
+          "y": 1100
+        }
+      },
+      "08B59F17-B7C8-4B3B-9ED9-25C75AF6C13F",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1800,
+          "y": 1100
+        }
+      },
+      "1BB65DE7-76C0-4D8E-95E6-BCAC4788FA6D",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 2300,
+          "y": 1100
+        }
+      },
+      "1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 300,
+          "y": 1500
+        }
+      },
+      "CB99D746-D9DB-45F9-82FA-3B428FCD3545",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 800,
+          "y": 1500
+        }
+      },
+      "6CB2C149-006D-44DC-8240-53D78923BF48",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1300,
+          "y": 1500
+        }
+      },
+      "7238E9D2-A81D-49BF-B1E3-B23694BEC26A",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1800,
+          "y": 1500
+        }
+      },
+      "76BB7A66-C6A6-4026-9DA5-2CD9B3CA13FC",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 2300,
+          "y": 1500
+        }
+      },
+      "F6119FBD-5860-4C1B-A8C8-3FFE821D1EBD",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 300,
+          "y": 1900
+        }
+      },
+      "9C741322-753F-48CE-BEF9-BB25344DEE41",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 800,
+          "y": 1900
+        }
+      },
+      "4AE67DD8-D335-4F6E-9508-F45506FBAD70",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1300,
+          "y": 1900
+        }
+      },
+      "C5630994-E3B9-4F30-AEE9-77C8253A20D3",
+      {
+        "pinned": false,
+        "collapsed": false,
+        "position": {
+          "x": 1800,
+          "y": 1900
+        }
+      }
+    ],
+    "moduleGroupNodeInstances": [
+      {
+        "id": "41F6D8C0-054E-4B1A-8227-C3CEAB8AD95C",
+        "groupKey": "moduleGroup.button"
+      },
+      {
+        "id": "6FE49DD0-671A-4A81-933F-F7AD685CAA8A",
+        "groupKey": "moduleGroup.appState"
+      },
+      {
+        "id": "C058A679-4A82-4402-ACA9-0831B57490C9",
+        "groupKey": "utility.counter"
+      },
+      {
+        "id": "E7AB4BB1-4091-4432-A775-048547515DC1",
+        "groupKey": "source.currentTime"
+      },
+      {
+        "id": "00DD6BE3-FA39-410F-834C-7CAE65C717E0",
+        "groupKey": "utility.delay"
+      },
+      {
+        "id": "4EC067B1-CCE5-4C7F-9E9F-3BB9A97A641D",
+        "groupKey": "action.httpRequest"
+      },
+      {
+        "id": "7D873040-8E98-4C5D-B627-7543C3D561AF",
+        "groupKey": "utility.condition"
+      },
+      {
+        "id": "0709A0B6-2481-447A-ABC5-ECF2ED2CB856",
+        "groupKey": "action.appControl"
+      },
+      {
+        "id": "9430CBA7-B556-4C0A-A00E-0D18BC161FDA",
+        "groupKey": "moduleGroup.keystrokeTrigger"
+      },
+      {
+        "id": "A0756FB2-1057-49A2-B2AD-FF31C37EEB29",
+        "groupKey": "utility.latch"
+      },
+      {
+        "id": "671EA186-8A16-42D5-BA8E-BFB13C445067",
+        "groupKey": "moduleGroup.manualTrigger"
+      },
+      {
+        "id": "168F7B19-12EC-4A33-9EC9-1E5769A93FA8",
+        "groupKey": "utility.merge"
+      },
+      {
+        "id": "6C655C68-ACAB-423A-9D9B-59F24CEFF975",
+        "groupKey": "moduleGroup.midiReceive"
+      },
+      {
+        "id": "9F1A024A-1BC0-4B99-8E5B-3A9D6E2CCF8A",
+        "groupKey": "action.midiSend"
+      },
+      {
+        "id": "08B59F17-B7C8-4B3B-9ED9-25C75AF6C13F",
+        "groupKey": "action.notify"
+      },
+      {
+        "id": "1BB65DE7-76C0-4D8E-95E6-BCAC4788FA6D",
+        "groupKey": "moduleGroup.oscReceive"
+      },
+      {
+        "id": "1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+        "groupKey": "action.oscSend"
+      },
+      {
+        "id": "CB99D746-D9DB-45F9-82FA-3B428FCD3545",
+        "groupKey": "moduleGroup.pcoItemChanged"
+      },
+      {
+        "id": "6CB2C149-006D-44DC-8240-53D78923BF48",
+        "groupKey": "utility.repeater"
+      },
+      {
+        "id": "7238E9D2-A81D-49BF-B1E3-B23694BEC26A",
+        "groupKey": "utility.sequence"
+      },
+      {
+        "id": "76BB7A66-C6A6-4026-9DA5-2CD9B3CA13FC",
+        "groupKey": "action.setVariable"
+      },
+      {
+        "id": "F6119FBD-5860-4C1B-A8C8-3FFE821D1EBD",
+        "groupKey": "source.staticLabel"
+      },
+      {
+        "id": "9C741322-753F-48CE-BEF9-BB25344DEE41",
+        "groupKey": "moduleGroup.time"
+      },
+      {
+        "id": "4AE67DD8-D335-4F6E-9508-F45506FBAD70",
+        "groupKey": "utility.toggle"
+      },
+      {
+        "id": "C5630994-E3B9-4F30-AEE9-77C8253A20D3",
+        "groupKey": "utility.variable"
+      }
+    ],
+    "nodeIdByPortId": {
+      "node:41F6D8C0-054E-4B1A-8227-C3CEAB8AD95C": "41F6D8C0-054E-4B1A-8227-C3CEAB8AD95C",
+      "node:6FE49DD0-671A-4A81-933F-F7AD685CAA8A": "6FE49DD0-671A-4A81-933F-F7AD685CAA8A",
+      "node:C058A679-4A82-4402-ACA9-0831B57490C9": "C058A679-4A82-4402-ACA9-0831B57490C9",
+      "node:E7AB4BB1-4091-4432-A775-048547515DC1": "E7AB4BB1-4091-4432-A775-048547515DC1",
+      "node:00DD6BE3-FA39-410F-834C-7CAE65C717E0": "00DD6BE3-FA39-410F-834C-7CAE65C717E0",
+      "node:4EC067B1-CCE5-4C7F-9E9F-3BB9A97A641D": "4EC067B1-CCE5-4C7F-9E9F-3BB9A97A641D",
+      "condition:7D873040-8E98-4C5D-B627-7543C3D561AF:true": "7D873040-8E98-4C5D-B627-7543C3D561AF",
+      "condition:7D873040-8E98-4C5D-B627-7543C3D561AF:false": "7D873040-8E98-4C5D-B627-7543C3D561AF",
+      "node:7D873040-8E98-4C5D-B627-7543C3D561AF": "7D873040-8E98-4C5D-B627-7543C3D561AF",
+      "node:0709A0B6-2481-447A-ABC5-ECF2ED2CB856": "0709A0B6-2481-447A-ABC5-ECF2ED2CB856",
+      "node:9430CBA7-B556-4C0A-A00E-0D18BC161FDA": "9430CBA7-B556-4C0A-A00E-0D18BC161FDA",
+      "node:A0756FB2-1057-49A2-B2AD-FF31C37EEB29": "A0756FB2-1057-49A2-B2AD-FF31C37EEB29",
+      "node:671EA186-8A16-42D5-BA8E-BFB13C445067": "671EA186-8A16-42D5-BA8E-BFB13C445067",
+      "node:168F7B19-12EC-4A33-9EC9-1E5769A93FA8": "168F7B19-12EC-4A33-9EC9-1E5769A93FA8",
+      "node:6C655C68-ACAB-423A-9D9B-59F24CEFF975": "6C655C68-ACAB-423A-9D9B-59F24CEFF975",
+      "node:9F1A024A-1BC0-4B99-8E5B-3A9D6E2CCF8A": "9F1A024A-1BC0-4B99-8E5B-3A9D6E2CCF8A",
+      "node:08B59F17-B7C8-4B3B-9ED9-25C75AF6C13F": "08B59F17-B7C8-4B3B-9ED9-25C75AF6C13F",
+      "node:1BB65DE7-76C0-4D8E-95E6-BCAC4788FA6D": "1BB65DE7-76C0-4D8E-95E6-BCAC4788FA6D",
+      "node:1AB896EC-EE0C-4148-8B7D-18F4C9221C72": "1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+      "node:CB99D746-D9DB-45F9-82FA-3B428FCD3545": "CB99D746-D9DB-45F9-82FA-3B428FCD3545",
+      "repeater:6CB2C149-006D-44DC-8240-53D78923BF48:0": "6CB2C149-006D-44DC-8240-53D78923BF48",
+      "repeater:6CB2C149-006D-44DC-8240-53D78923BF48:1": "6CB2C149-006D-44DC-8240-53D78923BF48",
+      "node:6CB2C149-006D-44DC-8240-53D78923BF48": "6CB2C149-006D-44DC-8240-53D78923BF48",
+      "sequence:7238E9D2-A81D-49BF-B1E3-B23694BEC26A:0": "7238E9D2-A81D-49BF-B1E3-B23694BEC26A",
+      "sequence:7238E9D2-A81D-49BF-B1E3-B23694BEC26A:1": "7238E9D2-A81D-49BF-B1E3-B23694BEC26A",
+      "sequence:7238E9D2-A81D-49BF-B1E3-B23694BEC26A:2": "7238E9D2-A81D-49BF-B1E3-B23694BEC26A",
+      "node:7238E9D2-A81D-49BF-B1E3-B23694BEC26A": "7238E9D2-A81D-49BF-B1E3-B23694BEC26A",
+      "node:76BB7A66-C6A6-4026-9DA5-2CD9B3CA13FC": "76BB7A66-C6A6-4026-9DA5-2CD9B3CA13FC",
+      "node:F6119FBD-5860-4C1B-A8C8-3FFE821D1EBD": "F6119FBD-5860-4C1B-A8C8-3FFE821D1EBD",
+      "node:9C741322-753F-48CE-BEF9-BB25344DEE41": "9C741322-753F-48CE-BEF9-BB25344DEE41",
+      "toggle:4AE67DD8-D335-4F6E-9508-F45506FBAD70:on": "4AE67DD8-D335-4F6E-9508-F45506FBAD70",
+      "toggle:4AE67DD8-D335-4F6E-9508-F45506FBAD70:off": "4AE67DD8-D335-4F6E-9508-F45506FBAD70",
+      "node:4AE67DD8-D335-4F6E-9508-F45506FBAD70": "4AE67DD8-D335-4F6E-9508-F45506FBAD70",
+      "node:C5630994-E3B9-4F30-AEE9-77C8253A20D3": "C5630994-E3B9-4F30-AEE9-77C8253A20D3",
+      "button:41F6D8C0-054E-4B1A-8227-C3CEAB8AD95C:AAEB72B3-D1FC-451D-A8B3-A257EA11A379": "41F6D8C0-054E-4B1A-8227-C3CEAB8AD95C"
+    },
+    "links": [
+      {
+        "id": "860421B2-8CE1-4251-9D85-FCE8BDF8EB98",
+        "fromTileId": "41F6D8C0-054E-4B1A-8227-C3CEAB8AD95C",
+        "fromPortId": "button:41F6D8C0-054E-4B1A-8227-C3CEAB8AD95C:AAEB72B3-D1FC-451D-A8B3-A257EA11A379",
+        "toTileId": "08B59F17-B7C8-4B3B-9ED9-25C75AF6C13F",
+        "toPortId": "node:08B59F17-B7C8-4B3B-9ED9-25C75AF6C13F",
+        "kind": "automation",
+        "isEnabled": true
+      },
+      {
+        "id": "0200B4D7-7B31-4B97-AB21-3AF37B22FBB4",
+        "fromTileId": "671EA186-8A16-42D5-BA8E-BFB13C445067",
+        "fromPortId": "node:671EA186-8A16-42D5-BA8E-BFB13C445067",
+        "toTileId": "A0756FB2-1057-49A2-B2AD-FF31C37EEB29",
+        "toPortId": "node:A0756FB2-1057-49A2-B2AD-FF31C37EEB29",
+        "kind": "automation",
+        "isEnabled": true
+      },
+      {
+        "id": "08BEBB4A-C511-4EF6-AF18-4DAEA3E84702",
+        "fromTileId": "6CB2C149-006D-44DC-8240-53D78923BF48",
+        "fromPortId": "repeater:6CB2C149-006D-44DC-8240-53D78923BF48:1",
+        "toTileId": "1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+        "toPortId": "node:1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+        "kind": "automation",
+        "isEnabled": true
+      },
+      {
+        "id": "CDD0CA6A-E297-4A6D-8776-BACEC64C2096",
+        "fromTileId": "4AE67DD8-D335-4F6E-9508-F45506FBAD70",
+        "fromPortId": "toggle:4AE67DD8-D335-4F6E-9508-F45506FBAD70:off",
+        "toTileId": "1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+        "toPortId": "node:1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+        "kind": "automation",
+        "isEnabled": true
+      },
+      {
+        "id": "3C1AFDC9-0E76-4F3C-BC52-9B2676DEACE6",
+        "fromTileId": "7238E9D2-A81D-49BF-B1E3-B23694BEC26A",
+        "fromPortId": "sequence:7238E9D2-A81D-49BF-B1E3-B23694BEC26A:1",
+        "toTileId": "1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+        "toPortId": "node:1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+        "kind": "automation",
+        "isEnabled": true
+      },
+      {
+        "id": "4646F234-8F0D-44C2-980E-FDB19A78E7A7",
+        "fromTileId": "7D873040-8E98-4C5D-B627-7543C3D561AF",
+        "fromPortId": "condition:7D873040-8E98-4C5D-B627-7543C3D561AF:false",
+        "toTileId": "1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+        "toPortId": "node:1AB896EC-EE0C-4148-8B7D-18F4C9221C72",
+        "kind": "automation",
+        "isEnabled": true
+      }
+    ],
+    "appStateTriggerConfigByNodeId": {
+      "6FE49DD0-671A-4A81-933F-F7AD685CAA8A": {
+        "id": "1FC042E2-978F-480E-87FD-0281CD02EE36",
+        "eventKind": "enterLiveMode",
+        "cooldownSeconds": 0
+      }
+    },
+    "counterNodeConfigByNodeId": {
+      "C058A679-4A82-4402-ACA9-0831B57490C9": {
+        "id": "1CD1A302-4FC3-4741-9653-7503A56D38B1",
+        "threshold": 3,
+        "currentCount": 0,
+        "resetAfterFire": true,
+        "resetOnLaunch": false
+      }
+    },
+    "currentTimeSourceConfigByNodeId": {
+      "E7AB4BB1-4091-4432-A775-048547515DC1": {
+        "id": "9B34CC49-0030-406A-922D-8CF244BA185D",
+        "format": "timeOfDay"
+      }
+    },
+    "delayActionConfigByNodeId": {
+      "00DD6BE3-FA39-410F-834C-7CAE65C717E0": {
+        "id": "A8D0BF20-1EB2-42E0-A16E-8CB28A7A0D37",
+        "delayMs": 500
+      }
+    },
+    "httpRequestActionConfigByNodeId": {
+      "4EC067B1-CCE5-4C7F-9E9F-3BB9A97A641D": {
+        "id": "8CC935F6-7BB3-4697-98CD-42DA585924BF",
+        "urlString": "",
+        "method": "POST",
+        "headersJSON": "",
+        "body": "",
+        "timeoutSeconds": 10
+      }
+    },
+    "conditionNodeConfigByNodeId": {
+      "7D873040-8E98-4C5D-B627-7543C3D561AF": {
+        "id": "C581D172-06BB-4E01-83BD-BA917CED8D0F",
+        "sourceKind": "payloadBoolean",
+        "operator": "isTrue",
+        "comparisonText": "",
+        "comparisonNumber": 0,
+        "comparisonBoolean": true
+      }
+    },
+    "appControlActionConfigByNodeId": {
+      "0709A0B6-2481-447A-ABC5-ECF2ED2CB856": {
+        "id": "F56DF76F-4BCF-44FD-9E87-F304F1B702D5",
+        "actionKind": "resyncDeviceNames",
+        "refreshDeviceOptions": {
+          "targetScope": "selectedDevices",
+          "selectedDeviceIDs": []
+        },
+        "holdCommand": "holdAutomations"
+      }
+    },
+    "keystrokeTriggerConfigByNodeId": {
+      "9430CBA7-B556-4C0A-A00E-0D18BC161FDA": {
+        "id": "8D82D331-0F73-4C75-A13F-996EE633E370",
+        "keyEquivalent": "",
+        "requiresCommand": true,
+        "requiresShift": false,
+        "requiresOption": false,
+        "requiresControl": false,
+        "allowsRepeat": false,
+        "cooldownSeconds": 0
+      }
+    },
+    "latchNodeConfigByNodeId": {
+      "A0756FB2-1057-49A2-B2AD-FF31C37EEB29": {
+        "id": "2BB8C807-C894-42F3-AEA7-0D2A9EDF9E47",
+        "isEnabled": true,
+        "resetOnLaunch": false,
+        "enableTriggerNodeId": "671EA186-8A16-42D5-BA8E-BFB13C445067"
+      }
+    },
+    "midiReceiveConfigByNodeId": {
+      "6C655C68-ACAB-423A-9D9B-59F24CEFF975": {
+        "id": "5D585074-A3F0-4CE2-9C9A-816096A571DC",
+        "messageType": "programChange",
+        "emitEventKind": "midi.programChange",
+        "channelFilter": 2
+      }
+    },
+    "midiSendActionConfigByNodeId": {
+      "9F1A024A-1BC0-4B99-8E5B-3A9D6E2CCF8A": {
+        "id": "ADD0AFE5-545D-476D-9246-FE4D19D0B800",
+        "messageKind": "noteOn",
+        "channel": 1,
+        "note": 60,
+        "velocity": 100,
+        "program": 0,
+        "control": 1,
+        "value": 0,
+        "sysexHex": ""
+      }
+    },
+    "notifyActionConfigByNodeId": {
+      "08B59F17-B7C8-4B3B-9ED9-25C75AF6C13F": {
+        "id": "91D1902C-19F8-4DB8-BF06-D53BC30E6294",
+        "title": "Automation",
+        "message": "",
+        "durationSeconds": 3
+      }
+    },
+    "oscReceiveConfigByNodeId": {
+      "1BB65DE7-76C0-4D8E-95E6-BCAC4788FA6D": {
+        "id": "9A07E701-CDBB-42BF-9444-0DAC94530415",
+        "listenPort": 9000,
+        "useCustomPort": false,
+        "customListenPort": 9000,
+        "emitEventKind": "osc.received",
+        "addressFilter": "/cue"
+      }
+    },
+    "oscSendActionConfigByNodeId": {
+      "1AB896EC-EE0C-4148-8B7D-18F4C9221C72": {
+        "id": "BEC5EE6E-959C-469C-835B-03B3704CC1E7",
+        "targetIP": "127.0.0.1",
+        "targetPort": 9000,
+        "address": "/",
+        "arguments": [
+          {
+            "id": "D2120E58-A841-4A4D-A1D6-C97E1D629913",
+            "value": {
+              "type": "int32",
+              "int32": 7
+            }
+          },
+          {
+            "id": "36CCD9F9-5894-4F56-8EA4-E8B67B5CDBD6",
+            "value": {
+              "type": "float32",
+              "float32": 0.5
+            }
+          },
+          {
+            "id": "6DD679F4-8717-4029-B7A2-49D530BBBCA8",
+            "value": {
+              "type": "string",
+              "string": "go"
+            }
+          },
+          {
+            "id": "F798E96A-7EF7-46A7-AED0-E6341A73DB57",
+            "value": {
+              "type": "blobBase64",
+              "blobBase64": "AAE="
+            }
+          },
+          {
+            "id": "4C4AA25C-9942-42C2-BE7E-11EF1E6F6BB6",
+            "value": {
+              "type": "true"
+            }
+          },
+          {
+            "id": "C3DA922E-A8E5-4E8C-9C63-099DD406CCC3",
+            "value": {
+              "type": "false"
+            }
+          },
+          {
+            "id": "B9A4DD42-5621-4DFF-BA93-3AC593A519B0",
+            "value": {
+              "type": "null"
+            }
+          },
+          {
+            "id": "71F04956-F114-4E6C-AFDE-7BB3A20F99E6",
+            "value": {
+              "type": "impulse"
+            }
+          },
+          {
+            "id": "E9219FE6-3933-403B-BA31-DDEC0F3A288B",
+            "value": {
+              "type": "timetag",
+              "timetag": 1
+            }
+          }
+        ]
+      }
+    },
+    "pcoItemChangedConfigByNodeId": {
+      "CB99D746-D9DB-45F9-82FA-3B428FCD3545": {
+        "id": "CA5DAC85-AAFB-45C9-A06D-9E9C04FFA8E3",
+        "cooldownSeconds": 2,
+        "titleFilter": "",
+        "event": "liveItemChanged"
+      }
+    },
+    "repeaterActionConfigByNodeId": {
+      "6CB2C149-006D-44DC-8240-53D78923BF48": {
+        "id": "5C118A7C-67D4-4B0C-BF7B-FFEE9C85CF8C",
+        "outputCount": 2,
+        "repeatCount": 1,
+        "delayMs": 250
+      }
+    },
+    "sequenceNodeConfigByNodeId": {
+      "7238E9D2-A81D-49BF-B1E3-B23694BEC26A": {
+        "id": "EA802D7B-0A48-4238-B4E3-FA57D530C439",
+        "stepCount": 3,
+        "currentStep": 0,
+        "resetOnLaunch": false
+      }
+    },
+    "setVariableActionConfigByNodeId": {
+      "76BB7A66-C6A6-4026-9DA5-2CD9B3CA13FC": {
+        "id": "AD6FD9DD-7EFD-4497-A305-E6FF9588BE22",
+        "valueType": "text",
+        "textValue": "",
+        "numberValue": 0,
+        "booleanValue": false,
+        "targetVariableNodeId": "C5630994-E3B9-4F30-AEE9-77C8253A20D3"
+      }
+    },
+    "staticLabelSourceConfigByNodeId": {
+      "F6119FBD-5860-4C1B-A8C8-3FFE821D1EBD": {
+        "id": "78791049-6EB3-480E-9BFC-88C1A24F7D6B",
+        "mode": "singleValue",
+        "label": ""
+      }
+    },
+    "timeTriggerConfigByNodeId": {
+      "9C741322-753F-48CE-BEF9-BB25344DEE41": {
+        "id": "0B5B2EEF-BE33-4065-BCA2-2E1EDC815D9B",
+        "mode": "interval",
+        "intervalSeconds": 60,
+        "timeOfDay": "09:00",
+        "cooldownSeconds": 0
+      }
+    },
+    "toggleNodeConfigByNodeId": {
+      "4AE67DD8-D335-4F6E-9508-F45506FBAD70": {
+        "id": "A5681867-93A4-41E1-8040-6A3ECF0C4972",
+        "currentState": false,
+        "resetOnLaunch": false
+      }
+    },
+    "variableNodeConfigByNodeId": {
+      "C5630994-E3B9-4F30-AEE9-77C8253A20D3": {
+        "id": "D822921F-5CB2-4F22-BDB8-9E624CF582A1",
+        "name": "",
+        "valueType": "text",
+        "manualTextValue": "",
+        "manualNumberValue": 0,
+        "manualBooleanValue": false,
+        "currentTextValue": "",
+        "lastUpdatedAt": 818262000
+      }
+    }
+  }
+}
