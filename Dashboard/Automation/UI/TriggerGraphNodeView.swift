@@ -2271,7 +2271,7 @@ struct TriggerGraphNodeView: View {
                 ? "Fires whenever the plan is loaded or refreshed in Relay."
                 : "Fires only when the loaded plan contains \"\(filter)\"."
         case .liveItemChanged:
-            return "Fires when Planning Center LIVE moves to\(filter.isEmpty ? " another item" : item), for the tab's plan. Relay checks LIVE every few seconds, so it can fire up to 5 s late. The new item's title is the payload."
+            return "Fires when Planning Center LIVE moves to\(filter.isEmpty ? " another item" : item), for the tab's plan. Relay checks LIVE every few seconds, so it can fire up to 5 s late, or about a second after Next is pressed on a LIVE tile. The new item's title is the payload."
         case .liveItemOverran:
             return "Fires once when the LIVE item\(item) reaches the end of its planned length."
         }

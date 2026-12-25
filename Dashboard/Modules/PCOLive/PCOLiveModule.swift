@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - Model
 
 /// Settings for a "Planning Center LIVE" module: what's on now in Services LIVE for the
-/// tab's plan, its countdown, what's next and the service clock. It only follows LIVE.
+/// tab's plan, its countdown, what's next and the service clock, and optional buttons to run it.
 struct PCOLiveModuleModel: Codable, Equatable {
     var countdownMode: PCOLiveCountdownMode
     var showsNext: Bool
@@ -11,6 +11,8 @@ struct PCOLiveModuleModel: Codable, Equatable {
     var showsController: Bool
     /// The item's Planning Center description under its title.
     var showsItemDetail: Bool
+    /// Next, Back and Take control. Off unless chosen: they move LIVE for everyone.
+    var showsControls: Bool
     /// The countdown turns amber this many seconds before zero (0 turns it off).
     var warningSeconds: Int
     /// How often to ask Planning Center while LIVE runs.
@@ -25,6 +27,7 @@ struct PCOLiveModuleModel: Codable, Equatable {
         showsServiceClock: Bool = true,
         showsController: Bool = true,
         showsItemDetail: Bool = false,
+        showsControls: Bool = false,
         warningSeconds: Int = 30,
         updateIntervalSeconds: Int = 5
     ) {
@@ -33,13 +36,14 @@ struct PCOLiveModuleModel: Codable, Equatable {
         self.showsServiceClock = showsServiceClock
         self.showsController = showsController
         self.showsItemDetail = showsItemDetail
+        self.showsControls = showsControls
         self.warningSeconds = warningSeconds
         self.updateIntervalSeconds = updateIntervalSeconds
         clamp()
     }
 
     private enum CodingKeys: String, CodingKey {
-        case countdownMode, showsNext, showsServiceClock, showsController, showsItemDetail
+        case countdownMode, showsNext, showsServiceClock, showsController, showsItemDetail, showsControls
         case warningSeconds, updateIntervalSeconds
     }
 
@@ -50,6 +54,7 @@ struct PCOLiveModuleModel: Codable, Equatable {
         showsServiceClock = (try? c.decodeIfPresent(Bool.self, forKey: .showsServiceClock)) ?? true
         showsController = (try? c.decodeIfPresent(Bool.self, forKey: .showsController)) ?? true
         showsItemDetail = (try? c.decodeIfPresent(Bool.self, forKey: .showsItemDetail)) ?? false
+        showsControls = (try? c.decodeIfPresent(Bool.self, forKey: .showsControls)) ?? false
         warningSeconds = (try? c.decodeIfPresent(Int.self, forKey: .warningSeconds)) ?? 30
         updateIntervalSeconds = (try? c.decodeIfPresent(Int.self, forKey: .updateIntervalSeconds)) ?? 5
         clamp()
@@ -82,7 +87,7 @@ struct PCOLiveModulePlugin: DashboardModulePlugin {
         module: Binding<DashboardModuleModel>,
         isLiveMode: Bool
     ) -> AnyView {
-        AnyView(PCOLiveTileView(tab: tab.wrappedValue, module: module.wrappedValue))
+        AnyView(PCOLiveTileView(tab: tab.wrappedValue, module: module.wrappedValue, isLiveMode: isLiveMode))
     }
 }
 
@@ -93,6 +98,8 @@ struct PCOLiveModulePlugin: DashboardModulePlugin {
 struct PCOLiveTileView: View {
     let tab: DashboardTab
     let module: DashboardModuleModel
+    /// Dashboard Live Mode: the buttons do nothing while the dashboard is being edited.
+    let isLiveMode: Bool
 
     @ObservedObject private var live = PCOLiveStatusService.shared
     @AppStorage("dashboard_pco_connected") private var isSignedIn: Bool = false
@@ -140,10 +147,40 @@ struct PCOLiveTileView: View {
             }
             live.unsubscribe(token)
         }
+        .task(id: isSignedIn && showsControls) {
+            guard !isLANSnapshotRendering else { return }
+            if !isSignedIn {
+                live.forgetMyPersonID()
+            } else if showsControls {
+                await live.refreshMyPersonID()
+            }
+        }
     }
+
+    /// Never on pages sent to browsers: those only show the dashboard.
+    private var showsControls: Bool { model.showsControls && !isLANSnapshotRendering }
 
     @ViewBuilder
     private func content(planKey: String) -> some View {
+        if showsControls, let state = live.state(for: planKey) {
+            VStack(spacing: 0) {
+                status(planKey: planKey)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PCOLiveControlBar(
+                    planKey: planKey, state: state,
+                    nextTitle: PCOLiveClock.readout(
+                        state: state, outline: live.outline(for: planKey), mode: .fullItemLength, now: Date()
+                    )?.next?.title,
+                    isLiveMode: isLiveMode
+                )
+            }
+        } else {
+            status(planKey: planKey)
+        }
+    }
+
+    @ViewBuilder
+    private func status(planKey: String) -> some View {
         let state = live.state(for: planKey)
         let outline = live.outline(for: planKey)
         let error = live.lastErrors[planKey]
@@ -203,6 +240,113 @@ struct PCOLiveTileView: View {
         if first.hasPrefix("HTTP 404") { return "Planning Center has no LIVE for this plan." }
         if first.hasPrefix("HTTP 429") { return "Planning Center asked Relay to slow down; it'll retry." }
         return first
+    }
+}
+
+// MARK: - Buttons
+
+/// Back and Next while the signed-in person controls LIVE; otherwise who does, and Take control.
+private struct PCOLiveControlBar: View {
+    let planKey: String
+    let state: PCOLiveState
+    let nextTitle: String?
+    let isLiveMode: Bool
+
+    @ObservedObject private var live = PCOLiveStatusService.shared
+    @State private var confirmsTakeOver = false
+
+    private var isBusy: Bool { live.busyKeys.contains(planKey) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let error = live.commandErrors[planKey] {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+            }
+            HStack(spacing: 8) { controls }
+                .disabled(!isLiveMode || isBusy)
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help(isLiveMode ? "" : "Works in Live Mode")
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        switch PCOLiveControl(state: state, myPersonID: live.myPersonID) {
+        case .unknown:
+            note("Checking who\u{2019}s signed in\u{2026}")
+        case .mine:
+            Button { press(.previous) } label: {
+                Label("Back", systemImage: "chevron.left").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(!state.isRunning)
+            Button { press(.next) } label: {
+                HStack(spacing: 6) {
+                    if isBusy { ProgressView().controlSize(.small) }
+                    Text(nextTitle.map { "Next: \($0)" } ?? "Next")
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.right")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .accessibilityLabel(nextTitle.map { "Next: \($0)" } ?? "Next")
+            Button { press(.releaseControl) } label: {
+                Label("Release control", systemImage: "hand.raised.slash").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .help("Release control, so someone else can run LIVE")
+        case .nobody(let canTake):
+            note("Nobody controls LIVE")
+            if canTake { takeButton { press(.takeControl) } }
+        case .someoneElse(let name, let canTake):
+            note("\(name) controls LIVE")
+            if canTake {
+                takeButton { confirmsTakeOver = true }
+                    .confirmationDialog("Take control from \(name)?", isPresented: $confirmsTakeOver, titleVisibility: .visible) {
+                        Button("Take control") { press(.takeControl) }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("They won\u{2019}t be able to move LIVE until you release control.")
+                    }
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func takeButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if isBusy { ProgressView().controlSize(.small) }
+                Text("Take control")
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .fixedSize()
+    }
+
+    private func press(_ command: PCOLiveCommand) {
+        guard isLiveMode, !isBusy else { return }
+        let seen = state
+        Task { await live.perform(command, for: planKey, seen: seen) }
     }
 }
 

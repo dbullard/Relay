@@ -584,6 +584,65 @@ public final class PCOClient {
         return PCOLiveState(envelope: envelope)
     }
 
+    /// The signed-in person's Planning Center id, to tell whether they control LIVE.
+    @MainActor
+    func fetchMyPersonID() async throws -> String {
+        struct Me: Decodable {
+            struct Person: Decodable { let id: String }
+            let data: Person
+        }
+        let me: Me = try await get(URL(string: "https://api.planningcenteronline.com/people/v2/me")!)
+        return me.data.id
+    }
+
+    /// Runs one LIVE action (`go_to_next_item`, `go_to_previous_item`, `toggle_control`).
+    /// Each changes LIVE for everyone and isn't safe to repeat, so it's sent once: only a 401,
+    /// which means it wasn't run, is retried with a new token. Not sent at all after `deadline`,
+    /// so a press held up by a slow connection can't move the service later on.
+    @MainActor
+    func sendLiveAction(_ command: PCOLiveCommand, serviceTypeID: String, planID: String, liveID: String, deadline: Date) async throws {
+        let text = "https://api.planningcenteronline.com/services/v2/service_types/\(serviceTypeID)/plans/\(planID)/live/\(liveID)/\(command.action)"
+        guard let url = URL(string: text) else { throw PCOLiveCommandError.refused(status: 404) }
+
+        await refreshIfExpiringSoon()
+        let sentAccessToken = tokenStore?.loadTokens()?.accessToken
+        var http = try await postOnce(url, deadline: deadline)
+        if http.statusCode == 401, let oauth, let tokenStore {
+            do {
+                _ = try await PCOTokenRefreshCoordinator.shared.refresh(
+                    staleAccessToken: sentAccessToken, refresher: oauth, store: tokenStore
+                )
+            } catch {
+                throw PCOLiveCommandError.refused(status: 401)
+            }
+            http = try await postOnce(url, deadline: deadline)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 429 {
+                await Self.requestGate.noteRateLimited(
+                    retryAfter: PCORateLimitPacing.retryAfter(http.value(forHTTPHeaderField: "Retry-After"))
+                )
+            }
+            logPCOError("HTTP \(http.statusCode) \(url.path)", key: "pco_http_\(http.statusCode)_\(url.path)")
+            // A server error doesn't say whether the action ran: the caller looks at LIVE.
+            guard http.statusCode < 500 else { throw URLError(.badServerResponse) }
+            throw PCOLiveCommandError.refused(status: http.statusCode)
+        }
+    }
+
+    private func postOnce(_ url: URL, deadline: Date) async throws -> HTTPURLResponse {
+        await Self.requestGate.waitForTurn()
+        guard Date() < deadline else { throw PCOLiveCommandError.tooLate }
+        var req = try request(url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 10
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (_, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        await Self.observe(http)
+        return http
+    }
+
     // MARK: - Item leaders
 
     private struct LeaderLookupEntry<Value> {
