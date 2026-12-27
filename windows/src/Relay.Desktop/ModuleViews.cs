@@ -72,6 +72,10 @@ public sealed class ModuleContext
 
     /// <summary>Asks where to save some text: the title, the name to offer, and the text.</summary>
     public Func<string, string, string, Task> SaveText { get; set; } = (_, _, _) => Task.CompletedTask;
+
+    /// <summary>Shows something over the whole window. It gets what closes it again.</summary>
+    public Action<Func<Action, Control>> ShowSheet { get; set; } = _ => { };
+
     /// <summary>Works with other computers. The app starts it; until then nothing goes over the network.</summary>
     public LinkService? Link { get; set; }
     public LinkStore LinkStore { get; init; } = new(null);
@@ -240,12 +244,12 @@ public static class ModuleViews
     /// <summary>Says why a module has nothing to show, like UnavailableModuleView on the Mac.</summary>
     public static Control Unavailable(string title, string message)
     {
-        var heading = Ui.Text(title, 14, 600, Brushes.White);
-        var detail = Ui.Wrapped(message, 11.5, Ui.White(0.7));
+        var heading = OnBlack.Text(title, 14, 600, Brushes.White);
+        var detail = OnBlack.Wrapped(message, 11.5, OnBlack.White(0.7));
         (heading.TextWrapping, heading.TextAlignment, detail.TextAlignment) = (TextWrapping.Wrap, TextAlignment.Center, TextAlignment.Center);
-        var icon = Ui.Icon(Icons.Warning, 20, Ui.White(0.7));
+        var icon = OnBlack.Icon(Icons.Warning, 20, OnBlack.White(0.7));
         icon.HorizontalAlignment = HorizontalAlignment.Center;
-        var column = Ui.Column(6, icon, heading, detail);
+        var column = OnBlack.Column(6, icon, heading, detail);
         (column.MaxWidth, column.HorizontalAlignment, column.VerticalAlignment) = (260, HorizontalAlignment.Center, VerticalAlignment.Center);
         return new Border
         {
@@ -257,23 +261,17 @@ public static class ModuleViews
     private static Control TextNote(ModuleModel module, TileModel tile)
     {
         var settings = module.Settings;
-        double size = tile.TextFontSize ?? 16;
-        var body = new TextBlock
-        {
-            Text = TextStyle.Capitalize(RichText.Read(settings["content"]).Text, tile.TextCapitalization),
-            FontSize = size, FontWeight = (FontWeight)tile.TextWeight(400), Foreground = tile.TextColor.ToBrush(),
-            TextWrapping = TextWrapping.Wrap, TextAlignment = Alignment(tile.TextJustification),
-            VerticalAlignment = Vertical(tile),
-        };
+        var body = RichTexts.Block(settings, tile);
+        var justify = RichTexts.Paragraphs(settings, tile).Justify;
         var panel = new DockPanel { Margin = new(10, 6), LastChildFill = true };
         if (settings.Str("header")?.Trim() is { Length: > 0 } header)
         {
-            var title = Ui.Text(TextStyle.Capitalize(header, tile.TextCapitalization), 12, 600, Brushes.White);
+            var title = OnBlack.Text(TextStyle.Capitalize(header, tile.TextCapitalization), 12, 600, Brushes.White);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             var chip = new Border
             {
                 Child = title, Padding = new(8, 4), CornerRadius = new(6), Margin = new(0, 0, 0, 6),
-                HorizontalAlignment = Horizontal(tile.TextJustification),
+                HorizontalAlignment = Horizontal(justify),
                 Background = settings.Bool("showsHeaderBackground") ?? true ? new SolidColorBrush(Colors.Black, 0.35) : null,
             };
             DockPanel.SetDock(chip, Dock.Top);
@@ -289,17 +287,17 @@ public static class ModuleViews
         var color = tile.TextColor;
         TextBlock Line(string text, double fontSize, int weight, double opacity)
         {
-            var line = Ui.Text(TextStyle.Capitalize(text, tile.TextCapitalization), fontSize, weight, color.Faded(opacity).ToBrush());
+            var line = OnBlack.Text(TextStyle.Capitalize(text, tile.TextCapitalization), fontSize, weight, color.Faded(opacity).ToBrush());
             line.TextTrimming = TextTrimming.CharacterEllipsis;
             return line;
         }
 
-        var names = Ui.Column(2, Line(person.Name.Length > 0 ? person.Name : "Person", size, tile.TextWeight(600), 1));
+        var names = OnBlack.Column(2, Line(person.Name.Length > 0 ? person.Name : "Person", size, tile.TextWeight(600), 1));
         if (person.Role.Length > 0) names.Children.Add(Line(person.Role, Math.Max(12, size * 0.65), 400, 0.85));
         if (!string.IsNullOrEmpty(person.Team)) names.Children.Add(Line(person.Team, Math.Max(11, size * 0.5), 400, 0.6));
         names.VerticalAlignment = VerticalAlignment.Center;
 
-        var initials = Ui.Text(person.Initials, 15, 600, Brushes.White);
+        var initials = OnBlack.Text(person.Initials, 15, 600, Brushes.White);
         initials.HorizontalAlignment = HorizontalAlignment.Center;
         var circle = new Border
         {
@@ -314,7 +312,7 @@ public static class ModuleViews
         {
             var badge = new Border
             {
-                Child = Ui.Text("PCO", 10, 700, Brushes.White), Padding = new(7, 3), CornerRadius = new(9), Background = Ui.White(0.15),
+                Child = OnBlack.Text("PCO", 10, 700, Brushes.White), Padding = new(7, 3), CornerRadius = new(9), Background = OnBlack.White(0.15),
                 VerticalAlignment = VerticalAlignment.Top,
             };
             Grid.SetColumn(badge, 2);
@@ -371,9 +369,9 @@ public sealed class TimeView : Decorator
         time = Line(size * 1.3, weight, 1);
         date = Line(size * 0.7, 400, 0.7);
         over = Line(size * 0.7, 700, 1);
-        (over.Text, over.Foreground) = ("OVER", Ui.Red);
+        (over.Text, over.Foreground) = ("OVER", OnBlack.Red);
 
-        var stack = Ui.Column(4);
+        var stack = OnBlack.Column(4);
         if (settings.Mode == "clock")
         {
             stack.Children.Add(time);
@@ -389,8 +387,8 @@ public sealed class TimeView : Decorator
             }
             stack.Children.Add(time);
             stack.Children.Add(over);
-            start = Ui.Plain("Start", Toggle);
-            var buttons = Ui.Row(8, start, Ui.Plain("Reset", Reset));
+            start = OnBlack.Plain("Start", Toggle);
+            var buttons = OnBlack.Row(8, start, OnBlack.Plain("Reset", Reset));
             buttons.HorizontalAlignment = align;
             stack.Children.Add(buttons);
         }
@@ -440,7 +438,7 @@ public sealed class TimeView : Decorator
                 int past = watch.Overrun(settings.CountdownSeconds);
                 bool isOver = past > 0 && settings.CountdownSeconds > 0;
                 time.Text = isOver ? "+" + TimeSettings.Format(past) : TimeSettings.Format(watch.Remaining(settings.CountdownSeconds));
-                time.Foreground = isOver ? Ui.Red : color;
+                time.Foreground = isOver ? OnBlack.Red : color;
                 over.IsVisible = isOver;
                 break;
             case "timer":

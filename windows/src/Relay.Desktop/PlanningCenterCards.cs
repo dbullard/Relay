@@ -12,6 +12,8 @@ namespace Relay.Desktop;
 internal sealed class PlanningCenterCards(DashboardSession session, PlanningCenter planning, Action openTabSettings, Action openSettings, ModuleCards others)
 {
     private const SessionChange All = SessionChange.Structure;
+    private static readonly (string, string)[] PhotoSources =
+        [("localFolder", "Photo folder"), ("planningCenter", "Planning Center"), ("localThenPlanningCenter", "Folder, then Planning Center")];
 
     private Border? Banner()
     {
@@ -32,21 +34,7 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
 
     private static TextBlock Note(string text) => Ui.Wrapped(text, 11);
 
-    private static Button Menu(string name, params (string Title, bool Enabled, Action Pick)[] items)
-    {
-        var button = Ui.Glyph(Icons.More, name, () => { });
-        var menu = new MenuFlyout();
-        foreach (var (title, enabled, pick) in items)
-        {
-            var item = new MenuItem { Header = title, IsEnabled = enabled };
-            item.Click += (_, _) => pick();
-            menu.Items.Add(item);
-        }
-        button.Flyout = menu;
-        return button;
-    }
-
-    public Control[] Rundown(ModuleModel module)
+    public Control[] Rundown(ModuleModel module, Func<Control> photosNote)
     {
         var c = module.Rundown;
         void Change(string name, Action<JsonObject, RundownConfig> change, SessionChange kind = All) =>
@@ -57,7 +45,7 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
         var cards = new List<Control>();
         if (Banner() is { } banner) cards.Add(banner);
 
-        var fields = Ui.Column(4);
+        var fields = new WrapPanel { ItemSpacing = 4, LineSpacing = 4 };
         if (c.ShowsSummary)
         {
             var order = c.SummaryOrder;
@@ -68,15 +56,17 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
                 bool hidden = c.SummaryHidden.Contains(field);
                 var eye = Ui.Glyph(hidden ? Icons.EyeOff : Icons.Eye, hidden ? $"Show {title}" : $"Hide {title}",
                     () => Change("hidden", (_, r) => r.SetSummaryHidden(field, !hidden)));
-                fields.Children.Add(Ui.Split(Ui.Text(title, 13, 400, hidden ? Ui.Tertiary : Ui.Primary), Ui.Row(2, eye, Menu($"Move {title}",
-                    ("Move Up", i > 0, () => Change("summary", (_, r) => r.MoveSummary(field, at - 1))),
-                    ("Move Down", i < order.Count - 1, () => Change("summary", (_, r) => r.MoveSummary(field, at + 1)))))));
+                eye.Padding = new(2);
+                var chip = new Border { Child = Ui.Row(5, Ui.Text(title), eye), Padding = new(6, 5), CornerRadius = new(8), Background = Ui.White(0.06), Opacity = hidden ? 0.45 : 1 };
+                fields.Children.Add(Dragging.Item(chip, field, true, (from, onto) => Change("summary", (_, r) => r.MoveSummary(from, r.SummaryOrder.ToList().IndexOf(onto))),
+                    ("Move Left", i > 0, () => Change("summary", (_, r) => r.MoveSummary(field, at - 1))),
+                    ("Move Right", i < order.Count - 1, () => Change("summary", (_, r) => r.MoveSummary(field, at + 1)))));
             }
         }
         cards.Add(Ui.Card("Display",
             Toggle("Show title", "showHeader", c.ShowsTitle),
             Toggle("Show summary line", "showSummaryLine", c.ShowsSummary),
-            c.ShowsSummary ? Ui.Column(6, Ui.Text("Summary line fields", 12, 600, Ui.Secondary), fields, Note("Click the eye to hide a field.")) : null,
+            c.ShowsSummary ? Ui.Column(6, Ui.Text("Summary line fields", 12, 600, Ui.Secondary), fields, Note("Drag to reorder. Click the eye to hide a field.")) : null,
             Toggle("Show rundown list", "showRundownList", c.ShowsList),
             Note(c.ShowsList ? "Shows the plan's items below the title." : "The tile shows only the title and summary line.")));
         if (!c.ShowsList) return [.. cards];
@@ -113,8 +103,8 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
                 Ui.Setting("Show", Ui.Choice("Leader shows", [("fullName", "Full name"), ("firstName", "First name"), ("lastName", "Last name"), ("initials", "Initials"), ("photo", "Photo")],
                     c.LeaderStyle, v => Set("rundownLeaderStyle", v))),
                 c.LeaderBadges ? null : Toggle("Photo beside name", "rundownLeaderShowsPhotoWithName", c.LeaderPhotos),
-                // A folder of photos is on the Mac; a tile already set to one says so rather than showing something else.
-                photos && c.PhotoSource != "planningCenter" ? Note("This tile uses a photo folder on the Mac. Relay for Windows shows Planning Center photos or initials.") : null,
+                photos ? Ui.Setting("Photos from", Ui.Choice("Photos from", PhotoSources, c.PhotoSource, v => Set("rundownLeaderPhotoSource", v))) : null,
+                photos && c.PhotoSource != "planningCenter" ? photosNote() : null,
                 Note(c.LeaderStyle switch
                 {
                     "firstName" => "Shows each leader's first name.",
@@ -173,36 +163,42 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
 
     private static Border Columns(RundownConfig c, Action<string, Action<JsonObject, RundownConfig>, SessionChange> change, Control icons)
     {
-        var list = Ui.Column(6);
+        var list = Ui.Column(4);
         var order = c.Order;
         for (int i = 0; i < order.Count; i++)
         {
             var column = order[i];
             int at = i;
             bool shown = c.Shows(column);
-            string mode = c.WidthMode(column);
             var check = new CheckBox { Content = Ui.Text(column.Title, 13, 400, shown ? Ui.Primary : Ui.Secondary), IsChecked = shown, IsEnabled = column != RundownColumn.Item, MinHeight = 0, MinWidth = 0, Padding = new(6, 0, 0, 0) };
             AutomationProperties.SetName(check, $"Show {column.Title}");
-            if (column == RundownColumn.Item) ToolTip.SetTip(check, "The item column always shows.");
+            ToolTip.SetTip(check, column == RundownColumn.Item ? "The item column always shows." : shown ? "Hide this column" : "Show this column");
             check.IsCheckedChanged += (_, _) => change("shown", (_, r) => r.SetShown(column, check.IsChecked == true), All);
             var side = Ui.Row(4);
-            if (shown) side.Children.Add(Ui.Choice($"{column.Title} width", [("fixed", "Fixed"), ("auto", "Fit"), ("fill", "Fill")], mode, v => change("mode", (_, r) => r.SetWidthMode(column, v), All)));
-            side.Children.Add(Menu($"Move {column.Title}",
+            if (shown)
+            {
+                side.Children.Add(Ui.Choice($"{column.Title} width", [("fixed", "Fixed"), ("auto", "Fit"), ("fill", "Fill")], c.WidthMode(column), v => change("mode", (_, r) => r.SetWidthMode(column, v), All)));
+                bool wraps = c.Wraps(column);
+                var wrap = Ui.Button(Ui.Text("Wrap", 11, 400, wraps ? Brushes.White : Ui.Primary), () => change("wrap", (_, r) => r.SetWraps(column, !wraps), All),
+                    "Let long text in this column use more lines instead of being cut off.", 5, wraps ? Ui.Accent : Ui.White(0.1));
+                AutomationProperties.SetName(wrap, $"Wrap {column.Title}");
+                AutomationProperties.SetItemStatus(wrap, wraps ? "On" : "Off");
+                wrap.Padding = new(6, 3);
+                // Without one, its room keeps the width menus lined up.
+                if (!column.Wraps) (wrap.Opacity, wrap.IsHitTestVisible, wrap.Focusable) = (0, false, false);
+                side.Children.Add(wrap);
+            }
+            var row = new Border
+            {
+                Child = Ui.Split(Ui.Row(6, Ui.Icon(Icons.Separator, 12, Ui.Tertiary), check), side), Padding = new(8, 4), MinHeight = 34, CornerRadius = new(8), Background = Ui.White(shown ? 0.06 : 0.03),
+            };
+            list.Children.Add(Dragging.Item(row, column, false, (from, onto) => change("order", (_, r) => r.Drop(from, onto), All),
                 ("Move Up", i > 0, () => change("order", (_, r) => r.Move(column, at - 1), All)),
                 ("Move Down", i < order.Count - 1, () => change("order", (_, r) => r.Move(column, at + 1), All))));
-            list.Children.Add(Ui.Split(check, side));
-            if (!shown || (mode != "fixed" && !column.Wraps)) continue;
-            var detail = Ui.Row(14);
-            (detail.HorizontalAlignment, detail.Margin) = (HorizontalAlignment.Right, new(0, 0, 0, 4));
-            if (mode == "fixed") detail.Children.Add(Ui.Row(6, Ui.Text("Width", 12, 400, Ui.Secondary),
-                Ui.Number($"{column.Title} column width", c.Width(column), column.Min, column.Max, v => change($"width-{column.Name}", (_, r) => r.SetWidth(column, v), SessionChange.Content))));
-            if (column.Wraps) detail.Children.Add(Ui.Row(6, Ui.Text("Wrap", 12, 400, Ui.Secondary),
-                Ui.Switch($"Wrap {column.Title}", c.Wraps(column), on => change("wrap", (_, r) => r.SetWraps(column, on), All))));
-            list.Children.Add(detail);
         }
         return Ui.Card("Columns", list, icons,
             c.HasCustomWidths ? Left(Ui.Plain("Reset column widths", () => change("reset", (_, r) => r.ResetWidths(), All))) : null,
-            Note("Fit sizes a column to its content, Fill gives it the room the others leave, and Fixed keeps the width you type. Wrap lets long text use more lines."));
+            Note("Drag a column to reorder it. Fit sizes a column to its content, Fill gives it the room the others leave, and Fixed keeps the width you drag it to in Edit mode. Wrap lets long text use more lines."));
     }
 
     private static Border Notes(RundownConfig c, IReadOnlyList<string> categories, Action<string, Action<JsonObject, RundownConfig>, SessionChange> change)
@@ -247,7 +243,7 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
             Ui.Setting("Two columns at", Ui.Row(6, Ui.Number("Two columns at", c.TwoColumnsAt, 1, 50, v => Set("assignmentTwoColumnThreshold", (int)Math.Round(v))), Ui.Text("people", 11, 400, Ui.Secondary)))));
         cards.Add(Ui.Card("Avatars", Ui.Setting("Show person avatars", Ui.Switch("Show person avatars", c.ShowsAvatars, on => Extra("showPersonAvatars", on))),
             c.ShowsAvatars ? Ui.Setting("Photos from", Ui.Choice("Photos from",
-                [("localFolder", "Photo folder"), ("planningCenter", "Planning Center"), ("localThenPlanningCenter", "Folder, then Planning Center")], c.PhotoSource, v => Extra("personPhotoSource", v))) : null,
+                PhotoSources, c.PhotoSource, v => Extra("personPhotoSource", v))) : null,
             c.ShowsAvatars && c.PhotoSource != "planningCenter" ? photosNote() : null));
 
         var tab = session.Tab!;
@@ -272,7 +268,7 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
         {
             var (people, withGear, clashes) = TeamGear.Coverage(members, c.Extras);
             var summary = Ui.Row(4, Ui.Text($"{withGear} of {people} {(people == 1 ? "person has" : "people have")} gear", 11, 400, Ui.Secondary));
-            if (clashes > 0) summary.Children.Add(Ui.Text($"· {clashes} {(clashes == 1 ? "clash" : "clashes")}", 11, 400, Avalonia.Media.Brushes.Orange));
+            if (clashes > 0) summary.Children.Add(Ui.Text($"· {clashes} {(clashes == 1 ? "clash" : "clashes")}", 11, 400, Ui.Orange));
             var open = Ui.Button(Ui.Split(Ui.Row(8, Ui.Icon(Icons.Mic, 15, Ui.Secondary), Ui.Column(2, Ui.Text("Edit gear…"), summary)), Ui.Icon(Icons.ChevronRight, 14, Ui.Secondary)), openGear);
             (open.HorizontalAlignment, open.HorizontalContentAlignment, open.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch, new(4));
             AutomationProperties.SetName(open, "Edit gear");

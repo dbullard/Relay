@@ -147,7 +147,7 @@ internal sealed partial class ModuleCards
         field.LostFocus += (_, _) => Commit();
         field.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Commit(); } };
         bool favorite = url is not null && favorites.Contains(url.AbsoluteUri);
-        var star = Ui.Button(Ui.Icon(Icons.Star, 14, favorite ? Brushes.Gold : Ui.Secondary, favorite), () =>
+        var star = Ui.Button(Ui.Icon(Icons.Star, 14, favorite ? Ui.Gold : Ui.Secondary, favorite), () =>
         {
             if (!favorites.Remove(url!.AbsoluteUri)) favorites.Add(url.AbsoluteUri);
             context.Settings.Save();
@@ -179,7 +179,7 @@ internal sealed partial class ModuleCards
         }
         return
         [
-            Ui.Card("Page", Ui.Split(field, star), saved.Trim().Length > 0 && url is null ? Ui.Wrapped("Enter a valid http or https URL.", 11, Brushes.Orange) : null,
+            Ui.Card("Page", Ui.Split(field, star), saved.Trim().Length > 0 && url is null ? Ui.Wrapped("Enter a valid http or https URL.", 11, Ui.Orange) : null,
                 Ui.Text("Favorites", 12, 600, Ui.Secondary), favorites.Count == 0 ? Note("No saved favorites") : list),
             Ui.Card("Refresh", Ui.Setting("Auto-refresh", Ui.Switch("Auto-refresh", every > 0, on => edit.Set("refreshIntervalSeconds", on ? 60.0 : 0.0))),
                 every > 0 ? Ui.Setting("Refresh every", Ui.Row(6, Ui.Number("Refresh every", Math.Clamp(every, 15, 3600), 15, 3600, v => edit.Set("refreshIntervalSeconds", Math.Round(v / 15) * 15)),
@@ -207,7 +207,7 @@ internal sealed partial class ModuleCards
         }
         async void Choose()
         {
-            if (await context.ChooseFile("Choose Document", "PDF document", ["*.pdf"]) is not { } source) return;
+            if (await context.ChooseFile("Choose Document", "Documents", ["*.pdf", "*.docx", "*.docm", "*.doc"]) is not { } source) return;
             Documents.Imported got;
             try { got = await Task.Run(() => Documents.Import(source)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -246,7 +246,7 @@ internal sealed partial class ModuleCards
             Ui.Card("Document", Ui.Row(8, Ui.Icon(Icons.Document, 14, Ui.Secondary), label), buttons,
                 count > 1 && Documents.Find(s) is not null ? Ui.Setting("Page", Ui.Choice("Page", [.. Enumerable.Range(0, count).Select(i => (i, $"Page {i + 1}"))],
                     Math.Clamp(s.Int("selectedPageIndex") ?? 0, 0, count - 1), ShowPage)) : null,
-                Note("Shows one page of a PDF. Save a Word document as a PDF first.")),
+                Note("Shows one page of a PDF or Word document. A Word document’s lines and pages can end in other places than in Word; save it as a PDF to keep them exact.")),
         ];
     }
 }

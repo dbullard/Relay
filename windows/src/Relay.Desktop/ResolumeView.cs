@@ -59,7 +59,7 @@ public sealed class ResolumeView : GearView
         var composition = Monitor.Composition;
         var title = text.Line(settings.ShowsTitle ? composition?.Name is { Length: > 0 } n ? n : Gear.Connections.ResolumeFor(settings.ProfileId)?.Name is { Length: > 0 } p ? p : "Resolume" : "",
             Readable(0.75), text.Weight);
-        var right = Ui.Row(8);
+        var right = OnBlack.Row(8);
         string? bpm = composition?.Bpm is > 0 and { } b ? $"{b:0} BPM" : null;
         string? deck = settings.AllLayers && composition?.Deck is { } d ? $"Deck: {d}" : null;
         double small = settings.AllLayers ? Math.Max(11, text.Size * 0.5) : text.Size * 0.55;
@@ -78,14 +78,14 @@ public sealed class ResolumeView : GearView
         {
             var (color, word) = Monitor.Health switch
             {
-                GearHealth.Failed => (Ui.Red, "Can't reach Resolume"),
+                GearHealth.Failed => (OnBlack.Red, "Can't reach Resolume"),
                 GearHealth.Stale => (Warning, "Resolume isn't answering"),
                 GearHealth.Connecting => (Brushes.Gray, "Connecting to Resolume"),
                 _ => (Brushes.LimeGreen, "Connected to Resolume"),
             };
-            right.Children.Add(Ui.Label(new Ellipse { Width = 8, Height = 8, Fill = color, VerticalAlignment = VerticalAlignment.Center }, word));
+            right.Children.Add(OnBlack.Label(new Ellipse { Width = 8, Height = 8, Fill = color, VerticalAlignment = VerticalAlignment.Center }, word));
         }
-        var row = Ui.Split(title, right);
+        var row = OnBlack.Split(title, right);
         row.Margin = new(0, 0, 0, 8);
         return row;
     }
@@ -100,11 +100,11 @@ public sealed class ResolumeView : GearView
     {
         if (Monitor.Health == GearHealth.Failed)
         {
-            var retry = Ui.Plain("Retry", Monitor.Retry);
+            var retry = OnBlack.Plain("Retry", Monitor.Retry);
             retry.HorizontalAlignment = HorizontalAlignment.Left;
-            var reason = Ui.Wrapped(Monitor.Error, Readable(0.5), text.Secondary);
+            var reason = OnBlack.Wrapped(Monitor.Error, Readable(0.5), text.Secondary);
             reason.MaxLines = 3;
-            return Ui.Column(6, Ui.Row(6, Ui.Icon(Icons.CloudOff, Readable(0.7), text.Primary), text.Line("Can't reach Resolume", Readable(0.7), 600)),
+            return OnBlack.Column(6, OnBlack.Row(6, OnBlack.Icon(Icons.CloudOff, Readable(0.7), text.Primary), text.Line("Can't reach Resolume", Readable(0.7), 600)),
                 reason, text.Digits(endpoint.ToString(), Readable(0.45), 400, text.Secondary), retry);
         }
         if (Monitor.Composition is not { } composition)
@@ -139,7 +139,7 @@ public sealed class ResolumeView : GearView
         var column = new DockPanel();
         if (composition.OutputWarning is { } warning)
         {
-            var line = Highlight(Ui.Row(5, Ui.Icon(Icons.Warning, name, Brushes.Black), text.Line(warning, name, 600, Brushes.Black)));
+            var line = Highlight(OnBlack.Row(5, OnBlack.Icon(Icons.Warning, name, Brushes.Black), text.Line(warning, name, 600, Brushes.Black)));
             line.Margin = new(0, 0, 0, 6);
             DockPanel.SetDock(line, Dock.Top);
             column.Children.Add(line);
@@ -155,7 +155,7 @@ public sealed class ResolumeView : GearView
         bool pictures = settings.ShowsThumbnails && Bounds.Width - 20 >= 220;
         double full = Math.Ceiling(Math.Max(name * 1.25 + 2 + detail * 1.25 + 7, settings.ShowsThumbnails ? picture : 0)), compact = Math.Ceiling(name * 1.25 + 4);
         bool roomy = rows.Count * (full + 8) - 8 <= height, fits = rows.Count * (compact + 4) - 4 <= height;
-        var list = Ui.Column(roomy ? 8 : 4);
+        var list = OnBlack.Column(roomy ? 8 : 4);
         foreach (var row in rows)
         {
             var status = row.Status(row.Clip is { } clip ? Monitor.Position(clip) : null, settings.Warning);
@@ -184,7 +184,7 @@ public sealed class ResolumeView : GearView
         }
         scroll.ScrollChanged += (_, _) => Count();
         Count();
-        var stack = Ui.Column(0, scroll, more);
+        var stack = OnBlack.Column(0, scroll, more);
         stack.VerticalAlignment = VerticalAlignment.Top;
         column.Children.Add(stack);
         return column;
@@ -208,8 +208,8 @@ public sealed class ResolumeView : GearView
         };
         // Loops, stills and empty layers are the background; the rest is worth a look.
         var color = status.IsSoon ? Brushes.Black : status.State is ResolumeState.Looping or ResolumeState.On or ResolumeState.Empty ? text.Secondary : text.Primary;
-        var row = Ui.Row(4);
-        if (icon is not null) row.Children.Add(Ui.Icon(icon, iconSize, color));
+        var row = OnBlack.Row(4);
+        if (icon is not null) row.Children.Add(OnBlack.Icon(icon, iconSize, color));
         row.Children.Add(text.Digits(status.Text, size, 500, color));
         return status.IsSoon ? Highlight(row) : row;
     }
@@ -220,7 +220,7 @@ public sealed class ResolumeView : GearView
     private Grid FullRow(ResolumeRow row, ResolumeStatus status, double name, double detail, double picture)
     {
         var second = text.Digits(row.Clip is not null && row.OpacityText is { } o ? $"{row.Layer} · {o} opacity" : row.Layer, detail, 400, text.Secondary);
-        var words = Ui.Column(2, ClipName(row, status, "Nothing playing", name), second);
+        var words = OnBlack.Column(2, ClipName(row, status, "Nothing playing", name), second);
         if (status.State == ResolumeState.Ending) words.Children.Add(Bar(status.Progress, status.IsSoon ? Warning : text.Color.Faded(0.7).ToBrush()));
         words.VerticalAlignment = VerticalAlignment.Center;
         var line = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
@@ -263,7 +263,7 @@ public sealed class ResolumeView : GearView
                 words.Children.Add(extras[i]);
             }
         }
-        return Ui.Split(words, label);
+        return OnBlack.Split(words, label);
     }
 
     private Grid Bar(double progress, IBrush color)
@@ -279,8 +279,8 @@ public sealed class ResolumeView : GearView
 
     private Border Frame(ResolumeClip? clip, double width, double height, double radius, Stretch stretch) => new()
     {
-        Width = width, Height = height, CornerRadius = new(radius), ClipToBounds = true, Background = Ui.White(0.1), VerticalAlignment = VerticalAlignment.Center,
-        BorderBrush = Ui.White(0.1), BorderThickness = new(1), Child = Picture(clip) is { } image ? new Image { Source = image, Stretch = stretch } : null,
+        Width = width, Height = height, CornerRadius = new(radius), ClipToBounds = true, Background = OnBlack.White(0.1), VerticalAlignment = VerticalAlignment.Center,
+        BorderBrush = OnBlack.White(0.1), BorderThickness = new(1), Child = Picture(clip) is { } image ? new Image { Source = image, Stretch = stretch } : null,
     };
 
     // Now playing
@@ -293,13 +293,13 @@ public sealed class ResolumeView : GearView
             return PlayingRow(layer?.Name ?? $"Layer {index} (not found)", layer?.Playing, true);
         }
         var playing = composition.Layers.Where(l => l.Playing is not null).OrderByDescending(l => l.Index).ToList();
-        return playing.Count == 0 ? Centered("Nothing playing") : Ui.Column(10, [.. playing.Select(l => PlayingRow(l.Name, l.Playing, false))]);
+        return playing.Count == 0 ? Centered("Nothing playing") : OnBlack.Column(10, [.. playing.Select(l => PlayingRow(l.Name, l.Playing, false))]);
     }
 
     private Grid PlayingRow(string layer, ResolumeClip? clip, bool large)
     {
         string label = clip is null ? layer : $"{layer} · {(clip.Name.Length > 0 ? clip.Name : $"Clip {clip.Index}")}";
-        var words = Ui.Column(3, text.Line(label, text.Size * (large ? 0.6 : 0.5), 500, text.Secondary),
+        var words = OnBlack.Column(3, text.Line(label, text.Size * (large ? 0.6 : 0.5), 500, text.Secondary),
             clip is null ? text.Line("Nothing playing", text.Size * (large ? 1 : 0.7), 400, text.Secondary) : Counter(clip, large));
         words.VerticalAlignment = VerticalAlignment.Center;
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Top };
@@ -318,7 +318,7 @@ public sealed class ResolumeView : GearView
             return text.Line(clip.IsPaused ? "Paused" : "Playing", big * 0.6, text.Weight);
         at = Math.Clamp(at, 0, length);
         string played = ResolumeComposition.Time(at);
-        var top = Ui.Row(6);
+        var top = OnBlack.Row(6);
         if (clip.PlaysOnce) top.Children.Add(text.Digits($"-{ResolumeComposition.Time(Math.Ceiling((length - at) / 1000) * 1000)}", big, text.Weight));
         else
         {
@@ -326,7 +326,7 @@ public sealed class ResolumeView : GearView
             top.Children.Add(text.Digits(played, big, text.Weight));
         }
         if (clip.IsPaused) top.Children.Add(text.Line("Paused", big * 0.4, 600, Warning));
-        return Ui.Column(3, new Viewbox { Child = top, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left },
+        return OnBlack.Column(3, new Viewbox { Child = top, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left },
             text.Digits($"{played} / {ResolumeComposition.Time(length)}", text.Size * (large ? 0.55 : 0.45), 400, text.Secondary), Bar(at / length, text.Primary));
     }
 }

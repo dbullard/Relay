@@ -166,7 +166,7 @@ public sealed class Inspector : UserControl
             "person" => PersonCards(module),
             "image" => ImageCards(module),
             "separator" => SeparatorCards(module),
-            "pcoRundown" => planningCards.Rundown(module),
+            "pcoRundown" => planningCards.Rundown(module, moreCards.PhotosNote),
             "pcoLive" => planningCards.Live(module),
             "proPresenter" => moreCards.ProPresenter(module),
             "resolume" => moreCards.Resolume(module),
@@ -278,16 +278,13 @@ public sealed class Inspector : UserControl
     private Control[] TextCards(ModuleModel module)
     {
         var settings = module.Settings;
-        var (text, formatted) = RichText.Read(settings["content"]);
-        var content = Ui.Field("Content", text, value => Set(settings, "content", value, "Edit Text"), multiline: true);
         return
         [
             Ui.Card("Title",
                 Ui.Field("Title", settings.Str("header") ?? "", value => Set(settings, "header", value.Length > 0 ? value : null, "Edit Text"), "Optional title (e.g. Notes)"),
                 Ui.Setting("Title background", Ui.Switch("Title background", settings.Bool("showsHeaderBackground") ?? true,
                     on => Set(settings, "showsHeaderBackground", on, "Change Text Settings")))),
-            Ui.Card("Content", content, formatted
-                ? Ui.Wrapped("Editing this text here removes colors or styles given to single words on the Mac.", 11) : null),
+            Ui.Card("Content", RichTextEditor.Rows(session, module, session.SelectedTile!)),
         ];
     }
 
@@ -296,27 +293,9 @@ public sealed class Inspector : UserControl
         var p = module.Settings;
         void Change(string key, JsonNode? value, SessionChange kind = SessionChange.Content) => Set(p, key, value, "Change Person Settings", kind);
         bool scheduled = p.Str("source") == "pcoTeam";
-        var rows = new List<Control?>();
-        if (scheduled)
-            rows.Add(Ui.Wrapped($"Filled from Planning Center: {string.Join(", ", new[] { p.Str("pcoTeamName"), p.Str("pcoPositionName") }.Where(s => !string.IsNullOrWhiteSpace(s)))}. Changing this isn't on Windows yet."));
-        else
-        {
-            var (first, last) = PersonCard.Names(p);
-            void Rename(string newFirst, string newLast) => session.Edit("Change Person Settings", () =>
-            {
-                (first, last) = (newFirst, newLast);
-                p["firstName"] = first;
-                p["lastName"] = last;
-                p["name"] = $"{first} {last}".Trim();
-            }, SessionChange.Content, $"name-{module.Id}");
-            rows.Add(Wide("First name", Ui.Field("First name", first, v => Rename(v, last))));
-            rows.Add(Wide("Last name", Ui.Field("Last name", last, v => Rename(first, v))));
-            rows.Add(Wide("Role", Ui.Field("Role", p.Str("role") ?? "", v => Change("role", v), "Role or position")));
-            rows.Add(Wide("Initials", Ui.Field("Initials", p.Str("initials") ?? "", v => Change("initials", v), "From the name")));
-        }
         return
         [
-            Ui.Card("Person", [.. rows]),
+            .. new PersonPicker(session, context.Planning, module).Cards(),
             Ui.Card("Display",
                 Ui.Setting("Header position", Ui.Segments([("top", "Top", ""), ("bottom", "Bottom", "")], p.Str("headerPosition") == "bottom" ? "bottom" : "top",
                     v => Change("headerPosition", v, SessionChange.Structure))),
@@ -345,8 +324,8 @@ public sealed class Inspector : UserControl
         async void Choose()
         {
             if (await chooseImage() is not { } source) return;
-            try { SetPhoto(ImageImport.Import(source)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { (label.Text, label.Foreground) = ("That image couldn't be opened.", Ui.Red); }
+            try { SetPhoto(await ImageImport.Import(source)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { (label.Text, label.Foreground, label.TextWrapping) = (e.Message, Ui.Red, TextWrapping.Wrap); }
         }
         Control Percent(string title, string key, double least, double usual) => SliderRow(title, (person.Num(key) ?? usual) * 100, least * 100, 100, usual * 100, "%",
             v => change(key, Math.Round(v) / 100, SessionChange.Content));
@@ -378,10 +357,10 @@ public sealed class Inspector : UserControl
         {
             if (await chooseImage() is not { } source) return;
             string saved;
-            try { saved = ImageImport.Import(source); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            try { saved = await ImageImport.Import(source); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                (label.Text, label.Foreground) = ("That image couldn't be opened.", Ui.Red);
+                (label.Text, label.Foreground, label.TextWrapping) = (e.Message, Ui.Red, TextWrapping.Wrap);
                 return;
             }
             session.Edit("Choose Image", () =>
@@ -692,21 +671,15 @@ public static class ImageImport
 {
     public const int MaxEdge = 1600;
 
-    public static string Import(string source, string? folder = null)
+    /// <exception cref="IOException">It isn't a picture Relay can open. The message says why.</exception>
+    public static async Task<string> Import(string source, string? folder = null)
     {
         folder ??= Path.Combine(AppSettings.Folder, "Images");
-        using var stream = File.OpenRead(source);
-        using var full = new Bitmap(stream);
+        using var picture = await Pictures.Open(source, MaxEdge)
+            ?? throw new IOException(Pictures.IsHeic(source) ? Pictures.NeedsHevc : "That picture can’t be opened.");
         Directory.CreateDirectory(folder);
         string target = Path.Combine(folder, $"{Json.NewId()}.png");
-        var size = full.PixelSize;
-        double scale = Math.Min(1, (double)MaxEdge / Math.Max(size.Width, size.Height));
-        if (scale < 1)
-        {
-            using var small = full.CreateScaledBitmap(new((int)(size.Width * scale), (int)(size.Height * scale)));
-            small.Save(target, new PngBitmapEncoderOptions());
-        }
-        else full.Save(target, new PngBitmapEncoderOptions());
+        picture.Save(target, new PngBitmapEncoderOptions());
         return target;
     }
 }

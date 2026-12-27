@@ -86,16 +86,16 @@ public sealed class LiveView : Decorator
         freshness.Set(true, null, null, null);
         if (shown == title + hint) return;
         shown = title + hint;
-        var mark = Ui.Icon(icon, 20, Ui.White(0.3));
+        var mark = OnBlack.Icon(icon, 20, OnBlack.White(0.3));
         mark.HorizontalAlignment = HorizontalAlignment.Center;
-        var column = Ui.Column(6, mark, Centered(title, 11));
+        var column = OnBlack.Column(6, mark, Centered(title, 11));
         if (hint is not null) column.Children.Add(Centered(hint, 10));
         (column.VerticalAlignment, column.Margin) = (VerticalAlignment.Center, new(8, 0));
         freshness.Content = column;
 
         static TextBlock Centered(string text, double size)
         {
-            var line = Ui.Wrapped(text, size);
+            var line = OnBlack.Wrapped(text, size);
             line.TextAlignment = TextAlignment.Center;
             return line;
         }
@@ -103,26 +103,26 @@ public sealed class LiveView : Decorator
 
     private static StackPanel Badge(bool running)
     {
-        var text = Ui.Text("LIVE", 10, 700, running ? Ui.Primary : Ui.Secondary);
+        var text = OnBlack.Text("LIVE", 10, 700, running ? OnBlack.Primary : OnBlack.Secondary);
         text.LetterSpacing = 0.8;
-        var badge = Ui.Row(4, new Ellipse { Width = 7, Height = 7, Fill = running ? Ui.Red : Ui.Secondary, VerticalAlignment = VerticalAlignment.Center }, text);
+        var badge = OnBlack.Row(4, new Ellipse { Width = 7, Height = 7, Fill = running ? OnBlack.Red : OnBlack.Secondary, VerticalAlignment = VerticalAlignment.Center }, text);
         AutomationProperties.SetName(badge, running ? "LIVE running" : "LIVE not running");
         return badge;
     }
 
     private static TextBlock Digits(string text, double size, int weight, IBrush color)
     {
-        var block = Ui.Text(text, size, weight, color);
+        var block = OnBlack.Text(text, size, weight, color);
         block.FontFeatures = FontFeatureCollection.Parse("tnum");
         return block;
     }
 
     private static Grid NextRow(string label, string title, int length)
     {
-        var name = Ui.Text(title, 12);
+        var name = OnBlack.Text(title, 12);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 6 };
-        Control[] cells = [Ui.Text(label, 10, 600, Ui.Secondary), name, Digits(length > 0 ? PcoLiveReadout.Format(length) : "", 11, 400, Ui.Secondary)];
+        Control[] cells = [OnBlack.Text(label, 10, 600, OnBlack.Secondary), name, Digits(length > 0 ? PcoLiveReadout.Format(length) : "", 11, 400, OnBlack.Secondary)];
         for (int i = 0; i < cells.Length; i++)
         {
             Grid.SetColumn(cells[i], i);
@@ -133,12 +133,12 @@ public sealed class LiveView : Decorator
 
     private Control Stopped(PcoOutline.Item? first)
     {
-        var column = Ui.Column(6, Badge(false), Ui.Text("LIVE isn't running", 13, 600),
-            Ui.Wrapped("Shows here when someone runs this plan in Planning Center LIVE.", 11));
+        var column = OnBlack.Column(6, Badge(false), OnBlack.Text("LIVE isn't running", 13, 600),
+            OnBlack.Wrapped("Shows here when someone runs this plan in Planning Center LIVE.", 11));
         column.Margin = new(10);
         if (first is not null && Flag("showsNext", true))
         {
-            column.Children.Add(Ui.Divider());
+            column.Children.Add(OnBlack.Divider());
             column.Children.Add(NextRow("FIRST", first.Title, first.Length));
         }
         return column;
@@ -153,9 +153,9 @@ public sealed class LiveView : Decorator
         bool next = Flag("showsNext", true) && height >= 120 && now.Next is not null;
         double size = Math.Max(18, Math.Min(Math.Min(height * (next || clock ? 0.30 : 0.45), width * 0.24), 160));
 
-        var top = Ui.Column(6);
+        var top = OnBlack.Column(6);
         if (height >= 90) top.Children.Add(Header(state, now));
-        var title = Ui.Text(now.Title, Math.Max(13, Math.Min(size * 0.38, 34)), 600);
+        var title = OnBlack.Text(now.Title, Math.Max(13, Math.Min(size * 0.38, 34)), 600);
         (title.TextWrapping, title.MaxLines, title.TextTrimming) = (TextWrapping.Wrap, 2, TextTrimming.CharacterEllipsis);
         top.Children.Add(title);
 
@@ -163,24 +163,24 @@ public sealed class LiveView : Decorator
         TextBlock? count = null;
         if (now.Remaining is { } left)
         {
-            count = Digits(PcoLiveReadout.Format(left), size, 700, left < 0 ? Ui.Red : warning > 0 && left <= warning ? Brushes.Orange : Ui.Primary);
+            count = Digits(PcoLiveReadout.Format(left), size, 700, left < 0 ? OnBlack.Red : warning > 0 && left <= warning ? Brushes.Orange : OnBlack.Primary);
             AutomationProperties.SetName(count, left < 0 ? $"Over by {PcoLiveReadout.Format(-left)}" : $"{PcoLiveReadout.Format(left)} left");
         }
         // With no planned length, it counts up.
-        else if (now.Elapsed is { } elapsed) count = Digits(PcoLiveReadout.Format(Math.Max(0, elapsed)), size * 0.8, 600, Ui.Secondary);
+        else if (now.Elapsed is { } elapsed) count = Digits(PcoLiveReadout.Format(Math.Max(0, elapsed)), size * 0.8, 600, OnBlack.Secondary);
         if (count is not null)
             top.Children.Add(new Viewbox { Child = count, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left });
         if (detail)
         {
-            var text = Ui.Wrapped(now.Detail, 11);
+            var text = OnBlack.Wrapped(now.Detail, 11);
             (text.MaxLines, text.TextTrimming) = (3, TextTrimming.CharacterEllipsis);
             top.Children.Add(text);
         }
 
-        var bottom = Ui.Column(6);
+        var bottom = OnBlack.Column(6);
         if (next)
         {
-            bottom.Children.Add(Ui.Divider());
+            bottom.Children.Add(OnBlack.Divider());
             bottom.Children.Add(NextRow("NEXT", now.Next!.Value.Title, now.Next.Value.Length));
         }
         if (clock) bottom.Children.Add(ServiceClock(now));
@@ -190,24 +190,24 @@ public sealed class LiveView : Decorator
 
     private Grid Header(PcoLiveState state, PcoLiveReadout now)
     {
-        var left = Ui.Row(6, Badge(true));
-        if (now.ServiceTime is { } name) left.Children.Add(Ui.Text(name, 11, 400, Ui.Secondary));
-        var right = Ui.Row(4);
+        var left = OnBlack.Row(6, Badge(true));
+        if (now.ServiceTime is { } name) left.Children.Add(OnBlack.Text(name, 11, 400, OnBlack.Secondary));
+        var right = OnBlack.Row(4);
         if (Flag("showsController", true) && state.Controller is { Length: > 0 } person)
         {
             right.Children.Add(new Avatar(new(person), 16, new(1, 1, 1, 0.6), null));
-            right.Children.Add(Ui.Text(person, 11, 400, Ui.Secondary));
+            right.Children.Add(OnBlack.Text(person, 11, 400, OnBlack.Secondary));
             AutomationProperties.SetName(right, $"Run by {person}");
         }
         left.ClipToBounds = true;
-        return Ui.Split(left, right);
+        return OnBlack.Split(left, right);
     }
 
     private static StackPanel ServiceClock(PcoLiveReadout now)
     {
-        var row = Ui.Row(10);
-        void Cell(string label, int seconds, IBrush? color = null) => row.Children.Add(Ui.Row(3,
-            Ui.Text(label, 10, 400, Ui.Secondary), Digits(PcoLiveReadout.Format(Math.Abs(seconds)), 11, 500, color ?? Ui.Primary)));
+        var row = OnBlack.Row(10);
+        void Cell(string label, int seconds, IBrush? color = null) => row.Children.Add(OnBlack.Row(3,
+            OnBlack.Text(label, 10, 400, OnBlack.Secondary), Digits(PcoLiveReadout.Format(Math.Abs(seconds)), 11, 500, color ?? OnBlack.Primary)));
         if (now.ServiceElapsed is >= 0 and { } elapsed) Cell("In", elapsed);
         if (now.ServiceRemaining is { } left) Cell(left >= 0 ? "Ends in" : "Past end", left);
         if (now.Drift is { } drift && Math.Abs(drift) >= 30) Cell(drift > 0 ? "Long" : "Short", drift, drift > 0 ? Brushes.Orange : Brushes.LimeGreen);

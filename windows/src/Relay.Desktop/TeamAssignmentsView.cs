@@ -91,7 +91,7 @@ public sealed class TeamAssignmentsView : Decorator
         {
             string say = !signedIn ? "Sign in to Planning Center in Settings › Planning Center." : !configured ? "Configure service in Tab Settings."
                 : status.Error is { } reason ? $"Team error: {reason}" : status.SucceededAt is null && !tab.IsMirror ? "Loading team…" : "No team data loaded.";
-            var message = Ui.Wrapped(text.Caps(say), size * 0.6, signedIn && configured && status.Error is not null ? Ui.Red : text.Secondary);
+            var message = OnBlack.Wrapped(text.Caps(say), size * 0.6, signedIn && configured && status.Error is not null ? OnBlack.Red : text.Secondary);
             (message.VerticalAlignment, message.TextAlignment) = (VerticalAlignment.Top, ModuleViews.Alignment(text.Justify));
             body.Children.Add(message);
             return body;
@@ -101,15 +101,15 @@ public sealed class TeamAssignmentsView : Decorator
         if (teams.Count > 1)
         {
             string active = teams.FirstOrDefault(t => PcoText.Same(t, context.TeamTabs.GetValueOrDefault(moduleId))) ?? teams[0];
-            var tabs = Ui.Row(6);
+            var tabs = OnBlack.Row(6);
             foreach (string team in teams)
             {
                 bool on = team == active;
-                var button = Ui.Button(Ui.Text(text.Caps(team), Math.Max(10, size * 0.44), 600, on ? Brushes.White : text.Primary), () =>
+                var button = OnBlack.Button(OnBlack.Text(text.Caps(team), Math.Max(10, size * 0.44), 600, on ? Brushes.White : text.Primary), () =>
                 {
                     context.TeamTabs[moduleId] = team;
                     Refresh();
-                }, null, 99, on ? Ui.Accent : text.Color.Faded(0.1).ToBrush());
+                }, null, 99, on ? OnBlack.Accent : text.Color.Faded(0.1).ToBrush());
                 button.Padding = new(10, 5);
                 AutomationProperties.SetName(button, team);
                 AutomationProperties.SetItemStatus(button, on ? "Selected" : "");
@@ -124,7 +124,7 @@ public sealed class TeamAssignmentsView : Decorator
 
     private StackPanel Rows(IReadOnlyList<TeamMember> rows)
     {
-        var list = Ui.Column(5);
+        var list = OnBlack.Column(5);
         var clashes = TeamGear.Clashes(rows, settings.Extras);
         foreach (var team in rows.GroupBy(m => m.Team.Length > 0 ? m.Team : "Team"))
         {
@@ -136,7 +136,7 @@ public sealed class TeamAssignmentsView : Decorator
             head.Children.AddRange([text.Line(team.Key, size * 0.7, 600), count, line]);
             list.Children.Add(head);
             bool two = team.Count() >= settings.TwoColumnsAt;
-            Panel cards = two ? new UniformGrid { Columns = 2, ColumnSpacing = 8, RowSpacing = 8 } : Ui.Column(5);
+            Panel cards = two ? new UniformGrid { Columns = 2, ColumnSpacing = 8, RowSpacing = 8 } : OnBlack.Column(5);
             foreach (var member in team) cards.Children.Add(Card(member, two, clashes));
             list.Children.Add(cards);
         }
@@ -158,11 +158,11 @@ public sealed class TeamAssignmentsView : Decorator
         if (settings.ShowsAvatars) row.Children.Add(PeoplePhotos.Circle(m.Person, Math.Max(42, size * 1.95), Photo(m), color.Faded(color.Alpha * 0.35).ToBrush()));
         else row.ColumnDefinitions[0].Width = new(0);
 
-        var words = Ui.Column(4);
+        var words = OnBlack.Column(4);
         words.VerticalAlignment = VerticalAlignment.Center;
         words.Children.Add(RosterViews.Capsule(text.Caps(m.Position).ToUpperInvariant(), Math.Max(9.5, size * 0.4), 700, text.Color.Faded(0.9).ToBrush(), text.Color.Faded(0.09).ToBrush(), new(7, 3)));
         words.Children.Add(text.Line(m.Person, size * 0.7, text.Weight));
-        var times = Ui.Row(4);
+        var times = OnBlack.Row(4);
         foreach (string time in m.Times)
             times.Children.Add(RosterViews.Capsule(time, Math.Max(8, size * 0.34), 500, text.Secondary, text.Color.Faded(0.1).ToBrush(), new(6, 2)));
         var gear = new WrapPanel { ItemSpacing = two ? 6 : 8, LineSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -173,7 +173,7 @@ public sealed class TeamAssignmentsView : Decorator
         Grid.SetColumn(words, 1);
         row.Children.Add(words);
 
-        var side = Ui.Row(two ? 8 : 10);
+        var side = OnBlack.Row(two ? 8 : 10);
         if (!two && gear.Children.Count > 0) side.Children.Add(gear);
         if (settings.ShowsStatus) side.Children.Add(Badge(m.Status, color, label, symbol));
         Grid.SetColumn(side, 2);
@@ -208,13 +208,13 @@ public sealed class TeamAssignmentsView : Decorator
         Border badge;
         if (settings.IsSimple)
         {
-            var row = Ui.Row(4, new Border { Width = 6, Height = 6, CornerRadius = new(3), Background = color.ToBrush(), VerticalAlignment = VerticalAlignment.Center });
-            if (label.Length > 0) row.Children.Add(Ui.Text(label, words, 600, color.Faded(0.95).ToBrush()));
+            var row = OnBlack.Row(4, new Border { Width = 6, Height = 6, CornerRadius = new(3), Background = color.ToBrush(), VerticalAlignment = VerticalAlignment.Center });
+            if (label.Length > 0) row.Children.Add(OnBlack.Text(label, words, 600, color.Faded(0.95).ToBrush()));
             badge = new Border { Child = row, Padding = new(7, 2), CornerRadius = new(99), Background = color.Faded(label.Length > 0 ? 0.16 : 0.04).ToBrush(), VerticalAlignment = VerticalAlignment.Center };
         }
         else
         {
-            Control mark = symbol.Length > 0 ? Ui.Icon(symbol, icon, color.ToBrush())
+            Control mark = symbol.Length > 0 ? OnBlack.Icon(symbol, icon, color.ToBrush())
                 : new Border { Width = icon, Height = icon, CornerRadius = new(icon / 2), Background = color.ToBrush(), VerticalAlignment = VerticalAlignment.Center };
             mark.HorizontalAlignment = HorizontalAlignment.Center;
             badge = new Border { Child = mark, Width = across, Height = across, CornerRadius = new(across / 2), Background = color.Faded(symbol.Length > 0 ? 0.24 : 0.06).ToBrush(), VerticalAlignment = VerticalAlignment.Center };
@@ -234,11 +234,11 @@ public sealed class TeamAssignmentsView : Decorator
             : item.Type == GearItem.Notes ? RelayColor.White.Faded(0.55) : new RelayColor(0.82, 0.72, 0.58);
         var fill = warns ? Orange.Faded(0.12) : item.Wireless is not null ? RelayColor.Black.Faded(0.16) : item.IsRoster ? RelayColor.Black.Faded(0.14)
             : item.Type == GearItem.Notes ? text.Color.Faded(0.06) : RelayColor.Black.Faded(0.12);
-        var words = Ui.Text(value, two ? Math.Max(8.5, size * 0.36) : Math.Max(10.5, size * 0.44), 600, (warns ? Orange : text.Color).Faded(0.95).ToBrush());
+        var words = OnBlack.Text(value, two ? Math.Max(8.5, size * 0.36) : Math.Max(10.5, size * 0.44), 600, (warns ? Orange : text.Color).Faded(0.95).ToBrush());
         (words.TextTrimming, words.MaxWidth) = (TextTrimming.CharacterEllipsis, 220);
         var chip = new Border
         {
-            Child = Ui.Row(4, Ui.Text(item.Title.ToUpperInvariant(), two ? Math.Max(7.5, size * 0.28) : Math.Max(8.5, size * 0.32), 700, tint.Faded(tint.Alpha * 0.92).ToBrush()), words),
+            Child = OnBlack.Row(4, OnBlack.Text(item.Title.ToUpperInvariant(), two ? Math.Max(7.5, size * 0.28) : Math.Max(8.5, size * 0.32), 700, tint.Faded(tint.Alpha * 0.92).ToBrush()), words),
             MinWidth = two ? 0 : Math.Max(98, size * 4.1), MinHeight = two ? Math.Max(22, size * 1.02) : Math.Max(30, size * 1.24),
             Padding = two ? new(6, 2) : new(9, 4), CornerRadius = new(8), Background = fill.ToBrush(),
             BorderBrush = tint.Faded(clash ? 0.75 : offline ? 0.32 : 0.18).ToBrush(), BorderThickness = new(clash ? 1.5 : 1),
@@ -267,7 +267,7 @@ public sealed class FittedList : Panel
     public FittedList(Control list, double smallest, double fontSize)
     {
         (this.list, this.smallest, ClipToBounds) = (list, smallest, true);
-        label = Ui.Text("", fontSize, 600, Brushes.White);
+        label = OnBlack.Text("", fontSize, 600, Brushes.White);
         more = new Border
         {
             Child = label, Padding = new(8, 3), CornerRadius = new(99), Background = new SolidColorBrush(Colors.Black, 0.7), IsVisible = false,

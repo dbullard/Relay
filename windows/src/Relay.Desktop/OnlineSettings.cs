@@ -116,7 +116,7 @@ public abstract class OnlineSettingsPage : UserControl
 
     public static StackPanel StatusRow(bool on, string text)
     {
-        var dot = new Ellipse { Width = 10, Height = 10, Fill = on ? Brushes.LimeGreen : Ui.Red, VerticalAlignment = VerticalAlignment.Center };
+        var dot = new Ellipse { Width = 10, Height = 10, Fill = on ? Ui.Lime : Ui.Red, VerticalAlignment = VerticalAlignment.Center };
         return Ui.Row(10, dot, Ui.Text(text, 13, 400, on ? Ui.Primary : Ui.Secondary));
     }
 
@@ -178,7 +178,7 @@ public sealed class LiveStreamSettingsPage : OnlineSettingsPage
             StatusRow(registered, registered ? "Configured" : "Not configured"), id, secret, redirect,
             Ui.Wrapped("In Google Cloud, choose “Desktop app” as the client type. It comes with a client secret, and needs no redirect URI.", 11),
             Ui.Row(12, Link("Open Google Cloud credentials", () => Open("https://console.cloud.google.com/apis/credentials")), GuideLink()),
-            SavedWord is not null ? Ui.Text(SavedWord, 11, 400, Brushes.LimeGreen)
+            SavedWord is not null ? Ui.Text(SavedWord, 11, 400, Ui.Lime)
                 : Ui.Wrapped("Changes save when you press Return or leave a field. Clearing a field removes the saved value.", 11)));
         return SettingsPanel.Frame("Live Stream", help, body);
     }
@@ -265,8 +265,8 @@ public sealed class MusicSettingsPage : OnlineSettingsPage
             Refresh();
         }) : Ui.Plain("Sign In…", () => Connect(Online.SignInToSpotify, LoadDevices), enabled: registered || id.Text?.Trim().Length > 0);
         var row = Row(Icons.Person, "Spotify account", signedIn ? "Signed in" : registered ? "Not signed in" : "Add a Client ID below first",
-            signedIn ? Ui.Green : registered ? Ui.Secondary : Brushes.Orange, end);
-        return Error is null ? row : Ui.Column(6, row, Ui.Wrapped(Error, 11, Brushes.Orange));
+            signedIn ? Ui.Green : registered ? Ui.Secondary : Ui.Orange, end);
+        return Error is null ? row : Ui.Column(6, row, Ui.Wrapped(Error, 11, Ui.Orange));
     }
 
     private Control ComputerRow()

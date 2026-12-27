@@ -33,9 +33,9 @@ public sealed class DawTransportView : GearView
         frames = new(Update);
         foreach (var command in Commands)
         {
-            var face = Ui.Column(4);
+            var face = OnBlack.Column(4);
             face.HorizontalAlignment = HorizontalAlignment.Center;
-            var button = Ui.Button(face, () => Press(command), Title(command), 8, Ui.Fill);
+            var button = OnBlack.Button(face, () => Press(command), Title(command), 8, OnBlack.Fill);
             (button.MinHeight, button.HorizontalAlignment, button.HorizontalContentAlignment, button.Padding) = (42, HorizontalAlignment.Stretch, HorizontalAlignment.Center, new(2));
             buttons[command] = (button, face);
         }
@@ -65,7 +65,7 @@ public sealed class DawTransportView : GearView
     protected override Control Draw()
     {
         if (!Context.IsLive) armedAt = null;
-        var page = Ui.Column(10);
+        var page = OnBlack.Column(10);
         if (settings.ShowsTitle) page.Children.Add(text.Line("DAW Transport", text.Size * 0.82, text.Weight, text.Secondary));
         Take(page, head);
         if (settings.ShowsCounter)
@@ -76,7 +76,7 @@ public sealed class DawTransportView : GearView
             fitted.HorizontalAlignment = ModuleViews.Horizontal(text.Justify);
             AutomationProperties.SetName(counter, "DAW counter");
             caption = text.Line("", text.Size * 0.5, 400, text.Secondary);
-            page.Children.Add(Ui.Column(2, fitted, caption));
+            page.Children.Add(OnBlack.Column(2, fitted, caption));
         }
         if (settings.ShowsButtons)
         {
@@ -117,7 +117,7 @@ public sealed class DawTransportView : GearView
         if (counter is not null && caption is not null)
         {
             counter.Text = now.Counter;
-            counter.Foreground = now.Recording == DawRecording.On ? Ui.Red : now.IsStale && now.Link != DawLink.Paused ? Brushes.Orange : text.Primary;
+            counter.Foreground = now.Recording == DawRecording.On ? OnBlack.Red : now.IsStale && now.Link != DawLink.Paused ? Brushes.Orange : text.Primary;
             (caption.Text, caption.IsVisible) = (now.Caption, now.Caption is not null);
         }
         if (settings.ShowsCounter) frames.After(now.Counting);
@@ -138,25 +138,25 @@ public sealed class DawTransportView : GearView
 
     private Control Head(DawReport now)
     {
-        var name = Ui.Column(2, text.Line(now.Title, text.Size * 0.58, 500, text.Secondary));
+        var name = OnBlack.Column(2, text.Line(now.Title, text.Size * 0.58, 500, text.Secondary));
         if (now.Subtitle is { } kind) name.Children.Add(text.Line(kind, text.Size * 0.42, 400, text.Secondary));
         double size = Math.Max(11, text.Size * 0.46);
         var (word, icon, color) = now.Link switch
         {
-            DawLink.Connected => ("Connected", Icons.Broadcast, Ui.Green), DawLink.Paused => ("Paused", Icons.Pause, text.Secondary),
+            DawLink.Connected => ("Connected", Icons.Broadcast, OnBlack.Green), DawLink.Paused => ("Paused", Icons.Pause, text.Secondary),
             DawLink.Stale => ("Stale", Icons.Clock, Brushes.Orange), _ => ("Disconnected", Icons.CloudOff, text.Secondary),
         };
-        var badge = new Border { Child = Ui.Row(4, Ui.Icon(icon, size, color), Ui.Text(word, size, 600, color)), CornerRadius = new(99), Padding = new(8, 4), Background = Ui.White(0.1) };
+        var badge = new Border { Child = OnBlack.Row(4, OnBlack.Icon(icon, size, color), OnBlack.Text(word, size, 600, color)), CornerRadius = new(99), Padding = new(8, 4), Background = OnBlack.White(0.1) };
         AutomationProperties.SetName(badge, "Connection");
-        var badges = Ui.Row(6);
+        var badges = OnBlack.Row(6);
         if (now.Recording == DawRecording.On)
-            badges.Children.Add(new Border { Child = Ui.Row(4, Ui.Icon(Icons.Record, size, Brushes.White, true), Ui.Text("REC", size, 700, Brushes.White)), CornerRadius = new(99), Padding = new(8, 3), Background = Ui.Red });
+            badges.Children.Add(new Border { Child = OnBlack.Row(4, OnBlack.Icon(Icons.Record, size, Brushes.White, true), OnBlack.Text("REC", size, 700, Brushes.White)), CornerRadius = new(99), Padding = new(8, 3), Background = OnBlack.Red });
         badges.Children.Add(badge);
         name.Measure(Size.Infinity);
         badges.Measure(Size.Infinity);
-        if (name.DesiredSize.Width + badges.DesiredSize.Width + 8 <= Bounds.Width) return Ui.Split(name, badges);
+        if (name.DesiredSize.Width + badges.DesiredSize.Width + 8 <= Bounds.Width) return OnBlack.Split(name, badges);
         badges.HorizontalAlignment = HorizontalAlignment.Left;
-        return Ui.Column(6, name, badges);
+        return OnBlack.Column(6, name, badges);
     }
 
     private static string Title(DawCommand command) => command == DawCommand.FastForward ? "Fast Forward" : command.ToString();
@@ -166,22 +166,22 @@ public sealed class DawTransportView : GearView
         var (button, face) = buttons[command];
         string words = Title(command), help = words;
         string icon = command switch { DawCommand.Rewind => Icons.Rewind, DawCommand.Stop => Icons.Stop, DawCommand.Play => Icons.Play, DawCommand.Record => Icons.Record, _ => Icons.FastForward };
-        IBrush color = text.Primary, back = Ui.Fill;
+        IBrush color = text.Primary, back = OnBlack.Fill;
         if (command == DawCommand.Play)
         {
-            if (now.IsPlaying) (words, color, back) = ("Playing", Ui.Green, new SolidColorBrush(Colors.LimeGreen, 0.2).ToImmutable());
+            if (now.IsPlaying) (words, color, back) = ("Playing", OnBlack.Green, new SolidColorBrush(Colors.LimeGreen, 0.2).ToImmutable());
             if (daw.RecordOnlyArms && now.Recording == DawRecording.Armed) help = "Start recording.";
         }
         if (command == DawCommand.Record)
         {
-            if (now.Recording != DawRecording.Off) (words, color, back) = (now.Recording == DawRecording.On ? "Recording" : "Armed", Ui.Red, new SolidColorBrush(Colors.Red, dark ? 0.12 : 0.28).ToImmutable());
+            if (now.Recording != DawRecording.Off) (words, color, back) = (now.Recording == DawRecording.On ? "Recording" : "Armed", OnBlack.Red, new SolidColorBrush(Colors.Red, dark ? 0.12 : 0.28).ToImmutable());
             else if (IsArmed) (words, icon, color, back) = ("Again", Icons.Warning, Brushes.Orange, new SolidColorBrush(Colors.Orange, 0.22).ToImmutable());
             if (daw.RecordOnlyArms) help = now.Recording switch { DawRecording.Off => "Arm recording. Play then starts recording.", DawRecording.Armed => "Armed. Play starts recording; Record disarms.", _ => help };
             else if (now.Recording == DawRecording.Off) help = IsArmed ? "Click again to start recording." : "Click twice to start recording.";
         }
         face.Children.Clear();
-        face.Children.Add(Ui.Icon(icon, Math.Clamp(text.Size * 0.7, 14, 18), color, command != DawCommand.Record || now.Recording != DawRecording.Off));
-        if (labels) face.Children.Add(new Viewbox { Child = Ui.Text(words, Math.Clamp(text.Size * 0.45, 9, 11), 500, color), StretchDirection = StretchDirection.DownOnly });
+        face.Children.Add(OnBlack.Icon(icon, Math.Clamp(text.Size * 0.7, 14, 18), color, command != DawCommand.Record || now.Recording != DawRecording.Off));
+        if (labels) face.Children.Add(new Viewbox { Child = OnBlack.Text(words, Math.Clamp(text.Size * 0.45, 9, 11), 500, color), StretchDirection = StretchDirection.DownOnly });
         (button.Background, button.IsEnabled) = (back, Context.IsLive && now.HasOutput);
         ToolTip.SetTip(button, Context.IsLive ? help : "Switch to Live Mode to control transport.");
         AutomationProperties.SetName(button, Title(command));
@@ -190,13 +190,13 @@ public sealed class DawTransportView : GearView
 
     private StackPanel Foot(DawReport now)
     {
-        var notes = Ui.Column(8);
+        var notes = OnBlack.Column(8);
         double small = text.Size * 0.48;
-        void Say(string words, IBrush color) => notes.Children.Add(Ui.Wrapped(words, small, color));
+        void Say(string words, IBrush color) => notes.Children.Add(OnBlack.Wrapped(words, small, color));
         if (settings.ShowsButtons && IsArmed) Say("Click Record again to start recording", Brushes.Orange);
         if (settings.ShowsButtons && !Context.IsLive) Say("Transport control is available in Live Mode.", text.Secondary);
-        if (now.Details.Length > 0) notes.Children.Add(Ui.Column(4, [.. now.Details.Select(d => text.Line(d, text.Size * 0.5, 400, text.Secondary))]));
-        if (now.Warning is { } warning) Say(warning, now.HasInput && now.HasOutput ? Brushes.Orange : Ui.Red);
+        if (now.Details.Length > 0) notes.Children.Add(OnBlack.Column(4, [.. now.Details.Select(d => text.Line(d, text.Size * 0.5, 400, text.Secondary))]));
+        if (now.Warning is { } warning) Say(warning, now.HasInput && now.HasOutput ? Brushes.Orange : OnBlack.Red);
         return notes;
     }
 }

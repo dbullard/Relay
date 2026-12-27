@@ -50,6 +50,7 @@ public sealed partial class WindowTests : IDisposable
     private readonly Connections kept = new(box: new PlainBox());
     private readonly FakeSpeech speech = new();
     private int speechLoads;
+    private bool awake;
     private readonly Online online;
     private readonly AppSettings settings;
     private Uri? opened;
@@ -70,8 +71,9 @@ public sealed partial class WindowTests : IDisposable
             },
             Web = new() { Create = NewPage },
             ShareOn = System.Net.IPAddress.Loopback, Gear = new(kept, gear.Network, audio, Path.Combine(folder, "SPL Logs"), ndi,
-                new(kept, SpeechFolder, internet, (_, _) => { speechLoads++; return speech; }, FakeSpeech.Models)), Online = online,
+                new(kept, SpeechFolder, internet, (_, _) => { speechLoads++; return speech; }, FakeSpeech.Models), on => awake = on), Online = online,
         }) { Width = 1280, Height = 800 };
+        if (Environment.GetEnvironmentVariable("RELAY_APPEARANCE") is { Length: > 0 } look) ((App)Application.Current!).Show(look);
         window.Show();
     }
 
@@ -355,5 +357,26 @@ public sealed partial class WindowTests : IDisposable
         Tile("Spectrum", 1160, 500, 460, 180, new JsonObject { ["id"] = Json.NewId(), ["kind"] = new JsonObject { ["type"] = "rta", ["rta"] = new JsonObject() } });
         Tile("", 660, 630, 460, 180);
         return file;
+    }
+
+    [AvaloniaFact]
+    public void Appearance_changes_panels_at_once_and_leaves_the_canvas_black()
+    {
+        window.New(1920, 1080);
+        Session.AddTile((400, 300));
+        window.OpenSettings("General");
+        Click(WithText("Light"));
+        Assert.Equal("light", AppSettings.Load(Path.Combine(folder, "settings.json")).Appearance);
+        var title = window.GetVisualDescendants().OfType<TextBlock>().First(t => t.IsEffectivelyVisible && t.Text == "Choose how Relay looks.");
+        Assert.True(Brightness(title.Foreground) < 60);
+        var empty = window.GetVisualDescendants().OfType<TextBlock>().First(t => t.Text == "Double-click to add content and edit.");
+        Assert.True(Brightness(empty.Foreground) > 200);
+        Assert.Equal(Avalonia.Styling.ThemeVariant.Dark, empty.ActualThemeVariant);
+        Snapshot("settings-light");
+        Click(WithText("Dark"));
+        title = window.GetVisualDescendants().OfType<TextBlock>().First(t => t.IsEffectivelyVisible && t.Text == "Choose how Relay looks.");
+        Assert.True(Brightness(title.Foreground) > 200);
+
+        static double Brightness(Avalonia.Media.IBrush? brush) => Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(brush).Color is var c ? (c.R + c.G + c.B) / 3.0 : 0;
     }
 }

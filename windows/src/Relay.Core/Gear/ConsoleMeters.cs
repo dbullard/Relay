@@ -72,11 +72,11 @@ public abstract class ConsoleMeterSource(Endpoint endpoint, int localPort, GearN
     protected bool ReadsDynamics { get; private set; }
 
     /// <summary>Starts reading a console whose model is one of <see cref="ConsoleMetersSettings.Models"/>.</summary>
-    public static ConsoleMeterSource Open(Endpoint endpoint, string model, int replyPort, GearNetwork network)
+    public static ConsoleMeterSource Open(Endpoint endpoint, string model, int replyPort, GearNetwork network, DigicoLines? lines = null)
     {
         ConsoleMeterSource source = model switch
         {
-            "DiGiCo" => new DigicoMeters(endpoint.Port > 0 ? endpoint : endpoint with { Port = 9000 }, replyPort, network),
+            "DiGiCo" => new DigicoMeters(endpoint.Port > 0 ? endpoint : endpoint with { Port = 9000 }, replyPort, network, lines),
             "Behringer_Wing" => new WingMeters(endpoint.Host, network),
             _ => new X32Meters(endpoint.Host, network),
         };
@@ -107,6 +107,8 @@ public abstract class ConsoleMeterSource(Endpoint endpoint, int localPort, GearN
     /// <summary>Anything else that has to run beside the UDP messages.</summary>
     protected virtual Task Beside(IGearDatagrams line, CancellationToken stop) => Task.Delay(Timeout.Infinite, stop);
 
+    protected virtual Task<IGearDatagrams> Connect(int localPort, CancellationToken stop) => Network.OpenUdp(Endpoint, localPort, stop);
+
     /// <summary>What to send before closing.</summary>
     protected virtual byte[]? Goodbye => null;
 
@@ -134,7 +136,7 @@ public abstract class ConsoleMeterSource(Endpoint endpoint, int localPort, GearN
             using var closing = CancellationTokenSource.CreateLinkedTokenSource(stop);
             try
             {
-                using var line = await Network.OpenUdp(Endpoint, localPort, stop);
+                using var line = await Connect(localPort, stop);
                 done.Clear();
                 Failure = null;
                 var ended = await Task.WhenAny(Listen(line, closing.Token), Ask(line, closing.Token), Beside(line, closing.Token));
@@ -345,7 +347,7 @@ internal sealed class WingMeters(string host, GearNetwork network) : ConsoleMete
 /// DiGiCo consoles, through a "DiGiCo Pad" entry in the console's External Control. The console answers to the port
 /// typed there, and sends a meter again only when it changes.
 /// </summary>
-internal sealed class DigicoMeters(Endpoint endpoint, int replyPort, GearNetwork network) : ConsoleMeterSource(endpoint, replyPort, network)
+internal sealed class DigicoMeters(Endpoint endpoint, int replyPort, GearNetwork network, DigicoLines? lines) : ConsoleMeterSource(endpoint, replyPort, network)
 {
     private const int FirstSlot = 32, Silent = 126;
     private const string Inputs = "/Input_Channels/";
@@ -360,6 +362,9 @@ internal sealed class DigicoMeters(Endpoint endpoint, int replyPort, GearNetwork
     /// <summary>The next input to ask the name of, when all are wanted. Asked a few at a time, so the console keeps up.</summary>
     private int nextName = 1;
     protected override void AllNamesWanted() => nextName = 1;
+
+    /// <summary>An iPad may be sharing the console through this PC, over the same port.</summary>
+    protected override Task<IGearDatagrams> Connect(int localPort, CancellationToken stop) => lines?.Join(Endpoint, localPort, stop) ?? base.Connect(localPort, stop);
 
     /// <summary>The console says something about twice a second even in silence.</summary>
     public override TimeSpan StaleAfter => TimeSpan.FromSeconds(3);

@@ -34,8 +34,8 @@ public sealed class PhotosFolderCard : UserControl
             var buttons = Ui.Row(8, Ui.Plain("Choose Folder…", Choose));
             if (!string.IsNullOrEmpty(folder)) buttons.Children.Add(Ui.Plain("Clear", () => Save(null)));
             Content = Ui.Card("Person Images Folder", path,
-                gone ? Ui.Wrapped("That folder can't be found right now.", 12, Brushes.Orange) : null, buttons,
-                Ui.Wrapped("Person and team tiles match photos to people by file name, such as “Sam Lee.jpg”. PNG and JPEG files work.", 11));
+                gone ? Ui.Wrapped("That folder can't be found right now.", 12, Ui.Orange) : null, buttons,
+                Ui.Wrapped("Person and team tiles match photos to people by file name, such as “Sam Lee.jpg”. PNG and JPEG files work. HEIC files need HEVC Video Extensions from the Microsoft Store.", 11));
         }
     }
 }

@@ -169,16 +169,17 @@ public sealed class AutomationControls : StackPanel
     }
 }
 
-/// <summary>Settings › General: what automations do while Live Mode is off.</summary>
+/// <summary>Settings › General: how Relay looks, and what automations do while Live Mode is off.</summary>
 public sealed class GeneralSettings : UserControl
 {
     private readonly Automations automations;
 
+    private readonly AppSettings settings;
     private readonly Control photos;
 
-    public GeneralSettings(Automations automations, Control photos)
+    public GeneralSettings(Automations automations, AppSettings settings, Control photos)
     {
-        (this.automations, this.photos) = (automations, photos);
+        (this.automations, this.settings, this.photos) = (automations, settings, photos);
         Refresh();
     }
 
@@ -186,7 +187,7 @@ public sealed class GeneralSettings : UserControl
     {
         bool holds = automations.Runtime.HoldsWhenNotLive;
         (photos.Parent as Panel)?.Children.Clear();
-        Content = SettingsPanel.Frame("General", null, Ui.Column(12, Ui.Card("Live Mode",
+        Content = SettingsPanel.Frame("General", null, Ui.Column(12, Ui.Card("Appearance", Ui.Wrapped("Choose how Relay looks.", 11), Appearance()), Ui.Card("Live Mode",
             Ui.Setting("When Not Live", Ui.Choice("When Not Live", [(true, "Don’t Send"), (false, "Send Anyway")], holds, v =>
             {
                 automations.SetHoldsWhenNotLive(v);
@@ -195,6 +196,14 @@ public sealed class GeneralSettings : UserControl
             Ui.Wrapped(holds ? "While Live Mode is off, automations still run, but sends to consoles, wireless, OSC, MIDI, lights and other apps wait. Fire buttons and Button tiles still send."
                 : "Automations send to consoles, wireless, OSC, MIDI, lights and other apps whether or not Live Mode is on.", 11)), photos));
     }
+
+    private Control Appearance() => Ui.Segments([("light", "Light", ""), ("dark", "Dark", ""), ("system", "System", "Follows Windows")], settings.Appearance, look =>
+    {
+        settings.Appearance = look;
+        settings.Save();
+        (Application.Current as App)?.Show(look);
+        Refresh();
+    });
 }
 
 /// <summary>Settings › MIDI, OSC &amp; Timecode: what's coming in, and where Relay listens.</summary>

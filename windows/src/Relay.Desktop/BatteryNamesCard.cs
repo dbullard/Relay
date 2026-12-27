@@ -18,7 +18,6 @@ namespace Relay.Desktop;
 /// </summary>
 public sealed class BatteryNamesCard : UserControl
 {
-    private static readonly IBrush Orange = new SolidColorBrush(Color.FromRgb(0xFF, 0x9F, 0x0A)).ToImmutable();
 
     private readonly Gear gear;
     private readonly Batteries batteries;
@@ -118,11 +117,11 @@ public sealed class BatteryNamesCard : UserControl
     private static Control Alert(string text)
     {
         var row = new DockPanel();
-        var icon = Ui.Icon(Icons.Warning, 13, Orange);
+        var icon = Ui.Icon(Icons.Warning, 13, Ui.Orange);
         (icon.Margin, icon.VerticalAlignment) = (new(0, 1, 7, 0), VerticalAlignment.Top);
         DockPanel.SetDock(icon, Dock.Left);
         row.Children.Add(icon);
-        row.Children.Add(Ui.Wrapped(text, 12, Orange));
+        row.Children.Add(Ui.Wrapped(text, 12, Ui.Orange));
         return row;
     }
 
@@ -180,6 +179,7 @@ public sealed class BatteryNamesCard : UserControl
 
     // What an input shows
 
+    // Black like a console's own display, in light and dark.
     /// <param name="IsPreview">Relay hasn't sent this name.</param>
     private sealed record StripLook(string Text, BatteryLevel Level, bool IsPreview)
     {
@@ -187,7 +187,7 @@ public sealed class BatteryNamesCard : UserControl
         {
             var row = Ui.Row(5);
             if (Level.Amount is { } amount)
-                row.Children.Add(Ui.Icon(amount >= 63 ? Icons.BatteryFull : amount >= 13 ? Icons.BatteryLow : Icons.Battery, 14, amount >= 50 ? Ui.Green : amount >= 25 ? Brushes.Yellow : Ui.Red));
+                row.Children.Add(Ui.Icon(amount >= 63 ? Icons.BatteryFull : amount >= 13 ? Icons.BatteryLow : Icons.Battery, 14, amount >= 50 ? OnBlack.Green : amount >= 25 ? Brushes.Yellow : OnBlack.Red));
             var text = Ui.Text(Text, 12, 500, Brushes.White);
             text.FontFamily = new("Consolas, Menlo, DejaVu Sans Mono, monospace");
             row.Children.Add(text);
@@ -242,8 +242,8 @@ public sealed class BatteryNamesCard : UserControl
             var mic = Ui.Text(MicName(mapping), 10, 400, Ui.Tertiary);
             (mic.TextTrimming, mic.MaxWidth) = (TextTrimming.CharacterEllipsis, 95);
             var line = Ui.Row(4, Ui.Text($"{mapping.Input}", 10, 600, Ui.Secondary), mic);
-            tile.Button.Content = Ui.Column(3, needsLook ? Ui.Split(line, Ui.Icon(Icons.Warning, 11, Orange)) : line, strip.Draw());
-            (tile.Button.Background, tile.Button.BorderBrush, tile.Button.BorderThickness) = (Ui.White(editing == mapping.Id ? 0.14 : 0.07), needsLook ? Orange : Ui.Clear, new(1));
+            tile.Button.Content = Ui.Column(3, needsLook ? Ui.Split(line, Ui.Icon(Icons.Warning, 11, Ui.Orange)) : line, strip.Draw());
+            (tile.Button.Background, tile.Button.BorderBrush, tile.Button.BorderThickness) = (Ui.White(editing == mapping.Id ? 0.14 : 0.07), needsLook ? Ui.Orange : Ui.Clear, new(1));
             ToolTip.SetTip(tile.Button, $"Input {mapping.Input} follows {MicName(mapping)}. Click to change it.");
             AutomationProperties.SetName(tile.Button, $"Input {mapping.Input}, {mapping.BaseName}, from {MicName(mapping)}{(needsLook ? ", needs checking" : "")}");
             if (editing != mapping.Id) continue;

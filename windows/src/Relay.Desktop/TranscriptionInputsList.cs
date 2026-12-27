@@ -141,8 +141,13 @@ internal sealed class TranscriptionInputsList : Decorator
                 : Ui.Plain($"Download ({model.Size})", () => _ = speech.Download(model), enabled: speech.Progress is null);
             rows.Add(Ui.Split(pick, action));
             rows.Add(Ui.Wrapped($"{model.About} By NVIDIA, under the {model.License}: {model.Page}", 11));
+            if (on && speech.Language is { } language)
+            {
+                rows.Add(Ui.Setting("Language", GearForms.Pick("Transcription language", SpeechModel.Languages, language, v => speech.Language = v)));
+                if (language == SpeechModel.AnyLanguage) rows.Add(Ui.Wrapped("Automatic follows whoever is speaking. It gets more words right when you choose the language.", 11));
+            }
         }
-        if (speech.Problem is { } problem) rows.Add(Ui.Wrapped(problem, 12, Brushes.Orange));
+        if (speech.Problem is { } problem) rows.Add(Ui.Wrapped(problem, 12, Ui.Orange));
         rows.Add(Ui.Wrapped("Relay turns speech into text on this PC. Nothing that's said is sent anywhere. The download comes from GitHub, once.", 11));
         return Ui.Card("Speech Model", [.. rows]);
     }
@@ -201,7 +206,7 @@ internal sealed class TranscriptionInputsList : Decorator
             bool on = Volatile.Read(ref heard);
             double most = on ? Volatile.Read(ref peak) : 0;
             level.Width = track.Bounds.Width * Math.Clamp(most, 0, 1);
-            level.Background = most >= 0.9 ? Ui.Red : most >= 0.5 ? Brushes.Gold : Brushes.LimeGreen;
+            level.Background = most >= 0.9 ? Ui.Red : most >= 0.5 ? Ui.Gold : Ui.Lime;
             words.Text = line?.Failure ?? (on ? $"{Decibels.FromPeak(most).ToString("0.0", CultureInfo.InvariantCulture)} dBFS peak" : "Listening…");
         };
 

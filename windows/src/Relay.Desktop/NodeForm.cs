@@ -54,8 +54,8 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         "moduleGroup.proPresenterTrigger" => ProPresenterState(),
         "action.proPresenterTrigger" => ProPresenterAction(),
         "action.resolumeTrigger" => ResolumeAction(),
-        "action.klang" => GearForms.Klang(settings, view.Modules, (key, change, kind) => Change(key, change, kind)),
-        "action.musicPlayer" => GearForms.Music(settings, view.Modules, (key, change, kind) => Change(key, change, kind)),
+        "action.klang" => new GearForms(OnBlack).Klang(settings, view.Modules, (key, change, kind) => Change(key, change, kind)),
+        "action.musicPlayer" => new GearForms(OnBlack).Music(settings, view.Modules, (key, change, kind) => Change(key, change, kind)),
         NodeCatalog.Button => Fired("Pressed"),
         NodeCatalog.Transcription => Words(),
         NodeCatalog.Words => SharedWords(),
@@ -89,7 +89,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         switch (node.Kind.Key)
         {
             case "moduleGroup.keystrokeTrigger": return AutomationRuntime.Shortcut(s) is { Length: > 0 } keys ? keys : "Not Set";
-            case "moduleGroup.time": return s.Str("mode") == "atTime" ? $"At {s.Str("timeOfDay")}" : $"Every {Ui.Format(s.Num("intervalSeconds") ?? 60)} sec";
+            case "moduleGroup.time": return s.Str("mode") == "atTime" ? $"At {s.Str("timeOfDay")}" : $"Every {OnBlack.Format(s.Num("intervalSeconds") ?? 60)} sec";
             case "moduleGroup.appState": return Choices.Name(Choices.AppStates, s.Str("eventKind"));
             case "moduleGroup.pcoItemChanged": return Choices.Name(Choices.PlanEvents, s.Str("event") ?? "planUpdated");
             case "action.oscSend": return $"{s.Str("address")} to {s.Str("targetIP")}:{s.Int("targetPort")}";
@@ -112,7 +112,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             case "moduleGroup.timecodeTrigger":
                 return s.Str("event") is "started" or "stopped" ? NameOf(TimecodeTrigger.Events, s.Str("event")) : $"At {s.Str("timecode")}";
             case "moduleGroup.dbThreshold":
-                return $"{NameOf(Metrics, s.Str("metric") ?? "spl")} {(s.Str("comparison") == "below" ? "below" : "above")} {Ui.Format(s.Num("threshold") ?? 70)} dB";
+                return $"{NameOf(Metrics, s.Str("metric") ?? "spl")} {(s.Str("comparison") == "below" ? "below" : "above")} {OnBlack.Format(s.Num("threshold") ?? 70)} dB";
             case "moduleGroup.shure" or "moduleGroup.sennheiser":
                 return NameOf(WirelessTrigger.ShureKinds, WirelessTrigger.From(s, node.Kind.Key == "moduleGroup.shure").Kind);
             case "moduleGroup.musicPlayer": return $"{MusicApps.From(s.Str("app")).Title()}: {NameOf(MusicEventNames, s.Str("event") ?? "trackChanged")}";
@@ -132,38 +132,38 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
 
     private static StackPanel Rows(params Control?[] rows)
     {
-        var column = Ui.Column(9);
+        var column = OnBlack.Column(9);
         foreach (var row in rows) if (row is not null) column.Children.Add(row);
         return column;
     }
 
-    private static TextBlock Note(string text, IBrush? color = null) => Ui.Wrapped(text, 11, color);
+    private static TextBlock Note(string text, IBrush? color = null) => OnBlack.Wrapped(text, 11, color);
 
     private static Grid Wide(string label, Control control)
     {
         Grid.SetColumn(control, 1);
-        return new Grid { ColumnDefinitions = new ColumnDefinitions("104,*"), Children = { Ui.Text(label, 12, 400, Ui.Secondary), control } };
+        return new Grid { ColumnDefinitions = new ColumnDefinitions("104,*"), Children = { OnBlack.Text(label, 12, 400, OnBlack.Secondary), control } };
     }
 
     private TextBox Text(string key, string name, string? hint = null, bool multiline = false)
     {
-        var box = Ui.Field(name, settings.Str(key) ?? "", value => Set(key, value), hint, multiline);
+        var box = OnBlack.Field(name, settings.Str(key) ?? "", value => Set(key, value), hint, multiline);
         if (multiline) box.MinHeight = 64;
         return box;
     }
 
     private StackPanel Number(string name, string key, double min, double max, double usual, string unit = "", double width = 76)
     {
-        var box = PlainNumber(name, settings.Num(key) ?? usual, min, max, false, v => Set(key, v), width);
-        return unit.Length == 0 ? Ui.Row(0, box) : Ui.Row(6, box, Ui.Text(unit, 11, 400, Ui.Secondary));
+        var box = PlainNumber(OnBlack, name, settings.Num(key) ?? usual, min, max, false, v => Set(key, v), width);
+        return unit.Length == 0 ? OnBlack.Row(0, box) : OnBlack.Row(6, box, OnBlack.Text(unit, 11, 400, OnBlack.Secondary));
     }
 
     /// <summary>A number that is saved as it's typed, so Run uses what's on screen. It goes back when left with something else in it.</summary>
-    internal static TextBox PlainNumber(string name, double value, double min, double max, bool whole, Action<double> changed, double width = 76)
+    internal static TextBox PlainNumber(Look ui, string name, double value, double min, double max, bool whole, Action<double> changed, double width = 76)
     {
         static string Show(double v) => v.ToString("0.######", CultureInfo.CurrentCulture);
         double current = value;
-        var box = Ui.Field(name, Show(value), text =>
+        var box = ui.Field(name, Show(value), text =>
         {
             if (!double.TryParse(text, out double typed) || !double.IsFinite(typed) || typed < min || typed > max || whole && typed != Math.Truncate(typed) || typed == current) return;
             changed(current = typed);
@@ -174,14 +174,14 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
     }
 
     private StackPanel Whole(string name, string key, int min, int max, int usual, double width = 76) =>
-        Ui.Row(0, PlainNumber(name, settings.Int(key) ?? usual, min, max, true, v => Set(key, (int)v), width));
+        OnBlack.Row(0, PlainNumber(OnBlack, name, settings.Int(key) ?? usual, min, max, true, v => Set(key, (int)v), width));
 
     /// <summary>A whole number that can be left empty, for any.</summary>
     private TextBox Optional(string name, string key, int min, int max, string hint = "Any")
     {
         int? current = settings.Int(key);
         string Show() => current?.ToString(CultureInfo.InvariantCulture) ?? "";
-        var box = Ui.Field(name, Show(), text =>
+        var box = OnBlack.Field(name, Show(), text =>
         {
             int? typed = int.TryParse(text, out int number) ? number : null;
             if (typed is null && text.Trim().Length > 0 || typed < min || typed > max || typed == current) return;
@@ -194,11 +194,11 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
     }
 
     private Grid Switch(string label, string key, bool usual, SessionChange kind = SessionChange.Content) =>
-        Ui.Split(Ui.Text(label, 12), Ui.Switch(label, settings.Bool(key) ?? usual, on => Set(key, on, kind)));
+        OnBlack.Split(OnBlack.Text(label, 12), OnBlack.Switch(label, settings.Bool(key) ?? usual, on => Set(key, on, kind)));
 
     private ComboBox Pick(string name, (string Value, string Name)[] choices, string selected, Action<string> pick)
     {
-        var box = Ui.Choice(name, choices.Any(c => c.Value == selected) ? choices : [.. choices, (selected, selected)], selected, pick);
+        var box = OnBlack.Choice(name, choices.Any(c => c.Value == selected) ? choices : [.. choices, (selected, selected)], selected, pick);
         box.HorizontalAlignment = HorizontalAlignment.Stretch;
         return box;
     }
@@ -210,7 +210,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
     private Grid Steps(string label, string key, int min, int max, int step, int usual, Func<int, string> show, bool rebuild = false)
     {
         int value = settings.Int(key) ?? usual;
-        var text = Ui.Text(show(value), 12.5, 500);
+        var text = OnBlack.Text(show(value), 12.5, 500);
         (text.MinWidth, text.TextAlignment) = (64, TextAlignment.Right);
         text.FontFeatures = FontFeatureCollection.Parse("tnum");
         AutomationProperties.SetName(text, label);
@@ -225,7 +225,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         }
         Button Step(string sign, string tip, int by)
         {
-            var button = Ui.Button(Ui.Text(sign, 15, 600), () => Move(by), $"{tip} {label.ToLowerInvariant()}", 6, Ui.Fill);
+            var button = OnBlack.Button(OnBlack.Text(sign, 15, 600), () => Move(by), $"{tip} {label.ToLowerInvariant()}", 6, OnBlack.Fill);
             (button.Width, button.Height, button.Padding) = (28, 24, default);
             // Holding it keeps going.
             var again = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -234,12 +234,12 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             button.DetachedFromVisualTree += (_, _) => again.Stop();
             return button;
         }
-        return Ui.Split(Ui.Text(label, 12), Ui.Row(6, text, Step("−", "Lower", -1), Step("+", "Raise", 1)));
+        return OnBlack.Split(OnBlack.Text(label, 12), OnBlack.Row(6, text, Step("−", "Lower", -1), Step("+", "Raise", 1)));
     }
 
     private TextBlock Live(Func<string> text, double size = 11, IBrush? color = null)
     {
-        var block = Ui.Text(text(), size, 400, color ?? Ui.Secondary);
+        var block = OnBlack.Text(text(), size, 400, color ?? OnBlack.Secondary);
         block.TextWrapping = TextWrapping.Wrap;
         live.Add(() => block.Text = text());
         return block;
@@ -253,7 +253,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
 
     private StackPanel Manual()
     {
-        var fire = Ui.Button(Ui.Row(6, Ui.Icon(NodeIcons.Bolt, 12, Brushes.White, true), Ui.Text("Fire Trigger", 12.5, 600, Brushes.White)), () => view.Fire(node), null, 7, Ui.Accent);
+        var fire = OnBlack.Button(OnBlack.Row(6, OnBlack.Icon(NodeIcons.Bolt, 12, Brushes.White, true), OnBlack.Text("Fire Trigger", 12.5, 600, Brushes.White)), () => view.Fire(node), null, 7, OnBlack.Accent);
         fire.HorizontalAlignment = HorizontalAlignment.Left;
         // Works in Live Mode too, where the rest of the settings don't.
         AutomationProperties.SetName(fire, "Fire Trigger");
@@ -265,7 +265,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         bool isSet = AutomationRuntime.Shortcut(settings).Length > 0;
         var shown = new Border
         {
-            Child = Ui.Text(isSet ? AutomationRuntime.Shortcut(settings) : "Not Set", 12.5, 600), Padding = new(10, 6), CornerRadius = new(8), Background = Ui.Fill, MinWidth = 90,
+            Child = OnBlack.Text(isSet ? AutomationRuntime.Shortcut(settings) : "Not Set", 12.5, 600), Padding = new(10, 6), CornerRadius = new(8), Background = OnBlack.Fill, MinWidth = 90,
         };
         var words = (TextBlock)shown.Child;
         var hint = Note("Press the shortcut to assign it. Esc cancels.");
@@ -274,7 +274,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         void Show(bool recording)
         {
             hint.IsVisible = recording;
-            record.Content = Ui.Row(5, Ui.Icon(recording ? Icons.Close : Icons.Record, 11, recording ? Ui.Primary : Ui.Red), Ui.Text(recording ? "Cancel" : "Record", 12, 500));
+            record.Content = OnBlack.Row(5, OnBlack.Icon(recording ? Icons.Close : Icons.Record, 11, recording ? OnBlack.Primary : OnBlack.Red), OnBlack.Text(recording ? "Cancel" : "Record", 12, 500));
             words.Text = recording ? "Press keys…" : isSet ? AutomationRuntime.Shortcut(settings) : "Not Set";
         }
         void Heard(string key, Relay.Core.Automation.KeyModifiers held)
@@ -286,7 +286,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
                 Hold(s, held);
             }, Rebuild);
         }
-        record = Ui.Button(new Panel(), () =>
+        record = OnBlack.Button(new Panel(), () =>
         {
             if (hint.IsVisible) view.StopRecording();
             else
@@ -294,18 +294,18 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
                 view.Record(Heard, () => Show(false));
                 Show(true);
             }
-        }, null, 7, Ui.Fill);
+        }, null, 7, OnBlack.Fill);
         AutomationProperties.SetName(record, "Record shortcut");
         Show(false);
-        var row = Ui.Row(8, shown, record);
-        if (isSet) row.Children.Add(Ui.Glyph(Icons.Close, "Clear shortcut", () => Set("keyEquivalent", "", Rebuild)));
+        var row = OnBlack.Row(8, shown, record);
+        if (isSet) row.Children.Add(OnBlack.Glyph(Icons.Close, "Clear shortcut", () => Set("keyEquivalent", "", Rebuild)));
         // Command and Control are the same key here, so there's one switch for them.
-        Grid Modifier(string label, string key, bool on) => Ui.Split(Ui.Text(label, 12), Ui.Switch(label, on, value => Change("shortcut", s =>
+        Grid Modifier(string label, string key, bool on) => OnBlack.Split(OnBlack.Text(label, 12), OnBlack.Switch(label, on, value => Change("shortcut", s =>
         {
             s[key] = value;
             if (key == "requiresCommand") s["requiresControl"] = false;
         }, Rebuild)));
-        return Rows(Ui.Text("Shortcut", 11, 400, Ui.Secondary), row, hint,
+        return Rows(OnBlack.Text("Shortcut", 11, 400, OnBlack.Secondary), row, hint,
             Modifier("Ctrl", "requiresCommand", (settings.Bool("requiresCommand") ?? true) || settings.Bool("requiresControl") == true),
             Modifier("Shift", "requiresShift", settings.Bool("requiresShift") == true),
             Modifier("Alt", "requiresOption", settings.Bool("requiresOption") == true),
@@ -337,7 +337,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             Live(() => Seen("Packets", "packets", view.Automations.OscSeen(Port()))));
     }
 
-    private TextBox OptionalText(string key, string name, string hint) => Ui.Field(name, settings.Str(key) ?? "", v => Set(key, v.Trim().Length > 0 ? v : null), hint);
+    private TextBox OptionalText(string key, string name, string hint) => OnBlack.Field(name, settings.Str(key) ?? "", v => Set(key, v.Trim().Length > 0 ? v : null), hint);
 
     private static string Seen(string word, string plain, (int Count, DateTime Last)? seen) => seen is not { } s ? $"No recent {plain} • {word}: 0 • Last: —"
         : $"{(DateTime.Now - s.Last < TimeSpan.FromSeconds(5) ? "Receiving" : $"No recent {plain}")} • {word}: {s.Count} • Last: {Clock(s.Last)}";
@@ -351,7 +351,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             Wide("Type", Pick("Type", "messageType", [.. Choices.MidiKinds, ("any", "Any")], "programChange")),
             kind == "programChange" ? Wide("Program", Optional("Program", "programFilter", 0, 127)) : null,
             kind is "noteOn" or "noteOff" ? Wide("Note", Optional("Note", "noteFilter", 0, 127)) : null,
-            kind == "controlChange" ? Wide("CC", Ui.Row(8, Optional("CC number", "ccNumberFilter", 0, 127, "Number"), Ui.Text("Val", 12, 400, Ui.Secondary), Optional("CC value", "ccValueFilter", 0, 127))) : null,
+            kind == "controlChange" ? Wide("CC", OnBlack.Row(8, Optional("CC number", "ccNumberFilter", 0, 127, "Number"), OnBlack.Text("Val", 12, 400, OnBlack.Secondary), Optional("CC value", "ccValueFilter", 0, 127))) : null,
             kind == "sysex" ? Wide("SysEx", OptionalText("sysexPrefixHex", "SysEx prefix", "Hex prefix (optional)")) : null,
             kind is "sysex" or "any" ? null : Wide("Channel", Optional("Channel", "channelFilter", 1, 16)),
             Live(() => Seen("Messages", "messages", view.Automations.MidiSeen)));
@@ -363,7 +363,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         TextBox At()
         {
             string saved = settings.Str("timeOfDay") ?? "09:00";
-            var box = Ui.Field("Time of day", saved, text =>
+            var box = OnBlack.Field("Time of day", saved, text =>
             {
                 if (TimeOnly.TryParseExact(text.Trim(), ["H:mm", "HH:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
                     Set("timeOfDay", saved = time.ToString("HH:mm", CultureInfo.InvariantCulture));
@@ -372,7 +372,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             box.LostFocus += (_, _) => box.Text = saved;
             return box;
         }
-        return Rows(Ui.Text("Time Trigger", 11, 400, Ui.Secondary),
+        return Rows(OnBlack.Text("Time Trigger", 11, 400, OnBlack.Secondary),
             Wide("Mode", Pick("Mode", "mode", [("interval", "Interval"), ("atTime", "At Time")], "interval")),
             atTime ? Wide("Time", At()) : Wide("Every", Number("Every, in seconds", "intervalSeconds", 1, 604800, 60, "sec")),
             Wide("Cooldown", Number("Cooldown", "cooldownSeconds", 0, 604800, 0, "sec")), Fired("Fired"));
@@ -395,7 +395,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         string item = filter.Length == 0 ? "" : $" \"{filter}\"";
         return Rows(
             Wide("Event", Pick("Event", "event", Choices.PlanEvents, kind)),
-            Ui.Text(isLive ? "Only for the item" : "Only fire when plan includes", 12, 400, Ui.Secondary),
+            OnBlack.Text(isLive ? "Only for the item" : "Only fire when plan includes", 12, 400, OnBlack.Secondary),
             Pick("Plan item", items, selected, v => Set("titleFilter", v, Rebuild)),
             titles.Count == 0 ? Note("No Planning Center plan loaded yet") : null,
             Wide("Cooldown (s)", Number("Cooldown", "cooldownSeconds", 0, 86400, 0)),
@@ -418,7 +418,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             if (s.Arr("rules") is not { } all) s["rules"] = all = [];
             change(all);
         }, kind);
-        var column = Rows(Ui.Text("Trigger Words", 11, 400, Ui.Secondary));
+        var column = Rows(OnBlack.Text("Trigger Words", 11, 400, OnBlack.Secondary));
         var rules = (settings.Arr("rules") ?? []).OfType<JsonObject>().ToList();
         for (int i = 0; i < rules.Count; i++)
         {
@@ -426,27 +426,27 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             var rule = rules[i];
             string id = rule.Str("id") ?? "", name = $"Rule {i + 1}";
             void Save(string key, JsonNode value, SessionChange kind = SessionChange.Content) => Edit($"rule-{id}-{key}", all => ((JsonObject)all[index]!)[key] = value, kind);
-            var phrase = Ui.Field($"{name} phrase", rule.Str("phrase") ?? "", _ => { }, "Phrase");
+            var phrase = OnBlack.Field($"{name} phrase", rule.Str("phrase") ?? "", _ => { }, "Phrase");
             // The output beside the card has the phrase on it, so that's redrawn once it's finished.
             void Commit() { if (phrase.Text != (rule.Str("phrase") ?? "")) Save("phrase", phrase.Text ?? "", Rebuild); }
             phrase.LostFocus += (_, _) => Commit();
             phrase.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Commit(); } };
-            var remove = Ui.Glyph(Icons.Trash, $"Remove {name}", () => view.Session.EditBoard("Remove Rule", g =>
+            var remove = OnBlack.Glyph(Icons.Trash, $"Remove {name}", () => view.Session.EditBoard("Remove Rule", g =>
             {
                 if (!g.Nodes.TryGetValue(node.Id, out var n)) return;
                 g.SettingsToEdit(n).Arr("rules")?.RemoveAt(index);
                 g.Unlink(l => string.Equals(l.FromPort, Ports.Rule(node.Id, id), StringComparison.OrdinalIgnoreCase));
             }), size: 12);
             var body = Rows(new DockPanel { HorizontalSpacing = 6, Children = { Docked(remove), phrase } },
-                Ui.Segments([("contains", "Contains", ""), ("wholeWord", "Whole word", "")], rule.Str("matchMode") ?? "contains", v => Save("matchMode", v, Rebuild)),
-                Ui.Split(Ui.Text("Final only", 12), Ui.Switch($"{name} final only", rule.Bool("finalOnly") ?? true, on => Save("finalOnly", on))),
-                Wide("Cooldown", Ui.Row(6, PlainNumber($"{name} cooldown", rule.Num("cooldownSeconds") ?? 2, 0, 86400, false, v => Save("cooldownSeconds", v)), Ui.Text("sec", 11, 400, Ui.Secondary))));
+                OnBlack.Segments([("contains", "Contains", ""), ("wholeWord", "Whole word", "")], rule.Str("matchMode") ?? "contains", v => Save("matchMode", v, Rebuild)),
+                OnBlack.Split(OnBlack.Text("Final only", 12), OnBlack.Switch($"{name} final only", rule.Bool("finalOnly") ?? true, on => Save("finalOnly", on))),
+                Wide("Cooldown", OnBlack.Row(6, PlainNumber(OnBlack, $"{name} cooldown", rule.Num("cooldownSeconds") ?? 2, 0, 86400, false, v => Save("cooldownSeconds", v)), OnBlack.Text("sec", 11, 400, OnBlack.Secondary))));
             if (sources.Count > 1)
             {
-                body.Children.Add(Ui.Text("Sources", 11, 400, Ui.Secondary));
+                body.Children.Add(OnBlack.Text("Sources", 11, 400, OnBlack.Secondary));
                 var chosen = (rule.Arr("sourceIds") ?? []).OfType<JsonValue>().Select(v => v.TryGetValue(out string? s) ? s : null).OfType<string>().ToList();
                 foreach (var source in sources)
-                    body.Children.Add(Ui.Split(Ui.Text(source.Name(inputs), 12), Ui.Switch($"{name} hears {source.Name(inputs)}", chosen.Count == 0 || chosen.Any(c => Json.SameId(c, source.Id)), on =>
+                    body.Children.Add(OnBlack.Split(OnBlack.Text(source.Name(inputs), 12), OnBlack.Switch($"{name} hears {source.Name(inputs)}", chosen.Count == 0 || chosen.Any(c => Json.SameId(c, source.Id)), on =>
                     {
                         // No list means all of them.
                         var next = (chosen.Count == 0 ? sources.Select(s => s.Id) : chosen).Where(c => !Json.SameId(c, source.Id)).ToList();
@@ -456,12 +456,12 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
                         Save("sourceIds", new JsonArray([.. next.Select(n => (JsonNode)n)]), Rebuild);
                     })));
             }
-            column.Children.Add(new Border { Child = body, Padding = new(8), CornerRadius = new(8), Background = Ui.White(0.06) });
+            column.Children.Add(new Border { Child = body, Padding = new(8), CornerRadius = new(8), Background = OnBlack.White(0.06) });
         }
-        var add = Ui.Button(Ui.Row(5, Ui.Icon(Icons.Plus, 11), Ui.Text("Add Rule", 12, 500)), () => Edit("rule-add", all => all.Add(new JsonObject
+        var add = OnBlack.Button(OnBlack.Row(5, OnBlack.Icon(Icons.Plus, 11), OnBlack.Text("Add Rule", 12, 500)), () => Edit("rule-add", all => all.Add(new JsonObject
         {
             ["id"] = Json.NewId(), ["phrase"] = "", ["matchMode"] = "contains", ["sourceIds"] = new JsonArray(), ["finalOnly"] = false, ["cooldownSeconds"] = 2.0, ["debounceSeconds"] = 0.0,
-        }), Rebuild), null, 7, Ui.Fill);
+        }), Rebuild), null, 7, OnBlack.Fill);
         add.HorizontalAlignment = HorizontalAlignment.Left;
         column.Children.Add(add);
         column.Children.Add(Fired("Fired"));
@@ -487,7 +487,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
 
     private StackPanel OscSend()
     {
-        var list = Ui.Column(6);
+        var list = OnBlack.Column(6);
         var arguments = (settings.Arr("arguments") ?? []).OfType<JsonObject>().ToList();
         void Edit(string key, Action<JsonArray> change, SessionChange kind) => Change(key, s =>
         {
@@ -502,8 +502,8 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             var picker = Pick($"Argument {index + 1} type", ArgumentTypes, type, t => Edit("argument-type", all => ((JsonObject)all[index]!)["value"] = Empty(t), Rebuild));
             picker.Width = 104;
             string saved = value[type] switch { JsonValue v => v.ToString(), _ => "" };
-            Control field = type is "true" or "false" or "null" or "impulse" ? Ui.Text("No value", 11, 400, Ui.Secondary)
-                : Ui.Field($"Argument {index + 1} value", saved, text =>
+            Control field = type is "true" or "false" or "null" or "impulse" ? OnBlack.Text("No value", 11, 400, OnBlack.Secondary)
+                : OnBlack.Field($"Argument {index + 1} value", saved, text =>
                 {
                     if (Parse(type, text) is { } parsed) Edit($"argument-{index}", all => ((JsonObject)all[index]!)["value"] = new JsonObject { ["type"] = type, [type] = parsed }, SessionChange.Content);
                 }, type switch { "blobBase64" => "Base64", "timetag" => "Timetag", _ => "Value" });
@@ -513,12 +513,12 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
                 all.RemoveAt(index);
                 all.Insert(index + by, moved);
             }, Rebuild);
-            var up = Ui.Glyph(Icons.ChevronDown, $"Move argument {index + 1} up", () => Move(-1), size: 10);
+            var up = OnBlack.Glyph(Icons.ChevronDown, $"Move argument {index + 1} up", () => Move(-1), size: 10);
             up.RenderTransform = new ScaleTransform(1, -1);
-            var down = Ui.Glyph(Icons.ChevronDown, $"Move argument {index + 1} down", () => Move(1), size: 10);
+            var down = OnBlack.Glyph(Icons.ChevronDown, $"Move argument {index + 1} down", () => Move(1), size: 10);
             (up.IsEnabled, down.IsEnabled) = (index > 0, index < arguments.Count - 1);
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 6 };
-            Control[] cells = [picker, field, Ui.Row(0, up, down, Ui.Glyph(Icons.Trash, $"Delete argument {index + 1}", () => Edit("argument-delete", all => all.RemoveAt(index), Rebuild), size: 11))];
+            Control[] cells = [picker, field, OnBlack.Row(0, up, down, OnBlack.Glyph(Icons.Trash, $"Delete argument {index + 1}", () => Edit("argument-delete", all => all.RemoveAt(index), Rebuild), size: 11))];
             for (int c = 0; c < cells.Length; c++)
             {
                 Grid.SetColumn(cells[c], c);
@@ -526,12 +526,12 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             }
             list.Children.Add(row);
         }
-        var add = Ui.Button(Ui.Row(5, Ui.Icon(Icons.Plus, 11), Ui.Text("Add Argument", 12, 500)),
-            () => Edit("argument-add", all => all.Add(new JsonObject { ["id"] = Json.NewId(), ["value"] = Empty("int32") }), Rebuild), null, 7, Ui.Fill);
+        var add = OnBlack.Button(OnBlack.Row(5, OnBlack.Icon(Icons.Plus, 11), OnBlack.Text("Add Argument", 12, 500)),
+            () => Edit("argument-add", all => all.Add(new JsonObject { ["id"] = Json.NewId(), ["value"] = Empty("int32") }), Rebuild), null, 7, OnBlack.Fill);
         add.HorizontalAlignment = HorizontalAlignment.Left;
-        return Rows(Ui.Text("Send OSC", 11, 400, Ui.Secondary),
+        return Rows(OnBlack.Text("Send OSC", 11, 400, OnBlack.Secondary),
             Wide("IP", Text("targetIP", "Target IP", "127.0.0.1")), Wide("Port", Whole("Target port", "targetPort", 1, 65535, 9000)),
-            Wide("Address", Text("address", "OSC address", "/address")), Ui.Text("Arguments", 12, 400, Ui.Secondary), arguments.Count > 0 ? list : null, add);
+            Wide("Address", Text("address", "OSC address", "/address")), OnBlack.Text("Arguments", 12, 400, OnBlack.Secondary), arguments.Count > 0 ? list : null, add);
     }
 
     private static JsonObject Empty(string type)
@@ -557,8 +557,8 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
     private StackPanel MidiSend()
     {
         string kind = settings.Str("messageKind") ?? "noteOn";
-        return Rows(Ui.Text("Send MIDI", 11, 400, Ui.Secondary),
-            Wide("Device", MidiDevice(view.Automations.Midi, settings.Int("destinationUniqueID"), v => Set("destinationUniqueID", v, Rebuild), view.RebuildCards)),
+        return Rows(OnBlack.Text("Send MIDI", 11, 400, OnBlack.Secondary),
+            Wide("Device", MidiDevice(OnBlack, view.Automations.Midi, settings.Int("destinationUniqueID"), v => Set("destinationUniqueID", v, Rebuild), view.RebuildCards)),
             Wide("Type", Pick("Message type", "messageKind", Choices.MidiKinds, "noteOn")),
             kind == "sysex" ? null : Wide("Channel", Pick("Channel", Channels, $"{settings.Int("channel") ?? 1}", v => Set("channel", int.Parse(v, CultureInfo.InvariantCulture)))),
             kind is "noteOn" or "noteOff" ? Wide("Note", Whole("Note", "note", 0, 127, 60)) : null,
@@ -570,13 +570,13 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
     }
 
     /// <summary>The list of MIDI destinations. One that isn't here, such as one picked on a Mac, stays picked and says so.</summary>
-    public static Control MidiDevice(IMidiPorts midi, int? chosen, Action<JsonNode?> pick, Action refresh)
+    public static Control MidiDevice(Look ui, IMidiPorts midi, int? chosen, Action<JsonNode?> pick, Action refresh)
     {
         (int?, string)[] choices = [(null, "Default"), .. midi.Outputs.Select(o => ((int?)o.Id, o.Name))];
         if (chosen is not null && choices.All(c => c.Item1 != chosen)) choices = [.. choices, (chosen, "Not on this computer")];
-        var box = Ui.Choice("MIDI destination", choices, chosen, v => pick(v));
+        var box = ui.Choice("MIDI destination", choices, chosen, v => pick(v));
         box.HorizontalAlignment = HorizontalAlignment.Stretch;
-        return Ui.Split(box, Ui.Plain("Refresh", () => { midi.Refresh(); refresh(); }));
+        return ui.Split(box, ui.Plain("Refresh", () => { midi.Refresh(); refresh(); }));
     }
 
     private StackPanel Http() => Rows(
@@ -585,7 +585,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         Text("headersJSON", "Headers JSON (optional)", "Headers JSON (optional)", true), Text("body", "Body (optional)", "Body (optional)", true),
         Wide("Timeout (s)", Number("Timeout", "timeoutSeconds", 1, 600, 10)));
 
-    private StackPanel Notify() => Rows(Ui.Text("Notification", 11, 400, Ui.Secondary), Wide("Title", Text("title", "Notification title", "Title")),
+    private StackPanel Notify() => Rows(OnBlack.Text("Notification", 11, 400, OnBlack.Secondary), Wide("Title", Text("title", "Notification title", "Title")),
         Wide("Message", Text("message", "Notification message", "Message")), Wide("Duration", Number("Duration", "durationSeconds", 1, 60, 3, "sec")));
 
     private static readonly (string, string)[] Commands =
@@ -615,18 +615,18 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
 
     private static Button Small(string text, Action action)
     {
-        var button = Ui.Button(Ui.Text(text, 12, 500), action, null, 7, Ui.Fill);
+        var button = OnBlack.Button(OnBlack.Text(text, 12, 500), action, null, 7, OnBlack.Fill);
         button.HorizontalAlignment = HorizontalAlignment.Left;
         return button;
     }
 
-    private Grid State(string label, Func<string> text) => Ui.Split(Ui.Text(label, 12, 400, Ui.Secondary), Live(text, 12.5, Ui.Primary));
+    private Grid State(string label, Func<string> text) => OnBlack.Split(OnBlack.Text(label, 12, 400, OnBlack.Secondary), Live(text, 12.5, OnBlack.Primary));
 
     private StackPanel Toggle() => Rows(State("Current state", () => Now.Bool("currentState") == true ? "On" : "Off"),
         Switch("Reset to Off on launch", "resetOnLaunch", false), Note("Each trigger fire alternates between the On and Off output ports."));
 
     private StackPanel Counter() => Rows(
-        Ui.Split(Ui.Text("Fire after", 12, 400, Ui.Secondary), Ui.Row(6, Whole("Fire after", "threshold", 1, 9999, 3), Ui.Text("triggers", 11, 400, Ui.Secondary))),
+        OnBlack.Split(OnBlack.Text("Fire after", 12, 400, OnBlack.Secondary), OnBlack.Row(6, Whole("Fire after", "threshold", 1, 9999, 3), OnBlack.Text("triggers", 11, 400, OnBlack.Secondary))),
         State("Count", () => $"{Now.Int("currentCount") ?? 0} / {Now.Int("threshold") ?? 3}"),
         Switch("Reset after firing", "resetAfterFire", true), Switch("Reset to 0 on launch", "resetOnLaunch", false),
         Small("Reset Count", () => Set("currentCount", 0)));
@@ -682,14 +682,14 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
                 "boolean" => Switch("Expected Boolean", "comparisonBoolean", true),
                 _ => null,
             },
-            Ui.Text("Last Payload", 11, 600, Ui.Secondary),
+            OnBlack.Text("Last Payload", 11, 600, OnBlack.Secondary),
             Live(() => Runtime.LastCheck(node.Id) is not { } last ? "Resolved Input: —\nLast Result: —"
                 : $"Message: {last.Payload.Text ?? (last.Payload.Number is { } n ? GraphValues.Number(n, false) : last.Payload.Boolean is { } b ? b ? "true" : "false" : "—")}\nResolved Input: {last.Value}\nLast Result: {(last.Result ? "TRUE" : "FALSE")}"),
             Problem());
 
         TextBlock Problem()
         {
-            var problem = Live(() => Runtime.LastCheck(node.Id)?.Problem ?? "", 11, Ui.Red);
+            var problem = Live(() => Runtime.LastCheck(node.Id)?.Problem ?? "", 11, OnBlack.Red);
             live.Add(() => problem.IsVisible = problem.Text?.Length > 0);
             return problem;
         }
@@ -699,7 +699,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
     {
         string type = settings.Str("valueType") ?? "text", name = (settings.Str("name") ?? "").Trim();
         bool linked = graph.DataInput(node.Id) is not null, shared = settings.Str("sharedValueToken") is not null;
-        var title = Ui.Field("Variable name", settings.Str("name") ?? "", _ => { }, "Variable name");
+        var title = OnBlack.Field("Variable name", settings.Str("name") ?? "", _ => { }, "Variable name");
         // Other nodes list variables by name, so they're redrawn once it's finished rather than at every letter.
         void Commit() { if (title.Text != (Now.Str("name") ?? "")) Set("name", title.Text ?? "", Rebuild); }
         title.LostFocus += (_, _) => Commit();
@@ -713,17 +713,17 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         });
         Control manual = type switch
         {
-            "number" or "float" => Wide("Manual value", Ui.Row(0, PlainNumber("Manual value", settings.Num("manualNumberValue") ?? 0, -1e15, 1e15, type == "number", v => Manual("manualNumberValue", v), 120))),
-            "boolean" => Ui.Split(Ui.Text("Manual value", 12), Ui.Switch("Manual value", settings.Bool("manualBooleanValue") ?? false, on => Manual("manualBooleanValue", on))),
-            _ => Wide("Manual value", Ui.Field("Manual value", settings.Str("manualTextValue") ?? "", v => Manual("manualTextValue", v), "Manual value")),
+            "number" or "float" => Wide("Manual value", OnBlack.Row(0, PlainNumber(OnBlack, "Manual value", settings.Num("manualNumberValue") ?? 0, -1e15, 1e15, type == "number", v => Manual("manualNumberValue", v), 120))),
+            "boolean" => OnBlack.Split(OnBlack.Text("Manual value", 12), OnBlack.Switch("Manual value", settings.Bool("manualBooleanValue") ?? false, on => Manual("manualBooleanValue", on))),
+            _ => Wide("Manual value", OnBlack.Field("Manual value", settings.Str("manualTextValue") ?? "", v => Manual("manualTextValue", v), "Manual value")),
         };
         return Rows(title, Wide("Type", Pick("Type", "valueType", Choices.ValueTypes, "text")), manual,
             shared ? Note($"Source: {settings.Str("sharedValueToken")}. Shared Values aren’t on Windows yet, so this variable is empty here.", NodeCard.Orange) : null,
             linked ? Note("Manual value overridden by linked input.") : null,
             name.Length == 0 ? Note("Variable name is required.", NodeCard.Orange) : graph.IsVariableNameTaken(name, node.Id) ? Note("Variable name must be unique within this tab.", NodeCard.Orange) : null,
             Note("Variables store values — they don't trigger actions when updated. Use a Condition node to act on a variable's value."),
-            Ui.Text("Current value", 11, 400, Ui.Secondary),
-            new Border { Padding = new(10, 8), CornerRadius = new(8), Background = Ui.White(0.06), Child = Live(Value, 13, Ui.Primary) });
+            OnBlack.Text("Current value", 11, 400, OnBlack.Secondary),
+            new Border { Padding = new(10, 8), CornerRadius = new(8), Background = OnBlack.White(0.06), Child = Live(Value, 13, OnBlack.Primary) });
 
         string Value() => view.Session.Board is { } board && board.Nodes.TryGetValue(node.Id, out var now) && GraphValues.Variable(board, now, Runtime.Now()) is { Length: > 0 } value ? value : "Empty value";
     }

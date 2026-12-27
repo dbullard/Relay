@@ -8,9 +8,37 @@ using Relay.Core.Gear;
 namespace Relay.Desktop;
 
 /// <summary>Settings › External Devices: the mixers and wireless receivers on this computer's list.</summary>
-public sealed class DeviceSettingsPage(Gear gear, Batteries batteries) : ConnectionsPage<DeviceProfile>(gear)
+public sealed class DeviceSettingsPage(Gear gear, Batteries? batteries) : ConnectionsPage<DeviceProfile>(gear)
 {
     private readonly Dictionary<string, string> untrusted = [];
+
+    /// <summary>Only adds one device, and then says it's done.</summary>
+    public DeviceSettingsPage(Gear gear, Action done) : this(gear, (Batteries?)null)
+    {
+        Done = done;
+        Edit(New(), true);
+    }
+
+    protected override Button Finder
+    {
+        get
+        {
+            var find = Ui.Button(Ui.Row(6, Ui.Icon(Icons.Wireless, 12), Ui.Text("Scan Network…", 13, 500)), () =>
+            {
+                Instead = new NetworkScanView(Gear, Close, () => { Close(); Edit(New(), true); });
+                Refresh();
+            }, "Find consoles and wireless receivers on this network", 7, Ui.Fill);
+            AutomationProperties.SetName(find, "Scan Network…");
+            return find;
+
+            void Close()
+            {
+                Instead = null;
+                Refresh();
+                foreach (var item in Items) Check(item);
+            }
+        }
+    }
     private string? password;
     private BatteryNamesCard? card;
 
@@ -19,13 +47,13 @@ public sealed class DeviceSettingsPage(Gear gear, Batteries batteries) : Connect
     protected override string Noun => "Device";
     protected override string AddLabel => "Add Device";
     protected override string Heading => "Devices";
-    protected override string Intro => "Add the mixers and wireless receivers Relay should talk to. Modules show their status.";
-    protected override string Empty => "No Devices Yet. Add a device by IP address.";
+    protected override string Intro => "Consoles and wireless receivers Relay can show and control. Click one to change its settings.";
+    protected override string Empty => "No Devices Yet. Scan your network to find mixers and wireless receivers, or add a device by IP address.";
     protected override string Footnote => "Click a device to edit it. This list stays on this PC: a dashboard only remembers which device each tile shows.";
 
     protected override Button Help => SettingsPanel.Help("How to add devices", "Add Devices",
         "Relay reads Shure and Sennheiser wireless, KLANG processors, and meters from X32, M32, WING and DiGiCo consoles.",
-        "1. Give this PC a wired connection to the same network as the device.\n2. Add the device with its IP address, and pick its model.\n3. On newer Shure receivers, allow third-party controls in the network menu.\n"
+        "1. Give this PC a wired connection to the same network as the device.\n2. Scan Network finds most of them. Add the rest by IP address, and pick their model.\n3. On newer Shure receivers, allow third-party controls in the network menu.\n"
         + "4. On a Sennheiser receiver, turn on third-party access where it has that setting.\n5. The first time, Windows may ask to let Relay through its firewall. Allow it, or answers can't come back.");
 
     protected override IReadOnlyList<DeviceProfile> Items =>
@@ -155,6 +183,7 @@ public sealed class DeviceSettingsPage(Gear gear, Batteries batteries) : Connect
             fields.Add(Port("Relay sends to port", item.Endpoint.Port, port => item.Endpoint = item.Endpoint with { Port = port }));
             fields.Add(Port("Relay listens on port", item.DigicoReplyPort, port => item.DigicoReplyPort = port));
             fields.Add(Note($"On the console, under Setup > External Control, add a DiGiCo Pad device with this PC's IP address. Set its Rcv to {item.Endpoint.Port} and Send to {item.DigicoReplyPort}, load the command set for your console and save. The console enables one DiGiCo Pad device at a time."));
+            fields.Add(new DigicoShareCard(Gear, item));
         }
         else if (item.Kind == DeviceProfile.Klang) fields.Add(Note("Relay sends to port 9110 and listens on a free port of its own, so KLANG:app can run on this PC too."));
 
@@ -224,6 +253,7 @@ public sealed class DeviceSettingsPage(Gear gear, Batteries batteries) : Connect
     protected override Control? Beside(DeviceProfile item)
     {
         if (Gear.Connections.Device(item.Id)?.NameLimit() is null) return null;
+        if (batteries is null) return null;
         if (card?.ConsoleId != item.Id) card = new(item.Id, Gear, batteries);
         (card.Parent as Panel)?.Children.Remove(card);
         return card;

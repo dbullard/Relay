@@ -77,7 +77,7 @@ public sealed class TimecodeView : GearView
         var reading = stream?.Read();
         string? problem = Problem(reading);
         var side = ModuleViews.Horizontal(text.Justify);
-        var page = Ui.Column(8);
+        var page = OnBlack.Column(8);
         var badge = problem is null ? null : StatusBadge(problem, null, true, text.Size * 0.7);
         // Smaller in a narrow tile, so all of it can be read.
         var fit = badge is null ? null : new Viewbox { Child = badge, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
@@ -90,7 +90,7 @@ public sealed class TimecodeView : GearView
                 title.Measure(Size.Infinity);
                 badge.Measure(Size.Infinity);
                 bool beside = title.DesiredSize.Width + badge.DesiredSize.Width + 8 <= Bounds.Width;
-                page.Children.Add(beside ? Ui.Split(title, fit) : Ui.Column(4, title, fit));
+                page.Children.Add(beside ? OnBlack.Split(title, fit) : OnBlack.Column(4, title, fit));
             }
         }
         digits = Counter(text, 1.3, text.Weight, shown, text.Primary, "88:88:88:88", out var fitted);

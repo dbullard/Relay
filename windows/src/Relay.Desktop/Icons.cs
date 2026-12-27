@@ -24,6 +24,7 @@ public static class Icons
     public const string Home = "M 15 21 v -8 a 1 1 0 0 0 -1 -1 h -4 a 1 1 0 0 0 -1 1 v 8 M 3 10 a 2 2 0 0 1 .709 -1.528 l 7 -6 a 2 2 0 0 1 2.582 0 l 7 6 A 2 2 0 0 1 21 10 v 9 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 z";
     public const string Power = "M 12 2 v 10 M 18.4 6.6 a 9 9 0 1 1 -12.77 .04";
     public const string OpenFile = "M 6 22 a 2 2 0 0 1 -2 -2 V 4 a 2 2 0 0 1 2 -2 h 8 a 2.4 2.4 0 0 1 1.704 .706 l 3.588 3.588 A 2.4 2.4 0 0 1 20 8 v 12 a 2 2 0 0 1 -2 2 z M 14 2 v 5 a 1 1 0 0 0 1 1 h 5 M 12 12 v 6 M 15 15 l -3 -3 -3 3";
+    public const string History = "M 3 12 a 9 9 0 1 0 9 -9 9.75 9.75 0 0 0 -6.74 2.74 L 3 8 M 3 3 v 5 h 5 M 12 7 v 5 l 4 2";
     public const string Clock = "M 2 12 A 10 10 0 1 0 22 12 A 10 10 0 1 0 2 12 Z M 12 6 v 6 l 4 2";
     public const string Text = "M 21 5 H 3 M 15 12 H 3 M 17 19 H 3";
     public const string Person = "M 5 3 h 14 a 2 2 0 0 1 2 2 v 14 a 2 2 0 0 1 -2 2 h -14 a 2 2 0 0 1 -2 -2 v -14 a 2 2 0 0 1 2 -2 Z M 9 10 A 3 3 0 1 0 15 10 A 3 3 0 1 0 9 10 Z M 7 21 v -2 a 2 2 0 0 1 2 -2 h 6 a 2 2 0 0 1 2 2 v 2";
@@ -118,4 +119,13 @@ public static class Icons
     public const string Playlist = "M 16 5 H 3 M 11 12 H 3 M 11 19 H 3 M 21 16 V 5 M 15 16 A 3 3 0 1 0 21 16 A 3 3 0 1 0 15 16 Z";
     public const string Speaker = "M 6 2 h 12 a 2 2 0 0 1 2 2 v 16 a 2 2 0 0 1 -2 2 h -12 a 2 2 0 0 1 -2 -2 v -16 a 2 2 0 0 1 2 -2 Z M 12 6 h .01 M 8 14 A 4 4 0 1 0 16 14 A 4 4 0 1 0 8 14 Z M 12 14 h .01";
     public const string Key = "M 2.586 17.414 A 2 2 0 0 0 2 18.828 V 21 a 1 1 0 0 0 1 1 h 3 a 1 1 0 0 0 1 -1 v -1 a 1 1 0 0 1 1 -1 h 1 a 1 1 0 0 0 1 -1 v -1 a 1 1 0 0 1 1 -1 h .172 a 2 2 0 0 0 1.414 -.586 l .814 -.814 a 6.5 6.5 0 1 0 -4 -4 z M 16 7.5 A 0.5 0.5 0 1 0 17 7.5 A 0.5 0.5 0 1 0 16 7.5 Z";
+    public const string Bold = "M 6 12 h 9 a 4 4 0 0 1 0 8 H 7 a 1 1 0 0 1 -1 -1 V 5 a 1 1 0 0 1 1 -1 h 7 a 4 4 0 0 1 0 8";
+    public const string Italic = "M 19 4 h -9 M 14 20 H 5 M 15 4 L 9 20";
+    public const string Underline = "M 6 4 v 6 a 6 6 0 0 0 12 0 V 4 M 4 20 h 16";
+    public const string TextSize = "M 15 16 l 3.5 -9 3.5 9 M 16.2 13.5 h 4.6 M 2 16 l 4.5 -11 4.5 11 M 3.3 13 h 6.4";
+    public const string Typeface = "M 12 4 v 16 M 4 7 V 5 a 1 1 0 0 1 1 -1 h 14 a 1 1 0 0 1 1 1 v 2 M 9 20 h 6";
+    public const string LetterCase = "M 3 15 l 4 -8 4 8 M 4 13 h 6 M 15 12 A 3 3 0 1 0 21 12 A 3 3 0 1 0 15 12 Z M 21 9 v 6";
+    public const string LineSpacing = "M 3 5 h 18 M 3 12 h 18 M 3 19 h 18";
+    public const string LetterSpacing = "M 3 4 v 16 M 21 4 v 16 M 7.5 17 l 4.5 -10 4.5 10 M 9.1 13.5 h 5.8";
+    public const string ChevronUp = "M 6 15 l 6 -6 6 6";
 }

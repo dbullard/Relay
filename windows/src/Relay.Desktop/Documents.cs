@@ -76,7 +76,7 @@ internal static partial class Pdf
     });
 }
 
-/// <summary>The PDFs behind Document tiles.</summary>
+/// <summary>The PDFs behind Document tiles. A Word document is turned into one when it's chosen.</summary>
 public sealed class Documents
 {
     private readonly Dictionary<string, (DateTime Written, Task<byte[]?> Data)> files = [];
@@ -107,11 +107,19 @@ public sealed class Documents
     public sealed record Imported(string Path, string Name, int Pages, byte[]? Picture);
 
     /// <summary>Copies the document into Relay's own folder, so it stays when the original moves.</summary>
-    /// <exception cref="IOException">It couldn't be read, or isn't a PDF. The message says which.</exception>
-    public static Imported Import(string source, string? folder = null)
+    /// <exception cref="IOException">It couldn't be read, or isn't a document Relay can show. The message says which.</exception>
+    public static async Task<Imported> Import(string source, string? folder = null)
     {
         folder ??= Folder;
         byte[] data = Read(source) ?? throw new IOException("That document couldn't be opened.");
+        switch (Path.GetExtension(source).ToLowerInvariant())
+        {
+            case ".docx" or ".docm":
+                try { data = await WordPages.Pdf(data); }
+                catch (InvalidDataException) { throw new IOException("Relay can't open that Word document. If it has a password, take it off, or save it as a PDF."); }
+                break;
+            case ".doc": throw new IOException("Relay can't open older Word documents (.doc). Save it as .docx or PDF in Word first.");
+        }
         if (Pdf.Pages(data) is not { } count) throw new IOException("That document isn't a PDF Relay can open. Save it as a PDF without a password first.");
         Directory.CreateDirectory(folder);
         string saved = Path.Combine(folder, $"{Json.NewId()}.pdf");

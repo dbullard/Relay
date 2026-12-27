@@ -60,14 +60,14 @@ public sealed class LinkedComputersSettings : UserControl
 
     private (string Text, IBrush Color) Status(string id)
     {
-        var good = Brushes.LimeGreen;
+        var good = Ui.Lime;
         string? batteries = Link.Batteries?.WhyNotSharing(id);
         return Link.Health(id) switch
         {
             LinkHealth.NotOnNetwork => ("Not on the network or sharing is off", Ui.Tertiary),
-            LinkHealth.NotTrusted => ("Doesn't trust this computer any more. Reconnect to link again.", Brushes.Orange),
-            LinkHealth.Older => ("Runs an older Relay. Tabs work; update it to share variables and battery names.", Brushes.Orange),
-            LinkHealth.NotAnswering => ("Not answering", Brushes.Orange),
+            LinkHealth.NotTrusted => ("Doesn't trust this computer any more. Reconnect to link again.", Ui.Orange),
+            LinkHealth.Older => ("Runs an older Relay. Tabs work; update it to share variables and battery names.", Ui.Orange),
+            LinkHealth.NotAnswering => ("Not answering", Ui.Orange),
             LinkHealth.Checking => ("Checking…", Ui.Tertiary),
             _ => (string.Join(" · ", new[] { "Connected", !Link.SharesVariables(id) || !Link.SharesVariablesHere(id) ? "variables off" : batteries is null ? "sharing everything" : null,
                 batteries is null ? null : $"battery names: {batteries}", SharingWording.TabCounts(Link.SharedBy(id).Count, Link.OfferedBy(id).Count) }.OfType<string>()), good),
@@ -90,7 +90,7 @@ public sealed class LinkedComputersSettings : UserControl
                 Ui.Wrapped(Link.IsOn ? $"This computer is visible as “{Link.DeviceName}” and can link with others." : "Other Relay computers can't see or link with this one.", 11)));
         if (Link.IsOn)
         {
-            if (Link.StartProblem is { } problem) page.Children.Add(Ui.Wrapped(problem, 12, Brushes.Orange));
+            if (Link.StartProblem is { } problem) page.Children.Add(Ui.Wrapped(problem, 12, Ui.Orange));
             page.Children.Add(Section("Linked", linked.Count, "No linked computers yet. Link one from the list below.", linked.Select(c =>
             {
                 var (text, color) = Status(c.DeviceId);

@@ -89,7 +89,7 @@ public sealed class ProPresenterView : GearView
 
     protected override Control Draw()
     {
-        var column = Ui.Column(10, Header());
+        var column = OnBlack.Column(10, Header());
         if (profile is null)
             column.Children.Add(Card("Not set up", "Add a ProPresenter connection in Settings, then choose it in this tile's settings.", 0.65, 400, 4));
         else if (Context.IsLive || State is not null)
@@ -101,8 +101,8 @@ public sealed class ProPresenterView : GearView
             {
                 var paused = new Border
                 {
-                    Child = Ui.Row(6, Ui.Icon(Icons.PauseCircle, 11, Ui.Secondary), Ui.Text("Updates paused · Enable live mode", 10, 400, Ui.Secondary)),
-                    Background = Ui.Fill, CornerRadius = new(99), Padding = new(8, 4), HorizontalAlignment = HorizontalAlignment.Center,
+                    Child = OnBlack.Row(6, OnBlack.Icon(Icons.PauseCircle, 11, OnBlack.Secondary), OnBlack.Text("Updates paused · Enable live mode", 10, 400, OnBlack.Secondary)),
+                    Background = OnBlack.Fill, CornerRadius = new(99), Padding = new(8, 4), HorizontalAlignment = HorizontalAlignment.Center,
                 };
                 column.Children.Add(paused);
             }
@@ -110,7 +110,7 @@ public sealed class ProPresenterView : GearView
         else
         {
             var (icon, color, word) = Probed;
-            var row = Ui.Row(8, Ui.Icon(icon, text.Size * 0.7, color), Ui.Text(word, text.Size * 0.7, 400, color));
+            var row = OnBlack.Row(8, OnBlack.Icon(icon, text.Size * 0.7, color), OnBlack.Text(word, text.Size * 0.7, 400, color));
             row.Margin = new(0, 4, 0, 0);
             column.Children.Add(row);
         }
@@ -121,7 +121,7 @@ public sealed class ProPresenterView : GearView
     {
         null => (Icons.DashedCircle, Brushes.Yellow, "Checking…"),
         true => (Icons.CheckCircle, Brushes.LimeGreen, "Connected"),
-        false => (Icons.CrossCircle, Ui.Red, "Unreachable"),
+        false => (Icons.CrossCircle, OnBlack.Red, "Unreachable"),
     };
 
     private Grid Header()
@@ -130,11 +130,11 @@ public sealed class ProPresenterView : GearView
         var (icon, color, word) = profile is null ? (Icons.Help, text.Secondary, "Not set up")
             : !Context.IsLive ? State is not null ? (Icons.PauseCircle, text.Secondary, "Paused") : Probed
             : Connected ? (Icons.CheckCircle, Brushes.LimeGreen, "Connected")
-            : lease?.Value.Error is null ? (Icons.DashedCircle, Brushes.Yellow, "Connecting") : (Icons.Warning, Ui.Red, "Offline");
-        var mark = Ui.Icon(icon, text.Size * 0.9, color);
+            : lease?.Value.Error is null ? (Icons.DashedCircle, Brushes.Yellow, "Connecting") : (Icons.Warning, OnBlack.Red, "Offline");
+        var mark = OnBlack.Icon(icon, text.Size * 0.9, color);
         AutomationProperties.SetName(mark, $"ProPresenter connection: {word}");
 
-        var names = Ui.Column(2, text.Line(profile is null ? "ProPresenter" : profile.Name, text.Size * 0.9, text.Weight));
+        var names = OnBlack.Column(2, text.Line(profile is null ? "ProPresenter" : profile.Name, text.Size * 0.9, text.Weight));
         if (settings.ShowsPresentation && State?.Presentation is { } presentation) names.Children.Add(text.Line(presentation, text.Size * 0.65, 400, text.Secondary));
         if (settings.ShowsAddress && profile is not null) names.Children.Add(text.Digits(profile.Endpoint.ToString(), text.Size * 0.65, 400, text.Secondary));
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
@@ -153,7 +153,7 @@ public sealed class ProPresenterView : GearView
     private StackPanel Content()
     {
         var state = State!;
-        var column = Ui.Column(10);
+        var column = OnBlack.Column(10);
         if (Context.IsLive && !Connected && lease?.Value.Error is var error && (error is not null || lease?.Value.SucceededAt is null))
         {
             column.Children.Add(Card(settings.Label, error ?? "Waiting for ProPresenter…", 0.7, 400, 3));
@@ -178,18 +178,18 @@ public sealed class ProPresenterView : GearView
     {
         var group = state.GroupOf(position);
         double header = HeaderSize;
-        var left = Ui.Row(6, new Border
+        var left = OnBlack.Row(6, new Border
         {
-            Child = Ui.Text(title, header, 600, Brushes.White), Background = Brushes.Black, CornerRadius = new(99), Padding = new(8, 4),
+            Child = OnBlack.Text(title, header, 600, Brushes.White), Background = Brushes.Black, CornerRadius = new(99), Padding = new(8, 4),
         });
-        if (settings.ShowsGroup && group?.Name is { } name) left.Children.Add(Ui.Text(name, header, 600, Brushes.White));
+        if (settings.ShowsGroup && group?.Name is { } name) left.Children.Add(OnBlack.Text(name, header, 600, Brushes.White));
         string number = settings.ShowsNumbers && position is { } p ? state.Total is { } total ? $"{p + 1}/{total}" : $"{p + 1}" : "";
         var bar = new Border
         {
-            Child = Ui.Split(left, Ui.Text(number, header, 600, Brushes.White)), Padding = new(8, 4), CornerRadius = new(6),
+            Child = OnBlack.Split(left, OnBlack.Text(number, header, 600, Brushes.White)), Padding = new(8, 4), CornerRadius = new(6),
             Background = (settings.ShowsGroupColor ? group?.Color ?? Blue : Gray).ToBrush(),
         };
-        var column = Ui.Column(6, bar);
+        var column = OnBlack.Column(6, bar);
         if (settings.Content == "thumbnail")
         {
             var data = next ? state.NextPicture : state.Picture;
@@ -234,7 +234,7 @@ public sealed class ProPresenterView : GearView
     }
 
     private Border Card(string title, string words, double scale, int weight, int lines, bool flash = false) =>
-        Backed(Ui.Column(6, text.Line(title, HeaderSize, 600, text.Secondary), Body(words, scale, weight, lines, flash)), 0);
+        Backed(OnBlack.Column(6, text.Line(title, HeaderSize, 600, text.Secondary), Body(words, scale, weight, lines, flash)), 0);
 
-    private static Border Backed(Control child, double height) => new() { Child = child, Padding = new(10), CornerRadius = new(12), Background = Ui.White(0.08), MinHeight = height };
+    private static Border Backed(Control child, double height) => new() { Child = child, Padding = new(10), CornerRadius = new(12), Background = OnBlack.White(0.08), MinHeight = height };
 }

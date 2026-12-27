@@ -63,7 +63,7 @@ public static class RunnerBadge
             return new($"Differs on {differ[0]}", $"Different Version on {copies}",
                 [$"{copies} {(one ? "has" : "have")} this dashboard open, but {(one ? "its" : "their")} automations differ from this computer’s: nodes were added, removed or rewired since the copy. {(here ? $"This computer runs the automations and {copies} {(one ? "holds" : "hold")}" : $"{runner.Runner!.Name} runs the automations and this computer holds")}, so nothing goes out twice, but only one version’s automations run.",
                     "If they’re meant to be different dashboards, make this one separate and each computer runs its own. If not, open the same version on both."],
-                Brushes.Orange, Warning, !here, !isLive);
+                Ui.Orange, Warning, !here, !isLive);
         }
         switch (runner.State)
         {
@@ -88,7 +88,7 @@ public static class RunnerBadge
                 if (missing.Length == 0 && !isLive) return null;
                 return new(missing.Length > 0 ? "Some Sends Are Missing" : "Sends from Here", "Sends from Here",
                     [.. missing, $"This computer runs the dashboard’s automations and sends them. {list} {(others.Count == 1 ? "has" : "have")} it open but {(others.Count == 1 ? "doesn’t" : "don’t")} send, so nothing goes out twice. To run them there instead, choose Run Automations Here on that computer."],
-                    missing.Length > 0 ? Brushes.Orange : Ui.Secondary, missing.Length > 0 ? Warning : SharingUi.MonitorIcon, false);
+                    missing.Length > 0 ? Ui.Orange : Ui.Secondary, missing.Length > 0 ? Warning : SharingUi.MonitorIcon, false);
             default: return null;
         }
     }

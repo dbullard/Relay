@@ -78,6 +78,27 @@ public sealed class GearNetwork
     /// <summary>Opens a port of its own to talk over UDP, or the port asked for when the gear only answers to that one.</summary>
     public Func<Endpoint, int, CancellationToken, Task<IGearDatagrams>> OpenUdp { get; init; } = GearDatagrams.Open;
 
+    /// <summary>A UDP port for finding gear, open to every address. Throws a <see cref="GearException"/> when it's taken.</summary>
+    public Func<PortChoice, IOpenPort> OpenPort { get; init; } = Gear.OpenPort.Open;
+
+    /// <summary>Looks for services by type over Bonjour.</summary>
+    public Func<string[], IServiceBrowser> Browse { get; init; } = types => new ServiceBrowser(types);
+
+    /// <summary>The networks this computer is on.</summary>
+    public Func<IReadOnlyList<Subnet>> Networks { get; init; } = Subnet.Local;
+
+    /// <summary>The address this computer has on the network that leads there. Nothing is sent to find out.</summary>
+    public Func<IPAddress, IPAddress?> OwnAddress { get; init; } = there =>
+    {
+        try
+        {
+            using var socket = new Socket(there.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            socket.Connect(there, 9);
+            return (socket.LocalEndPoint as IPEndPoint)?.Address;
+        }
+        catch (SocketException) { return null; }
+    };
+
     /// <summary>A secure read from gear with its own certificate: address, path, password, trusted fingerprint.</summary>
     public Func<Endpoint, string, string, string?, CancellationToken, Task<(JsonNode? Answer, string? Untrusted)>> GetPinned { get; init; } = PinnedWeb.Get;
 

@@ -4,25 +4,28 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 
 ## What works
 
+- The Setup Wizard, from Home or New from Setup Wizard… in the menu: sign in to services, find devices on the network, and build a first dashboard from them.
 - Home, tabs, the canvas (pan, zoom, grid, snapping, guides), tiles, the inspector, undo, and full-screen Live Mode.
-- Selecting several tiles: Shift-click, drag a box on empty canvas, or Ctrl+A. They move, resize, copy, hide and take formatting together. Tile groups and the Arrange commands work too. Pan with the scroll wheel or by dragging with the middle button.
-- Modules: Text, Time (clock, countdown, timer), Person, Image and Separator.
+- Selecting several tiles: Shift-click, drag a box on empty canvas, or Ctrl+A. They move, resize, copy, hide and take formatting together. Tile groups, the Arrange commands and preset sizes work too, and a tile dragged to an edge fills that part of the canvas. Pan with the scroll wheel or by dragging with the middle button.
+- Light and dark, following Windows or set under Settings › General. The canvas stays black, as on the Mac.
+- Modules: Text, with fonts, colors and spacing for single words; Time (clock, countdown, timer); Person, typed in or chosen from Planning Center; Image, HEIC photos included; and Separator.
 - Planning Center: sign in under Settings, choose a tab's service, plan, times and teams in Tab Settings, and move on to the next plan each week. See [the setup guide](../docs/INTEGRATIONS.md#planning-center-pco).
-- PCO Rundown, with the Mac's columns, layout and leader settings, and a highlight on the current LIVE item. Without a connection it keeps showing the last copy and says so.
+- PCO Rundown, with the Mac's columns, layout and leader settings, and a highlight on the current LIVE item. Columns can be dragged by their headings, My Notes can be written in Live Mode, and leader photos can come from a folder on this PC. Without a connection it keeps showing the last copy and says so.
 - Planning Center LIVE: the current item, its countdown, what's next and the service clock. Relay only reads from Planning Center; it never changes a plan or moves LIVE.
 - ProPresenter: current and next slides, timers, the video countdown and messages, over the web or TCP, whichever it answers.
 - Resolume: every layer or what's playing, with the time left, for as many Resolume computers as you like.
 - Rosters, with import from Excel, CSV and tab-separated text, and the Picker and Roster Team Assignments modules that read them.
 - PCO Team Assignments, with each person's status, times, photo and gear, and an editor for giving gear to positions and people.
-- Shure and Sennheiser wireless: one channel to a tile, or Shure Overview for all of them, with battery checks against the service, frequency conflicts, chargers and alerts. Alerts show in Relay's window with a sound, not as Windows notifications.
+- Shure and Sennheiser wireless: one channel to a tile, or Shure Overview for all of them, with battery checks against the service, frequency conflicts, chargers, alerts and a history of the last 12 hours that exports to CSV. Alerts show in Relay's window with a sound, not as Windows notifications.
 - Console Meters for X32, M32, WING, DiGiCo and KLANG, and KLANG Cue. Nothing here has been checked on a real console, processor or receiver yet.
+- Scan Network under Settings › External Devices finds Shure, Sennheiser, KLANG and most consoles, and Settings › ProPresenter lists the ones it finds. DiGiCo iPad Sharing lets a DiGiCo iPad and Relay use one console together. All of this has only met stand-ins so far, not a real network.
 - SPL Meter, RTA and Spectrograph from this PC's audio inputs, with calibration and SPL logging to CSV under Settings › Audio Inputs.
 - Timecode from MIDI, from sound (SMPTE LTC) or from a linked computer. Relay can share its timecode with linked computers and send it out as MIDI timecode, and PCO Rundown can follow it.
 - DAW Transport for Pro Tools and other DAWs that speak HUI. A DAW on a Mac can be reached over network MIDI. One on the same PC needs a virtual MIDI cable, since Windows apps can't make MIDI ports. Neither network MIDI nor sending timecode has been checked with a real Mac or DAW yet.
 - Music Player, for the Spotify and Apple Music apps on this PC, or Spotify on another computer after a sign-in. YouTube Stream Monitor, for your channel's live broadcasts. Neither has been checked with the real apps and services yet. See [the setup guide](../docs/INTEGRATIONS.md#spotify).
 - NDI Feed, two at a time, once NDI's own [runtime](http://ndi.link/NDIRedistV6) is on the PC. Its license doesn't let Relay include it. Not checked with a real source yet.
-- Live Transcription, in English, on this PC and without a cloud service. It needs a speech model, which Relay downloads once from Settings › Audio Inputs, and Word Triggers can start automations from what's said. Not checked with a real microphone yet.
-- Webpage, drawn with the Edge WebView2 that comes with Windows, and Document, for PDFs.
+- Live Transcription, in English or one of 27 other languages, on this PC and without a cloud service. It needs a speech model, which Relay downloads once from Settings › Audio Inputs, and Word Triggers can start automations from what's said. Not checked with a real microphone yet.
+- Webpage, drawn with the Edge WebView2 that comes with Windows, and Document, for PDFs and Word files (.docx).
 - Settings, with a page for each connected system. Connections stay on this PC, and passwords are encrypted for your Windows account.
 - Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI, Button tiles, wireless, a sound level, timecode, a DAW, a music player and ProPresenter; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable, control Relay, or send to ProPresenter, Resolume, a KLANG cue or a music player.
 - Sharing tabs with other computers, Mac or Windows. Link them under Settings › Linked Computers, share a tab from its right-click menu, and open others' tabs with Other Computers in the toolbar. You can edit a tab together, view it, or copy it. Linked computers also share variables, timecode, battery names and photos from the person photos folder.
@@ -32,21 +35,18 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 
 ## What isn't here yet
 
-- Shared Values, finding ProPresenter on the network by itself, and the Setup Wizard.
-- Finding receivers and consoles on the network, DiGiCo's iPad relay, wireless history, and KLANG's own channel levels and mutes.
+- Shared Values.
+- KLANG's own channel levels and mutes.
 - Modules from a newer Relay for Mac show as a placeholder. Their settings, and everything else this app doesn't know, stay in the file unchanged.
-- Live Transcription in other languages, and the Mac's choice of speech engine. The choice is kept in the file for the Mac.
+- The Mac's choice of speech engine. It's kept in the file for the Mac.
 - Automation nodes that change consoles, wireless names, lights or Companion, KLANG's mutes, levels and snapshots, and the Value trigger. They show on the board and stay in the file, but don't run here. If this computer is the one that runs the automations, nobody sends those; the toolbar warns when a linked computer has the dashboard open too.
 - Sound from NDI, and choosing which network it uses. The Mac's settings for these are kept in the file, but don't change anything there yet either.
 - Playlists for the music apps on this PC, which Windows gives no way to list or start. The Spotify account player has them.
 - Letting other computers connect to this PC's network MIDI. The PC connects to them.
 - Reading channel names from a dLive or Avantis that asks for an encrypted connection, or from a Yamaha console, to match them with mics. They can be typed.
-- In PCO Rundown: leader photos from a folder, editing My Notes, and dragging columns (their order and widths are set in the inspector).
-- Word files in Document. The picture a Mac saved of one still shows. Photos in Apple's HEIC format don't show.
-- Choosing who a Person tile shows from Planning Center.
-- The Mac's preset sizes for a tile, and dragging a tile to an edge to fill that part of the canvas.
-- Colors and fonts given to single words in a Text module show plain. Editing that text on Windows removes them.
-- The app is always dark. The Mac app can also be light.
+- Word's older .doc files in Document. The picture a Mac saved of one still shows. HEIC photos need HEVC Video Extensions from the Microsoft Store.
+- Different letter spacing within one Text module. All of it gets the most common one, and the file keeps the rest.
+- Variables inside a Text module.
 
 ## Build
 
@@ -66,7 +66,7 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 |---|---|
 | `src/Relay.Core` | The dashboard file, editing, undo, layout and time. No UI. |
 | `src/Relay.Desktop` | The app, in C# with [Avalonia](https://avaloniaui.net). |
-| `tests/Relay.Tests` | Tests for both. Planning Center, gear, MIDI and everything automations send are stand-ins there, and other computers are inside the test; no test sends anything to another computer. Set `RELAY_SCREENSHOTS` to a folder to save pictures of the window. |
+| `tests/Relay.Tests` | Tests for both. Planning Center, gear, MIDI and everything automations send are stand-ins there, and other computers are inside the test; no test sends anything to another computer or looks for one. Set `RELAY_SCREENSHOTS` to a folder to save pictures of the window, and `RELAY_APPEARANCE` to `light` or `dark` to run them in that look. |
 
 ## Automations
 
@@ -82,6 +82,8 @@ It also builds and tests on macOS and Linux, but only Windows is supported. Each
 ## Keeping step with the Mac app
 
 - Copy the Mac app's layout, wording, colors and shortcuts (Command becomes Ctrl) unless Windows works differently.
+- Windows, menus and the sidebar take their colors from `Ui`, which follows light and dark. Tiles and the automation board are always on black, so they use `OnBlack`. Don't keep a `Ui` brush in a static field: it would stay in the look it was made in.
+- Text keeps its fonts and colors the way macOS archives them. `RichText` and `AppleArchive` read and write that, and are checked against `RelayTests/Fixtures/rich-text-from-mac.json`, which a Mac wrote.
 - Edits are made directly to the file's JSON, so unknown fields survive. Don't replace that with typed models.
 - Some Mac types can't be read with a field missing. Write every field of those, and add the new setting to `MadeOnWindows` in the tests, then run them with `RELAY_UPDATE_FIXTURES=1`. The Mac tests open the resulting `RelayTests/Fixtures/made-on-windows.relay`.
 - `Relay.Core/Gear` reaches other systems, always through `GearNetwork` so tests can stand in for it. Saved connections keep the Mac's fields. Tiles that read the same thing hold one connection (`Shared`), and a `GearView` draws again only when what it shows changes.

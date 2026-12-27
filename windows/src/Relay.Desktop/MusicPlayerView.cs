@@ -44,7 +44,7 @@ public sealed class MusicPlayerView : GearView
     private readonly MusicTileSettings settings;
     private readonly MusicHub hub;
     private readonly TextBlock elapsed = Small(), left = Small(), level = Small();
-    private readonly Border bar = new() { Height = 4, CornerRadius = new(2), Background = Ui.White(0.8), HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Border bar = new() { Height = 4, CornerRadius = new(2), Background = OnBlack.White(0.8), HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Panel track;
     private readonly Slider volume;
     private MusicTrack? pictured;
@@ -55,8 +55,8 @@ public sealed class MusicPlayerView : GearView
     {
         settings = MusicTileSettings.From(module);
         hub = context.Online.Music(settings.App);
-        track = new() { Height = 4, Children = { new Border { CornerRadius = new(2), Background = Ui.White(0.15) }, bar } };
-        volume = new() { Minimum = 0, Maximum = 100, MinWidth = 70, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.White(0.8), SmallChange = 5 };
+        track = new() { Height = 4, Children = { new Border { CornerRadius = new(2), Background = OnBlack.White(0.15) }, bar } };
+        volume = new() { Minimum = 0, Maximum = 100, MinWidth = 70, VerticalAlignment = VerticalAlignment.Center, Foreground = OnBlack.White(0.8), SmallChange = 5 };
         AutomationProperties.SetName(volume, "Volume");
         // Sent when let go, so a drag is one change and what the player reports doesn't fight the pointer.
         volume.AddHandler(PointerPressedEvent, (_, _) => dragging = true, RoutingStrategies.Tunnel);
@@ -71,7 +71,7 @@ public sealed class MusicPlayerView : GearView
 
     private static TextBlock Small()
     {
-        var text = Ui.Text("", 11, 400, Ui.Secondary);
+        var text = OnBlack.Text("", 11, 400, OnBlack.Secondary);
         text.FontFeatures = FontFeatureCollection.Parse("tnum");
         return text;
     }
@@ -148,10 +148,10 @@ public sealed class MusicPlayerView : GearView
         };
         var setup = MusicSetup.Of(hub);
         var (button, act) = hub.Snapshot.State == MusicState.SignedOut ? ("Open Music Settings…", () => Context.OpenSettings("Music")) : (setup.Button, setup.Act);
-        var column = Ui.Column(8, Ui.Icon(icon, 22, Ui.White(0.7)), Centered(Ui.Text(title, 14, 600)));
-        if (hint is not null) column.Children.Add(Centered(Ui.Wrapped(hint, 11.5)));
+        var column = OnBlack.Column(8, OnBlack.Icon(icon, 22, OnBlack.White(0.7)), Centered(OnBlack.Text(title, 14, 600)));
+        if (hint is not null) column.Children.Add(Centered(OnBlack.Wrapped(hint, 11.5)));
         if (button is not null && act is not null)
-            column.Children.Add(Works ? Ui.Plain(button, act) : Centered(Ui.Wrapped($"Use “{button}” in the tile’s settings, or in Live Mode.", 11.5)));
+            column.Children.Add(Works ? OnBlack.Plain(button, act) : Centered(OnBlack.Wrapped($"Use “{button}” in the tile’s settings, or in Live Mode.", 11.5)));
         foreach (var child in column.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
         (column.MaxWidth, column.VerticalAlignment, column.HorizontalAlignment) = (280, VerticalAlignment.Center, HorizontalAlignment.Center);
         return new Border { Padding = new(8), IsHitTestVisible = Works, Child = new Viewbox { Child = column, StretchDirection = StretchDirection.DownOnly } };
@@ -200,20 +200,20 @@ public sealed class MusicPlayerView : GearView
         if (art > 0) Dock(Artwork(art), Avalonia.Controls.Dock.Left);
         if (settings.App.SupportsPlaylists() && settings.ShowsPlaylists) Dock(PlaylistsButton(), Avalonia.Controls.Dock.Right);
         head.Children.Add(NowPlaying(now, large));
-        var column = Ui.Column(large ? 14 : 8, head);
+        var column = OnBlack.Column(large ? 14 : 8, head);
 
         if (now.Track is { Duration: > 0 })
         {
             Free(track, elapsed, left);
-            var progress = Ui.Column(4, track, Ui.Split(elapsed, left));
+            var progress = OnBlack.Column(4, track, OnBlack.Split(elapsed, left));
             AutomationProperties.SetName(progress, "Position");
             column.Children.Add(progress);
         }
 
         double size = large ? 54 : 42;
-        var play = Ui.Button(Ui.Icon(now.IsPlaying ? Icons.Pause : Icons.Play, size * 0.4, Brushes.Black, true), () => Send(new(MusicVerb.Toggle)), now.IsPlaying ? "Pause" : "Play", size / 2, Ui.White(0.92));
+        var play = OnBlack.Button(OnBlack.Icon(now.IsPlaying ? Icons.Pause : Icons.Play, size * 0.4, Brushes.Black, true), () => Send(new(MusicVerb.Toggle)), now.IsPlaying ? "Pause" : "Play", size / 2, OnBlack.White(0.92));
         (play.Width, play.Height, play.Padding, play.IsEnabled) = (size, size, new(now.IsPlaying ? 0 : size * 0.06, 0, 0, 0), Works);
-        var transport = Ui.Row(large ? 28 : 18, Skip(Icons.SkipBack, "Previous Track", size, MusicVerb.Previous), play, Skip(Icons.SkipNext, "Next Track", size, MusicVerb.Next));
+        var transport = OnBlack.Row(large ? 28 : 18, Skip(Icons.SkipBack, "Previous Track", size, MusicVerb.Previous), play, Skip(Icons.SkipNext, "Next Track", size, MusicVerb.Next));
         transport.HorizontalAlignment = HorizontalAlignment.Center;
         column.Children.Add(transport);
 
@@ -231,7 +231,7 @@ public sealed class MusicPlayerView : GearView
             {
                 Free(volume, level);
                 volume.IsEnabled = Works && now.Volume is not null;
-                var slider = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 8, Children = { Ui.Icon(Icons.Volume, 13, Ui.Secondary), volume, level } };
+                var slider = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 8, Children = { OnBlack.Icon(Icons.Volume, 13, OnBlack.Secondary), volume, level } };
                 Grid.SetColumn(volume, 1);
                 Grid.SetColumn(level, 2);
                 row.Children.Add(slider);
@@ -241,12 +241,12 @@ public sealed class MusicPlayerView : GearView
 
         if (hub.Error is { } error)
         {
-            var words = Ui.Wrapped(error, 11, Brushes.Gold);
+            var words = OnBlack.Wrapped(error, 11, Brushes.Gold);
             words.MaxLines = 2;
-            var line = new DockPanel { HorizontalSpacing = 6, Children = { Ui.Icon(Icons.Warning, 12, Brushes.Gold), words } };
+            var line = new DockPanel { HorizontalSpacing = 6, Children = { OnBlack.Icon(Icons.Warning, 12, Brushes.Gold), words } };
             column.Children.Add(line);
         }
-        else if (!Works) column.Children.Add(Ui.Text("Controls work in Live Mode.", 10.5, 400, Ui.Tertiary));
+        else if (!Works) column.Children.Add(OnBlack.Text("Controls work in Live Mode.", 10.5, 400, OnBlack.Tertiary));
         return column;
 
         void Dock(Control control, Dock where)
@@ -265,38 +265,38 @@ public sealed class MusicPlayerView : GearView
 
     private Button Skip(string icon, string label, double size, MusicVerb verb)
     {
-        var button = Ui.Button(Ui.Icon(icon, size * 0.42, Ui.Primary, true), () => Send(new(verb)), label, size / 2);
+        var button = OnBlack.Button(OnBlack.Icon(icon, size * 0.42, OnBlack.Primary, true), () => Send(new(verb)), label, size / 2);
         (button.Width, button.Height, button.Padding, button.IsEnabled) = (Math.Max(44, size), Math.Max(44, size), default, Works);
         return button;
     }
 
     private StackPanel NowPlaying(MusicSnapshot now, bool large)
     {
-        var title = Ui.Text(now.Track?.Title is { Length: > 0 } name ? name : "Nothing loaded", large ? 20 : 14, 600, now.Track is null ? Ui.Secondary : Ui.Primary);
+        var title = OnBlack.Text(now.Track?.Title is { Length: > 0 } name ? name : "Nothing loaded", large ? 20 : 14, 600, now.Track is null ? OnBlack.Secondary : OnBlack.Primary);
         (title.TextWrapping, title.MaxLines, title.TextTrimming) = (TextWrapping.Wrap, 2, TextTrimming.CharacterEllipsis);
-        var words = Ui.Column(3, title);
-        if (now.Track?.Artist is { Length: > 0 } artist) words.Children.Add(Line(artist, large ? 14 : 12.5, Ui.Secondary));
-        if (now.ContextName is { Length: > 0 } from) words.Children.Add(Line(from, 11, Ui.Tertiary));
+        var words = OnBlack.Column(3, title);
+        if (now.Track?.Artist is { Length: > 0 } artist) words.Children.Add(Line(artist, large ? 14 : 12.5, OnBlack.Secondary));
+        if (now.ContextName is { Length: > 0 } from) words.Children.Add(Line(from, 11, OnBlack.Tertiary));
 
         var (state, color) = hub.IsFading ? ("Fading", Brushes.Orange) : now.Playback switch
         {
-            MusicPlayback.Playing => ("Playing", Ui.Green), MusicPlayback.Paused => ("Paused", Ui.Secondary), _ => ("Stopped", Ui.Secondary),
+            MusicPlayback.Playing => ("Playing", OnBlack.Green), MusicPlayback.Paused => ("Paused", OnBlack.Secondary), _ => ("Stopped", OnBlack.Secondary),
         };
-        var status = Ui.Row(6, new Border { Width = 6, Height = 6, CornerRadius = new(3), Background = color, VerticalAlignment = VerticalAlignment.Center }, Ui.Text(state, 11, 400, Ui.Secondary));
+        var status = OnBlack.Row(6, new Border { Width = 6, Height = 6, CornerRadius = new(3), Background = color, VerticalAlignment = VerticalAlignment.Center }, OnBlack.Text(state, 11, 400, OnBlack.Secondary));
         if (Bounds.Width >= 260)
         {
-            status.Children.Add(Ui.Text("·", 11, 400, Ui.Tertiary));
-            status.Children.Add(Ui.Icon(settings.App.IsOnThisPc() ? Icons.Monitor : Icons.Speaker, 11, Ui.Secondary));
-            status.Children.Add(Line(now.DeviceName ?? settings.App.AppName(), 11, Ui.Secondary));
+            status.Children.Add(OnBlack.Text("·", 11, 400, OnBlack.Tertiary));
+            status.Children.Add(OnBlack.Icon(settings.App.IsOnThisPc() ? Icons.Monitor : Icons.Speaker, 11, OnBlack.Secondary));
+            status.Children.Add(Line(now.DeviceName ?? settings.App.AppName(), 11, OnBlack.Secondary));
         }
-        if (now.Shuffling) status.Children.Add(Ui.Label(Ui.Icon(Icons.Shuffle, 11, Ui.Secondary), "Shuffle on"));
+        if (now.Shuffling) status.Children.Add(OnBlack.Label(OnBlack.Icon(Icons.Shuffle, 11, OnBlack.Secondary), "Shuffle on"));
         status.Margin = new(0, 2, 0, 0);
         words.Children.Add(status);
         return words;
 
         static TextBlock Line(string text, double size, IBrush color)
         {
-            var line = Ui.Text(text, size, 400, color);
+            var line = OnBlack.Text(text, size, 400, color);
             line.TextTrimming = TextTrimming.CharacterEllipsis;
             return line;
         }
@@ -305,19 +305,19 @@ public sealed class MusicPlayerView : GearView
     private Border Artwork(double size)
     {
         double radius = Math.Max(6, size * 0.06);
-        var note = Ui.Icon(Icons.Music, size * 0.32, Ui.Tertiary);
+        var note = OnBlack.Icon(Icons.Music, size * 0.32, OnBlack.Tertiary);
         note.HorizontalAlignment = HorizontalAlignment.Center;
         var layers = new Panel { Children = { note } };
         if (picture is not null) layers.Children.Add(new Image { Source = picture, Stretch = Stretch.UniformToFill });
         return new()
         {
-            Width = size, Height = size, CornerRadius = new(radius), ClipToBounds = true, Background = Ui.White(0.08), BorderBrush = Ui.White(0.1), BorderThickness = new(1), Child = layers,
+            Width = size, Height = size, CornerRadius = new(radius), ClipToBounds = true, Background = OnBlack.White(0.08), BorderBrush = OnBlack.White(0.1), BorderThickness = new(1), Child = layers,
         };
     }
 
     private Button PlaylistsButton()
     {
-        var button = Ui.Button(Ui.Icon(Icons.Playlist, 15, Ui.Secondary), () => { }, "Play a playlist", 16, Ui.Fill);
+        var button = OnBlack.Button(OnBlack.Icon(Icons.Playlist, 15, OnBlack.Secondary), () => { }, "Play a playlist", 16, OnBlack.Fill);
         (button.Width, button.Height, button.Padding, button.IsEnabled) = (32, 32, default, Works);
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
         menu.Opening += (_, _) =>
@@ -327,7 +327,7 @@ public sealed class MusicPlayerView : GearView
             foreach (var playlist in hub.Playlists)
             {
                 var item = new MenuItem { Header = new TextBlock { Text = playlist.Name } };
-                if (playlist.Uri == hub.Snapshot.ContextUri) item.Icon = Ui.Icon(Icons.Volume, 13);
+                if (playlist.Uri == hub.Snapshot.ContextUri) item.Icon = OnBlack.Icon(Icons.Volume, 13);
                 item.Click += (_, _) => Send(new(MusicVerb.PlayItem, Item: playlist.Uri));
                 menu.Items.Add(item);
             }
@@ -343,13 +343,13 @@ public sealed class MusicPlayerView : GearView
     private Button FadeButton(MusicSnapshot now)
     {
         bool fading = hub.IsFading;
-        var face = Ui.Row(6, Ui.Icon(fading ? Icons.Stop : Icons.Volume, 13, fading ? Brushes.Orange : Ui.Primary, fading));
-        if (Bounds.Width >= 280) face.Children.Add(Ui.Text(fading ? "Stop Fade" : "Fade Out", 13, 500, fading ? Brushes.Orange : Ui.Primary));
-        var button = Ui.Button(face, () =>
+        var face = OnBlack.Row(6, OnBlack.Icon(fading ? Icons.Stop : Icons.Volume, 13, fading ? Brushes.Orange : OnBlack.Primary, fading));
+        if (Bounds.Width >= 280) face.Children.Add(OnBlack.Text(fading ? "Stop Fade" : "Fade Out", 13, 500, fading ? Brushes.Orange : OnBlack.Primary));
+        var button = OnBlack.Button(face, () =>
         {
             if (hub.IsFading) hub.CancelFade();
             else Send(MusicCommand.FadeOut(settings.FadeSeconds));
-        }, null, 14, fading ? new SolidColorBrush(Colors.Orange, 0.18) : Ui.Fill);
+        }, null, 14, fading ? new SolidColorBrush(Colors.Orange, 0.18) : OnBlack.Fill);
         (button.IsEnabled, button.MinHeight) = (Works && (now.IsPlaying || fading), 28);
         AutomationProperties.SetName(button, fading ? "Stop Fade" : "Fade Out");
         ToolTip.SetTip(button, $"Fade to silence over {MusicFade.Words(settings.FadeSeconds)}, then pause and put the volume back");
