@@ -211,6 +211,7 @@ public sealed class ResolumeMonitor : IDisposable
     private IGearSocket? socket;
     private int failures;
 
+    public Endpoint Endpoint => endpoint;
     public ResolumeComposition? Composition { get; private set; }
     public DateTimeOffset? SucceededAt { get; private set; }
     public string Error { get; private set; } = "No answer from Resolume.";

@@ -20,7 +20,8 @@ public interface IAutomationGear
     /// <summary>What it would do, in words. Says so when it couldn't.</summary>
     string Describe(string actionKey, JsonObject settings);
 
-    Task<(string? Failure, string Detail)> Send(string actionKey, JsonObject settings);
+    /// <param name="source">What asked for it, for gear that keeps a list of what Relay changed.</param>
+    Task<(string? Failure, string Detail)> Send(string actionKey, JsonObject settings, string source = "Automation");
 }
 
 public enum NodeRun { Sending, Sent, Failed, NotSent }
@@ -930,7 +931,7 @@ public sealed class AutomationRuntime
             sandbox.Log(SandboxEntryKind.NotSent, "Button tile", send?.Text ?? (gear is null ? null : Equipment?.Describe(gear, settings)) ?? "Not on Windows yet");
             return null;
         }
-        if (gear is not null && Equipment is not null) return (await Equipment.Send(gear, settings)).Failure;
+        if (gear is not null && Equipment is not null) return (await Equipment.Send(gear, settings, "Button")).Failure;
         if (send is null) return "This command isn’t on Windows yet.";
         return (await Send(send)).Failure switch
         {

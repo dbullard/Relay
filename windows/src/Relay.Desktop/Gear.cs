@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Avalonia.Media.Imaging;
 using Relay.Core;
 using Relay.Core.Audio;
@@ -139,6 +140,49 @@ public sealed class Gear
     public void Trust(DeviceProfile device, string certificate) => Connections.EditSettings("trustedCertificates", o => o[device.Id] = certificate);
 
     public KlangControl KlangControl(DeviceProfile device) => Relay.Core.Gear.KlangControl.From(Connections.Settings("klangControl")?.Obj(device.Id));
+
+    private const string KlangChanges = "klangChanges";
+    private readonly Dictionary<string, KlangLimiter> klangLimiters = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Changes a KLANG processor if its settings allow it, and keeps what was sent in the list Settings shows.
+    /// Every change goes through here.
+    /// </summary>
+    /// <param name="source">What asked for it: "Automation", "Button" or "Cue tile".</param>
+    public async Task<(string? Failure, string Detail)> ChangeKlang(DeviceProfile device, KlangProcessor processor, KlangAction action, string source)
+    {
+        if (KlangControl(device).Problem(device, action) is { } problem) return (problem, "");
+        var (write, refusal) = processor.Plan(action, device.Name);
+        if (write is null) return (refusal, "");
+        if (!klangLimiters.TryGetValue(device.Id, out var limiter)) klangLimiters[device.Id] = limiter = new();
+        if (!limiter.Allows(Network.Now())) return ("Too many KLANG changes at once. Relay skipped this one.", "");
+        string summary = processor.Describe(write);
+        var change = await processor.Send(write);
+        var entry = new KlangLogEntry(Json.NewId(), Network.Now(), device.Id, summary, source, change.Status, change.Detail);
+        KeepKlang(log => [entry, .. log]);
+        if (change.Status == KlangChangeStatus.NotSent) return (change.Detail, "");
+        if (write.Kind == KlangWriteKind.Cue) CuedMixes[device.Id] = write.Mix;
+        if (change.Status == KlangChangeStatus.Sent) _ = Check();
+        return (null, summary);
+
+        async Task Check()
+        {
+            await change.Settled;
+            KeepKlang(log => log.Select(e => e.Id == entry.Id ? e with { Status = change.Status, Detail = change.Detail } : e));
+        }
+    }
+
+    /// <summary>What Relay changed on a processor, the newest first.</summary>
+    public IReadOnlyList<KlangLogEntry> KlangLog(DeviceProfile device) => [.. AllKlangLog.Where(e => Json.SameId(e.DeviceId, device.Id))];
+    public void ClearKlangLog(DeviceProfile device) => KeepKlang(log => log.Where(e => !Json.SameId(e.DeviceId, device.Id)));
+
+    private IEnumerable<KlangLogEntry> AllKlangLog => Connections.Settings(KlangChanges)?.Arr("log")?.OfType<JsonObject>().Select(KlangLogEntry.From).OfType<KlangLogEntry>() ?? [];
+
+    private void KeepKlang(Func<IEnumerable<KlangLogEntry>, IEnumerable<KlangLogEntry>> change)
+    {
+        var kept = change(AllKlangLog.ToList()).Take(KlangLogEntry.Most).ToList();
+        Connections.EditSettings(KlangChanges, all => all["log"] = new JsonArray([.. kept.Select(e => (JsonNode)e.ToJson())]));
+    }
 
     /// <summary>Keeps a name the receiver reported, so tiles can show it before they connect.</summary>
     public void Hear(DeviceProfile device, ShureReceiver receiver)

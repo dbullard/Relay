@@ -19,7 +19,7 @@ public class SendingTests
     {
         public List<(string Key, JsonObject Settings)> Sent { get; } = [];
         public string Describe(string actionKey, JsonObject settings) => $"{actionKey} {settings.Str("deviceId")}";
-        public Task<(string? Failure, string Detail)> Send(string actionKey, JsonObject settings)
+        public Task<(string? Failure, string Detail)> Send(string actionKey, JsonObject settings, string source = "Automation")
         {
             Sent.Add((actionKey, settings));
             return Task.FromResult<(string?, string)>((null, "ok"));

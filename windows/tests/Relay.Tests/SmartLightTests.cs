@@ -233,6 +233,6 @@ public class SmartLightTests
     private sealed class OneLight(string? failure) : IAutomationGear
     {
         public string Describe(string key, JsonObject settings) => "Turn On (1 light)";
-        public Task<(string? Failure, string Detail)> Send(string key, JsonObject settings) => Task.FromResult((failure, "Stage turned on."));
+        public Task<(string? Failure, string Detail)> Send(string key, JsonObject settings, string source = "Automation") => Task.FromResult((failure, "Stage turned on."));
     }
 }

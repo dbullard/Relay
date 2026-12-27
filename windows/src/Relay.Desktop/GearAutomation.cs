@@ -25,7 +25,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
 
     // What's held, by what it's for. Each is let go when nothing needs it any more.
     private readonly Dictionary<string, Shared<Endpoint, KlangProcessor>.Lease> processors = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> cued = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> used = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (DeviceProfile Device, Shared<(Endpoint, string?, int), ShureReceiver>.Lease Lease)> shure = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (DeviceProfile Device, Shared<SennheiserReceiver.Key, SennheiserReceiver>.Lease Lease)> sennheiser = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Device, int Channel), DateTimeOffset> clipped = [];
@@ -75,11 +75,10 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                     : Connections.ResolumeFor(settings.Str("profileId")) is not null ? null
                     : settings.Str("profileId") is null ? "Add a Resolume profile in Settings › Resolume." : "The chosen Resolume profile no longer exists. Pick one in the node’s settings.", $"Fire {target.Label}");
             case "action.klang":
-                var cue = KlangAction.From(settings);
-                var device = Processor(cue);
-                return (!cue.IsOnWindows ? $"{cue.Title} isn’t on Windows yet."
-                    : device is null ? cue.DeviceId is null ? "Choose a KLANG processor in the command’s settings." : "The chosen KLANG processor isn’t set up on this computer."
-                    : Gear.KlangControl(device).Problem(device), device is null ? cue.Summary : $"{device.Name}: {cue.Summary}");
+                var ask = KlangAction.From(settings);
+                var device = Processor(ask);
+                return (device is null ? ask.DeviceId is null ? "Select a KLANG processor." : "The chosen KLANG processor isn’t set up on this computer."
+                    : Gear.KlangControl(device).Problem(device, ask), ask.Text);
             case ConsoleNode.Key:
                 var console = Connections.Device(settings.Str("deviceId"));
                 var plan = ConsoleNode.Prepare(settings, console, SendsSnippets(console));
@@ -100,7 +99,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
         }
     }
 
-    public async Task<(string? Failure, string Detail)> Send(string key, JsonObject settings)
+    public async Task<(string? Failure, string Detail)> Send(string key, JsonObject settings, string source = "Automation")
     {
         var (problem, text) = Plan(key, settings);
         if (problem is not null) return (problem, "");
@@ -112,7 +111,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                 catch (GearException e) { return ($"{text} failed: {e.Message}", ""); }
                 return (null, text);
             case "action.resolumeTrigger": return await Fire(Connections.ResolumeFor(settings.Str("profileId"))!.Endpoint, ResolumeTarget.From(settings));
-            case "action.klang": return await Cue(KlangAction.From(settings), text);
+            case "action.klang": return await ChangeKlang(KlangAction.From(settings), source);
             case ConsoleNode.Key: return await SendToConsole(settings, Connections.Device(settings.Str("deviceId"))!);
             case WirelessSend.Shure or WirelessSend.Sennheiser:
                 var receiver = Connections.Device(settings.Str("deviceId"))!;
@@ -195,7 +194,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
 
     private DeviceProfile? Processor(KlangAction action) => Connections.Device(action.DeviceId) is { Kind: DeviceProfile.Klang } device ? device : null;
 
-    private async Task<(string? Failure, string Detail)> Cue(KlangAction action, string text)
+    private async Task<(string? Failure, string Detail)> ChangeKlang(KlangAction action, string source)
     {
         var device = Processor(action)!;
         if (!processors.TryGetValue(device.Id, out var lease))
@@ -203,14 +202,11 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
             if (Gear.HoldKlang(device) is not { } held) return ($"{device.Name} has no address yet. Add it in Settings › External Devices.", "");
             processors[device.Id] = lease = held;
         }
-        // The processor drops Relay's cue when Relay leaves, so one that was used stays connected until the dashboard closes.
-        cued.Add(device.Id);
+        // The processor drops Relay's cue when Relay leaves, and a change is checked after it's sent, so one that was used stays connected until the dashboard closes.
+        used.Add(device.Id);
         var processor = lease.Value;
         for (int i = 0; i < 30 && processor.Phase == KlangPhase.Connecting; i++) await Gear.Network.Wait(TimeSpan.FromMilliseconds(100), default);
-        int mix = action.Kind == "cue" ? action.Mix : 0;
-        if (!await processor.Cue(mix)) return (processor.Failure ?? $"{device.Name} isn’t connected.", "");
-        Gear.CuedMixes[device.Id] = mix;
-        return (null, text);
+        return await Gear.ChangeKlang(device, processor, action, source);
     }
 
     // What changed
@@ -232,10 +228,11 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
         bool live = context.IsLive && context.File() is not null;
         IReadOnlyList<(string Node, JsonObject Settings)> Watched(string kind) => live ? Runtime.Watching(kind) : [];
 
-        // KLANG
-        var wanted = live ? Runtime.Actions("action.klang").Select(KlangAction.From).Where(a => a.IsOnWindows).Select(Processor).OfType<DeviceProfile>()
-            .Where(d => Gear.KlangControl(d).Problem(d) is null).DistinctBy(d => d.Id).ToList() : [];
-        Release(processors, id => cued.Contains(id) || wanted.Any(d => Json.SameId(d.Id, id)));
+        // KLANG. A mix has to be read before it can be changed, so what may be asked for is followed ahead of time.
+        var wanted = live ? Runtime.Actions("action.klang").Concat(ButtonActions("klang")).Select(KlangAction.From).Select(a => (Action: a, Device: Processor(a)))
+            .Where(a => a.Device is { } d && Gear.KlangControl(d).Problem(d, a.Action) is null).Select(a => a.Device!)
+            .Concat(Connections.Devices.Where(d => d.Kind == DeviceProfile.Klang && context.Values.Uses($"klang_{d.Name}"))).DistinctBy(d => d.Id).ToList() : [];
+        Release(processors, id => used.Contains(id) || wanted.Any(d => Json.SameId(d.Id, id)));
         foreach (var device in wanted)
             if (!processors.ContainsKey(device.Id) && Gear.HoldKlang(device) is { } lease) processors[device.Id] = lease;
 
@@ -296,6 +293,15 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
         hasMeters = Watched("moduleGroup.dbThreshold").Count > 0;
         if (!hasMeters) measured.Clear();
     }
+
+    /// <summary>The settings of one kind of command in every Button tile.</summary>
+    private IEnumerable<JsonObject> ButtonActions(string kind) =>
+        from module in (context.File()?.Tabs ?? []).SelectMany(t => t.Tiles).SelectMany(t => t.Modules)
+        where module.Type == "button"
+        from button in module.Settings.Arr("buttons")?.OfType<JsonObject>() ?? []
+        from action in button.Arr("actions")?.OfType<JsonObject>() ?? []
+        where action.Obj("action")?.Str("type") == kind
+        select action.Obj("action")!.Obj(kind) ?? [];
 
     private static void Release<TKey, T>(Dictionary<TKey, T> held, Func<TKey, bool> isWanted) where TKey : notnull where T : IDisposable
     {
@@ -417,7 +423,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
     /// <summary>For when the dashboard closes.</summary>
     public void Clear()
     {
-        cued.Clear();
+        used.Clear();
         Release(processors, _ => false);
         foreach (var (_, lease) in shure.Values)
         {

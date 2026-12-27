@@ -300,4 +300,91 @@ public sealed partial class WindowTests
         Assert.Equal("New Smart Light scene activated.", Status(light)!.Value.Detail);
         Assert.EndsWith("resource/scene/s2", Assert.Single(gear.Asked, a => a.Method == "PUT").Url);
     }
+
+    /// <summary>Lets time pass for the gear too, until something is so.</summary>
+    private Task Passing(Func<bool> so) => Until(() =>
+    {
+        gear.Now += TimeSpan.FromSeconds(0.2);
+        return so();
+    });
+
+    [AvaloniaFact]
+    public async Task Klang_mixes_are_read_allowed_and_changed()
+    {
+        OpenAutomation();
+        var fake = gear.AddKlang();
+        var klang = AddDevice(DeviceProfile.Klang, "Monitors", "10.0.0.40");
+        window.OpenSettings("External Devices");
+        await Passing(() => ShowsPart("Connected ·"));
+        Click(WithText("Monitors"));
+        await Passing(() => ShowsPart("Out −3.0 dB") && !Shows("Not read yet") && !Shows("Reading…"));
+        Assert.True(ShowsPart("Relay only reads from the processor"));
+        Click(Find<Button>("Channels"));
+        await Passing(() => Shows("KICK"));
+        Assert.False(Shows("Talkback"));
+        Snapshot("settings-klang-channels");
+        Click(Find<Button>("Channels"));
+        await Until(() => !Shows("KICK"));
+        Click(ScrolledTo(Find<ToggleButton>("Let Relay Control This Processor")));
+        await Until(() => Shows("Snapshot Recall"));
+        Click(ScrolledTo(Find<ToggleButton>("Levels")));
+        await Until(() => Saved.Settings("klangControl")!.Obj(klang.Id)!.Bool("allowsLevels") == true);
+        Settle();
+        Click(ScrolledTo(Find<ToggleButton>("Allow changes to mix 1, Drums")));
+        await Until(() => window.Modules.Gear.KlangControl(klang).Mixes.Count == 1);
+        Settle();
+        Snapshot("settings-klang-control");
+        Assert.Empty(fake.Told);
+        Click(ScrolledTo(WithText("Cancel")));
+        Click(WithText("Done"));
+
+        string go = AddNode("moduleGroup.manualTrigger", 200, 300), mute = AddNode("action.klang", 700, 300, ("deviceId", klang.Id), ("kind", "mute")), nudge = AddNode("action.klang", 1200, 300, ("deviceId", klang.Id), ("kind", "nudgeMix"), ("mix", 2));
+        Link(go, mute);
+        Link(go, nudge);
+        Board.Fit();
+        await Passing(() => window.Modules.Gear.Klang.Running.Any(k => k.Mix(4)?.ReadAt is not null && k.Mix(1)?.ReadAt is not null));
+        await Until(() => Find<ComboBox>("Input").Items.Contains("5 · Vox"));
+        Choose("Input", "5 · Vox");
+        Choose("Action", "Toggle");
+        Choose("Direction", "Lower");
+        Type("Amount", "1.5");
+        Settle();
+        JsonObject Set(string id) => Graph.Settings(Graph.Nodes[id]);
+        Assert.Equal((5, "Vox", "toggle", -1.5), (Set(mute).Int("input"), Set(mute).Str("channelName"), Set(mute).Str("muteMode"), Set(nudge).Num("nudgeDB")));
+        Assert.True(ShowsPart("Relay isn’t allowed to change mix 2 on Monitors."));
+        Snapshot("automation-klang");
+
+        Session.SetLive(true);
+        AutomationSandbox.Shared.SetOn(true);
+        await Automations.Runtime.Fire(go);
+        Assert.Equal("Sandbox: Toggle, mix 1, input 5", Status(mute)!.Value.Detail);
+        Assert.Empty(fake.Told);
+        AutomationSandbox.Shared.SetOn(false);
+        await Task.Delay(300);
+        await Automations.Runtime.Fire(go);
+        await Until(() => Status(mute)?.Run == NodeRun.Sent && Status(nudge)?.Run == NodeRun.Failed);
+        Assert.Equal("Muted 5 Vox in Drums", Status(mute)!.Value.Detail);
+        Assert.True(fake.Inputs[(1, 5)].Muted);
+        Assert.Single(fake.Told);
+        await Passing(() => window.Modules.Gear.KlangLog(klang) is [{ Status: KlangChangeStatus.Confirmed, Source: "Automation" }]);
+
+        // The values other parts of Relay can use.
+        window.Modules.Values.Update();
+        var values = window.Modules.Values.Store;
+        Assert.Equal(("yes", "Drums", "2", "Vox"), (values.Text("klang_monitors_connected") is "true" or "yes" or "Yes" ? "yes" : values.Text("klang_monitors_connected"), values.Text("klang_monitors_mix_1_name"),
+            values.Text("klang_monitors_mix_1_muted_count"), values.Text("klang_monitors_input_5_name")));
+        Assert.NotNull(values.Text("integration_monitors_online"));
+        Assert.Equal("-5", values.Text("klang_monitors_mix_1_input_5_gain_db"));
+
+        window.OpenSettings("External Devices");
+        Settle();
+        Click(WithText("Monitors"));
+        await Until(() => Shows("Changes Relay Sent (1)"));
+        Click(ScrolledTo(Find<Button>("Changes Relay Sent (1)")));
+        await Until(() => Shows("Muted 5 Vox in Drums"));
+        ScrolledTo(WithText("Clear Changes"));
+        Snapshot("settings-klang-changes");
+        Click(WithText("Clear Changes"));
+        await Until(() => !ShowsPart("Changes Relay Sent"));
+    }
 }

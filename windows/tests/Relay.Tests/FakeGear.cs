@@ -1,10 +1,12 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using Relay.Core.Automation;
 using Relay.Core.Gear;
 
 namespace Relay.Tests;
@@ -185,17 +187,15 @@ public sealed class FakeGear : HttpMessageHandler
         };
     }
 
-    /// <summary>A KLANG processor with four mixes, two of them named.</summary>
-    public void AddKlang(string host = "10.0.0.40")
+    /// <summary>
+    /// A KLANG processor with four mixes, two of them named, and ten inputs. It keeps what it's told to change, as a real one
+    /// does, and answers nothing to it: only following a mix gives its settings.
+    /// </summary>
+    public FakeKlang AddKlang(string host = "10.0.0.40")
     {
-        static byte[] Osc(string address, params object?[] values) => new Relay.Core.Automation.OscMessage(address, values).ToBytes();
-        Udp[$"{host}:9110"] = data => Encoding.ASCII.GetString(data).Split('\0')[0] switch
-        {
-            "/KLANGfabrik/control/ConnectRequest" => [.. Enumerable.Range(1, 4).Select(mix =>
-                Osc("/KLANGapp/control/UserInfo", mix switch { 1 => "Drums", 2 => "Bass", _ => "" }, "", mix, "", "", "", "", "6.2.0", "vokal", "", "", "FOH KLANG", 32, 4))],
-            "/KLANGfabrik/control/SwitchUser" => [Osc("/KLANGfabrik/user/OutputMeters", 8, 0x0A14_1E28, 0x5050_2832)],
-            _ => [],
-        };
+        var klang = new FakeKlang();
+        Udp[$"{host}:9110"] = klang.Answer;
+        return klang;
     }
 
     // Resolume
@@ -250,4 +250,66 @@ public sealed class FakeSocket : IGearSocket
 
     public async Task<string?> Receive(CancellationToken stop) => await incoming.Reader.ReadAsync(stop);
     public void Dispose() { }
+}
+
+public sealed class FakeKlang
+{
+    private static readonly string[] names = ["KICK", "SNARE", "HAT", "BASS", "Vox", "Keys", "Gtr", "Click", "Talkback", ""];
+
+    /// <summary>By mix, then input.</summary>
+    public ConcurrentDictionary<(int Mix, int Input), (double Gain, bool Muted)> Inputs { get; } = [];
+    public ConcurrentDictionary<int, double> Outputs { get; } = [];
+    public ConcurrentQueue<OscMessage> Told { get; } = [];
+    public bool Ignores { get; set; }
+
+    public FakeKlang()
+    {
+        for (int mix = 1; mix <= 4; mix++)
+        {
+            Outputs[mix] = -3;
+            for (int input = 1; input <= 10; input++) Inputs[(mix, input)] = (-input, input == 8);
+        }
+    }
+
+    public static byte[] Osc(string address, params object?[] values) => new OscMessage(address, values).ToBytes();
+
+    public IEnumerable<byte[]> Answer(byte[] data)
+    {
+        var message = OscMessage.Parse(data).Single();
+        var a = message.Arguments;
+        switch (message.Address)
+        {
+            case "/KLANGfabrik/control/ConnectRequest":
+                return [.. Enumerable.Range(1, 4).Select(mix => Osc("/KLANGapp/control/UserInfo", mix switch { 1 => "Drums", 2 => "Bass", _ => "" }, "", mix, "", "", "", "", "KLANG:vokal+", "6.2.0", "", "", "FOH KLANG", 32, 4))];
+            case "/KLANGfabrik/control/SwitchUser":
+                int followed = (int)a[0]!;
+                return [Osc("/KLANGfabrik/user/OutputMeters", 8, 0x0A14_1E28, 0x5050_2832), State(followed, 1, 8), State(followed, 9, 10), Packed("<BinauralMonitorSettings><RemoteSettings/></BinauralMonitorSettings>")];
+            case "/KLANGfabrik/user/DeviceWantsRelayedMessages": return [];
+        }
+        Told.Enqueue(message);
+        if (Ignores) return [];
+        switch (message.Address.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            case ["Kf", "ui", var mix, "ch", var input, var what]:
+                var key = (int.Parse(mix), int.Parse(input));
+                Inputs[key] = what == "mute" ? (Inputs[key].Gain, (bool)a[0]!) : ((float)a[0]!, Inputs[key].Muted);
+                break;
+            case ["Kf", "ui", var mix, "gaindB"]: Outputs[int.Parse(mix)] = (float)a[0]!; break;
+        }
+        return [];
+    }
+
+    private byte[] State(int mix, int from, int to) => Packed(string.Create(CultureInfo.InvariantCulture, $"""
+        <?xml version="1.0" encoding="UTF-8"?>
+        <BinauralMonitorSettings>{(from == 1 ? $"<User Name=\"{(mix == 3 ? "Keys & Tracks".Replace("&", "&amp;") : "")}\" OutputLeveldB=\"{Outputs[mix].ToString(CultureInfo.InvariantCulture)}\"/>" : "")}
+        <ChannelSettingsList TotalChannels="10" LastSeg="{(to == 10 ? 1 : 0)}">{string.Concat(Enumerable.Range(from, to - from + 1).Select(n =>
+            $"<ChannelSettings InputChannel=\"{n}\" Name=\"{names[n - 1]}\" Color=\"FF{(n * 0x18F0A3 & 0xFFFFFF):X6}\" Visible=\"{(n == 9 ? 0 : 1)}\" ChannelGaindB=\"{Inputs[(mix, n)].Gain.ToString(CultureInfo.InvariantCulture)}\" Mute=\"{(Inputs[(mix, n)].Muted ? 1 : 0)}\" Solo=\"0\"/>"))}</ChannelSettingsList></BinauralMonitorSettings>
+        """));
+
+    private static byte[] Packed(string xml)
+    {
+        using var packed = new MemoryStream();
+        using (var zlib = new ZLibStream(packed, CompressionLevel.Optimal, true)) zlib.Write(Osc("/KLANGapp/user/UserInfo", xml));
+        return packed.ToArray();
+    }
 }

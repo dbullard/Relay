@@ -142,7 +142,7 @@ public sealed class LiveValues : IDisposable
         foreach (var device in Connections.Devices) all = all.Concat(ValueCatalog.Device(device, context.Automations.Runtime.Sources.ConsoleNames(device)));
         foreach (var module in (session.File?.Tabs ?? []).SelectMany(t => t.Tiles).SelectMany(t => t.Modules)) all = all.Concat(Module(module));
         foreach (var profile in Connections.Companions) if (companions.TryGetValue(profile.Id, out var companion)) all = all.Concat(companion.Reader.Observe(profile));
-        return all.Concat(Receiving()).Concat(GearForms.Players.SelectMany(Music)).Concat(MidiTimecode());
+        return all.Concat(Receiving()).Concat(Klang()).Concat(GearForms.Players.SelectMany(Music)).Concat(MidiTimecode());
     }
 
     private IEnumerable<Observation> Module(ModuleModel module)
@@ -190,12 +190,46 @@ public sealed class LiveValues : IDisposable
         if (now.GroupOf(now.Slide)?.Name is { Length: > 0 } group) yield return new(key + "group", name + "group", ValuePayload.Of(group), status);
     }
 
-    /// <summary>Whether the receivers Relay is connected to answer.</summary>
+    /// <summary>Whether the receivers and Resolume computers Relay is connected to answer.</summary>
     private IEnumerable<Observation> Receiving()
     {
+        foreach (var profile in Connections.Resolume)
+            if (Gear.Resolume.Running.Where(m => m.Endpoint == profile.Endpoint && m.Health != GearHealth.Connecting).ToList() is { Count: > 0 } monitors)
+                yield return new($"integration:{ValueCatalog.Key(profile.Id)}:resolume_online", $"integration_{profile.Name}_online", ValuePayload.Of(monitors.Any(m => m.Health == GearHealth.Live)));
         foreach (var device in Connections.Devices.Where(d => d.Kind is DeviceProfile.Shure or DeviceProfile.Sennheiser))
             if (context.GearAutomation.Receiver(device.Id) is { } receiver)
                 yield return new($"integration:{ValueCatalog.Key(device.Id)}:{(device.Kind == DeviceProfile.Shure ? "shure" : "sennheiser")}_online", $"integration_{device.Name}_online", ValuePayload.Of(receiver.IsConnected));
+    }
+
+    /// <summary>Everything the KLANG processors Relay is connected to say, by numbers that stay when a mix is renamed.</summary>
+    private IEnumerable<Observation> Klang()
+    {
+        foreach (var device in Connections.Devices.Where(d => d.Kind == DeviceProfile.Klang))
+        {
+            if (Gear.Klang.Peek(device.Endpoint with { Port = 9110 }) is not { } processor) continue;
+            bool isOnline = processor.Phase == KlangPhase.Online;
+            string id = ValueCatalog.Key(device.Id), key = $"klang:{id}:", name = $"klang_{device.Name}_";
+            var status = When(isOnline);
+            if (processor.Phase != KlangPhase.Connecting) yield return new($"integration:{id}:klang_online", $"integration_{device.Name}_online", ValuePayload.Of(isOnline));
+            yield return new(key + "connected", name + "connected", ValuePayload.Of(isOnline));
+            if (processor.Unit is { Name.Length: > 0 } unit) yield return new(key + "unit_name", name + "unit_name", ValuePayload.Of(unit.Name), status);
+            if (processor.Unit is { Kos.Length: > 0 } system) yield return new(key + "kos", name + "kos", ValuePayload.Of(system.Kos), status);
+            foreach (var (number, mix) in processor.States)
+            {
+                string mixKey = $"{key}mix:{number}:", mixName = $"{name}mix_{number}_";
+                if (processor.Mixes.GetValueOrDefault(number) is { Length: > 0 } called) yield return new(mixKey + "name", mixName + "name", ValuePayload.Of(called), status);
+                if (mix.OutputDb is { } level) yield return new(mixKey + "output_level_db", mixName + "output_level_db", ValuePayload.Of(level), status);
+                if (isOnline && processor.Frame?.Levels is { } levels && number <= levels.Length) yield return new(mixKey + "meter_db", mixName + "meter_db", ValuePayload.Of(Math.Round((double)levels[number - 1], 1)));
+                if (mix.Channels.Count == 0) continue;
+                yield return new(mixKey + "muted_count", mixName + "muted_count", ValuePayload.Of((double)mix.Muted), status);
+                foreach (var channel in mix.Channels.Values.Where(c => c.IsVisible))
+                {
+                    yield return new($"{mixKey}input:{channel.Input}:gain_db", $"{mixName}input_{channel.Input}_gain_db", ValuePayload.Of(Math.Round(channel.GainDb, 1)), status);
+                    yield return new($"{mixKey}input:{channel.Input}:muted", $"{mixName}input_{channel.Input}_muted", ValuePayload.Of(channel.IsMuted), status);
+                }
+            }
+            foreach (var (input, called) in processor.InputNames) yield return new($"{key}input:{input}:name", $"{name}input_{input}_name", ValuePayload.Of(called), status);
+        }
     }
 
     private IEnumerable<Observation> Music(MusicApp app)

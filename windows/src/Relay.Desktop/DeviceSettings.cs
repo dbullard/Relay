@@ -160,7 +160,7 @@ public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : Connections
         {
             case DeviceProfile.Shure: fields.AddRange(Shure(item)); break;
             case DeviceProfile.Sennheiser: fields.AddRange(Sennheiser(item)); break;
-            case DeviceProfile.Klang: fields.AddRange(Klang(item)); break;
+            case DeviceProfile.Klang: fields.Add(new KlangPanel(Gear, item)); break;
             case DeviceProfile.Console: fields.AddRange(Console(item, Change)); break;
             case DeviceProfile.Vista: fields.AddRange(Vista(item)); break;
         }
@@ -202,21 +202,6 @@ public sealed class DeviceSettingsPage(Gear gear, IMidiPorts midi) : Connections
         yield return Ui.Setting("Check every", Ui.Choice("Check every", [.. new[] { 0.5, 1, 2, 3, 5, 10 }.Append(item.PollSeconds).Distinct().Order()
             .Select(s => (s, s == 1 ? "1 second" : $"{Ui.Format(s)} seconds{(s == 2 ? " (default)" : "")}"))], item.PollSeconds, s => item.PollSeconds = s));
         yield return Note("How often Relay asks this receiver for battery, RF and audio levels in Live mode. Every tile showing it uses this rate.");
-    }
-
-    /// <summary>These take effect at once: they're about this PC, not the processor, and tiles read them on every press.</summary>
-    private IEnumerable<Control> Klang(DeviceProfile item)
-    {
-        var control = Gear.KlangControl(item);
-        Control Allow(string label, string key, bool on) => Ui.Setting(label, Ui.Switch(label, on, value => Gear.Connections.EditSettings("klangControl", all =>
-        {
-            if (all.Obj(item.Id) is not { } mine) all[item.Id] = mine = [];
-            mine[key] = value;
-        })));
-        yield return Allow("Let Relay Control This Processor", "isEnabled", control.IsEnabled);
-        yield return Note("The KLANG Cue tile can then choose what the cue output plays. This only applies to this PC. Until it's on, Relay only reads from the processor and never changes a mix.");
-        yield return Allow("Engineer Cue", "allowsCue", control.AllowsCue);
-        yield return Note("Play any mix on the processor’s cue output. Musicians’ mixes don’t change.");
     }
 
     /// <summary>What a console needs from the moment its model is picked.</summary>
