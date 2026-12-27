@@ -192,6 +192,7 @@ public static class MadeOnWindows
         {
             m.Settings["headerPosition"] = "bottom";
             m.Settings["nameStyle"] = "firstName";
+            PersonLink.Link(m.Settings, new("77", "Sam Lee", "Sam", "Lee", "https://people.test/sam.jpg"));
         });
         Module(ModuleModel.CreateTime("countdown"), m =>
         {
@@ -202,6 +203,10 @@ public static class MadeOnWindows
         {
             m.TimeConfig["timerElapsedAlertThresholdSeconds"] = 300;
             m.TimeConfig["timerElapsedAlertColor"] = new RelayColor(1, 0.5, 0).ToJson();
+        });
+        Module(ModuleModel.CreatePerson("Jo", "Park", "Vocals"), m =>
+        {
+            (m.Settings["source"], m.Settings["pcoTeamName"], m.Settings["pcoPositionName"], m.Settings["pcoAssignmentSlot"]) = ("pcoTeam", "Band", "Vocals", 1);
         });
         PlanningCenterTiles(session, Module);
         GearTiles(session, Module);
@@ -224,6 +229,7 @@ public static class MadeOnWindows
         {
             (json["rundownNowMarkerSource"], json["rundownRowDensity"], json["rundownOverflowBehavior"], json["rundownMinimumScale"]) = ("pcoLive", "compact", "startAtCurrent", 0.4);
             (json["rundownServiceTimeCellStyle"], json["rundownLeaderStyle"], json["rundownVisibleNoteCategories"]) = ("dots", "initials", "Audio");
+            json["rundownLeaderPhotoSource"] = "localThenPlanningCenter";
             config.SetShown(RundownColumn.Leader, true);
             config.SetShown(RundownColumn.Author, true);
             config.SetWidth(RundownColumn.Author, 160);
@@ -246,6 +252,7 @@ public static class MadeOnWindows
         });
         if (!session.StorePlan(session.Tab!.Id, PcoSnapshot.Key(session.Tab.Json), Task.Run(() => FakePlanningCenter.LoadPlan(times)).Result))
             throw new InvalidOperationException("The plan wasn't stored.");
+        session.StoreNote(session.Tab.Id, "100", "i1", "Cue the choir", new(2026, 12, 6, 14, 0, 0, TimeSpan.Zero));
     }
 
     /// <summary>Modules that show gear on the network, with every choice the sidebar offers.</summary>

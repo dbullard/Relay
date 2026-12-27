@@ -62,9 +62,14 @@ final class WindowsDashboardContractTests: XCTestCase {
         XCTAssertEqual((words.attribute(.font, at: 10, effectiveRange: nil) as? NSFont)?.fontName, "Arial-BoldMT")
 
         let host = try XCTUnwrap(tiles[2].modules)
-        XCTAssertEqual(host.count, 3)
+        XCTAssertEqual(host.count, 4)
         guard case .person(let person) = host[0].kind else { return XCTFail("expected a person") }
         XCTAssertEqual(person.name, "Sam Lee")
+        XCTAssertEqual(person.pcoPersonID, "77")
+        guard case .person(let scheduled) = host[3].kind else { return XCTFail("expected a person") }
+        XCTAssertEqual(scheduled.source, .pcoTeam)
+        XCTAssertEqual(scheduled.pcoPositionName, "Vocals")
+        XCTAssertEqual(scheduled.pcoAssignmentSlot, 1)
         XCTAssertEqual(host[1].timeConfig?.modeRaw, "countdown")
         XCTAssertEqual(host[1].timeConfig?.countdownSeconds, 600)
         XCTAssertEqual(host[2].timeConfig?.timerElapsedAlertThresholdSeconds, 300)
@@ -127,6 +132,7 @@ final class WindowsDashboardContractTests: XCTestCase {
         XCTAssertEqual(song.startDatesByLabel[nine], ISO8601DateFormatter().date(from: "2026-12-06T15:00:00Z"))
         XCTAssertEqual(song.leaders.map(\.name), ["Robin Cruz", "Jo Park"])
         XCTAssertEqual(song.meterText, "4/4")
+        XCTAssertEqual(tab.pcoItemNotes.note(planID: "100", itemID: "i1"), "Cue the choir")
 
         let modules = try XCTUnwrap(tab.tiles[3].modules)
         guard modules.count == 2, case .pcoRundown = modules[0].kind, case .pcoLive(let live) = modules[1].kind else {
@@ -139,6 +145,7 @@ final class WindowsDashboardContractTests: XCTestCase {
         XCTAssertEqual(config.rundownRowDensity, .compact)
         XCTAssertEqual(config.rundownServiceTimeCellStyle, .dots)
         XCTAssertEqual(config.rundownLeaderStyle, .initials)
+        XCTAssertEqual(config.rundownLeaderPhotoSource, .localThenPlanningCenter)
         XCTAssertEqual(config.rundownColumnOrderKeys.first, .item)
         XCTAssertEqual(config.rundownColumnWidthMode(.item), .fill)
         XCTAssertTrue(config.rundownColumnWraps(.item))
