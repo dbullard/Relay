@@ -78,6 +78,8 @@ public sealed class ModuleContext
 
     /// <summary>Pictures that came with another computer's tab, by their id.</summary>
     public Func<string?, string?> SharedPicture { get; set; } = _ => null;
+    /// <summary>Where those are kept. The window sets it.</summary>
+    public SharedFiles? SharedFiles { get; set; }
     /// <summary>Goes up when one arrives, so tiles waiting for it are drawn again.</summary>
     public int PicturesVersion { get; set; }
 
@@ -177,7 +179,7 @@ public static class ModuleViews
     {
         "time" => new TimeView(module, tile, context),
         "text" => TextNote(module, tile),
-        "person" => Person(PersonCard.From(module, tab), tile),
+        "person" => new PersonPhotoView(module, tile, tab, context) { Front = Person(PersonCard.From(module, tab), tile) },
         "image" => Picture(module, tab, context),
         "separator" => new SeparatorView(module, tile),
         "pcoRundown" => new RundownView(module, tile, tab, context),

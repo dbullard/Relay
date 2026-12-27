@@ -84,7 +84,7 @@ internal sealed class TestComputer : IDisposable
     {
         Store = new(name);
         Link = new(Store, network.Join(), "1.0", Fast, IPAddress.Loopback);
-        Files = new(Folder);
+        Files = new(Folder) { PhotoPause = TimeSpan.FromMilliseconds(100) };
         Session.New();
         Sharing = new(Session, Link, Files, ViewOnly, () => { });
         Sharing.Replaced += Replaced.Add;
@@ -341,6 +341,81 @@ public class SharingPeerTests
         Assert.Equal(FetchProblem.None, await guest.Sharing.Open(guest.Link.SharedBy(host.Id)[0]));
         await Until(() => guest.Files.Copy(SharedFiles.IdOf([1, 2, 3])) is not null, "copied");
         Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(guest.Files.Copy(SharedFiles.IdOf([1, 2, 3]))!, TestContext.Current.CancellationToken));
+    }
+
+    [AvaloniaFact]
+    public async Task A_photo_from_the_sharing_computers_folder_stays_up_to_date()
+    {
+        var network = new TestNetwork();
+        using var host = new TestComputer(network, "Mac");
+        using var guest = new TestComputer(network, "PC");
+        await ShareOne(host, guest);
+        string group = SharedTab.Group(guest.Shared!)!, folder = Directory.CreateDirectory(Path.Combine(host.Folder, "Photos")).FullName;
+        var settings = new Relay.Desktop.AppSettings { PersonImagesFolder = folder };
+        List<(string, string?)> asked = [];
+        host.Link.PersonPhoto = new Relay.Desktop.PeoplePhotos(settings).Named;
+        File.WriteAllBytes(Path.Combine(folder, "Ann Lee.jpg"), [1, 2, 3]);
+        File.WriteAllText(Path.Combine(host.Folder, "secret.jpg"), "no");
+        foreach (string name in new[] { "../secret.jpg", "..\\secret.jpg", "Nobody.jpg", "Ann Lee.txt" }) Assert.Equal(404, (await guest.Link.FetchPersonPhoto(group, name, null)).Status);
+
+        string[] names = ["Ann Lee.png", "Ann Lee.jpg"];
+        using var stop = new CancellationTokenSource();
+        var following = guest.Files.FollowPersonPhoto(group, names, (name, have) =>
+        {
+            asked.Add((name, have));
+            return guest.Link.FetchPersonPhoto(group, name, have);
+        }, stop.Token);
+        byte[]? Kept() => guest.Files.PersonPhoto(group, names) is { } path ? File.ReadAllBytes(path) : null;
+        await Until(() => Kept() is [1, 2, 3], "copied");
+        Assert.Null(guest.Files.PersonPhoto("ANOTHER", names));
+        await Until(() => asked.Count(a => a == ("Ann Lee.jpg", SharedFiles.IdOf([1, 2, 3]))) >= 2, "asked again");
+
+        // A newer one, under another ending.
+        File.WriteAllBytes(Path.Combine(folder, "Ann Lee.png"), [4, 5]);
+        File.Delete(Path.Combine(folder, "Ann Lee.jpg"));
+        await Until(() => Kept() is [4, 5], "replaced");
+        Assert.EndsWith(".png", guest.Files.PersonPhoto(group, names));
+        File.Delete(Path.Combine(folder, "Ann Lee.png"));
+        asked.Clear();
+        await Until(() => asked.Count > 2, "asked while it's gone");
+        Assert.Equal([4, 5], Kept());
+        stop.Cancel();
+        await following;
+    }
+
+    [Fact]
+    public async Task An_older_relay_is_asked_for_a_photo_only_twice()
+    {
+        string folder = Directory.CreateTempSubdirectory("relay-photos").FullName;
+        var files = new SharedFiles(folder) { PhotoPause = TimeSpan.FromMilliseconds(10) };
+        int asked = 0;
+        await files.FollowPersonPhoto("A/../B", ["Ann.jpg"], (_, _) => Task.FromResult((asked++ >= 0 ? 200 : 0, new byte[] { 1 })), TestContext.Current.CancellationToken);
+        Assert.Equal(2, asked);
+        Assert.StartsWith(Path.Combine(folder, "People") + Path.DirectorySeparatorChar, Path.GetFullPath(files.PersonPhoto("A/../B", ["Ann.jpg"])!));
+        Directory.Delete(folder, true);
+    }
+
+    [Fact]
+    public void A_person_tile_knows_which_photo_to_show()
+    {
+        var tab = new TabModel(new() { ["id"] = "T" });
+        PersonPhoto? Photo(params (string, System.Text.Json.Nodes.JsonNode?)[] changes)
+        {
+            var json = ModuleModel.CreatePerson("ann", "LEE");
+            foreach (var (key, value) in changes) json["kind"]!["person"]![key] = value;
+            return PersonPhoto.From(new(json), tab);
+        }
+        Assert.Equal(["ann LEE.png", "ann LEE.jpg", "ann LEE.jpeg", "ann LEE.heic", "Ann Lee.png", "Ann Lee.jpg", "Ann Lee.jpeg", "Ann Lee.heic"], Photo()!.NamesOnHost());
+        Assert.Equal(["Ann.jpg"], Photo(("backgroundImageName", "/Users/x/Ann.jpg"))!.NamesOnHost());
+        Assert.Equal(["Ann.jpg"], Photo(("backgroundImageName", @"C:\x\Ann.jpg"))!.NamesOnHost());
+        Assert.Empty(Photo(("backgroundImageName", "/Users/x/Ann.jpg"), ("relayBackgroundImageHash", "abc"))!.NamesOnHost());
+        Assert.Null(Photo(("showPhotoBackground", false)));
+        Assert.Null(Photo(("pcoPersonPhotoURL", "https://a/b"))!.PlanningCenterUrl);
+        var linked = Photo(("photoSource", "planningCenter"), ("pcoPersonPhotoURL", "https://avatars.planningcenteronline.com/uploads/person/1.jpg?g=224x224#"))!;
+        Assert.Empty(linked.NamesOnHost());
+        Assert.Equal("https://avatars.planningcenteronline.com/uploads/person/1.jpg?g=512x512%23", PcoPhoto.Sized(new(linked.PlanningCenterUrl!), 512).AbsoluteUri);
+        Assert.Equal("https://a/b?g=1x1", PcoPhoto.Sized(new("https://a/b?g=1x1"), 512).AbsoluteUri);
+        Assert.Null(Photo(("photoSource", "planningCenter"), ("pcoPersonPhotoURL", "https://avatars.planningcenteronline.com/uploads/initials/AL.png"))!.PlanningCenterUrl);
     }
 
     [AvaloniaFact]

@@ -150,6 +150,8 @@ public sealed class LinkService : IDisposable
     public Func<string, Task<byte[]?>> OfferedPicture { get; set; } = _ => Task.FromResult<byte[]?>(null);
     /// <summary>The file with this id, when a shared tab uses it.</summary>
     public Func<string, string?> FilePath { get; set; } = _ => null;
+    /// <summary>The photo with this file name in this computer's folder of people's photos.</summary>
+    public Func<string, string?> PersonPhoto { get; set; } = _ => null;
 
     public string DeviceId => store.DeviceId;
     public string DeviceName => store.DeviceName;
@@ -445,7 +447,7 @@ public sealed class LinkService : IDisposable
         string[] path = r.Path.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.UnescapeDataString).ToArray();
         bool known = (r.Method, path) is ("POST", ["pair", "unlink"] or ["timecode", "subscribe"] or ["syncedTab", "push"] or ["syncedTab", "stop"]
                 or ["automation", "hold" or "triggerFire" or "wordTrigger" or "buttonPress", "v1"]) or (_, ["syncedPresence"])
-            or ("GET", ["syncedTab" or "sharedTab" or "sharedTabBundle" or "sharedTabRender" or "localFile", _]);
+            or ("GET", ["syncedTab" or "sharedTab" or "sharedTabBundle" or "sharedTabRender" or "localFile" or "localPersonPhoto", _]);
         if (!known) return LinkResponse.NotFound;
         if (sender is null) return LinkResponse.Unauthorized;
         if (path is ["timecode", "subscribe"])
@@ -494,6 +496,14 @@ public sealed class LinkService : IDisposable
             case ["localFile", var file]:
                 if (FilePath(file) is not { } filePath) return LinkResponse.NotFound;
                 try { return new(200, await File.ReadAllBytesAsync(filePath), "application/octet-stream"); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return LinkResponse.NotFound; }
+            case ["localPersonPhoto", var name]:
+                if (PersonPhoto(name) is not { } photo) return LinkResponse.NotFound;
+                try
+                {
+                    byte[] data = await File.ReadAllBytesAsync(photo);
+                    return r.Header("If-None-Match") == SharedFiles.IdOf(data) ? new(304, []) : new(200, data, "image/jpeg");
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return LinkResponse.NotFound; }
             case ["sharedTabRender", var tab]:
                 return await OfferedPicture(tab) is { } picture ? new(200, picture, "image/png") : LinkResponse.NotFound;
@@ -560,10 +570,10 @@ public sealed class LinkService : IDisposable
         return nonces.TryAdd($"{id}|{nonce}", Now) ? id : null;
     }
 
-    private async Task<(int Status, byte[] Body)> Send(Peer peer, string method, string target, byte[]? body = null, bool sign = true, byte[]? secret = null, TimeSpan? limit = null, CancellationToken token = default)
+    private async Task<(int Status, byte[] Body)> Send(Peer peer, string method, string target, byte[]? body = null, bool sign = true, byte[]? secret = null, TimeSpan? limit = null, CancellationToken token = default, string? have = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        stop.CancelAfter(limit ?? TimeSpan.FromSeconds(method == "GET" && !target.StartsWith("/localFile", StringComparison.Ordinal) ? 5 : 20));
+        stop.CancelAfter(limit ?? TimeSpan.FromSeconds(method == "GET" && !target.StartsWith("/local", StringComparison.Ordinal) ? 5 : 20));
         using var request = new HttpRequestMessage(new(method), new Uri($"http://{peer.Address}{target}")) { Version = HttpVersion.Version11 };
         body ??= [];
         if (method == "POST")
@@ -573,6 +583,7 @@ public sealed class LinkService : IDisposable
         }
         request.Headers.ConnectionClose = true;
         request.Headers.Add("X-Relay-Device-Id", DeviceId);
+        if (have is not null) request.Headers.TryAddWithoutValidation("If-None-Match", have);
         if (sign && (secret ?? store.Secret(peer.DeviceId)) is { } key)
         {
             long at = Now.ToUnixTimeSeconds();
@@ -917,6 +928,14 @@ public sealed class LinkService : IDisposable
         }
         return null;
     }
+
+    /// <summary>
+    /// A person's photo from the folder on the computer that shares a tab, unless it's still the one with the id
+    /// <paramref name="have"/>. The status is 0 while that computer isn't there.
+    /// </summary>
+    public async Task<(int Status, byte[] Body)> FetchPersonPhoto(string groupId, string name, string? have) =>
+        groups.GetValueOrDefault(groupId) is { IsHost: false, HostId: { } host } && IsLinked(host) && contacts.TryGetValue(host, out var contact)
+            ? await Send(contact.Peer, "GET", $"/localPersonPhoto/{Uri.EscapeDataString(name)}", have: have) : (0, []);
 
     // Who is working on which tile
 

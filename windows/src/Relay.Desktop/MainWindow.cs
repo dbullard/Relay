@@ -68,7 +68,7 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.TimecodeShare = new(settings, Modules.Timecodes, Modules.Link, Modules.Gear.Network.Clock, Modules.ShareOn);
         Modules.TimecodeOut = new(settings, Modules.Timecodes, output.SendMidi, Modules.Gear.Network.Clock);
         var files = new SharedFiles(Path.Combine(LinkStore.DefaultFolder, "SharedFiles"));
-        Modules.SharedPicture = files.Copy;
+        (Modules.SharedPicture, Modules.SharedFiles, Modules.Link.PersonPhoto) = (files.Copy, files, Modules.People.Named);
         sharing = new SharingUi(Session, new TabSharing(Session, Modules.Link, files, Modules.LinkStore.ViewOnlyTabs, Modules.LinkStore.Save), Modules.Link, dialogs, () => OpenSettings("Linked Computers"));
         Modules.Runner = new AutomationRunner(Session, Modules.Link, Modules.Automations.Runtime);
         Modules.Automations.Buttons.PressElsewhere = Modules.Runner.PressOnHost;
