@@ -65,10 +65,10 @@ public sealed class LinkedComputersSettings : UserControl
         {
             LinkHealth.NotOnNetwork => ("Not on the network or sharing is off", Ui.Tertiary),
             LinkHealth.NotTrusted => ("Doesn't trust this computer any more. Reconnect to link again.", Brushes.Orange),
-            LinkHealth.Older => ("Runs an older Relay. Tabs work; update it for everything else.", Brushes.Orange),
+            LinkHealth.Older => ("Runs an older Relay. Tabs work; update it to share variables and battery names.", Brushes.Orange),
             LinkHealth.NotAnswering => ("Not answering", Brushes.Orange),
             LinkHealth.Checking => ("Checking…", Ui.Tertiary),
-            _ => (string.Join(" · ", new[] { "Connected", SharingWording.TabCounts(Link.SharedBy(id).Count, Link.OfferedBy(id).Count) }.OfType<string>()), good),
+            _ => (string.Join(" · ", new[] { "Connected", Link.SharesVariables(id) && Link.SharesVariablesHere(id) ? null : "variables off", SharingWording.TabCounts(Link.SharedBy(id).Count, Link.OfferedBy(id).Count) }.OfType<string>()), good),
         };
     }
 
@@ -101,7 +101,11 @@ public sealed class LinkedComputersSettings : UserControl
                     if (await dialogs.Ask($"Unlink {c.DeviceName}?", $"{c.DeviceName} stops sharing with this computer. Linking again needs approval on both computers.", ["Unlink"], danger: true) == 0)
                         Link.Unlink(c.DeviceId);
                 };
-                more.Flyout = new MenuFlyout { Items = { unlink } };
+                var variables = new MenuItem { Header = "Share Variables", ToggleType = MenuItemToggleType.CheckBox, IsChecked = Link.SharesVariables(c.DeviceId) };
+                variables.Click += (_, _) => Link.SetSharesVariables(c.DeviceId, variables.IsChecked);
+                var reconnect = new MenuItem { Header = "Reconnect", IsEnabled = Link.Health(c.DeviceId) != LinkHealth.NotOnNetwork };
+                reconnect.Click += (_, _) => _ = ui.EnsureLinked(c.DeviceId, "reconnect", again: true);
+                more.Flyout = new MenuFlyout { Items = { variables, reconnect, new Separator(), unlink } };
                 buttons.Children.Add(more);
                 return Row(c.DeviceName, text, color, buttons);
             })));
