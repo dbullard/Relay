@@ -29,6 +29,8 @@ public sealed class DashboardCanvas : Panel
     private Dictionary<string, TileRect> liveRects = [];
     private Point pointer;
     private Rect? box;
+    /// <summary>The part of the canvas an Alt-drag would fill if it ended now.</summary>
+    private CanvasRegion? region;
 
     private enum DragKind { Pan, SelectionBox, Guide, Move, Resize }
 
@@ -255,6 +257,7 @@ public sealed class DashboardCanvas : Panel
         base.OnPointerMoved(e);
         pointer = e.GetPosition(this);
         if (drag is null) return;
+        region = null;
         var delta = pointer - drag.Start;
         if (!drag.Moved && Math.Abs(delta.X) + Math.Abs(delta.Y) < 4) return;
         drag.Moved = true;
@@ -276,6 +279,9 @@ public sealed class DashboardCanvas : Panel
                 RefreshOverlay();
                 break;
             case DragKind.Move:
+                // Alt near an edge or a corner fills that part of the canvas. Anywhere else it only stops snapping.
+                var (at_, (w, h)) = (ToCanvas(pointer), Size_);
+                if (free && Selection() is [{ Id: var first }, ..] && CanvasRegion.Near(at_.X, at_.Y, w, h, 32 / zoom) is { } near && session.TilesIn(near, first).Count > 0) region = near;
                 // The tile under the pointer snaps, and the others keep their distance from it.
                 var moved = Moved(drag.Rect, dx, dy, free);
                 ShowLive(drag.Tiles.Select(t => t with { Rect = t.Rect with { X = t.Rect.X + moved.X - drag.Rect.X, Y = t.Rect.Y + moved.Y - drag.Rect.Y } }));
@@ -360,6 +366,14 @@ public sealed class DashboardCanvas : Panel
             session.SelectTiles(session.Tab!.Tiles.Where(t => !t.IsHidden && Arrangement.Overlaps(RectOf(t), touched)).Select(t => t.Id));
             return;
         }
+        if (region is { } part)
+        {
+            (region, liveRects) = (null, []);
+            session.FillRegion(part, done.Tiles[0].Id);
+            // Already there: what the drag moved goes back.
+            Refresh();
+            return;
+        }
         if (liveRects.Count > 0)
         {
             var placed = done.Tiles.Select(t => t with { Rect = liveRects[t.Id] }).ToList();
@@ -385,7 +399,7 @@ public sealed class DashboardCanvas : Panel
     {
         if (drag is null) return false;
         EndDrag();
-        (liveRects, guidePosition, box) = ([], null, null);
+        (liveRects, guidePosition, box, region) = ([], null, null, null);
         Refresh();
         return true;
     }
@@ -442,6 +456,7 @@ public sealed class DashboardCanvas : Panel
         foreach (var others in Working().GroupBy(w => w.TileId, StringComparer.OrdinalIgnoreCase))
             if (session.Tab?.Tile(others.Key) is { IsHidden: false } worked) AddWorking(RectOf(worked), worked.CornerRadius, others.ToList());
         AddSelection();
+        if (region is { } part && drag is { Tiles: [var dragged, ..] }) AddRegion(part, session.TilesIn(part, dragged.Id));
         if (box is not { } area) return;
         var marquee = new Border
         {
@@ -554,6 +569,7 @@ public sealed class DashboardCanvas : Panel
         var bounds = Arrangement.Bounds(chosen.Select(c => c.Rect));
         var bar = Hud($"{bounds.Width:0} × {bounds.Height:0}");
         if (chosen.Count > 1 && session.CanEdit) AddFillButtons(bar, chosen.Count, bounds);
+        else if (!several && session.CanEdit) AddSizeButton(bar, chosen[0].Tile.Id);
         bar.Measure(Avalonia.Size.Infinity);
         var (from, to) = (ToScreen(bounds.X, bounds.Y), ToScreen(bounds.Right, bounds.Bottom));
         var size = bar.DesiredSize;
@@ -594,6 +610,64 @@ public sealed class DashboardCanvas : Panel
         }
         (bar.Child, bar.Padding, bar.IsHitTestVisible) = (row, new(10, 2), true);
         // A press between the buttons isn't a press on the canvas.
+        bar.PointerPressed += (_, e) => e.Handled = true;
+    }
+
+    private static readonly Color RegionColor = Color.FromRgb(0xA1, 0x5C, 0xDB);
+
+    /// <summary>Outlines the part of the canvas that a drop would fill, and each of several tiles in it.</summary>
+    private void AddRegion(CanvasRegion part, IReadOnlyList<PlacedTile> placed)
+    {
+        var (w, h) = Size_;
+        Outline(part.In(w, h), 1);
+        if (placed.Count > 1) foreach (var tile in placed) Outline(tile.Rect, 0.6);
+
+        void Outline(TileRect rect, double opacity)
+        {
+            var corner = ToScreen(rect.X, rect.Y);
+            var line = new Rectangle
+            {
+                Width = rect.Width * zoom, Height = rect.Height * zoom, Stroke = new SolidColorBrush(RegionColor, opacity), StrokeThickness = 2,
+                StrokeDashArray = [3, 2], IsHitTestVisible = false,
+            };
+            Position(line, corner.X, corner.Y);
+            overlay.Children.Add(line);
+        }
+    }
+
+    /// <summary>Size: every part of the canvas the selected tile can fill, each drawn as where the tile would go.</summary>
+    private void AddSizeButton(Border bar, string id)
+    {
+        var size = bar.Child!;
+        bar.Child = null;
+        var flyout = new Flyout { Placement = PlacementMode.Bottom };
+        var button = Ui.Button(Ui.Icon(Icons.Grid, 14), () => { }, "Size", 6);
+        (button.Padding, button.Flyout) = (new(6, 4), flyout);
+        var sections = Ui.Column(8);
+        sections.Margin = new(6);
+        foreach (var section in CanvasRegion.All.GroupBy(r => r.Section))
+        {
+            sections.Children.Add(Ui.Text(section.Key, 11, 600, Ui.Secondary));
+            var row = Ui.Row(6);
+            foreach (var part in section)
+            {
+                const double width = 26, height = 16;
+                var where = part.In(width - 2, height - 2);
+                var fill = new Border { Width = where.Width, Height = where.Height, Background = Ui.Accent };
+                Position(fill, where.X, where.Y);
+                var picture = new Border
+                {
+                    Width = width, Height = height, BorderBrush = Ui.Secondary, BorderThickness = new(1), CornerRadius = new(3), ClipToBounds = true,
+                    Child = new Canvas { Children = { fill } },
+                };
+                var choice = Ui.Button(picture, () => { flyout.Hide(); session.FillRegion(part, id); }, part.Label, 6, Ui.Fill);
+                choice.Padding = new(8, 7);
+                row.Children.Add(choice);
+            }
+            sections.Children.Add(row);
+        }
+        flyout.Content = sections;
+        (bar.Child, bar.Padding, bar.IsHitTestVisible) = (Ui.Row(6, size, Ui.Divider(true), button), new(10, 2), true);
         bar.PointerPressed += (_, e) => e.Handled = true;
     }
 

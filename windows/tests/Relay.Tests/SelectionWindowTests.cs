@@ -256,4 +256,49 @@ public sealed partial class WindowTests
         Click(WithText("Save"));
         Assert.Equal(3, Session.Groups[0].TileIds.Count);
     }
+
+    [AvaloniaFact]
+    public void The_size_button_fills_a_part_of_the_canvas()
+    {
+        OpenThree();
+        Click(Middle(View("A")));
+        Click(Find<Button>("Size"));
+        Snapshot("size-picker");
+        Click(Find<Button>("Center Third"));
+        Assert.Equal((640, 0, 640, 1080), (Tile("A").X, Tile("A").Y, Tile("A").Width, Tile("A").Height));
+        Press(Key.Z, RawInputModifiers.Control);
+        Assert.Equal((400, 300), (Tile("A").X, Tile("A").Y));
+    }
+
+    [AvaloniaFact]
+    public void Alt_dragging_to_an_edge_fills_that_part_of_the_canvas()
+    {
+        OpenThree();
+        var start = Middle(View("A"));
+        double zoom = View("A").TransformToVisual(window)!.Value.M11;
+        Point At(double x, double y) => start + new Vector(x - Tile("A").X - Tile("A").Width / 2, y - Tile("A").Y - Tile("A").Height / 2) * zoom;
+        var (corner, right) = (At(1910, 1070), At(1910, 500));
+        window.MouseMove(start);
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.Alt);
+        window.MouseMove(corner, RawInputModifiers.Alt | RawInputModifiers.LeftMouseButton);
+        Snapshot("region-corner");
+        window.MouseUp(corner, MouseButton.Left, RawInputModifiers.Alt);
+        Settle();
+        Assert.Equal((960, 540, 960, 540), (Tile("A").X, Tile("A").Y, Tile("A").Width, Tile("A").Height));
+        Press(Key.Z, RawInputModifiers.Control);
+
+        Session.SelectTiles([Tile("A").Id, Tile("B").Id]);
+        Settle();
+        // Elsewhere on the tile, or it would be a double-click.
+        start += new Vector(40, 30);
+        window.MouseMove(start);
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.Alt);
+        window.MouseMove(right, RawInputModifiers.Alt | RawInputModifiers.LeftMouseButton);
+        Snapshot("region-several");
+        window.MouseUp(right, MouseButton.Left, RawInputModifiers.Alt);
+        Settle();
+        Assert.Equal((960, 0, 960, 530), (Tile("A").X, Tile("A").Y, Tile("A").Width, Tile("A").Height));
+        Assert.Equal((960, 550, 960, 530), (Tile("B").X, Tile("B").Y, Tile("B").Width, Tile("B").Height));
+        Assert.Equal("Fill Tiles", Session.UndoName);
+    }
 }

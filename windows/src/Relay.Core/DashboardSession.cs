@@ -423,6 +423,22 @@ public sealed class DashboardSession
     public void DistributeTiles(bool horizontal) => PlaceTiles(Arrangement.Distribute(Arrangeable, horizontal), "Distribute Tiles");
     public void FillTiles(bool horizontal) => PlaceTiles(Arrangement.Fill(Arrangeable, horizontal), "Fill Tiles");
 
+    /// <summary>Where dropping <paramref name="id"/> in this part of the canvas puts it, and every tile selected with it. Empty when they don't fit.</summary>
+    public IReadOnlyList<PlacedTile> TilesIn(CanvasRegion region, string id)
+    {
+        if (!CanEdit || Tab!.Tile(id) is null) return [];
+        var (width, height) = File!.CanvasSize(Tab!);
+        var area = region.In(width, height);
+        var chosen = Arrangeable;
+        return chosen.Count > 1 && chosen.Any(t => Json.SameId(t.Id, id)) ? Arrangement.FillArea(chosen, area) : [new(id, area)];
+    }
+
+    public void FillRegion(CanvasRegion region, string id)
+    {
+        var placed = TilesIn(region, id);
+        PlaceTiles(placed, placed.Count > 1 ? "Fill Tiles" : "Resize Tile");
+    }
+
     public void MatchTileSize(MatchDimension dimension)
     {
         if (!CanArrange) return;
