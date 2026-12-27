@@ -37,6 +37,7 @@ public sealed class MainWindow : Window, IAutomationHost
     private readonly List<Command> commands;
     private WindowState stateBeforeLive;
     private readonly HashSet<Key> heldKeys = [];
+    private readonly IMidiPorts midi;
     private bool addMenuOpen, closing, busy, fitPending;
 
     public DashboardSession Session { get; } = new();
@@ -50,7 +51,7 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Planning ??= new PlanningCenter(settings, ProtectedTokenStore.Default());
         Modules.Gear ??= Gear.Default();
         Modules.Online ??= new Online(Modules.Gear.Connections);
-        var midi = Modules.Midi ?? new WindowsMidiPorts();
+        midi = Modules.Midi ?? new WindowsMidiPorts();
         var output = Modules.Output ?? new AutomationOutput(midi);
         Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output, Modules.Gear, values: new(Modules.ValuesPath));
         Modules.Automations.HearWords(Modules.Transcripts);
@@ -538,7 +539,7 @@ public sealed class MainWindow : Window, IAutomationHost
             ["spotify", "apple music", "itunes", "music player", "hallway", "walk-in", "connect", "premium", "client id", "sign in", "automation"], () => new MusicSettingsPage(Modules.Online)),
         new("Live Stream", SettingsPage.Connections, Icons.Wireless, ["youtube", "stream", "google", "client id", "credentials"], () => new LiveStreamSettingsPage(Modules.Online)),
         new("External Devices", SettingsPage.Connections, Icons.Wireless,
-            ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear)),
+            ["devices", "shure", "sennheiser", "klang", "mixer", "console", "x32", "m32", "wing", "digico", "wireless", "mic", "iem", "receiver"], () => new DeviceSettingsPage(Modules.Gear, midi)),
         new("Audio Inputs", SettingsPage.Connections, Icons.Mic, ["audio", "microphone", "mic", "spl", "calibration", "channel", "measurement", "logging", "transcription", "speech", "words", "profanity"],
             () => new AudioInputsPage(Modules.Gear, ChooseFolder, Modules.Confirm, transcription)),
         new("MIDI, OSC & Timecode", SettingsPage.Connections, Icons.Piano, ["midi", "osc", "listen port", "input", "monitor"], () => new ControlInputSettings(Modules.Automations)),

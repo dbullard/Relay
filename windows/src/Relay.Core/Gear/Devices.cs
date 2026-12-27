@@ -29,11 +29,11 @@ public sealed class DeviceProfile(JsonObject json) : JsonModel(json)
     public static readonly IReadOnlyList<DeviceModel> ConsoleModels =
     [
         new("DiGiCo", "DiGiCo", Port: 9000), new("Behringer_X32", "Behringer X32", Port: 10023), new("Midas_M32", "Midas M32", Port: 10023),
-        new("Behringer_Wing", "Behringer Wing", Port: 2222, IsPreview: true),
+        new("Behringer_Wing", "Behringer Wing", Port: 2223, IsPreview: true),
         new("AH_dLive", "Allen & Heath dLive", Port: 51325, IsPreview: true), new("AH_Avantis", "Allen & Heath Avantis", Port: 51325, IsPreview: true),
         new("AH_SQ", "Allen & Heath SQ", Port: 51325, IsPreview: true), new("AH_Qu", "Allen & Heath Qu", Port: 51325, IsPreview: true),
-        new("Yamaha_DM7", "Yamaha DM7", Port: 49280, IsPreview: true), new("Yamaha_Rivage", "Yamaha Rivage", Port: 49280, IsPreview: true),
-        new("Yamaha_CL_QL", "Yamaha CL/QL", Port: 49280, IsPreview: true), new("Avid_VenueS6L", "Avid VENUE S6L", Port: 2223, IsPreview: true),
+        new("Yamaha_DM7", "Yamaha DM7", Port: 49900, IsPreview: true), new("Yamaha_Rivage", "Yamaha Rivage", Port: 49900, IsPreview: true),
+        new("Yamaha_CL_QL", "Yamaha CL/QL", Port: 49900, IsPreview: true), new("Avid_VenueS6L", "Avid VENUE S6L", Port: 8000, IsPreview: true),
     ];
 
     public string Kind { get => Json.Str("kind") ?? Console; set => Json["kind"] = value; }
