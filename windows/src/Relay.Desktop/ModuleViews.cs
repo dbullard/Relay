@@ -241,14 +241,8 @@ public static class ModuleViews
     private static Control TextNote(ModuleModel module, TileModel tile)
     {
         var settings = module.Settings;
-        double size = tile.TextFontSize ?? 16;
-        var body = new TextBlock
-        {
-            Text = TextStyle.Capitalize(RichText.Read(settings["content"]).Text, tile.TextCapitalization),
-            FontSize = size, FontWeight = (FontWeight)tile.TextWeight(400), Foreground = tile.TextColor.ToBrush(),
-            TextWrapping = TextWrapping.Wrap, TextAlignment = Alignment(tile.TextJustification),
-            VerticalAlignment = Vertical(tile),
-        };
+        var body = RichTexts.Block(settings, tile);
+        var justify = RichTexts.Paragraphs(settings, tile).Justify;
         var panel = new DockPanel { Margin = new(10, 6), LastChildFill = true };
         if (settings.Str("header")?.Trim() is { Length: > 0 } header)
         {
@@ -257,7 +251,7 @@ public static class ModuleViews
             var chip = new Border
             {
                 Child = title, Padding = new(8, 4), CornerRadius = new(6), Margin = new(0, 0, 0, 6),
-                HorizontalAlignment = Horizontal(tile.TextJustification),
+                HorizontalAlignment = Horizontal(justify),
                 Background = settings.Bool("showsHeaderBackground") ?? true ? new SolidColorBrush(Colors.Black, 0.35) : null,
             };
             DockPanel.SetDock(chip, Dock.Top);

@@ -2,18 +2,18 @@
   "version": 5,
   "tabs": [
     {
-      "id": "4A594678-DA78-4F9C-A5BB-9A77EF0C6396",
+      "id": "931BBAD2-9795-4CF4-BC08-C3B5FCDFF324",
       "name": "Service",
       "tiles": [
         {
-          "id": "690F1D9B-BC40-4790-AA42-55A142D4DA50",
+          "id": "486E254E-BAA2-490C-BAA6-0B3C74D16C20",
           "name": "Clock",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "E7A027E4-49A6-46A4-942C-4053D9C00F69",
+              "id": "D640D389-C7A0-479B-9FA7-6B776DFFB94A",
               "kind": {
                 "type": "time"
               },
@@ -102,21 +102,38 @@
           "collapse": "down"
         },
         {
-          "id": "6550634E-6809-4F84-9E8A-5E79D83A8031",
+          "id": "4F4BCE21-559A-4403-ABF4-94446BE5459E",
           "name": "Notes",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "3404C3BF-FA6A-4E06-93D2-4C28CFE4B79F",
+              "id": "7A026312-42B9-42AA-AB29-D56A0571F9ED",
               "kind": {
                 "type": "text",
                 "text": {
-                  "id": "273C3762-81A9-4E50-A90C-8F34764D421F",
-                  "content": "Doors at 9:00",
+                  "id": "3890EBD2-98D8-4286-8C3A-66D3A9B9FCB1",
+                  "content": [
+                    "Doors",
+                    {
+                      "NSFont": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48cGxpc3QgdmVyc2lvbj0iMS4wIj48ZGljdD48a2V5PiRhcmNoaXZlcjwva2V5PjxzdHJpbmc+TlNLZXllZEFyY2hpdmVyPC9zdHJpbmc+PGtleT4kdmVyc2lvbjwva2V5PjxpbnRlZ2VyPjEwMDAwMDwvaW50ZWdlcj48a2V5PiR0b3A8L2tleT48ZGljdD48a2V5PnJvb3Q8L2tleT48ZGljdD48a2V5PkNGJFVJRDwva2V5PjxpbnRlZ2VyPjE8L2ludGVnZXI+PC9kaWN0PjwvZGljdD48a2V5PiRvYmplY3RzPC9rZXk+PGFycmF5PjxzdHJpbmc+JG51bGw8L3N0cmluZz48ZGljdD48a2V5Pk5TTmFtZTwva2V5PjxkaWN0PjxrZXk+Q0YkVUlEPC9rZXk+PGludGVnZXI+MjwvaW50ZWdlcj48L2RpY3Q+PGtleT5OU1NpemU8L2tleT48cmVhbD4yODwvcmVhbD48a2V5Pk5TZkZsYWdzPC9rZXk+PGludGVnZXI+MTY8L2ludGVnZXI+PGtleT4kY2xhc3M8L2tleT48ZGljdD48a2V5PkNGJFVJRDwva2V5PjxpbnRlZ2VyPjM8L2ludGVnZXI+PC9kaWN0PjwvZGljdD48c3RyaW5nPi5BcHBsZVN5c3RlbVVJRm9udEJvbGRJdGFsaWM8L3N0cmluZz48ZGljdD48a2V5PiRjbGFzc25hbWU8L2tleT48c3RyaW5nPk5TRm9udDwvc3RyaW5nPjxrZXk+JGNsYXNzZXM8L2tleT48YXJyYXk+PHN0cmluZz5OU0ZvbnQ8L3N0cmluZz48c3RyaW5nPk5TT2JqZWN0PC9zdHJpbmc+PC9hcnJheT48L2RpY3Q+PC9hcnJheT48L2RpY3Q+PC9wbGlzdD4=",
+                      "NSColor": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48cGxpc3QgdmVyc2lvbj0iMS4wIj48ZGljdD48a2V5PiRhcmNoaXZlcjwva2V5PjxzdHJpbmc+TlNLZXllZEFyY2hpdmVyPC9zdHJpbmc+PGtleT4kdmVyc2lvbjwva2V5PjxpbnRlZ2VyPjEwMDAwMDwvaW50ZWdlcj48a2V5PiR0b3A8L2tleT48ZGljdD48a2V5PnJvb3Q8L2tleT48ZGljdD48a2V5PkNGJFVJRDwva2V5PjxpbnRlZ2VyPjE8L2ludGVnZXI+PC9kaWN0PjwvZGljdD48a2V5PiRvYmplY3RzPC9rZXk+PGFycmF5PjxzdHJpbmc+JG51bGw8L3N0cmluZz48ZGljdD48a2V5Pk5TQ29sb3JTcGFjZTwva2V5PjxpbnRlZ2VyPjE8L2ludGVnZXI+PGtleT5OU1JHQjwva2V5PjxkYXRhPk1TQXdMalF5TkRZM01pQXdMakU1TVRFMjwvZGF0YT48a2V5Pk5TQ29tcG9uZW50czwva2V5PjxkYXRhPk1TQXdMalVnTUM0eU5TQXg8L2RhdGE+PGtleT5OU0N1c3RvbUNvbG9yU3BhY2U8L2tleT48ZGljdD48a2V5PkNGJFVJRDwva2V5PjxpbnRlZ2VyPjI8L2ludGVnZXI+PC9kaWN0PjxrZXk+JGNsYXNzPC9rZXk+PGRpY3Q+PGtleT5DRiRVSUQ8L2tleT48aW50ZWdlcj40PC9pbnRlZ2VyPjwvZGljdD48L2RpY3Q+PGRpY3Q+PGtleT5OU0lEPC9rZXk+PGludGVnZXI+NzwvaW50ZWdlcj48a2V5PiRjbGFzczwva2V5PjxkaWN0PjxrZXk+Q0YkVUlEPC9rZXk+PGludGVnZXI+MzwvaW50ZWdlcj48L2RpY3Q+PC9kaWN0PjxkaWN0PjxrZXk+JGNsYXNzbmFtZTwva2V5PjxzdHJpbmc+TlNDb2xvclNwYWNlPC9zdHJpbmc+PGtleT4kY2xhc3Nlczwva2V5PjxhcnJheT48c3RyaW5nPk5TQ29sb3JTcGFjZTwvc3RyaW5nPjxzdHJpbmc+TlNPYmplY3Q8L3N0cmluZz48L2FycmF5PjwvZGljdD48ZGljdD48a2V5PiRjbGFzc25hbWU8L2tleT48c3RyaW5nPk5TQ29sb3I8L3N0cmluZz48a2V5PiRjbGFzc2VzPC9rZXk+PGFycmF5PjxzdHJpbmc+TlNDb2xvcjwvc3RyaW5nPjxzdHJpbmc+TlNPYmplY3Q8L3N0cmluZz48L2FycmF5PjwvZGljdD48L2FycmF5PjwvZGljdD48L3BsaXN0Pg==",
+                      "NSParagraphStyle": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48cGxpc3QgdmVyc2lvbj0iMS4wIj48ZGljdD48a2V5PiRhcmNoaXZlcjwva2V5PjxzdHJpbmc+TlNLZXllZEFyY2hpdmVyPC9zdHJpbmc+PGtleT4kdmVyc2lvbjwva2V5PjxpbnRlZ2VyPjEwMDAwMDwvaW50ZWdlcj48a2V5PiR0b3A8L2tleT48ZGljdD48a2V5PnJvb3Q8L2tleT48ZGljdD48a2V5PkNGJFVJRDwva2V5PjxpbnRlZ2VyPjE8L2ludGVnZXI+PC9kaWN0PjwvZGljdD48a2V5PiRvYmplY3RzPC9rZXk+PGFycmF5PjxzdHJpbmc+JG51bGw8L3N0cmluZz48ZGljdD48a2V5Pk5TQWxpZ25tZW50PC9rZXk+PGludGVnZXI+MjwvaW50ZWdlcj48a2V5Pk5TTGluZVNwYWNpbmc8L2tleT48cmVhbD42LjU8L3JlYWw+PGtleT4kY2xhc3M8L2tleT48ZGljdD48a2V5PkNGJFVJRDwva2V5PjxpbnRlZ2VyPjI8L2ludGVnZXI+PC9kaWN0PjwvZGljdD48ZGljdD48a2V5PiRjbGFzc25hbWU8L2tleT48c3RyaW5nPk5TUGFyYWdyYXBoU3R5bGU8L3N0cmluZz48a2V5PiRjbGFzc2VzPC9rZXk+PGFycmF5PjxzdHJpbmc+TlNQYXJhZ3JhcGhTdHlsZTwvc3RyaW5nPjxzdHJpbmc+TlNPYmplY3Q8L3N0cmluZz48L2FycmF5PjwvZGljdD48L2FycmF5PjwvZGljdD48L3BsaXN0Pg==",
+                      "NSKern": 2,
+                      "NSUnderline": 1
+                    },
+                    " at ",
+                    {},
+                    "9:00",
+                    {
+                      "NSFont": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz48cGxpc3QgdmVyc2lvbj0iMS4wIj48ZGljdD48a2V5PiRhcmNoaXZlcjwva2V5PjxzdHJpbmc+TlNLZXllZEFyY2hpdmVyPC9zdHJpbmc+PGtleT4kdmVyc2lvbjwva2V5PjxpbnRlZ2VyPjEwMDAwMDwvaW50ZWdlcj48a2V5PiR0b3A8L2tleT48ZGljdD48a2V5PnJvb3Q8L2tleT48ZGljdD48a2V5PkNGJFVJRDwva2V5PjxpbnRlZ2VyPjE8L2ludGVnZXI+PC9kaWN0PjwvZGljdD48a2V5PiRvYmplY3RzPC9rZXk+PGFycmF5PjxzdHJpbmc+JG51bGw8L3N0cmluZz48ZGljdD48a2V5Pk5TTmFtZTwva2V5PjxkaWN0PjxrZXk+Q0YkVUlEPC9rZXk+PGludGVnZXI+MjwvaW50ZWdlcj48L2RpY3Q+PGtleT5OU1NpemU8L2tleT48cmVhbD4yMDwvcmVhbD48a2V5Pk5TZkZsYWdzPC9rZXk+PGludGVnZXI+MTY8L2ludGVnZXI+PGtleT4kY2xhc3M8L2tleT48ZGljdD48a2V5PkNGJFVJRDwva2V5PjxpbnRlZ2VyPjM8L2ludGVnZXI+PC9kaWN0PjwvZGljdD48c3RyaW5nPkFyaWFsLUJvbGRNVDwvc3RyaW5nPjxkaWN0PjxrZXk+JGNsYXNzbmFtZTwva2V5PjxzdHJpbmc+TlNGb250PC9zdHJpbmc+PGtleT4kY2xhc3Nlczwva2V5PjxhcnJheT48c3RyaW5nPk5TRm9udDwvc3RyaW5nPjxzdHJpbmc+TlNPYmplY3Q8L3N0cmluZz48L2FycmF5PjwvZGljdD48L2FycmF5PjwvZGljdD48L3BsaXN0Pg=="
+                    }
+                  ],
                   "showsHeaderBackground": true,
-                  "header": "Notes"
+                  "header": "Notes",
+                  "alignment": "center",
+                  "lineSpacing": 6.5
                 }
               },
               "order": 0,
@@ -124,11 +141,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "D7E05101-7E8C-4AA1-89F5-7B7B07C130ED",
+              "id": "85A3848A-B088-4196-ACA8-16DBD88C4551",
               "kind": {
                 "type": "separator",
                 "separator": {
-                  "id": "66D21A50-A6C9-45F8-B44D-9ECB93B4265C",
+                  "id": "79BE9163-AA64-4CF5-92E7-4F40DA47AEC5",
                   "thickness": 2,
                   "style": "solid",
                   "color": {
@@ -144,11 +161,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "CB27114A-2F48-4AFE-BF2C-A0E780F2ADCD",
+              "id": "73667FA1-20D1-476B-8270-FA8B6990DD98",
               "kind": {
                 "type": "image",
                 "image": {
-                  "id": "5EA8789B-6F4C-4191-8B1C-F639B577B512",
+                  "id": "01B0CA2F-3628-4039-8AC9-E26BBAC8DF2C",
                   "contentMode": "fit",
                   "backgroundColor": {
                     "red": 0,
@@ -236,14 +253,14 @@
           }
         },
         {
-          "id": "02DBBDD0-0533-488B-AA6D-E1AD4BB49067",
+          "id": "061C9220-977B-4E0D-A68B-ADFB8A90613F",
           "name": "Host",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "013D1827-A260-4FF5-83D5-017A78D87798",
+              "id": "910C2946-3E3C-49A9-9E0E-EAF819F4D917",
               "kind": {
                 "type": "person",
                 "person": {
@@ -263,7 +280,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "F3BB2508-0D1F-4482-978D-D79518556506",
+              "id": "E03D7BFC-BD0F-4E20-A0FA-998260257318",
               "kind": {
                 "type": "time"
               },
@@ -282,7 +299,7 @@
               }
             },
             {
-              "id": "CDB701DA-87D1-473A-BDB0-621DBBA70253",
+              "id": "1F520319-4525-4515-A823-135D06C197F9",
               "kind": {
                 "type": "time"
               },
@@ -377,14 +394,14 @@
           }
         },
         {
-          "id": "FA1B4115-33F6-4CE5-80EE-16F39530B9EA",
+          "id": "31E3F1A6-1B73-44C5-88B5-6CDD25D3D1EC",
           "name": "Service",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "7EEB8BFC-FDA6-4F7C-A8CF-085A18064536",
+              "id": "FB76DA3B-39BD-41A1-ABB6-348123BFC4CC",
               "kind": {
                 "type": "pcoRundown"
               },
@@ -445,7 +462,7 @@
               }
             },
             {
-              "id": "4F0ACC23-C96E-4D9F-A26E-2D55D8C725EE",
+              "id": "80DCC9B8-D7A5-413F-8734-2D8FF83FBD2B",
               "kind": {
                 "type": "pcoLive",
                 "pcoLive": {
@@ -533,14 +550,14 @@
           }
         },
         {
-          "id": "34D426D8-4B6C-48B2-B51E-1B211514DE14",
+          "id": "0F9BA187-97AE-4B9F-A29E-7F5431E77A99",
           "name": "Screens",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "1A575C63-0EFF-43B2-A6B3-F1AA3F130254",
+              "id": "2E849A85-EA48-4F55-A632-4F2CBA7880DA",
               "kind": {
                 "type": "proPresenter"
               },
@@ -548,7 +565,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "proPresenterConfig": {
-                "id": "1A575C63-0EFF-43B2-A6B3-F1AA3F130254",
+                "id": "2E849A85-EA48-4F55-A632-4F2CBA7880DA",
                 "dataMode": "slideCurrentNext",
                 "showPresentationName": true,
                 "showArrangementName": true,
@@ -563,7 +580,7 @@
               }
             },
             {
-              "id": "85E11C4C-9BCB-495C-988F-02CD41428269",
+              "id": "AA15B954-8C21-4038-B51C-A2C47126DCC4",
               "kind": {
                 "type": "proPresenter"
               },
@@ -571,7 +588,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "proPresenterConfig": {
-                "id": "85E11C4C-9BCB-495C-988F-02CD41428269",
+                "id": "AA15B954-8C21-4038-B51C-A2C47126DCC4",
                 "dataMode": "timersCurrent",
                 "showPresentationName": true,
                 "showArrangementName": true,
@@ -586,7 +603,7 @@
               }
             },
             {
-              "id": "700F39F4-6FE8-45ED-A138-332109D28729",
+              "id": "ABF23877-F070-4E31-BC82-598EE520DDFE",
               "kind": {
                 "type": "proPresenter"
               },
@@ -594,7 +611,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "proPresenterConfig": {
-                "id": "700F39F4-6FE8-45ED-A138-332109D28729",
+                "id": "ABF23877-F070-4E31-BC82-598EE520DDFE",
                 "dataMode": "stageMessage",
                 "showPresentationName": true,
                 "showArrangementName": true,
@@ -626,7 +643,7 @@
               }
             },
             {
-              "id": "8D0D05E9-D2A0-40EA-8E54-7FEE3D40275B",
+              "id": "DE8C5CC8-42A2-4DAC-AA4F-5EC9CDB6E816",
               "kind": {
                 "type": "resolume",
                 "resolume": {
@@ -637,7 +654,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "resolumeConfig": {
-                "id": "8D0D05E9-D2A0-40EA-8E54-7FEE3D40275B",
+                "id": "DE8C5CC8-42A2-4DAC-AA4F-5EC9CDB6E816",
                 "endpoint": {
                   "host": "127.0.0.1",
                   "port": 8080
@@ -659,7 +676,7 @@
               }
             },
             {
-              "id": "0BE6077F-F95F-43E5-A6F1-E93332A49489",
+              "id": "AE22953A-92F5-4B0C-BAE6-934EDFF83F68",
               "kind": {
                 "type": "resolume",
                 "resolume": {
@@ -670,7 +687,7 @@
               "paddingTop": 0,
               "paddingBottom": 0,
               "resolumeConfig": {
-                "id": "0BE6077F-F95F-43E5-A6F1-E93332A49489",
+                "id": "AE22953A-92F5-4B0C-BAE6-934EDFF83F68",
                 "endpoint": {
                   "host": "127.0.0.1",
                   "port": 8080
@@ -758,14 +775,14 @@
           }
         },
         {
-          "id": "6A6EAAC1-76D8-4934-A253-E85889A8E393",
+          "id": "CB39407C-E495-408C-973A-14D340A708A4",
           "name": "Online",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "7CF06B9E-21D2-4EA8-8D15-D791B9614D48",
+              "id": "2E4A5D6A-62B3-4BF1-9A8D-E567C52F0EA2",
               "kind": {
                 "type": "musicPlayer",
                 "musicPlayer": {
@@ -783,11 +800,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "D9A52052-4C20-4398-B871-BCF13187B000",
+              "id": "3AF49830-CDC4-4836-9FD3-30CD3642349B",
               "kind": {
                 "type": "youtubeStreamMonitor",
                 "youtubeStreamMonitor": {
-                  "id": "506CD457-68BA-4C61-A865-9471A886259C",
+                  "id": "B3FBA500-5C7D-45C0-BEF4-C03002825A05",
                   "pollIntervalSeconds": 30,
                   "showHealthDetails": false,
                   "selectedBroadcastID": "abc123",
@@ -800,7 +817,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "7C0B3634-A99B-48BE-8F62-AD69B38041F2",
+              "id": "46989F27-C92A-4EF8-A761-DE0EA10D8BCB",
               "kind": {
                 "type": "ndi",
                 "ndi": {
@@ -895,14 +912,14 @@
           }
         },
         {
-          "id": "56F4849A-CD44-4E71-8C33-04744FEA360E",
+          "id": "C85BA47A-2AA4-4AC3-A740-FCA885092626",
           "name": "Timecode",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "A211BF4B-5FAA-446F-90BD-7975D32F7AA1",
+              "id": "533C663C-CD39-4B69-B913-3C05AB850EF9",
               "kind": {
                 "type": "timecode"
               },
@@ -915,7 +932,7 @@
               }
             },
             {
-              "id": "95A69257-6969-4564-A1E5-5A03AC2A4766",
+              "id": "D65463FF-2581-49F8-9C66-5AD537622A7B",
               "kind": {
                 "type": "timecode"
               },
@@ -931,7 +948,7 @@
               }
             },
             {
-              "id": "2AAD7869-A516-43D8-9C00-02ACA478CE30",
+              "id": "7F97C335-914D-4D5A-97E1-8666DDE32A15",
               "kind": {
                 "type": "dawTransport"
               },
@@ -1023,14 +1040,14 @@
           }
         },
         {
-          "id": "B44E99A0-97E9-45A1-97FF-7FA0E5CB40B2",
+          "id": "4FB94521-C6B4-44F9-AAA3-236AE7F81574",
           "name": "Audio",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "2603A0DF-C091-49F8-8241-56DDA26149E8",
+              "id": "3A9DAF1F-F2F2-4172-9AE8-60177D3889CE",
               "kind": {
                 "type": "dbReader",
                 "dbReader": {
@@ -1083,7 +1100,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "D92A8101-DC7E-49A1-A937-5FE4FC53B63B",
+              "id": "B38DA4BD-7D07-441E-B197-9F6C65DAE3C3",
               "kind": {
                 "type": "rta",
                 "rta": {
@@ -1112,7 +1129,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "F7FCF830-4B5E-42FF-810A-C9BEA103F72E",
+              "id": "670B3037-66B1-435D-9ACF-4ADC0B8450DD",
               "kind": {
                 "type": "spectrograph",
                 "spectrograph": {
@@ -1137,7 +1154,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "16F7FF00-6159-428E-A5F1-42B2BA1E5762",
+              "id": "160CD33D-0F25-4870-B6F3-C8954052DE4C",
               "kind": {
                 "type": "liveTranscription",
                 "liveTranscription": {
@@ -1146,7 +1163,7 @@
                   "showsDiagnostics": true,
                   "sources": [
                     {
-                      "id": "16B5AD48-CF49-4C75-A043-582D70A4A8BF",
+                      "id": "5E2BF777-DC5E-4247-B869-C9424529971E",
                       "kind": "microphone",
                       "displayName": "Microphone",
                       "channelName": "Microphone",
@@ -1160,7 +1177,7 @@
                       "isEnabled": true
                     },
                     {
-                      "id": "9D5862EF-D61B-46C7-B153-6A316306F946",
+                      "id": "96110970-E937-4268-8B6C-040150ECBD81",
                       "kind": "microphone",
                       "displayName": "Pulpit",
                       "channelIndex": 4,
@@ -1270,14 +1287,14 @@
           }
         },
         {
-          "id": "57272394-9FBA-4722-9A40-A098D1507F36",
+          "id": "2530E0D8-D991-43FA-B133-3262D1AD5027",
           "name": "Wireless",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "BF650CB9-0FB3-4402-9576-ABF585DE79DC",
+              "id": "4CB0F006-A31D-48FA-804D-CF61600E652B",
               "kind": {
                 "type": "shureWireless"
               },
@@ -1305,7 +1322,7 @@
               }
             },
             {
-              "id": "B723CFEA-4EED-4AB2-9383-A9D537A781F0",
+              "id": "6E86E1FD-F460-4620-94F5-237D029BD381",
               "kind": {
                 "type": "sennheiserWireless"
               },
@@ -1326,7 +1343,7 @@
               }
             },
             {
-              "id": "84C89591-F727-49F2-BD3E-16BD526E7011",
+              "id": "5F92C060-6BD0-4748-A5C6-CB60CCD79B9F",
               "kind": {
                 "type": "shureOverview"
               },
@@ -1373,7 +1390,7 @@
                 "includeSennheiser": true,
                 "chargers": [
                   {
-                    "id": "4CC36C90-8FE3-44BA-B7A6-52907ABE3BAD",
+                    "id": "E9C66521-4A4D-471C-B5AC-44EABAAA6FB3",
                     "name": "",
                     "host": "",
                     "port": 2202
@@ -1385,7 +1402,7 @@
               }
             },
             {
-              "id": "F3E4B560-CBF6-47AE-8868-1FDE8112F9C3",
+              "id": "92ABA138-FDB0-472E-9E47-3DD67CBA7F79",
               "kind": {
                 "type": "consoleMeters",
                 "consoleMeters": {
@@ -1410,7 +1427,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "CD36E69C-60F0-4778-A6FB-29AB8CA00812",
+              "id": "3E1F83F2-76BC-4248-A722-1CACAF7A6D7A",
               "kind": {
                 "type": "klangCue",
                 "klangCue": {
@@ -1500,18 +1517,18 @@
           }
         },
         {
-          "id": "E8C76CF4-F3A7-488B-A7D7-5DC795545897",
+          "id": "E996D9F7-EBAD-4065-885D-02BB71D05E2D",
           "name": "People",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "80F60829-0F70-4963-A392-8DBEA9E102C9",
+              "id": "04846ACB-20FB-4CE3-9BD8-0F7DB83D7F2E",
               "kind": {
                 "type": "rosterPicker",
                 "rosterPicker": {
-                  "id": "25BEF9B9-264D-4646-A0F7-97AF0188EE47",
+                  "id": "A9E49FAE-18E0-4539-A912-CB46BCB8B4BD",
                   "cachedRosterColumns": [
                     {
                       "id": "AAAAAAAA-0000-0000-0000-000000000001",
@@ -1573,7 +1590,7 @@
               "paddingBottom": 0
             },
             {
-              "id": "44CD88B2-3848-43F5-A35F-00BDE4B0DE47",
+              "id": "7E38A173-5108-4E59-B847-6A3E61EE46B3",
               "kind": {
                 "type": "rosterTeamAssignments"
               },
@@ -1594,7 +1611,7 @@
               }
             },
             {
-              "id": "753A8CB6-8D3C-47CA-9757-F7643DB3DD6D",
+              "id": "C87F8202-036F-4619-9883-40FB090BACAF",
               "kind": {
                 "type": "pcoTeamAssignments"
               },
@@ -1610,7 +1627,7 @@
                     "pid:7": {
                       "assignments": [
                         {
-                          "id": "B0B3F49D-F39E-4D37-A9ED-3F91C9C7E786",
+                          "id": "DBAB5BEB-88E7-4A7C-8DB0-569FF9090FAE",
                           "assignmentTypeID": "mic",
                           "itemRef": {
                             "kind": "wireless",
@@ -1624,7 +1641,7 @@
                           }
                         },
                         {
-                          "id": "CA0A3CE1-C43A-4588-8E5C-AC9CB6A71F9E",
+                          "id": "47C6DB6B-7506-4D0E-8BFD-2FD73ECEF686",
                           "assignmentTypeID": "notes",
                           "itemRef": {
                             "kind": "text",
@@ -1641,7 +1658,7 @@
                     "vocals": {
                       "assignments": [
                         {
-                          "id": "3F606E86-C0B2-45CE-BFDC-275BAB01A5FC",
+                          "id": "68CE3D84-D9EA-432B-8E47-4EB70B2DB1C9",
                           "assignmentTypeID": "roster.AAAAAAAA-0000-0000-0000-000000000004",
                           "itemRef": {
                             "kind": "rosterColumn",
@@ -1736,18 +1753,18 @@
           }
         },
         {
-          "id": "72228095-DF0C-4749-A2C1-B11FCD573EC3",
+          "id": "5D0288EA-23F5-4F0E-A9DB-C5D8151AEC1C",
           "name": "Pages",
           "kind": {
             "type": "empty"
           },
           "modules": [
             {
-              "id": "3F070C59-E61D-42B2-B7E2-7F8C513CE652",
+              "id": "35B9297F-C2CB-41A3-B2A3-8429798E24B7",
               "kind": {
                 "type": "webpage",
                 "webpage": {
-                  "id": "ADFE9B52-3917-476D-99ED-7E8F0D58945A",
+                  "id": "AC6D24B0-23C1-47C2-B6CB-8F7FC4236675",
                   "urlString": "https://example.com",
                   "refreshIntervalSeconds": 60,
                   "sessionMode": "privateSession",
@@ -1760,11 +1777,11 @@
               "paddingBottom": 0
             },
             {
-              "id": "3F0EDDC8-CFD3-41F0-BA9C-619F66088E8B",
+              "id": "44E864A7-CA26-47D0-95DD-BD171FF810A6",
               "kind": {
                 "type": "document",
                 "document": {
-                  "id": "52B842B9-E311-4B5F-A794-77653737C2AC",
+                  "id": "7FFD45E1-3C0D-4BC9-9EDB-E5C2DD653CC5",
                   "selectedPageIndex": 1,
                   "cachedFilePath": "C:\\Relay\\plot.pdf",
                   "displayName": "plot.pdf",
@@ -2195,7 +2212,7 @@
       ],
       "pcoCachedTeamAssignments": [
         {
-          "id": "11CA0B3C-F6B2-4B11-A95B-702A16840589",
+          "id": "5C8F69B1-49A0-48C0-849F-A73BDF567CE1",
           "positionName": "Host",
           "personName": "Sam Lee",
           "status": "confirmed",
@@ -2203,7 +2220,7 @@
           "teamName": "Production"
         },
         {
-          "id": "89EBEC88-5B5A-4DBB-8696-2403B5515888",
+          "id": "E59B64C2-BB01-4DE0-9A65-D7244A474297",
           "positionName": "Vocals",
           "personName": "Robin Cruz",
           "status": "confirmed",
@@ -2211,7 +2228,7 @@
           "teamName": "Band"
         },
         {
-          "id": "ED3A3D78-A853-40C1-8F00-9BFE462B1D64",
+          "id": "67CCC967-897C-4534-8614-F5B8812CAD74",
           "positionName": "Vocals",
           "personName": "Jo Park",
           "status": "pending",
@@ -2219,7 +2236,7 @@
           "teamName": "Band"
         },
         {
-          "id": "899C3460-F338-4A0A-AD44-36527190C13B",
+          "id": "B547334D-A207-4D6E-85CC-6BD0998C0B29",
           "positionName": "Vocals",
           "personName": "Kit Moss",
           "status": "declined",
@@ -2254,7 +2271,7 @@
       "defaultPeopleRosterID": "BBBBBBBB-0000-0000-0000-000000000001",
       "tileGroups": [
         {
-          "id": "FD6903A4-6898-4992-B6B9-FBF890E8B28E",
+          "id": "56C2D05C-2AFB-4737-BBFF-653F224BF164",
           "name": "Front",
           "color": {
             "red": 1,
@@ -2263,14 +2280,14 @@
             "alpha": 1
           },
           "tileIds": [
-            "690F1D9B-BC40-4790-AA42-55A142D4DA50",
-            "6550634E-6809-4F84-9E8A-5E79D83A8031"
+            "486E254E-BAA2-490C-BAA6-0B3C74D16C20",
+            "4F4BCE21-559A-4403-ABF4-94446BE5459E"
           ]
         }
       ]
     },
     {
-      "id": "7F0DE565-93E3-4E7E-8AB1-913DF5B4D06C",
+      "id": "69720B14-0BC0-4C0A-8AB1-6B46226210ED",
       "name": "Tab 2",
       "tiles": [],
       "automationMode": "universal",
@@ -2340,12 +2357,12 @@
   "selectedTabIndex": 0,
   "canvasGuides": [
     {
-      "id": "E3703C71-6D3A-43C2-A7C9-A11F5239CA81",
+      "id": "434C6215-B966-4E58-8DC1-B301A2C7EB59",
       "orientation": "vertical",
       "position": 960
     },
     {
-      "id": "B2FC7202-26EE-4B9E-8454-F55B76E63BED",
+      "id": "E1AA704B-E62B-493F-BA74-B108FEE5392A",
       "orientation": "horizontal",
       "position": 540
     }

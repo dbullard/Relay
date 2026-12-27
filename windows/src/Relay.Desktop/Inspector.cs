@@ -278,16 +278,13 @@ public sealed class Inspector : UserControl
     private Control[] TextCards(ModuleModel module)
     {
         var settings = module.Settings;
-        var (text, formatted) = RichText.Read(settings["content"]);
-        var content = Ui.Field("Content", text, value => Set(settings, "content", value, "Edit Text"), multiline: true);
         return
         [
             Ui.Card("Title",
                 Ui.Field("Title", settings.Str("header") ?? "", value => Set(settings, "header", value.Length > 0 ? value : null, "Edit Text"), "Optional title (e.g. Notes)"),
                 Ui.Setting("Title background", Ui.Switch("Title background", settings.Bool("showsHeaderBackground") ?? true,
                     on => Set(settings, "showsHeaderBackground", on, "Change Text Settings")))),
-            Ui.Card("Content", content, formatted
-                ? Ui.Wrapped("Editing this text here removes colors or styles given to single words on the Mac.", 11) : null),
+            Ui.Card("Content", RichTextEditor.Rows(session, module, session.SelectedTile!)),
         ];
     }
 
