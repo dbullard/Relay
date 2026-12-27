@@ -59,6 +59,9 @@ public sealed class Gear
 
     /// <summary>What Overview tiles have to say. The window shows it.</summary>
     public WirelessAlerts Alerts { get; }
+
+    /// <summary>What the Overview tiles saw in Live Mode over the last hours.</summary>
+    public WirelessHistory History { get; } = new();
     public Action<IReadOnlyList<WirelessAlert>, bool> ShowAlerts { get; set; } = (_, _) => { };
 
     /// <summary>The mix Relay last cued on each KLANG processor. The processor doesn't say, so this is all there is to show.</summary>
@@ -78,7 +81,11 @@ public sealed class Gear
         Chargers = new(k => new(k, Network));
         Speech = speech ?? new(Connections, Path.Combine(AppSettings.Folder, "Speech"));
         Ndi = new(ndi ?? NdiRuntime.Lazily(), Network.Now, Network.Wait);
-        Alerts = new((alerts, sound) => ShowAlerts(alerts, sound));
+        Alerts = new((alerts, sound) =>
+        {
+            History.Record(alerts, Network.Now());
+            ShowAlerts(alerts, sound);
+        });
         var lines = new DigicoLines(Network);
         Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network, lines));
         Sharing = new(Connections, Network, lines) { KeepAwake = keepAwake ?? Awake.Keep };

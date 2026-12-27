@@ -64,6 +64,7 @@ public sealed class MainWindow : Window, IAutomationHost
         (Modules.Settings, Modules.People) = (settings, new(settings));
         Modules.ChooseFile = ChooseFile;
         Modules.SaveText = SaveText;
+        Modules.ShowSheet = sheet => modal.Show(sheet(modal.Close), modal.Close);
         Modules.Link ??= new LinkService(Modules.LinkStore, new Bonjour(), typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0");
         var files = new SharedFiles(Path.Combine(LinkStore.DefaultFolder, "SharedFiles"));
         Modules.SharedPicture = files.Copy;
