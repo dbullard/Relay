@@ -49,6 +49,12 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     protected abstract Task Test(T item);
     protected virtual Control? More => null;
 
+    /// <summary>Another button beside the one that adds.</summary>
+    protected virtual Button? Finder => null;
+
+    /// <summary>Something that takes the page's place until it's closed, such as a scan.</summary>
+    protected Control? Instead { get; set; }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -69,7 +75,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         if (now == listed) return;
         listed = now;
         foreach (var item in Items.Where(i => !tests.ContainsKey(i.Id))) Check(item);
-        if (editing is null) Refresh();
+        if (editing is null && Instead is null) Refresh();
     }
 
     protected async void Check(T item)
@@ -88,10 +94,10 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
             tests[item.Id] = (true, Math.Max(0, (int)(Gear.Network.Now() - started).TotalMilliseconds), null);
         }
         catch (GearException e) { tests[item.Id] = (false, 0, e.Message); }
-        if (VisualRoot is not null && editing is null) Refresh();
+        if (VisualRoot is not null && editing is null && Instead is null) Refresh();
     }
 
-    protected void Refresh() => Content = SettingsPanel.Frame(Title, Help, editing is { } item ? Editor(item) : List());
+    protected void Refresh() => Content = SettingsPanel.Frame(Title, Help, Instead ?? (editing is { } item ? Editor(item) : List()));
 
     private StackPanel List()
     {
@@ -99,7 +105,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         AutomationProperties.SetName(add, AddLabel);
         var rows = Ui.Column(4);
         foreach (var item in Items) rows.Children.Add(Row(item));
-        var card = Ui.Card(Heading, Ui.Split(Ui.Wrapped(Intro, 11), add), rows.Children.Count > 0 ? rows : Ui.Wrapped(Empty), Ui.Wrapped(Footnote, 11));
+        var card = Ui.Card(Heading, Ui.Split(Ui.Wrapped(Intro, 11), Finder is { } finder ? Ui.Row(8, finder, add) : add), rows.Children.Count > 0 ? rows : Ui.Wrapped(Empty), Ui.Wrapped(Footnote, 11));
         var page = Ui.Column(16, card);
         if (More is { } more) page.Children.Add(more);
         return page;
@@ -251,7 +257,20 @@ public sealed class ProPresenterSettingsPage(Gear gear) : ConnectionsPage<ProPre
         if (password is not null) Gear.Connections.SetSecret(item.Id, password);
     }
 
-    protected override Control More => Ui.Card("Polling",
+    /// <summary>Kept while the page is open, so drawing the page again doesn't start another search.</summary>
+    private FoundProPresenterCard? found;
+
+    protected override Control More
+    {
+        get
+        {
+            found ??= new(Gear, profile => Edit(profile, true));
+            (found.Parent as Panel)?.Children.Remove(found);
+            return Ui.Column(16, found, Polling);
+        }
+    }
+
+    private Border Polling => Ui.Card("Polling",
         Inspector.SliderRow("Every", Gear.ProPresenterInterval, 0.2, 5, 0.5, "s",
             v => Gear.Connections.EditSettings("proPresenterSettings", o => o["pollInterval"] = Math.Round(v, 1))),
         Ui.Wrapped("Relay can poll ProPresenter for status updates at this interval.", 11));

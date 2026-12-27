@@ -142,6 +142,23 @@ public sealed class Gear
         if (receiver.State.Channels.Count(c => c.Name is { } name && device.Hear(c.Number, name)) > 0) Connections.Put("devices", device);
     }
 
+    /// <summary>Asks a receiver that was just added what its channels are called, so tiles have names before Live Mode.</summary>
+    public async Task ReadNames(DeviceProfile device)
+    {
+        if (HoldShure(device) is not { } lease) return;
+        using (lease)
+            for (int i = 0; i < 50 && lease.Value.Error is null; i++)
+            {
+                await Network.Wait(TimeSpan.FromSeconds(0.1), default);
+                if (!lease.Value.IsConnected || lease.Value.State.Channels.All(c => c.Name is null)) continue;
+                // The names come one by one. By then they've all had time to.
+                await Network.Wait(TimeSpan.FromSeconds(1), default);
+                break;
+            }
+        // It may have been changed or removed meanwhile.
+        if (Connections.Device(device.Id) is { } now) Hear(now, lease.Value);
+    }
+
     /// <summary>The wireless channels of every receiver set up here, by receiver.</summary>
     public IReadOnlyList<GearChannel> Channels() =>
     [

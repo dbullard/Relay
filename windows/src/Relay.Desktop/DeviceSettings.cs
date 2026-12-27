@@ -11,6 +11,27 @@ namespace Relay.Desktop;
 public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfile>(gear)
 {
     private readonly Dictionary<string, string> untrusted = [];
+
+    protected override Button Finder
+    {
+        get
+        {
+            var find = Ui.Button(Ui.Row(6, Ui.Icon(Icons.Wireless, 12), Ui.Text("Scan Network…", 13, 500)), () =>
+            {
+                Instead = new NetworkScanView(Gear, Close, () => { Close(); Edit(New(), true); });
+                Refresh();
+            }, "Find consoles and wireless receivers on this network", 7, Ui.Fill);
+            AutomationProperties.SetName(find, "Scan Network…");
+            return find;
+
+            void Close()
+            {
+                Instead = null;
+                Refresh();
+                foreach (var item in Items) Check(item);
+            }
+        }
+    }
     private string? password;
 
     protected override string Kind => "devices";
@@ -18,13 +39,13 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
     protected override string Noun => "Device";
     protected override string AddLabel => "Add Device";
     protected override string Heading => "Devices";
-    protected override string Intro => "Add the mixers and wireless receivers Relay should talk to. Modules show their status.";
-    protected override string Empty => "No Devices Yet. Add a device by IP address.";
+    protected override string Intro => "Consoles and wireless receivers Relay can show and control. Click one to change its settings.";
+    protected override string Empty => "No Devices Yet. Scan your network to find mixers and wireless receivers, or add a device by IP address.";
     protected override string Footnote => "Click a device to edit it. This list stays on this PC: a dashboard only remembers which device each tile shows.";
 
     protected override Button Help => SettingsPanel.Help("How to add devices", "Add Devices",
         "Relay reads Shure and Sennheiser wireless, KLANG processors, and meters from X32, M32, WING and DiGiCo consoles.",
-        "1. Give this PC a wired connection to the same network as the device.\n2. Add the device with its IP address, and pick its model.\n3. On newer Shure receivers, allow third-party controls in the network menu.\n"
+        "1. Give this PC a wired connection to the same network as the device.\n2. Scan Network finds most of them. Add the rest by IP address, and pick their model.\n3. On newer Shure receivers, allow third-party controls in the network menu.\n"
         + "4. On a Sennheiser receiver, turn on third-party access where it has that setting.\n5. The first time, Windows may ask to let Relay through its firewall. Allow it, or answers can't come back.");
 
     protected override IReadOnlyList<DeviceProfile> Items =>
