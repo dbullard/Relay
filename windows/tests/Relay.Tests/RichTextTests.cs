@@ -223,7 +223,7 @@ public sealed partial class WindowTests
         Settle();
         Assert.Equal("abcd", RichText.Read(TextSettings["content"]).Text);
         var font = Find<ComboBox>("Font");
-        string family = font.Items.Cast<string>().First(f => f.StartsWith("Liberation Serif") || f.StartsWith("DejaVu Serif"));
+        string family = font.Items.Cast<string>().First(f => f is "Georgia" or "Times New Roman" or "Liberation Serif" or "DejaVu Serif");
         font.SelectedItem = family;
         Settle();
         var fonts = RichText.Read(TextSettings["content"]).Parts.Select(p => MacFont.From(p.Format)!).ToList();
