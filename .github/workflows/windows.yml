@@ -59,12 +59,12 @@ jobs:
           if ($app.MainWindowTitle -ne "Relay") { throw "No window. Title: '$($app.MainWindowTitle)'" }
           Stop-Process -Id $app.Id
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: Relay-Windows-x64
           path: windows/publish
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: Screenshots
