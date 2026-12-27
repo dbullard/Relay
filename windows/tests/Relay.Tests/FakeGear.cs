@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using Relay.Core;
 using Relay.Core.Gear;
 
 namespace Relay.Tests;
@@ -29,6 +30,11 @@ public sealed class FakeGear : HttpMessageHandler
     /// <summary>Everything sent over those, as text.</summary>
     public ConcurrentQueue<string> Heard { get; } = [];
 
+    /// <summary>What a scan finds: the networks this computer is on, what's on offer over Bonjour, and ports other apps have taken.</summary>
+    public List<Subnet> Networks { get; } = [];
+    public List<FoundService> Services { get; } = [];
+    public HashSet<int> TakenPorts { get; } = [];
+
     public GearNetwork Network { get; }
 
     public FakeGear() => Network = new(this)
@@ -49,7 +55,39 @@ public sealed class FakeGear : HttpMessageHandler
         OpenTcp = (endpoint, _) => Tcp.TryGetValue($"{endpoint}", out var talk) ? Task.FromResult<Stream>(new TalkingStream(talk, Heard)) : Lines.Keys.Any(k => k.StartsWith($"{endpoint}/", StringComparison.Ordinal))
             ? Task.FromResult<Stream>(new LineStream(path => Lines.GetValueOrDefault($"{endpoint}/{path}")))
             : throw new SocketException((int)SocketError.ConnectionRefused),
+        Networks = () => [.. Networks],
+        Browse = types => new FakeBrowser([.. Services.Where(s => types.Contains(s.Type))]),
+        OpenPort = choice => TakenPorts.Contains(choice.Port) ? throw new GearException("taken") : new FakePort(this, choice.Port == 0 ? 50001 : choice.Port),
     };
+
+    private sealed record FakeBrowser(IReadOnlyList<FoundService> Found) : IServiceBrowser
+    {
+        public event Action? Changed { add { } remove { } }
+        public void Dispose() { }
+    }
+
+    /// <summary>A message to everyone, or to a group, reaches all the pretend gear that listens on that port.</summary>
+    private sealed class FakePort(FakeGear gear, int port) : IOpenPort
+    {
+        private readonly Channel<(byte[], IPEndPoint)> incoming = Channel.CreateUnbounded<(byte[], IPEndPoint)>();
+        public int LocalPort => port;
+
+        public Task Send(ReadOnlyMemory<byte> data, IPEndPoint to, CancellationToken stop)
+        {
+            gear.Heard.Enqueue(Encoding.Latin1.GetString(data.Span));
+            bool everyone = to.Address.GetAddressBytes() is [_, _, _, 255] or [>= 224, ..];
+            foreach (var (address, answer) in gear.Udp)
+            {
+                var listener = IPEndPoint.Parse(address);
+                if (listener.Port != to.Port || (!everyone && !listener.Address.Equals(to.Address))) continue;
+                foreach (byte[] reply in answer(data.ToArray())) incoming.Writer.TryWrite((reply, listener));
+            }
+            return Task.CompletedTask;
+        }
+
+        public async Task<(byte[] Data, IPEndPoint From)> Receive(CancellationToken stop) => await incoming.Reader.ReadAsync(stop);
+        public void Dispose() { }
+    }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
     {
@@ -146,6 +184,7 @@ public sealed class FakeGear : HttpMessageHandler
         Udp[$"{host}:10023"] = data =>
         {
             string address = Encoding.ASCII.GetString(data).Split('\0')[0];
+            if (address == "/xinfo") return [Osc(address, host, "FOH", "X32RACK", "4.06")];
             if (address == "/meters")
             {
                 var blob = new byte[4 + 4 * 96];
