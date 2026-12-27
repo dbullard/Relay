@@ -34,7 +34,7 @@ In the tile's settings you choose which columns show and how the rundown fits th
 
 ## Planning Center LIVE
 
-Follows the tab's plan in Planning Center LIVE: the item that's on now, a countdown, what's next and how the service is running against time. It reads LIVE through the Planning Center API with your sign-in, so there's no web page to log into and nothing to click. Relay only follows LIVE; whoever runs the service still moves it on in Planning Center.
+Follows the tab's plan in Planning Center LIVE: the item that's on now, a countdown, what's next and how the service is running against time. It reads LIVE through the Planning Center API with your sign-in, so there's no web page to log into. It only follows LIVE unless you turn on its Next and Back buttons.
 
 ### Setup
 1. Connect Planning Center in `Relay > Settings` → **Planning Center**.
@@ -44,6 +44,11 @@ Follows the tab's plan in Planning Center LIVE: the item that's on now, a countd
 ### Features
 - **Countdown:** Count down the item's full planned length, to its planned end time in this service, or to the time it must end for the whole service to finish on time. The countdown turns orange in the warning window you choose, then red and counts up once the item runs over. An item with no planned length counts up instead.
 - **Next item, service clock and who's running LIVE:** Each can be turned off. Short tiles drop the item description first, then the service clock, then the next item.
+- **Next and Back buttons:** Off until you turn them on under **Control** in the tile's settings. They work in Live Mode.
+  - **Control:** One person controls LIVE at a time. The tile says who, with **Take control** if your Planning Center account is allowed to. Relay never takes control by itself, and asks first if it would take it from someone. The raised-hand button releases it.
+  - **Moving on:** **Next** names the item it goes to. If LIVE moved since the tile last showed it, or your connection was too slow, the press is ignored and the tile says why.
+  - **Automations:** [LIVE item changed](../nodes/triggers.md) triggers fire once Planning Center confirms the move, including when you press Back. If you press Next twice within a trigger's cooldown (2 seconds by default), that trigger fires only for the first.
+  - **Who can use it:** Administrators, editors, and people given LIVE control in the service type's settings. Only administrators can take control from someone else.
 - **Updates:** Relay checks LIVE every 2–10 seconds (5 by default), while the countdown ticks every second. Every tile, trigger and value on one Mac shares a single check per plan, checks less often while LIVE isn't running, and slows down when Planning Center asks it to.
 - **Values:** While a plan is followed, its tab publishes `planningcenter:<tab>:live:` values: `running`, `current_title`, `current_type`, `next_title`, `controller`, `service_time`, `remaining`, `remaining_seconds`, `elapsed_seconds`, `overrun` and `drift_seconds`.
 

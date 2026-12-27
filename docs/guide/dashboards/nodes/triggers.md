@@ -79,7 +79,7 @@ Fires on a Planning Center event for the tab's plan.
   - **Plan updated:** the plan was loaded or refreshed in Relay. Triggers made before LIVE events keep this event.
   
   An optional item filter limits the trigger to one item (like "Sermon"). Cooldown defaults to 2 seconds.
-- **Features:** Fire a lighting cue or a notification when the sermon goes live in Planning Center, or warn the stage when an item runs long. Relay checks LIVE every few seconds, so a LIVE event can arrive up to about 5 seconds after the change. It isn't for cues that need frame accuracy.
+- **Features:** Fire a lighting cue or a notification when the sermon goes live in Planning Center, or warn the stage when an item runs long. Relay checks LIVE every few seconds, so a LIVE event can arrive up to about 5 seconds after the change. A move made with a LIVE tile's Next or Back button arrives in about a second. It isn't for cues that need frame accuracy.
 
 ## Value `Preview`
 

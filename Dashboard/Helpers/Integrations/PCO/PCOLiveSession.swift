@@ -4,7 +4,8 @@
 //
 //  Planning Center Services LIVE read through the documented API: which item a LIVE
 //  controller is on, what's next, who's running it, and the timing maths a LIVE tile shows.
-//  Relay only follows LIVE here; it never advances or takes control.
+//  Relay moves LIVE on or takes control only when someone presses a LIVE tile's buttons
+//  (`PCOLiveStatusService.perform`).
 //
 
 import Foundation
@@ -29,9 +30,12 @@ struct PCOLiveState: Equatable {
     let currentItemTimeLength: Int?
     let nextItemID: String?
     let controller: Controller?
-    /// What the signed-in person may do in LIVE (Relay doesn't act on these yet).
+    /// What the signed-in person is allowed to do in LIVE. True while nobody controls it too,
+    /// so it doesn't say who's in control: `controller` does.
     let canControl: Bool
     let canTakeControl: Bool
+    /// The LIVE resource's own id, for its actions.
+    let liveID: String?
 
     var isRunning: Bool { currentItemID != nil }
 
@@ -47,7 +51,7 @@ struct PCOLiveState: Equatable {
 
     init(
         currentItemID: String?, currentStartedAt: Date?, planTimeID: String?, currentItemTimeLength: Int?,
-        nextItemID: String?, controller: Controller?, canControl: Bool, canTakeControl: Bool
+        nextItemID: String?, controller: Controller?, canControl: Bool, canTakeControl: Bool, liveID: String? = nil
     ) {
         self.currentItemID = currentItemID
         self.currentStartedAt = currentStartedAt
@@ -57,6 +61,7 @@ struct PCOLiveState: Equatable {
         self.controller = controller
         self.canControl = canControl
         self.canTakeControl = canTakeControl
+        self.liveID = liveID
     }
 
     /// Missing pieces read as "not there", never as an error: the response shape isn't
@@ -100,7 +105,8 @@ struct PCOLiveState: Equatable {
             nextItemID: currentItemID == nil ? nil : singleID(nextTime, "item"),
             controller: controller,
             canControl: PCOLiveState.bool(attributes["can_control"]),
-            canTakeControl: PCOLiveState.bool(attributes["can_take_control"])
+            canTakeControl: PCOLiveState.bool(attributes["can_take_control"]),
+            liveID: envelope.data?.id
         )
     }
 
@@ -135,6 +141,81 @@ struct PCOLiveState: Equatable {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+    }
+}
+
+// MARK: - Running LIVE
+
+/// What a LIVE tile's buttons ask Planning Center to do.
+enum PCOLiveCommand: Equatable {
+    case next, previous, takeControl, releaseControl
+
+    var isMove: Bool { self == .next || self == .previous }
+
+    /// The documented action under `…/live/{id}/`. Control has only a toggle, so `perform`
+    /// reads who has it first.
+    var action: String {
+        switch self {
+        case .next: return "go_to_next_item"
+        case .previous: return "go_to_previous_item"
+        case .takeControl, .releaseControl: return "toggle_control"
+        }
+    }
+}
+
+/// Who controls LIVE, as the signed-in person sees it.
+enum PCOLiveControl: Equatable {
+    /// Relay hasn't learned who is signed in yet.
+    case unknown
+    case mine
+    case nobody(canTake: Bool)
+    case someoneElse(name: String, canTake: Bool)
+
+    init(state: PCOLiveState, myPersonID: String?) {
+        guard let myPersonID else {
+            self = .unknown
+            return
+        }
+        guard let controller = state.controller else {
+            self = .nobody(canTake: state.canControl || state.canTakeControl)
+            return
+        }
+        if controller.personID == myPersonID {
+            self = .mine
+        } else {
+            self = .someoneElse(name: controller.name.isEmpty ? "Someone else" : controller.name,
+                                canTake: state.canTakeControl)
+        }
+    }
+}
+
+enum PCOLiveCommandError: LocalizedError, Equatable {
+    case notInControl
+    case notAllowed
+    case liveAlreadyMoved
+    case controllerChanged
+    /// Planning Center was slow, so the press was dropped before it was sent.
+    case tooLate
+    case refused(status: Int)
+    /// Sent, but LIVE doesn't show it: it may or may not have worked.
+    case unconfirmed
+
+    var errorDescription: String? {
+        switch self {
+        case .notInControl: return "You don\u{2019}t control LIVE any more, so nothing was moved."
+        case .notAllowed: return "Your Planning Center account can\u{2019}t take control of this LIVE."
+        case .liveAlreadyMoved: return "LIVE had already moved, so this press was ignored."
+        case .controllerChanged: return "Someone else took control first. Check who\u{2019}s running LIVE."
+        case .tooLate: return "Planning Center was too slow, so this press wasn\u{2019}t sent."
+        case .refused(let status):
+            switch status {
+            case 401, 403: return "Planning Center refused. Check that you\u{2019}re allowed to control LIVE."
+            case 404: return "Planning Center has no LIVE to control for this plan."
+            case 429: return "Planning Center asked Relay to slow down. Wait a moment, then press again."
+            default: return "Planning Center refused (error \(status)). LIVE hasn\u{2019}t moved."
+            }
+        case .unconfirmed: return "Couldn\u{2019}t confirm that. Check LIVE before pressing again."
+        }
     }
 }
 

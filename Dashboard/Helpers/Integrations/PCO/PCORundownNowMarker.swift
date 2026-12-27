@@ -247,7 +247,8 @@ extension Notification.Name {
 
 /// Follows Planning Center LIVE for each plan something on this computer shows (a LIVE tile,
 /// the rundown's "now" marker, a LIVE automation trigger): one poll per plan however many
-/// subscribe, and only while one does. Relay only reads LIVE; it never advances it.
+/// subscribe, and only while one does. It changes LIVE only through `perform`, for a press on a
+/// LIVE tile's buttons.
 @MainActor
 final class PCOLiveStatusService: ObservableObject {
     static let shared = PCOLiveStatusService()
@@ -280,6 +281,23 @@ final class PCOLiveStatusService: ObservableObject {
     /// Why each plan's last poll failed, cleared on success.
     @Published private(set) var lastErrors: [String: String] = [:]
 
+    /// The signed-in person, once a tile with LIVE buttons has asked.
+    @Published private(set) var myPersonID: String?
+    /// Plans with a button press on its way to Planning Center.
+    @Published private(set) var busyKeys: Set<String> = []
+    /// Why each plan's last button press didn't work; cleared by the next press or item.
+    @Published private(set) var commandErrors: [String: String] = [:]
+
+    /// Raised around each press, so a poll that began before it can't put the old item back
+    /// (which would fire the automations for both items again).
+    private var stateGenerations: [String: Int] = [:]
+    /// A press isn't sent after waiting this long.
+    static let commandDeadline: TimeInterval = 6
+    /// A press trusts what the last check said for this long, and asks again after that.
+    static let commandFreshness: TimeInterval = 2.5
+    /// Waits before each look at whether a press took effect.
+    var confirmDelays: [TimeInterval] = [0, 0.3, 0.7, 1.5]
+
     /// Subscriber token -> (plan key, wanted interval).
     private var subscriptions: [UUID: (key: String, interval: TimeInterval)] = [:]
     private var pollTasks: [String: Task<Void, Never>] = [:]
@@ -292,6 +310,15 @@ final class PCOLiveStatusService: ObservableObject {
     var fetchOutline: (_ serviceTypeID: String, _ planID: String) async throws -> PCOLivePlanOutline = { serviceTypeID, planID in
         let itemsAndTimes = try await PCOLiveStatusService.makeDefaultClient().fetchItemsAndTimes(serviceTypeID: serviceTypeID, planID: planID)
         return PCOLivePlanOutline(itemsAndTimes: itemsAndTimes)
+    }
+    var fetchMyPersonID: () async throws -> String = {
+        try await PCOLiveStatusService.makeDefaultClient().fetchMyPersonID()
+    }
+    var sendCommand: (_ command: PCOLiveCommand, _ serviceTypeID: String, _ planID: String, _ liveID: String, _ deadline: Date) async throws -> Void = {
+        command, serviceTypeID, planID, liveID, deadline in
+        try await PCOLiveStatusService.makeDefaultClient().sendLiveAction(
+            command, serviceTypeID: serviceTypeID, planID: planID, liveID: liveID, deadline: deadline
+        )
     }
     var now: () -> Date = Date.init
 
@@ -350,6 +377,7 @@ final class PCOLiveStatusService: ObservableObject {
         outlineFetchedAt[key] = nil
         lastSuccessAt[key] = nil
         lastErrors[key] = nil
+        commandErrors[key] = nil
     }
 
     var subscribedKeys: Set<String> { Set(subscriptions.values.map(\.key)) }
@@ -362,11 +390,15 @@ final class PCOLiveStatusService: ObservableObject {
     /// One poll; returns how long to wait before the next.
     func pollOnce(key: String) async -> TimeInterval {
         guard let parts = Self.parts(of: key) else { return Self.failureInterval }
+        guard !busyKeys.contains(key) else { return Self.fastestInterval }
+        let generation = stateGenerations[key, default: 0]
         do {
             let state = try await fetchState(parts.serviceTypeID, parts.planID)
             guard subscribedKeys.contains(key) else { return Self.pollInterval }
             await refreshOutlineIfNeeded(key: key, parts: parts, state: state)
             guard subscribedKeys.contains(key) else { return Self.pollInterval }
+            // A button press overtook this check: what it read may be from before the press.
+            guard stateGenerations[key, default: 0] == generation else { return Self.fastestInterval }
             apply(state, for: key)
             lastSuccessAt[key] = now()
             if lastErrors[key] != nil { lastErrors[key] = nil }
@@ -381,6 +413,119 @@ final class PCOLiveStatusService: ObservableObject {
             if currentItems[key] != .notRunning { currentItems[key] = .notRunning }
             return Self.failureInterval
         }
+    }
+
+    // MARK: Running LIVE
+
+    func control(for key: String) -> PCOLiveControl? {
+        states[key].map { PCOLiveControl(state: $0, myPersonID: myPersonID) }
+    }
+
+    /// Looks up who is signed in. Asked again whenever a tile with buttons appears, since the
+    /// account can change.
+    func refreshMyPersonID() async {
+        guard let id = try? await fetchMyPersonID(), !Task.isCancelled else { return }
+        if myPersonID != id { myPersonID = id }
+    }
+
+    /// Forgets who is signed in, after signing out.
+    func forgetMyPersonID() {
+        if myPersonID != nil { myPersonID = nil }
+    }
+
+    /// One press of a LIVE tile's button. `seen` is what the tile showed when it was pressed:
+    /// if LIVE has moved or changed hands since, nothing is sent. LIVE's new item is read back
+    /// and stored like any check, which is what fires "LIVE item changed" automations, so they
+    /// run only for a move Planning Center confirms.
+    func perform(_ command: PCOLiveCommand, for key: String, seen: PCOLiveState) async {
+        guard let parts = Self.parts(of: key), !busyKeys.contains(key) else { return }
+        let deadline = now().addingTimeInterval(Self.commandDeadline)
+        busyKeys.insert(key)
+        stateGenerations[key, default: 0] += 1
+        commandErrors[key] = nil
+        defer {
+            stateGenerations[key, default: 0] += 1
+            busyKeys.remove(key)
+        }
+        do {
+            try await run(command, key: key, parts: parts, seen: seen, deadline: deadline)
+        } catch {
+            guard subscribedKeys.contains(key) else { return }
+            commandErrors[key] = (error as? PCOLiveCommandError)?.errorDescription
+                ?? "Couldn\u{2019}t reach Planning Center, so nothing was sent."
+        }
+    }
+
+    private func run(
+        _ command: PCOLiveCommand, key: String, parts: (serviceTypeID: String, planID: String),
+        seen: PCOLiveState, deadline: Date
+    ) async throws {
+        let me: String
+        if let myPersonID {
+            me = myPersonID
+        } else {
+            me = try await fetchMyPersonID()
+            myPersonID = me
+        }
+
+        let before: PCOLiveState
+        if command.isMove, lastErrors[key] == nil, let known = states[key], let checkedAt = lastSuccessAt[key],
+           now().timeIntervalSince(checkedAt) < Self.commandFreshness {
+            before = known
+        } else {
+            before = try await readState(key: key, parts: parts)
+        }
+
+        switch command {
+        case .next, .previous:
+            guard before.controller?.personID == me else { throw PCOLiveCommandError.notInControl }
+            guard before.currentItemID == seen.currentItemID, before.planTimeID == seen.planTimeID else {
+                throw PCOLiveCommandError.liveAlreadyMoved
+            }
+        case .takeControl:
+            // Planning Center only has a toggle: sending it now would give control away.
+            if before.controller?.personID == me { return }
+            guard before.controller?.personID == seen.controller?.personID else { throw PCOLiveCommandError.controllerChanged }
+            guard before.canTakeControl || (before.controller == nil && before.canControl) else { throw PCOLiveCommandError.notAllowed }
+        case .releaseControl:
+            guard before.controller?.personID == me else { return }
+        }
+
+        func tookEffect(_ after: PCOLiveState) -> Bool {
+            switch command {
+            case .next, .previous:
+                return after.currentItemID != before.currentItemID || after.planTimeID != before.planTimeID
+                    || after.currentStartedAt != before.currentStartedAt
+            case .takeControl: return after.controller?.personID == me
+            case .releaseControl: return after.controller?.personID != me
+            }
+        }
+
+        do {
+            try await sendCommand(command, parts.serviceTypeID, parts.planID, before.liveID ?? parts.planID, deadline)
+        } catch let error as PCOLiveCommandError {
+            throw error
+        } catch {
+            // The connection failed on the way, so it may still have arrived: look, never resend.
+        }
+
+        for delay in confirmDelays {
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            if let after = try? await readState(key: key, parts: parts), tookEffect(after) { return }
+        }
+        throw PCOLiveCommandError.unconfirmed
+    }
+
+    /// Reads and stores LIVE for a press.
+    private func readState(key: String, parts: (serviceTypeID: String, planID: String)) async throws -> PCOLiveState {
+        let state = try await fetchState(parts.serviceTypeID, parts.planID)
+        guard subscribedKeys.contains(key) else { return state }
+        await refreshOutlineIfNeeded(key: key, parts: parts, state: state)
+        guard subscribedKeys.contains(key) else { return state }
+        apply(state, for: key)
+        lastSuccessAt[key] = now()
+        if lastErrors[key] != nil { lastErrors[key] = nil }
+        return state
     }
 
     private func refreshOutlineIfNeeded(key: String, parts: (serviceTypeID: String, planID: String), state: PCOLiveState) async {
@@ -403,6 +548,7 @@ final class PCOLiveStatusService: ObservableObject {
         let previous = states[key]
         if previous != state { states[key] = state }
         if currentItems[key] != state.currentItem { currentItems[key] = state.currentItem }
+        if let previous, previous.currentItemID != state.currentItemID, commandErrors[key] != nil { commandErrors[key] = nil }
 
         if let previous, previous.currentItemID != state.currentItemID, let itemID = state.currentItemID,
            let parts = Self.parts(of: key) {

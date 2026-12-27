@@ -121,6 +121,54 @@ final class PCOTokenRefreshTests: XCTestCase {
         XCTAssertEqual(PCOStubProtocol.itemOffsets, [nil, "100"])
     }
 
+    // MARK: - LIVE actions
+
+    /// A LIVE action is a POST to the documented path; a 401 (not run) is retried once.
+    func testLiveActionPostsAndRetriesOnlyAfterA401() async throws {
+        store.saveTokens(OAuthTokens(accessToken: "old", refreshToken: "r1", expiresAt: Date().addingTimeInterval(3600)))
+        refresher.newTokens = OAuthTokens(accessToken: "new", refreshToken: "r2", expiresAt: Date().addingTimeInterval(7200))
+        PCOStubProtocol.acceptedToken = "new"
+        PCOStubProtocol.liveActionStatus = 200
+
+        try await makeClient().sendLiveAction(.next, serviceTypeID: "7", planID: "9", liveID: "9", deadline: Date().addingTimeInterval(30))
+
+        XCTAssertEqual(PCOStubProtocol.sentTokens, ["old", "new"])
+        XCTAssertEqual(PCOStubProtocol.liveActions, ["POST /services/v2/service_types/7/plans/9/live/9/go_to_next_item"])
+    }
+
+    func testLiveActionIsSentOnceWhenRefusedOrUnclear() async throws {
+        store.saveTokens(OAuthTokens(accessToken: "good", refreshToken: "r1", expiresAt: Date().addingTimeInterval(3600)))
+        PCOStubProtocol.acceptedToken = "good"
+
+        PCOStubProtocol.liveActionStatus = 403
+        do {
+            try await makeClient().sendLiveAction(.previous, serviceTypeID: "7", planID: "9", liveID: "9", deadline: Date().addingTimeInterval(30))
+            XCTFail("Expected an error")
+        } catch {
+            XCTAssertEqual(error as? PCOLiveCommandError, .refused(status: 403))
+        }
+        PCOStubProtocol.liveActionStatus = 502
+        do {
+            try await makeClient().sendLiveAction(.previous, serviceTypeID: "7", planID: "9", liveID: "9", deadline: Date().addingTimeInterval(30))
+            XCTFail("Expected an error")
+        } catch {
+            XCTAssertNil(error as? PCOLiveCommandError, "a server error doesn't say the action was refused")
+        }
+        XCTAssertEqual(PCOStubProtocol.liveActions.count, 2)
+    }
+
+    func testLiveActionIsNotSentPastItsDeadline() async throws {
+        store.saveTokens(OAuthTokens(accessToken: "good", refreshToken: "r1", expiresAt: Date().addingTimeInterval(3600)))
+        PCOStubProtocol.acceptedToken = "good"
+        do {
+            try await makeClient().sendLiveAction(.next, serviceTypeID: "7", planID: "9", liveID: "9", deadline: Date().addingTimeInterval(-1))
+            XCTFail("Expected an error")
+        } catch {
+            XCTAssertEqual(error as? PCOLiveCommandError, .tooLate)
+        }
+        XCTAssertEqual(PCOStubProtocol.sentTokens, [])
+    }
+
     private static func itemsPage(ids: ClosedRange<Int>, songID: String) -> String {
         let items = ids.map { #"{"id":"\#($0)","type":"Item","attributes":{"title":"Item \#($0)","sequence":\#($0)}}"# }
         let song = #"{"id":"\#(songID)","type":"Song","attributes":{"title":"Song"}}"#
@@ -165,6 +213,9 @@ nonisolated final class PCOStubProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) private static var _sentTokens: [String] = []
     nonisolated(unsafe) private static var _itemOffsets: [String?] = []
 
+    nonisolated(unsafe) private static var _liveActionStatus = 200
+    nonisolated(unsafe) private static var _liveActions: [String] = []
+
     private static func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
 
     static var acceptedToken: String {
@@ -183,6 +234,11 @@ nonisolated final class PCOStubProtocol: URLProtocol, @unchecked Sendable {
         get { locked { _itemPages } }
         set { locked { _itemPages = newValue } }
     }
+    static var liveActionStatus: Int {
+        get { locked { _liveActionStatus } }
+        set { locked { _liveActionStatus = newValue } }
+    }
+    static var liveActions: [String] { locked { _liveActions } }
     static var sentTokens: [String] { locked { _sentTokens } }
     static var itemOffsets: [String?] { locked { _itemOffsets } }
 
@@ -194,6 +250,8 @@ nonisolated final class PCOStubProtocol: URLProtocol, @unchecked Sendable {
             _itemPages = []
             _sentTokens = []
             _itemOffsets = []
+            _liveActionStatus = 200
+            _liveActions = []
         }
     }
 
@@ -207,6 +265,10 @@ nonisolated final class PCOStubProtocol: URLProtocol, @unchecked Sendable {
             Self._sentTokens.append(token)
             guard token == Self._acceptedToken else {
                 return (401, #"{"errors":[{"title":"Unauthorized"}]}"#)
+            }
+            if url.path.contains("/live/") {
+                Self._liveActions.append("\(self.request.httpMethod ?? "?") \(url.path)")
+                return (Self._liveActionStatus, "{}")
             }
             if url.path.hasSuffix("/items") {
                 let offset = URLComponents(url: url, resolvingAgainstBaseURL: false)?
