@@ -54,7 +54,7 @@ public sealed class YouTubeView(ModuleModel module, ModuleContext context) : Gea
             if (monitor.Error is null && !IsOld) return page;
             page.Opacity = 0.5;
             var badge = StatusBadge(monitor.Error is null ? "Stale" : "Offline", Age, monitor.Error is not null, 11);
-            var pill = new Border { Child = badge, Background = Ui.Solid, CornerRadius = new(99), Padding = new(8, 4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
+            var pill = new Border { Child = badge, Background = OnBlack.Solid, CornerRadius = new(99), Padding = new(8, 4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
             ToolTip.SetTip(pill, monitor.Error);
             return new Panel { Children = { page, pill } };
         }
@@ -63,27 +63,27 @@ public sealed class YouTubeView(ModuleModel module, ModuleContext context) : Gea
 
     private StackPanel Page(YouTubeStatus status)
     {
-        var title = Ui.Text(status.Title, 15, 600, Brushes.White);
+        var title = OnBlack.Text(status.Title, 15, 600, Brushes.White);
         (title.TextWrapping, title.MaxLines, title.TextTrimming) = (TextWrapping.Wrap, 2, TextTrimming.CharacterEllipsis);
         var pill = new Border
         {
-            Child = Ui.Text(status.Live.ToString().ToUpperInvariant(), 10.5, 700, Brushes.White), CornerRadius = new(99), Padding = new(10, 5), VerticalAlignment = VerticalAlignment.Top,
-            Background = status.Live switch { YouTubeLive.Live => LiveRed, YouTubeLive.Starting => Brushes.Orange, _ => Ui.White(0.18) },
+            Child = OnBlack.Text(status.Live.ToString().ToUpperInvariant(), 10.5, 700, Brushes.White), CornerRadius = new(99), Padding = new(10, 5), VerticalAlignment = VerticalAlignment.Top,
+            Background = status.Live switch { YouTubeLive.Live => LiveRed, YouTubeLive.Starting => Brushes.Orange, _ => OnBlack.White(0.18) },
         };
         var cards = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 12 };
         cards.Children.Add(Card("VIEWERS", status.Viewers?.ToString("N0", CultureInfo.CurrentCulture) ?? "Unavailable", LiveRed));
         var health = Card("HEALTH", status.Health.ToString(), status.Health switch
         {
-            YouTubeHealth.Good => Ui.Green, YouTubeHealth.Warning => Brushes.Orange, YouTubeHealth.Issue => Ui.Red, _ => Ui.White(0.22),
+            YouTubeHealth.Good => OnBlack.Green, YouTubeHealth.Warning => Brushes.Orange, YouTubeHealth.Issue => OnBlack.Red, _ => OnBlack.White(0.22),
         });
         Grid.SetColumn(health, 1);
         cards.Children.Add(health);
-        var page = Ui.Column(14, Ui.Split(Ui.Column(6, Ui.Row(5, Ui.Icon(Icons.PlaySquare, 12, Ui.White(0.74)), Ui.Text("YouTube", 11.5, 600, Ui.White(0.74))), title), pill), cards);
-        if (settings.ShowsDetails && status.Summary is { } summary) page.Children.Add(Ui.Wrapped(summary, 11.5, Ui.White(0.76)));
-        var foot = Ui.Split(Ui.Text($"Updated {status.At.LocalDateTime.ToString("t", CultureInfo.CurrentCulture)}", 10.5, 400, Ui.White(0.58)), new Panel());
+        var page = OnBlack.Column(14, OnBlack.Split(OnBlack.Column(6, OnBlack.Row(5, OnBlack.Icon(Icons.PlaySquare, 12, OnBlack.White(0.74)), OnBlack.Text("YouTube", 11.5, 600, OnBlack.White(0.74))), title), pill), cards);
+        if (settings.ShowsDetails && status.Summary is { } summary) page.Children.Add(OnBlack.Wrapped(summary, 11.5, OnBlack.White(0.76)));
+        var foot = OnBlack.Split(OnBlack.Text($"Updated {status.At.LocalDateTime.ToString("t", CultureInfo.CurrentCulture)}", 10.5, 400, OnBlack.White(0.58)), new Panel());
         if (!Context.IsLive)
         {
-            var open = Ui.Button(Ui.Row(5, Ui.Icon(Icons.ExternalLink, 11, Brushes.White), Ui.Text("Open", 11.5, 600, Brushes.White)), () => Context.Online.OpenBrowser(new(status.Url)), null, 6);
+            var open = OnBlack.Button(OnBlack.Row(5, OnBlack.Icon(Icons.ExternalLink, 11, Brushes.White), OnBlack.Text("Open", 11.5, 600, Brushes.White)), () => Context.Online.OpenBrowser(new(status.Url)), null, 6);
             Grid.SetColumn(open, 1);
             foot.Children.Add(open);
         }
@@ -93,20 +93,20 @@ public sealed class YouTubeView(ModuleModel module, ModuleContext context) : Gea
 
     private static Border Card(string label, string value, IBrush accent)
     {
-        var words = Ui.Text(value, 19, 600, Brushes.White);
+        var words = OnBlack.Text(value, 19, 600, Brushes.White);
         words.FontFeatures = FontFeatureCollection.Parse("tnum");
         return new()
         {
-            Padding = new(12), CornerRadius = new(12), Background = Ui.White(0.06), BorderBrush = accent is ISolidColorBrush b ? new SolidColorBrush(b.Color, 0.45 * b.Opacity) : accent, BorderThickness = new(1),
-            Child = Ui.Column(6, Ui.Text(label, 10.5, 700, Ui.White(0.6)), new Viewbox { Child = words, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }),
+            Padding = new(12), CornerRadius = new(12), Background = OnBlack.White(0.06), BorderBrush = accent is ISolidColorBrush b ? new SolidColorBrush(b.Color, 0.45 * b.Opacity) : accent, BorderThickness = new(1),
+            Child = OnBlack.Column(6, OnBlack.Text(label, 10.5, 700, OnBlack.White(0.6)), new Viewbox { Child = words, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left }),
         };
     }
 
     private static Viewbox Empty(string icon, string title, string message)
     {
-        var words = Ui.Wrapped(message, 11.5, Ui.White(0.72));
+        var words = OnBlack.Wrapped(message, 11.5, OnBlack.White(0.72));
         words.TextAlignment = TextAlignment.Center;
-        var column = Ui.Column(10, Ui.Icon(icon, 28, Ui.White(0.72)), Ui.Text(title, 14.5, 600, Brushes.White), words);
+        var column = OnBlack.Column(10, OnBlack.Icon(icon, 28, OnBlack.White(0.72)), OnBlack.Text(title, 14.5, 600, Brushes.White), words);
         foreach (var child in column.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
         column.MaxWidth = 320;
         return new() { Child = column, StretchDirection = StretchDirection.DownOnly };

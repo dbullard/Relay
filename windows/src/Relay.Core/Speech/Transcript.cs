@@ -122,11 +122,13 @@ public sealed class LineCutter
 
     private int? Next(string text)
     {
-        // The last word may still be growing, so a line only ends at a space.
-        for (int i = cut + 1; i < text.Length; i++)
-            if (text[i] == ' ' && text[i - 1] is '.' or '?' or '!' && i - cut >= ShortestSentence && i - cut <= Longest) return i;
+        // The last word may still be growing, so a line only ends at a space, or after a mark that has none after it in Chinese and Japanese.
+        for (int i = cut + ShortestSentence; i < text.Length && i - cut <= Longest; i++)
+            if (text[i - 1] is '。' or '？' or '！' || (text[i] == ' ' && text[i - 1] is '.' or '?' or '!' or '؟' or '।')) return i;
         if (text.Length - cut <= Longest) return null;
         int space = text.LastIndexOf(' ', cut + Longest, Longest);
-        return space > cut ? space : null;
+        if (space > cut) return space;
+        // Some languages have no spaces at all.
+        return cut + (char.IsHighSurrogate(text[cut + Longest - 1]) ? Longest - 1 : Longest);
     }
 }

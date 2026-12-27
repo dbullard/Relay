@@ -49,6 +49,12 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
     protected abstract Task Test(T item);
     protected virtual Control? More => null;
 
+    /// <summary>Another button beside the one that adds.</summary>
+    protected virtual Button? Finder => null;
+
+    /// <summary>Something that takes the page's place until it's closed, such as a scan.</summary>
+    protected Control? Instead { get; set; }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -68,8 +74,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         string now = string.Join('\n', Items.Select(i => i.Json.ToJsonString())) + Gear.Connections.Value(Kind + "Active");
         if (now == listed) return;
         listed = now;
-        foreach (var item in Items.Where(i => !tests.ContainsKey(i.Id))) Check(item);
-        if (editing is null) Refresh();
+        if (Done is null)
+            foreach (var item in Items.Where(i => !tests.ContainsKey(i.Id))) Check(item);
+        if (editing is null && Instead is null) Refresh();
     }
 
     protected async void Check(T item)
@@ -88,10 +95,10 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
             tests[item.Id] = (true, Math.Max(0, (int)(Gear.Network.Now() - started).TotalMilliseconds), null);
         }
         catch (GearException e) { tests[item.Id] = (false, 0, e.Message); }
-        if (VisualRoot is not null && editing is null) Refresh();
+        if (VisualRoot is not null && editing is null && Instead is null) Refresh();
     }
 
-    protected void Refresh() => Content = SettingsPanel.Frame(Title, Help, editing is { } item ? Editor(item) : List());
+    protected void Refresh() => Content = SettingsPanel.Frame(Title, Help, Instead ?? (editing is { } item ? Editor(item) : List()));
 
     private StackPanel List()
     {
@@ -99,7 +106,7 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         AutomationProperties.SetName(add, AddLabel);
         var rows = Ui.Column(4);
         foreach (var item in Items) rows.Children.Add(Row(item));
-        var card = Ui.Card(Heading, Ui.Split(Ui.Wrapped(Intro, 11), add), rows.Children.Count > 0 ? rows : Ui.Wrapped(Empty), Ui.Wrapped(Footnote, 11));
+        var card = Ui.Card(Heading, Ui.Split(Ui.Wrapped(Intro, 11), Finder is { } finder ? Ui.Row(8, finder, add) : add), rows.Children.Count > 0 ? rows : Ui.Wrapped(Empty), Ui.Wrapped(Footnote, 11));
         var page = Ui.Column(16, card);
         if (More is { } more) page.Children.Add(more);
         return page;
@@ -110,9 +117,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         var (name, detail) = (Describe(item).Name, Detail(item));
         var (color, word) = !IsOn(item) ? (Ui.White(0.2), "Disabled") : tests.GetValueOrDefault(item.Id) switch
         {
-            { Works: true } t => ((IBrush)Brushes.LimeGreen, $"Connected · {t.Milliseconds} ms"),
+            { Works: true } t => ((IBrush)Ui.Lime, $"Connected · {t.Milliseconds} ms"),
             { Works: false } => (Ui.Red, "Connection failed"),
-            _ => (Brushes.Yellow, "Testing…"),
+            _ => (Ui.Gold, "Testing…"),
         };
         var words = Ui.Column(2, Ui.Text(name, 13, 500), Ui.Text(detail, 11, 400, Ui.Secondary), Ui.Text(word, 11, 600, Ui.Secondary));
         if (IsOn(item) && tests.GetValueOrDefault(item.Id).Error is { } error) words.Children.Add(Ui.Wrapped(error, 11, Ui.Red));
@@ -122,6 +129,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         AutomationProperties.SetName(row, $"{name}, {detail}, {word}");
         return Ui.Split(row, Action(item));
     }
+
+    /// <summary>What to do once the one being added is saved or cancelled, when that's all the page was opened for.</summary>
+    protected Action? Done { get; init; }
 
     protected void Edit(T item, bool added)
     {
@@ -139,6 +149,11 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
             editing = null;
             Saved(item);
             Gear.Connections.Put(Kind, item);
+            if (Done is { } done)
+            {
+                done();
+                return;
+            }
             Check(item);
             Refresh();
         });
@@ -146,7 +161,12 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         var fields = Ui.Card(isNew ? $"Add {Noun}" : $"Edit {Noun}", Fields(item));
         fields.AddHandler(TextBox.TextChangedEvent, (_, _) => Allow());
         Allow();
-        var left = Ui.Row(8, Ui.Plain("Cancel", () => { editing = null; Refresh(); }));
+        var left = Ui.Row(8, Ui.Plain("Cancel", () =>
+        {
+            editing = null;
+            if (Done is { } done) done();
+            else Refresh();
+        }));
         if (!isNew) left.Children.Add(Ui.Plain("Delete", () => { editing = null; Gear.Connections.Remove(Kind, item.Id); }, Ui.Red));
         return Ui.Column(16, fields, Ui.Split(left, save));
     }
@@ -251,7 +271,20 @@ public sealed class ProPresenterSettingsPage(Gear gear) : ConnectionsPage<ProPre
         if (password is not null) Gear.Connections.SetSecret(item.Id, password);
     }
 
-    protected override Control More => Ui.Card("Polling",
+    /// <summary>Kept while the page is open, so drawing the page again doesn't start another search.</summary>
+    private FoundProPresenterCard? found;
+
+    protected override Control More
+    {
+        get
+        {
+            found ??= new(Gear, profile => Edit(profile, true));
+            (found.Parent as Panel)?.Children.Remove(found);
+            return Ui.Column(16, found, Polling);
+        }
+    }
+
+    private Border Polling => Ui.Card("Polling",
         Inspector.SliderRow("Every", Gear.ProPresenterInterval, 0.2, 5, 0.5, "s",
             v => Gear.Connections.EditSettings("proPresenterSettings", o => o["pollInterval"] = Math.Round(v, 1))),
         Ui.Wrapped("Relay can poll ProPresenter for status updates at this interval.", 11));

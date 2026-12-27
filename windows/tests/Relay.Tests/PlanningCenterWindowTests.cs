@@ -37,7 +37,7 @@ public sealed partial class WindowTests
     private void Pick(string menu, string choice)
     {
         var box = Find<ComboBox>(menu);
-        box.SelectedItem = box.Items.OfType<ComboBoxItem>().First(i => i.Content as string == choice);
+        box.SelectedItem = box.Items.First(i => (i as ComboBoxItem)?.Content as string == choice || i as string == choice);
         Settle();
     }
 

@@ -43,6 +43,9 @@ public sealed class RundownConfig(JsonObject? json)
     public const double SmallestScale = 0.3;
     private readonly JsonObject json = json ?? [];
 
+    /// <summary>These settings, to try something out on.</summary>
+    public JsonObject Copy() => (JsonObject)json.DeepClone();
+
     private bool Flag(string key, bool usual) => json.Bool(key) ?? usual;
     private string One(string key, params string[] known) => json.Str(key) is { } v && known.Contains(v) ? v : known[0];
     private IEnumerable<string> Names(string key) => (json.Arr(key) ?? []).Select(n => (n as JsonValue)?.TryGetValue(out string? s) == true ? s : null).OfType<string>();
@@ -147,6 +150,9 @@ public sealed class RundownConfig(JsonObject? json)
     public void SetWidthMode(RundownColumn c, string mode) => SetEntry("rundownColumnWidthModes", c.Name, mode == "fixed" ? null : mode);
     public void SetWraps(RundownColumn c, bool on) => SetListed("rundownWrappedColumns", c.Name, on);
 
+    /// <summary>Drops a column on another one: it takes that one's place, and the ones between move up or down.</summary>
+    public void Drop(RundownColumn c, RundownColumn onto) => Move(c, Order.ToList().IndexOf(onto));
+
     public void SetSummaryHidden(string field, bool hidden) => SetListed("summaryLineHidden", field, hidden);
 
     public void MoveSummary(string field, int to)
@@ -234,9 +240,36 @@ public sealed class RundownRow(JsonObject json)
         return rows.Skip(Math.Max(0, at)).Where(r => headers || !r.IsHeader).ToList();
     }
 
-    /// <summary>The operator's own note on an item, written in Relay for Mac.</summary>
+    /// <summary>The operator's own note on an item.</summary>
     public static string? MyNote(TabModel tab, string item) => tab.Json.Str("planID") is { } plan
         && tab.Json.Obj("pcoItemNotes")?.Obj("notesByPlanID")?.Obj(plan)?.Str(item) is { Length: > 0 } note ? note : null;
+
+    public static readonly TimeSpan NotesKeptFor = TimeSpan.FromDays(60);
+
+    /// <summary>Saves the note, or forgets it when there's no text. Notes on other plans go once they're 60 days old, as on the Mac.</summary>
+    public static void SetMyNote(JsonObject tab, string plan, string item, string text, DateTimeOffset now)
+    {
+        if (tab.Obj("pcoItemNotes") is not { } store) tab["pcoItemNotes"] = store = [];
+        // The Mac can't open a tab where either of these is missing.
+        if (store.Obj("notesByPlanID") is not { } notes) store["notesByPlanID"] = notes = [];
+        if (store.Obj("updatedAtByPlanID") is not { } dates) store["updatedAtByPlanID"] = dates = [];
+        if (notes.Obj(plan) is not { } own) notes[plan] = own = [];
+        text = text.Trim().ReplaceLineEndings("\n");
+        if (text.Length > 0) own[item] = text;
+        else own.Remove(item);
+        if (own.Count > 0) dates[plan] = PcoText.ToSaved(now);
+        else
+        {
+            notes.Remove(plan);
+            dates.Remove(plan);
+        }
+        foreach (string other in notes.Select(n => n.Key).Union(dates.Select(d => d.Key)).Where(k => k != plan).ToList())
+        {
+            if (PcoText.FromSaved(dates.Num(other)) is { } changed && changed >= now - NotesKeptFor) continue;
+            notes.Remove(other);
+            dates.Remove(other);
+        }
+    }
 
     public static string SingleLine(string text) =>
         string.Join(" · ", text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
@@ -272,6 +305,13 @@ public static class PcoName
         int start = words.Count - 1;
         while (start > 1 && Particles.Contains(words[start - 1])) start--;
         return string.Join(' ', words[start..]);
+    }
+
+    /// <summary>Everything before the last name.</summary>
+    public static string Given(string name)
+    {
+        var words = Words(name);
+        return words.Count < 2 ? words.FirstOrDefault() ?? "" : string.Join(' ', words[..^Last(name).Split(' ').Length]);
     }
 
     public static string Initials(string name)

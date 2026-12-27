@@ -104,7 +104,7 @@ public sealed class NdiView : GearView
         if (hasPicture && (away || Late is not null))
             layers.Children.Add(new Border
             {
-                Child = StatusBadge(away ? "Reconnecting" : "Stale", Late, false, 11), Background = Ui.Solid, CornerRadius = new(99), Padding = new(8, 4),
+                Child = StatusBadge(away ? "Reconnecting" : "Stale", Late, false, 11), Background = OnBlack.Solid, CornerRadius = new(99), Padding = new(8, 4),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             });
 
@@ -117,23 +117,23 @@ public sealed class NdiView : GearView
 
     private Border Header()
     {
-        var name = Ui.Text(settings.Name.Length > 0 ? settings.Name : "NDI Feed", 13, 600, Brushes.White);
+        var name = OnBlack.Text(settings.Name.Length > 0 ? settings.Name : "NDI Feed", 13, 600, Brushes.White);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         var quality = new Border
         {
-            Child = Ui.Text(settings.Quality.ToString().ToUpperInvariant(), 9.5, 700, Ui.White(0.96)), Padding = new(9, 5), CornerRadius = new(99), Background = new SolidColorBrush(Colors.Black, 0.38),
+            Child = OnBlack.Text(settings.Quality.ToString().ToUpperInvariant(), 9.5, 700, OnBlack.White(0.96)), Padding = new(9, 5), CornerRadius = new(99), Background = new SolidColorBrush(Colors.Black, 0.38),
         };
-        var title = new DockPanel { HorizontalSpacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { Ui.Icon(Icons.Wireless, 14, Brushes.White), name } };
+        var title = new DockPanel { HorizontalSpacing = 8, VerticalAlignment = VerticalAlignment.Center, Children = { OnBlack.Icon(Icons.Wireless, 14, Brushes.White), name } };
         return new()
         {
-            Child = Ui.Split(title, quality), Margin = new(14, 14, 14, 0), Padding = new(12, 8), CornerRadius = new(99), Background = new SolidColorBrush(Color.FromRgb(40, 40, 44), 0.8),
+            Child = OnBlack.Split(title, quality), Margin = new(14, 14, 14, 0), Padding = new(12, 8), CornerRadius = new(99), Background = new SolidColorBrush(Color.FromRgb(40, 40, 44), 0.8),
             VerticalAlignment = VerticalAlignment.Top,
         };
     }
 
     private Border Details(NdiStatus? status)
     {
-        var rows = Ui.Column(4, Row("Mode", settings.Quality.ToString()), Row("Scale", settings.Fills ? "Fill" : "Fit"), Row("FPS cap", $"{settings.Quality.Fps()}"));
+        var rows = OnBlack.Column(4, Row("Mode", settings.Quality.ToString()), Row("Scale", settings.Fills ? "Fill" : "Fit"), Row("FPS cap", $"{settings.Quality.Fps()}"));
         if (status is { HasPicture: true })
         {
             if (status.Fps > 0) rows.Children.Add(Row("FPS", $"{status.Fps:0.##}"));
@@ -146,7 +146,7 @@ public sealed class NdiView : GearView
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
         };
 
-        static StackPanel Row(string title, string value) => Ui.Row(8, Ui.Text(title.ToUpperInvariant(), 10, 400, Ui.White(0.55)), Ui.Text(value, 10, 400, Ui.White(0.88)));
+        static StackPanel Row(string title, string value) => OnBlack.Row(8, OnBlack.Text(title.ToUpperInvariant(), 10, 400, OnBlack.White(0.55)), OnBlack.Text(value, 10, 400, OnBlack.White(0.88)));
     }
 
     /// <summary>The tile's one message while there's no picture.</summary>
@@ -163,10 +163,10 @@ public sealed class NdiView : GearView
             _ when status.Failures > 0 => (Icons.Warning, "Reconnecting…", null),
             _ => (Icons.Wireless, "Connecting…", settings.Name),
         };
-        var column = Ui.Column(10, Ui.Icon(icon, 26, Ui.White(0.9)), Ui.Text(title, 14, 600, Brushes.White));
+        var column = OnBlack.Column(10, OnBlack.Icon(icon, 26, OnBlack.White(0.9)), OnBlack.Text(title, 14, 600, Brushes.White));
         if (hint is not null)
         {
-            var words = Ui.Wrapped(hint, 12, Ui.White(0.78));
+            var words = OnBlack.Wrapped(hint, 12, OnBlack.White(0.78));
             (words.TextAlignment, words.MaxWidth) = (TextAlignment.Center, 260);
             column.Children.Add(words);
         }

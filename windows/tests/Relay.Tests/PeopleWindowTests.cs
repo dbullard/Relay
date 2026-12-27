@@ -259,11 +259,11 @@ public sealed partial class WindowTests
         window.New(1920, 1080);
         string source = Path.Combine(folder, "Stage plot.pdf");
         await File.WriteAllBytesAsync(source, PeopleTests.TwoPages(), TestContext.Current.CancellationToken);
-        var got = Documents.Import(source, Path.Combine(folder, "kept"));
+        var got = await Documents.Import(source, Path.Combine(folder, "kept"));
         Assert.Equal(("Stage plot.pdf", 2), (got.Name, got.Pages));
         Assert.NotNull(got.Picture);
         File.WriteAllText(source, "hello");
-        Assert.Throws<IOException>(() => Documents.Import(source, folder));
+        await Assert.ThrowsAsync<IOException>(() => Documents.Import(source, folder));
 
         var module = ModuleModel.CreateDocument();
         var s = module.Obj("kind")!.Obj("document")!;

@@ -13,8 +13,6 @@ namespace Relay.Desktop;
 /// <summary>Where mics, in-ears and other gear are given to positions and people. Nothing changes until Save.</summary>
 public sealed class GearPanel : UserControl
 {
-    private static readonly IBrush Orange = new SolidColorBrush(Color.FromRgb(0xFF, 0x9F, 0x0A)).ToImmutable();
-
     private readonly GearDraft draft;
     private readonly IReadOnlyList<TeamMember> members;
     private readonly IReadOnlyList<(string Team, string Position)> catalog;
@@ -92,7 +90,7 @@ public sealed class GearPanel : UserControl
         if (always.Contains(GearItem.Mic)) parts.Add(With(GearItem.Mic) is 1 ? "1 mic" : $"{With(GearItem.Mic)} mics");
         if (always.Contains(GearItem.Iem)) parts.Add(With(GearItem.Iem) is 1 ? "1 IEM" : $"{With(GearItem.Iem)} IEMs");
         var line = Ui.Row(10, Ui.Text("Gear", 17, 700), Ui.Text(string.Join(" · ", parts), 13, 400, Ui.Secondary));
-        if (clashes.Count > 0) line.Children.Add(Ui.Text($"· {clashes.Count} {(clashes.Count == 1 ? "clash" : "clashes")}", 13, 400, Orange));
+        if (clashes.Count > 0) line.Children.Add(Ui.Text($"· {clashes.Count} {(clashes.Count == 1 ? "clash" : "clashes")}", 13, 400, Ui.Orange));
         var view = Ui.Segments([(false, "People", ""), (true, "Position Defaults", "")], defaults, picked => { defaults = picked; list.Offset = default; Refresh(); });
         view.HorizontalAlignment = HorizontalAlignment.Left;
         return Ui.Column(12, line, view);
@@ -115,7 +113,7 @@ public sealed class GearPanel : UserControl
         }
         var found = Found().ToList();
         Chip("noGear", "No Gear", found.Count(HasNone), Ui.Primary);
-        Chip("clashes", "Clashes", found.Count(Clashing), Orange);
+        Chip("clashes", "Clashes", found.Count(Clashing), Ui.Orange);
         return row;
     }
 
@@ -150,7 +148,7 @@ public sealed class GearPanel : UserControl
         {
             rows.Children.Add(Section(group.Key));
             foreach (var m in group.OrderBy(m => m.Position, order).ThenBy(m => m.Person, order))
-                rows.Children.Add(Row(Ui.Row(10, PeoplePhotos.Circle(m.Person, 30, photo(m), Ui.White(0.2)), Names(m.Person, m.Position)), draft.For(m, types, always).Select(b => Box(m, b)),
+                rows.Children.Add(Row(Ui.Row(10, PeoplePhotos.Circle(m.Person, 30, photo(m), Ui.White(0.2), ink: Ui.Secondary), Names(m.Person, m.Position)), draft.For(m, types, always).Select(b => Box(m, b)),
                     AddMenu([.. draft.For(m, types, always).Select(b => b.Type.Id)], m.Key, $"Add gear for {m.Person}", (type, item) => draft.SetPerson(m, type, null, item))));
         }
         return rows;
@@ -296,7 +294,7 @@ public sealed class GearPanel : UserControl
 
     private static TextBlock Caption(string text, Look look)
     {
-        var caption = Ui.Text(text, 10.5, 400, look switch { Look.Own => Ui.Accent, Look.Warning => Orange, _ => Ui.Secondary });
+        var caption = Ui.Text(text, 10.5, 400, look switch { Look.Own => Ui.Accent, Look.Warning => Ui.Orange, _ => Ui.Secondary });
         caption.TextTrimming = TextTrimming.CharacterEllipsis;
         return caption;
     }
@@ -304,7 +302,7 @@ public sealed class GearPanel : UserControl
     private Button MenuBox(string name, string title, string value, string caption, Look look, Action<ItemCollection> fill)
     {
         var shown = Ui.Text(value, 13, look is Look.Own or Look.Warning ? 600 : 400,
-            look switch { Look.Usual => Ui.Secondary, Look.Empty or Look.TurnedOff => Ui.White(0.48), Look.Warning when caption == "Receiver missing" => Orange, _ => Ui.Primary });
+            look switch { Look.Usual => Ui.Secondary, Look.Empty or Look.TurnedOff => Ui.White(0.48), Look.Warning when caption == "Receiver missing" => Ui.Orange, _ => Ui.Primary });
         shown.TextTrimming = TextTrimming.CharacterEllipsis;
         if (look == Look.TurnedOff) shown.TextDecorations = TextDecorations.Strikethrough;
         var lines = Ui.Column(1, Ui.Text(title.ToUpper(System.Globalization.CultureInfo.CurrentCulture), 10, 600, Ui.Tertiary), shown, Caption(caption, look));

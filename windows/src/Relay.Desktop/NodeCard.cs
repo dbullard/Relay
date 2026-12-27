@@ -14,13 +14,13 @@ public sealed class NodeCard : Panel
 {
     public const double CardWidth = 420, OutputGap = 24, ButtonGap = 34;
 
-    private static readonly IBrush NubFill = Ui.White(0.55), NubEdge = new SolidColorBrush(Colors.Black, 0.55).ToImmutable();
+    private static readonly IBrush NubFill = OnBlack.White(0.55), NubEdge = new SolidColorBrush(Colors.Black, 0.55).ToImmutable();
     public static readonly IBrush Orange = new SolidColorBrush(Color.FromRgb(0xFF, 0x9F, 0x0A)).ToImmutable(), Green = new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x58)).ToImmutable(),
         Purple = new SolidColorBrush(Color.FromRgb(0xBF, 0x5A, 0xF2)).ToImmutable();
 
     private readonly AutomationView view;
     private readonly Border outline, plate;
-    private readonly StackPanel body = Ui.Column(10), status = Ui.Column(6);
+    private readonly StackPanel body = OnBlack.Column(10), status = OnBlack.Column(6);
     private readonly Border full, brief;
     private readonly List<Action> live = [];
 
@@ -59,7 +59,7 @@ public sealed class NodeCard : Panel
         if (form.Build() is { } settings)
         {
             settings.IsEnabled = view.Session.CanEdit;
-            body.Children.Add(Ui.Divider());
+            body.Children.Add(OnBlack.Divider());
             body.Children.Add(settings);
         }
         if (node.Kind.Category == NodeCategory.Triggers && !graph.Downstream(node.Id).Any())
@@ -105,15 +105,15 @@ public sealed class NodeCard : Panel
 
     private StackPanel Header(AutomationGraph graph, string title, Color accent)
     {
-        var name = Ui.Text(title, 15, 600);
+        var name = OnBlack.Text(title, 15, 600);
         (name.TextTrimming, name.MaxWidth) = (TextTrimming.CharacterEllipsis, 210);
         var badge = new Border
         {
-            Child = Ui.Text(Badge(Node.Kind.Category), 9.5, 700, new SolidColorBrush(accent)), Padding = new(7, 3), CornerRadius = new(6), Background = Tint(accent, 0.18),
+            Child = OnBlack.Text(Badge(Node.Kind.Category), 9.5, 700, new SolidColorBrush(accent)), Padding = new(7, 3), CornerRadius = new(6), Background = Tint(accent, 0.18),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var left = Ui.Row(9, Ui.Icon(NodeIcons.Node(Node.Kind.Icon), 17, new SolidColorBrush(accent)), name, badge);
-        if (Node.Kind.Preview) left.Children.Add(new Border { Child = Ui.Text("PREVIEW", 9.5, 700, Ui.Secondary), Padding = new(7, 3), CornerRadius = new(6), Background = Ui.Fill, VerticalAlignment = VerticalAlignment.Center });
+        var left = OnBlack.Row(9, OnBlack.Icon(NodeIcons.Node(Node.Kind.Icon), 17, new SolidColorBrush(accent)), name, badge);
+        if (Node.Kind.Preview) left.Children.Add(new Border { Child = OnBlack.Text("PREVIEW", 9.5, 700, OnBlack.Secondary), Padding = new(7, 3), CornerRadius = new(6), Background = OnBlack.Fill, VerticalAlignment = VerticalAlignment.Center });
         Control right = new Panel();
         var (act, word) = Node.Kind.Category switch
         {
@@ -124,15 +124,15 @@ public sealed class NodeCard : Panel
         };
         if (act is not null)
         {
-            var run = Ui.Button(Ui.Row(5, Ui.Icon(Icons.Play, 9, Brushes.White, true), Ui.Text(word, 12, 600, Brushes.White)), act, null, 7, Ui.Accent);
+            var run = OnBlack.Button(OnBlack.Row(5, OnBlack.Icon(Icons.Play, 9, Brushes.White, true), OnBlack.Text(word, 12, 600, Brushes.White)), act, null, 7, OnBlack.Accent);
             AutomationProperties.SetName(run, $"{word} {title}");
             right = run;
         }
-        var column = Ui.Column(5, Ui.Split(left, right));
-        if (Node.Kind.Subtitle.Length > 0) column.Children.Add(Ui.Wrapped(Node.Kind.Subtitle, 11));
-        if (view.TabOf(graph, Node) is { } tab) column.Children.Insert(0, Ui.Row(5, Ui.Icon(Icons.Grid, 10, Ui.Secondary), Ui.Text(tab, 10.5, 600, Ui.Secondary)));
+        var column = OnBlack.Column(5, OnBlack.Split(left, right));
+        if (Node.Kind.Subtitle.Length > 0) column.Children.Add(OnBlack.Wrapped(Node.Kind.Subtitle, 11));
+        if (view.TabOf(graph, Node) is { } tab) column.Children.Insert(0, OnBlack.Row(5, OnBlack.Icon(Icons.Grid, 10, OnBlack.Secondary), OnBlack.Text(tab, 10.5, 600, OnBlack.Secondary)));
         if (!Node.Kind.OnWindows)
-            column.Children.Add(Note(Icons.Warning, "This node isn’t on Windows yet. Its settings and links are kept as they are for Relay for Mac.", Ui.Secondary));
+            column.Children.Add(Note(Icons.Warning, "This node isn’t on Windows yet. Its settings and links are kept as they are for Relay for Mac.", OnBlack.Secondary));
         return column;
     }
 
@@ -141,22 +141,22 @@ public sealed class NodeCard : Panel
         int links = graph.Links.Count(l => Relay.Core.Json.SameId(graph.FromNode(l), Node.Id) || Relay.Core.Json.SameId(graph.ToNode(l), Node.Id));
         var icon = new Border
         {
-            Width = 44, Height = 44, CornerRadius = new(11), Background = Tint(accent, 0.25), Child = Ui.Icon(NodeIcons.Node(Node.Kind.Icon), 24, new SolidColorBrush(accent)),
+            Width = 44, Height = 44, CornerRadius = new(11), Background = Tint(accent, 0.25), Child = OnBlack.Icon(NodeIcons.Node(Node.Kind.Icon), 24, new SolidColorBrush(accent)),
         };
-        var name = Ui.Text(title, 23, 700);
+        var name = OnBlack.Text(title, 23, 700);
         name.TextTrimming = TextTrimming.CharacterEllipsis;
         string category = Badge(Node.Kind.Category);
-        var words = Ui.Column(3, name, Ui.Text(category.Length > 0 ? category[..1] + category[1..].ToLowerInvariant() : "", 15, 500, Ui.Secondary),
-            Ui.Text(NodeForm.Brief(graph, Node) ?? (links == 0 ? "No linked items" : $"{links} linked connection{(links == 1 ? "" : "s")}"), 15, 400, Ui.Secondary));
+        var words = OnBlack.Column(3, name, OnBlack.Text(category.Length > 0 ? category[..1] + category[1..].ToLowerInvariant() : "", 15, 500, OnBlack.Secondary),
+            OnBlack.Text(NodeForm.Brief(graph, Node) ?? (links == 0 ? "No linked items" : $"{links} linked connection{(links == 1 ? "" : "s")}"), 15, 400, OnBlack.Secondary));
         foreach (var line in words.Children.OfType<TextBlock>()) (line.MaxWidth, line.TextTrimming, line.HorizontalAlignment) = (320, TextTrimming.CharacterEllipsis, HorizontalAlignment.Left);
         words.VerticalAlignment = VerticalAlignment.Center;
-        return Ui.Row(14, icon, words);
+        return OnBlack.Row(14, icon, words);
     }
 
     public static Control Note(string icon, string text, IBrush color)
     {
-        var words = Ui.Wrapped(text, 11, color);
-        var mark = Ui.Icon(icon, 12, color);
+        var words = OnBlack.Wrapped(text, 11, color);
+        var mark = OnBlack.Icon(icon, 12, color);
         mark.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(words, 1);
         return new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 6, Children = { mark, words } };
@@ -173,12 +173,12 @@ public sealed class NodeCard : Panel
         {
             var (text, icon, color) = now.Run switch
             {
-                NodeRun.Sending => ("Sending…", Icons.Refresh, Ui.Secondary), NodeRun.Sent => ("Sent", Icons.CheckCircle, Green),
-                NodeRun.Failed => ("Failed", Icons.Warning, Ui.Red), _ => ("Not Sent", Icons.PauseCircle, Orange),
+                NodeRun.Sending => ("Sending…", Icons.Refresh, OnBlack.Secondary), NodeRun.Sent => ("Sent", Icons.CheckCircle, Green),
+                NodeRun.Failed => ("Failed", Icons.Warning, OnBlack.Red), _ => ("Not Sent", Icons.PauseCircle, Orange),
             };
-            var detail = Ui.Wrapped(now.Detail, 11, now.Run == NodeRun.Failed ? Ui.Red : Ui.Secondary);
-            var heading = Ui.Row(6, Ui.Icon(icon, 12, color), Ui.Text(text, 11.5, 600, color), Ui.Text(now.At.ToString("T"), 10.5, 400, Ui.Tertiary));
-            status.Children.Add(now.Run == NodeRun.Failed ? Ui.Split(heading, Ui.Glyph(Icons.Close, "Dismiss", () => view.Runtime.Dismiss(Node.Id), size: 10)) : heading);
+            var detail = OnBlack.Wrapped(now.Detail, 11, now.Run == NodeRun.Failed ? OnBlack.Red : OnBlack.Secondary);
+            var heading = OnBlack.Row(6, OnBlack.Icon(icon, 12, color), OnBlack.Text(text, 11.5, 600, color), OnBlack.Text(now.At.ToString("T"), 10.5, 400, OnBlack.Tertiary));
+            status.Children.Add(now.Run == NodeRun.Failed ? OnBlack.Split(heading, OnBlack.Glyph(Icons.Close, "Dismiss", () => view.Runtime.Dismiss(Node.Id), size: 10)) : heading);
             if (now.Detail.Length > 0) status.Children.Add(detail);
         }
         status.IsVisible = status.Children.Count > 0;
@@ -198,7 +198,7 @@ public sealed class NodeCard : Panel
     {
         outline.BorderBrush = look switch
         {
-            Look.Selected => Tint(Ui.AccentColor, 0.9), Look.Receiver => Ui.Accent, Look.Refused => Ui.Red, _ => null,
+            Look.Selected => Tint(OnBlack.AccentColor, 0.9), Look.Receiver => OnBlack.Accent, Look.Refused => OnBlack.Red, _ => null,
         };
         Opacity = look == Look.Faded ? 0.4 : 1;
     }
@@ -218,7 +218,7 @@ public sealed class NodeCard : Panel
             double offset = OutputOffset(port);
             string name = label.Length == 0 ? $"Drag to link from {view.NameOf(null, Node)}" : $"Drag to link from output {label}";
             // The dot is small, so what can be grabbed is larger.
-            var grab = Ui.Label(new Border
+            var grab = OnBlack.Label(new Border
             {
                 Width = 24, Height = 24, Background = Brushes.Transparent, Child = Nub(), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
                 Margin = new(0, 0, -12, 0), RenderTransform = new TranslateTransform(0, offset), Cursor = new Cursor(StandardCursorType.Cross), Tag = port,
@@ -231,7 +231,7 @@ public sealed class NodeCard : Panel
             };
             Children.Add(grab);
             if (label.Length == 0) continue;
-            var words = Ui.Text(label, 9, 600, Brushes.White);
+            var words = OnBlack.Text(label, 9, 600, Brushes.White);
             (words.TextTrimming, words.MaxWidth) = (TextTrimming.CharacterEllipsis, 110);
             Children.Add(new Border
             {

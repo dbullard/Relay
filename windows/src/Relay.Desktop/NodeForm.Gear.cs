@@ -47,7 +47,7 @@ public sealed partial class NodeForm
         if (command.List is { } list && Connections.ProPresenterFor(settings.Str("profileId")) is { } profile)
         {
             var names = new Dictionary<string, string>();
-            target = Wide(command.TargetName, new ListPicker(command.TargetName, async () =>
+            target = Wide(command.TargetName, new ListPicker(OnBlack, command.TargetName, async () =>
             {
                 var items = ProPresenterCommand.Items(await view.Modules.GearAutomation.Client(profile).Get(list, default));
                 foreach (var (id, name) in items) names[id] = name;
@@ -64,12 +64,12 @@ public sealed partial class NodeForm
                 var next = command.As(v);
                 Save("kind", next, next.Target.Length > 0 ? settings.Str("targetName") : null, Rebuild);
             })),
-            command.Kind is "goToCue" or "goToPlaylistItem" ? Wide(command.Kind == "goToCue" ? "Slide" : "Item", Ui.Row(6,
-                PlainNumber(command.Kind == "goToCue" ? "Slide number" : "Item number", command.Index + 1.0, 1, 9999, true, v => Save("index", Current() with { Index = (int)v - 1 })), Ui.Text("counting from 1", 11, 400, Ui.Secondary))) : null,
+            command.Kind is "goToCue" or "goToPlaylistItem" ? Wide(command.Kind == "goToCue" ? "Slide" : "Item", OnBlack.Row(6,
+                PlainNumber(OnBlack, command.Kind == "goToCue" ? "Slide number" : "Item number", command.Index + 1.0, 1, 9999, true, v => Save("index", Current() with { Index = (int)v - 1 })), OnBlack.Text("counting from 1", 11, 400, OnBlack.Secondary))) : null,
             command.Kind == "clearLayer" ? Wide("Layer", GearForms.Pick("Layer", ProPresenterCommand.Layers, command.Layer, v => Save("layer", Current() with { Layer = v }, null, Rebuild))) : null,
             target,
             command.Kind is "timer" or "allTimers" ? Wide("Do", GearForms.Pick("Do", ProPresenterCommand.Operations, command.Operation, v => Save("operation", Current() with { Operation = v }, Now.Str("targetName"), Rebuild))) : null,
-            command.Kind == "showStageMessage" ? Wide("Text", Ui.Field("Stage message", command.Text, v => Save("text", Current() with { Text = v }), "Message")) : null,
+            command.Kind == "showStageMessage" ? Wide("Text", OnBlack.Field("Stage message", command.Text, v => Save("text", Current() with { Text = v }), "Message")) : null,
             command.Kind == "clearAll" ? Note("Clears slides, media, audio, props, messages, announcements and video input.") : null,
             command.Kind == ProPresenterCommand.Custom ? Note(command.Describe(settings)) : null);
     }
@@ -78,7 +78,7 @@ public sealed partial class NodeForm
         Connections.ProPresenter.Count == 0 ? Note("No ProPresenter connections configured. Add one in Settings before this trigger can fire.", NodeCard.Orange) : null,
         Wide("Event", Pick("Event", "event", ProPresenterChanges.Events, "slideChanged")),
         Profile("Active / Global", Connections.ProPresenter.Select(p => (p.Id, p.Name))),
-        Wide("Filter", Ui.Field("Filter", settings.Str("filter") ?? "", v => Set("filter", v), "Any change")),
+        Wide("Filter", OnBlack.Field("Filter", settings.Str("filter") ?? "", v => Set("filter", v), "Any change")),
         Cooldown(0.5),
         Note($"Filter is the name of the {settings.Str("event") switch { "presentationChanged" => "presentation", "messageChanged" => "message", "timerChanged" => "timer", _ => "slide’s group" }}. Leave it empty for any change. Relay watches ProPresenter in Live Mode."),
         Fired("Fired"));
@@ -92,7 +92,7 @@ public sealed partial class NodeForm
         var profile = Connections.ResolumeFor(settings.Str("profileId"));
         var found = new Dictionary<string, ResolumeTarget>();
         static string Id(ResolumeTarget t) => string.Create(CultureInfo.InvariantCulture, $"{t.Layer}/{t.Clip}/{t.Column}/{t.Name}");
-        Control? picker = profile is null ? null : new ListPicker(target.IsColumn ? "Column" : "Clip", async () =>
+        Control? picker = profile is null ? null : new ListPicker(OnBlack, target.IsColumn ? "Column" : "Clip", async () =>
         {
             var choices = ResolumeTarget.Choices(await view.Modules.GearAutomation.Composition(profile.Endpoint), target.IsColumn);
             foreach (var (choice, _) in choices) found[Id(choice)] = choice;
@@ -104,7 +104,7 @@ public sealed partial class NodeForm
         return Rows(
             profiles.Count == 0 ? Note("Add a Resolume profile in Settings › Resolume.", NodeCard.Orange) : null,
             Profile("First enabled", profiles.Select(p => (p.Id, p.Name))),
-            Wide("Fire", Ui.Segments([("clip", "Clip", ""), ("column", "Column", "")], target.IsColumn ? "column" : "clip", v =>
+            Wide("Fire", OnBlack.Segments([("clip", "Clip", ""), ("column", "Column", "")], target.IsColumn ? "column" : "clip", v =>
             {
                 if (v == "column" != target.IsColumn) Change("kind", new ResolumeTarget(v == "column", null, null, null, "", "").Save, Rebuild);
             })),
@@ -124,15 +124,15 @@ public sealed partial class NodeForm
         {
             bool isValid = TimecodeTrigger.Parse(text) is not null;
             note.Text = isValid ? "Fires when timecode plays past this point. A jump past it doesn’t fire." : "Enter hours, minutes, seconds and frames, like 01:00:10:00.";
-            note.Foreground = isValid ? Ui.Secondary : NodeCard.Orange;
+            note.Foreground = isValid ? OnBlack.Secondary : NodeCard.Orange;
         }
         Say(settings.Str("timecode"));
-        var at = Ui.Field("Timecode", settings.Str("timecode") ?? "", v =>
+        var at = OnBlack.Field("Timecode", settings.Str("timecode") ?? "", v =>
         {
             Set("timecode", v.Trim());
             Say(v);
         }, "HH:MM:SS:FF");
-        var midi = Ui.Choice("MIDI source", inputs, source, v => Set("sourceID", v, Rebuild));
+        var midi = OnBlack.Choice("MIDI source", inputs, source, v => Set("sourceID", v, Rebuild));
         midi.HorizontalAlignment = HorizontalAlignment.Stretch;
         return Rows(
             Wide("Event", Pick("Event", "event", TimecodeTrigger.Events, "atTimecode")),
@@ -205,15 +205,15 @@ public sealed partial class NodeForm
 
         WirelessReceiver? Receiver() => trigger.DeviceId is { } id ? view.Modules.GearAutomation.Receiver(id) : null;
         TriggerReading? Reading() => Receiver() is { IsConnected: true } r ? r.Channels.FirstOrDefault(c => c.Channel == trigger.Channel) : null;
-        Grid Readout(string name, Func<string> text) => Ui.Split(Ui.Text(name, 11, 400, Ui.Secondary), Live(text));
+        Grid Readout(string name, Func<string> text) => OnBlack.Split(OnBlack.Text(name, 11, 400, OnBlack.Secondary), Live(text));
         bool isOne = !trigger.AnyChannel && trigger.Channel is not null;
 
         Control? threshold = trigger.Kind switch
         {
             "batteryBelow" => Wide("Threshold", Number("Threshold", "threshold", 0, 100, 25, "%")),
-            "rfBelow" when isShure => Wide("Threshold", Ui.Row(6, PlainNumber("Threshold", trigger.Threshold, 0, 5, true, v => Set("threshold", v)), Ui.Text("of 5", 11, 400, Ui.Secondary))),
-            "rfBelow" => Wide("Threshold", Ui.Row(6, PlainNumber("Threshold", trigger.Threshold, 0, 1, false, v => Set("threshold", v)), Ui.Text("0 to 1", 11, 400, Ui.Secondary))),
-            "audioClip" when !isShure => Wide("Threshold", Ui.Row(6, PlainNumber("Threshold", trigger.Threshold, 0, 1, false, v => Set("threshold", v)), Ui.Text("0 to 1", 11, 400, Ui.Secondary))),
+            "rfBelow" when isShure => Wide("Threshold", OnBlack.Row(6, PlainNumber(OnBlack, "Threshold", trigger.Threshold, 0, 5, true, v => Set("threshold", v)), OnBlack.Text("of 5", 11, 400, OnBlack.Secondary))),
+            "rfBelow" => Wide("Threshold", OnBlack.Row(6, PlainNumber(OnBlack, "Threshold", trigger.Threshold, 0, 1, false, v => Set("threshold", v)), OnBlack.Text("0 to 1", 11, 400, OnBlack.Secondary))),
+            "audioClip" when !isShure => Wide("Threshold", OnBlack.Row(6, PlainNumber(OnBlack, "Threshold", trigger.Threshold, 0, 1, false, v => Set("threshold", v)), OnBlack.Text("0 to 1", 11, 400, OnBlack.Secondary))),
             _ => null,
         };
         string when = trigger.Kind switch

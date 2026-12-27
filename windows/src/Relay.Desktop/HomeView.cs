@@ -13,7 +13,7 @@ namespace Relay.Desktop;
 public sealed class HomeView : Border
 {
     public sealed record Actions(
-        Action<double, double> New, Action MoreSizes, Action OpenFile, Action<string> OpenRecent, Action Quit, Action? Close,
+        Action<double, double> New, Action MoreSizes, Action Setup, Action OpenFile, Action<string> OpenRecent, Action Quit, Action? Close,
         Func<(double Width, double Height)> DisplaySize);
 
     private readonly AppSettings settings;
@@ -96,11 +96,26 @@ public sealed class HomeView : Border
         {
             Padding = new(28, 30), Child = Ui.Column(22,
                 Ui.Column(6, Ui.Text("Start a dashboard", 19, 700), intro),
-                Ui.Column(8, Ui.Text("Blank canvas", 12, 600, Ui.Secondary), sizes)),
+                Ui.Column(8, Ui.Text("Blank canvas", 12, 600, Ui.Secondary), sizes),
+                Ui.Column(8, Ui.Text("Guided", 12, 600, Ui.Secondary), Guided())),
         };
     }
 
+    private Border Guided()
+    {
+        var words = Ui.Column(10, Ui.Wrapped("The Setup Wizard builds a dashboard from what you connect. Every step is optional.", 12.5), Ui.Split(SetupWizard.Chips(), Ui.Plain("Start Setup…", actions.Setup)));
+        return new Border { Child = words, Padding = new(14), CornerRadius = new(12), Background = Ui.White(0.04), BorderBrush = Ui.White(0.08), BorderThickness = new(1) };
+    }
+
     private Button SizeTile(string title, (double Width, double Height)? size, bool recommended)
+    {
+        var tile = SizeTile(title, size, recommended, () => { if (size is { } chosen) actions.New(chosen.Width, chosen.Height); else actions.MoreSizes(); });
+        AutomationProperties.SetName(tile, $"New {title} dashboard");
+        return tile;
+    }
+
+    /// <summary>A canvas size to click, drawn in its shape.</summary>
+    internal static Button SizeTile(string title, (double Width, double Height)? size, bool recommended, Action pick)
     {
         Control picture;
         if (size is { } s)
@@ -117,11 +132,10 @@ public sealed class HomeView : Border
         var detail = Ui.Text(size is { } d ? $"{d.Width:0} × {d.Height:0}" : "All presets", 11, 400, Ui.Secondary);
         foreach (var c in new Control[] { picture, name, detail }) c.HorizontalAlignment = HorizontalAlignment.Center;
         var button = Ui.Button(Ui.Column(4, new Panel { Height = 56, Children = { picture } }, name, detail),
-            () => { if (size is { } chosen) actions.New(chosen.Width, chosen.Height); else actions.MoreSizes(); }, null, 10,
+            pick, null, 10,
             recommended ? new SolidColorBrush(Ui.AccentColor, 0.14) : Ui.White(0.05));
         (button.Width, button.Padding, button.BorderThickness, button.BorderBrush) =
             (126, new(8, 10), new(1), recommended ? new SolidColorBrush(Ui.AccentColor, 0.5) : Ui.Hairline);
-        AutomationProperties.SetName(button, $"New {title} dashboard");
         return button;
     }
 
