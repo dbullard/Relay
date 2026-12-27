@@ -307,6 +307,13 @@ public static class PcoName
         return string.Join(' ', words[start..]);
     }
 
+    /// <summary>Everything before the last name.</summary>
+    public static string Given(string name)
+    {
+        var words = Words(name);
+        return words.Count < 2 ? words.FirstOrDefault() ?? "" : string.Join(' ', words[..^Last(name).Split(' ').Length]);
+    }
+
     public static string Initials(string name)
     {
         static string Letter(string word) => StringInfo.GetNextTextElement(word);

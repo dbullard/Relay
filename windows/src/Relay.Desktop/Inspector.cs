@@ -293,27 +293,9 @@ public sealed class Inspector : UserControl
         var p = module.Settings;
         void Change(string key, JsonNode? value, SessionChange kind = SessionChange.Content) => Set(p, key, value, "Change Person Settings", kind);
         bool scheduled = p.Str("source") == "pcoTeam";
-        var rows = new List<Control?>();
-        if (scheduled)
-            rows.Add(Ui.Wrapped($"Filled from Planning Center: {string.Join(", ", new[] { p.Str("pcoTeamName"), p.Str("pcoPositionName") }.Where(s => !string.IsNullOrWhiteSpace(s)))}. Changing this isn't on Windows yet."));
-        else
-        {
-            var (first, last) = PersonCard.Names(p);
-            void Rename(string newFirst, string newLast) => session.Edit("Change Person Settings", () =>
-            {
-                (first, last) = (newFirst, newLast);
-                p["firstName"] = first;
-                p["lastName"] = last;
-                p["name"] = $"{first} {last}".Trim();
-            }, SessionChange.Content, $"name-{module.Id}");
-            rows.Add(Wide("First name", Ui.Field("First name", first, v => Rename(v, last))));
-            rows.Add(Wide("Last name", Ui.Field("Last name", last, v => Rename(first, v))));
-            rows.Add(Wide("Role", Ui.Field("Role", p.Str("role") ?? "", v => Change("role", v), "Role or position")));
-            rows.Add(Wide("Initials", Ui.Field("Initials", p.Str("initials") ?? "", v => Change("initials", v), "From the name")));
-        }
         return
         [
-            Ui.Card("Person", [.. rows]),
+            .. new PersonPicker(session, context.Planning, module).Cards(),
             Ui.Card("Display",
                 Ui.Setting("Header position", Ui.Segments([("top", "Top", ""), ("bottom", "Bottom", "")], p.Str("headerPosition") == "bottom" ? "bottom" : "top",
                     v => Change("headerPosition", v, SessionChange.Structure))),
