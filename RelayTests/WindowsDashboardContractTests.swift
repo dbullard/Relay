@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Relay
 
@@ -100,7 +102,11 @@ final class WindowsDashboardContractTests: XCTestCase {
     private func compare(_ written: Any, _ kept: Any?, at path: String, into lost: inout [String]) {
         switch (written, kept) {
         case (let a as [String: Any], let b as [String: Any]):
-            for key in a.keys.sorted() { compare(a[key]!, b[key], at: "\(path).\(key)", into: &lost) }
+            for key in a.keys.sorted() {
+                // macOS archives these again in bytes of its own. What they say is checked above.
+                if ["NSFont", "NSColor", "NSParagraphStyle"].contains(key), b[key] is String { continue }
+                compare(a[key]!, b[key], at: "\(path).\(key)", into: &lost)
+            }
         case (let a as [Any], let b as [Any]) where a.count == b.count:
             for (index, value) in a.enumerated() { compare(value, b[index], at: "\(path)[\(index)]", into: &lost) }
         case (let a as [Any], nil) where a.isEmpty: break
