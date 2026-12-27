@@ -114,7 +114,7 @@ public sealed partial class WindowTests
         await Until(() => mac.Link.Requests.Count == 1 && Shows(mac.Link.Requests[0].Code));
         Snapshot("linked-computers-waiting");
         mac.Link.Approve(mac.Link.Requests[0].RequestId);
-        await Until(() => ShowsPart("Connected · 1 tab to edit together"));
+        await Until(() => ShowsPart("Connected · sharing everything · 1 tab to edit together"));
         Snapshot("linked-computers-linked");
         Click(WithText("Done"));
 

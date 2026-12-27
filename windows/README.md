@@ -17,15 +17,17 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Shure and Sennheiser wireless: one channel to a tile, or Shure Overview for all of them, with battery checks against the service, frequency conflicts, chargers and alerts. Alerts show in Relay's window with a sound, not as Windows notifications.
 - Console Meters for X32, M32, WING, DiGiCo and KLANG, and KLANG Cue. Nothing here has been checked on a real console, processor or receiver yet.
 - SPL Meter, RTA and Spectrograph from this PC's audio inputs, with calibration and SPL logging to CSV under Settings › Audio Inputs.
-- Timecode from MIDI or from sound (SMPTE LTC), and DAW Transport for Pro Tools and other DAWs that speak HUI. A DAW on the same PC needs a virtual MIDI cable, since Windows apps can't make MIDI ports.
+- Timecode from MIDI, from sound (SMPTE LTC) or from a linked computer. Relay can share its timecode with linked computers and send it out as MIDI timecode, and PCO Rundown can follow it.
+- DAW Transport for Pro Tools and other DAWs that speak HUI. A DAW on a Mac can be reached over network MIDI. One on the same PC needs a virtual MIDI cable, since Windows apps can't make MIDI ports. Neither network MIDI nor sending timecode has been checked with a real Mac or DAW yet.
 - Music Player, for the Spotify and Apple Music apps on this PC, or Spotify on another computer after a sign-in. YouTube Stream Monitor, for your channel's live broadcasts. Neither has been checked with the real apps and services yet. See [the setup guide](../docs/INTEGRATIONS.md#spotify).
 - NDI Feed, two at a time, once NDI's own [runtime](http://ndi.link/NDIRedistV6) is on the PC. Its license doesn't let Relay include it. Not checked with a real source yet.
 - Live Transcription, in English, on this PC and without a cloud service. It needs a speech model, which Relay downloads once from Settings › Audio Inputs, and Word Triggers can start automations from what's said. Not checked with a real microphone yet.
 - Webpage, drawn with the Edge WebView2 that comes with Windows, and Document, for PDFs.
 - Settings, with a page for each connected system. Connections stay on this PC, and passwords are encrypted for your Windows account.
 - Automation View: add, link, arrange and test nodes. Triggers for a click, a key, the time, Live Mode, Planning Center, OSC, MIDI, Button tiles, wireless, a sound level, timecode, a DAW, a music player and ProPresenter; all the utility nodes and Variables; and actions that send OSC, MIDI or a web request, show a notice, set a variable, control Relay, or send to ProPresenter, Resolume, a KLANG cue or a music player.
-- Sharing tabs with other computers, Mac or Windows. Link them under Settings › Linked Computers, share a tab from its right-click menu, and open others' tabs with Other Computers in the toolbar. You can edit a tab together, view it, or copy it.
-- One dashboard open on several linked computers: only one of them runs its automations, as between Macs. The toolbar says which one, and Run Automations Here moves them. Hold Automations works from each of them.
+- Sharing tabs with other computers, Mac or Windows. Link them under Settings › Linked Computers, share a tab from its right-click menu, and open others' tabs with Other Computers in the toolbar. You can edit a tab together, view it, or copy it. Linked computers also share variables, timecode, battery names and photos from the person photos folder.
+- Shure battery levels in a console's channel names, like “Wes 80%”, set up under Settings › External Devices and the same on every linked computer. It renames channels in Live Mode only, waits while Sandbox Mode or Hold is on, and puts the names back afterwards. Not checked on a real console yet.
+- One dashboard open on several linked computers: only one of them runs its automations, as between Macs. The toolbar says which one, and Run Automations Here moves them. Hold Automations works from each of them. Relay warns when their copies have different automations.
 - The Button module, Hold Automations, and Sandbox Mode with its log. As on the Mac, automations don't send while Live Mode is off unless Settings › General says so.
 
 ## What isn't here yet
@@ -37,11 +39,11 @@ An early version of Relay for Windows. It is a separate app from Relay for Mac a
 - Automation nodes that change consoles, wireless names, lights or Companion, KLANG's mutes, levels and snapshots, and the Value trigger. They show on the board and stay in the file, but don't run here. If this computer is the one that runs the automations, nobody sends those; the toolbar warns when a linked computer has the dashboard open too.
 - Sound from NDI, and choosing which network it uses. The Mac's settings for these are kept in the file, but don't change anything there yet either.
 - Playlists for the music apps on this PC, which Windows gives no way to list or start. The Spotify account player has them.
-- Following another computer's timecode, sharing or sending timecode, and MIDI over the network.
-- In PCO Rundown: following timecode, leader photos from a folder, editing My Notes, and dragging columns (their order and widths are set in the inspector).
+- Letting other computers connect to this PC's network MIDI. The PC connects to them.
+- Reading channel names from a dLive or Avantis that asks for an encrypted connection, or from a Yamaha console, to match them with mics. They can be typed.
+- In PCO Rundown: leader photos from a folder, editing My Notes, and dragging columns (their order and widths are set in the inspector).
 - Word files in Document. The picture a Mac saved of one still shows. Photos in Apple's HEIC format don't show.
 - Choosing who a Person tile shows from Planning Center.
-- Between linked computers: variables, timecode, battery names, a warning when two copies of a dashboard have different automations, and photos from a person photos folder.
 - The Mac's preset sizes for a tile, and dragging a tile to an edge to fill that part of the canvas.
 - Colors and fonts given to single words in a Text module show plain. Editing that text on Windows removes them.
 - The app is always dark. The Mac app can also be light.

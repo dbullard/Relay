@@ -312,17 +312,27 @@ public sealed partial class WindowTests
 
         bool Sent(string name) => gear.Heard.Any(h => h.Contains("/config/name", StringComparison.Ordinal) && h.Contains(name, StringComparison.Ordinal));
         Assert.False(Sent("%"));
+        // Relay looks every two seconds, and that takes longer when all tests run at once.
+        async Task Look(Func<bool> done)
+        {
+            for (int i = 0; i < 100 && !done(); i++)
+            {
+                Settle();
+                await Task.Delay(100);
+            }
+            Assert.True(done());
+        }
         AutomationSandbox.Shared.SetOn(true);
         Session.SetLive(true);
         await Task.Delay(2500);
         Settle();
         Assert.False(Sent("%"));
         AutomationSandbox.Shared.SetOn(false);
-        await Until(() => Sent("82%"));
+        await Look(() => Sent("82%"));
         await Until(() => Saved.Device(desk.Id)!.BatteryNames()!.Mappings.Any(m => m.LastSent is not null));
         gear.Heard.Clear();
         Session.SetLive(false);
-        await Until(() => Sent(first.BaseName));
-        Assert.All(Saved.Device(desk.Id)!.BatteryNames()!.Mappings, m => Assert.Null(m.LastSent));
+        await Look(() => Sent(first.BaseName));
+        await Until(() => Saved.Device(desk.Id)!.BatteryNames()!.Mappings.All(m => m.LastSent is null));
     }
 }
