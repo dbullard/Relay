@@ -44,6 +44,9 @@ public sealed class Gear
     public Shared<(Endpoint Endpoint, string Model, int ReplyPort), ConsoleMeterSource> Consoles { get; }
     public Shared<Endpoint, ShureCharger> Chargers { get; }
 
+    /// <summary>DiGiCo consoles an iPad uses through this PC.</summary>
+    public DigicoSharing Sharing { get; }
+
     /// <summary>The computer's microphones and interfaces, and what each input in Settings hears, by the input's id.</summary>
     public IAudioCapture Audio { get; }
     public Shared<string, AudioMonitor> Inputs { get; }
@@ -64,7 +67,7 @@ public sealed class Gear
     /// <summary>What each tile last showed in Live Mode, kept on screen after it ends.</summary>
     public Dictionary<ProPresenterMonitor.Key, ProPresenterState> Paused { get; } = [];
 
-    public Gear(Connections connections, GearNetwork? network = null, IAudioCapture? audio = null, string? logFolder = null, INdi? ndi = null, Speech? speech = null)
+    public Gear(Connections connections, GearNetwork? network = null, IAudioCapture? audio = null, string? logFolder = null, INdi? ndi = null, Speech? speech = null, Action<bool>? keepAwake = null)
     {
         (Connections, Network, Audio) = (connections, network ?? new(), audio ?? new NoAudio());
         Resolume = new(k => new(k.Endpoint, k.Interval, Network));
@@ -76,7 +79,9 @@ public sealed class Gear
         Speech = speech ?? new(Connections, Path.Combine(AppSettings.Folder, "Speech"));
         Ndi = new(ndi ?? NdiRuntime.Lazily(), Network.Now, Network.Wait);
         Alerts = new((alerts, sound) => ShowAlerts(alerts, sound));
-        Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network));
+        var lines = new DigicoLines(Network);
+        Consoles = new(k => ConsoleMeterSource.Open(k.Endpoint, k.Model, k.ReplyPort, Network, lines));
+        Sharing = new(Connections, Network, lines) { KeepAwake = keepAwake ?? Awake.Keep };
         Inputs = new(id => new(Connections.AudioInput(id) ?? AudioInput.Create("Input"), Audio, () => Network.Now()));
         SplLogging = new(Connections, Inputs, logFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Relay", "SPL Logs"), () => Network.Now());
         Connections.Changed += () =>
@@ -84,7 +89,9 @@ public sealed class Gear
             foreach (var monitor in Inputs.Running)
                 if (Connections.AudioInput(monitor.InputId) is { } input) monitor.Update(input);
             SplLogging.Match();
+            Sharing.Match();
         };
+        Sharing.Match();
     }
 
     /// <summary>Null for an input this computer doesn't have, such as one a tile brought from another.</summary>

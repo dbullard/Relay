@@ -68,4 +68,40 @@ public sealed partial class WindowTests
         await Until(() => Shows("Already saved as Lyrics PC"));
         Assert.Equal(1025, Assert.Single(Saved.ProPresenter).Endpoint.Port);
     }
+
+    [AvaloniaFact]
+    public async Task Shares_a_digico_console_with_an_ipad()
+    {
+        window.New(1920, 1080);
+        var desk = DeviceProfile.Create(DeviceProfile.Console, "SD12", "10.0.0.70", "DiGiCo");
+        Saved.Put("devices", desk);
+        window.OpenSettings("External Devices");
+        await Until(() => Shows("SD12"));
+        Click(WithText("SD12"));
+        Click(ScrolledTo(Find<Avalonia.Controls.Primitives.ToggleButton>("Share this console with a DiGiCo iPad")));
+        Assert.True(Shows("Enter the iPad's IP address."));
+        Assert.False(awake);
+        var address = ScrolledTo(Find<TextBox>("iPad IP address"));
+        address.Focus();
+        address.Text = "10.0.0.71";
+        // Not before it's finished: on the way there it's another device's address.
+        Assert.Null(window.Modules.Gear.Sharing.Status(desk.Id));
+        Press(Avalonia.Input.Key.Enter);
+        await Until(() => window.Modules.Gear.Sharing.Status(desk.Id)?.Phase == RelayPhase.Running);
+        Assert.True(awake);
+        await Until(() => gear.Deliver(8000, "10.0.0.70:9000", "/Console/Name\0\0\0,\0\0\0"u8.ToArray()) && gear.Packets.Any(p => p.To == "10.0.0.71:8001"));
+        await Until(() => ShowsPart("From console: "));
+        ScrolledTo(Find<Avalonia.Controls.Primitives.ToggleButton>("Announce this PC to the DiGiCo iPad as the console"));
+        await Until(() => Shows("Relaying"));
+        Snapshot("digico-sharing");
+
+        // Quitting now would leave the iPad without its console.
+        window.Close();
+        await Until(() => Shows("Quit Relay while sharing SD12 with a DiGiCo iPad?"));
+        Click(WithText("Cancel"));
+        Assert.True(window.IsVisible);
+        Saved.Remove("devices", desk.Id);
+        Assert.False(awake);
+        Assert.Empty(window.Modules.Gear.Sharing.Sharing);
+    }
 }

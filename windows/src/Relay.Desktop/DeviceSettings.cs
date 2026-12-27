@@ -160,6 +160,7 @@ public sealed class DeviceSettingsPage(Gear gear) : ConnectionsPage<DeviceProfil
             fields.Add(Port("Relay sends to port", item.Endpoint.Port, port => item.Endpoint = item.Endpoint with { Port = port }));
             fields.Add(Port("Relay listens on port", item.DigicoReplyPort, port => item.DigicoReplyPort = port));
             fields.Add(Note($"On the console, under Setup > External Control, add a DiGiCo Pad device with this PC's IP address. Set its Rcv to {item.Endpoint.Port} and Send to {item.DigicoReplyPort}, load the command set for your console and save. The console enables one DiGiCo Pad device at a time."));
+            fields.Add(new DigicoShareCard(Gear, item));
         }
         else if (item.Kind == DeviceProfile.Klang) fields.Add(Note("Relay sends to port 9110 and listens on a free port of its own, so KLANG:app can run on this PC too."));
 

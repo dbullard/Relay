@@ -87,6 +87,18 @@ public sealed class GearNetwork
     /// <summary>The networks this computer is on.</summary>
     public Func<IReadOnlyList<Subnet>> Networks { get; init; } = Subnet.Local;
 
+    /// <summary>The address this computer has on the network that leads there. Nothing is sent to find out.</summary>
+    public Func<IPAddress, IPAddress?> OwnAddress { get; init; } = there =>
+    {
+        try
+        {
+            using var socket = new Socket(there.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            socket.Connect(there, 9);
+            return (socket.LocalEndPoint as IPEndPoint)?.Address;
+        }
+        catch (SocketException) { return null; }
+    };
+
     /// <summary>A secure read from gear with its own certificate: address, path, password, trusted fingerprint.</summary>
     public Func<Endpoint, string, string, string?, CancellationToken, Task<(JsonNode? Answer, string? Untrusted)>> GetPinned { get; init; } = PinnedWeb.Get;
 

@@ -50,6 +50,7 @@ public sealed partial class WindowTests : IDisposable
     private readonly Connections kept = new(box: new PlainBox());
     private readonly FakeSpeech speech = new();
     private int speechLoads;
+    private bool awake;
     private readonly Online online;
     private readonly AppSettings settings;
     private Uri? opened;
@@ -70,7 +71,7 @@ public sealed partial class WindowTests : IDisposable
             },
             Web = new() { Create = NewPage },
             Gear = new(kept, gear.Network, audio, Path.Combine(folder, "SPL Logs"), ndi,
-                new(kept, SpeechFolder, internet, (_, _) => { speechLoads++; return speech; }, FakeSpeech.Models)), Online = online,
+                new(kept, SpeechFolder, internet, (_, _) => { speechLoads++; return speech; }, FakeSpeech.Models), on => awake = on), Online = online,
         }) { Width = 1280, Height = 800 };
         window.Show();
     }

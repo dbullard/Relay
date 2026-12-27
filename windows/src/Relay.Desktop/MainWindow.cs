@@ -911,7 +911,8 @@ public sealed class MainWindow : Window, IAutomationHost
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
-        if (closing || !Session.HasUnsavedChanges) return;
+        // Nobody is there to answer about the iPad when the PC itself shuts down.
+        if (closing || (!Session.HasUnsavedChanges && (Modules.Gear.Sharing.Sharing.Count == 0 || e.CloseReason == WindowCloseReason.OSShutdown))) return;
         e.Cancel = true;
         ConfirmClose();
     }
@@ -924,11 +925,13 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Automations.Dispose();
         Modules.Meters.Clear();
         Modules.Gear.SplLogging.Dispose();
+        Modules.Gear.Sharing.Dispose();
     }
 
     private async void ConfirmClose()
     {
         if (!await MayDiscard("quitting Relay")) return;
+        if (DigicoRelay.QuitWarning(Modules.Gear.Sharing.Sharing) is var (title, message) && await modal.Ask(title, message, ["Quit Anyway"], danger: true) is null) return;
         closing = true;
         Close();
     }
