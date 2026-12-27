@@ -105,7 +105,7 @@ public sealed class RostersPanel : UserControl
                 bool on = roster.Id == selected;
                 var name = Ui.Text(roster.Name.Length > 0 ? roster.Name : "Untitled", 13, 400, on ? Brushes.White : Ui.Primary);
                 name.TextTrimming = TextTrimming.CharacterEllipsis;
-                var row = Ui.Button(Ui.Column(2, name, Ui.Text($"{roster.Columns.Count} cols • {roster.Rows.Count} rows", 11, 400, on ? Ui.White(0.8) : Ui.Secondary)),
+                var row = Ui.Button(Ui.Column(2, name, Ui.Text($"{roster.Columns.Count} cols • {roster.Rows.Count} rows", 11, 400, on ? OnBlack.White(0.8) : Ui.Secondary)),
                     () => { (selected, importError) = (roster.Id, null); Refresh(); }, null, 6, on ? Ui.Accent : null);
                 (row.HorizontalAlignment, row.HorizontalContentAlignment, row.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Left, new(8, 6));
                 AutomationProperties.SetName(row, roster.Name);
@@ -163,7 +163,7 @@ public sealed class RostersPanel : UserControl
         var tabs = draft.Tabs;
         int attached = tabs.Count(t => Rosters.IsAttached(t, roster.Id));
         bool all = attached == tabs.Count;
-        var color = all ? new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x58)) : Ui.Secondary;
+        var color = all ? Ui.Green : Ui.Secondary;
         var toggles = new WrapPanel { ItemSpacing = 18, LineSpacing = 8 };
         foreach (var tab in tabs)
         {

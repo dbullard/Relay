@@ -630,8 +630,8 @@ public sealed class DashboardCanvas : Panel
     /// <summary>The grid and the canvas edge.</summary>
     private sealed class GridLayer : Control
     {
-        private static readonly IPen Minor = new Pen(Ui.White(0.13), 1).ToImmutable(), Major = new Pen(Ui.White(0.32), 1).ToImmutable();
-        private static readonly IPen Edge = new Pen(Ui.White(0.45), 1, new DashStyle([5, 4], 0)).ToImmutable();
+        private static readonly IPen Minor = new Pen(OnBlack.White(0.13), 1).ToImmutable(), Major = new Pen(OnBlack.White(0.32), 1).ToImmutable();
+        private static readonly IPen Edge = new Pen(OnBlack.White(0.45), 1, new DashStyle([5, 4], 0)).ToImmutable();
         private Point pan;
         private double zoom = 1, width, height;
         private bool showGrid, showEdge;
@@ -655,7 +655,7 @@ public sealed class DashboardCanvas : Panel
             if (!showEdge) return;
             context.DrawRectangle(null, Edge, new Rect(pan.X, pan.Y, width * zoom, height * zoom));
             var label = new FormattedText($"Canvas Size : {width:0} x {height:0}", System.Globalization.CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight, new Typeface("fonts:Inter#Inter"), 11, Ui.White(0.55));
+                FlowDirection.LeftToRight, new Typeface("fonts:Inter#Inter"), 11, OnBlack.White(0.55));
             context.DrawText(label, new(pan.X + 8, pan.Y + height * zoom + 6));
         }
 

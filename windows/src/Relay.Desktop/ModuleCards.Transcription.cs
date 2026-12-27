@@ -73,7 +73,7 @@ internal sealed partial class ModuleCards
         [
             Ui.Card("General", edit.Toggle("Enabled", "isEnabled", s.IsEnabled), edit.Toggle("Listen outside Live mode", "listensOutsideLiveMode", s.ListensOutsideLive),
                 Note(s.ListensOutsideLive ? "Keeps transcribing while you edit, so word triggers still fire. Inputs set to “Only in Live mode” still stop." : "Transcribes only in Live mode."),
-                Ui.Setting("Label", label), Gear.Speech.IsReady ? null : Ui.Wrapped("Relay needs a speech model to transcribe. Get one in Settings › Audio Inputs.", 11, Brushes.Orange)),
+                Ui.Setting("Label", label), Gear.Speech.IsReady ? null : Ui.Wrapped("Relay needs a speech model to transcribe. Get one in Settings › Audio Inputs.", 11, Ui.Orange)),
             Ui.Card("Inputs", [.. rows]),
             Ui.Card("Display", edit.Toggle("Relative timestamps", "usesRelativeTimestamps", s.RelativeTimes)),
             Ui.Card("History", Ui.Setting("Limit transcript history", Ui.Switch("Limit transcript history", s.Limits.IsOn, v => session.Edit("Change Live Transcription Settings", () =>
@@ -133,7 +133,7 @@ internal sealed partial class ModuleCards
             yield break;
         }
         yield return Ui.Wrapped(s.Profanity.Mode == "off" ? "Not linked to a transcription input, so no profanity or word filters apply."
-            : "Not linked to a transcription input. Only this tile's older profanity setting applies; word filters don't.", 11, Brushes.Orange);
+            : "Not linked to a transcription input. Only this tile's older profanity setting applies; word filters don't.", 11, Ui.Orange);
         var links = Ui.Column(6);
         if (inputs.Count > 0)
         {

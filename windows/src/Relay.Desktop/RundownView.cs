@@ -84,7 +84,7 @@ public sealed class RundownView : Decorator
 
     private TextBlock Line(string text, double factor, double opacity, int? weight = null)
     {
-        var line = Ui.Text(TextStyle.Capitalize(text, tile.TextCapitalization), size * factor, weight ?? tile.TextWeight(600), color.Faded(opacity).ToBrush());
+        var line = OnBlack.Text(TextStyle.Capitalize(text, tile.TextCapitalization), size * factor, weight ?? tile.TextWeight(600), color.Faded(opacity).ToBrush());
         (line.TextWrapping, line.TextAlignment) = (TextWrapping.Wrap, ModuleViews.Alignment(tile.TextJustification));
         return line;
     }
@@ -111,7 +111,7 @@ public sealed class RundownView : Decorator
         string summary = config.ShowsSummary ? Summary(signedIn) : "";
         if (!config.ShowsList)
         {
-            var only = Ui.Column(size * 0.25);
+            var only = OnBlack.Column(size * 0.25);
             if (config.ShowsTitle) only.Children.Add(Line("Planning Center", 1, 1));
             if (summary.Length > 0) only.Children.Add(Line(summary, 0.75, 0.7));
             (only.VerticalAlignment, only.Margin) = (VerticalAlignment.Center, new(16));
@@ -144,10 +144,10 @@ public sealed class RundownView : Decorator
 
     private Control Failed(string reason)
     {
-        var column = Ui.Column(6, Line($"Couldn't load Planning Center data: {reason}", 0.6, 0.7));
+        var column = OnBlack.Column(6, Line($"Couldn't load Planning Center data: {reason}", 0.6, 0.7));
         if (reason == PcoException.SignInExpired)
         {
-            var again = Ui.Plain("Sign In Again", () => context.OpenSettings("Planning Center"));
+            var again = OnBlack.Plain("Sign In Again", () => context.OpenSettings("Planning Center"));
             again.HorizontalAlignment = ModuleViews.Horizontal(tile.TextJustification);
             ToolTip.SetTip(again, "Opens Settings to sign in to Planning Center");
             column.Children.Add(again);
@@ -213,7 +213,7 @@ public sealed class RundownTable : Panel
 
     private TextBlock Text(string text, double fontSize, IBrush brush, bool wraps = false, TextAlignment align = TextAlignment.Left)
     {
-        var block = Ui.Text(text, fontSize, tile.TextWeight(600), brush);
+        var block = OnBlack.Text(text, fontSize, tile.TextWeight(600), brush);
         (block.TextAlignment, block.TextWrapping, block.TextTrimming, block.FontFeatures) =
             (align, wraps ? TextWrapping.Wrap : TextWrapping.NoWrap, TextTrimming.CharacterEllipsis, FontFeatureCollection.Parse("tnum"));
         return block;
@@ -327,7 +327,7 @@ public sealed class RundownTable : Panel
         }
         Children.Add(content);
         if (HiddenItems == 0) return;
-        var count = Ui.Text($"+{HiddenItems} more", Caption, 600, Brushes.White);
+        var count = OnBlack.Text($"+{HiddenItems} more", Caption, 600, Brushes.White);
         AutomationProperties.SetName(count, $"{HiddenItems} more items not shown");
         more = new Border
         {
@@ -391,7 +391,7 @@ public sealed class RundownTable : Panel
     private StackPanel List(List<Slot> slots, double width, IReadOnlyList<RundownRow> shown, bool header)
     {
         var widths = Widths(slots, width);
-        var stack = Ui.Column(config.RowSpacing);
+        var stack = OnBlack.Column(config.RowSpacing);
         if (header)
         {
             var line = Row(slots, widths, HeaderCell);
@@ -442,7 +442,7 @@ public sealed class RundownTable : Panel
     private Grid SectionHeader(RundownRow row)
     {
         bool compact = config.SectionHeaders == "compact";
-        var title = Ui.Text(row.Title.ToUpper(), compact ? Math.Max(8, size * 0.32) : Math.Max(9.5, size * 0.4), 700, color.Faded(0.9).ToBrush());
+        var title = OnBlack.Text(row.Title.ToUpper(), compact ? Math.Max(8, size * 0.32) : Math.Max(9.5, size * 0.4), 700, color.Faded(0.9).ToBrush());
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         var rule = new Border { Height = 1, Background = color.Faded(0.12).ToBrush(), VerticalAlignment = VerticalAlignment.Center };
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 6, Margin = new(0, compact ? 1 : 4, 0, 0), Children = { title, rule } };
@@ -457,10 +457,10 @@ public sealed class RundownTable : Panel
         var panel = new Panel { Tag = row };
         if (row.Id == current)
         {
-            var bar = new Border { Width = 3, CornerRadius = new(1.5), Background = Ui.Accent, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 2) };
+            var bar = new Border { Width = 3, CornerRadius = new(1.5), Background = OnBlack.Accent, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 2) };
             var mark = new Border
             {
-                Background = new SolidColorBrush(Ui.AccentColor, 0.3), CornerRadius = new(4), Margin = new(0, -1, -3, -1),
+                Background = new SolidColorBrush(OnBlack.AccentColor, 0.3), CornerRadius = new(4), Margin = new(0, -1, -3, -1),
                 Child = Step < RundownFitStep.DropIndent ? bar : null,
             };
             AutomationProperties.SetName(mark, "Current item");
@@ -506,7 +506,7 @@ public sealed class RundownTable : Panel
         return grid;
     }
 
-    private Grid MyNote(string note, bool wraps) => WithIcon(Ui.Icon(Icons.Pencil, Caption * 0.8, primary),
+    private Grid MyNote(string note, bool wraps) => WithIcon(OnBlack.Icon(Icons.Pencil, Caption * 0.8, primary),
         Text(wraps ? note : RundownRow.SingleLine(note), Caption, primary, wraps), 4);
 
     private StackPanel ItemCell(RundownRow row)
@@ -517,9 +517,9 @@ public sealed class RundownTable : Panel
         if (config.ShowsIcons)
         {
             string icon = row.Type.Trim().ToLowerInvariant() switch { "song" => Icons.Music, "media" => Icons.PlaySquare, _ => Icons.Text };
-            title = WithIcon(Ui.Icon(icon, fontSize * 0.8, secondary), title, 4);
+            title = WithIcon(OnBlack.Icon(icon, fontSize * 0.8, secondary), title, 4);
         }
-        var cell = Ui.Column(1, title);
+        var cell = OnBlack.Column(1, title);
 
         var parts = new List<string?>();
         void Stacked(bool folded, RundownColumn c, Func<string, string>? show = null)
@@ -566,7 +566,7 @@ public sealed class RundownTable : Panel
     private StackPanel Badges(IReadOnlyList<PcoLeader> leaders, double across, bool photos, double width, bool counts)
     {
         int fits = RundownLayout.VisibleBadges(leaders.Count, across, width, counts);
-        var line = Ui.Row(RundownLayout.BadgeGap(across));
+        var line = OnBlack.Row(RundownLayout.BadgeGap(across));
         foreach (var leader in leaders.Take(fits))
             line.Children.Add(new Avatar(leader, across, color, photos && config.PhotoSource != "localFolder" ? context.Planning : null));
         if (counts && leaders.Count > fits) line.Children.Add(Text($"+{leaders.Count - fits}", Caption, secondary));
@@ -580,7 +580,7 @@ public sealed class Avatar : Panel
     public Avatar(PcoLeader leader, double size, RelayColor tint, PlanningCenter? photos)
     {
         (Width, Height, VerticalAlignment, Clip) = (size, size, VerticalAlignment.Center, new EllipseGeometry(new(0, 0, size, size)));
-        var initials = Ui.Text(leader.IsUnfilled ? "?" : PcoName.Initials(leader.Name), size * 0.42, 600, tint.ToBrush());
+        var initials = OnBlack.Text(leader.IsUnfilled ? "?" : PcoName.Initials(leader.Name), size * 0.42, 600, tint.ToBrush());
         initials.HorizontalAlignment = HorizontalAlignment.Center;
         Children.Add(new Border { Background = tint.Faded(0.2).ToBrush(), Child = initials });
         if (photos is not null && !leader.IsUnfilled) Load(photos.Photo(leader.Photo));
@@ -608,14 +608,14 @@ public sealed class Freshness : Panel
     public Freshness(ModuleContext context, double fontSize)
     {
         this.context = context;
-        title = Ui.Text("", fontSize, 600, Brushes.White);
-        age = Ui.Text("", fontSize, 400, Ui.White(0.6));
+        title = OnBlack.Text("", fontSize, 600, Brushes.White);
+        age = OnBlack.Text("", fontSize, 400, OnBlack.White(0.6));
         age.FontFeatures = FontFeatureCollection.Parse("tnum");
-        offline = Ui.Icon(Icons.CloudOff, fontSize, Ui.Red);
-        stale = Ui.Icon(Icons.Clock, fontSize, Brushes.Orange);
+        offline = OnBlack.Icon(Icons.CloudOff, fontSize, OnBlack.Red);
+        stale = OnBlack.Icon(Icons.Clock, fontSize, Brushes.Orange);
         badge = new Border
         {
-            Child = Ui.Row(4, offline, stale, title, age), Padding = new(8, 4), Margin = new(6), CornerRadius = new(99), Background = Ui.Solid, BorderThickness = new(1),
+            Child = OnBlack.Row(4, offline, stale, title, age), Padding = new(8, 4), Margin = new(6), CornerRadius = new(99), Background = OnBlack.Solid, BorderThickness = new(1),
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, IsVisible = false,
         };
         Children.Add(holder);
@@ -658,10 +658,10 @@ public sealed class Freshness : Panel
         if (!wrong) return;
         (offline.IsVisible, stale.IsVisible) = (!connected, connected);
         title.Text = connected ? "No new data" : "Offline";
-        badge.BorderBrush = connected ? Brushes.Orange : Ui.Red;
+        badge.BorderBrush = connected ? Brushes.Orange : OnBlack.Red;
         string text = since is not { } s ? "" : s.TotalSeconds < 60 ? $"{Math.Max(0, (int)s.TotalSeconds)}s ago" : s.TotalMinutes < 60 ? $"{(int)s.TotalMinutes}m ago" : $"{(int)s.TotalHours}h ago";
         if (text == shownAge) return;
         (age.Text, age.IsVisible, shownAge) = (text, text.Length > 0, text);
-        Ui.Label(badge, string.Join(". ", new[] { title.Text, reason, text.Length > 0 ? $"Last updated {text}" : null }.Where(p => p is not null)));
+        OnBlack.Label(badge, string.Join(". ", new[] { title.Text, reason, text.Length > 0 ? $"Last updated {text}" : null }.Where(p => p is not null)));
     }
 }

@@ -147,7 +147,7 @@ internal sealed partial class ModuleCards
         field.LostFocus += (_, _) => Commit();
         field.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Commit(); } };
         bool favorite = url is not null && favorites.Contains(url.AbsoluteUri);
-        var star = Ui.Button(Ui.Icon(Icons.Star, 14, favorite ? Brushes.Gold : Ui.Secondary, favorite), () =>
+        var star = Ui.Button(Ui.Icon(Icons.Star, 14, favorite ? Ui.Gold : Ui.Secondary, favorite), () =>
         {
             if (!favorites.Remove(url!.AbsoluteUri)) favorites.Add(url.AbsoluteUri);
             context.Settings.Save();
@@ -179,7 +179,7 @@ internal sealed partial class ModuleCards
         }
         return
         [
-            Ui.Card("Page", Ui.Split(field, star), saved.Trim().Length > 0 && url is null ? Ui.Wrapped("Enter a valid http or https URL.", 11, Brushes.Orange) : null,
+            Ui.Card("Page", Ui.Split(field, star), saved.Trim().Length > 0 && url is null ? Ui.Wrapped("Enter a valid http or https URL.", 11, Ui.Orange) : null,
                 Ui.Text("Favorites", 12, 600, Ui.Secondary), favorites.Count == 0 ? Note("No saved favorites") : list),
             Ui.Card("Refresh", Ui.Setting("Auto-refresh", Ui.Switch("Auto-refresh", every > 0, on => edit.Set("refreshIntervalSeconds", on ? 60.0 : 0.0))),
                 every > 0 ? Ui.Setting("Refresh every", Ui.Row(6, Ui.Number("Refresh every", Math.Clamp(every, 15, 3600), 15, 3600, v => edit.Set("refreshIntervalSeconds", Math.Round(v / 15) * 15)),

@@ -156,16 +156,16 @@ public sealed class ButtonView : Grid
         var label = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Center };
         double sides = group.Style("horizontalPadding", 12), ends = group.Style("verticalPadding", 10);
         var fitted = new Viewbox { Child = label, StretchDirection = StretchDirection.DownOnly, Margin = new(sides, ends), HorizontalAlignment = ModuleViews.Horizontal(tile.TextJustification) };
-        var note = Ui.Text("", 10, 500, titleColor.Faded(0.75).ToBrush());
+        var note = OnBlack.Text("", 10, 500, titleColor.Faded(0.75).ToBrush());
         (note.HorizontalAlignment, note.VerticalAlignment, note.Margin, note.TextTrimming) = (HorizontalAlignment.Center, VerticalAlignment.Bottom, new(6, 0, 6, 5), TextTrimming.CharacterEllipsis);
         var corner = new ContentControl { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 7, 8, 0), IsHitTestVisible = false };
-        var press = Ui.Button(new Panel { Children = { fitted, note, corner } }, () => Pressed(moduleId, button, count), null, group.Style("cornerRadius", 12));
+        var press = OnBlack.Button(new Panel { Children = { fitted, note, corner } }, () => Pressed(moduleId, button, count), null, group.Style("cornerRadius", 12));
         (press.Padding, press.HorizontalAlignment, press.VerticalAlignment, press.HorizontalContentAlignment, press.VerticalContentAlignment) =
             (default, HorizontalAlignment.Stretch, VerticalAlignment.Stretch, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
         press.RenderTransformOrigin = RelativePoint.Center;
         if (button.Feedback.Bool("animatePress") ?? true)
             press.PropertyChanged += (_, e) => { if (e.Property == Button.IsPressedProperty) press.RenderTransform = press.IsPressed ? new ScaleTransform(0.96, 0.96) : null; };
-        var warning = Ui.Glyph(Icons.Warning, "Action failed", () => { }, Ui.Red, 15);
+        var warning = OnBlack.Glyph(Icons.Warning, "Action failed", () => { }, OnBlack.Red, 15);
         (warning.HorizontalAlignment, warning.VerticalAlignment, warning.Margin) = (HorizontalAlignment.Right, VerticalAlignment.Top, new(3));
         var face = new Panel { Children = { press, warning } };
         face.SizeChanged += (_, _) => { label.MaxWidth = Math.Max(20, face.Bounds.Width - sides * 2); Show(); };
@@ -205,7 +205,7 @@ public sealed class ButtonView : Grid
     private static Flyout Explain(string error, Action dismiss)
     {
         var flyout = new Flyout();
-        var column = Ui.Column(10, Ui.Text("Action failed", 13, 700), Ui.Wrapped(error, 12), Ui.Row(8, Ui.Plain("Close", flyout.Hide), Ui.Plain("Dismiss Warning", () =>
+        var column = OnBlack.Column(10, OnBlack.Text("Action failed", 13, 700), OnBlack.Wrapped(error, 12), OnBlack.Row(8, OnBlack.Plain("Close", flyout.Hide), OnBlack.Plain("Dismiss Warning", () =>
         {
             flyout.Hide();
             dismiss();
@@ -220,7 +220,7 @@ public sealed class ButtonView : Grid
         double size = tile.TextFontSize ?? 16;
         var align = ModuleViews.Horizontal(tile.TextJustification);
         bool above = button.Icon.Str("placement") == "top";
-        var words = Ui.Column(4);
+        var words = OnBlack.Column(4);
         words.VerticalAlignment = VerticalAlignment.Center;
         TextBlock Line(string text, double fontSize, int weight, RelayColor color) => new()
         {
@@ -229,10 +229,10 @@ public sealed class ButtonView : Grid
         };
         if (title.Length > 0) words.Children.Add(Line(title, size, tile.TextWeight(600), titleColor));
         if (button.SubtitleFor(active) is { Length: > 0 } subtitle) words.Children.Add(Line(subtitle, Math.Max(10, size * 0.75), 400, button.Color("subtitleColor", ButtonModel.UsualSubtitle)));
-        var label = above ? Ui.Column(8) : Ui.Row(10);
+        var label = above ? OnBlack.Column(8) : OnBlack.Row(10);
         if (button.Symbol(active) is { } symbol)
         {
-            var icon = Ui.Icon(NodeIcons.Symbol(symbol), Math.Clamp(button.Icon.Num("size") ?? 18, 6, 200), button.Color("iconColor", titleColor).ToBrush(), active);
+            var icon = OnBlack.Icon(NodeIcons.Symbol(symbol), Math.Clamp(button.Icon.Num("size") ?? 18, 6, 200), button.Color("iconColor", titleColor).ToBrush(), active);
             if (above) icon.HorizontalAlignment = align;
             label.Children.Add(icon);
         }
@@ -249,20 +249,20 @@ public sealed class ButtonView : Grid
     private static Control? Badge(ButtonModel button, ButtonState state, bool active, bool running, bool hasRoom)
     {
         if (state.Result is { } worked && button.ShowsResultBadge) return Capsule(worked ? "Done" : "Failed", worked ? Green : Red, hasRoom);
-        if (running && button.ShowsRunning && button.StateSource != "running") return Ui.Icon(Icons.Refresh, 13, new SolidColorBrush(Orange));
+        if (running && button.ShowsRunning && button.StateSource != "running") return OnBlack.Icon(Icons.Refresh, 13, new SolidColorBrush(Orange));
         if (button.StateSource == "none" || button.State.Bool("showsBadge") == false) return null;
         var (text, color) = button.StateSource switch
         {
             "liveMode" => (active ? "LIVE" : "OFF", Red), "splLogging" => (active ? "REC" : "IDLE", Red), "toggle" => (active ? "ON" : "OFF", Green),
             "running" => (active ? "BUSY" : "IDLE", Orange), "error" => (active ? "Error" : "", Red), "success" => (active ? "Done" : "", Green),
-            "failure" => (active ? "Failed" : "", Red), "selectedTab" => (active ? $"TAB {button.State.Int("selectedTabIndex") ?? 1}" : "OFF", Ui.AccentColor), _ => ("", Red),
+            "failure" => (active ? "Failed" : "", Red), "selectedTab" => (active ? $"TAB {button.State.Int("selectedTabIndex") ?? 1}" : "OFF", OnBlack.AccentColor), _ => ("", Red),
         };
         return text.Length == 0 ? null : Capsule(text, active ? color : Colors.Gray, hasRoom);
     }
 
     /// <summary>In a small button the words would cover the label, so there it's just a dot.</summary>
     private static Control Capsule(string text, Color color, bool hasRoom) => hasRoom
-        ? new Border { Child = Ui.Text(text, 9, 700, Brushes.White), Padding = new(6, 2), CornerRadius = new(8), Background = new SolidColorBrush(color, 0.75) }
+        ? new Border { Child = OnBlack.Text(text, 9, 700, Brushes.White), Padding = new(6, 2), CornerRadius = new(8), Background = new SolidColorBrush(color, 0.75) }
         : new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(color) };
 
     private async void Pressed(string moduleId, ButtonModel button, int count)

@@ -68,7 +68,7 @@ public sealed class TileView : Panel
             double y = tile.Collapse == "up" && !folded ? tile.Height - header : 0;
             if (context.IsLive && tile.Collapse is not null)
             {
-                var button = Ui.Button(bar, () => ToggleFold(context), null, 0);
+                var button = OnBlack.Button(bar, () => ToggleFold(context), null, 0);
                 (button.Padding, button.HorizontalContentAlignment, button.VerticalContentAlignment) =
                     (default, HorizontalAlignment.Stretch, VerticalAlignment.Stretch);
                 AutomationProperties.SetName(button, folded ? $"Open {name}" : $"Close {name}");
@@ -133,7 +133,7 @@ public sealed class TileView : Panel
     {
         var style = tile.TitleStyle;
         double inset = Math.Max(10, tile.ContentPadding);
-        var label = Ui.Text(TextStyle.Capitalize(name, style.Capitalization), style.FontSize, style.Weight, style.Color.ToBrush());
+        var label = OnBlack.Text(TextStyle.Capitalize(name, style.Capitalization), style.FontSize, style.Weight, style.Color.ToBrush());
         (label.TextTrimming, label.TextAlignment, label.Margin) = (TextTrimming.CharacterEllipsis, ModuleViews.Alignment(style.Alignment), new(inset, 0));
         var panel = new Panel { Children = { label } };
         if (style.IsBar) panel.Background = style.BarColor.ToBrush();
@@ -141,17 +141,17 @@ public sealed class TileView : Panel
         {
             panel.Background = Brushes.Transparent;
             if (style.ShowsDivider)
-                panel.Children.Add(new Border { Height = 1, Background = Ui.Hairline, Margin = new(inset, 0), VerticalAlignment = VerticalAlignment.Bottom });
+                panel.Children.Add(new Border { Height = 1, Background = OnBlack.Hairline, Margin = new(inset, 0), VerticalAlignment = VerticalAlignment.Bottom });
         }
         return panel;
     }
 
     private static Control EmptyHint()
     {
-        var icon = Ui.Icon(Icons.Grid, 20, Ui.White(0.7));
-        var title = Ui.Text("Empty Tile", 13, 700, Brushes.White);
-        var hint = Ui.Text("Double-click to add content and edit.", 11, 400, Ui.White(0.7));
+        var icon = OnBlack.Icon(Icons.Grid, 20, OnBlack.White(0.7));
+        var title = OnBlack.Text("Empty Tile", 13, 700, Brushes.White);
+        var hint = OnBlack.Text("Double-click to add content and edit.", 11, 400, OnBlack.White(0.7));
         foreach (Control c in new[] { icon, title, hint }) c.HorizontalAlignment = HorizontalAlignment.Center;
-        return new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = Ui.Column(8, icon, title, hint) };
+        return new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = OnBlack.Column(8, icon, title, hint) };
     }
 }

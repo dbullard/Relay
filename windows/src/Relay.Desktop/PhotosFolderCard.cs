@@ -34,7 +34,7 @@ public sealed class PhotosFolderCard : UserControl
             var buttons = Ui.Row(8, Ui.Plain("Choose Folder…", Choose));
             if (!string.IsNullOrEmpty(folder)) buttons.Children.Add(Ui.Plain("Clear", () => Save(null)));
             Content = Ui.Card("Person Images Folder", path,
-                gone ? Ui.Wrapped("That folder can't be found right now.", 12, Brushes.Orange) : null, buttons,
+                gone ? Ui.Wrapped("That folder can't be found right now.", 12, Ui.Orange) : null, buttons,
                 Ui.Wrapped("Team tiles match photos to people by file name, such as “Sam Lee.jpg”. PNG and JPEG files work.", 11));
         }
     }

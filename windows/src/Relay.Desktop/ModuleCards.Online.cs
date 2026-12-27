@@ -146,7 +146,7 @@ internal sealed partial class ModuleCards
         var source = new List<Control?>();
         if (video.Problem is { } problem)
         {
-            source.Add(Ui.Wrapped(problem, 12, Brushes.Orange));
+            source.Add(Ui.Wrapped(problem, 12, Ui.Orange));
             source.Add(Note("NDI’s license doesn’t let Relay include it. Install the free runtime from NDI, then start Relay again."));
             source.Add(Link("Get the NDI runtime…", () => context.Online.OpenBrowser(new(NdiRuntime.Installer))));
         }

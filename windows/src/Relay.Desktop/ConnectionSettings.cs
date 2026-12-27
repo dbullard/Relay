@@ -110,9 +110,9 @@ public abstract class ConnectionsPage<T> : UserControl where T : JsonModel
         var (name, detail) = (Describe(item).Name, Detail(item));
         var (color, word) = !IsOn(item) ? (Ui.White(0.2), "Disabled") : tests.GetValueOrDefault(item.Id) switch
         {
-            { Works: true } t => ((IBrush)Brushes.LimeGreen, $"Connected · {t.Milliseconds} ms"),
+            { Works: true } t => ((IBrush)Ui.Lime, $"Connected · {t.Milliseconds} ms"),
             { Works: false } => (Ui.Red, "Connection failed"),
-            _ => (Brushes.Yellow, "Testing…"),
+            _ => (Ui.Gold, "Testing…"),
         };
         var words = Ui.Column(2, Ui.Text(name, 13, 500), Ui.Text(detail, 11, 400, Ui.Secondary), Ui.Text(word, 11, 600, Ui.Secondary));
         if (IsOn(item) && tests.GetValueOrDefault(item.Id).Error is { } error) words.Children.Add(Ui.Wrapped(error, 11, Ui.Red));

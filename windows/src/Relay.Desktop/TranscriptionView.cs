@@ -23,10 +23,10 @@ public sealed class TranscriptionView : GearView
     private readonly TranscriptionSettings settings;
     private readonly ModuleModel module;
     private readonly TileText text;
-    private readonly StackPanel list = Ui.Column(6);
+    private readonly StackPanel list = OnBlack.Column(6);
     private readonly ScrollViewer scroll;
     private readonly Button latest;
-    private readonly TextBlock level = Ui.Text("", 11, 400, Ui.White(0.72));
+    private readonly TextBlock level = OnBlack.Text("", 11, 400, OnBlack.White(0.72));
     private readonly List<(TranscriptLine Line, Control Row, TextBlock Time)> rows = [];
     private IReadOnlyList<(string Phrase, bool WholeWord)> underlined = [];
     private int version = -1;
@@ -40,7 +40,7 @@ public sealed class TranscriptionView : GearView
         list.Margin = new(0, 6);
         scroll = new() { Content = list, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         AutomationProperties.SetName(scroll, "Transcript");
-        latest = Ui.Button(Ui.Row(5, Ui.Icon(Icons.Latest, 12), Ui.Text("Jump to latest", 12)), Follow, null, 99, new SolidColorBrush(Colors.Black, 0.75));
+        latest = OnBlack.Button(OnBlack.Row(5, OnBlack.Icon(Icons.Latest, 12), OnBlack.Text("Jump to latest", 12)), Follow, null, 99, new SolidColorBrush(Colors.Black, 0.75));
         (latest.Padding, latest.HorizontalAlignment, latest.VerticalAlignment, latest.Margin, latest.IsVisible) = (new(10, 6), HorizontalAlignment.Right, VerticalAlignment.Bottom, new(6), false);
         scroll.ScrollChanged += (_, e) =>
         {
@@ -133,14 +133,14 @@ public sealed class TranscriptionView : GearView
     {
         var color = settings.Sources.FirstOrDefault(s => Json.SameId(s.Id, line.SourceId))?.Color ?? RelayColor.White;
         var brush = color.ToBrush();
-        var head = Ui.Row(6);
-        if (line.Source.Length > 0) head.Children.Add(Ui.Text(line.Source, Small, 600, brush));
-        var time = Ui.Text(Time(line), Small, 500, Ui.White(0.55));
+        var head = OnBlack.Row(6);
+        if (line.Source.Length > 0) head.Children.Add(OnBlack.Text(line.Source, Small, 600, brush));
+        var time = OnBlack.Text(Time(line), Small, 500, OnBlack.White(0.55));
         head.Children.Add(time);
-        if (!line.IsFinal) head.Children.Add(Ui.Text("In progress", Small * 0.92, 500, Ui.Secondary));
+        if (!line.IsFinal) head.Children.Add(OnBlack.Text("In progress", Small * 0.92, 500, OnBlack.Secondary));
 
         double Mix(double words, double source) => words * 0.9 + source * 0.1;
-        var words = Ui.Wrapped("", Math.Clamp(text.Size, 10, 96), new RelayColor(Mix(text.Color.Red, color.Red), Mix(text.Color.Green, color.Green), Mix(text.Color.Blue, color.Blue), text.Color.Alpha).ToBrush());
+        var words = OnBlack.Wrapped("", Math.Clamp(text.Size, 10, 96), new RelayColor(Mix(text.Color.Red, color.Red), Mix(text.Color.Green, color.Green), Mix(text.Color.Blue, color.Blue), text.Color.Alpha).ToBrush());
         words.FontWeight = (FontWeight)text.Weight;
         string shown = text.Caps(line.Text);
         var marks = underlined.SelectMany(u => TranscriptPhrase.Find(shown, u.Phrase, u.WholeWord)).OrderBy(m => m.Start).ToList();
@@ -163,7 +163,7 @@ public sealed class TranscriptionView : GearView
             Children = { new Ellipse { Fill = color.Faded(0.18).ToBrush(), Stroke = color.Faded(0.82).ToBrush(), StrokeThickness = 1.5 }, new Ellipse { Width = 5, Height = 5, Fill = brush } },
         };
         DockPanel.SetDock(mark, Dock.Left);
-        return (line, new DockPanel { Children = { mark, Ui.Column(2, head, words) } }, time);
+        return (line, new DockPanel { Children = { mark, OnBlack.Column(2, head, words) } }, time);
     }
 
     // The rest
@@ -184,7 +184,7 @@ public sealed class TranscriptionView : GearView
                 tile, new Border { Background = new SolidColorBrush(Colors.Black, 0.35), CornerRadius = new(12) },
                 new Border
                 {
-                    Child = Ui.Text("Disabled", 12, 400, Ui.White(0.72)), Padding = new(10, 4), CornerRadius = new(99), Background = Ui.White(0.08), HorizontalAlignment = HorizontalAlignment.Center,
+                    Child = OnBlack.Text("Disabled", 12, 400, OnBlack.White(0.72)), Padding = new(10, 4), CornerRadius = new(99), Background = OnBlack.White(0.08), HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 },
             },
@@ -194,40 +194,40 @@ public sealed class TranscriptionView : GearView
     private Grid Header()
     {
         double size = Math.Clamp(text.Size, 10, 96), small = Math.Max(10, size * 0.56);
-        var column = Ui.Column(8, text.Line(settings.Label, size, text.Weight));
+        var column = OnBlack.Column(8, text.Line(settings.Label, size, text.Weight));
         var names = settings.Sources.Any(s => s.IsEnabled) ? settings.Sources.Where(s => s.IsEnabled) : settings.Sources;
         var inputs = Gear.Connections.TranscriptionInputs;
-        var sources = Ui.Text(string.Join(" • ", names.Select(s => s.Name(inputs)).Where(n => n.Length > 0)), small, 500, Ui.White(0.72));
+        var sources = OnBlack.Text(string.Join(" • ", names.Select(s => s.Name(inputs)).Where(n => n.Length > 0)), small, 500, OnBlack.White(0.72));
         (sources.TextTrimming, sources.VerticalAlignment) = (TextTrimming.CharacterEllipsis, VerticalAlignment.Center);
         var badge = Badge(small);
         DockPanel.SetDock(badge, Dock.Left);
         column.Children.Add(new DockPanel { HorizontalSpacing = 8, Children = { badge, sources } });
         if (ShowsUndo)
-            column.Children.Add(Ui.Row(8, Ui.Icon(Icons.Trash, small, Ui.White(0.72)), Ui.Text("Transcript cleared", small, 500, Ui.White(0.72)), Ui.Plain("Undo", Undo)));
+            column.Children.Add(OnBlack.Row(8, OnBlack.Icon(Icons.Trash, small, OnBlack.White(0.72)), OnBlack.Text("Transcript cleared", small, 500, OnBlack.White(0.72)), OnBlack.Plain("Undo", Undo)));
         if (Tile.State == TranscriptionState.NoModel)
         {
             bool loading = Gear.Speech.Progress is not null;
-            column.Children.Add(Ui.Wrapped(loading ? "Downloading the speech model…" : "Relay needs to download a speech model once.", 12, Brushes.Orange));
-            var open = Ui.Plain(loading ? "Show Download" : "Get Speech Model…", () => Context.OpenSettings(ModuleCards.TranscriptionPage));
+            column.Children.Add(OnBlack.Wrapped(loading ? "Downloading the speech model…" : "Relay needs to download a speech model once.", 12, Brushes.Orange));
+            var open = OnBlack.Plain(loading ? "Show Download" : "Get Speech Model…", () => Context.OpenSettings(ModuleCards.TranscriptionPage));
             open.HorizontalAlignment = HorizontalAlignment.Left;
             column.Children.Add(open);
         }
-        if (Tile.Problem is { } problem) column.Children.Add(Ui.Wrapped(problem, 12, Brushes.Orange));
+        if (Tile.Problem is { } problem) column.Children.Add(OnBlack.Wrapped(problem, 12, Brushes.Orange));
         if (settings.ShowsDiagnostics) column.Children.Add(level);
-        return Ui.Split(column, Actions());
+        return OnBlack.Split(column, Actions());
     }
 
     private Border Badge(double size)
     {
-        var (word, color) = !Listens ? (Context.IsLive || !settings.IsEnabled ? "Idle" : "Live Mode Off", Ui.White(0.58)) : Tile.State switch
+        var (word, color) = !Listens ? (Context.IsLive || !settings.IsEnabled ? "Idle" : "Live Mode Off", OnBlack.White(0.58)) : Tile.State switch
         {
-            TranscriptionState.Listening => ("Listening", Ui.Green), TranscriptionState.Loading => ("Starting…", Ui.White(0.58)), TranscriptionState.NoModel => ("Needs a speech model", Brushes.Orange),
-            TranscriptionState.Failed => ("Error", Ui.Red), _ => ("Idle", Ui.White(0.58)),
+            TranscriptionState.Listening => ("Listening", OnBlack.Green), TranscriptionState.Loading => ("Starting…", OnBlack.White(0.58)), TranscriptionState.NoModel => ("Needs a speech model", Brushes.Orange),
+            TranscriptionState.Failed => ("Error", OnBlack.Red), _ => ("Idle", OnBlack.White(0.58)),
         };
         var tint = ((ISolidColorBrush)color).Color;
         return new()
         {
-            Child = Ui.Row(6, new Ellipse { Width = 7, Height = 7, Fill = color, VerticalAlignment = VerticalAlignment.Center }, Ui.Text(word, size, 600, color)), Padding = new(9, 4), CornerRadius = new(99),
+            Child = OnBlack.Row(6, new Ellipse { Width = 7, Height = 7, Fill = color, VerticalAlignment = VerticalAlignment.Center }, OnBlack.Text(word, size, 600, color)), Padding = new(9, 4), CornerRadius = new(99),
             Background = new SolidColorBrush(tint, 0.13), BorderBrush = new SolidColorBrush(tint, 0.24), BorderThickness = new(1),
         };
     }
@@ -254,7 +254,7 @@ public sealed class TranscriptionView : GearView
                 Refreshed();
             });
         };
-        var button = Ui.Glyph(Icons.More, "Transcript actions", () => { }, Ui.Primary, 16);
+        var button = OnBlack.Glyph(Icons.More, "Transcript actions", () => { }, OnBlack.Primary, 16);
         (button.Flyout, button.VerticalAlignment) = (menu, VerticalAlignment.Top);
         return button;
 

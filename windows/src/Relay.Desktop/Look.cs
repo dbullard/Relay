@@ -1,3 +1,5 @@
+global using static Relay.Desktop.Looks;
+
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -12,41 +14,118 @@ using Relay.Core;
 
 namespace Relay.Desktop;
 
-/// <summary>The look shared by every panel, matched to Relay for Mac in its dark appearance.</summary>
-public static class Ui
+/// <summary>The two looks: <see cref="Ui"/> for panels, which follow Settings › General › Appearance, and <see cref="OnBlack"/> for what's drawn on the canvas.</summary>
+public static class Looks
 {
-    public static readonly Color AccentColor = Color.FromRgb(0x0A, 0x7A, 0xFF);
-    public static readonly Color PanelColor = Color.FromRgb(0x1C, 0x1C, 0x1E);
-    public static readonly IBrush Accent = new SolidColorBrush(AccentColor).ToImmutable();
-    public static readonly IBrush Primary = White(0.92), Secondary = White(0.6), Tertiary = White(0.35);
-    public static readonly IBrush Panel = new SolidColorBrush(Color.FromArgb(0xF5, 0x1C, 0x1C, 0x1E)).ToImmutable();
-    public static readonly IBrush Solid = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2C)).ToImmutable();
-    public static readonly IBrush Green = new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x58)).ToImmutable();
-    public static readonly IBrush Red = new SolidColorBrush(Color.FromRgb(0xFF, 0x45, 0x3A)).ToImmutable();
-    public static readonly IBrush Hairline = White(0.12), Fill = White(0.08), Selected = White(0.16), Clear = Brushes.Transparent;
+    /// <summary>The look of panels, settings and dialogs. Its brushes change color in place, so keep none of them in a static field.</summary>
+    public static Look Ui { get; private set; } = new(true);
 
-    public static IBrush White(double opacity) => new SolidColorBrush(Colors.White, opacity).ToImmutable();
+    /// <summary>The look of tiles and the automation board. The canvas is always black, so this one never changes.</summary>
+    public static readonly Look OnBlack = new(false);
 
+    /// <summary>Called as the app starts. Brushes belong to the app that made them, and each test starts its own.</summary>
+    internal static void Renew() => Ui = new(true);
+}
+
+public static class ColorConversions
+{
     public static Color ToColor(this RelayColor c) =>
         Color.FromArgb((byte)Math.Round(c.Alpha * 255), (byte)Math.Round(c.Red * 255), (byte)Math.Round(c.Green * 255), (byte)Math.Round(c.Blue * 255));
 
     public static IBrush ToBrush(this RelayColor c) => new SolidColorBrush(c.ToColor()).ToImmutable();
     public static RelayColor ToRelay(this Color c) => new(c.R / 255.0, c.G / 255.0, c.B / 255.0, c.A / 255.0);
+}
 
-    public static TextBlock Text(string text, double size = 13, int weight = 400, IBrush? color = null) => new()
+/// <summary>Colors and controls shared by every panel, matched to Relay for Mac.</summary>
+public sealed class Look
+{
+    public static readonly Color DarkPanel = Color.FromRgb(0x1C, 0x1C, 0x1E), LightPanel = Color.FromRgb(0xF4, 0xF4, 0xF6);
+
+    private readonly bool follows;
+    /// <summary>The brushes that change with the appearance, each with its dark and its light color.</summary>
+    private readonly List<(SolidColorBrush Brush, Color Dark, Color Light)> brushes = [];
+    private readonly Dictionary<double, IBrush> inks = [];
+    private readonly ControlTheme buttonTheme, switchTheme;
+
+    public Color AccentColor { get; } = Color.FromRgb(0x0A, 0x7A, 0xFF);
+    public bool IsLight { get; private set; }
+    public IBrush Accent { get; }
+    public IBrush Primary { get; }
+    public IBrush Secondary { get; }
+    public IBrush Tertiary { get; }
+    public IBrush Panel { get; }
+    public IBrush Solid { get; }
+    public IBrush Green { get; }
+    public IBrush Red { get; }
+    /// <summary>For warnings in words. The plain orange and yellow can't be read on a light panel.</summary>
+    public IBrush Orange { get; }
+    public IBrush Gold { get; }
+    public IBrush Lime { get; }
+    public IBrush Hairline { get; }
+    public IBrush Fill { get; }
+    public IBrush Selected { get; }
+    public IBrush Clear => Brushes.Transparent;
+
+    internal Look(bool follows)
+    {
+        this.follows = follows;
+        Accent = new SolidColorBrush(AccentColor).ToImmutable();
+        Primary = White(0.92);
+        Secondary = White(0.6);
+        Tertiary = White(0.35);
+        Hairline = White(0.12);
+        Fill = White(0.08);
+        Selected = White(0.16);
+        Panel = Pair(Color.FromArgb(0xF5, DarkPanel.R, DarkPanel.G, DarkPanel.B), Color.FromArgb(0xFC, LightPanel.R, LightPanel.G, LightPanel.B));
+        Solid = Pair(Color.FromRgb(0x2A, 0x2A, 0x2C), Color.FromRgb(0xFB, 0xFB, 0xFD));
+        Green = Pair(Color.FromRgb(0x30, 0xD1, 0x58), Color.FromRgb(0x1E, 0x7F, 0x37));
+        Red = Pair(Color.FromRgb(0xFF, 0x45, 0x3A), Color.FromRgb(0xD7, 0x00, 0x15));
+        Orange = Pair(Colors.Orange, Color.FromRgb(0xB2, 0x4A, 0x00));
+        Gold = Pair(Colors.Gold, Color.FromRgb(0x8A, 0x65, 0x00));
+        Lime = Pair(Colors.LimeGreen, Color.FromRgb(0x1E, 0x7F, 0x37));
+        (buttonTheme, switchTheme) = (CreateButtonTheme(typeof(Button)), CreateSwitchTheme());
+    }
+
+    private IBrush Pair(Color dark, Color light)
+    {
+        if (!follows) return new SolidColorBrush(dark).ToImmutable();
+        var brush = new SolidColorBrush(IsLight ? light : dark);
+        brushes.Add((brush, dark, light));
+        return brush;
+    }
+
+    /// <summary>White at this opacity, or black when the look is light.</summary>
+    public IBrush White(double opacity)
+    {
+        if (inks.TryGetValue(opacity, out var known)) return known;
+        byte alpha = (byte)Math.Round(Math.Clamp(opacity, 0, 1) * 255);
+        // Black shows more on white than white does on black, so faint fills and lines get fainter.
+        byte light = (byte)Math.Round(alpha * (opacity < 0.3 ? 0.6 : 1));
+        return inks[opacity] = Pair(Color.FromArgb(alpha, 255, 255, 255), Color.FromArgb(light, 0, 0, 0));
+    }
+
+    /// <summary>Recolors everything drawn with this look.</summary>
+    public void Show(bool light)
+    {
+        if (!follows || light == IsLight) return;
+        IsLight = light;
+        foreach (var (brush, dark, bright) in brushes) brush.Color = light ? bright : dark;
+    }
+
+    public TextBlock Text(string text, double size = 13, int weight = 400, IBrush? color = null) => new()
     {
         Text = text, FontSize = size, FontWeight = (FontWeight)weight, Foreground = color ?? Primary,
         VerticalAlignment = VerticalAlignment.Center,
     };
 
-    public static TextBlock Wrapped(string text, double size = 12, IBrush? color = null)
+    public TextBlock Wrapped(string text, double size = 12, IBrush? color = null)
     {
         var block = Text(text, size, 400, color ?? Secondary);
         block.TextWrapping = TextWrapping.Wrap;
         return block;
     }
 
-    public static Control Icon(string path, double size = 16, IBrush? color = null, bool filled = false)
+    public Control Icon(string path, double size = 16, IBrush? color = null, bool filled = false)
     {
         color ??= Primary;
         return new Viewbox
@@ -67,10 +146,10 @@ public static class Ui
         };
     }
 
-    public static StackPanel Row(double spacing, params Control[] children) => Stack(Orientation.Horizontal, spacing, children);
-    public static StackPanel Column(double spacing, params Control[] children) => Stack(Orientation.Vertical, spacing, children);
+    public StackPanel Row(double spacing, params Control[] children) => Stack(Orientation.Horizontal, spacing, children);
+    public StackPanel Column(double spacing, params Control[] children) => Stack(Orientation.Vertical, spacing, children);
 
-    private static StackPanel Stack(Orientation orientation, double spacing, Control[] children)
+    private StackPanel Stack(Orientation orientation, double spacing, Control[] children)
     {
         var stack = new StackPanel { Orientation = orientation, Spacing = spacing };
         stack.Children.AddRange(children);
@@ -78,7 +157,7 @@ public static class Ui
     }
 
     /// <summary>Something on the left, something on the right.</summary>
-    public static Grid Split(Control left, Control right)
+    public Grid Split(Control left, Control right)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
         Grid.SetColumn(right, 1);
@@ -87,12 +166,12 @@ public static class Ui
         return grid;
     }
 
-    public static Border Divider(bool vertical = false) => vertical
+    public Border Divider(bool vertical = false) => vertical
         ? new Border { Width = 1, Height = 18, Background = White(0.18), Margin = new(2, 0), VerticalAlignment = VerticalAlignment.Center }
         : new Border { Height = 1, Background = Hairline };
 
     /// <summary>A floating glass panel, such as the toolbar.</summary>
-    public static Border Glass(Control child, double radius = 18) => new()
+    public Border Glass(Control child, double radius = 18) => new()
     {
         Child = child, Background = Panel, BorderBrush = Hairline, BorderThickness = new(1), CornerRadius = new(radius),
         BoxShadow = BoxShadows.Parse("0 6 22 0 #73000000"),
@@ -101,9 +180,7 @@ public static class Ui
     // Buttons
 
     /// <summary>A button with nothing of its own but a hover tint and a keyboard focus ring.</summary>
-    private static readonly ControlTheme ButtonTheme = CreateButtonTheme(typeof(Button));
-
-    private static ControlTheme CreateButtonTheme(Type type)
+    private ControlTheme CreateButtonTheme(Type type)
     {
         var theme = new ControlTheme(type)
         {
@@ -150,11 +227,11 @@ public static class Ui
         return theme;
     }
 
-    public static Button Button(Control content, Action action, string? tip = null, double radius = 8, IBrush? background = null)
+    public Button Button(Control content, Action action, string? tip = null, double radius = 8, IBrush? background = null)
     {
         var button = new Button
         {
-            Theme = ButtonTheme, Content = content, CornerRadius = new(radius), Background = background ?? Clear, Padding = new(10, 5),
+            Theme = buttonTheme, Content = content, CornerRadius = new(radius), Background = background ?? Clear, Padding = new(10, 5),
             VerticalAlignment = VerticalAlignment.Center,
         };
         button.Click += (_, _) => action();
@@ -163,7 +240,7 @@ public static class Ui
     }
 
     /// <summary>Names a control that has no words of its own, for the pointer and for screen readers.</summary>
-    public static T Label<T>(T control, string text) where T : Control
+    public T Label<T>(T control, string text) where T : Control
     {
         ToolTip.SetTip(control, text);
         AutomationProperties.SetName(control, text);
@@ -171,7 +248,7 @@ public static class Ui
     }
 
     /// <summary>A round toolbar button.</summary>
-    public static Button Disc(string icon, string tip, Action action, bool active = false, double size = 36)
+    public Button Disc(string icon, string tip, Action action, bool active = false, double size = 36)
     {
         var button = Button(Icon(icon, size * 0.44, active ? Accent : Primary), action, tip, size / 2, active ? new SolidColorBrush(AccentColor, 0.22) : White(0.05));
         (button.Width, button.Height, button.Padding) = (size, size, default);
@@ -183,7 +260,7 @@ public static class Ui
     /// Opens a menu that is filled each time. Not through Button.Flyout and Opening: by then Avalonia has already
     /// laid the menu out, and what's added shows as an empty sliver.
     /// </summary>
-    public static void OpensMenu(Button button, Action<MenuFlyout> fill)
+    public void OpensMenu(Button button, Action<MenuFlyout> fill)
     {
         var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
         FlyoutBase.SetAttachedFlyout(button, menu);
@@ -195,14 +272,14 @@ public static class Ui
         };
     }
 
-    public static Button Plain(string text, Action action, IBrush? color = null, bool enabled = true)
+    public Button Plain(string text, Action action, IBrush? color = null, bool enabled = true)
     {
         var button = Button(Text(text, 13, 500, color), action, null, 7, Fill);
         button.IsEnabled = enabled;
         return button;
     }
 
-    public static Button Prominent(string text, Action action, IBrush? background = null)
+    public Button Prominent(string text, Action action, IBrush? background = null)
     {
         var button = Button(Text(text, 13, 600, Brushes.White), action, null, 7, background ?? Accent);
         button.Padding = new(14, 6);
@@ -210,7 +287,7 @@ public static class Ui
     }
 
     /// <summary>A small icon button inside a panel.</summary>
-    public static Button Glyph(string icon, string tip, Action action, IBrush? color = null, double size = 13)
+    public Button Glyph(string icon, string tip, Action action, IBrush? color = null, double size = 13)
     {
         var button = Button(Icon(icon, size, color ?? Secondary), action, tip, 6);
         button.Padding = new(6);
@@ -218,13 +295,13 @@ public static class Ui
     }
 
     /// <summary>A row of choices where one is picked. Each label is text, or an icon path beginning with "M ".</summary>
-    public static Border Segments<T>(IReadOnlyList<(T Value, string Label, string Tip)> choices, T selected, Action<T> pick, bool accent = true, double radius = 7)
+    public Border Segments<T>(IReadOnlyList<(T Value, string Label, string Tip)> choices, T selected, Action<T> pick, bool accent = true, double radius = 7)
     {
         var row = Row(0);
         foreach (var (value, label, tip) in choices)
         {
             bool on = EqualityComparer<T>.Default.Equals(value, selected);
-            var color = on ? Brushes.White : Primary;
+            var color = on && accent ? Brushes.White : Primary;
             Control content = label.StartsWith("M ", StringComparison.Ordinal) ? Icon(label, 14, color) : Text(label, 12.5, on ? 600 : 500, color);
             var button = Button(content, () => { if (!on) pick(value); }, null, radius, on ? accent ? Accent : Selected : Clear);
             button.Padding = new(12, 5);
@@ -237,9 +314,7 @@ public static class Ui
 
     // Fields
 
-    private static readonly ControlTheme SwitchTheme = CreateSwitchTheme();
-
-    private static ControlTheme CreateSwitchTheme()
+    private ControlTheme CreateSwitchTheme()
     {
         var theme = new ControlTheme(typeof(ToggleButton))
         {
@@ -270,18 +345,18 @@ public static class Ui
         return theme;
     }
 
-    public static ToggleButton Switch(string name, bool value, Action<bool> changed)
+    public ToggleButton Switch(string name, bool value, Action<bool> changed)
     {
         var toggle = new ToggleButton
         {
-            Theme = SwitchTheme, IsChecked = value, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+            Theme = switchTheme, IsChecked = value, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
         };
         AutomationProperties.SetName(toggle, name);
         toggle.IsCheckedChanged += (_, _) => changed(toggle.IsChecked == true);
         return toggle;
     }
 
-    public static TextBox Field(string name, string value, Action<string> changed, string? hint = null, bool multiline = false)
+    public TextBox Field(string name, string value, Action<string> changed, string? hint = null, bool multiline = false)
     {
         var box = new TextBox
         {
@@ -297,7 +372,7 @@ public static class Ui
 
     /// <summary>A number that takes effect on Enter or on leaving the field, and goes back when it isn't a number.
     /// NaN stands for a value that differs between tiles: the field starts empty, and leaving it empty changes nothing.</summary>
-    public static TextBox Number(string name, double value, double min, double max, Action<double> changed, double width = 56, string? hint = null)
+    public TextBox Number(string name, double value, double min, double max, Action<double> changed, double width = 56, string? hint = null)
     {
         var box = Field(name, Format(value), _ => { }, hint);
         (box.Width, box.MinWidth, box.TextAlignment, box.VerticalAlignment) = (width, 0, TextAlignment.Right, VerticalAlignment.Center);
@@ -315,9 +390,9 @@ public static class Ui
         return box;
     }
 
-    public static string Format(double value) => double.IsNaN(value) ? "" : Math.Round(value, 1).ToString("0.#");
+    public string Format(double value) => double.IsNaN(value) ? "" : Math.Round(value, 1).ToString("0.#");
 
-    public static ComboBox Choice<T>(string name, IReadOnlyList<(T Value, string Label)> choices, T selected, Action<T> pick)
+    public ComboBox Choice<T>(string name, IReadOnlyList<(T Value, string Label)> choices, T selected, Action<T> pick)
     {
         var box = new ComboBox { FontSize = 13, CornerRadius = new(6), HorizontalAlignment = HorizontalAlignment.Right };
         foreach (var (_, label) in choices) box.Items.Add(label);
@@ -327,7 +402,7 @@ public static class Ui
         return box;
     }
 
-    public static ColorPicker ColorWell(string name, RelayColor value, bool alpha, Action<RelayColor> changed)
+    public ColorPicker ColorWell(string name, RelayColor value, bool alpha, Action<RelayColor> changed)
     {
         var well = new ColorPicker
         {
@@ -341,7 +416,7 @@ public static class Ui
 
     // Panels of settings
 
-    public static Border Card(string title, params Control?[] rows)
+    public Border Card(string title, params Control?[] rows)
     {
         var stack = Column(10, Text(title, 11, 400, Secondary));
         foreach (var row in rows) if (row is not null) stack.Children.Add(row);
@@ -351,9 +426,9 @@ public static class Ui
         };
     }
 
-    public static Grid Setting(string label, Control control) => Split(Text(label), control);
+    public Grid Setting(string label, Control control) => Split(Text(label), control);
 
-    public static void AddStyles(Styles styles)
+    public void AddStyles(Styles styles)
     {
         styles.Add(new Style(x => x.OfType<ToolTip>()) { Setters = { new Setter(TemplatedControl.FontSizeProperty, 12.0) } });
         styles.Add(new Style(x => x.OfType<MenuItem>()) { Setters = { new Setter(TemplatedControl.FontSizeProperty, 13.0) } });

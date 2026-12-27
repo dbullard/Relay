@@ -200,11 +200,11 @@ public sealed class OverviewView : GearView
         bool second = iems ?? settings.Tab switch { "mics" => false, "iems" => true, _ => mics.Count == 0 && packs.Count > 0 };
 
         var tabs = new UniformGrid { Rows = 1, ColumnSpacing = 8, Children = { TabButton("Mics", Icons.Mic, mics.Count, !second, false), TabButton("IEMs", Icons.Headphones, packs.Count, second, true) } };
-        controls.Content = Ui.Column(8, Summary(shown), new Border { Child = tabs, Padding = new(4), CornerRadius = new(99), Background = Tinted(0.06), BorderBrush = Tinted(0.12), BorderThickness = new(1) });
+        controls.Content = OnBlack.Column(8, Summary(shown), new Border { Child = tabs, Padding = new(4), CornerRadius = new(99), Background = Tinted(0.06), BorderBrush = Tinted(0.12), BorderThickness = new(1) });
 
         var rows = second ? packs : mics;
         if (rows.Count == 0)
-            list.Content = Ui.Wrapped(shown.Count == 0 ? "No Shure devices configured" : second ? "No Shure IEM transmitters found in External Devices." : "Waiting for telemetry", text.Size * 0.48, Dim);
+            list.Content = OnBlack.Wrapped(shown.Count == 0 ? "No Shure devices configured" : second ? "No Shure IEM transmitters found in External Devices." : "Waiting for telemetry", text.Size * 0.48, Dim);
         else if (settings.Cards)
         {
             double width = Math.Max(140, Bounds.Width - 16);
@@ -214,7 +214,7 @@ public sealed class OverviewView : GearView
         }
         else
         {
-            var column = Ui.Column(8);
+            var column = OnBlack.Column(8);
             foreach (var row in rows) column.Children.Add(Frame(row, Line(row)));
             list.Content = column;
         }
@@ -232,7 +232,7 @@ public sealed class OverviewView : GearView
 
     private Control Summary(IReadOnlyList<OverviewChannel> shown)
     {
-        if (!Live) return Ui.Row(6, Ui.Icon(Icons.PauseCircle, Detail * 1.2, Dim), text.Line("Live data paused", Detail, 400, Dim));
+        if (!Live) return OnBlack.Row(6, OnBlack.Icon(Icons.PauseCircle, Detail * 1.2, Dim), text.Line("Live data paused", Detail, 400, Dim));
         var chips = new WrapPanel { ItemSpacing = 8, LineSpacing = 6 };
         if (settings.ShowsChips)
         {
@@ -258,10 +258,10 @@ public sealed class OverviewView : GearView
         if (conflicts.Count > 0) chips.Children.Add(Chip(Icons.Wave, conflicts.Count == 1 ? "1 frequency conflict" : $"{conflicts.Count} frequency conflicts", Orange, "Frequency compatibility", ConflictList));
         if (settings.Alerts)
         {
-            var bell = Ui.Icon(settings.AlertSound ? Icons.Bell : Icons.BellOff, Detail * 1.2, Dim);
-            chips.Children.Add(Ui.Label(new Border { Child = bell, Background = Brushes.Transparent, Padding = new(2, 5) }, settings.AlertSound ? "Alerts are on" : "Alerts are on, without sound"));
+            var bell = OnBlack.Icon(settings.AlertSound ? Icons.Bell : Icons.BellOff, Detail * 1.2, Dim);
+            chips.Children.Add(OnBlack.Label(new Border { Child = bell, Background = Brushes.Transparent, Padding = new(2, 5) }, settings.AlertSound ? "Alerts are on" : "Alerts are on, without sound"));
         }
-        if (settings.ShowsUpdated && Updated.Length > 0) chips.Children.Add(new Border { Child = Ui.Row(4, Ui.Icon(Icons.Clock, Detail * 1.2, Dim), text.Digits(Updated, Detail, 400, Dim)), Padding = new(0, 5) });
+        if (settings.ShowsUpdated && Updated.Length > 0) chips.Children.Add(new Border { Child = OnBlack.Row(4, OnBlack.Icon(Icons.Clock, Detail * 1.2, Dim), text.Digits(Updated, Detail, 400, Dim)), Padding = new(0, 5) });
         return chips;
     }
 
@@ -270,14 +270,14 @@ public sealed class OverviewView : GearView
         var number = new Border { Child = text.Digits($"{count}", Detail, 700, count > 0 ? Tint(color) : Dim), Background = Tint(color, 0.18), CornerRadius = new(99), Padding = new(5, 1) };
         return new Border
         {
-            Child = Ui.Row(5, text.Line(label, Detail, 600, count > 0 ? Tint(color) : Dim), number), Background = Tinted(0.05), BorderBrush = Tinted(0.1), BorderThickness = new(1),
+            Child = OnBlack.Row(5, text.Line(label, Detail, 600, count > 0 ? Tint(color) : Dim), number), Background = Tinted(0.05), BorderBrush = Tinted(0.1), BorderThickness = new(1),
             CornerRadius = new(99), Padding = new(8, 4),
         };
     }
 
     private Button Chip(string icon, string words, Color color, string tip, Func<Control> show)
     {
-        var chip = Ui.Button(Ui.Row(5, Ui.Icon(icon, Detail * 1.2, Tint(color)), text.Digits(words, Detail, 600, Tint(color))), () => Open(show), tip, 99, Tint(color, 0.12));
+        var chip = OnBlack.Button(OnBlack.Row(5, OnBlack.Icon(icon, Detail * 1.2, Tint(color)), text.Digits(words, Detail, 600, Tint(color))), () => Open(show), tip, 99, Tint(color, 0.12));
         (chip.Padding, chip.BorderBrush, chip.BorderThickness) = (new(8, 4), Tint(color, 0.3), new(1));
         AutomationProperties.SetName(chip, words);
         return chip;
@@ -286,10 +286,10 @@ public sealed class OverviewView : GearView
     private Button TabButton(string label, string icon, int count, bool on, bool second)
     {
         var color = on ? text.Primary : Dim;
-        var number = new Border { Child = Ui.Text($"{count}", 10, 700, color), Background = Tinted(on ? 0.16 : 0.08), CornerRadius = new(99), Padding = new(6, 1), VerticalAlignment = VerticalAlignment.Center };
-        var words = Ui.Row(6, Ui.Icon(icon, 12, color), text.Line(label, Detail, 600, color), number);
+        var number = new Border { Child = OnBlack.Text($"{count}", 10, 700, color), Background = Tinted(on ? 0.16 : 0.08), CornerRadius = new(99), Padding = new(6, 1), VerticalAlignment = VerticalAlignment.Center };
+        var words = OnBlack.Row(6, OnBlack.Icon(icon, 12, color), text.Line(label, Detail, 600, color), number);
         words.HorizontalAlignment = HorizontalAlignment.Center;
-        var button = Ui.Button(words, () => { iems = second; Redraw(); }, null, 99, Tinted(on ? 0.12 : 0));
+        var button = OnBlack.Button(words, () => { iems = second; Redraw(); }, null, 99, Tinted(on ? 0.12 : 0));
         (button.HorizontalAlignment, button.MinHeight, button.BorderBrush, button.BorderThickness) = (HorizontalAlignment.Stretch, 34, Tinted(on ? 0.22 : 0.08), new(1));
         AutomationProperties.SetName(button, label);
         AutomationProperties.SetItemStatus(button, on ? "Selected" : "");
@@ -308,7 +308,7 @@ public sealed class OverviewView : GearView
             (edge.BorderBrush, edge.Background) = (Tint(steady, 0.55), Tint(steady, 0.05));
         }
         string id = row.Id;
-        var button = Ui.Button(new Panel { Children = { new Border { Child = content, Padding = new(8) }, edge } }, () => Open(() => About(id)), null, 8, Ui.White(0.07));
+        var button = OnBlack.Button(new Panel { Children = { new Border { Child = content, Padding = new(8) }, edge } }, () => Open(() => About(id)), null, 8, OnBlack.White(0.07));
         (button.Padding, button.HorizontalAlignment, button.HorizontalContentAlignment) = (default, HorizontalAlignment.Stretch, HorizontalAlignment.Stretch);
         button.IsEnabled = Live;
         button.Opacity = 1;
@@ -329,19 +329,19 @@ public sealed class OverviewView : GearView
 
     private StackPanel Title(OverviewChannel row)
     {
-        var column = Ui.Column(2, text.Line(row.Name, text.Size * 0.62, 600));
+        var column = OnBlack.Column(2, text.Line(row.Name, text.Size * 0.62, 600));
         if (Where(row) is { } where) column.Children.Add(text.Line(where, Detail, 400, Dim));
         return column;
     }
 
     private Grid Line(OverviewChannel row)
     {
-        var facts = Ui.Row(8);
+        var facts = OnBlack.Row(8);
         if (settings.ShowsFrequency && row.Reading.Frequency is { } frequency && Live) facts.Children.Add(text.Digits(frequency, Detail));
         var (battery, batteryColor) = Battery(row);
         var (signal, signalColor) = Signal(row);
         facts.Children.Add(text.Digits(battery, Detail, 400, batteryColor));
-        facts.Children.Add(Ui.Row(4, Ui.Icon(Icons.Broadcast, Detail * 1.2, signalColor), text.Digits(signal, Detail, 400, signalColor)));
+        facts.Children.Add(OnBlack.Row(4, OnBlack.Icon(Icons.Broadcast, Detail * 1.2, signalColor), text.Digits(signal, Detail, 400, signalColor)));
         if (Light(row, false) is { } light) facts.Children.Add(light);
         if (settings.ShowsPill) facts.Children.Add(Pill(row));
         // The name gives way, not the readings.
@@ -358,8 +358,8 @@ public sealed class OverviewView : GearView
         if (settings.ShowsFrequency) column.Children.Add(text.Digits(Live ? row.Reading.Frequency ?? "—" : "Waiting", Detail));
         var (battery, batteryColor) = Battery(row);
         var (signal, signalColor) = Signal(row);
-        column.Children.Add(Ui.Row(8, Ui.Row(4, text.Line("Battery", Detail, 600, Dim), text.Digits(battery, Detail, 600, batteryColor)),
-            Ui.Row(4, Ui.Icon(Icons.Broadcast, Detail * 1.2, Dim), text.Digits(signal, Detail, 600, signalColor))));
+        column.Children.Add(OnBlack.Row(8, OnBlack.Row(4, text.Line("Battery", Detail, 600, Dim), text.Digits(battery, Detail, 600, batteryColor)),
+            OnBlack.Row(4, OnBlack.Icon(Icons.Broadcast, Detail * 1.2, Dim), text.Digits(signal, Detail, 600, signalColor))));
         if (Light(row, true) is { } light) column.Children.Add(light);
         if (settings.ShowsPill)
         {
@@ -411,7 +411,7 @@ public sealed class OverviewView : GearView
     {
         private static readonly IBrush On = Tint(Green, 0.85), Lit = Tint(Green, 0.55), Over = Tint(RedColor, 0.85);
         private readonly IBrush off = text.Color.Faded(0.15).ToBrush(), unlit = text.Color.Faded(0.08).ToBrush();
-        private readonly TextBlock muted = Ui.Text("MUTED", 9, 600, Brushes.Orange);
+        private readonly TextBlock muted = OnBlack.Text("MUTED", 9, 600, Brushes.Orange);
 
         public override void Render(DrawingContext to)
         {
@@ -437,7 +437,7 @@ public sealed class OverviewView : GearView
 
     private static StackPanel Popover(double width, params Control?[] parts)
     {
-        var column = Ui.Column(10);
+        var column = OnBlack.Column(10);
         column.Width = width;
         foreach (var part in parts) if (part is not null) column.Children.Add(part);
         return column;
@@ -447,98 +447,98 @@ public sealed class OverviewView : GearView
 
     private StackPanel Batteries()
     {
-        if (check is not { } c) return Popover(332, Ui.Text("No service to check against.", 13, 400, Ui.Secondary));
+        if (check is not { } c) return Popover(332, OnBlack.Text("No service to check against.", 13, 400, OnBlack.Secondary));
         string end = WirelessOverview.Clock(c.EndsAt);
-        var rows = Ui.Column(8);
+        var rows = OnBlack.Column(8);
         foreach (var row in c.Rows)
         {
-            var color = row.Verdict switch { BatteryVerdict.Lasts => Tint(Green), BatteryVerdict.Short or BatteryVerdict.ReceiverOffline => Ui.Red, BatteryVerdict.AssignedButOff or BatteryVerdict.NoEstimateLow => Tint(Orange), _ => Ui.Secondary };
-            var words = Ui.Wrapped(row.Words, 11, color);
+            var color = row.Verdict switch { BatteryVerdict.Lasts => Tint(Green), BatteryVerdict.Short or BatteryVerdict.ReceiverOffline => OnBlack.Red, BatteryVerdict.AssignedButOff or BatteryVerdict.NoEstimateLow => Tint(Orange), _ => OnBlack.Secondary };
+            var words = OnBlack.Wrapped(row.Words, 11, color);
             (words.TextAlignment, words.MaxWidth) = (TextAlignment.Right, 170);
-            rows.Children.Add(Ui.Split(Ui.Column(2, Ui.Text(row.Name, 13, 600), Ui.Text($"{row.Device} · CH {row.Channel}", 11, 400, Ui.Secondary)), words));
+            rows.Children.Add(OnBlack.Split(OnBlack.Column(2, OnBlack.Text(row.Name, 13, 600), OnBlack.Text($"{row.Device} · CH {row.Channel}", 11, 400, OnBlack.Secondary)), words));
         }
-        return Popover(332, Ui.Column(4, Ui.Text("Battery check", 14, 600), Ui.Wrapped(c.Reserve > 0 ? $"Mics need to last until {end}, plus {c.Reserve} min to spare." : $"Mics need to last until {end}.", 13, Ui.Primary),
-                Ui.Wrapped(c.Service is { } name ? $"End of the {name} service in Planning Center." : "Fixed end time, set in this tile's settings.", 11)),
-            Ui.Divider(), c.Rows.Count == 0 ? Ui.Text("No mic transmitters are on yet.", 13, 400, Ui.Secondary) : Scrolled(rows),
-            c.Rows.Any(r => r.Verdict is BatteryVerdict.NoEstimate or BatteryVerdict.NoEstimateLow) ? Ui.Wrapped("Some receivers only report a battery percentage, so their time left can't be checked.", 11) : null);
+        return Popover(332, OnBlack.Column(4, OnBlack.Text("Battery check", 14, 600), OnBlack.Wrapped(c.Reserve > 0 ? $"Mics need to last until {end}, plus {c.Reserve} min to spare." : $"Mics need to last until {end}.", 13, OnBlack.Primary),
+                OnBlack.Wrapped(c.Service is { } name ? $"End of the {name} service in Planning Center." : "Fixed end time, set in this tile's settings.", 11)),
+            OnBlack.Divider(), c.Rows.Count == 0 ? OnBlack.Text("No mic transmitters are on yet.", 13, 400, OnBlack.Secondary) : Scrolled(rows),
+            c.Rows.Any(r => r.Verdict is BatteryVerdict.NoEstimate or BatteryVerdict.NoEstimateLow) ? OnBlack.Wrapped("Some receivers only report a battery percentage, so their time left can't be checked.", 11) : null);
     }
 
     private StackPanel ConflictList()
     {
-        var rows = Ui.Column(10);
+        var rows = OnBlack.Column(10);
         foreach (var conflict in conflicts)
         {
-            var icon = Ui.Icon(conflict.IsIntermod ? Icons.Wave : Icons.MoveAcross, 14, Tint(Orange));
+            var icon = OnBlack.Icon(conflict.IsIntermod ? Icons.Wave : Icons.MoveAcross, 14, Tint(Orange));
             (icon.Margin, icon.VerticalAlignment) = (new(0, 2, 8, 0), VerticalAlignment.Top);
             DockPanel.SetDock(icon, Dock.Left);
-            rows.Children.Add(new DockPanel { Children = { icon, Ui.Column(2, Ui.Wrapped(conflict.Title, 13, Ui.Primary), Ui.Wrapped(conflict.Detail, 11)) } });
+            rows.Children.Add(new DockPanel { Children = { icon, OnBlack.Column(2, OnBlack.Wrapped(conflict.Title, 13, OnBlack.Primary), OnBlack.Wrapped(conflict.Detail, 11)) } });
         }
-        return Popover(352, Ui.Column(4, Ui.Text("Frequency conflicts", 14, 600), Ui.Wrapped($"Channels closer than {settings.Spacing} kHz, and intermod products within {settings.Margin} kHz of a channel.", 11)),
-            Ui.Divider(), Scrolled(rows), Ui.Wrapped("Coordinate new frequencies in Shure Wireless Workbench or Sennheiser WSM, then set them on the receivers and transmitters.", 10));
+        return Popover(352, OnBlack.Column(4, OnBlack.Text("Frequency conflicts", 14, 600), OnBlack.Wrapped($"Channels closer than {settings.Spacing} kHz, and intermod products within {settings.Margin} kHz of a channel.", 11)),
+            OnBlack.Divider(), Scrolled(rows), OnBlack.Wrapped("Coordinate new frequencies in Shure Wireless Workbench or Sennheiser WSM, then set them on the receivers and transmitters.", 10));
     }
 
     private static Color For(BayTone tone) => tone switch { BayTone.Good => Green, BayTone.Charging => Blue, BayTone.Warning => Orange, BayTone.Bad => RedColor, _ => Gray };
 
     private StackPanel ChargerList()
     {
-        var all = Ui.Column(14);
+        var all = OnBlack.Column(14);
         foreach (var (profile, charger) in settings.Chargers.Where(c => c.Host.Length > 0).Zip(chargers))
         {
-            var title = Ui.Row(6, Ui.Text(profile.Name.Length > 0 ? profile.Name : charger.Name ?? profile.Host, 13, 600));
-            if (charger.Model is { } model) title.Children.Add(Ui.Text(model, 11, 400, Ui.Secondary));
-            Control state = charger.IsConnected ? new Panel() : charger.Error is { } error ? Ui.Label(Ui.Text("Offline", 11, 600, Tint(Orange)), error) : Ui.Text("Connecting…", 11, 400, Ui.Secondary);
-            var column = Ui.Column(6, Ui.Split(title, state));
+            var title = OnBlack.Row(6, OnBlack.Text(profile.Name.Length > 0 ? profile.Name : charger.Name ?? profile.Host, 13, 600));
+            if (charger.Model is { } model) title.Children.Add(OnBlack.Text(model, 11, 400, OnBlack.Secondary));
+            Control state = charger.IsConnected ? new Panel() : charger.Error is { } error ? OnBlack.Label(OnBlack.Text("Offline", 11, 600, Tint(Orange)), error) : OnBlack.Text("Connecting…", 11, 400, OnBlack.Secondary);
+            var column = OnBlack.Column(6, OnBlack.Split(title, state));
             foreach (var bay in charger.Bays)
             {
                 var (words, tone) = bay.Summary;
-                var line = Ui.Row(10, new Border { Child = Ui.Text($"Bay {bay.Number}", 11, 400, Ui.Secondary), Width = 44 },
-                    Ui.Icon(!bay.HasBattery ? Icons.Battery : tone == BayTone.Charging ? Icons.BatteryCharging : tone == BayTone.Good ? Icons.BatteryFull : Icons.BatteryLow, 16, Tint(For(tone))),
-                    Ui.Text(words, 13, 400, tone == BayTone.Bad ? Tint(RedColor) : null));
-                column.Children.Add(Ui.Split(line, bay.HasBattery && bay.Health is { } health
-                    ? Ui.Label(Ui.Text($"Health {health}%", 11, 400, health < 70 ? Tint(Orange) : Ui.Secondary), bay.Cycles is { } cycles ? $"{cycles} charge cycles" : "Battery health") : new Panel()));
+                var line = OnBlack.Row(10, new Border { Child = OnBlack.Text($"Bay {bay.Number}", 11, 400, OnBlack.Secondary), Width = 44 },
+                    OnBlack.Icon(!bay.HasBattery ? Icons.Battery : tone == BayTone.Charging ? Icons.BatteryCharging : tone == BayTone.Good ? Icons.BatteryFull : Icons.BatteryLow, 16, Tint(For(tone))),
+                    OnBlack.Text(words, 13, 400, tone == BayTone.Bad ? Tint(RedColor) : null));
+                column.Children.Add(OnBlack.Split(line, bay.HasBattery && bay.Health is { } health
+                    ? OnBlack.Label(OnBlack.Text($"Health {health}%", 11, 400, health < 70 ? Tint(Orange) : OnBlack.Secondary), bay.Cycles is { } cycles ? $"{cycles} charge cycles" : "Battery health") : new Panel()));
             }
-            if (charger.IsConnected && charger.Bays.Count == 0) column.Children.Add(Ui.Wrapped("Waiting for the charger to report its bays.", 11));
+            if (charger.IsConnected && charger.Bays.Count == 0) column.Children.Add(OnBlack.Wrapped("Waiting for the charger to report its bays.", 11));
             all.Children.Add(column);
         }
-        return Popover(332, Ui.Text("Chargers", 14, 600), Scrolled(all));
+        return Popover(332, OnBlack.Text("Chargers", 14, 600), Scrolled(all));
     }
 
     private static StackPanel Fact(string label, string value, IBrush? color = null) =>
-        Ui.Row(0, new Border { Child = Ui.Text(label, 11, 400, Ui.Secondary), Width = 92 }, Ui.Text(value, 13, 400, color));
+        OnBlack.Row(0, new Border { Child = OnBlack.Text(label, 11, 400, OnBlack.Secondary), Width = 92 }, OnBlack.Text(value, 13, 400, color));
 
     /// <summary>One channel's transmitter and signal, and its receiver's gain and mute.</summary>
     private StackPanel About(string id)
     {
-        if (channels.FirstOrDefault(c => c.Id == id) is not { } row) return Popover(292, Ui.Text("This channel is no longer shown.", 13, 400, Ui.Secondary));
+        if (channels.FirstOrDefault(c => c.Id == id) is not { } row) return Popover(292, OnBlack.Text("This channel is no longer shown.", 13, 400, OnBlack.Secondary));
         var r = row.Reading;
-        var head = Ui.Column(2, Ui.Text(row.Name, 14, 600), Ui.Text(string.Join(" · ", new[] { r.DeviceName, $"CH {r.Channel}", r.Frequency }.OfType<string>()), 11, 400, Ui.Secondary));
-        if (row.Troubles.Length > 0) head.Children.Add(Ui.Wrapped(row.Troubles, 11, row.HasCritical || row.IsLost ? Ui.Red : Tint(Orange)));
+        var head = OnBlack.Column(2, OnBlack.Text(row.Name, 14, 600), OnBlack.Text(string.Join(" · ", new[] { r.DeviceName, $"CH {r.Channel}", r.Frequency }.OfType<string>()), 11, 400, OnBlack.Secondary));
+        if (row.Troubles.Length > 0) head.Children.Add(OnBlack.Wrapped(row.Troubles, 11, row.HasCritical || row.IsLost ? OnBlack.Red : Tint(Orange)));
         if (id.StartsWith("sennheiser-", StringComparison.Ordinal))
-            return Popover(292, head, Ui.Divider(), Ui.Wrapped("Sennheiser support hasn't been tested with real receivers yet. Antenna, encryption and receiver controls are available for Shure receivers.", 11));
+            return Popover(292, head, OnBlack.Divider(), OnBlack.Wrapped("Sennheiser support hasn't been tested with real receivers yet. Antenna, encryption and receiver controls are available for Shure receivers.", 11));
 
         var receiver = receivers.FirstOrDefault(x => x.Device.Id == r.DeviceId).Shure;
         var status = receiver?.State[r.Channel]?.Status ?? new();
-        var sent = Ui.Column(6, Heading("Transmitter"), Fact("Model", status.Transmitter ?? (row.IsOff ? "Off" : "Not reported")));
+        var sent = OnBlack.Column(6, Heading("Transmitter"), Fact("Model", status.Transmitter ?? (row.IsOff ? "Off" : "Not reported")));
         if (r.Battery is { } percent) sent.Children.Add(Fact("Battery", $"{percent}%" + (r.BatteryMinutes is { } left ? $" · {WirelessOverview.Duration(left)} left" : "")));
         else if (r.BatteryMinutes is { } minutes) sent.Children.Add(Fact("Battery", $"{WirelessOverview.Duration(minutes)} left"));
         if (status.Lock is { } locks) sent.Children.Add(Fact("Locks", locks));
 
-        var signal = Ui.Column(6, Heading("RF"));
+        var signal = OnBlack.Column(6, Heading("RF"));
         if (status.Antennas.Count == 0) signal.Children.Add(Fact("Signal", r.RfBars is { } bars ? $"{bars} of 5 bars" : "Not reported"));
         foreach (var (antenna, dbm) in status.Antennas)
         {
             // -100 dBm is about the noise floor, and -40 a strong signal close by.
             double strength = Math.Clamp((dbm + 100) / 60.0, 0, 1);
-            var bar = new Border { Width = 120, Height = 6, CornerRadius = new(3), Background = Ui.White(0.12), VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0),
+            var bar = new Border { Width = 120, Height = 6, CornerRadius = new(3), Background = OnBlack.White(0.12), VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0),
                 Child = new Border { Width = Math.Max(3, 120 * strength), CornerRadius = new(3), HorizontalAlignment = HorizontalAlignment.Left, Background = Tint(strength < 0.25 ? RedColor : strength < 0.45 ? Orange : Green) } };
-            signal.Children.Add(Ui.Row(0, new Border { Child = Ui.Text(status.Antennas.Count == 1 ? "Signal" : $"Antenna {antenna}", 11, 400, Ui.Secondary), Width = 92 }, bar, Ui.Text($"{dbm} dBm", 11)));
+            signal.Children.Add(OnBlack.Row(0, new Border { Child = OnBlack.Text(status.Antennas.Count == 1 ? "Signal" : $"Antenna {antenna}", 11, 400, OnBlack.Secondary), Width = 92 }, bar, OnBlack.Text($"{dbm} dBm", 11)));
         }
         if (status.Interference) signal.Children.Add(Fact("Interference", "Detected", Tint(Orange)));
-        if (status.EncryptionMismatch) signal.Children.Add(Fact("Encryption", "Mismatch: no audio", Ui.Red));
-        return Popover(292, head, Ui.Divider(), sent, signal, Controls(row, status, receiver));
+        if (status.EncryptionMismatch) signal.Children.Add(Fact("Encryption", "Mismatch: no audio", OnBlack.Red));
+        return Popover(292, head, OnBlack.Divider(), sent, signal, Controls(row, status, receiver));
     }
 
-    private static TextBlock Heading(string words) => Ui.Text(words.ToUpperInvariant(), 11, 600, Ui.Secondary);
+    private static TextBlock Heading(string words) => OnBlack.Text(words.ToUpperInvariant(), 11, 600, OnBlack.Secondary);
 
     private StackPanel? Controls(OverviewChannel row, ShureStatus status, ShureReceiver? receiver)
     {
@@ -550,17 +550,17 @@ public sealed class OverviewView : GearView
             Redraw();
         }
 
-        var column = Ui.Column(8, Heading("Receiver"), Ui.Setting("Allow changes", Ui.Switch("Allow changes", allowsChanges, on => { allowsChanges = on; Redraw(); })));
+        var column = OnBlack.Column(8, Heading("Receiver"), OnBlack.Setting("Allow changes", OnBlack.Switch("Allow changes", allowsChanges, on => { allowsChanges = on; Redraw(); })));
         if (status.GainDb is { } gain)
         {
             // Receivers take -18 to +42 dB, sent 18 higher.
             Button Step(string icon, string name, int to)
             {
-                var step = Ui.Glyph(icon, name, () => Send("AUDIO_GAIN", $"{to + 18:00}"), Ui.Primary);
+                var step = OnBlack.Glyph(icon, name, () => Send("AUDIO_GAIN", $"{to + 18:00}"), OnBlack.Primary);
                 step.IsEnabled = allowsChanges && to is >= -18 and <= 42;
                 return step;
             }
-            column.Children.Add(Ui.Split(Fact("Gain", $"{(gain > 0 ? "+" : "")}{gain} dB"), Ui.Row(4, Step(Icons.Minus, "Lower gain 1 dB", gain - 1), Step(Icons.Plus, "Raise gain 1 dB", gain + 1))));
+            column.Children.Add(OnBlack.Split(Fact("Gain", $"{(gain > 0 ? "+" : "")}{gain} dB"), OnBlack.Row(4, Step(Icons.Minus, "Lower gain 1 dB", gain - 1), Step(Icons.Plus, "Raise gain 1 dB", gain + 1))));
         }
         if (status.AudioMuted is { } muted)
         {
@@ -569,10 +569,10 @@ public sealed class OverviewView : GearView
                 if (!muted && !await Context.Confirm($"Mute {row.Name}?", "The receiver stops sending this mic's audio until it's unmuted.", "Mute")) return;
                 Send("AUDIO_MUTE", muted ? "OFF" : "ON");
             }
-            column.Children.Add(Ui.Split(Fact("Audio", muted ? "Muted" : "On", muted ? Ui.Red : null), Ui.Plain(muted ? "Unmute" : "Mute", Toggle, enabled: allowsChanges)));
+            column.Children.Add(OnBlack.Split(Fact("Audio", muted ? "Muted" : "On", muted ? OnBlack.Red : null), OnBlack.Plain(muted ? "Unmute" : "Mute", Toggle, enabled: allowsChanges)));
         }
-        if (sendFailed) column.Children.Add(Ui.Wrapped("Relay isn't connected to this receiver right now.", 11, Ui.Red));
-        column.Children.Add(Ui.Wrapped("Changes go straight to the receiver. Frequency changes aren't offered here: a new frequency also has to be set on the transmitter and checked against the rest of the system.", 10));
+        if (sendFailed) column.Children.Add(OnBlack.Wrapped("Relay isn't connected to this receiver right now.", 11, OnBlack.Red));
+        column.Children.Add(OnBlack.Wrapped("Changes go straight to the receiver. Frequency changes aren't offered here: a new frequency also has to be set on the transmitter and checked against the rest of the system.", 10));
         return column;
     }
 }

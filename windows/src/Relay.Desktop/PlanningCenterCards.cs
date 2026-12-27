@@ -250,7 +250,7 @@ internal sealed class PlanningCenterCards(DashboardSession session, PlanningCent
         {
             var (people, withGear, clashes) = TeamGear.Coverage(members, c.Extras);
             var summary = Ui.Row(4, Ui.Text($"{withGear} of {people} {(people == 1 ? "person has" : "people have")} gear", 11, 400, Ui.Secondary));
-            if (clashes > 0) summary.Children.Add(Ui.Text($"· {clashes} {(clashes == 1 ? "clash" : "clashes")}", 11, 400, Avalonia.Media.Brushes.Orange));
+            if (clashes > 0) summary.Children.Add(Ui.Text($"· {clashes} {(clashes == 1 ? "clash" : "clashes")}", 11, 400, Ui.Orange));
             var open = Ui.Button(Ui.Split(Ui.Row(8, Ui.Icon(Icons.Mic, 15, Ui.Secondary), Ui.Column(2, Ui.Text("Edit gear…"), summary)), Ui.Icon(Icons.ChevronRight, 14, Ui.Secondary)), openGear);
             (open.HorizontalAlignment, open.HorizontalContentAlignment, open.Padding) = (HorizontalAlignment.Stretch, HorizontalAlignment.Stretch, new(4));
             AutomationProperties.SetName(open, "Edit gear");
