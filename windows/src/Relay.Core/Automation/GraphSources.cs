@@ -13,6 +13,13 @@ public sealed class GraphSources(SharedValueStore? values = null)
     public Func<DashboardFile?> File { get; set; } = () => null;
     public Func<Connections?> Connections { get; set; } = () => null;
 
+    /// <summary>The tab on screen.</summary>
+    public Func<TabModel?> Shown { get; set; } = () => null;
+
+    /// <summary>The tab whose people and plan a node uses: the one its tiles made it, or the board's own, or the one on screen.</summary>
+    public TabModel? TabOf(string? boardTab, GraphNode node) =>
+        File()?.Tabs.FirstOrDefault(t => Json.SameId(AutomationGraph.TileNodeId(t.Id, node.Kind.Key), node.Id)) ?? (boardTab is null ? Shown() : File()?.Tabs.FirstOrDefault(t => Json.SameId(t.Id, boardTab)));
+
     /// <summary>What a receiver's channel is called, or null when that isn't known.</summary>
     public Func<DeviceProfile, int, string?> WirelessName { get; set; } = (device, channel) => device.ChannelName(channel);
 

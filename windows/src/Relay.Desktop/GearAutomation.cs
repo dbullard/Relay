@@ -80,6 +80,12 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                 return (!cue.IsOnWindows ? $"{cue.Title} isn’t on Windows yet."
                     : device is null ? cue.DeviceId is null ? "Choose a KLANG processor in the command’s settings." : "The chosen KLANG processor isn’t set up on this computer."
                     : Gear.KlangControl(device).Problem(device), device is null ? cue.Summary : $"{device.Name}: {cue.Summary}");
+            case ConsoleNode.Key:
+                var console = Connections.Device(settings.Str("deviceId"));
+                var plan = ConsoleNode.Prepare(settings, console, SendsSnippets(console));
+                return (plan.Problem, $"{plan.Text}\nto {console?.Name}");
+            case WirelessSend.Shure or WirelessSend.Sennheiser: return WirelessSend.Plan(key, settings, Connections.Device(settings.Str("deviceId")));
+            case VistaCommand.Key: return VistaCommand.Plan(settings, Connections.Device(settings.Str("selectedDeviceID")));
             default:
                 var music = MusicAction.From(settings);
                 try { music.Command(); }
@@ -101,10 +107,50 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                 return (null, text);
             case "action.resolumeTrigger": return await Fire(Connections.ResolumeFor(settings.Str("profileId"))!.Endpoint, ResolumeTarget.From(settings));
             case "action.klang": return await Cue(KlangAction.From(settings), text);
+            case ConsoleNode.Key: return await SendToConsole(settings, Connections.Device(settings.Str("deviceId"))!);
+            case WirelessSend.Shure or WirelessSend.Sennheiser:
+                var receiver = Connections.Device(settings.Str("deviceId"))!;
+                try
+                {
+                    string sent = await WirelessSend.Send(key, settings, receiver, Gear.Network, Runtime.SendHttp, default);
+                    // The receiver may not be on a tile to say its new name itself.
+                    if (key == WirelessSend.Shure && WirelessSend.Kind(key, settings) == "setChannelName" && WirelessSend.Names(settings, receiver.Channels).Count(n => receiver.Hear(n.Channel, n.Name)) > 0) Connections.Put("devices", receiver);
+                    return (null, sent);
+                }
+                catch (GearException e) { return ($"{receiver.Name}: {e.Message}", ""); }
+            case VistaCommand.Key:
+                var desk = Connections.Device(settings.Str("selectedDeviceID"))!;
+                try { await VistaCommand.Send(settings, desk, Gear.Network, default); }
+                catch (GearException e) { return ($"{desk.Name}: {e.Message}", ""); }
+                return (null, $"Sent to {desk.Name}");
             default:
                 var music = MusicAction.From(settings);
                 return (await context.Online.Music(music.App).Perform(music.Command()), text);
         }
+    }
+
+    /// <summary>Whether an X32 or M32 gets a plan as snippets rather than cues.</summary>
+    public const string SnippetMode = "x32ShowSendMode";
+    private bool SendsSnippets(DeviceProfile? device) => device is not null && Connections.Settings(SnippetMode)?.Str(device.Id) == "snippets";
+
+    private async Task<(string? Failure, string Detail)> SendToConsole(JsonObject ask, DeviceProfile device)
+    {
+        var plan = ConsoleNode.Prepare(ask, device, SendsSnippets(device));
+        // A snapshot fires before the messages that change what it recalled.
+        var problems = plan.Midi.Select(m => m.Bytes is null ? $"Snapshot {m.Number} is outside 1–509" : Runtime.SendMidi(m.Bytes, m.Port) ? null : $"Couldn’t send {m.Text.ToLowerInvariant()} over MIDI: check the MIDI output").OfType<string>().ToList();
+        if (plan.Commands.Count > 0)
+        {
+            var result = await ConsoleCommands.Send(device, plan.Commands, Gear.Network, default, Connections.Secret(device.Id), Runtime.SendMidi);
+            if (result.NewCertificate is { } certificate)
+            {
+                device.Json["consoleTLSCertificateSHA256"] = certificate;
+                Connections.Put("devices", device);
+            }
+            if (result.Failure is { } failure) problems.Add(failure);
+            else Runtime.Sources.KeepConsoleNames(device, plan.Named);
+        }
+        if (plan.Skipped > 0) problems.Add(plan.Skipped == 1 ? "1 action couldn't be built and was skipped" : $"{plan.Skipped} actions couldn't be built and were skipped");
+        return problems.Count > 0 ? (string.Join("; ", problems), "") : (null, $"Sent to {device.Name}");
     }
 
     public ProPresenterClient Client(ProPresenterProfile profile) => new(profile.Endpoint, Connections.Secret(profile.Id), profile.Transport, Gear.Network);

@@ -77,6 +77,10 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
     public static string TileNodeId(string tabId, string groupKey) =>
         new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(tabId.ToUpperInvariant() + "|" + groupKey))[..16], bigEndian: true).ToString("D").ToUpperInvariant();
 
+    /// <summary>The id of a Console node from before one node could be pointed at another console.</summary>
+    public static string DeviceNodeId(string deviceId) =>
+        new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(deviceId.ToUpperInvariant()))[..16], bigEndian: true).ToString("D").ToUpperInvariant();
+
     // Links
 
     public string? OwnerOf(string port, string? fallback)
@@ -124,6 +128,21 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
         var created = defaults();
         entries[id.ToUpperInvariant()] = created;
         return created;
+    }
+
+    /// <summary>Something else a node keeps, such as a console's actions, in a table of its own.</summary>
+    public JsonNode? Part(string table, string id) => Json.Obj(table) is not { } entries ? null
+        : entries[id] ?? entries.FirstOrDefault(e => Relay.Core.Json.SameId(e.Key, id)).Value;
+
+    public void SetPart(string table, string id, JsonNode? value)
+    {
+        if (Json.Obj(table) is not { } entries)
+        {
+            if (value is null) return;
+            Json[table] = entries = [];
+        }
+        foreach (string key in entries.Select(e => e.Key).Where(k => Relay.Core.Json.SameId(k, id)).ToList()) entries.Remove(key);
+        if (value is not null) entries[id.ToUpperInvariant()] = value;
     }
 
     public JsonObject SettingsToEdit(GraphNode node) => SettingsToEdit(node.Kind.Table!, node.Id, node.Kind.Defaults!);
@@ -274,8 +293,7 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
         foreach (string id in gone)
         {
             var node = Nodes[id];
-            if (node.Kind.Table is { } table && Json.Obj(table) is { } entries)
-                foreach (string key in entries.Select(e => e.Key).Where(k => Relay.Core.Json.SameId(k, id)).ToList()) entries.Remove(key);
+            foreach (string table in node.Kind.Tables) SetPart(table, id, null);
             var instances = Json.Arr("moduleGroupNodeInstances")!;
             foreach (var instance in instances.OfType<JsonObject>().Where(i => Relay.Core.Json.SameId(i.Str("id"), id)).ToList()) instances.Remove(instance);
             if (Json["tileLayouts"] is JsonArray list)
@@ -310,6 +328,13 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
             var settings = from.Saved(node) is { } saved ? JsonNode.Parse(Renamed(saved.ToJsonString())) as JsonObject : null;
             var (x, y) = positions.GetValueOrDefault(node.Id);
             Add(node.Kind.Key, x + dx, y + dy, fresh[node.Id]);
+            foreach (string part in node.Kind.Also ?? [])
+            {
+                if (from.Part(part, node.Id) is not { } kept) continue;
+                var copy = JsonNode.Parse(Renamed(kept.ToJsonString()));
+                foreach (var row in (copy as JsonArray ?? []).OfType<JsonObject>().Where(o => o.ContainsKey("id"))) row["id"] = Relay.Core.Json.NewId();
+                SetPart(part, fresh[node.Id], copy);
+            }
             if (settings is null || node.Kind.Table is not { } table) continue;
             if (settings.ContainsKey("id")) settings["id"] = Relay.Core.Json.NewId();
             if (node.Kind.Key == "utility.variable")

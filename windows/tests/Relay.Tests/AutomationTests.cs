@@ -597,7 +597,7 @@ public class AutomationRuntimeTests
         Assert.Equal("Failed “nope” isn't a valid URL.", Run(bench.Add("action.httpRequest", ("urlString", "nope"))));
         Assert.StartsWith("Failed There's no MIDI message", Run(bench.Add("action.midiSend", ("messageKind", "sysex"), ("sysexHex", "zz"))));
         Assert.Equal("Failed Choose a variable to set.", Run(bench.Add("action.setVariable")));
-        Assert.Equal("NotSent Console isn’t on Windows yet", Run(bench.Add("destination.console")));
+        Assert.Equal("NotSent LAN Notification isn’t on Windows yet", Run(bench.Add("action.lanNotify")));
         Assert.Empty(bench.Gear.Sent);
         bench.Gear.Works = false;
         Assert.StartsWith("Failed The MIDI destination isn't available.", Run(bench.Add("action.midiSend")));

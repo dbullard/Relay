@@ -16,11 +16,15 @@ public enum NodeRole
 
 /// <param name="Table">The graph's dictionary that holds this kind's settings, by node id.</param>
 /// <param name="Defaults">Every setting a new node has. Relay for Mac can't open a file that leaves one out.</param>
+/// <param name="Also">Other dictionaries it keeps things in, such as a console's actions. They start out empty.</param>
 /// <param name="OnWindows">Nodes that don't work here yet are shown and kept, but say so and never send.</param>
 public sealed record NodeKind(
     string Key, string Title, string Subtitle, NodeCategory Category, string Icon, string? Table = null,
-    Func<JsonObject>? Defaults = null, bool OnWindows = true, string? AddTitle = null, string? AddSubtitle = null, bool Preview = false)
+    Func<JsonObject>? Defaults = null, bool OnWindows = true, string? AddTitle = null, string? AddSubtitle = null, bool Preview = false, IReadOnlyList<string>? Also = null)
 {
+    /// <summary>Every dictionary of the graph that this kind keeps something in.</summary>
+    public IEnumerable<string> Tables => (Table is null ? [] : new[] { Table }).Concat(Also ?? []);
+
     /// <summary>The name in the Add Node list, which differs from the node's own title in a few places.</summary>
     public string ListTitle => AddTitle ?? Title;
     public string ListSubtitle => AddSubtitle ?? Subtitle;
@@ -115,17 +119,19 @@ public static class NodeCatalog
         new("action.setVariable", "Set Variable", "Set a Variable node to a fixed value", A, "equal", "setVariableActionConfigByNodeId",
             () => New(("valueType", "text"), ("textValue", ""), ("numberValue", 0.0), ("booleanValue", false))),
         new("action.lanNotify", "LAN Notification", "Send a notification to Relay peers on LAN", A, "wifi", OnWindows: false),
-        new("action.sendAllConsoles", "Send to All Consoles", "Send snapshots/assignments to all connected consoles", A, "bolt", OnWindows: false),
+        new("action.sendAllConsoles", "Send to All Consoles", "Send snapshots/assignments to all connected consoles", A, "bolt", "sendAllConsolesActionConfigByNodeId",
+            () => New(("includeAssignments", true), ("includeSnapshots", true), ("staggerMs", 0))),
         new("action.smartLightControl", "Smart Light Control", "Control smart lights, plugs, and scenes", A, "bulb", OnWindows: false),
 
         // Destinations
-        new("destination.console", "Console", "Send assignments, snapshots, and cues to a console", D, "sliders", OnWindows: false),
-        new("destination.vista", "Vista", "Export cue lists and trigger basic Vista OSC commands", D, "bulb", OnWindows: false),
+        new("destination.console", "Console", "Send assignments, snapshots, and cues to a console", D, "sliders", ConsoleNode.Triggers, () => [],
+            Also: [ConsoleNode.Devices, ConsoleNode.Standard, ConsoleNode.Qu, ConsoleNode.Digico, ConsoleNode.DigicoMidi]),
+        new("destination.vista", "Vista", "Export cue lists and trigger basic Vista OSC commands", D, "bulb", "vistaNodeConfigByNodeId", VistaCommand.Create, Preview: true),
         new("action.proPresenterTrigger", "ProPresenter Trigger", "Trigger a ProPresenter action", D, "tv", "proPresenterTriggerActionConfigByNodeId", () => New(("triggerPath", "/v1/trigger/next"))),
         new("action.resolumeTrigger", "Resolume", "Fire a Resolume clip or column", D, "grid", "resolumeTriggerActionConfigByNodeId",
             () => New(("target", "clip"), ("targetName", ""), ("layerName", ""))),
-        new("action.shureSend", "Shure Wireless", "Send control commands to a Shure receiver", D, "wireless", OnWindows: false),
-        new("action.sennheiserSend", "Sennheiser Wireless", "Send control commands to a Sennheiser receiver", D, "wireless", OnWindows: false),
+        new("action.shureSend", "Shure Wireless", "Send control commands to a Shure receiver", D, "wireless", "shureSendActionConfigByNodeId", WirelessSend.CreateShure),
+        new("action.sennheiserSend", "Sennheiser Wireless", "Send control commands to a Sennheiser receiver", D, "wireless", "sennheiserSendActionConfigByNodeId", WirelessSend.CreateSennheiser),
         new("action.klang", "KLANG", "Cue, mute, level or snapshot commands for a KLANG processor", D, "headphones", "klangActionConfigByNodeId", () => KlangAction.Create()),
         new("action.musicPlayer", "Music Player", "Play, pause, skip, volume or fade Spotify or Apple Music", D, "music", "musicActionConfigByNodeId", MusicAction.Create),
         new("action.companion", "Companion", "Press a Companion button or set a Companion variable", D, "grid", OnWindows: false, Preview: true),
@@ -159,8 +165,8 @@ public static class NodeCatalog
             () => New(("mode", "allChannels"), ("channelIndex", 1))),
         new("source.wirelessImport", "Wireless Channel Name", "Use a cached wireless channel name", S, "wireless", "wirelessLabelSourceConfigByNodeId",
             () => New(("mode", "allChannels"), ("deviceKind", "shure"), ("channelIndex", 1))),
-        new("moduleGroup.pco", "Planning Center", "Service plan, items, schedule, and LIVE", S, "list", OnWindows: false),
-        new("moduleGroup.person", "People", "Team members and assignments", S, "people", OnWindows: false),
+        new(People.Plan, "Planning Center", "Service plan, items, schedule, and LIVE", S, "list"),
+        new(People.Node, "People", "Team members and assignments", S, "people", Also: [People.Source, People.Teams, People.Custom]),
     ];
 
     private static readonly Dictionary<string, NodeKind> byKey = All.ToDictionary(k => k.Key);

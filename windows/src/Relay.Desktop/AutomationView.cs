@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Relay.Core;
 using Relay.Core.Automation;
+using Relay.Core.Gear;
 
 namespace Relay.Desktop;
 
@@ -122,6 +123,9 @@ public sealed class AutomationView : Panel
         return tab?.Name;
     }
 
+    /// <summary>The tab whose people and plan a node uses.</summary>
+    public TabModel? TabFor(GraphNode node) => Runtime.Sources.TabOf(Session.Tab is { } tab && AutomationBoards.HasOwnBoard(tab) ? tab.Id : null, node);
+
     /// <summary>A tile with several buttons has an output for each.</summary>
     public IReadOnlyList<(string Port, string Label)> OutputsOf(AutomationGraph board, GraphNode node) =>
         node.Kind.Key == NodeCatalog.Button && ButtonTile(node.Id) is var (_, _, group) && group.Buttons.Count > 1
@@ -205,7 +209,31 @@ public sealed class AutomationView : Panel
         foreach (string field in new[] { "id", "currentState", "currentCount", "currentStep", "isEnabled", "currentTextValue", "currentNumberValue", "currentBooleanValue", "lastUpdatedAt", "sourceNodeId" })
             saved.Remove(field);
         var links = graph.Links.Where(l => l.IsEnabled && (Json.SameId(graph.FromNode(l), node.Id) || Json.SameId(graph.ToNode(l), node.Id))).Select(l => l.FromPort + ">" + l.ToPort);
-        return $"{shared}|{node.Kind.Key}|{NameOf(graph, node)}|{TabOf(graph, node)}|{string.Join(',', OutputsOf(graph, node))}|{string.Join(',', links)}|{saved.ToJsonString()}";
+        return $"{shared}|{node.Kind.Key}|{NameOf(graph, node)}|{TabOf(graph, node)}|{string.Join(',', OutputsOf(graph, node))}|{string.Join(',', links)}|{saved.ToJsonString()}|{AlsoShown(node)}";
+    }
+
+    // How each node's settings were left: the part of a Console node that's shown, and the actions that are open.
+    public Dictionary<string, string> Sections { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> OpenRows { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Draws one card again, for something that isn't on the board, such as which channel someone has.</summary>
+    public void RebuildCard(string id)
+    {
+        cards.Remove(id);
+        Refresh(SessionChange.Structure);
+    }
+
+    /// <summary>What a card shows that its settings don't have: its actions, and what's linked to it.</summary>
+    private string AlsoShown(GraphNode node)
+    {
+        var parts = (node.Kind.Also ?? []).Select(t => graph.Part(t, node.Id)?.ToJsonString());
+        return string.Join('|', node.Kind.Key switch
+        {
+            ConsoleNode.Key => parts.Concat(ConsoleNode.Members(graph, node, TabFor).Select(m => m.Label)).Concat(ConsoleNode.Titles(graph, node, TabFor)),
+            VistaCommand.Key => ConsoleNode.Titles(graph, node, TabFor),
+            WirelessSend.Shure or WirelessSend.Sennheiser => Runtime.LinkedTexts(graph, node).Concat(ConsoleNode.Linked(graph, node, People.Node) ? ConsoleNode.Members(graph, node, TabFor).Select(m => m.Label) : []),
+            People.Node => parts.Concat(People.TeamsOf(TabFor(node))), _ => parts,
+        });
     }
 
     private NodeCard MakeCard(GraphNode node)
@@ -603,6 +631,14 @@ public sealed class AutomationView : Panel
 
     public void Run(GraphNode node, string title)
     {
+        if (node.Kind.Key is ConsoleNode.Key or WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key or "action.sendAllConsoles")
+        {
+            var saved = graph.Settings(node);
+            string? id = node.Kind.Key == ConsoleNode.Key ? ConsoleNode.Device(graph, node, modules.Gear.Connections) : saved.Str("deviceId") ?? saved.Str("selectedDeviceID");
+            string where = node.Kind.Key == "action.sendAllConsoles" ? "every linked console" : modules.Gear.Connections.Device(id) is { } device ? $"{device.Name} at {device.Endpoint}" : "the device";
+            Confirmed($"Run “{title}” in Live Mode?", $"Live Mode is on. This sends to {where} now.", "Run", () => Runtime.RunAction(node.Id));
+            return;
+        }
         if (node.Kind.Key is not ("action.oscSend" or "action.midiSend" or "action.httpRequest"))
         {
             _ = Runtime.RunAction(node.Id);
@@ -616,6 +652,10 @@ public sealed class AutomationView : Panel
         };
         Confirmed($"Run “{title}” in Live Mode?", $"Live Mode is on. This sends {target} now.", "Run", () => Runtime.RunAction(node.Id));
     }
+
+    /// <summary>A Console node's Test buttons.</summary>
+    public void RunPart(GraphNode node, string part, string what, DeviceProfile device) =>
+        Confirmed($"Send {what} to “{device.Name}”?", $"Live Mode is on. This writes to the console at {device.Endpoint} now.", "Send", () => Runtime.RunAction(node.Id, part));
 
     // Recording a shortcut
 

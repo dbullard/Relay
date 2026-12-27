@@ -61,7 +61,7 @@ public sealed class AutomationRuntime
 
     public AutomationRuntime(DashboardSession session, IAutomationOutput output, IAutomationHost host, AutomationSandbox? sandbox = null, SharedValueStore? values = null)
     {
-        Sources = new(values) { File = () => session.File };
+        Sources = new(values) { File = () => session.File, Shown = () => session.Tab };
         (this.session, this.output, this.host, this.sandbox) = (session, output, host, sandbox ?? AutomationSandbox.Shared);
         session.Opened += OnOpened;
         session.Changed += OnSessionChanged;
@@ -293,11 +293,12 @@ public sealed class AutomationRuntime
     }
 
     /// <summary>The Run button on an action.</summary>
-    public Task RunAction(string nodeId)
+    /// <param name="part">For a Console node's Test buttons: "actions", "names" or "snapshots".</param>
+    public Task RunAction(string nodeId, string? part = null)
     {
         if (BoardOf(nodeId) is not { } board || !board.Graph.Nodes.TryGetValue(nodeId, out var node)) return Task.CompletedTask;
         var flow = new Flow(board.TabId, board.Graph, new(nodeId), null, true, sandbox.IsOn, flows.Token);
-        return Perform(node, flow);
+        return Perform(node, flow, null, part);
     }
 
     private Task Match(Board board, GraphNode node, string source, Payload payload, double cooldown = 0)
@@ -661,7 +662,7 @@ public sealed class AutomationRuntime
                 return [];
             case "utility.variable" or "utility": return [];
             default:
-                if (node.Kind.Category is NodeCategory.Actions or NodeCategory.Destinations) _ = Perform(node, flow);
+                if (node.Kind.Category is NodeCategory.Actions or NodeCategory.Destinations) _ = Perform(node, flow, connection.SourceId);
                 return [];
         }
     }
@@ -701,10 +702,11 @@ public sealed class AutomationRuntime
     /// <summary>These only show or keep something here, so nothing holds them back.</summary>
     private static bool StaysHere(string key) => key is "action.setVariable" or "action.notify";
 
-    private async Task Perform(GraphNode node, Flow flow)
+    /// <param name="source">The node that set it off, or null for a press of Run.</param>
+    private async Task Perform(GraphNode node, Flow flow, string? source = null, string? part = null)
     {
         string key = node.Kind.Key;
-        var settings = flow.Graph.Settings(node);
+        var settings = Filled(node, flow, source, part);
         string command = key == "action.appControl" ? Choices.AppCommand(settings) : "";
         bool isHoldCommand = command is "holdAutomations" or "resumeAutomations" or "toggleHoldAutomations";
         if (flow.Hold is { } hold && !StaysHere(key) && !(isHoldCommand && flow.RunsHoldCommands))
@@ -716,6 +718,11 @@ public sealed class AutomationRuntime
         {
             Report(node.Id, NodeRun.NotSent, $"{node.Kind.Title} isn’t on Windows yet");
             if (flow.IsSandboxed) sandbox.Log(SandboxEntryKind.NotSent, node.Kind.Title, "Not on Windows yet");
+            return;
+        }
+        if (key == "action.sendAllConsoles")
+        {
+            await SendAll(node, settings, flow);
             return;
         }
         var send = PreparedSend.From(key, settings, Values);
@@ -766,7 +773,80 @@ public sealed class AutomationRuntime
         }
     }
 
-    private static bool IsGear(string key) => key is "action.proPresenterTrigger" or "action.resolumeTrigger" or "action.klang" or "action.musicPlayer";
+    /// <summary>A node's settings with what they stand for now: who's linked to it, the plan's items, and the values its texts name.</summary>
+    private JsonObject Filled(GraphNode node, Flow flow, string? source, string? part)
+    {
+        var settings = flow.Graph.Settings(node);
+        if (node.Kind.Key == ConsoleNode.Key) return ConsoleNode.Ask(flow.Graph, node, source, part, n => Sources.TabOf(flow.TabId, n), Sources.Connections());
+        if (node.Kind.Key is not (WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key)) return settings;
+        settings = (JsonObject)settings.DeepClone();
+        if (node.Kind.Key == VistaCommand.Key)
+        {
+            if ((flow.Payload.Number ?? (double.TryParse(flow.Payload.Text, CultureInfo.InvariantCulture, out double typed) ? typed : null)) is { } number) settings["payload"] = number;
+            return settings;
+        }
+        settings[WirelessSend.Linked] = new JsonArray([.. LinkedTexts(flow.Graph, node).Select(t => (JsonNode)t)]);
+        foreach (string field in new[] { "rawCommand", "path" })
+            if (settings.Str(field) is { } text) settings[field] = Values.Render(text);
+        if (settings.Str("jsonBody") is { } body) settings["jsonBody"] = Values.RenderJson(body);
+        return settings;
+    }
+
+    /// <summary>What the first source linked to a destination says.</summary>
+    public IReadOnlyList<string> LinkedTexts(AutomationGraph graph, GraphNode node) => graph.DataInput(node.Id) is { } input ? Sources.Texts(graph, input.Node, Now()) : [];
+
+    /// <summary>Sends everyone's names and the plan's snapshots to each console linked on the board, from the top down.</summary>
+    private async Task SendAll(GraphNode node, JsonObject settings, Flow flow)
+    {
+        bool names = settings.Bool("includeAssignments") != false, snapshots = settings.Bool("includeSnapshots") != false;
+        var positions = flow.Graph.Positions();
+        var linked = flow.Graph.Links.Where(l => l.IsEnabled).Select(flow.Graph.ToNode).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var asks = flow.Graph.Nodes.Values.Where(n => n.Kind.Key == ConsoleNode.Key && linked.Contains(n.Id))
+            .OrderBy(n => positions.GetValueOrDefault(n.Id).Y).ThenBy(n => positions.GetValueOrDefault(n.Id).X).ThenBy(n => n.Id, StringComparer.Ordinal)
+            .Select(n => ConsoleNode.AskNames(flow.Graph, n, from => Sources.TabOf(flow.TabId, from), Sources.Connections(), names, snapshots))
+            .Where(a => a.Str("deviceId") is not null).DistinctBy(a => a.Str("deviceId")!.ToUpperInvariant()).ToList();
+        string? problem = !names && !snapshots ? "Turn on Assignments or Snapshots first." : asks.Count == 0 ? "No console is linked on this board." : null;
+        // One that has nothing to take is passed over, as long as another has something.
+        var ready = asks.Where(a => ConsoleNode.Prepare(a, Sources.Connections()?.Device(a.Str("deviceId"))).Problem is null).ToList();
+        if (problem is null && ready.Count == 0) problem = "There’s nothing to send: no one has a channel on these consoles, and there’s no plan linked to them.";
+        if (flow.IsSandboxed || sandbox.IsOn)
+        {
+            string text = problem is not null ? $"Would fail. {problem}" : "Names and snapshots to the linked consoles\n" + string.Join("\n", ready.Select(a => Equipment?.Describe(ConsoleNode.Key, a)));
+            sandbox.Log(SandboxEntryKind.NotSent, node.Kind.Title, text);
+            Report(node.Id, NodeRun.NotSent, "Sandbox: " + text);
+            return;
+        }
+        if (problem is not null || Equipment is null)
+        {
+            Finished(node, problem ?? "There’s nothing to send this to.", "");
+            return;
+        }
+        Report(node.Id, NodeRun.Sending);
+        var stagger = TimeSpan.FromMilliseconds(Math.Clamp(settings.Int("staggerMs") ?? 0, 0, 60000));
+        var sending = new List<Task<(string? Failure, string Detail)>>();
+        foreach (var ask in ready)
+        {
+            // Hold, or leaving Live Mode, stops the consoles that haven't had theirs.
+            if (sending.Count > 0 && stagger > TimeSpan.Zero && !await Paused(stagger, flow) || sandbox.IsOn) break;
+            sending.Add(Equipment.Send(ConsoleNode.Key, ask));
+        }
+        var results = await Task.WhenAll(sending);
+        var failures = results.Select(r => r.Failure).OfType<string>().ToList();
+        if (results.Length < ready.Count) failures.Add($"Stopped after {results.Length} of {ready.Count} consoles.");
+        Finished(node, failures.Count > 0 ? string.Join(" ", failures) : null, $"Sent to {ready.Count} console{(ready.Count == 1 ? "" : "s")}");
+    }
+
+    /// <summary>For gear reached through this computer's MIDI outputs. Only while it's sending what <see cref="Perform"/> let through.</summary>
+    public bool SendMidi(byte[] bytes, int? port)
+    {
+        sentMidi.Add((Convert.ToHexString(bytes), Now()));
+        return output.SendMidi(bytes, port);
+    }
+
+    /// <summary>The same for a request to gear.</summary>
+    public Task<(bool Ok, string Text)> SendHttp(HttpSend request) => output.SendHttp(request);
+
+    private static bool IsGear(string key) => key is ConsoleNode.Key or WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key or "action.proPresenterTrigger" or "action.resolumeTrigger" or "action.klang" or "action.musicPlayer";
 
     private void Finished(GraphNode node, string? failure, string detail) =>
         Report(node.Id, failure is null ? NodeRun.Sent : NodeRun.Failed, failure ?? detail);
@@ -792,8 +872,7 @@ public sealed class AutomationRuntime
                 return await output.SendOsc(osc.Host, osc.Port, osc.Message.ToBytes())
                     ? (null, $"Sent to {osc.Host}:{osc.Port}") : ("The OSC message couldn't be sent. Check the address and target.", "");
             case PreparedSend.MidiMessage midi:
-                sentMidi.Add((Convert.ToHexString(midi.Bytes), Now()));
-                return output.SendMidi(midi.Bytes, midi.Destination)
+                return SendMidi(midi.Bytes, midi.Destination)
                     ? (null, "") : ("The MIDI destination isn't available. Reconnect it or pick another destination.", "");
             case PreparedSend.Http http:
                 var (sent, text) = await output.SendHttp(http.Request);
