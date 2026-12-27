@@ -159,7 +159,8 @@ public sealed class Gear
         return HeardName(device, channel) ?? $"{device.Name} CH {channel}";
     }
 
-    private string? HeardName(DeviceProfile device, int channel) => device.Kind == DeviceProfile.Sennheiser
+    /// <summary>What the receiver itself calls a channel, or null.</summary>
+    public string? HeardName(DeviceProfile device, int channel) => device.Kind == DeviceProfile.Sennheiser
         ? Sennheiser.Running.FirstOrDefault(r => Json.SameId(r.DeviceId, device.Id))?.State[channel]?.Name : device.ChannelName(channel);
 
     /// <summary>A picture from gear, loaded once for each version of it. Null until it's here, and when there isn't one.</summary>

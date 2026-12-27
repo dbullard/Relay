@@ -50,6 +50,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         "moduleGroup.shure" => Wireless(true),
         "moduleGroup.sennheiser" => Wireless(false),
         "moduleGroup.musicPlayer" => MusicTrigger(),
+        "moduleGroup.valueTrigger" => ValueTrigger(),
         "moduleGroup.dawTransportTrigger" => DawTrigger(),
         "moduleGroup.proPresenterTrigger" => ProPresenterState(),
         "action.proPresenterTrigger" => ProPresenterAction(),
@@ -79,6 +80,9 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
         "utility.variable" => Variable(),
         "source.staticLabel" => StaticLabel(),
         "source.currentTime" => CurrentTime(),
+        "source.roster" => RosterSource(),
+        "source.consoleImport" => ConsoleSource(),
+        "source.wirelessImport" => WirelessSource(),
         _ => null,
     };
 
@@ -120,6 +124,9 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             case "moduleGroup.proPresenterTrigger": return NameOf(ProPresenterChanges.Events, s.Str("event") ?? "slideChanged");
             case "action.proPresenterTrigger": return ProPresenterCommand.From(s).Describe(s);
             case "action.resolumeTrigger": return ResolumeTarget.From(s) is { IsChosen: true } target ? $"Fire {target.Label}" : "Nothing chosen";
+            case "moduleGroup.valueTrigger":
+                var rule = Relay.Core.SharedValues.ValueRule.From(s);
+                return !rule.HasValue ? "Nothing chosen" : $"{Relay.Core.SharedValues.ValueTokens.Name(rule.Token)} {NameOf(Relay.Core.SharedValues.ValueRule.Rules, rule.Rule).ToLowerInvariant()}{(rule.Rule == "changes" ? "" : " " + rule.Comparison.Trim())}";
             case "action.klang": return KlangAction.From(s).Summary;
             case "action.musicPlayer": return MusicAction.From(s).Summary;
             default: return null;
@@ -580,13 +587,13 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
     }
 
     private StackPanel Http() => Rows(
-        Text("urlString", "URL", "https://example.com/webhook"),
+        TokenText("urlString", "URL", "https://example.com/webhook"),
         Wide("Method", Pick("Method", "method", [("GET", "GET"), ("POST", "POST"), ("PUT", "PUT"), ("PATCH", "PATCH"), ("DELETE", "DELETE")], "POST")),
-        Text("headersJSON", "Headers JSON (optional)", "Headers JSON (optional)", true), Text("body", "Body (optional)", "Body (optional)", true),
+        TokenText("headersJSON", "Headers JSON (optional)", "Headers JSON (optional)", true), TokenText("body", "Body (optional)", "Body (optional)", true),
         Wide("Timeout (s)", Number("Timeout", "timeoutSeconds", 1, 600, 10)));
 
-    private StackPanel Notify() => Rows(Ui.Text("Notification", 11, 400, Ui.Secondary), Wide("Title", Text("title", "Notification title", "Title")),
-        Wide("Message", Text("message", "Notification message", "Message")), Wide("Duration", Number("Duration", "durationSeconds", 1, 60, 3, "sec")));
+    private StackPanel Notify() => Rows(Ui.Text("Notification", 11, 400, Ui.Secondary), Wide("Title", TokenText("title", "Notification title", "Title")),
+        Wide("Message", TokenText("message", "Notification message", "Message")), Wide("Duration", Number("Duration", "durationSeconds", 1, 60, 3, "sec")));
 
     private static readonly (string, string)[] Commands =
         [.. Choices.AppCommands.Select(c => Choices.CommandsNotOnWindows.Contains(c.Value) ? (c.Value, c.Name + " (not on Windows yet)") : c)];
@@ -607,7 +614,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
                 "boolean" => Switch("Value", "booleanValue", false),
                 "number" => Wide("Value", Number("Value", "numberValue", -1e15, 1e15, 0, width: 120)),
                 "float" => Wide("Value", Number("Value", "numberValue", -1e15, 1e15, 0, width: 120)),
-                _ => Wide("Value", Text("textValue", "Value", "Value")),
+                _ => Wide("Value", TokenText("textValue", "Value", "Value")),
             });
     }
 
@@ -677,7 +684,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             Wide("Operator", Pick("Operator", "operator", Choices.Operators, "isTrue")),
             Compared(graph, settings) switch
             {
-                "text" => Wide("Text", Text("comparisonText", "Comparison Text", "Comparison Text")),
+                "text" => Wide("Text", TokenText("comparisonText", "Comparison Text", "Comparison Text")),
                 "number" => Wide("Number", Number("Number", "comparisonNumber", -1e15, 1e15, 0, width: 120)),
                 "boolean" => Switch("Expected Boolean", "comparisonBoolean", true),
                 _ => null,
@@ -717,15 +724,16 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
             "boolean" => Ui.Split(Ui.Text("Manual value", 12), Ui.Switch("Manual value", settings.Bool("manualBooleanValue") ?? false, on => Manual("manualBooleanValue", on))),
             _ => Wide("Manual value", Ui.Field("Manual value", settings.Str("manualTextValue") ?? "", v => Manual("manualTextValue", v), "Manual value")),
         };
+        manual.IsEnabled = !shared;
         return Rows(title, Wide("Type", Pick("Type", "valueType", Choices.ValueTypes, "text")), manual,
-            shared ? Note($"Source: {settings.Str("sharedValueToken")}. Shared Values aren’t on Windows yet, so this variable is empty here.", NodeCard.Orange) : null,
-            linked ? Note("Manual value overridden by linked input.") : null,
+            Followed(),
+            linked && !shared ? Note("Manual value overridden by linked input.") : null,
             name.Length == 0 ? Note("Variable name is required.", NodeCard.Orange) : graph.IsVariableNameTaken(name, node.Id) ? Note("Variable name must be unique within this tab.", NodeCard.Orange) : null,
             Note("Variables store values — they don't trigger actions when updated. Use a Condition node to act on a variable's value."),
             Ui.Text("Current value", 11, 400, Ui.Secondary),
             new Border { Padding = new(10, 8), CornerRadius = new(8), Background = Ui.White(0.06), Child = Live(Value, 13, Ui.Primary) });
 
-        string Value() => view.Session.Board is { } board && board.Nodes.TryGetValue(node.Id, out var now) && GraphValues.Variable(board, now, Runtime.Now()) is { Length: > 0 } value ? value : "Empty value";
+        string Value() => view.Session.Board is { } board && board.Nodes.TryGetValue(node.Id, out var now) && GraphValues.Variable(board, now, Runtime.Now(), Runtime.Sources) is { Length: > 0 } value ? value : "Empty value";
     }
 
     // Sources
@@ -734,7 +742,7 @@ public sealed partial class NodeForm(AutomationView view, AutomationGraph graph,
     {
         bool list = settings.Str("mode") == "labelList";
         return Rows(Wide("Mode", Pick("Mode", "mode", [("singleValue", "Single"), ("labelList", "List")], "singleValue")),
-            Text("label", list ? "Labels" : "Label", list ? "Labels" : "Label", list));
+            TokenText("label", list ? "Labels" : "Label", list ? "Labels" : "Label", list));
     }
 
     private StackPanel CurrentTime() => Rows(Wide("Format", Pick("Format", "format", Choices.TimeFormats, "timeOfDay")),

@@ -34,10 +34,11 @@ public sealed class Automations : IDisposable
     }
 
     public Automations(DashboardSession session, PlanningCenter planning, AppSettings settings, IAutomationHost host, IMidiPorts midi, IAutomationOutput output,
-        Gear gear, AutomationRuntime? runtime = null)
+        Gear gear, AutomationRuntime? runtime = null, Relay.Core.SharedValues.SharedValueStore? values = null)
     {
         (Session, this.planning, this.settings, Midi, Gear) = (session, planning, settings, midi, gear);
-        Runtime = runtime ?? new AutomationRuntime(session, output, host);
+        Runtime = runtime ?? new AutomationRuntime(session, output, host, null, values);
+        (Runtime.Sources.Connections, Runtime.Sources.WirelessName) = (() => gear.Connections, gear.HeardName);
         Runtime.HoldsWhenNotLive = settings.HoldsAutomationsWhenNotLive;
         Buttons = new ButtonPresses(session, Runtime);
         session.Opened += Buttons.Clear;

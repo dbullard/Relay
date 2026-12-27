@@ -26,7 +26,7 @@ public sealed record PcoLiveState(
 /// <summary>The plan's items and times, for LIVE's titles and sums.</summary>
 public sealed class PcoOutline
 {
-    public sealed record Item(string Id, string Title, bool IsHeader, int Length, string Detail, string Position);
+    public sealed record Item(string Id, string Title, bool IsHeader, int Length, string Detail, string Position, string Type = "");
     public sealed record ServiceTime(string Id, string? Label, DateTimeOffset? StartsAt, DateTimeOffset? LiveStartsAt,
         IReadOnlyList<string> Items, IReadOnlyDictionary<string, DateTimeOffset> Starts);
 
@@ -38,7 +38,7 @@ public sealed class PcoOutline
     public PcoOutline(PcoPlan plan, PcoLocale locale)
     {
         var all = plan.Items.Data.Select(i => new Item(i.Id, i.Text("title") ?? "Untitled", PcoText.Same(i.Text("item_type"), "header"),
-            Math.Max(0, i.Int("length") ?? 0), i.Text("description") ?? "", i.Text("service_position")?.ToLowerInvariant() ?? "during")).ToList();
+            Math.Max(0, i.Int("length") ?? 0), i.Text("description") ?? "", i.Text("service_position")?.ToLowerInvariant() ?? "during", i.Text("item_type") ?? "")).ToList();
         items = all.DistinctBy(i => i.Id).ToDictionary(i => i.Id);
         var pairs = plan.Items.Included.Where(r => r.Type == "ItemTime" && !r.Flag("exclude"))
             .Select(r => (Item: r.RelatedId("item"), Time: r.RelatedId("plan_time"))).Where(p => p.Item is not null && p.Time is not null).ToHashSet();

@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Relay.Core;
+using Relay.Core.SharedValues;
 
 namespace Relay.Desktop;
 
@@ -83,6 +84,15 @@ public sealed class ModuleContext
     /// <summary>Which of the linked computers runs them.</summary>
     public AutomationRunner Runner { get; set; } = null!;
 
+    /// <summary>Shared Values, kept up to date. The window sets it before anything is drawn.</summary>
+    public LiveValues Values { get; set; } = null!;
+
+    /// <summary>Where Shared Values are kept. Null keeps them in memory, for tests.</summary>
+    public string? ValuesPath { get; init; } = Path.Combine(AppSettings.Folder, "SharedValues.json");
+
+    /// <summary>Opens the Variables window. With an action, the variable that's picked goes to it.</summary>
+    public Action<Action<SharedValue>?> OpenVariables { get; set; } = _ => { };
+
     /// <summary>What joins those automations to gear and other apps. The window sets it before anything is drawn.</summary>
     public GearAutomation GearAutomation { get; set; } = null!;
 
@@ -105,6 +115,9 @@ public sealed class ModuleContext
 
     /// <summary>Tiles that were opened from their bar in Live Mode.</summary>
     public HashSet<string> OpenTiles { get; } = [];
+
+    /// <summary>Puts live values into a tile's text.</summary>
+    public string Fill(string text) => Automations is null ? text : Automations.Runtime.Sources.RenderTile(text, Automations.Session.Board, Now());
 
     public ModuleContext()
     {
@@ -169,7 +182,7 @@ public static class ModuleViews
     public static Control Create(ModuleModel module, TileModel tile, TabModel tab, ModuleContext context) => module.Type switch
     {
         "time" => new TimeView(module, tile, context),
-        "text" => TextNote(module, tile),
+        "text" => new TextNoteView(() => TextNote(module, tile, context), RichText.Read(module.Settings["content"]).Text + module.Settings.Str("header"), context),
         "person" => Person(PersonCard.From(module, tab), tile),
         "image" => Picture(module, tab, context),
         "separator" => new SeparatorView(module, tile),
@@ -238,13 +251,13 @@ public static class ModuleViews
         };
     }
 
-    private static Control TextNote(ModuleModel module, TileModel tile)
+    private static Control TextNote(ModuleModel module, TileModel tile, ModuleContext context)
     {
         var settings = module.Settings;
         double size = tile.TextFontSize ?? 16;
         var body = new TextBlock
         {
-            Text = TextStyle.Capitalize(RichText.Read(settings["content"]).Text, tile.TextCapitalization),
+            Text = TextStyle.Capitalize(context.Fill(RichText.Read(settings["content"]).Text), tile.TextCapitalization),
             FontSize = size, FontWeight = (FontWeight)tile.TextWeight(400), Foreground = tile.TextColor.ToBrush(),
             TextWrapping = TextWrapping.Wrap, TextAlignment = Alignment(tile.TextJustification),
             VerticalAlignment = Vertical(tile),
@@ -252,7 +265,7 @@ public static class ModuleViews
         var panel = new DockPanel { Margin = new(10, 6), LastChildFill = true };
         if (settings.Str("header")?.Trim() is { Length: > 0 } header)
         {
-            var title = Ui.Text(TextStyle.Capitalize(header, tile.TextCapitalization), 12, 600, Brushes.White);
+            var title = Ui.Text(TextStyle.Capitalize(context.Fill(header), tile.TextCapitalization), 12, 600, Brushes.White);
             title.TextTrimming = TextTrimming.CharacterEllipsis;
             var chip = new Border
             {
@@ -467,5 +480,41 @@ public sealed class SeparatorView(ModuleModel module, TileModel tile) : Control
         var middle = new Point(Bounds.Width / 2, Bounds.Height / 2);
         if (vertical) context.DrawLine(pen, new(middle.X, 0), new(middle.X, Bounds.Height));
         else context.DrawLine(pen, new(0, middle.Y), new(Bounds.Width, middle.Y));
+    }
+}
+
+/// <summary>A Text tile, drawn again when a value in it changes.</summary>
+public sealed class TextNoteView : Decorator
+{
+    private readonly Func<Control> draw;
+    private readonly string text;
+    private readonly ModuleContext context;
+    private string shown = "";
+
+    public TextNoteView(Func<Control> draw, string text, ModuleContext context)
+    {
+        (this.draw, this.text, this.context) = (draw, text, context);
+        shown = context.Fill(text);
+        Child = draw();
+    }
+
+    private void Refresh()
+    {
+        string now = context.Fill(text);
+        if (now == shown) return;
+        shown = now;
+        Child = draw();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (text.Contains('#') || text.Contains('{')) context.Tick += Refresh;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        context.Tick -= Refresh;
+        base.OnDetachedFromVisualTree(e);
     }
 }

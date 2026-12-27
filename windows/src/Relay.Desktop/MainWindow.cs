@@ -52,8 +52,10 @@ public sealed class MainWindow : Window, IAutomationHost
         Modules.Online ??= new Online(Modules.Gear.Connections);
         var midi = Modules.Midi ?? new WindowsMidiPorts();
         var output = Modules.Output ?? new AutomationOutput(midi);
-        Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output, Modules.Gear);
+        Modules.Automations = new Automations(Session, Modules.Planning, settings, this, midi, output, Modules.Gear, values: new(Modules.ValuesPath));
         Modules.Automations.HearWords(Modules.Transcripts);
+        Modules.Values = new LiveValues(Modules, Session, Modules.Automations.Runtime.Sources.Values);
+        Modules.OpenVariables = OpenVariables;
         Modules.GearAutomation = new GearAutomation(Modules);
         Modules.SendMidi = output.SendMidi;
         Modules.Gear.ShowAlerts = ShowAlerts;
@@ -200,6 +202,7 @@ public sealed class MainWindow : Window, IAutomationHost
             new("Canvas Size…", Icons.Grid, CanvasSize, null, Edit_),
             new("Tab Settings…", Icons.Gear, () => OpenTabSettings(false), null, Edit_),
             new("Rosters…", Icons.Table, OpenRosters, Key_(Key.R, alt), Editing),
+            new("Variables…", NodeIcons.Hash, () => OpenVariables(null), Key_(Key.V, alt | shift), Open),
             new("New Tab", Icons.NewTab, Session.AddTab, Key_(Key.T), Editing, InMenu: false),
             new("Rename Tab…", Icons.Pencil, () => RenameTab(Session.TabIndex), null, Edit_, InMenu: false),
             new("Select Previous Tab", Icons.Undo, () => Session.MoveTab(-1), Key_(Key.OemOpenBrackets), Open, InMenu: false),
@@ -492,6 +495,13 @@ public sealed class MainWindow : Window, IAutomationHost
             if (edited is not null) Session.EditRosters(edited);
         }), () => { });
     }
+
+    /// <summary>Opens the Variables window, which gives what's clicked to <paramref name="pick"/> when something asked for it.</summary>
+    private void OpenVariables(Action<Relay.Core.SharedValues.SharedValue>? pick) => modal.Show(new VariablesPanel(Modules, pick is null ? null : value =>
+    {
+        modal.Close();
+        pick(value);
+    }, modal.Close), () => { });
 
     /// <summary>Opens the gear of a PCO Team Assignments tile.</summary>
     private void OpenGear(ModuleModel module)
@@ -920,6 +930,7 @@ public sealed class MainWindow : Window, IAutomationHost
     {
         base.OnClosed(e);
         AutomationSandbox.Shared.Switched -= OnSandbox;
+        Modules.Values.Dispose();
         Modules.GearAutomation.Dispose();
         Modules.Automations.Dispose();
         Modules.Meters.Clear();

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Relay.Core.SharedValues;
 
 namespace Relay.Core.Automation;
 
@@ -58,8 +59,9 @@ public sealed class AutomationRuntime
     private bool wasLive, launched;
     private string? shownTab;
 
-    public AutomationRuntime(DashboardSession session, IAutomationOutput output, IAutomationHost host, AutomationSandbox? sandbox = null)
+    public AutomationRuntime(DashboardSession session, IAutomationOutput output, IAutomationHost host, AutomationSandbox? sandbox = null, SharedValueStore? values = null)
     {
+        Sources = new(values) { File = () => session.File };
         (this.session, this.output, this.host, this.sandbox) = (session, output, host, sandbox ?? AutomationSandbox.Shared);
         session.Opened += OnOpened;
         session.Changed += OnSessionChanged;
@@ -77,6 +79,9 @@ public sealed class AutomationRuntime
     /// computer running the automations. Presses here still send. Null when this computer sends.
     /// </summary>
     public Func<string?>? RunnerHold { get; set; }
+
+    /// <summary>Shared Values, rosters and channel names, for what automations read.</summary>
+    public GraphSources Sources { get; }
 
     /// <summary>ProPresenter, Resolume, KLANG and the music players. Null when there are none to send to.</summary>
     public IAutomationGear? Equipment { get; set; }
@@ -106,6 +111,9 @@ public sealed class AutomationRuntime
         statuses[id] = new(run, detail, Now());
         NodeChanged?.Invoke(id);
     }
+
+    private SharedValueStore Values => Sources.Values;
+    private readonly ValueTriggers valueTriggers = new();
 
     private IReadOnlyList<Board> Boards => boards ??= session.File is { } file ? AutomationBoards.Running(file) : [];
 
@@ -229,6 +237,7 @@ public sealed class AutomationRuntime
             if (!sandbox.IsOn && RunnerHold?.Invoke() is not null) HeardForAnother?.Invoke(new(nodeId, heard, payload.Text, payload.Number, payload.Boolean));
         }
         fires[nodeId] = (fires.GetValueOrDefault(nodeId).Count + 1, now);
+        Values.HearTrigger(nodeId, payload.Text, payload.Number, payload.Boolean, now);
         NodeChanged?.Invoke(nodeId);
 
         var node = board.Graph.Nodes[nodeId];
@@ -328,6 +337,11 @@ public sealed class AutomationRuntime
             if (lastMatch.TryGetValue(node.Id, out var last) && now >= last && (now - last).TotalSeconds < Math.Max(every, cooldown) - Math.Min(0.25, every * 0.25)) continue;
             running.Add(Match(board, node, "runtime.time", new(node.Id)));
         }
+        // Relay's own values only count while it's listening for them, which is in Live Mode.
+        if (!session.IsLive) valueTriggers.Clear();
+        else
+            foreach (var (node, value) in valueTriggers.Check([.. Watching("moduleGroup.valueTrigger").Select(t => (t.NodeId, ValueRule.From(t.Settings)))], now, Values.Reading))
+                running.Add(Happened(node, "value", value.Display, value.AsNumber, 0, value.AsBoolean));
         return Task.WhenAll(running);
     }
 
@@ -339,6 +353,7 @@ public sealed class AutomationRuntime
     public Task Osc(OscMessage message, int port, bool isMainPort)
     {
         var (text, number, boolean) = message.Values();
+        Values.HearOsc(message.Address, text, number, boolean, Now());
         return Task.WhenAll(Triggers("moduleGroup.oscReceive").Where(t =>
             (t.Settings.Bool("useCustomPort") == true ? t.Settings.Int("customListenPort") == port : isMainPort)
             && (t.Settings.Str("addressFilter")?.Trim() is not { Length: > 0 } address || address == message.Address.Trim()))
@@ -436,9 +451,9 @@ public sealed class AutomationRuntime
         [.. Triggers(kind).Where(t => t.Board.Graph.Downstream(t.Node.Id).Any()).Select(t => (t.Node.Id, t.Settings))];
 
     /// <param name="cooldown">Null for the trigger's own setting.</param>
-    public Task Happened(string nodeId, string source, string? text = null, double? number = null, double? cooldown = null) =>
+    public Task Happened(string nodeId, string source, string? text = null, double? number = null, double? cooldown = null, bool? boolean = null) =>
         BoardOf(nodeId) is { } board && board.Graph.Nodes.TryGetValue(nodeId, out var node)
-            ? Match(board, node, "runtime." + source, new(nodeId, text, number), cooldown ?? board.Graph.Settings(node).Num("cooldownSeconds") ?? 0) : Task.CompletedTask;
+            ? Match(board, node, "runtime." + source, new(nodeId, text, number, boolean), cooldown ?? board.Graph.Settings(node).Num("cooldownSeconds") ?? 0) : Task.CompletedTask;
 
     /// <summary>The gear nodes automations can send to, with their settings.</summary>
     public IEnumerable<JsonObject> Actions(string kind) =>
@@ -618,7 +633,7 @@ public sealed class AutomationRuntime
                 int steps = Math.Clamp(settings.Int("repeatCount") ?? 1, 1, 1000) * ports.Count;
                 return Repeat(0, steps, TimeSpan.FromMilliseconds(Math.Max(0, settings.Int("delayMs") ?? 0)), step => On(ports[step % ports.Count]), flow);
             case "utility.condition":
-                var check = GraphValues.Check(flow.Graph, node, flow.Payload, Now());
+                var check = GraphValues.Check(flow.Graph, node, flow.Payload, Now(), Sources);
                 conditions[node.Id] = check;
                 NodeChanged?.Invoke(node.Id);
                 if (flow.IsSandboxed) sandbox.Log(SandboxEntryKind.Done, node.Kind.Title, check.Result ? "true" : "false");
@@ -703,7 +718,7 @@ public sealed class AutomationRuntime
             if (flow.IsSandboxed) sandbox.Log(SandboxEntryKind.NotSent, node.Kind.Title, "Not on Windows yet");
             return;
         }
-        var send = PreparedSend.From(key, settings);
+        var send = PreparedSend.From(key, settings, Values);
         // Checked again here, so turning Sandbox Mode on stops an automation that's already running.
         if ((flow.IsSandboxed || sandbox.IsOn) && !StaysHere(key))
         {
@@ -715,12 +730,14 @@ public sealed class AutomationRuntime
         switch (key)
         {
             case "action.notify":
-                string title = settings.Str("title") ?? "", message = settings.Str("message") ?? "";
+                string title = Values.Render(settings.Str("title") ?? ""), message = Values.Render(settings.Str("message") ?? "");
                 if (flow.IsSandboxed) sandbox.Log(SandboxEntryKind.Done, node.Kind.Title, $"{title}: {message}");
                 host.Notify(title, message, Math.Clamp(settings.Num("durationSeconds") ?? 3, 1, 60));
                 Report(node.Id, NodeRun.Sent);
                 break;
             case "action.setVariable":
+                settings = (JsonObject)settings.DeepClone();
+                settings["textValue"] = Values.Render(settings.Str("textValue") ?? "");
                 var target = settings.Str("targetVariableNodeId") is { } id && flow.Graph.Nodes.GetValueOrDefault(id) is { Kind.Key: "utility.variable" } found ? found : null;
                 if (flow.IsSandboxed)
                     sandbox.Log(SandboxEntryKind.Done, node.Kind.Title, target is null ? "No variable chosen"
@@ -728,6 +745,11 @@ public sealed class AutomationRuntime
                 if (target is null)
                 {
                     Report(node.Id, NodeRun.Failed, "Choose a variable to set.");
+                    break;
+                }
+                if (GraphValues.FollowedValue(flow.Graph.Settings(target)) is not null)
+                {
+                    Report(node.Id, NodeRun.Failed, $"{flow.Graph.VariableName(target)} follows a variable from the Variables window, so it can’t be set here.");
                     break;
                 }
                 Store(flow, target, s => GraphValues.Set(s, settings, Now()));

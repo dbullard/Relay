@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Relay.Core.Gear;
 using Relay.Core.Music;
+using Relay.Core.SharedValues;
 
 namespace Relay.Core.Automation;
 
@@ -82,7 +83,7 @@ public static class NodeCatalog
             "pcoItemChangedConfigByNodeId", () => New(("cooldownSeconds", 2.0), ("titleFilter", ""), ("event", "liveItemChanged")),
             AddSubtitle: "Fire when LIVE moves to the next item or runs over, or the plan reloads"),
         new(Button, "Canvas Button", "Fires when this canvas button is pressed.", T, "button"),
-        new("moduleGroup.valueTrigger", "Value", "Fires when one of Relay’s live values changes, matches something, or crosses a number.", T, "number", OnWindows: false),
+        new("moduleGroup.valueTrigger", "Value", "Fires when one of Relay’s live values changes, matches something, or crosses a number.", T, "number", "valueTriggerConfigByNodeId", ValueRule.Create),
         new("moduleGroup.timecodeTrigger", "Timecode", "Fires when MIDI timecode reaches a set time, starts, or stops.", T, "timer", "timecodeTriggerConfigByNodeId",
             () => New(("event", "atTimecode"), ("timecode", "01:00:00:00"), ("sourceID", -1), ("cooldownSeconds", 0.0)),
             AddSubtitle: "Fire when MIDI timecode reaches a set time, starts, or stops", Preview: true),
@@ -153,9 +154,11 @@ public static class NodeCatalog
         new("source.staticLabel", "Static Label", "Use a fixed text label", S, "tag", "staticLabelSourceConfigByNodeId", () => New(("mode", "singleValue"), ("label", ""))),
         new("source.currentTime", "Current Time", "Provides the current time of day as text or a number", S, "clock", "currentTimeSourceConfigByNodeId",
             () => New(("format", "timeOfDay"))),
-        new("source.roster", "Roster Value", "Use a value from the tab roster", S, "table", OnWindows: false),
-        new("source.consoleImport", "Console Channel Name", "Use a synced/imported console channel name", S, "sliders", OnWindows: false),
-        new("source.wirelessImport", "Wireless Channel Name", "Use a cached wireless channel name", S, "wireless", OnWindows: false),
+        new("source.roster", "Roster Value", "Use a value from the tab roster", S, "table", "rosterSourceConfigByNodeId", () => New(("mode", "singleValue"))),
+        new("source.consoleImport", "Console Channel Name", "Use a synced/imported console channel name", S, "sliders", "consoleLabelSourceConfigByNodeId",
+            () => New(("mode", "allChannels"), ("channelIndex", 1))),
+        new("source.wirelessImport", "Wireless Channel Name", "Use a cached wireless channel name", S, "wireless", "wirelessLabelSourceConfigByNodeId",
+            () => New(("mode", "allChannels"), ("deviceKind", "shure"), ("channelIndex", 1))),
         new("moduleGroup.pco", "Planning Center", "Service plan, items, schedule, and LIVE", S, "list", OnWindows: false),
         new("moduleGroup.person", "People", "Team members and assignments", S, "people", OnWindows: false),
     ];

@@ -182,7 +182,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
 
         // Wireless
         IReadOnlyList<DeviceProfile> Receivers(string kind, bool isShure, string device) => [.. Watched(kind).Select(t => WirelessTrigger.From(t.Settings, isShure)).Where(t => t.IsReady)
-            .Select(t => Connections.Device(t.DeviceId)).OfType<DeviceProfile>().Where(d => d.Kind == device).DistinctBy(d => d.Id)];
+            .Select(t => t.DeviceId).Concat(live ? context.Values.Receivers : []).Select(Connections.Device).OfType<DeviceProfile>().Where(d => d.Kind == device).DistinctBy(d => d.Id)];
         var wantedShure = Receivers("moduleGroup.shure", true, DeviceProfile.Shure);
         foreach (string id in shure.Keys.Where(id => !wantedShure.Any(d => Json.SameId(d.Id, id))).ToList())
         {
@@ -345,7 +345,7 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
         {
             var receiver = s.Lease.Value;
             return new(s.Device.Name, receiver.IsConnected && now - receiver.HeardAt < ShureQuiet, [.. receiver.State.Channels.Select(c => new TriggerReading(c.Number,
-                c.Name ?? s.Device.ChannelName(c.Number) ?? $"CH {c.Number}", c.BatteryPercent, c.RfBars, null, clipped.TryGetValue((id, c.Number), out var at) && now - at < ClipLasts,
+                c.Name ?? s.Device.ChannelName(c.Number) ?? $"CH {c.Number}", c.BatteryPercent, c.RfBars, c.LevelNow(now), clipped.TryGetValue((id, c.Number), out var at) && now - at < ClipLasts,
                 c.IsOn(now) == true, c.Status.Interference, c.Status.EncryptionMismatch))]);
         }
         if (!sennheiser.TryGetValue(id, out var e)) return null;

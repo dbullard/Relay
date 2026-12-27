@@ -62,7 +62,7 @@ public sealed partial class WindowTests : IDisposable
         var link = new LinkStore(null) { DeviceName = "Booth PC" };
         window = new MainWindow(settings, new ModuleContext
         {
-            LinkStore = link, Link = new(link, network.Join(), "1.0", TestComputer.Fast, System.Net.IPAddress.Loopback),
+            ValuesPath = null, LinkStore = link, Link = new(link, network.Join(), "1.0", TestComputer.Fast, System.Net.IPAddress.Loopback),
             Now = () => new DateTime(2026, 12, 6, 9, 41, 0), Midi = midi, Output = output,
             Planning = new PlanningCenter(settings, signIn, fake, (_, _) => Task.CompletedTask)
             {

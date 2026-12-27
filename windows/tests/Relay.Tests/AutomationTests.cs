@@ -152,7 +152,7 @@ public class AutomationGraphTests
         string variable = bench.Add("utility.variable", ("name", "Key"), ("manualTextValue", "manual"));
         bench.Link(one, variable);
         bench.Link(two, variable);
-        string Value() => GraphValues.Variable(bench.Session.Board!, bench.Session.Board!.Nodes[variable], bench.Clock);
+        string Value() => GraphValues.Variable(bench.Session.Board!, bench.Session.Board!.Nodes[variable], bench.Clock, bench.Runtime.Sources);
         Assert.Single(bench.Session.Board!.Links);
         Assert.Equal("Two", Value());
         bench.Session.EditBoard("Unlink", g => g.Unlink(_ => true));
@@ -595,7 +595,6 @@ public class AutomationRuntimeTests
         Assert.Equal("Failed Set a target host before sending.", Run(bench.Add("action.oscSend", ("targetIP", " "))));
         Assert.Equal("Failed Enter a URL before sending.", Run(bench.Add("action.httpRequest")));
         Assert.Equal("Failed “nope” isn't a valid URL.", Run(bench.Add("action.httpRequest", ("urlString", "nope"))));
-        Assert.StartsWith("Failed This uses the Shared Value #{key}", Run(bench.Add("action.httpRequest", ("urlString", "http://x/y"), ("body", "{\"k\":\"#{key}\"}"))));
         Assert.StartsWith("Failed There's no MIDI message", Run(bench.Add("action.midiSend", ("messageKind", "sysex"), ("sysexHex", "zz"))));
         Assert.Equal("Failed Choose a variable to set.", Run(bench.Add("action.setVariable")));
         Assert.Equal("NotSent Console isn’t on Windows yet", Run(bench.Add("destination.console")));
