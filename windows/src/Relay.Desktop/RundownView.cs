@@ -25,7 +25,8 @@ public sealed class RundownView : Decorator
     private readonly double size;
     private readonly RelayColor color;
     private RundownTable? table;
-    private IDisposable? following;
+    private IDisposable? following, listening;
+    private ITimecodeStream? timecode;
     private string? shown;
 
     public RundownView(ModuleModel module, TileModel tile, TabModel tab, ModuleContext context)
@@ -45,6 +46,11 @@ public sealed class RundownView : Decorator
         base.OnAttachedToVisualTree(e);
         planning.Changed += Refresh;
         planning.Live.Changed += Refresh;
+        if (config is { FollowsTimecode: true, ShowsList: true })
+        {
+            (listening, timecode) = context.Timecodes.Hold(TimecodeSource.From(config.Timecode));
+            context.Tick += Refresh;
+        }
         Refresh();
     }
 
@@ -52,7 +58,9 @@ public sealed class RundownView : Decorator
     {
         planning.Changed -= Refresh;
         planning.Live.Changed -= Refresh;
+        context.Tick -= Refresh;
         Release();
+        StopListening();
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -61,6 +69,12 @@ public sealed class RundownView : Decorator
     {
         if (following is { } old) Dispatcher.UIThread.Post(old.Dispose);
         following = null;
+    }
+
+    private void StopListening()
+    {
+        if (listening is { } old) Dispatcher.UIThread.Post(old.Dispose);
+        (listening, timecode) = (null, null);
     }
 
     private void Refresh()
@@ -73,6 +87,8 @@ public sealed class RundownView : Decorator
 
         var status = planning.StatusOf(tab);
         string? current = follows && planning.Live.Get(type, plan)?.CurrentItem is { } id && rows.Any(r => !r.IsHeader && r.Id == id) ? id : null;
+        if (current is null && RundownMarker.Seconds(timecode?.Read()) is { } seconds)
+            current = RundownMarker.At(seconds, config.TimecodeFromStart, config.TimecodeOffset, rows, planning.Locale.Zone);
         bool marks = context.IsLive && signedIn && configured && !tab.IsMirror && rows.Count > 0;
         freshness.Set(!marks || status.Error is null, marks ? status.SucceededAt : null, PlanningCenter.StaleAfter, status.Error);
 
@@ -171,6 +187,7 @@ public sealed class RundownTable : Panel
     private readonly IReadOnlyList<string> labels;
     private readonly ModuleContext context;
     private readonly string? current;
+    internal string? Current => current;
     private readonly HashSet<string> past = [];
     private readonly double size, dot, badge, compactLeader;
     private readonly RelayColor color;

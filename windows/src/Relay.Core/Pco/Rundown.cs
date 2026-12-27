@@ -58,6 +58,10 @@ public sealed class RundownConfig(JsonObject? json)
     public string PhotoSource => One("rundownLeaderPhotoSource", "planningCenter", "localFolder", "localThenPlanningCenter");
     public string Marker => One("rundownNowMarkerSource", "off", "pcoLive", "timecode", "pcoLiveThenTimecode");
     public bool FollowsLive => Marker is "pcoLive" or "pcoLiveThenTimecode";
+    public bool FollowsTimecode => Marker is "timecode" or "pcoLiveThenTimecode";
+    public JsonObject? Timecode => json.Obj("rundownNowMarkerTimecode");
+    public bool TimecodeFromStart => json.Str("rundownNowMarkerTimecodeMode") == "fromServiceStart";
+    public int TimecodeOffset => Math.Max(0, json.Int("rundownNowMarkerTimecodeOffsetSeconds") ?? 0);
     public bool Compact => json.Str("rundownRowDensity") == "compact";
     public double RowSpacing => Compact ? 0 : 2;
     public double TitleFactor => Compact ? 0.62 : 0.7;
@@ -170,6 +174,11 @@ public sealed class RundownRow(JsonObject json)
     public string Description => Text("descriptionText");
     public bool IsHeader { get; } = json.Bool("isHeader") ?? false;
     public string LeaderText => Text("leaderText");
+
+    /// <summary>When it starts in each service, and how long it's planned to last.</summary>
+    public IEnumerable<KeyValuePair<string, DateTimeOffset>> Starts =>
+        from start in json.Obj("startDatesByLabel") ?? [] let at = PcoText.FromSaved(json.Obj("startDatesByLabel")!.Num(start.Key)) where at is not null select KeyValuePair.Create(start.Key, at.Value);
+    public int Seconds => Math.Max(0, json.Int("lengthSeconds") ?? 0);
 
     public IReadOnlyList<PcoLeader> Leaders { get; } =
         (json.Arr("leaders") ?? []).OfType<JsonObject>().Select(PcoLeader.From).Where(l => l.Name.Length > 0).ToList() is { Count: > 0 } saved ? saved

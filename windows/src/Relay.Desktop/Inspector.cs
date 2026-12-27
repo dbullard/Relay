@@ -30,9 +30,9 @@ public sealed class Inspector : UserControl
         ModuleContext context, Action openTabSettings)
     {
         (this.session, this.close, this.addModule, this.chooseImage) = (session, close, addModule, chooseImage);
-        planningCards = new(session, context.Planning, openTabSettings, () => context.OpenSettings("Planning Center"));
-        this.context = context;
         moreCards = new(session, context, () => Refresh());
+        planningCards = new(session, context.Planning, openTabSettings, () => context.OpenSettings("Planning Center"), moreCards);
+        this.context = context;
         buttonCards = new(session, context, () => Refresh());
         Width = 380;
         session.Changed += change =>

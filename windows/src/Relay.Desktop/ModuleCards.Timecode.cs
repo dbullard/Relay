@@ -44,8 +44,19 @@ internal sealed partial class ModuleCards
 
     public Control[] Timecode(ModuleModel module)
     {
-        var source = TimecodeSource.From(module.Json.Obj("timecodeConfig"));
-        var edit = Beside(module, "Timecode", "timecodeConfig");
+        var config = module.Json.Obj("timecodeConfig");
+        return
+        [
+            Ui.Card("General", Beside(module, "Timecode", "timecodeConfig").Toggle("Show title", "showHeader", config?.Bool("showHeader") ?? true)),
+            Ui.Card("Source", TimecodeSourceRows(config, "Timecode", module.Id, () => module.Config("timecodeConfig"))),
+        ];
+    }
+
+    /// <summary>Picks where timecode comes from, for the Timecode module and for whatever else follows timecode.</summary>
+    /// <param name="target">The part of the dashboard that holds the choice, made if it's missing.</param>
+    public Control?[] TimecodeSourceRows(JsonObject? config, string name, string id, Func<JsonObject> target)
+    {
+        var source = TimecodeSource.From(config);
         var devices = Gear.Audio.Devices();
         var midi = context.Automations.Midi;
 
@@ -56,10 +67,10 @@ internal sealed partial class ModuleCards
         if (choices.All(c => c.Item1 != chosen))
             choices.Add((chosen, source.Link is not null ? $"{source.LinkName ?? "Saved device"} (not sharing)" : source.Device is not null ? $"{source.DeviceName ?? "Saved input"} (not connected)" : "Saved source (not connected)"));
 
-        void Pick(string choice) => session.Edit("Change Timecode Settings", () =>
+        void Pick(string choice) => session.Edit($"Change {name} Settings", () =>
         {
             if (choice == chosen) return;
-            var o = module.Config("timecodeConfig");
+            var o = target();
             foreach (string key in (string[])["linkSourceDeviceID", "linkSourceName"]) o.Remove(key);
             if (choice.StartsWith("link:", StringComparison.Ordinal))
             {
@@ -82,13 +93,13 @@ internal sealed partial class ModuleCards
         bool sound = source.Link is null && source.Device is not null;
         return
         [
-            Ui.Card("General", edit.Toggle("Show title", "showHeader", module.Json.Obj("timecodeConfig")?.Bool("showHeader") ?? true)),
-            Ui.Card("Source", Ui.Setting("Source", Ui.Choice("Source", choices, chosen, Pick)),
-                sound ? Ui.Setting("Channel", Ui.Choice("Channel", [.. Enumerable.Range(0, AudioInput.MostChannels).Select(i => (i, $"{i + 1}"))], source.Channel, v => edit.Set("ltcChannel", v))) : null,
-                sound ? Note("Reads SMPTE LTC from this input channel. Relay listens only while a tile shows it.") : null,
-                Ui.Plain("Refresh devices", () => { midi.Refresh(); refresh(); }),
-                new RateRow(context, () => context.Timecodes.Peek(source)),
-                sharing.Count == 0 && source.Link is null ? Note("To follow another Relay device's timecode, choose a source under Timecode in its Linked Computers settings.") : null),
+            Ui.Setting("Source", Ui.Choice("Source", choices, chosen, Pick)),
+            sound ? Ui.Setting("Channel", Ui.Choice("Channel", [.. Enumerable.Range(0, AudioInput.MostChannels).Select(i => (i, $"{i + 1}"))], source.Channel,
+                v => session.Edit($"Change {name} Settings", () => target()["ltcChannel"] = v, All, $"ltcChannel-{id}"))) : null,
+            sound ? Note("Reads SMPTE LTC from this input channel. Relay listens only while a tile shows it.") : null,
+            Ui.Plain("Refresh devices", () => { midi.Refresh(); refresh(); }),
+            new RateRow(context, () => context.Timecodes.Peek(source)),
+            sharing.Count == 0 && source.Link is null ? Note("To follow another Relay device's timecode, choose a source under Timecode in its Linked Computers settings.") : null,
         ];
     }
 
