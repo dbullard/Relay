@@ -40,12 +40,17 @@ public sealed class GearNetwork
 {
     // Gear is on the local network, so a computer's web proxy never applies.
     private readonly HttpClient http;
+    /// <summary>For services on the internet, which may be behind that proxy.</summary>
+    private readonly HttpClient web;
 
-    public GearNetwork(HttpMessageHandler? handler = null) =>
+    public GearNetwork(HttpMessageHandler? handler = null)
+    {
+        web = new(handler ?? new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(5), PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = Timeout.InfiniteTimeSpan };
         http = new(handler ?? new SocketsHttpHandler { UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(3), PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
+    }
 
     public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
@@ -89,6 +94,9 @@ public sealed class GearNetwork
     /// </summary>
     public Func<Endpoint, string?, CancellationToken, Task<(Stream Stream, string Fingerprint)>> OpenTls { get; init; } = PinnedWeb.Open;
 
+    /// <summary>A request to a Hue bridge: method, address, path, key, body, and the ID of the bridge it has to be. The last part of the answer is the bridge that gave it.</summary>
+    public Func<HttpMethod, string, string, string, JsonNode?, string?, CancellationToken, Task<(int Status, byte[] Body, string? Bridge)>> AskHue { get; init; } = HueWeb.Ask;
+
     public async Task<byte[]> Send(HttpMethod method, Endpoint endpoint, string path, TimeSpan limit, CancellationToken stop,
         JsonNode? body = null, Action<HttpRequestHeaders>? headers = null)
     {
@@ -97,10 +105,16 @@ public sealed class GearNetwork
     }
 
     /// <summary>The same, for gear whose status says more than that it didn't work.</summary>
-    public async Task<(int Status, byte[] Body)> Ask(HttpMethod method, Endpoint endpoint, string path, TimeSpan limit, CancellationToken stop,
-        JsonNode? body = null, Action<HttpRequestHeaders>? headers = null)
+    public Task<(int Status, byte[] Body)> Ask(HttpMethod method, Endpoint endpoint, string path, TimeSpan limit, CancellationToken stop,
+        JsonNode? body = null, Action<HttpRequestHeaders>? headers = null) =>
+        Fetch(http, method, endpoint.Url(path) ?? throw new GearException($"{endpoint} isn't an address Relay can use."), limit, stop, body, headers);
+
+    /// <summary>The same, for a service on the internet.</summary>
+    public Task<(int Status, byte[] Body)> AskWeb(HttpMethod method, Uri url, TimeSpan limit, CancellationToken stop, JsonNode? body = null, Action<HttpRequestHeaders>? headers = null) =>
+        Fetch(web, method, url, limit, stop, body, headers);
+
+    private static async Task<(int Status, byte[] Body)> Fetch(HttpClient http, HttpMethod method, Uri url, TimeSpan limit, CancellationToken stop, JsonNode? body, Action<HttpRequestHeaders>? headers)
     {
-        if (endpoint.Url(path) is not { } url) throw new GearException($"{endpoint} isn't an address Relay can use.");
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Accept.ParseAdd("application/json, */*");
         headers?.Invoke(request.Headers);

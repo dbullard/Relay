@@ -121,7 +121,7 @@ public static class NodeCatalog
         new("action.lanNotify", "LAN Notification", "Send a notification to Relay peers on LAN", A, "wifi", OnWindows: false),
         new("action.sendAllConsoles", "Send to All Consoles", "Send snapshots/assignments to all connected consoles", A, "bolt", "sendAllConsolesActionConfigByNodeId",
             () => New(("includeAssignments", true), ("includeSnapshots", true), ("staggerMs", 0))),
-        new("action.smartLightControl", "Smart Light Control", "Control smart lights, plugs, and scenes", A, "bulb", OnWindows: false),
+        new("action.smartLightControl", "Smart Light Control", "Control smart lights, plugs, and scenes", A, "bulb", LightAction.Table, LightAction.Create, Preview: true),
 
         // Destinations
         new("destination.console", "Console", "Send assignments, snapshots, and cues to a console", D, "sliders", ConsoleNode.Triggers, () => [],

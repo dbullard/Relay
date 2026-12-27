@@ -86,6 +86,9 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                 return (plan.Problem, $"{plan.Text}\nto {console?.Name}");
             case WirelessSend.Shure or WirelessSend.Sennheiser: return WirelessSend.Plan(key, settings, Connections.Device(settings.Str("deviceId")));
             case VistaCommand.Key: return VistaCommand.Plan(settings, Connections.Device(settings.Str("selectedDeviceID")));
+            case LightAction.Key:
+                var light = LightAction.From(settings);
+                return (light.Problem ?? (Gear.Lights.Profile(light.ProfileId) is null ? "The selected smart light profile could not be found." : null), light.Text);
             case CompanionAction.Key:
                 var press = CompanionAction.From(settings);
                 return (CompanionProfile.Choose(Connections.Companions, press.ProfileId).Problem ?? press.Problem, press.Text);
@@ -126,6 +129,9 @@ public sealed class GearAutomation : IAutomationGear, IDisposable
                 try { await VistaCommand.Send(settings, desk, Gear.Network, default); }
                 catch (GearException e) { return ($"{desk.Name}: {e.Message}", ""); }
                 return (null, $"Sent to {desk.Name}");
+            case LightAction.Key:
+                var lit = LightAction.From(settings);
+                return await Gear.Lights.Run(lit, default) is { } wrong ? (wrong, "") : (null, lit.Done(Gear.Lights.Profile(lit.ProfileId)!.ShownName));
             case CompanionAction.Key:
                 var pressed = CompanionAction.From(settings);
                 var companion = CompanionProfile.Choose(Connections.Companions, pressed.ProfileId).Profile!;

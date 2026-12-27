@@ -536,6 +536,7 @@ public sealed class MainWindow : Window, IAutomationHost
         new("ProPresenter", SettingsPage.Connections, Icons.Slides, ["slides", "presentation", "host", "port", "profiles"], () => new ProPresenterSettingsPage(Modules.Gear)),
         new("Resolume", SettingsPage.Connections, Icons.Grid, ["resolume", "arena", "avenue", "clips", "layers", "vj"], () => new ResolumeSettingsPage(Modules.Gear)),
         new("Companion", SettingsPage.Connections, Icons.Grid, ["bitfocus", "companion", "stream deck", "buttons", "variables"], () => new CompanionSettingsPage(Modules.Gear, Modules.Values)),
+        new("Smart Lights", SettingsPage.Connections, NodeIcons.Bulb, ["hue", "philips", "govee", "bridge", "bulb", "lamp", "scene", "api key"], () => new SmartLightSettingsPage(Modules.Gear, uri => Modules.Online.OpenBrowser(uri))),
         new("Music", SettingsPage.Connections, Icons.Music,
             ["spotify", "apple music", "itunes", "music player", "hallway", "walk-in", "connect", "premium", "client id", "sign in", "automation"], () => new MusicSettingsPage(Modules.Online)),
         new("Live Stream", SettingsPage.Connections, Icons.Wireless, ["youtube", "stream", "google", "client id", "credentials"], () => new LiveStreamSettingsPage(Modules.Online)),

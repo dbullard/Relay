@@ -44,6 +44,7 @@ public sealed class Gear
     public Shared<(Endpoint Endpoint, string Model, int ReplyPort), ConsoleMeterSource> Consoles { get; }
     public Shared<Endpoint, ShureCharger> Chargers { get; }
     public CompanionQueue CompanionQueue { get; }
+    public SmartLights Lights { get; }
 
     /// <summary>The computer's microphones and interfaces, and what each input in Settings hears, by the input's id.</summary>
     public IAudioCapture Audio { get; }
@@ -69,6 +70,7 @@ public sealed class Gear
     {
         (Connections, Network, Audio) = (connections, network ?? new(), audio ?? new NoAudio());
         CompanionQueue = new(Network);
+        Lights = new(Connections, Network);
         Resolume = new(k => new(k.Endpoint, k.Interval, Network));
         ProPresenter = new(k => new(k, Network));
         Shure = new(k => new(k.Endpoint, k.Model, k.Channels, Network));

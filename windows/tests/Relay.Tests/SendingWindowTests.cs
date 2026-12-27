@@ -235,4 +235,69 @@ public sealed partial class WindowTests
         Assert.Null(await Automations.Runtime.RunButton(new() { ["type"] = "companion", ["companion"] = new JsonObject { ["kind"] = "press", ["button"] = "1/0/3" } }, false));
         Assert.Equal(3, gear.Asked.Count(a => a.Method == "POST"));
     }
+
+    [AvaloniaFact]
+    public async Task Smart_lights_are_paired_chosen_and_switched()
+    {
+        SmartLightTests.SetUp(gear);
+        gear.Web[$"{SmartLightTests.Host}/api"] = """[{"error":{"type":101}}]""";
+        OpenAutomation();
+        window.OpenSettings("Smart Lights");
+        await Until(() => ShowsPart("No Smart Light connections yet"));
+        Click(WithText("Add Connection"));
+        Type("Bridge IP or Host", SmartLightTests.Host);
+        Click(WithText("Pair Hue Bridge"));
+        await Until(() => ShowsPart("Press the bridge link button and try again"));
+        gear.Web[$"{SmartLightTests.Host}/api"] = """[{"success":{"username":"new-key"}}]""";
+        Click(WithText("Pair Hue Bridge"));
+        await Until(() => ShowsPart("paired successfully"));
+        Assert.Empty(Saved.Lights);
+        Click(WithText("Validate"));
+        await Until(() => ShowsPart("validated successfully"));
+        Click(WithText("2 devices · 2 scenes"));
+        Settle();
+        Snapshot("settings-lights-edit");
+        Click(ScrolledTo(WithText("Save")));
+        Settle();
+        Snapshot("settings-lights");
+        var profile = Assert.Single(Saved.Lights);
+        Assert.Equal(("new-key", SmartLightTests.BridgeId, 2), (Saved.Secret(profile.SecretId), profile.Bridge, profile.Lights.Count));
+        Assert.DoesNotContain(gear.Asked, a => a.Method == "PUT");
+        Click(WithText("Done"));
+
+        string go = AddNode("moduleGroup.manualTrigger", 200, 300), light = AddNode(LightAction.Key, 700, 300);
+        Link(go, light);
+        Board.Fit();
+        Settle();
+        Choose("Connection", "New Smart Light");
+        Click(WithText("Pulpit"));
+        Settle();
+        JsonObject Set() => Graph.Settings(Graph.Nodes[light]);
+        Assert.Equal(["l1"], LightAction.LightsOf(Set()));
+        Click(WithText("Lamp Plug"));
+        Settle();
+        Assert.True(ShowsPart("Action options are limited"));
+        Snapshot("automation-lights-several");
+        Click(WithText("Lamp Plug"));
+        Settle();
+        Choose("Action", "Set Brightness");
+        Snapshot("automation-lights-level");
+        Click(WithText("Worship"));
+        Settle();
+        Assert.Equal(("activateScene", "s2", "Worship"), (Set().Obj("action")!.Str("kind"), Set().Obj("action")!.Str("sceneID"), Set().Str("sceneName")));
+        Click(WithText("Advanced"));
+        Settle();
+        Snapshot("automation-lights-scene");
+        Session.SetLive(true);
+        AutomationSandbox.Shared.SetOn(true);
+        await Automations.Runtime.Fire(go);
+        Assert.Equal("Sandbox: Activate Scene Worship (1 light)", Status(light)!.Value.Detail);
+        Assert.DoesNotContain(gear.Asked, a => a.Method == "PUT");
+        AutomationSandbox.Shared.SetOn(false);
+        await Task.Delay(300);
+        await Automations.Runtime.Fire(go);
+        await Until(() => Status(light)?.Run == NodeRun.Sent);
+        Assert.Equal("New Smart Light scene activated.", Status(light)!.Value.Detail);
+        Assert.EndsWith("resource/scene/s2", Assert.Single(gear.Asked, a => a.Method == "PUT").Url);
+    }
 }

@@ -663,7 +663,7 @@ public sealed class AutomationRuntime
                 return [];
             case "utility.variable" or "utility": return [];
             default:
-                if (node.Kind.Category is NodeCategory.Actions or NodeCategory.Destinations) _ = Perform(node, flow, connection.SourceId);
+                if (node.Kind.Category is NodeCategory.Actions or NodeCategory.Destinations) _ = Perform(node, flow, connection.SourceId, visited: visited);
                 return [];
         }
     }
@@ -704,7 +704,8 @@ public sealed class AutomationRuntime
     private static bool StaysHere(string key) => key is "action.setVariable" or "action.notify";
 
     /// <param name="source">The node that set it off, or null for a press of Run.</param>
-    private async Task Perform(GraphNode node, Flow flow, string? source = null, string? part = null)
+    /// <param name="visited">What this run went through to get here, for a node that goes on to others.</param>
+    private async Task Perform(GraphNode node, Flow flow, string? source = null, string? part = null, HashSet<string>? visited = null)
     {
         string key = node.Kind.Key;
         var settings = Filled(node, flow, source, part);
@@ -733,7 +734,17 @@ public sealed class AutomationRuntime
             string text = send?.Text ?? (IsGear(key) ? Equipment?.Describe(key, settings) ?? "" : Choices.Name(Choices.AppCommands, command));
             sandbox.Log(SandboxEntryKind.NotSent, node.Kind.Title, text);
             Report(node.Id, NodeRun.NotSent, "Sandbox: " + text);
+            // No light answers, so go on as if it did what it was told.
+            if (key == LightAction.Key) await After(LightAction.From(settings).Problem, text);
             return;
+        }
+        // What's linked to a smart light's outputs, once it's known how it went.
+        async Task After(string? failure, string text)
+        {
+            var next = flow with { Payload = new(node.Id, failure ?? text), IsSandboxed = flow.IsSandboxed || sandbox.IsOn };
+            var before = visited ?? new(StringComparer.OrdinalIgnoreCase);
+            foreach (string outcome in failure is null ? ["success", "currentState"] : new[] { "failure" })
+                await Finish(Branches(node.Id, Ports.Light(node.Id, outcome), before, next));
         }
         switch (key)
         {
@@ -770,6 +781,7 @@ public sealed class AutomationRuntime
                 Report(node.Id, NodeRun.Sending);
                 var (failure, detail) = send is not null ? await Send(send) : Equipment is not null ? await Equipment.Send(key, settings) : ("There’s nothing to send this to.", "");
                 Finished(node, failure, detail);
+                if (key == LightAction.Key) await After(failure, detail);
                 break;
         }
     }
@@ -779,6 +791,7 @@ public sealed class AutomationRuntime
     {
         var settings = flow.Graph.Settings(node);
         if (node.Kind.Key == ConsoleNode.Key) return ConsoleNode.Ask(flow.Graph, node, source, part, n => Sources.TabOf(flow.TabId, n), Sources.Connections());
+        if (node.Kind.Key == LightAction.Key) return LightAction.WithInput(settings, LinkedTexts(flow.Graph, node).FirstOrDefault(t => t.Trim().Length > 0));
         if (node.Kind.Key == CompanionAction.Key) return WithText(settings, "variableValue");
         if (node.Kind.Key is not (WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key)) return settings;
         settings = (JsonObject)settings.DeepClone();
@@ -857,7 +870,7 @@ public sealed class AutomationRuntime
     /// <summary>The same for a request to gear.</summary>
     public Task<(bool Ok, string Text)> SendHttp(HttpSend request) => output.SendHttp(request);
 
-    private static bool IsGear(string key) => key is ConsoleNode.Key or WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key or "action.proPresenterTrigger" or "action.resolumeTrigger" or CompanionAction.Key or "action.klang" or "action.musicPlayer";
+    private static bool IsGear(string key) => key is ConsoleNode.Key or WirelessSend.Shure or WirelessSend.Sennheiser or VistaCommand.Key or "action.proPresenterTrigger" or "action.resolumeTrigger" or CompanionAction.Key or LightAction.Key or "action.klang" or "action.musicPlayer";
 
     private void Finished(GraphNode node, string? failure, string detail) =>
         Report(node.Id, failure is null ? NodeRun.Sent : NodeRun.Failed, failure ?? detail);

@@ -122,6 +122,12 @@ public sealed class CompanionSettingsPage(Gear gear, LiveValues values) : Connec
         if (IsEditing) Refresh();
     }
 
+    protected override void Began(CompanionProfile item)
+    {
+        (typed, problem) = ("", null);
+        firstAnswers.Clear();
+    }
+
     protected override void Saved(CompanionProfile item)
     {
         // Don't drop a value that was typed but not added.

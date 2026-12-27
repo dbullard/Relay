@@ -26,6 +26,9 @@ public sealed class FakeGear : HttpMessageHandler
     public ConcurrentDictionary<string, Func<byte[], IEnumerable<byte[]>>> Udp { get; } = [];
     public ConcurrentDictionary<string, string> Pinned { get; } = [];
 
+    /// <summary>The ID of the Hue bridge at each address.</summary>
+    public ConcurrentDictionary<string, string> Bridges { get; } = [];
+
     /// <summary>Everything sent over those, as text.</summary>
     public ConcurrentQueue<string> Heard { get; } = [];
 
@@ -40,6 +43,12 @@ public sealed class FakeGear : HttpMessageHandler
         {
             try { await Task.Delay(5, stop); }
             catch (OperationCanceledException) { }
+        },
+        AskHue = async (method, host, path, key, body, bridge, stop) =>
+        {
+            if (Bridges.GetValueOrDefault(host) is { } id && HueWeb.Refuse(id, bridge) is { } refusal) throw new GearException(refusal, true);
+            var (status, answer) = await Network!.AskWeb(method, new($"https://{host}{path}"), TimeSpan.FromSeconds(5), stop, body, h => h.Add("hue-application-key", key));
+            return (status, answer, Bridges.GetValueOrDefault(host));
         },
         OpenSocket = (url, _) => Sockets.TryGetValue(url.Authority, out var socket) ? Task.FromResult<IGearSocket>(socket) : throw new GearException("Nothing is listening at that address."),
         OpenUdp = (endpoint, port, _) => Udp.TryGetValue($"{endpoint}", out var answer) ? Task.FromResult<IGearDatagrams>(new FakeDatagrams(answer, port == 0 ? 50000 : port, Heard))
@@ -59,7 +68,7 @@ public sealed class FakeGear : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
     {
         string url = request.RequestUri!.Authority + request.RequestUri.PathAndQuery;
-        Asked.Enqueue((request.Method.Method, url, request.Headers.TryGetValues("X-ProPresenter-Password", out var p) ? p.First() : null));
+        Asked.Enqueue((request.Method.Method, url, request.Headers.TryGetValues("X-ProPresenter-Password", out var p) || request.Headers.TryGetValues("hue-application-key", out p) || request.Headers.TryGetValues("Govee-API-Key", out p) ? p.First() : null));
         if (request.Content is { } content) Told.Enqueue((url, await content.ReadAsStringAsync(stop)));
         if (Web.TryGetValue(url, out object? answer))
         {

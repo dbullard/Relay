@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Relay.Core.Gear;
 
 namespace Relay.Core.Automation;
 
@@ -27,6 +28,8 @@ public static class Ports
     public static string Toggle(string id, bool on) => $"toggle:{id}:{(on ? "on" : "off")}";
     public static string Sequence(string id, int step) => $"sequence:{id}:{step}";
     public static string Button(string id, string buttonId) => $"button:{id}:{buttonId}";
+    /// <summary>What a smart light did: "success", "failure" or "currentState".</summary>
+    public static string Light(string id, string outcome) => $"smartlight:{id}:{outcome}";
 
     /// <summary>One of a Word Trigger's rules.</summary>
     public static string Rule(string id, string ruleId) => $"wordTrigger:{id}:rule:{ruleId}";
@@ -229,7 +232,9 @@ public sealed class AutomationGraph(JsonObject json, IReadOnlyList<GraphNode>? t
         _ when node.Kind.Role is NodeRole.Action or NodeRole.DestinationAction or NodeRole.ConsoleDestination or NodeRole.VistaDestination or NodeRole.Unknown => [],
         NodeCatalog.Transcription when (Settings(node).Arr("rules") ?? []) is { Count: > 0 } rules =>
             [.. rules.OfType<JsonObject>().Select(r => (Ports.Rule(node.Id, r.Str("id") ?? ""), r.Str("phrase")?.Trim() is { Length: > 0 } phrase ? phrase : "New rule"))],
-        // Outputs this app doesn't draw itself (a smart light's) come from the links that use them.
+        LightAction.Key => [.. new[] { ("success", "S"), ("failure", "F"), ("currentState", "T") }.Select(o => (Port: Ports.Light(node.Id, o.Item1), o.Item2))
+            .Where(o => Settings(node).Bool("showOutputPorts") == true || Links.Any(l => l.IsEnabled && string.Equals(l.FromPort, o.Port, StringComparison.OrdinalIgnoreCase)))],
+        // Outputs this app doesn't draw itself come from the links that use them.
         _ when !node.Kind.OnWindows || node.Kind.Key is NodeCatalog.Button or NodeCatalog.Transcription or NodeCatalog.Words => LinkedOutputs(node),
         _ => [(Ports.Node(node.Id), "")],
     };
