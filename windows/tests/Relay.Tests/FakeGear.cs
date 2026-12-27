@@ -46,6 +46,8 @@ public sealed class FakeGear : HttpMessageHandler
             : Task.FromResult<IGearDatagrams>(new FakeDatagrams(_ => [], port == 0 ? 50000 : port, Heard)),
         GetPinned = (endpoint, path, _, trusted, _) => Task.FromResult<(JsonNode?, string?)>(!Pinned.TryGetValue($"{endpoint}{path}", out string? answer)
             ? throw new GearException("Nothing is listening at that address.") : trusted is null ? (null, "AA:BB") : (JsonNode.Parse(answer), null)),
+        OpenTls = (endpoint, trusted, _) => !Tcp.TryGetValue($"{endpoint}", out var talk) ? throw new GearException("Nothing is listening at that address.")
+            : trusted is { Length: > 0 } and not "AABB" ? throw new GearException("Its certificate isn't the one Relay trusted before.") : Task.FromResult<(Stream, string)>((new TalkingStream(talk, Heard), "AABB")),
         OpenTcp = (endpoint, _) => Tcp.TryGetValue($"{endpoint}", out var talk) ? Task.FromResult<Stream>(new TalkingStream(talk, Heard)) : Lines.Keys.Any(k => k.StartsWith($"{endpoint}/", StringComparison.Ordinal))
             ? Task.FromResult<Stream>(new LineStream(path => Lines.GetValueOrDefault($"{endpoint}/{path}")))
             : throw new SocketException((int)SocketError.ConnectionRefused),

@@ -81,6 +81,12 @@ public sealed class GearNetwork
     /// <summary>A secure read from gear with its own certificate: address, path, password, trusted fingerprint.</summary>
     public Func<Endpoint, string, string, string?, CancellationToken, Task<(JsonNode? Answer, string? Untrusted)>> GetPinned { get; init; } = PinnedWeb.Get;
 
+    /// <summary>
+    /// A secure connection to gear with its own certificate, and that certificate's fingerprint. With no trusted
+    /// one yet, any is taken, and the caller remembers it.
+    /// </summary>
+    public Func<Endpoint, string?, CancellationToken, Task<(Stream Stream, string Fingerprint)>> OpenTls { get; init; } = PinnedWeb.Open;
+
     public async Task<byte[]> Send(HttpMethod method, Endpoint endpoint, string path, TimeSpan limit, CancellationToken stop,
         JsonNode? body = null, Action<HttpRequestHeaders>? headers = null)
     {
