@@ -22,7 +22,7 @@ internal sealed class TestNetwork
 
         public void Start(Advert advert)
         {
-            Me = new(advert.DeviceId, advert.DeviceName, kind, new(IPAddress.Loopback, advert.Port), advert.Automation);
+            Me = new(advert.DeviceId, advert.DeviceName, kind, new(IPAddress.Loopback, advert.Port), advert.Automation, advert.SharesTimecode);
             network.all.Add(this);
             foreach (var other in network.all.Where(o => o != this))
             {
@@ -33,7 +33,7 @@ internal sealed class TestNetwork
 
         public void Change(Advert advert)
         {
-            Me = Me! with { Automation = advert.Automation };
+            Me = Me! with { Automation = advert.Automation, SharesTimecode = advert.SharesTimecode };
             foreach (var other in network.all.Where(n => n != this)) other.Found?.Invoke(Me);
         }
 

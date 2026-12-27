@@ -69,7 +69,7 @@ public sealed partial class WindowTests : IDisposable
                 Locale = FakePlanningCenter.Chicago, Now = () => FakePlanningCenter.First.AddMinutes(9.5), OpenBrowser = uri => opened = uri,
             },
             Web = new() { Create = NewPage },
-            Gear = new(kept, gear.Network, audio, Path.Combine(folder, "SPL Logs"), ndi,
+            ShareOn = System.Net.IPAddress.Loopback, Gear = new(kept, gear.Network, audio, Path.Combine(folder, "SPL Logs"), ndi,
                 new(kept, SpeechFolder, internet, (_, _) => { speechLoads++; return speech; }, FakeSpeech.Models)), Online = online,
         }) { Width = 1280, Height = 800 };
         window.Show();

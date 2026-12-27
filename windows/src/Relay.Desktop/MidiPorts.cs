@@ -34,6 +34,8 @@ public sealed class WindowsMidiPorts : IMidiPorts
     private const int BufferSize = 4096, BufferCount = 4;
     private const uint CallbackFunction = 0x30000, InData = 0x3C3, InLongData = 0x3C4, Done = 1;
 
+    // Timecode is sent from a thread of its own.
+    private readonly Lock gate = new();
     private readonly Dictionary<string, IntPtr> outputs = [];
     private readonly List<(IntPtr Header, IntPtr Data, IntPtr Output)> sending = [];
     private readonly List<Input> inputs = [];
@@ -93,11 +95,14 @@ public sealed class WindowsMidiPorts : IMidiPorts
         // Windows' built-in synth comes first in its list, but it's a sound player, not gear, so it's only used when chosen.
         var port = destination is { } id ? ports.FirstOrDefault(p => p.Id == id) : ports.FirstOrDefault(p => p.Name != Synth);
         if (port is null) return false;
-        FreeSent();
-        if (SendTo(port, ports, message)) return true;
-        // The device may have been unplugged and put back since it was opened.
-        CloseOutput(port.Name);
-        return SendTo(port, ports, message);
+        lock (gate)
+        {
+            FreeSent();
+            if (SendTo(port, ports, message)) return true;
+            // The device may have been unplugged and put back since it was opened.
+            CloseOutput(port.Name);
+            return SendTo(port, ports, message);
+        }
     }
 
     private bool SendTo(MidiPort port, IReadOnlyList<MidiPort> ports, byte[] message)
@@ -269,7 +274,8 @@ public sealed class WindowsMidiPorts : IMidiPorts
     {
         listeners.Clear();
         CloseInputs();
-        foreach (string name in outputs.Keys.ToList()) CloseOutput(name);
+        lock (gate)
+            foreach (string name in outputs.Keys.ToList()) CloseOutput(name);
     }
 
     private sealed class Ending(Action end) : IDisposable
