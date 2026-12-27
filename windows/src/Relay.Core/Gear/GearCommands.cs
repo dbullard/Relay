@@ -202,7 +202,7 @@ public sealed record ResolumeTarget(bool IsColumn, int? Layer, int? Clip, int? C
         : string.Create(CultureInfo.InvariantCulture, $"/api/v1/composition/layers/{Layer}/clips/{Clip}/connect");
 }
 
-/// <summary>A KLANG command as an automation node or a Button tile saves it. Only Engineer Cue is on Windows so far.</summary>
+/// <summary>A KLANG command as an automation node or a Button tile saves it.</summary>
 public sealed record KlangAction(string? DeviceId, string Kind, int Mix, string MixName)
 {
     public static readonly (string Value, string Name)[] Kinds =

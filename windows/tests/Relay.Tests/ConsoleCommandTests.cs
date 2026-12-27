@@ -106,7 +106,7 @@ public class ConsoleCommandTests
         Assert.Equal(["B10001C100", "91307F"], Hex());
 
         gear.Heard.Clear();
-        gear.Tcp["10.0.0.9:2223"] = _ => [];
+        gear.Tcp["10.0.0.9:8000"] = _ => [];
         Assert.Null((await Send(Console("Avid_VenueS6L"), new ConsoleCommand.Osc("/a", 192))).Failure);
         Assert.Equal(["C02F6100002C690000000000DBDCC0"], Hex());
         Assert.Equal("0000000101", Convert.ToHexString(ConsoleCommands.Framed([1], true)));

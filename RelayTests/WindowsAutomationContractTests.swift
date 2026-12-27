@@ -19,12 +19,14 @@ final class WindowsAutomationContractTests: XCTestCase {
             return XCTFail("unexpected commands: \(group.buttons[0].actions)")
         }
         XCTAssertEqual(osc.address, "/relay/button")
-        XCTAssertEqual(group.buttons[1].actions.count, 2)
+        XCTAssertEqual(group.buttons[1].actions.count, 3)
         guard case .klang(let klang) = group.buttons[1].actions[0].action, case .music(let music) = group.buttons[1].actions[1].action else {
             return XCTFail("unexpected commands: \(group.buttons[1].actions)")
         }
         XCTAssertEqual(klang.kind, .cue)
         XCTAssertEqual(music.kind, .toggle)
+        guard case .companion(let companion) = group.buttons[1].actions[2].action else { return XCTFail("expected a Companion command") }
+        XCTAssertEqual(companion.kind, .press)
     }
 
     /// Settings a node can't read are dropped rather than failing the file, so this saves the
@@ -40,7 +42,26 @@ final class WindowsAutomationContractTests: XCTestCase {
         XCTAssertEqual((kept["moduleGroupNodeInstances"] as? [Any])?.count, (written["moduleGroupNodeInstances"] as? [Any])?.count)
         var checked = 0
         for (table, value) in written {
-            guard let nodes = value as? [String: [String: Any]] else { continue }
+            guard let nodes = value as? [String: [String: Any]] else {
+                // A console's actions are a list for each node, and its device is just an id.
+                guard table.hasSuffix("ByNodeId"), let parts = value as? [String: Any] else { continue }
+                let keptParts = kept[table] as? [String: Any]
+                for (id, part) in parts {
+                    guard let rows = part as? [[String: Any]] else {
+                        XCTAssertEqual(keptParts?[id] as? NSObject, part as? NSObject, table)
+                        continue
+                    }
+                    let keptRows = keptParts?[id] as? [[String: Any]] ?? []
+                    XCTAssertEqual(keptRows.count, rows.count, table)
+                    for (row, same) in zip(rows, keptRows) {
+                        for (key, setting) in row {
+                            XCTAssertEqual(same[key] as? NSObject, setting as? NSObject, "\(table) \(key)")
+                            checked += 1
+                        }
+                    }
+                }
+                continue
+            }
             for (id, settings) in nodes {
                 let same = (kept[table] as? [String: [String: Any]])?[id]
                 for (key, setting) in settings {

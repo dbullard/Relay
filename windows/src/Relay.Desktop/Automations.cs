@@ -1,6 +1,7 @@
 using Avalonia.Threading;
 using Relay.Core;
 using Relay.Core.Automation;
+using Relay.Core.SharedValues;
 
 namespace Relay.Desktop;
 
@@ -46,6 +47,14 @@ public sealed class Automations : IDisposable
         second.Tick += (_, _) => OnSecond();
         second.Start();
         session.Changed += _ => MatchInputs();
+        // A variable that follows an OSC address needs the port open too.
+        int membership = -1;
+        Runtime.Sources.Values.Changed += () =>
+        {
+            if (membership == Runtime.Sources.Values.Membership) return;
+            membership = Runtime.Sources.Values.Membership;
+            MatchInputs();
+        };
         planning.Changed += OnPlan;
         planning.Live.Changed += OnLive;
         MatchInputs();
@@ -102,7 +111,7 @@ public sealed class Automations : IDisposable
     private void MatchInputs()
     {
         var ports = new HashSet<int>(Runtime.OscPorts);
-        if (Uses("moduleGroup.oscReceive")) ports.Add(OscPort);
+        if (Uses("moduleGroup.oscReceive") || Session.File is not null && Runtime.Sources.Values.Values.Any(v => v.Binding is ValueBinding.Osc)) ports.Add(OscPort);
         osc.Listen(ports);
 
         bool wantsMidi = settings.MidiInput && Uses("moduleGroup.midiReceive");
