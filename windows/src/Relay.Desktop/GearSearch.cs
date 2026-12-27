@@ -80,7 +80,7 @@ public sealed class NetworkScanView : UserControl
     {
         (this.close, this.addByAddress) = (close, addByAddress);
         search = new(gear);
-        search.Updated += Draw;
+        search.Updated += Updated;
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -92,10 +92,12 @@ public sealed class NetworkScanView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        search.Updated -= Draw;
+        search.Updated -= Updated;
         search.Dispose();
         base.OnDetachedFromVisualTree(e);
     }
+
+    private void Updated() => Ui.DrawAfterPress(this, Draw);
 
     private void Draw()
     {
@@ -197,7 +199,7 @@ public sealed class FoundProPresenterCard : UserControl
             Dispatcher.UIThread.Post(() =>
             {
                 Volatile.Write(ref isWaiting, false);
-                Draw();
+                Ui.DrawAfterPress(this, Draw);
             });
         };
     }

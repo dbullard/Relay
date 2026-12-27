@@ -1,5 +1,6 @@
 using System.Net;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Relay.Core.Gear;
@@ -191,6 +192,32 @@ public sealed partial class WindowTests
         Press(Key.Escape);
         Assert.True(Shows("Guided"));
         Assert.False(Session.IsOpen);
+    }
+
+    /// <summary>A receiver's channel names come in when they like, also while the mouse button is down.</summary>
+    [AvaloniaFact]
+    public void The_setup_wizard_keeps_a_click_when_news_comes_in()
+    {
+        window.ShowSetup();
+        Settle();
+        var at = Middle(WithText("Continue"));
+        window.MouseMove(at);
+        window.MouseDown(at, MouseButton.Left);
+        Saved.Put("devices", DeviceProfile.Create(DeviceProfile.Shure, "Rack", "10.0.0.20", "AD4Q"));
+        Settle();
+        window.MouseUp(at, MouseButton.Left);
+        Settle();
+        Assert.True(Shows("Find your devices") && Shows("1 device added"));
+
+        // Let go of somewhere else, it isn't a click, and the news still shows.
+        at = Middle(WithText("Continue"));
+        window.MouseMove(at);
+        window.MouseDown(at, MouseButton.Left);
+        Saved.Put("devices", DeviceProfile.Create(DeviceProfile.Shure, "Rack 2", "10.0.0.21", "AD4Q"));
+        window.MouseMove(new(5, 5));
+        window.MouseUp(new(5, 5), MouseButton.Left);
+        Settle();
+        Assert.True(Shows("Find your devices") && Shows("2 devices added"));
     }
 
     [AvaloniaFact]

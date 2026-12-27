@@ -81,7 +81,9 @@ public sealed class SetupWizard : UserControl
         base.OnDetachedFromVisualTree(e);
     }
 
-    private void Changed()
+    private void Changed() => Ui.DrawAfterPress(this, Draw);
+
+    private void Draw()
     {
         DrawRail();
         DrawFooter();
